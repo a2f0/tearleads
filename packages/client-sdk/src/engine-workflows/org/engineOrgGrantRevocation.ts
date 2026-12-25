@@ -30,23 +30,6 @@ function parseCommittedReceipt<T>(operation: string, parse: () => T): T {
   }
 }
 
-async function reconcileAfterGrantRevocation(
-  env: OrgMutationEnv,
-  readModelApplied: boolean,
-): Promise<void> {
-  try {
-    await reconcileAfterOrgMutation(env, readModelApplied);
-  } catch (error: unknown) {
-    // The server already committed the revocation and returned its signed
-    // receipt; preserve that success rather than retrying or reporting that
-    // access remains if only the follow-up read-model refresh fails.
-    env.tearleads.logError(
-      "Failed to refresh organization read model after grant revocation",
-      error,
-    );
-  }
-}
-
 function normalizePrimaryAckForSchema(rawAck: unknown): unknown {
   if (!isPlainRecord(rawAck)) return rawAck;
   if ("manifestHead" in rawAck) return rawAck;
@@ -75,7 +58,7 @@ async function revokeEngineUserContainerGrant(input: {
     operation: "revoke",
     subjectId,
   });
-  await reconcileAfterGrantRevocation(env, false);
+  await reconcileAfterOrgMutation(env, false);
   if (readRecordField(revoked, "outcome") === "already_so") return null;
   return parseCommittedReceipt("revoke", () =>
     ContainerMutationResponseSchema.parse(
@@ -96,10 +79,7 @@ async function revokeEngineGroupContainerGrant(input: {
     { containerId, groupId, operation: "revokeGrant" },
     "Container grant revocation failed",
   );
-  await reconcileAfterGrantRevocation(
-    env,
-    committed?.readModelApplied === true,
-  );
+  await reconcileAfterOrgMutation(env, committed?.readModelApplied === true);
   if (!committed) return null;
   return parseCommittedReceipt("revokeGrant", () =>
     PrincipalPolicyMutationResponseSchema.parse(

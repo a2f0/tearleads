@@ -7,6 +7,7 @@ import * as remoteWorkflow from "../engineRemoteWorkflow";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
+  reconcileAfterOrgMutation,
   settleSavedGroupChange,
 } from "./engineOrgMutationEnv";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
@@ -64,6 +65,26 @@ test("the next change waits while nobody knows what became of a saved one", asyn
   const error = await settled.catch((error: unknown) => error);
   expect(error).toBeInstanceOf(PendingPrincipalMutationError);
   expect((error as Error).cause).toEqual(new Error("no answer"));
+});
+
+test("a change does not fail if only the organization cannot be read again", async () => {
+  const offline = new Error("offline");
+  const sync = spyOn(
+    remoteWorkflow,
+    "runEngineRemoteOrgWorkflow",
+  ).mockRejectedValue(offline);
+  const logged: unknown[] = [];
+  const env = {
+    organizationId: "org-1",
+    tearleads: {
+      logError: (_message: string, cause: unknown) => logged.push(cause),
+    },
+    userId: "user-alice",
+  } as unknown as OrgMutationEnv;
+  // With `null`, the page would show what is stored and not ask the server.
+  expect(await reconcileAfterOrgMutation(env, false)).toBeUndefined();
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(logged).toEqual([offline]);
 });
 
 test("the next change and a retry both name who may have signed the history", async () => {

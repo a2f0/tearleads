@@ -188,7 +188,7 @@ export function assertJournalCommitted(
   throw new Error(errMsg ?? fallbackMessage);
 }
 
-export async function reconcileAfterOrgMutation(
+async function readOrganizationAgain(
   env: OrgMutationEnv,
   readModelApplied: boolean,
 ): Promise<OrganizationDirectoryAndGroups | null> {
@@ -224,4 +224,24 @@ export async function reconcileAfterOrgMutation(
         tearleads: env.tearleads,
       })
     : null;
+}
+
+/**
+ * The organization after a change that the server has already made. If it cannot be read,
+ * that is only logged, or the change would look as if it had failed. The result is
+ * `undefined` then, and the page reads the organization itself.
+ */
+export async function reconcileAfterOrgMutation(
+  env: OrgMutationEnv,
+  readModelApplied: boolean,
+): Promise<OrganizationDirectoryAndGroups | null | undefined> {
+  try {
+    return await readOrganizationAgain(env, readModelApplied);
+  } catch (error: unknown) {
+    env.tearleads.logError(
+      "Failed to refresh organization read model after a change",
+      error,
+    );
+    return undefined;
+  }
 }
