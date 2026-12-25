@@ -40,7 +40,6 @@ function batchRead<T>(
       spec.path,
       options,
       spec.operation,
-      undefined,
       true,
     ),
     method: "POST",

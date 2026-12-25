@@ -74,6 +74,7 @@ describe("crypto tree-shaking", () => {
       };
     `);
 
+    expect(bundled).not.toContain("@tearleads/core/wasm");
     expect(bundled).not.toContain("tearleads_wasm");
     expect(bundled).not.toContain("defaultCoreTransport");
     expect(bundled).not.toContain("createIdentityClient");

@@ -8,11 +8,14 @@ import type { HttpMethod, RequestFailure, RequestResultOptions } from "./types";
 export class PrincipalHistoryRequestContext {
   readonly options: RequestResultOptions;
   readonly readOnly: boolean;
+  private readonly identity: ReturnType<
+    typeof PrincipalHistoryRequestContext.captureIdentity
+  >;
   private submitted = false;
   private renewedRead = false;
   private restartedRead = false;
 
-  static captureIdentity(runtime: ApiRequestRuntime) {
+  private static captureIdentity(runtime: ApiRequestRuntime) {
     return {
       credentialCurrent: runtime.captureCredential(),
       session: runtime.responseRequest.sessionSignal?.(),
@@ -25,12 +28,10 @@ export class PrincipalHistoryRequestContext {
     private readonly path: string,
     options: RequestResultOptions | undefined,
     private readonly operation: Pick<HttpOperation, "method" | "path">,
-    // Requests of one operation share the identity they started under.
-    private readonly identity = PrincipalHistoryRequestContext.captureIdentity(
-      runtime,
-    ),
     readOnly = method === "GET",
   ) {
+    // Requests of one operation share the identity they started under.
+    this.identity = PrincipalHistoryRequestContext.captureIdentity(runtime);
     this.readOnly = readOnly;
     this.options = {
       ...options,

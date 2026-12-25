@@ -26,6 +26,7 @@ describe("api-client tree-shaking", () => {
         throw new Error("Expected bundled output");
       }
       const bundled = await output.text();
+      expect(bundled).not.toContain("@tearleads/core/wasm");
       expect(bundled).not.toContain("tearleads_wasm");
       expect(bundled).not.toContain("defaultCoreTransport");
       expect(bundled).not.toContain("createCanonicalServiceClient");
