@@ -56,7 +56,7 @@ security-framework = "3.7.0"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha1 = { version = "0.11", default-features = false }
 sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
-sqlite3mc-src = "207.1"
+sqlite3mc-src = "208.0"
 subtle = { version = "2.6", default-features = false }
 thiserror = "2"
 tracing = { version = "0.1", default-features = false }

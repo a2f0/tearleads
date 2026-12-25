@@ -37,9 +37,7 @@ import {
 import { PrincipalPolicyError } from "./shared";
 
 type RematerializationEventType =
-  | "container.grant"
-  | "container.rekey"
-  | "container.revoke";
+  "container.grant" | "container.rekey" | "container.revoke";
 
 type CurrentPrincipalContainerGrantRow = Awaited<
   ReturnType<typeof listCurrentPrincipalContainerGrants>

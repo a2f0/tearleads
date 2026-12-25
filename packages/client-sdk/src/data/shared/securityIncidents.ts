@@ -6,12 +6,7 @@ import {
 const KEYING_VERIFICATION_CAUSE_LIMIT = 16;
 
 export type SecurityIncidentObjectKind =
-  | "blob"
-  | "container"
-  | "document"
-  | "principal"
-  | "user"
-  | "unknown";
+  "blob" | "container" | "document" | "principal" | "user" | "unknown";
 
 export interface SecurityIncident {
   readonly id: string;
@@ -49,9 +44,7 @@ export type SecurityIncidentReporter = (
  * ones were dropped, so only `recorded` justifies telling a user it was kept.
  */
 export type SecurityIncidentRecordingStatus =
-  | "buffered"
-  | "failed"
-  | "recorded";
+  "buffered" | "failed" | "recorded";
 
 /**
  * Preserve identity and projection verification failures across workflow

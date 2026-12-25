@@ -60,12 +60,7 @@ export interface CompareCheckpointRecord {
 }
 
 export type CompareVerdict =
-  | "improved"
-  | "regressed"
-  | "changed"
-  | "unchanged"
-  | "baseline"
-  | "missing";
+  "improved" | "regressed" | "changed" | "unchanged" | "baseline" | "missing";
 
 export interface CompareMetricRow {
   readonly spec: CompareMetricSpec;

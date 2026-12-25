@@ -1,4 +1,6 @@
-# Encrypted database compatibility fixture
+# Encrypted database compatibility fixtures
+
+## SQLite3MC 2.5.1
 
 [`cipher251.json`](cipher251.json) is a base64 OPFS snapshot produced by the
 official
@@ -32,7 +34,39 @@ persisted bytes through the current
 production loader, rejects a wrong key, reads the original row, updates it, and
 reopens it without resetting storage. Integrity checks run before and after.
 
-Keep these bytes when upgrading the runtime. Regenerating the fixture with a
+## SQLite3MC 2.6.1
+
+[`cipher261.json`](cipher261.json) is the same kind of snapshot, produced by the
+official
+[SQLite3MC 2.6.1 / SQLite 3.54.0 wasm archive](https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.6.1),
+whose SHA256 is
+`aba121490fd6123bcbef8404ee26df9b26c0301063781e2aa31f05aed6f48384`; its
+`sqlite3.wasm` SHA256 is
+`0b5a4bfff35f1ec87bf6f68ea293f425b86cbd661b77628a955cb827c9fbf524`. The
+production loader created `/upgrade-2.6.1.db` with the same passphrase,
+statements, and page size.
+
+## Native engine
+
+The native engine's fixtures are beside
+[its test](../../../core/crates/tearleads-sqlite/src/wasm_compat_tests.rs), split
+into two 8192-byte pages. `wasm261-page{1,2}.b64` came from the 2.6.1 wasm.
+`native271-page{1,2}.b64` came from the native engine with `sqlite3mc-src` 207.1.0
+(SQLite3MC 2.7.1 / SQLite 3.54.1), through
+`NativeSqliteConnection::open_persistent` with 32 bytes of `0x2a` as the key:
+
+```sql
+CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+INSERT INTO notes (id, body) VALUES (1, 'written-by-native-sqlite3mc-2.7.1');
+```
+
+To add one, run those calls from a temporary test on the version being replaced,
+then encode each page as base64 in 96-character lines.
+
+## Upgrading
+
+Keep these bytes when upgrading the runtime. Regenerating a fixture with a
 newer runtime would stop testing backward compatibility. If an intended
-format migration is required, add explicit migration coverage and retain this
-fixture as its input.
+format migration is required, add explicit migration coverage and retain these
+fixtures as its input. Before an upgrade, capture a fixture from the version being
+replaced.

@@ -9,8 +9,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 export type OrganizationBillingLifecycleEventType =
-  | "free_trial_initialized"
-  | "free_trial_expired";
+  "free_trial_initialized" | "free_trial_expired";
 
 /**
  * Immutable snapshots of billing transitions owned by Tearleads itself.

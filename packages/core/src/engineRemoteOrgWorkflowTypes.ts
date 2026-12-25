@@ -16,7 +16,7 @@ export interface EngineRemoteGroupCommitBaseInput
   /**
    * The organization policy to build on, as `loadPolicyHistory` verified it. Without it
    * the engine reads the policies and the people's keys itself, which it can do for
-   * `revokeGrant`.
+   * `revokeGrant` and `deleteGroup`.
    */
   readonly organizationStateHash?: string;
 }

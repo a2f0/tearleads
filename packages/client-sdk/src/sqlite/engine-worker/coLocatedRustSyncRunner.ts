@@ -31,6 +31,10 @@ export type {
 
 const WS_OPEN_STATE = 1;
 
+type SyncCallback = (
+  engine: CoLocatedRustSyncEngine,
+) => MaybePromise<EngineWasmSyncStatus>;
+
 function defaultCreateWebSocket(url: string): CoLocatedSyncWebSocketLike {
   return new WebSocket(url);
 }
@@ -368,24 +372,30 @@ export class CoLocatedRustSyncEffectRunner {
 
   private connectSocket(url: string, gen: number): void {
     const socketGen = ++this.wsGeneration;
+    // Asked again when a queued callback runs: a newer socket may have replaced
+    // this one by then, and its events must not reach the engine as the new one's.
+    const isCurrent = () =>
+      this.generation === gen && this.wsGeneration === socketGen;
+    const deliver = (fn: SyncCallback) =>
+      void this.deliverCallback(gen, fn, isCurrent);
     this.closeActiveSocket(1000, "reconnect");
     let socket: CoLocatedSyncWebSocketLike;
     try {
       socket = this.createWebSocket(url);
     } catch {
       this.emitSyncTrace(WEBSOCKET_OPEN_FAILED_TRACE);
-      void this.deliverCallback(gen, (engine) => engine.syncOnWsClose(1006));
+      deliver((engine) => engine.syncOnWsClose(1006));
       return;
     }
     this.activeSocket = socket;
     socket.addEventListener("open", () => {
-      if (this.generation !== gen || this.wsGeneration !== socketGen) {
+      if (!isCurrent()) {
         return;
       }
-      void this.deliverCallback(gen, (engine) => engine.syncOnWsOpen());
+      deliver((engine) => engine.syncOnWsOpen());
     });
     socket.addEventListener("message", (event) => {
-      if (this.generation !== gen || this.wsGeneration !== socketGen) {
+      if (!isCurrent()) {
         return;
       }
       if (typeof event.data !== "string") {
@@ -397,20 +407,16 @@ export class CoLocatedRustSyncEffectRunner {
         return;
       }
       const frameText = event.data;
-      void this.deliverCallback(gen, (engine) =>
-        engine.syncOnWsFrame(frameText),
-      );
+      deliver((engine) => engine.syncOnWsFrame(frameText));
     });
     socket.addEventListener("close", (event) => {
-      if (this.generation !== gen || this.wsGeneration !== socketGen) {
+      if (!isCurrent()) {
         return;
       }
       this.activeSocket = null;
       this.emitSyncTrace(formatWebSocketCloseTrace(event));
       const closeCode = typeof event.code === "number" ? event.code : undefined;
-      void this.deliverCallback(gen, (engine) =>
-        engine.syncOnWsClose(closeCode),
-      );
+      deliver((engine) => engine.syncOnWsClose(closeCode));
     });
   }
 
@@ -466,14 +472,15 @@ export class CoLocatedRustSyncEffectRunner {
 
   private async deliverCallback(
     gen: number,
-    fn: (engine: CoLocatedRustSyncEngine) => MaybePromise<EngineWasmSyncStatus>,
+    fn: SyncCallback,
+    isCurrent = () => this.generation === gen,
   ): Promise<void> {
     await this.host.runSerializedSyncCallback(async (engine) => {
-      if (this.generation !== gen) return null;
+      if (!isCurrent()) return null;
       const before = engine.listSliceRevisions
         ? indexEngineSliceRevisions(await engine.listSliceRevisions())
         : null;
-      if (this.generation !== gen) return null;
+      if (!isCurrent()) return null;
       const nextStatus = await fn(engine);
       if (this.generation !== gen) return null;
       const dirtyFromRevs =

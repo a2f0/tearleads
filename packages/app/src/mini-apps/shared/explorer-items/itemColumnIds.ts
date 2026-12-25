@@ -4,13 +4,7 @@ import type {
 } from "@tearleads/client-sdk";
 
 export type SharedItemColumnId =
-  | "actions"
-  | "name"
-  | "summary"
-  | "type"
-  | "created"
-  | "modified"
-  | "sync";
+  "actions" | "name" | "summary" | "type" | "created" | "modified" | "sync";
 
 // Wide-layout column order. Name always leads; Sync is intentionally the
 // far-right column, and the two date columns sit adjacent. Keep this in sync

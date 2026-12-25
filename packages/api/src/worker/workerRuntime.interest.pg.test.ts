@@ -184,8 +184,8 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
       containerIds: [],
     });
 
-    ownerSocket.socket.close(1000, "done");
-    recipientSocket.socket.close(1000, "done");
+    ownerSocket.close(1000, "done");
+    recipientSocket.close(1000, "done");
   }, 120_000);
 
   test("answers a declared memberships revision with the list route's own", async () => {
@@ -272,6 +272,6 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime interest", () => {
       organizationMembershipsRevision: changed,
     });
 
-    socket.socket.close(1000, "done");
+    socket.close(1000, "done");
   }, 120_000);
 });

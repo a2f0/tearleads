@@ -225,7 +225,10 @@ impl GroupPolicyWarmupStep {
                     existing_cp,
                     bundle,
                     mut warmup,
-                } => match warmup.step(deps, incoming.take(), warmed_users)? {
+                } => match warmup
+                    .step(deps, incoming.take(), warmed_users)
+                    .inspect_err(|_| self.checking = Some(kind.policy()))?
+                {
                     SyncStepProgress::NeedHttp(req) => {
                         self.sub = PolicyWarmupSubPhase::WarmBundlePeers {
                             kind,

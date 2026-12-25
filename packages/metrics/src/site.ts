@@ -53,6 +53,7 @@ import {
   formatIsoDate,
   formatNumber,
   GITHUB_REPO_URL,
+  latestIso,
   PRODUCTION_ORIGIN,
   robotsTxt,
   SITE_NAME,
@@ -346,7 +347,7 @@ function renderNotFoundPage(): string {
 
 export function renderSite(input: RenderSiteInput): Map<string, string> {
   const isProduction = input.environment === "production";
-  const lastMod = [
+  const lastMod = latestIso(
     input.epochs.latestRecordedAt,
     input.codebase.generatedAt,
     ...(input.codeHealth ? [input.codeHealth.generatedAt] : []),
@@ -358,7 +359,7 @@ export function renderSite(input: RenderSiteInput): Map<string, string> {
     ...(input.ciTimings ? [input.ciTimings.generatedAt] : []),
     ...(input.delivery ? [input.delivery.generatedAt] : []),
     ...(input.reviews ? [input.reviews.generatedAt] : []),
-  ].reduce((latest, value) => (value > latest ? value : latest));
+  );
   const referenceIso = input.referenceNowIso ?? lastMod;
   const unifiedMilestones = buildUnifiedMilestones({
     curated: input.milestones,

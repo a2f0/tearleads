@@ -255,9 +255,7 @@ export interface EngineWasmOrganizationMembership {
  * `sign_in_required` means that the engine needs the host to.
  */
 export type EngineWasmSessionStanding =
-  | "renewing"
-  | "sign_in_required"
-  | "usable";
+  "renewing" | "sign_in_required" | "usable";
 
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
@@ -375,7 +373,6 @@ export interface EngineWasmSyncMethods {
   syncQueryContainerProjections(
     containerIds: ReadonlyArray<string>,
     includeMetadataDocument?: boolean,
-    bypassCache?: boolean,
   ): EngineWasmSyncStatus;
   /** Reads the server's list of a document's attachments. */
   syncListDocumentAttachments(documentId: string): EngineWasmSyncStatus;

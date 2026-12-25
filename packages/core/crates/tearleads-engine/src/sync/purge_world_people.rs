@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::admin::policy_mutations_ops::{
     GroupPolicyUpdateContext, RemoveGroupMemberInput, build_remove_group_member_policy,
 };
-use crate::admin::policy_types::SignedPrincipalPolicyOutput;
+use crate::admin::policy_types::{PrincipalSigner, SignedPrincipalPolicyOutput};
 use crate::admin_policy_tests::snapshot_from_output;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, EVE, MEMBER_GRP as TEAM, MockRosterHttp, NOW_ISO, ORG_ID as ORG,
@@ -103,6 +103,30 @@ pub(super) fn remove_carol(people: &mut MockRosterHttp) {
     };
     let signer = alice.root_signer();
     let third = build_remove_group_member_policy(&mut TestRng(53), &signer, &removal).unwrap();
+    people.register_policy("group", TEAM, &[&first, &second, &third]);
+}
+
+/// Carol adds Dave to the team with her device. The folders do not say so yet.
+pub(super) fn carol_adds_dave(people: &mut MockRosterHttp) {
+    let [alice, carol, dave] = [&ALICE_, &CAROL_, &DAVE_].map(|person| &person.user);
+    let [first, second] = team_states();
+    let device_id = carol.device_signer_id();
+    let signer = PrincipalSigner {
+        device_id: &device_id,
+        signing_public_key: &carol.device_sig_pk,
+        signing_secret_key: &carol.device_sig_sk,
+        ..carol.root_signer()
+    };
+    let members = [(alice, "admin"), (carol, "admin")];
+    let added = (dave, "member");
+    let third = add_member(
+        &mut TestRng(54),
+        &signer,
+        &second,
+        &members,
+        added,
+        &carol.enc_sk,
+    );
     people.register_policy("group", TEAM, &[&first, &second, &third]);
 }
 

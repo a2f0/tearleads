@@ -31,8 +31,7 @@ type EmptyResponseStatus<Operation extends JsonResponseOperation> =
     : never;
 
 type SuccessStatus<Operation extends JsonResponseOperation> =
-  | BodyResponseStatus<Operation>
-  | EmptyResponseStatus<Operation>;
+  BodyResponseStatus<Operation> | EmptyResponseStatus<Operation>;
 
 type ResponseBodyForStatus<
   Operation extends JsonResponseOperation,

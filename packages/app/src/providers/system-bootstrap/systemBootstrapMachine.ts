@@ -13,12 +13,7 @@ import {
 // late result from an earlier run never lands after a reset or a newer run.
 
 export type SystemBootstrapStatus =
-  | "idle"
-  | "waiting"
-  | "running"
-  | "ready"
-  | "error"
-  | "awaiting-account";
+  "idle" | "waiting" | "running" | "ready" | "error" | "awaiting-account";
 
 /**
  * Whether a bootstrap in this status has neither completed nor a run in

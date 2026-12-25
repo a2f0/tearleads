@@ -57,10 +57,7 @@ export interface DocumentSearchInput {
 }
 
 export type DocumentSearchMatchField =
-  | "title"
-  | "structured"
-  | "attachment"
-  | "body";
+  "title" | "structured" | "attachment" | "body";
 
 export interface DocumentSearchSnippetSegment {
   readonly highlighted: boolean;
@@ -103,8 +100,7 @@ export interface DocumentSearchContainerRow {
 }
 
 export type DocumentSearchResultRow =
-  | DocumentSearchDocumentRow
-  | DocumentSearchContainerRow;
+  DocumentSearchDocumentRow | DocumentSearchContainerRow;
 
 export interface DocumentSearchResult {
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;

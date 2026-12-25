@@ -57,16 +57,17 @@ test("reloads recovery summary on engine sync-queues updates", async () => {
     }),
   );
 
-  await waitFor(() => expect(result.current.loaded).toBe(true));
+  // While the full summary is read, the hook shows the part that the slice has.
+  await waitFor(() => expect(result.current.summary.totalCount).toBe(1));
+  expect(result.current.partial).toBe(false);
   expect(reads).toBe(1);
-  expect(result.current.summary.totalCount).toBe(1);
 
   await act(async () => {
     mockEngine.emitSlice("sync-queues");
   });
 
-  await waitFor(() => expect(reads).toBe(2));
-  expect(result.current.summary.totalCount).toBe(2);
+  await waitFor(() => expect(result.current.summary.totalCount).toBe(2));
+  expect(reads).toBe(2);
 });
 
 test("drops stale out-of-order responses and resets when dbReady becomes false", async () => {

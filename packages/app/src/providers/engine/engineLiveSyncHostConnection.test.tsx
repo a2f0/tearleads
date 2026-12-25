@@ -141,6 +141,31 @@ test("the device going offline does not wait for a remote workflow", async () =>
   await waitFor(() => expect(host.onlineCalls()).toEqual([false]));
 });
 
+test("sync starts offline if the network goes while the start waits", async () => {
+  const host = await renderWithHostConnection({ syncEnabled: false });
+  const client = host.input.engineClient;
+  if (!client) throw new Error("expected an engine client");
+  let finish = () => {};
+  void enqueueClientWorkflow(
+    client,
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  host.rerender({ syncEnabled: true });
+  await settleEffects();
+  expect(host.dispatched).toEqual([]);
+
+  host.rerender({ online: false, syncEnabled: true });
+  finish();
+  await waitForStarted(host.dispatched);
+  expect(host.dispatched[0]).toMatchObject({ online: false });
+
+  host.rerender({ online: true, syncEnabled: true });
+  await waitFor(() => expect(host.onlineCalls()).toEqual([true]));
+});
+
 test("sync signed into while suspended starts when the app resumes", async () => {
   const host = await renderWithHostConnection({ syncEnabled: false });
   host.emit("suspended");
@@ -150,6 +175,23 @@ test("sync signed into while suspended starts when the app resumes", async () =>
 
   host.emit("resumed");
   await waitForStarted(host.dispatched);
+});
+
+test("sync that started offline goes online if the network is back by then", () => {
+  const starting = transitionEngineLiveSyncState(
+    INITIAL_ENGINE_LIVE_SYNC_STATE,
+    { target: makeTarget(), type: "inputs-changed" },
+  );
+  const started = transitionEngineLiveSyncState(starting.state, {
+    generation: 1,
+    online: false,
+    type: "start-succeeded",
+  });
+  expect(started.state).toMatchObject({ online: true, status: "active" });
+  expect(started.effects.at(-1)).toMatchObject({
+    online: true,
+    type: "set-online",
+  });
 });
 
 test("suspending while sync starts takes it offline once started", () => {
@@ -163,6 +205,7 @@ test("suspending while sync starts takes it offline once started", () => {
   });
   const started = transitionEngineLiveSyncState(suspended.state, {
     generation: 1,
+    online: true,
     type: "start-succeeded",
   });
   expect(started.state).toMatchObject({ online: false, status: "active" });

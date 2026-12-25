@@ -4,69 +4,15 @@ import {
   nameFunctionsByPosition,
   restoreFunctionNames,
 } from "./wasmFunctionOrder";
+import { buildWasm, nameSection, section, text } from "./wasmModuleFixture";
 import {
-  BinaryReader,
-  encodeVarUint32,
-  parseFunctionNameSubsection,
+  readFunctionNames as readNames,
+  readSections,
   WASM_MAGIC,
 } from "./wasmSectionReader";
 
-function text(value: string): number[] {
-  const bytes = Array.from(new TextEncoder().encode(value));
-  return [...encodeVarUint32(bytes.length), ...bytes];
-}
-
-function section(id: number, payload: readonly number[]): number[] {
-  return [id, ...encodeVarUint32(payload.length), ...payload];
-}
-
-function nameSection(names: ReadonlyMap<number, string>): number[] {
-  return section(0, [
-    ...text("name"),
-    ...section(0, text("module")),
-    ...section(1, [
-      names.size,
-      ...[...names].flatMap(([index, name]) => [index, ...text(name)]),
-    ]),
-  ]);
-}
-
-/** One imported function (index 0) and one defined function per body. */
-function buildWasm(
-  bodies: readonly (readonly number[])[],
-  lastSection: readonly number[],
-): Uint8Array {
-  return new Uint8Array([
-    ...WASM_MAGIC,
-    ...section(1, [2, 0x60, 0, 0, 0x60, 1, 0x7f, 0]),
-    ...section(2, [1, ...text("env"), ...text("log"), 0x00, 0]),
-    ...section(3, [
-      ...encodeVarUint32(bodies.length),
-      ...bodies.map((_, index) => index % 2),
-    ]),
-    ...section(10, [
-      ...encodeVarUint32(bodies.length),
-      ...bodies.flatMap((body) => [body.length, ...body]),
-    ]),
-    ...lastSection,
-  ]);
-}
-
 function readFunctionNames(bytes: Uint8Array): Map<number, string> {
-  const reader = new BinaryReader(bytes, WASM_MAGIC.length);
-  while (reader.remaining > 0) {
-    const id = reader.readByte();
-    const size = reader.readVarUint32();
-    const end = reader.position + size;
-    if (id === 0) {
-      const custom = new BinaryReader(bytes, reader.position, end);
-      if (custom.readString() === "name") {
-        return parseFunctionNameSubsection(bytes, custom.position, end);
-      }
-    }
-    reader.skip(size);
-  }
-  return new Map();
+  return readNames(bytes, readSections(bytes));
 }
 
 const FIRST_BODY = [0x00, 0x41, 1, 0x41, 2, 0x6a, 0x41, 3, 0x6a, 0x1a, 0x0b];

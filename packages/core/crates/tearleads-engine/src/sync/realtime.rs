@@ -404,7 +404,7 @@ impl RealtimeController {
     /// also means an overloaded hub, and after `1008` the reconnect's
     /// `POST /auth/ws-ticket` answers `401 session_refresh_required`.
     pub fn on_socket_close(&mut self, now_ms: u64) {
-        if matches!(self.state, RealtimeConnectionState::Closed) {
+        if !self.state.has_socket() {
             return;
         }
         let prev_attempts = state_pending_attempts(&self.state);

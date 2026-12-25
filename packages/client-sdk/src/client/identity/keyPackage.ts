@@ -73,8 +73,7 @@ export interface DeviceBackedIdentityKeyPackage {
 }
 
 export type IdentityKeyPackage =
-  | RootIdentityKeyPackage
-  | DeviceBackedIdentityKeyPackage;
+  RootIdentityKeyPackage | DeviceBackedIdentityKeyPackage;
 
 interface ParsedIdentityKeyPackage {
   readonly encapsulationKeyPair: EncapsulationKeyPair | null;

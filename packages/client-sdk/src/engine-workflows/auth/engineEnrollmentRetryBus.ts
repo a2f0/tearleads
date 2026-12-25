@@ -15,11 +15,7 @@ export interface DeferredEnrollmentTarget {
  * `left` did not end well because the user had left the sign-in.
  */
 export type RootLoginEnrollmentOutcome =
-  | "confirmed"
-  | "enrolled"
-  | "left"
-  | "removed"
-  | "unchanged";
+  "confirmed" | "enrolled" | "left" | "removed" | "unchanged";
 
 type DeferredEnrollmentListener = (
   target: DeferredEnrollmentTarget | null,

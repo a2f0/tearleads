@@ -270,9 +270,12 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
   a deploy keeps the live release's [page
   core](../../packages/app-web/README.md#the-page-core) for pages that are still
   loading),
-  while [`packages/website`](../../packages/website/) and
-  [`packages/metrics`](../../packages/metrics/) deploy `tearleads-website-<tier>`
-  and `tearleads-metrics-<tier>` as scriptless static asset Workers.
+  while [`packages/website`](../../packages/website/) deploys
+  `tearleads-website-<tier>` with
+  [`missingFileWorker.ts`](../../packages/website/src/worker/missingFileWorker.ts),
+  which keeps a missing file's 404 out of caches, and
+  [`packages/metrics`](../../packages/metrics/) deploys
+  `tearleads-metrics-<tier>` as a scriptless static asset Worker.
 - `terraform/stacks/<tier>/postgres` owns the tier's PlanetScale Postgres and
   Hyperdrive configuration, `terraform/stacks/<tier>/storage` its R2 blob
   bucket and API credentials, and `terraform/stacks/<tier>/edge` the custom
