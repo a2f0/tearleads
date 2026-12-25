@@ -14,6 +14,7 @@ import type {
   EngineWasmCalendarItem,
   EngineWasmContainerInput,
   EngineWasmContainerSummary,
+  EngineWasmDocumentAvatar,
   EngineWasmDocumentSummary,
   EngineWasmMigrateResult,
   EngineWasmReadDocumentResult,
@@ -67,6 +68,7 @@ export interface EngineDocumentHistoryItem {
 }
 
 export interface EngineContactSummary {
+  readonly avatar?: EngineWasmDocumentAvatar | null;
   readonly localId: string;
   readonly documentId: string | null;
   readonly containerId: string | null;

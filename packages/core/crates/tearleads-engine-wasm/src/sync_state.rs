@@ -85,7 +85,7 @@ impl WasmSyncDriverState {
         !self.http_ops.is_empty()
     }
 
-    fn ops(&self) -> impl Iterator<Item = &PendingHttpOp> {
+    pub(crate) fn ops(&self) -> impl Iterator<Item = &PendingHttpOp> {
         self.http_ops.iter().map(|flight| &flight.op)
     }
 
@@ -385,10 +385,15 @@ impl WasmSyncDriverState {
 
     /// Consumes the matching in-flight HTTP operation.
     pub(crate) fn take_matching_http(&mut self, request_id: u64) -> Option<PendingHttpOp> {
-        let idx = self
-            .http_ops
-            .iter()
-            .position(|flight| flight.op.request_id() == request_id)?;
+        self.take_http_where(|op| op.request_id() == request_id)
+    }
+
+    /// Consumes the first in-flight HTTP operation matching `pred`.
+    pub(crate) fn take_http_where(
+        &mut self,
+        mut pred: impl FnMut(&PendingHttpOp) -> bool,
+    ) -> Option<PendingHttpOp> {
+        let idx = self.http_ops.iter().position(|flight| pred(&flight.op))?;
         Some(self.http_ops.remove(idx).op)
     }
 

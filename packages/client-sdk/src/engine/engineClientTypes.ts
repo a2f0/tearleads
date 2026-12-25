@@ -101,6 +101,14 @@ export interface EngineClient {
    * each time the engine retries.
    */
   onPaymentRequired?(listener: (organizationId: string) => void): () => void;
+  /**
+   * Fires after each batch of canonical slice invalidations is processed,
+   * without forcing a `getSliceSnapshot` read for callers that only need a
+   * refresh signal.
+   */
+  onSlicesInvalidated?(
+    listener: (slices: ReadonlyArray<EngineSliceId>) => void,
+  ): () => void;
   onSyncStatus(listener: (status: EngineWasmSyncStatus) => void): () => void;
   onSyncError(listener: (message: string) => void): () => void;
   onSyncTrace?(listener: (message: string) => void): () => void;

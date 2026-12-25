@@ -1,10 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
-  createEnrollmentTestEngine,
   createRootShell,
-  ENROLLMENT_API_BASE_URL,
-  ENROLLMENT_USER_ID,
-} from "../../../test/helpers/client/enrollmentTestEngine";
+  createSignInTestEngine,
+  SIGN_IN_API_BASE_URL,
+  SIGN_IN_USER_ID,
+} from "../../../test/helpers/client/signInTestEngine";
 import { loginViaEngine, registerViaEngine } from "./engineAuthActions";
 import { ensureAuthenticatedEngineSyncSession } from "./engineAuthSessionHelpers";
 import { startEngineDevicePairing } from "./engineDevicePairingStart";
@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 async function install() {
-  const engine = createEnrollmentTestEngine([{ kind: "enrolled" }]);
+  const engine = createSignInTestEngine();
   const tearleads = await createRootShell({ engine: engine.client });
   cleanups.push(() => tearleads.dispose());
   const dispatched = spyOn(engine.client, "dispatch");
@@ -36,19 +36,19 @@ async function install() {
 test("no sign-in begins while the user keeps the app offline", async () => {
   const { asked, client, engine, tearleads } = await install();
   const signIn = () =>
-    loginViaEngine(client, tearleads, ENROLLMENT_API_BASE_URL, {
+    loginViaEngine(client, tearleads, SIGN_IN_API_BASE_URL, {
       addDevice: true,
     });
   tearleads.network.setMode("offline");
   expect(await signIn()).toBe(false);
   expect(asked()).toEqual([]);
-  expect(engine.signInKeys).toEqual([]);
+  expect(engine.signIns).toEqual([]);
   // Nothing was refused, so the page has only the missing network to name.
   expect(tearleads.session.snapshot.signInRefusal).toBeNull();
 
   tearleads.network.setMode("automatic");
   expect(await signIn()).toBe(true);
-  expect(engine.signInKeys[0]).toBe("root");
+  expect(engine.signIns).toHaveLength(1);
 });
 
 test("no account and no pairing begins while the user keeps the app offline", async () => {
@@ -57,13 +57,13 @@ test("no account and no pairing begins while the user keeps the app offline", as
   const registered = await registerViaEngine(
     client,
     tearleads,
-    ENROLLMENT_API_BASE_URL,
+    SIGN_IN_API_BASE_URL,
     { acceptedLegalTermsVersion: "1" },
   );
   expect(registered).toBeNull();
   const account = {
     any: true,
-    apiBaseUrl: ENROLLMENT_API_BASE_URL,
+    apiBaseUrl: SIGN_IN_API_BASE_URL,
     tearleads,
   };
   expect(await startEngineDevicePairing(client, undefined, account)).toEqual({
@@ -79,7 +79,7 @@ for (const online of [true, false]) {
     tearleads.session.setContext({
       authToken: "tok-1",
       isAuthenticated: true,
-      userId: ENROLLMENT_USER_ID,
+      userId: SIGN_IN_USER_ID,
     });
     // An engine that has just opened has no session yet.
     dispatched.mockImplementation(async ({ method }) => {
@@ -91,7 +91,7 @@ for (const online of [true, false]) {
     tearleads.network.setMode(online ? "automatic" : "offline");
     await ensureAuthenticatedEngineSyncSession(
       client,
-      ENROLLMENT_API_BASE_URL,
+      SIGN_IN_API_BASE_URL,
       tearleads,
     );
     const starts = dispatched.mock.calls

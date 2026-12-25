@@ -1,10 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  extractDocumentSearchWithRust,
-  projectDocumentWithRust,
-  readStringFieldValues,
-} from "../../utils/rustDocumentProjector";
+import { readStringFieldValues } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 /**
@@ -63,11 +58,9 @@ export function readPasscodeFieldValues(
 
 export const passcodeDocumentProjectorDefinition = {
   createLabel: "Passcode",
-  extractCalendarItems: extractDocumentCalendarWithRust,
-  extractSearchText: extractDocumentSearchWithRust,
+  hasCalendarItems: true,
   kind: PASSCODE_DOCUMENT_KIND,
   label: "passcode",
-  project: projectDocumentWithRust,
   searchAliases: ["passcodes"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

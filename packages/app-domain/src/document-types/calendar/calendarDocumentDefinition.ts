@@ -1,9 +1,6 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import { DocumentValueKind } from "@tearleads/core";
 import {
-  extractDocumentCalendarWithRust,
-  extractDocumentSearchWithRust,
-  projectDocumentWithRust,
   readStringFieldValues,
   validateDocumentValueWithRust,
 } from "../../utils/rustDocumentProjector";
@@ -41,11 +38,9 @@ export function readCalendarFieldValues(
 
 export const calendarDocumentProjectorDefinition = {
   createLabel: "Calendar",
-  extractCalendarItems: extractDocumentCalendarWithRust,
-  extractSearchText: extractDocumentSearchWithRust,
+  hasCalendarItems: true,
   kind: CALENDAR_DOCUMENT_KIND,
   label: "calendar",
-  project: projectDocumentWithRust,
   searchAliases: ["calendars"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

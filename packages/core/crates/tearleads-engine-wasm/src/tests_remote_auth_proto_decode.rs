@@ -116,8 +116,11 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
     let login_explicit =
         decode_remote_auth_workflow_request(&req_with(RemoteAuthWorkflowOperation::Login, |r| {
             r.user_id = Some("u-explicit".to_owned());
-            r.signing_public_key = Some(vec![7, 8]);
-            r.signing_secret_key = Some(vec![9, 10]);
+            r.root_keys = Some(sample_root_keys());
+            r.descriptor = Some(RemoteDeviceDescriptor {
+                platform: RemoteDevicePlatform::Desktop.into(),
+                os: Some("macOS 15".to_owned()),
+            });
             r.challenge_hex = Some("deadbeef".to_owned());
             set_recovery_two_factor(r, "tf-dev-tok");
         }))
@@ -134,9 +137,26 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
         panic!("expected Login");
     };
     assert_eq!(offer.user_id.as_deref(), Some("u-explicit"));
-    assert!(!offer.add_device);
-    let (public, secret) = offer.root_key.expect("root key preserved");
-    assert_eq!((public, secret.to_vec()), (vec![7_u8, 8], vec![9_u8, 10]));
+    assert!(!offer.add_device && !offer.sign_in_only);
+    let kept = offer.root_keys.expect("root keys preserved");
+    assert_eq!(
+        kept.signing_public_key,
+        sample_root_keys().signing_public_key
+    );
+    assert_eq!(
+        *kept.signing_secret_key,
+        sample_root_keys().signing_secret_key
+    );
+    assert_eq!(
+        kept.recovery_public_key,
+        sample_root_keys().recovery_public_key
+    );
+    assert_eq!(
+        *kept.recovery_secret_key,
+        sample_root_keys().recovery_secret_key
+    );
+    let described = offer.descriptor.expect("descriptor preserved");
+    assert_eq!(described.os.as_deref(), Some("macOS 15"));
     assert_eq!(challenge_hex.as_deref(), Some("deadbeef"));
     let tf_decoded = two_factor.expect("two_factor preserved");
     assert_eq!(tf_decoded.code.as_str(), "654321");
@@ -152,6 +172,7 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
     let login_offered =
         decode_remote_auth_workflow_request(&req_with(RemoteAuthWorkflowOperation::Login, |r| {
             r.add_device = true;
+            r.sign_in_only = true;
             r.root_signing_key_fingerprint = Some("fp-root".to_owned());
             r.install_session = Some(true);
         }))
@@ -164,9 +185,9 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
     else {
         panic!("expected Login");
     };
-    assert!(offer.add_device);
+    assert!(offer.add_device && offer.sign_in_only);
     assert_eq!(offer.root_fingerprint.as_deref(), Some("fp-root"));
-    assert!(offer.root_key.is_none());
+    assert!(offer.root_keys.is_none());
     assert_eq!(install_session, Some(true));
 }
 
@@ -409,12 +430,9 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.target_device_id = Some("d-1".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |_| {}));
         }),
-        // Missing root_keys on Register and EnrollDevice
+        // Missing root_keys on Register
         req_with(RemoteAuthWorkflowOperation::Register, |r| {
             r.accepted_legal_terms_version = Some("2026-01".to_owned());
-        }),
-        req_with(RemoteAuthWorkflowOperation::EnrollDevice, |r| {
-            r.user_id = Some("u-1".to_owned());
         }),
         // two_factor_method = 0 on disable and regenerate
         req_with(RemoteAuthWorkflowOperation::TwoFactorDisable, |r| {
@@ -437,12 +455,16 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
                 single_use_device_token: false,
             });
         }),
-        // Login with half a root key
+        // Login with half a root key, or without the recovery key
         req_with(RemoteAuthWorkflowOperation::Login, |r| {
-            r.signing_public_key = Some(vec![1; 4]);
+            let mut keys = sample_root_keys();
+            keys.signing_secret_key.clear();
+            r.root_keys = Some(keys);
         }),
         req_with(RemoteAuthWorkflowOperation::Login, |r| {
-            r.signing_secret_key = Some(vec![1; 4]);
+            let mut keys = sample_root_keys();
+            keys.recovery_secret_key.clear();
+            r.root_keys = Some(keys);
         }),
     ];
 

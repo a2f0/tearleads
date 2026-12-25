@@ -11,7 +11,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_proto::engine::v1::{GetOrganizationRootRequest, GetOrganizationRootResponse};
 
 use crate::WasmEngineState;
@@ -27,6 +26,7 @@ use crate::tests_live_sync_fixtures::{
 };
 use crate::tests_mutations::ROOT_ID as LIVE_ROOT;
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::tests_remote_pairing_fixtures::RootKeys;
 use crate::tests_remote_reset::{enroll_test_device, pin_founder};
 use crate::tests_session_root::{
     answer_projection, ask_root as ask_root_for, name_root, pin_identity, refused_batch,
@@ -51,7 +51,7 @@ const CLAIM_TOKEN: &str = "claim-session-root-0123456789abcdef";
 
 /// Signs in; the server names `served_root`. Returns what the page is told.
 fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: &str) -> Value {
-    let (public, private) = ml_dsa87_keygen(&[0x31_u8; 32]).unwrap();
+    let keys = RootKeys::new();
     let started = call_ok(
         host,
         state,
@@ -60,15 +60,17 @@ fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: 
             "operation": "login",
             "claimToken": CLAIM_TOKEN,
             "installSession": true,
-            "signingPublicKeyBase64": encode_canonical_base64(&public),
-            "signingSecretKeyBase64": encode_canonical_base64(&private),
+            "signInOnly": true,
+            "signingPublicKeyBase64": keys.verify,
+            "signingSecretKeyBase64": keys.sign,
+            "recoveryPublicKeyBase64": keys.encap,
+            "recoverySecretKeyBase64": keys.decap,
         }),
     );
-    let (challenge, _, _, _) = first_http(&started);
     let verifying = deliver_json(
         host,
         state,
-        challenge,
+        first_http(&started).0,
         200,
         &json!({ "challenge": "a".repeat(64) }),
     );
@@ -83,12 +85,13 @@ fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: 
             "organizationId": ORG, "rootContainerId": served_root, "isRoot": false
         }),
     );
-    let workflow_id = done["lastWorkflowResult"]["requestId"].as_u64().unwrap();
     let claimed = call_ok(
         host,
         state,
         "takeRemoteWorkflowResult",
-        &json!({ "workflowId": workflow_id, "claimToken": CLAIM_TOKEN }),
+        &json!({
+            "workflowId": done["lastWorkflowResult"]["requestId"], "claimToken": CLAIM_TOKEN
+        }),
     );
     claimed["data"].clone()
 }

@@ -65,6 +65,8 @@ export interface WorkflowDispatch<
   readonly signal?: AbortSignal | undefined;
   /** See {@link EngineRemoteWorkflowOptions.mayStart}. */
   readonly mayStart?: (() => boolean) | undefined;
+  /** See {@link EngineRemoteWorkflowOptions.onStarted}. */
+  readonly onStarted?: (() => void) | undefined;
   readonly timeoutMs?: number | undefined;
 }
 
@@ -180,6 +182,9 @@ async function runWorkflowAttempt<
         ? findMatchingResult(start.status, null, consumed, match)
         : null) ??
       findMatchingBufferedResult(bufferedStatuses, startedId, consumed, match);
+    if (!early || early.ok) {
+      input.onStarted?.();
+    }
     if (early) return await finish(take(early));
     if (wasDroppedWhileStarting(bufferedStatuses, startedId)) {
       throw workflowDroppedError(operationLabel);

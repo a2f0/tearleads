@@ -3,17 +3,13 @@ import type {
   DocumentProjection,
   DocumentRowSummary,
 } from "@tearleads/client-sdk";
-import { envFileDocumentProjectorDefinition } from "./envFileDocumentDefinition";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
 
 function project(
   structuredFields: Record<string, string>,
   rows: DocumentRowSummary[],
 ): DocumentProjection {
-  const projector = envFileDocumentProjectorDefinition.project;
-  if (!projector) {
-    throw new Error("env file projector is not defined");
-  }
-  return projector({
+  return projectDocumentWithRust({
     documentKind: "env_file",
     structuredFields,
     text: "",

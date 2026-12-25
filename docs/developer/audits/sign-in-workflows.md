@@ -45,9 +45,8 @@ zero afterwards.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |
-| Both root key pairs | `register`, `enrollDevice` | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts:83`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
+| Both root key pairs | `register`, and `login` whenever the identity holds them. The engine uses them only [where no device signs in](../user-device-state.md#sign-in) | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
 | Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where no device was ever enrolled, or past the limits of the device list ([who signs](../user-device-pairing.md#changing-the-users-devices)) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
-| Root signing key | `login`, whenever the identity holds it. The engine uses it only [where no device signs in](../user-device-state.md#sign-in) | `dispatchEngineLoginWorkflow` in [`engineAuthLoginHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthLoginHelpers.ts) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
 | Seed phrase | `recoverWithSeedPhrase` | `recoverEngineWithSeedPhrase` (`enginePairingAndDevices.ts`) |
@@ -71,7 +70,6 @@ the rest undone.
 
 | Step | What the page decides |
 | --- | --- |
-| `ensureRootLoginDeviceEnrolled` (`:324`) | Whether to enroll after a sign-in. It skips the engine's chain read when the head in the login answer equals the stored one, then rotates the personal organization when the user has more than one key epoch, and ignores a failure |
 | `removeEngineDevice` (`engineDevicesAndTwoFactor.ts:253`) | Removes the device, then asks for the rotation in a second call |
 | `registerViaEngine` ([`engineAuthActions.ts:362`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthActions.ts)) | Registers, signs in with the returned challenge, then records the account |
 | Session renewal and logout | Which session is still wanted, and how long to wait. No keys |
@@ -108,7 +106,7 @@ wrote itself.
 | `finishDevicePairing` | Refused, even on a new install: the chain must contain the state the approving device named, under a tag keyed by the nonce in the pairing code ([`device_pairing.rs:389`](../../../packages/core/crates/tearleads-engine/src/auth/device_pairing.rs)) | Refused |
 | `inspectDevicePairing` | Nothing to replay | Refused: the keys must match the commitment in the code |
 | `login`, `twoFactorSetup`, `twoFactorEnable` | A signature names the API's origin, the key and one challenge, so it is no use elsewhere | The user id, organization and root folder are the server's word. A user id that disagrees with the pinned key is refused. The sync lane only acts on a named root folder that it has already synced |
-| Skipping enrollment | The server can repeat an old head and hide a newer one. That is withholding, which no client can detect | The same |
+| Skipping the enrollment check of `login` | The server can repeat an old head and hide a newer one. That is withholding, which no client can detect | The same |
 | `flushPersonalOrgRotation` | Policies and containers are compared with their checkpoints. A fresh install has the documented cold-start limit | Refused |
 | `importVerifiedUser` | Keys never change, so there is no older answer | Refused for a link, which carries the fingerprint. Without one, refused unless the verified policies of the caller's organization name the same identity. It is then pinned as `observed`, which is not enough to add a contact or a new member |
 | `listSessions`, `twoFactorStatus` | The server can hide a session or misreport the status | The same. Nothing is signed or wrapped from either |
@@ -153,7 +151,7 @@ Neither happens in the app today:
   app or the SDK sends that.
 - **The personal rotation is tried once.** If it fails, or the page closes first,
   the engine keeps a marker, but reads it only when the page sends the operation
-  again. Short of removing another device, only `ensureRootLoginDeviceEnrolled`
+  again. Short of removing another device, only the enrollment after a sign-in
   does that after the removal. It
   runs for identities that hold root keys, and returns early when the stored head
   equals the server's, as it does on the install that removed the device. An
@@ -281,9 +279,11 @@ changing too.
    to the local identity registry, while loading a saved one (stored with
    authenticated encryption) is not checked again at the start. A
    pairing session needs state in the worker, so it waits for step 9.
-8. **Sign-in and removal as single operations.** The engine picks the key (done),
-   signs in, enrolls and rotates. Removal includes its rotation and its retry.
-   The page keeps only the outcome. Changes the shared files.
+8. **Sign-in and removal as single operations.** Done for the sign-in: the engine
+   picks the key, signs in, adds the install to the devices, and
+   [repeats that](../client-sdk/runtime-behavior.md) if it failed for a passing
+   reason. The page keeps only the outcome. Still open: removal includes its
+   rotation and its retry. Changes the shared files.
 9. **Keep root keys in the worker.** The service from step 7 holds them for the
    open identity, and calls name that identity instead of carrying keys. One PR
    each for registration and sign-in, for devices, for two-factor, and for the

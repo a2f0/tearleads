@@ -18,7 +18,7 @@ Supported package entry points:
 | Entry point | Use for |
 | --- | --- |
 | `@tearleads/client-sdk` | [`Tearleads`](../../../packages/client-sdk/src/Tearleads.ts) type contract, [`createEngineRuntimeShell`](../../../packages/client-sdk/src/client/runtime/engineRuntimeShell.ts), reactive Rust [`EngineClient`](../../../packages/client-sdk/src/engine/engineClientTypes.ts) (`createEngineClient`, `createBrowserRustEngineClient`, `createWorkerEngineTransport`, `createDirectEngineTransport`, `createRemoteEngineTransport`, `remoteEngineOpenParams`), database-free identity key factories (`createEngineIdentityKeys`, `createBrowserEngineIdentityKeys`, `createNativeEngineIdentityKeys`), local keyring factories (`createBrowserLocalKeyring`, `createPinCodeBrowserLocalKeyring`, `createNativeBridgeWrappingKeyKeystore`), encrypted blob stores (`createBlobStore`, `createEncryptedBlobStore`, `createCoLocatedRustBlobStore`, `createMemoryBlobStore`), [`Thumbnails`](../../../packages/client-sdk/src/client/blobs/thumbnails.ts) facade and thumbnail helpers (`BLOB_THUMBNAIL_EDGES`, `BLOB_THUMBNAIL_MAX_SOURCE_BYTES`, `blobThumbnailSourceType`, `reportedThumbnailSourceType`, `reportedThumbnailRefusal`), billing/purchase capabilities, document/calendar/search/env-file contracts, backup header/conflict helpers, and typed error contracts |
-| `@tearleads/client-sdk/engine-workflows` | React-free typed workflow facades and stores over `EngineClient` ([`engine-workflows/index.ts`](../../../packages/client-sdk/src/engine-workflows/index.ts)): auth, registration, session renewal, deferred device-enrollment retry, the session's verified root folder, key rotation after a device removal, device pairing, two-factor, organization read models and policy/group mutations, container sharing, document stores/queries/history/blame, store-subscription restore provisioning, and purged-organization recovery |
+| `@tearleads/client-sdk/engine-workflows` | React-free typed workflow facades and stores over `EngineClient` ([`engine-workflows/index.ts`](../../../packages/client-sdk/src/engine-workflows/index.ts)): auth, registration, session renewal, the session's verified root folder, key rotation after a device removal, device pairing, two-factor, organization read models and policy/group mutations, container sharing, document stores/queries/history/blame, store-subscription restore provisioning, and purged-organization recovery |
 | `@tearleads/client-sdk/sqlite` | Co-located browser Rust engine coordinator ([`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts)), worker host and protocol ([`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts)), OPFS SAH-pool blob store ([`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts)), OPFS cleanup (`purgeOpfsSqliteDatabase`, `wipeOpfsStorage`), storage persistence policies, and database busy/unavailable classification (`classifyDatabaseFailure`, `retryWhileDatabaseBusy`, `isDatabaseTransactionBusyError`) |
 | `@tearleads/client-sdk/sqlite/engine-worker.js` | Self-contained co-located Rust engine Dedicated Worker module served by browser hosts |
 | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | SQLite3 Multiple Ciphers WebAssembly asset served beside `engine-worker.js` |
@@ -77,6 +77,21 @@ lists the documents that the device holds. Choose by what the caller shows:
 - `digestEngineDocumentFolders` says how many documents each container holds and
   whether they changed, without reading them
   ([fingerprints](device-first/architecture.md#layer-a--localprojectionstore)).
+- Projected list rows and document metadata carry an optional
+  `avatar?: DocumentListAvatar`
+  ([`documentSummary.ts`](../../../packages/client-sdk/src/data/documents/documentSummary.ts),
+  re-exported from `@tearleads/client-sdk`) once the chosen avatar attachment's
+  bytes are on this device: `DocumentSummary`, `ContainerItemRow`,
+  `DocumentSearchDocumentRow`, and `DocumentInfo.local`. Document projector
+  definitions set `readsAttachments?: boolean`
+  ([`documentKindTypes.ts`](../../../packages/client-sdk/src/data/documents/documentKindTypes.ts))
+  when projection needs attachment metadata (such as avatar slot selection).
+- [`subscribeEngineSliceInvalidations`](../../../packages/client-sdk/src/engine-workflows/engineSliceUpdates.ts)
+  (from `@tearleads/client-sdk/engine-workflows`, backed by
+  `EngineClient.onSlicesInvalidated`) lets list, search, and info views observe
+  canonical slice invalidation batches without forcing a `getSliceSnapshot`
+  read, so document writes and hydrated attachments refresh views without
+  triggering on thumbnail-only writes or empty sync status ticks.
 
 ## Local Document Indexes
 

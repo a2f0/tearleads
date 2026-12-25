@@ -1,8 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import {
-  projectDocumentWithRust,
-  readStringFieldValues,
-} from "../../utils/rustDocumentProjector";
+import { readStringFieldValues } from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -64,7 +61,6 @@ export const medicationDocumentProjectorDefinition = {
   createLabel: "Medication",
   kind: MEDICATION_DOCUMENT_KIND,
   label: "medication",
-  project: projectDocumentWithRust,
   searchAliases: ["medications"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

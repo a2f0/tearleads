@@ -35,3 +35,27 @@ export function subscribeEngineSliceUpdates<K extends EngineSliceId>(
     params,
   );
 }
+
+/**
+ * Subscribes to engine slice invalidation batches that include every slice in
+ * `requiredSlices`, without forcing a `getSliceSnapshot` read.
+ *
+ * Falls back to {@link subscribeEngineSliceUpdates} on `requiredSlices[0]`
+ * when `client.onSlicesInvalidated` is unavailable (e.g. minimal test doubles).
+ */
+export function subscribeEngineSliceInvalidations(
+  client: EngineClient,
+  requiredSlices: readonly [EngineSliceId, ...EngineSliceId[]],
+  onChange: () => void,
+): () => void {
+  if (typeof client.onSlicesInvalidated === "function") {
+    return client.onSlicesInvalidated((slices) => {
+      if (requiredSlices.every((slice) => slices.includes(slice))) {
+        onChange();
+      }
+    });
+  }
+  return subscribeEngineSliceUpdates(client, requiredSlices[0], () => {
+    onChange();
+  });
+}

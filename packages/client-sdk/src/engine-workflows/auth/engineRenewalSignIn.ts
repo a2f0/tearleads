@@ -1,11 +1,7 @@
 import type { EngineShellSessionRenewalResult } from "../../client";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { readRecordField } from "../engineRemoteWorkflow";
-import {
-  runEngineRenewalLogin,
-  settleEngineSignIn,
-} from "./engineAuthLoginHelpers";
+import { signInRefusalOf, signInWithEngine } from "./engineAuthLoginHelpers";
 import {
   buildRenewedSessionContext,
   settleEngineRenewal,
@@ -42,36 +38,25 @@ export async function renewSessionViaEngine(
   }
   // The engine may still renew before this sign-in gets its turn. Both work:
   // the later one replaces the other, at the cost of one more sign-in.
-  const login = await runEngineRenewalLogin({
-    apiBaseUrl,
-    client,
-    identitySnapshot,
-    twoFactorDeviceToken: previous.twoFactorDeviceToken,
-    userId: previous.userId,
-  });
+  // Nobody asked for it, so it neither adds this install nor has a second factor.
+  let data: Readonly<Record<string, unknown>>;
+  try {
+    data = await signInWithEngine({
+      apiBaseUrl,
+      client,
+      isCurrent,
+      tearleads,
+      userId: previous.userId,
+    });
+  } catch (error: unknown) {
+    if (!isCurrent()) {
+      return null;
+    }
+    return { signInRefusal: signInRefusalOf(error), status: "refused" };
+  }
   if (!isCurrent()) {
     return null;
   }
-  if (!login.ok) {
-    return { signInRefusal: login.signInRefusal, status: "refused" };
-  }
-  const settled =
-    readRecordField(login.data, "usedEnrolledDeviceKey") !== true
-      ? await settleEngineSignIn({
-          apiBaseUrl,
-          client,
-          data: login.data,
-          identitySnapshot,
-          isCurrent,
-          tearleads,
-        })
-      : login;
-  if (!isCurrent()) {
-    return null;
-  }
-  if (!settled.ok) {
-    return { signInRefusal: settled.signInRefusal, status: "refused" };
-  }
-  const context = buildRenewedSessionContext(previous, settled.data);
+  const context = buildRenewedSessionContext(previous, data);
   return context ? { context, status: "renewed" } : { status: "refused" };
 }

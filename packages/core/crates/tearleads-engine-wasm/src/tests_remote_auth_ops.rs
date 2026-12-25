@@ -119,6 +119,7 @@ pub(super) fn deliver_json(
 fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_device() {
     let (host, mut state) = setup_sync(false);
     let (root_pub, root_priv) = ml_dsa87_keygen(&[0x31_u8; 32]).unwrap();
+    let (recovery_pub, recovery_priv) = ml_kem1024_keygen(&[0x32_u8; 64]).unwrap();
     let root_fp = hex_lower(&sha256_bytes(&root_pub));
 
     // Security check: login MUST reject missing claimToken before emitting HTTP.
@@ -130,6 +131,8 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
             "operation": "login",
             "signingPublicKeyBase64": encode_canonical_base64(&root_pub),
             "signingSecretKeyBase64": encode_canonical_base64(&root_priv),
+            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_pub),
+            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_priv),
         }),
     );
     assert_eq!(no_token["ok"], false);
@@ -145,6 +148,8 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
             "claimToken": CLAIM_TOKEN,
             "signingPublicKeyBase64": encode_canonical_base64(&root_pub),
             "signingSecretKeyBase64": encode_canonical_base64(&root_priv),
+            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_pub),
+            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_priv),
         }),
     );
     let (req1, m1, u1, _) = first_http(&step1);
@@ -178,6 +183,7 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
             "isRoot": false
         }),
     );
+    let done = refuse_enrollment(&host, &mut state, &done);
     assert_eq!(done["authenticated"], true);
     let wf = &done["lastWorkflowResult"];
     assert_eq!(wf["ok"], true);
@@ -185,7 +191,6 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
     assert!(wf["data"].get("token").is_none());
     assert!(wf["data"].get("wsTicket").is_none());
     assert!(wf["data"].get("twoFactorDeviceToken").is_none());
-    assert_eq!(wf["data"]["usedEnrolledDeviceKey"], false);
 
     let wf_id = wf["requestId"].as_u64().unwrap();
     let claimed = call_ok(
@@ -211,6 +216,19 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
     let logout_done = deliver_json(&host, &mut state, lreq, 200, &json!({ "loggedOut": true }));
     assert_eq!(logout_done["authenticated"], false);
     assert_eq!(logout_done["lastWorkflowResult"]["data"]["loggedOut"], true);
+}
+
+/// Refuses to add the install to the account that the root key has just opened. The sign-in
+/// stands without that.
+pub(super) fn refuse_enrollment(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    signed_in: &Value,
+) -> Value {
+    let (request_id, _, url, _) = first_http(signed_in);
+    assert!(url.contains("/auth/device-states/"), "{url}");
+    let refusal = json!({ "error": "refused" });
+    deliver_json(host, state, request_id, 403, &refusal)
 }
 
 /// Saves an active enrollment for `u-1` with real device keys, returning the
@@ -287,14 +305,7 @@ fn remote_auth_login_with_enrolled_device_key() {
         200,
         &json!({ "authenticated": true, "userId": "u-1", "token": "tok-dev-9" }),
     );
-    assert_eq!(
-        device_done["lastWorkflowResult"]["data"]["usedEnrolledDeviceKey"],
-        true
-    );
-    assert_eq!(
-        device_done["lastWorkflowResult"]["data"]["deviceId"],
-        "dev-enrolled-9"
-    );
+    assert_eq!(device_done["lastWorkflowResult"]["ok"], true);
 }
 
 #[test]

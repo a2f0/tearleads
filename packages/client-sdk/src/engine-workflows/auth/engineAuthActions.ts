@@ -14,11 +14,7 @@ import {
 } from "../engineRemoteWorkflow";
 import type { ProvisionedSystemContainerSpec } from "../org/defaultProvisionedSystemContainers";
 import { DEFAULT_PROVISIONED_SYSTEM_CONTAINERS } from "../org/defaultProvisionedSystemContainers";
-import {
-  dispatchEngineLoginWorkflow,
-  settleEngineSignIn,
-  signInRefusalOf,
-} from "./engineAuthLoginHelpers";
+import { signInRefusalOf, signInWithEngine } from "./engineAuthLoginHelpers";
 import {
   applyAuthenticatedEngineSession,
   buildRootKeysFromIdentity,
@@ -62,23 +58,8 @@ async function finalizeEngineLogin(
   client: EngineClient,
   tearleads: Tearleads,
   apiBaseUrl: string,
-  signedIn: Readonly<Record<string, unknown>>,
-  isCurrent: () => boolean,
+  data: Readonly<Record<string, unknown>>,
 ): Promise<boolean> {
-  let data = signedIn;
-  if (tearleads.identity.signingKeyPair !== null) {
-    const settled = await settleEngineSignIn({
-      apiBaseUrl,
-      client,
-      data,
-      identitySnapshot: tearleads.identity.snapshot,
-      isCurrent,
-      tearleads,
-    });
-    if (!isCurrent()) return false;
-    if (!settled.ok) return failEngineLogin(tearleads, settled.signInRefusal);
-    data = settled.data;
-  }
   const applied = applyAuthenticatedEngineSession(tearleads, data);
   const resolvedUserId = readNonEmptyString(readRecordField(data, "userId"));
   if (applied && resolvedUserId) {
@@ -121,21 +102,14 @@ export async function loginViaEngine(
     if (!resolveCanonicalApiOrigin(apiBaseUrl)) {
       throw new Error("Missing or invalid API base URL");
     }
-    await ensureUnauthenticatedEngineSyncActive(
-      client,
-      apiBaseUrl,
-      identitySnapshot.signingFingerprint,
-    );
-    if (!isCurrent()) {
-      return false;
-    }
-    data = await dispatchEngineLoginWorkflow({
+    data = await signInWithEngine({
       addDevice: options.addDevice,
+      apiBaseUrl,
       challengeHex: options.challengeHex,
       client,
-      identitySnapshot,
+      isCurrent,
+      tearleads,
       twoFactor: mapSessionTwoFactorInput(options.twoFactor),
-      twoFactorDeviceToken: tearleads.session.snapshot.twoFactorDeviceToken,
       userId: tearleads.session.userId,
     });
   } catch (error: unknown) {
@@ -148,7 +122,7 @@ export async function loginViaEngine(
   if (!isCurrent()) {
     return false;
   }
-  return finalizeEngineLogin(client, tearleads, apiBaseUrl, data, isCurrent);
+  return finalizeEngineLogin(client, tearleads, apiBaseUrl, data);
 }
 
 export interface LogoutRemoteViaEngineOptions {
@@ -369,11 +343,6 @@ export async function registerViaEngine(
   let data: Readonly<Record<string, unknown>>;
   try {
     refuseIfKeptOffline(tearleads, "register");
-    await ensureUnauthenticatedEngineSyncActive(
-      client,
-      apiBaseUrl,
-      identitySnapshot.signingFingerprint,
-    );
     data = await runEngineRemoteAuthWorkflow(
       client,
       buildRegisterWorkflowRequest(
@@ -381,6 +350,14 @@ export async function registerViaEngine(
         rootKeys,
         engineLocalRootContainerId(tearleads),
       ),
+      {
+        beforeStart: () =>
+          ensureUnauthenticatedEngineSyncActive(
+            client,
+            apiBaseUrl,
+            identitySnapshot.signingFingerprint,
+          ),
+      },
     );
   } catch (error: unknown) {
     if (

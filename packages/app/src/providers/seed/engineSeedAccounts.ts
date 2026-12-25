@@ -26,7 +26,7 @@ import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 const SEED_LOGOUT_REVOCATION_ERROR =
   "Could not revoke a seed account's session on the API; it stays valid until it expires.";
 
-type DerivedSeedIdentity = Awaited<ReturnType<EngineIdentityKeys["derive"]>>;
+type SeedIdentityKeys = Awaited<ReturnType<EngineIdentityKeys["derive"]>>;
 
 export interface EngineBrowserSeedAccountsOptions {
   readonly acceptedLegalTermsVersion: string;
@@ -76,6 +76,25 @@ async function openEphemeralSeedEngine(
   }
 }
 
+function encodeSeedRootKeys(
+  keys: Pick<DerivedSeedIdentity, "encapsulationKeyPair" | "signingKeyPair">,
+) {
+  return {
+    recoveryPublicKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.encapsulationKeyPair.publicKey,
+    ),
+    recoverySecretKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.encapsulationKeyPair.secretKey,
+    ),
+    signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.signingKeyPair.signingPublicKey,
+    ),
+    signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.signingKeyPair.signingPrivateKey,
+    ),
+  };
+}
+
 async function loginSeedAccountWithEngine(
   options: EngineBrowserSeedAccountsOptions,
   recoveryKey: string,
@@ -96,12 +115,9 @@ async function loginSeedAccountWithEngine(
         claimToken,
         installSession: true,
         operation: "login",
-        signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-          opened.signingKeyPair.signingPublicKey,
-        ),
-        signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
-          opened.signingKeyPair.signingPrivateKey,
-        ),
+        rootKeys: encodeSeedRootKeys(opened),
+        // This engine lives in memory only, and is gone right after.
+        signInOnly: true,
       },
       { signal: options.signal },
     );
@@ -153,20 +169,7 @@ async function registerSeedAccountWithEngine(
           platform: descriptor.platform,
         },
         operation: "register",
-        rootKeys: {
-          recoveryPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.encapsulationKeyPair.publicKey,
-          ),
-          recoverySecretKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.encapsulationKeyPair.secretKey,
-          ),
-          signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.signingKeyPair.signingPublicKey,
-          ),
-          signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.signingKeyPair.signingPrivateKey,
-          ),
-        },
+        rootKeys: encodeSeedRootKeys(opened),
         systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
           ...(spec.icon ? { icon: spec.icon } : {}),
           name: spec.name,

@@ -1,5 +1,6 @@
 import type { EngineContactSummary } from "./engineCommandTypes";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
+import { mapDocumentAvatarSummary } from "./engineProtoDocumentShared";
 import { mapLocalIntent } from "./engineProtoOrgMappers";
 import type {
   EngineContactIdentityCandidate,
@@ -50,6 +51,7 @@ export function encodeStringListFilter(values?: ReadonlyArray<string>) {
 
 export function mapContactSummary(c: ContactSummary): EngineContactSummary {
   return {
+    avatar: mapDocumentAvatarSummary(c.avatar),
     birthday: c.birthday,
     containerId: c.containerId ?? null,
     documentId: c.documentId ?? null,

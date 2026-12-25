@@ -2,9 +2,13 @@ import { expect, test } from "bun:test";
 import { create } from "@bufbuild/protobuf";
 import {
   buildListPendingWritesRequest,
+  mapContactSummary,
   mapPendingWritesResponse,
 } from "./engineProtoQueryListMappers";
-import { ListPendingWritesResponseSchema } from "./generated/tearleads/engine/v1/queries_pb";
+import {
+  ContactSummarySchema,
+  ListPendingWritesResponseSchema,
+} from "./generated/tearleads/engine/v1/queries_pb";
 
 const intent = { lane: "document.placement", syncStatus: "pending" };
 
@@ -90,4 +94,33 @@ test("a waiting write says how its last try ended, if one failed", () => {
   expect(mapped.localIntents).toMatchObject(expected);
   expect(mapped.pendingAttachments).toMatchObject(expected);
   expect(mapped.queuedUpdates).toMatchObject(expected);
+});
+
+test("contact summaries carry their projected avatar when present", () => {
+  const withAvatar = mapContactSummary(
+    create(ContactSummarySchema, {
+      avatar: {
+        blobId: "blob-1",
+        byteLength: 4096n,
+        mimeType: "image/webp",
+        storageKey: "key-1",
+      },
+      firstName: "Ada",
+      localId: "contact-1",
+    }),
+  );
+  expect(withAvatar.avatar).toEqual({
+    blobId: "blob-1",
+    byteLength: 4096,
+    mimeType: "image/webp",
+    storageKey: "key-1",
+  });
+
+  const withoutAvatar = mapContactSummary(
+    create(ContactSummarySchema, {
+      firstName: "Grace",
+      localId: "contact-2",
+    }),
+  );
+  expect(withoutAvatar.avatar).toBeNull();
 });

@@ -246,6 +246,8 @@ pub(crate) struct TapeRun {
     pub(crate) precommit_replay: TapePrecommitReplay,
     /// Whether an incident was recorded for a step that went on all the same.
     pub(crate) has_recorded_refusal: bool,
+    /// When a `Login` that already signed in stops waiting for enrollment.
+    pub(crate) enrollment_deadline_ms: Option<u64>,
 }
 
 /// In-flight tape-replayed remote workflow state.

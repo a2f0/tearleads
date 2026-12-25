@@ -11,6 +11,7 @@ import {
   listLocalOrphanFolders,
 } from "../../../../stores/explorer/orphanedDocuments";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
+import { useSettledRevision } from "../../../../utils/useSettledRevision";
 
 export interface UseExplorerRecoveryFoldersParams {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
@@ -118,21 +119,32 @@ function useRecoveryFolderSnapshotState(params: {
     setConfirm,
     setError,
   ]);
+  const [isLoading, setIsLoading] = useState(false);
+  const settledDocumentListRevision = useSettledRevision(
+    documentListRevision,
+    isLoading,
+  );
   useEffect(() => {
     let current = true;
+    setIsLoading(true);
     void fetchRecoveryFolderSnapshot(
       documentQueries,
       currentOrganizationId,
       accessibleOrganizationIds,
-    ).then((results) => {
-      if (!current) return;
-      // A question that failed leaves its last answer in place.
-      const [next, moves, nextNotices] = results;
-      if (next.status === "fulfilled") setFolders(next.value);
-      if (moves.status === "fulfilled") setPendingMoveIds(new Set(moves.value));
-      if (nextNotices.status === "fulfilled") setNotices(nextNotices.value);
-      setLoadError(getLoadError(results));
-    });
+    )
+      .then((results) => {
+        if (!current) return;
+        // A question that failed leaves its last answer in place.
+        const [next, moves, nextNotices] = results;
+        if (next.status === "fulfilled") setFolders(next.value);
+        if (moves.status === "fulfilled")
+          setPendingMoveIds(new Set(moves.value));
+        if (nextNotices.status === "fulfilled") setNotices(nextNotices.value);
+        setLoadError(getLoadError(results));
+      })
+      .finally(() => {
+        if (current) setIsLoading(false);
+      });
     return () => {
       current = false;
     };
@@ -141,7 +153,7 @@ function useRecoveryFolderSnapshotState(params: {
     nodeIdsKey,
     currentOrganizationId,
     documentQueries,
-    documentListRevision,
+    settledDocumentListRevision,
     revision,
   ]);
   return {

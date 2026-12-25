@@ -1,5 +1,4 @@
 import type { DocumentProjectorDefinition } from "@tearleads/client-sdk";
-import { projectDocumentWithRust } from "../utils/rustDocumentProjector";
 
 // Keep this stable wire value local: importing the organization workflow export
 // through the SDK barrel creates a browser module-initialization cycle here.
@@ -10,6 +9,5 @@ export const organizationProfileDocumentProjectorDefinition: DocumentProjectorDe
   {
     kind: ORGANIZATION_PROFILE_DOCUMENT_KIND,
     label: "organization profile",
-    project: projectDocumentWithRust,
     untitledTitle: ORGANIZATION_PROFILE_FALLBACK_TITLE,
   };

@@ -2,11 +2,7 @@ import type {
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
-  readProjectedFieldsWithRust,
-} from "../../utils/rustDocumentProjector";
+import { readProjectedFieldsWithRust } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const PASSPORT_DOCUMENT_KIND = "passport" satisfies StoredDocumentKind;
@@ -32,10 +28,9 @@ export function readPassportFieldsFromRecord(
 export const passportDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Passport",
-    extractCalendarItems: extractDocumentCalendarWithRust,
+    hasCalendarItems: true,
     kind: PASSPORT_DOCUMENT_KIND,
     label: "passport",
-    project: projectDocumentWithRust,
     searchAliases: ["passports"],
     untitledTitle: "Untitled passport",
   };

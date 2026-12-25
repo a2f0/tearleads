@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
 import { createFileDocumentType } from "./fileDocumentDefinition";
 
 const definition = createFileDocumentType({
@@ -9,13 +10,8 @@ const definition = createFileDocumentType({
 });
 
 function project(fileName: string) {
-  const projector = definition.project;
-  if (projector === undefined) {
-    throw new Error("File document factory must define a projector.");
-  }
-
-  return projector({
-    documentKind: "generic_file",
+  return projectDocumentWithRust({
+    documentKind: definition.kind,
     structuredFields: {
       byteLength: "42",
       fileName,

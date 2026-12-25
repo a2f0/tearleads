@@ -8,11 +8,15 @@ import type {
   EngineDocumentSessionRow,
   EngineDocumentValidationIssue,
 } from "./engineSessionTypes";
-import type { EngineWasmDocumentSummary } from "./engineWasmTypes";
+import type {
+  EngineWasmDocumentAvatar,
+  EngineWasmDocumentSummary,
+} from "./engineWasmTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   DocumentAttachmentCopy,
   type DocumentAttachmentInfo,
+  type DocumentAvatarSummary,
   type DocumentBlameReport,
   type DocumentFieldBlame,
   type DocumentRowData,
@@ -221,19 +225,25 @@ export function mapLoadedDocumentSummary({
   };
 }
 
+export function mapDocumentAvatarSummary(
+  avatar: DocumentAvatarSummary | undefined,
+): EngineWasmDocumentAvatar | null {
+  return avatar
+    ? {
+        blobId: avatar.blobId ?? null,
+        byteLength: Number(avatar.byteLength),
+        mimeType: avatar.mimeType ?? null,
+        storageKey: avatar.storageKey,
+      }
+    : null;
+}
+
 export function mapDocumentSummary(
   entry: DocumentSummary,
 ): EngineWasmDocumentSummary {
   return {
     accessStateHash: entry.accessStateHash ?? null,
-    avatar: entry.avatar
-      ? {
-          blobId: entry.avatar.blobId ?? null,
-          byteLength: Number(entry.avatar.byteLength),
-          mimeType: entry.avatar.mimeType ?? null,
-          storageKey: entry.avatar.storageKey,
-        }
-      : null,
+    avatar: mapDocumentAvatarSummary(entry.avatar),
     containerId: entry.containerId ?? null,
     createdAt: entry.createdAt,
     documentId: entry.documentId ?? null,

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { contactDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import { projectDocumentWithRust } from "@tearleads/app-domain/rust-document-projector-test-utils";
 import {
   contactEntryToStructuredFieldPatch,
   contactFieldsToEntry,
@@ -23,9 +23,7 @@ for (const rows of [
   ],
 ]) {
   test("contact scalar projection tolerates optional and unknown row types", () => {
-    const project = contactDocumentProjectorDefinition.project;
-    if (!project) throw new Error("Missing contact projector");
-    const projected = project({
+    const projected = projectDocumentWithRust({
       documentKind: "contact",
       structuredFields: { firstName: "Ada", nickname: "Countess" },
       text: "",
@@ -46,17 +44,15 @@ for (const rows of [
 }
 
 test("contact birthday validates calendar dates", () => {
-  const project = contactDocumentProjectorDefinition.project;
-  if (!project) throw new Error("Missing contact projector");
   expect(
-    project({
+    projectDocumentWithRust({
       documentKind: "contact",
       structuredFields: { birthday: "1815-12-10", firstName: "Ada" },
       text: "",
     }).fieldValidationIssues,
   ).toEqual([]);
   expect(
-    project({
+    projectDocumentWithRust({
       documentKind: "contact",
       structuredFields: { birthday: "2023-02-29", firstName: "Ada" },
       text: "",

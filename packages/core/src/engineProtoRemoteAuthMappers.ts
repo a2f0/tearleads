@@ -123,16 +123,13 @@ function applyLoginFields(
     "rootSigningKeyFingerprint",
   ]);
   req.addDevice = input.addDevice === true;
-  if (input.signingPublicKeyBase64 === undefined) return;
-  Object.assign(
-    req,
-    decodeSigningKeyPair(
-      input.signingPublicKeyBase64,
-      input.signingSecretKeyBase64,
-      "",
-      secrets,
-    ),
-  );
+  req.signInOnly = input.signInOnly === true;
+  if (input.rootKeys !== undefined) {
+    req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
+  }
+  if (input.deviceDescriptor !== undefined) {
+    req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
+  }
 }
 
 function applyRegisterFields(
@@ -176,20 +173,6 @@ function applyListDevicesFields(
       "unwrapSecretKeyBase64",
       secrets,
     );
-  }
-}
-
-function applyEnrollDeviceFields(
-  req: AuthReqInit,
-  input: AuthOp<"enrollDevice">,
-  secrets: Uint8Array[],
-): void {
-  req.operation = RemoteAuthWorkflowOperation.ENROLL_DEVICE;
-  req.userId = input.userId;
-  req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
-  if (input.label !== undefined) req.label = input.label;
-  if (input.descriptor !== undefined) {
-    req.descriptor = encodeRemoteDeviceDescriptor(input.descriptor);
   }
 }
 
@@ -322,9 +305,6 @@ function applyAuthDevices(
       );
       req.pairingId = payload.pairingId;
       copyOptStringFields(req, payload, ["label"]);
-      return null;
-    case "enrollDevice":
-      applyEnrollDeviceFields(req, payload, secrets);
       return null;
     case "listDevices":
       applyListDevicesFields(req, payload, secrets);

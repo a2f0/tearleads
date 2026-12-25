@@ -170,21 +170,22 @@ pub(super) fn scrub_removed_enrollment<S: StoragePort + ?Sized>(
     Ok(save_user_device_enrollment(storage, &removed, false)?)
 }
 
-/// Stores the keys of the device that is about to be enrolled. The row of one that
-/// takes the place of a removed device names the newest state of the chain, which
+/// Prepares the keys (and optional unsaved `Pending` row) of the device that is about to be
+/// enrolled. The caller persists the row right before `PUT /auth/device-state` so an earlier
+/// failure (for example on `GET /auth/device-state/keys`) leaves no pending keys behind. The row
+/// of one that takes the place of a removed device names the newest state of the chain, which
 /// tells it from a first enrollment: that one starts without a state.
-pub(super) fn prepare_pending_enrollment<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    storage: &mut S,
+pub(super) fn prepare_pending_enrollment<R: RngPort + ?Sized>(
     rng: &mut R,
     api_origin: &str,
     user_id: &str,
     existing: Option<&UserDeviceEnrollment>,
     newest: &UserDeviceChainCheckpoint,
     now_iso: &str,
-) -> Result<(GeneratedDeviceKeys, bool), SyncError> {
+) -> Result<(GeneratedDeviceKeys, bool, Option<UserDeviceEnrollment>), SyncError> {
     match existing {
         Some(row) if row.status == DeviceEnrollmentStatus::Pending => {
-            Ok((decode_enrollment_keys(row)?, false))
+            Ok((decode_enrollment_keys(row)?, false, None))
         }
         Some(row) if row.status == DeviceEnrollmentStatus::Removed => {
             let fresh = generate_user_device_keys(rng)?;
@@ -198,8 +199,7 @@ pub(super) fn prepare_pending_enrollment<S: StoragePort + ?Sized, R: RngPort + ?
                 &newest.state_hash,
                 now_iso,
             )?;
-            let _ = save_user_device_enrollment(storage, &pending, true)?;
-            Ok((fresh, true))
+            Ok((fresh, true, Some(pending)))
         }
         _ => {
             let fresh = generate_user_device_keys(rng)?;
@@ -213,8 +213,7 @@ pub(super) fn prepare_pending_enrollment<S: StoragePort + ?Sized, R: RngPort + ?
                 "",
                 now_iso,
             )?;
-            let _ = save_user_device_enrollment(storage, &pending, false)?;
-            Ok((fresh, false))
+            Ok((fresh, false, Some(pending)))
         }
     }
 }

@@ -13,7 +13,7 @@ own avatar code.
    Add the gallery's slot ID to `avatar_gallery_slot` in
    [`avatar.rs`](../../../../../core/crates/tearleads-client/src/projectors/avatar.rs)
    so Rust both preserves `avatarPhotoSlotId` during projection (reached through
-   [`projectDocumentWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
+   [`readProjectedFieldsWithRust`](../../../../../app-domain/src/utils/rustDocumentProjector.ts))
    and records which attachment lists show as the avatar (adding `photos` in
    TypeScript alone does not enable passthrough or avatar projection).
    Equipment kinds get their capability from
@@ -52,9 +52,11 @@ with galleries through `getDocumentPhotoCapability` in the
 Each time a document is projected, locally or as it syncs in, the Rust
 projector resolves the attachment a list shows: the chosen photo's current
 square crop, else the photo. The SDK stores it in
-`document_avatar_projection`. Explorer's item rows, search rows, and document
-summaries carry it as `avatar` (its storage key, MIME type, and size) once
-its bytes are on this device.
+`document_avatar_projection`. Explorer's item rows, search rows, contact
+summaries, and document summaries carry it as `avatar` (its storage key, MIME
+type, and size) once its bytes are on this device. Explorer lists, Search, and
+the document info header subscribe to engine document/attachment changes so
+newly hydrated avatar bytes appear live without reopening each document.
 
 ## Cost
 

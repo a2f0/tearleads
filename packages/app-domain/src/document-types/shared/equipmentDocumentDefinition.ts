@@ -3,8 +3,6 @@ import type {
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
 import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
   readProjectedFieldsWithRust,
   readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
@@ -90,9 +88,8 @@ export function createEquipmentDocumentType(
   };
   return {
     ...config,
-    extractCalendarItems: extractDocumentCalendarWithRust,
+    hasCalendarItems: true,
     photos,
-    project: projectDocumentWithRust,
     slots: [
       photoCollectionSlot(photos.slotId),
       { label: "Receipt", slotId: EQUIPMENT_RECEIPT_IMAGE_SLOT_ID },

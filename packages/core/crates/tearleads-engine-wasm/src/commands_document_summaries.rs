@@ -83,6 +83,17 @@ pub(crate) fn with_security<S: StoragePort + ?Sized>(
     })
 }
 
+/// Decodes the projected avatar columns of a row that left-joined
+/// `document_attachment_blob_projection`.
+pub(crate) fn decode_avatar_meta(row: &SqlRow) -> Option<DocAvatarMeta> {
+    sql_str(row, "storage_key").map(|storage_key| DocAvatarMeta {
+        blob_id: sql_str(row, "blob_id"),
+        storage_key,
+        mime_type: sql_str(row, "mime_type"),
+        byte_length: sql_u64(row, "byte_length"),
+    })
+}
+
 /// Decodes the extra columns of one [`summaries_sql`] row.
 #[inline(never)]
 pub(crate) fn decode_extra_meta(row: &SqlRow) -> DocExtraMeta {
@@ -90,12 +101,7 @@ pub(crate) fn decode_extra_meta(row: &SqlRow) -> DocExtraMeta {
         created_at: sql_str(row, "created_at"),
         effective_access_level: sql_str(row, "effective_access_level"),
         access_state_hash: sql_str(row, "access_state_hash"),
-        avatar: sql_str(row, "storage_key").map(|storage_key| DocAvatarMeta {
-            blob_id: sql_str(row, "blob_id"),
-            storage_key,
-            mime_type: sql_str(row, "mime_type"),
-            byte_length: sql_u64(row, "byte_length"),
-        }),
+        avatar: decode_avatar_meta(row),
     }
 }
 

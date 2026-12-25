@@ -12,6 +12,10 @@ use tearleads_engine::sync::http::SessionContext;
 use tearleads_engine::sync::session_root::accept_served_root;
 use zeroize::Zeroizing;
 
+use crate::commands_remote_auth_enroll::SignInEnrollment;
+use crate::enrollment_retry::EnrollmentRetryEvent;
+use crate::host_bridge::EngineHostCallbacks;
+use crate::session_renewal::SessionEvent;
 use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
@@ -63,6 +67,10 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
     /// The user whose device was stored here, if a recovery found that it was removed.
     pub(crate) removed_for: Option<String>,
+    /// Whether the server has opened a session, which ends the one held here.
+    pub(crate) has_signed_in: bool,
+    /// How the enrollment ended that belongs to a sign-in with the root key.
+    pub(crate) enrollment: SignInEnrollment,
 }
 
 /// Copy of the active pairings that commits only those a workflow changed, so
@@ -153,7 +161,14 @@ impl AuthRuntimeScratch {
             authenticated_root: None,
             primed_bootstrap: None,
             removed_for: None,
+            has_signed_in: false,
+            enrollment: SignInEnrollment::Settled,
         }
+    }
+
+    /// Whether a sign-in with the root key left this install without its device.
+    pub(crate) const fn lacks_enrollment(&self) -> bool {
+        !matches!(self.enrollment, SignInEnrollment::Settled)
     }
 
     /// Decides which root the answer to a sign-in names to the page: the one
@@ -188,7 +203,11 @@ impl AuthRuntimeScratch {
         Ok(known)
     }
 
-    pub(crate) fn commit_to_runtime(self, rt: &mut WasmSyncRuntime) -> SessionInstallOutcome {
+    pub(crate) fn commit_to_runtime(
+        mut self,
+        rt: &mut WasmSyncRuntime,
+        now_ms: u64,
+    ) -> SessionInstallOutcome {
         if matches!(self.session_transition, AuthSessionTransition::Clear) {
             rt.finalize_remote_logout();
             return SessionInstallOutcome::NotRequested;
@@ -221,6 +240,11 @@ impl AuthRuntimeScratch {
                 }
                 rt.session_renewal
                     .trust_device(&session.user_id, two_factor_device_token);
+                if let SignInEnrollment::Open { now_ms: at, .. } = &mut self.enrollment {
+                    *at = now_ms;
+                }
+                rt.enrollment_retry
+                    .apply(EnrollmentRetryEvent::SignedIn(self.enrollment));
                 if rt.engine.config().user_id != session.user_id {
                     if let Some(ticket) = session.login_ws_ticket {
                         rt.pending_login_ws_ticket = Some((session.user_id, session.token, ticket));
@@ -234,6 +258,24 @@ impl AuthRuntimeScratch {
             }
             AuthSessionTransition::Unchanged | AuthSessionTransition::Clear => {
                 SessionInstallOutcome::NotRequested
+            }
+        }
+    }
+}
+
+impl WasmSyncRuntime {
+    /// Stops using the held session if a workflow has failed after it signed in: the server
+    /// ended that session, and none has taken its place.
+    pub(crate) fn end_old_session<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        auth: Option<&AuthRuntimeScratch>,
+    ) {
+        if auth.is_some_and(|auth| auth.has_signed_in) {
+            self.end_enrollment_retry();
+            if self.engine.session().is_some() {
+                let now_ms = host.now_ms();
+                self.session_renewal.apply(SessionEvent::Refused { now_ms });
             }
         }
     }

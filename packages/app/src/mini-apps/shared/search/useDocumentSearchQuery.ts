@@ -12,7 +12,6 @@ import {
   useMemo,
   useReducer,
   useRef,
-  useState,
 } from "react";
 import { searchEngineDocuments } from "../../../providers/engine/engineSearchAndCalendar";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
@@ -21,6 +20,7 @@ import {
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
+import { useSettledRevision } from "../../../utils/useSettledRevision";
 import {
   INITIAL_SEARCH_QUERY_STATE,
   isSearchQueryWindowCovered,
@@ -249,6 +249,7 @@ function runSearchQueryEffect(params: {
 function useSearchQueryInputs(
   params: DocumentSearchQueryParams,
   settledProgressRefreshRevision: number,
+  settledRefreshRevision: number,
   tearleads: ReturnType<typeof useTearleads>,
   engineClient: EngineClient | null,
 ): SearchQueryInputs {
@@ -258,7 +259,6 @@ function useSearchQueryInputs(
     documentKindsFilterList,
     effectiveQuery,
     itemKindsFilterList,
-    refreshRevision,
     searchScope,
     sort,
     visibleForeignSystemContainerNames,
@@ -283,7 +283,7 @@ function useSearchQueryInputs(
       itemKindsFilterList,
       progressRefreshRevision: activeProgressRefreshRevision,
       queryToken: Symbol("search-query"),
-      refreshRevision,
+      refreshRevision: settledRefreshRevision,
       searchScope,
       sort,
       tearleads,
@@ -299,7 +299,7 @@ function useSearchQueryInputs(
       engineClient,
       hasActiveQuery,
       itemKindsFilterList,
-      refreshRevision,
+      settledRefreshRevision,
       searchScope,
       sort,
       tearleads,
@@ -329,21 +329,23 @@ export function useDocumentSearchQuery(
     params.createInitialState,
     (create) => create?.() ?? INITIAL_SEARCH_QUERY_STATE,
   );
-  // Defer intermediate backfill progress refreshes while a search is already in
-  // flight or errored so slow queries do not pile up on the SQLite worker and
-  // failing queries do not repeatedly log on every indexing tick.
-  const [settledProgressRefreshRevision, setSettledProgressRefreshRevision] =
-    useState(params.progressRefreshRevision);
-  if (
-    queryState.status !== "searching" &&
-    queryState.status !== "error" &&
-    settledProgressRefreshRevision !== params.progressRefreshRevision
-  ) {
-    setSettledProgressRefreshRevision(params.progressRefreshRevision);
-  }
+  // Defer intermediate backfill progress refreshes while searching or errored
+  // so failing queries do not repeatedly log on every indexing tick, and defer
+  // background index refreshes while searching so slow queries publish before
+  // running one trailing refresh (while still allowing failed searches to
+  // recover when the index revision advances).
+  const settledProgressRefreshRevision = useSettledRevision(
+    params.progressRefreshRevision,
+    queryState.status === "searching" || queryState.status === "error",
+  );
+  const settledRefreshRevision = useSettledRevision(
+    params.refreshRevision,
+    queryState.status === "searching",
+  );
   const currentInputs = useSearchQueryInputs(
     params,
     settledProgressRefreshRevision,
+    settledRefreshRevision,
     tearleads,
     engineClient,
   );

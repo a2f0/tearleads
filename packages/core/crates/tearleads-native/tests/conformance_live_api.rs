@@ -35,10 +35,10 @@ struct ProvisionedAlice {
     user_id: String,
     organization_id: String,
     root_signing_pk: Vec<u8>,
+    root_signing_sk: Zeroizing<Vec<u8>>,
     root_recovery_pk: Vec<u8>,
+    root_recovery_sk: Zeroizing<Vec<u8>>,
     device_id: String,
-    signing_pk: Vec<u8>,
-    signing_sk: Zeroizing<Vec<u8>>,
     enc_sk: Zeroizing<Vec<u8>>,
 }
 
@@ -100,22 +100,22 @@ fn load_alice_provision() -> ProvisionedAlice {
                 .as_str()
                 .expect("rootSigningPublicKeyB64"),
         ),
+        root_signing_sk: Zeroizing::new(decode_base64(
+            alice["rootSigningSecretKeyB64"]
+                .as_str()
+                .expect("rootSigningSecretKeyB64"),
+        )),
         root_recovery_pk: decode_base64(
             alice["rootRecoveryPublicKeyB64"]
                 .as_str()
                 .expect("rootRecoveryPublicKeyB64"),
         ),
-        device_id: device["deviceId"].as_str().expect("deviceId").to_owned(),
-        signing_pk: decode_base64(
-            device["signingPublicKeyB64"]
+        root_recovery_sk: Zeroizing::new(decode_base64(
+            alice["rootRecoverySecretKeyB64"]
                 .as_str()
-                .expect("signingPublicKeyB64"),
-        ),
-        signing_sk: Zeroizing::new(decode_base64(
-            device["signingSecretKeyB64"]
-                .as_str()
-                .expect("signingSecretKeyB64"),
+                .expect("rootRecoverySecretKeyB64"),
         )),
+        device_id: device["deviceId"].as_str().expect("deviceId").to_owned(),
         enc_sk: Zeroizing::new(decode_base64(
             device["encapsulationSecretKeyB64"]
                 .as_str()
@@ -150,8 +150,13 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
     login_req.claim_token = Some(claim_token.to_owned());
     login_req.user_id = Some(alice.user_id.clone());
     login_req.add_device = true;
-    login_req.signing_public_key = Some(alice.signing_pk.clone());
-    login_req.signing_secret_key = Some(alice.signing_sk.to_vec());
+    login_req.sign_in_only = true;
+    login_req.root_keys = Some(pb::RemoteRootKeys {
+        signing_public_key: alice.root_signing_pk.clone(),
+        signing_secret_key: alice.root_signing_sk.to_vec(),
+        recovery_public_key: alice.root_recovery_pk.clone(),
+        recovery_secret_key: alice.root_recovery_sk.to_vec(),
+    });
     login_req.install_session = Some(true);
     let mut login_start: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",

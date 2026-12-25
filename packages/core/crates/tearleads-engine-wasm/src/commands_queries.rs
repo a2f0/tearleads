@@ -112,6 +112,18 @@ pub(crate) fn encode_rich_document_summaries<S: StoragePort + ?Sized>(
         .collect())
 }
 
+/// Encodes one projected avatar summary into Protobuf.
+pub(crate) fn encode_avatar_summary_proto(
+    av: DocAvatarMeta,
+) -> tearleads_proto::engine::v1::DocumentAvatarSummary {
+    tearleads_proto::engine::v1::DocumentAvatarSummary {
+        blob_id: av.blob_id,
+        storage_key: av.storage_key,
+        mime_type: av.mime_type,
+        byte_length: av.byte_length,
+    }
+}
+
 /// Encodes one enriched Protobuf `DocumentSummary`. A document with no
 /// recorded history was created when it was last updated.
 pub(crate) fn document_summary_proto(
@@ -130,14 +142,7 @@ pub(crate) fn document_summary_proto(
         updated_at: d.updated_at,
         effective_access_level: extra.effective_access_level,
         access_state_hash: extra.access_state_hash,
-        avatar: extra
-            .avatar
-            .map(|av| tearleads_proto::engine::v1::DocumentAvatarSummary {
-                blob_id: av.blob_id,
-                storage_key: av.storage_key,
-                mime_type: av.mime_type,
-                byte_length: av.byte_length,
-            }),
+        avatar: extra.avatar.map(encode_avatar_summary_proto),
     }
 }
 

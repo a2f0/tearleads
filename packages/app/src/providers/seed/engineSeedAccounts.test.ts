@@ -72,8 +72,10 @@ function createSeedTestHarness(
           }
           throw new Error(`Unexpected command ${command.method}`);
         },
-        onWorkflow(_kind, op) {
+        onWorkflow(_kind, op, input) {
           ops.push(`auth:${op}`);
+          // Each run would leave a device on the account otherwise.
+          if (op === "login") expect(input).toMatchObject({ signInOnly: true });
           const res = onAuthOp(op);
           return res.ok
             ? {

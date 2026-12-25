@@ -7,6 +7,10 @@ import {
   APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
 } from "@tearleads/app-domain/document-projectors/appDocumentProjectors";
 import {
+  extractDocumentSearchWithRust,
+  projectDocumentWithRust,
+} from "@tearleads/app-domain/rust-document-projector-test-utils";
+import {
   createDocumentProjectorRegistry,
   type DocumentRowSummary,
   ENV_FILE_DOCUMENT_KIND,
@@ -20,6 +24,19 @@ const registry = createDocumentProjectorRegistry(
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
 );
 
+function buildTypeText(documentKind: string): string {
+  const definition = registry.getDefinition(documentKind);
+  return [
+    registry.getStoredDocumentTypeLabel(documentKind),
+    ...(definition?.searchAliases ?? []),
+  ]
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .join(" ")
+    .replace(/\s+/gu, " ")
+    .slice(0, 256);
+}
+
 function projectSearch(input: {
   readonly documentKind: string;
   readonly rows?: ReadonlyArray<DocumentRowSummary> | undefined;
@@ -32,21 +49,25 @@ function projectSearch(input: {
   const rows = input.rows ?? [];
   const structuredFields = input.structuredFields ?? {};
   const text = input.text ?? "";
-  const state = registry.projectStoredDocumentState({
+  const state = projectDocumentWithRust({
     attachments: [],
     documentKind: input.documentKind,
     rows,
     structuredFields,
     text,
   });
-  return registry.extractStoredDocumentSearchProjection({
+  const extracted = extractDocumentSearchWithRust({
     attachments: [],
-    documentKind: state.documentKind,
+    documentKind: input.documentKind,
     rows,
     structuredFields: state.structuredFields,
-    text: state.text,
+    text,
     title: state.title,
   });
+  return {
+    ...extracted,
+    typeText: buildTypeText(input.documentKind),
+  };
 }
 
 describe("app document search projectors exclude sensitive fields", () => {
@@ -228,7 +249,7 @@ function parseParityFixtureEntry(
 }
 
 describe("documentSearchProjectors parity fixtures", () => {
-  test("extractStoredDocumentSearchProjection typeText matches all Rust parity fixtures across every app document kind", () => {
+  test("registry labels and searchAliases typeText match all Rust parity fixtures across every app document kind", () => {
     const repoRoot = resolve(
       dirname(fileURLToPath(import.meta.url)),
       "../../../..",

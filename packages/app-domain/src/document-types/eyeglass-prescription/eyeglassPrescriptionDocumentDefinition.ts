@@ -2,11 +2,7 @@ import type {
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
-  readProjectedFieldsWithRust,
-} from "../../utils/rustDocumentProjector";
+import { readProjectedFieldsWithRust } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const EYEGLASS_PRESCRIPTION_DOCUMENT_KIND =
@@ -45,10 +41,9 @@ const untitledTitle = "Untitled eyeglass prescription";
 export const eyeglassPrescriptionDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Eyeglass Prescription",
-    extractCalendarItems: extractDocumentCalendarWithRust,
+    hasCalendarItems: true,
     kind: EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
     label: "eyeglass prescription",
-    project: projectDocumentWithRust,
     searchAliases: ["eyeglasses", "prescriptions"],
     untitledTitle,
   };

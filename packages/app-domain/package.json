@@ -4,6 +4,7 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     "./continuity": "./src/document-types/continuity/index.ts",
     "./continuity/node": "./src/document-types/continuity/continuityAssetsNode.ts",
@@ -65,6 +66,7 @@
     "./providers/seed/seedSession": "./src/providers/seed/seedSession.ts",
     "./providers/seed/syncRefusalsConstants": "./src/providers/seed/syncRefusalsConstants.ts",
     "./provisionedSystemContainers": "./src/host/provisionedSystemContainers.ts",
+    "./rust-document-projector-test-utils": "./src/utils/rustDocumentProjector.testUtils.ts",
     "./seed": "./src/providers/seed/index.ts",
     "./stores/contactsSlotVersions": "./src/stores/contactsSlotVersions.ts",
     "./stores/documents/documentsAuthority": "./src/stores/documents/documentsAuthority.ts",

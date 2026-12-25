@@ -13,6 +13,7 @@ import {
 } from "@tearleads/core/engine-wasm";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-projectors/appDocumentProjectors";
 import { validateDocumentValueWithRust } from "../../utils/rustDocumentProjector";
+import { extractDocumentCalendarWithRust } from "../../utils/rustDocumentProjector.testUtils";
 
 const ENGINE_WASM_PATH = fileURLToPath(
   import.meta.resolve("@tearleads/core/pkg/engine/tearleads_engine_wasm.wasm"),
@@ -43,14 +44,13 @@ function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
   };
 }
 
-function findProjector(kind: string) {
+function assertCalendarKindRegistered(kind: string) {
   const projector = APP_DOCUMENT_PROJECTOR_DEFINITIONS.find(
     (entry) => entry.kind === kind,
   );
-  if (!projector?.extractCalendarItems) {
-    throw new Error(`Missing extractCalendarItems for ${kind}`);
+  if (projector?.hasCalendarItems !== true) {
+    throw new Error(`Missing hasCalendarItems flag for ${kind}`);
   }
-  return projector;
 }
 
 describe("documentCalendarExtractors", () => {
@@ -253,8 +253,8 @@ describe("documentCalendarExtractors", () => {
     ];
 
     for (const entry of cases) {
-      const projector = findProjector(entry.kind);
-      const projected = projector.extractCalendarItems?.({
+      assertCalendarKindRegistered(entry.kind);
+      const projected = extractDocumentCalendarWithRust({
         documentKind: entry.kind,
         rows: entry.rows,
         structuredFields: entry.structuredFields,

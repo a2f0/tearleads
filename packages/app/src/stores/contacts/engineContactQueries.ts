@@ -5,6 +5,7 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import type { ContainerAccessLevel } from "@tearleads/crypto";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
+import { toContactAvatarRef } from "./useContactsEngineSlice";
 
 export interface EngineContactDocumentRecord {
   readonly containerId: string | null;
@@ -26,7 +27,9 @@ export async function loadEngineProjectedContacts(
     return [];
   }
   return contactsRes.contacts.map((contact) => {
+    const avatar = toContactAvatarRef(contact.avatar);
     return {
+      ...(avatar !== undefined ? { avatar } : {}),
       ...(contact.birthday ? { birthday: contact.birthday } : {}),
       canWrite: contact.effectiveAccessLevel !== "read",
       documentId: contact.documentId,
