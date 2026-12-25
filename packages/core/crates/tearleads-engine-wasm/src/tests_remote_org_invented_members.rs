@@ -183,6 +183,10 @@ fn a_member_whom_the_server_makes_up_is_not_taken_for_the_real_one() {
     installs.posing = None;
     let commit = installs.change_group();
     assert_eq!(members(&commit, "groupPolicy"), [BOB_ID, USER_ID]);
+    // The device keeps what it has read of him once the change has an answer.
+    let refusal = json!({ "error": "no", "code": "forbidden" });
+    let Groups { host, state, .. } = &mut installs.device;
+    let _ = deliver_json(host, state, installs.sent, 403, &refusal);
     assert_eq!(installs.pinned(), Some(installs.bobs()));
 }
 

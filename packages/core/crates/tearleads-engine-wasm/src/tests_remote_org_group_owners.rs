@@ -316,8 +316,13 @@ fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     assert!(url.ends_with("/share"), "{url}");
 }
 
-/// The device may have verified the group for another organization first. Then the
-/// container that names it is not taken, and the change is not sent.
+/// Why nothing is read of a group that this device has verified for another organization.
+fn of_another_organization() -> String {
+    format!("organization ownership mismatch for principal_policy:group/{GROUP_ID}")
+}
+
+/// The device may have verified the group for another organization first. Then its policy
+/// is not taken, and the change is not sent.
 #[test]
 fn a_group_change_gives_no_key_to_a_group_of_another_organization() {
     for (owner, is_sent) in [(ORG_ID, true), (BOB_ID, false)] {
@@ -328,19 +333,13 @@ fn a_group_change_gives_no_key_to_a_group_of_another_organization() {
             "groupId": MEMBER_GRP, "containerId": CONTAINER_ID, "accessLevel": "read",
         });
         let asked = shared.groups.ask("setGrant", &grant);
-        let next = if is_sent {
-            shared.serve(&container, &asked)
-        } else {
-            asked
-        };
         if is_sent {
-            let (_, _, url, _) = first_http(&next);
+            let (_, _, url, _) = first_http(&shared.serve(&container, &asked));
             assert!(url.ends_with("/policy-commit"), "{url}");
         } else {
-            let error = next["lastWorkflowResult"]["error"].as_str().unwrap();
-            let reason = format!("group {GROUP_ID} was not verified as one of");
-            assert!(error.contains(&reason), "{error}");
-            assert_eq!(next["effects"], json!([]));
+            let error = asked["lastWorkflowResult"]["error"].as_str().unwrap();
+            assert!(error.contains(&of_another_organization()), "{error}");
+            assert_eq!(asked["effects"], json!([]));
         }
     }
 }
@@ -365,9 +364,8 @@ impl Groups {
 }
 
 /// When Alice leaves the group, it and its container get a new key each. The group's
-/// goes only to the identity that its policy names for Bob, who stays, and the
-/// container's only to a group of the organization. Neither check stands in for the
-/// other.
+/// goes only to the identity that its policy names for Bob, who stays, and a group of
+/// another organization gets none at all. Neither check stands in for the other.
 #[test]
 fn a_removal_checks_the_members_and_the_owner_of_the_group() {
     for (is_member_known, is_owner_known) in [(true, true), (false, true), (true, false)] {
@@ -384,13 +382,11 @@ fn a_removal_checks_the_members_and_the_owner_of_the_group() {
             record_owner(&groups.host, BOB_ID);
         }
 
-        let mut step = groups.ask("removeUserFromGroup", &json!({ "userId": USER_ID }));
-        if is_member_known {
+        let step = groups.ask("removeUserFromGroup", &json!({ "userId": USER_ID }));
+        if is_member_known && is_owner_known {
             let (id, _, url, _) = first_http(&step);
             assert!(url.ends_with("/writer-projections/query"), "{url}");
-            step = deliver_json(&groups.host, &mut groups.state, id, 200, &container);
-        }
-        if is_member_known && is_owner_known {
+            let step = deliver_json(&groups.host, &mut groups.state, id, 200, &container);
             let (_, _, url, commit) = first_http(&step);
             assert!(url.ends_with("/policy-commit"), "{url}");
             let policy = &commit["groupPolicy"];
@@ -404,7 +400,7 @@ fn a_removal_checks_the_members_and_the_owner_of_the_group() {
             continue;
         }
         let reason = if is_member_known {
-            format!("group {GROUP_ID} was not verified as one of")
+            of_another_organization()
         } else {
             format!("the keys held for user {BOB_ID} are not the ones")
         };

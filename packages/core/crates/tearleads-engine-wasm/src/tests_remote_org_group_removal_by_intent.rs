@@ -30,9 +30,9 @@ impl SharedFolder {
     }
 }
 
-/// A group with Bob in it, on a device that has not read his keys.
+/// A group with Bob in it, on a device that has just signed in and not read his keys.
 fn with_bob_in(group_id: &str) -> SharedFolder {
-    let mut shared = signed_in();
+    let mut shared = SharedFolder::new();
     let mut joining = add_bob();
     joining["groupId"] = json!(group_id);
     let asked = shared.groups.ask("addUserToGroup", &joining);
@@ -42,6 +42,7 @@ fn with_bob_in(group_id: &str) -> SharedFolder {
     if rewritten_by(&commit.body["groupPolicy"]) > 0 {
         let _ = shared.change_folder(change_of(CONTAINER_ID, &commit, "groupPolicy"));
     }
+    shared.groups.sign_in();
     shared
 }
 
@@ -49,7 +50,7 @@ fn with_bob_in(group_id: &str) -> SharedFolder {
 fn with_bob_in_admins() -> SharedFolder {
     let mut joining = add_bob();
     joining["groupId"] = json!(ADMIN_GRP);
-    let mut phone = signed_in();
+    let mut phone = SharedFolder::new();
     let asked = phone.groups.ask("addUserToGroup", &joining);
     let commit = phone.next_change(asked).body;
     let mut shared = signed_in();
