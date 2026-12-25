@@ -69,8 +69,10 @@ message RemoteProvisionedSystemContainer {
 }
 
 enum RemoteOrgWorkflowOperation {
-  reserved 20;
+  reserved 18, 20, 21;
+  reserved "REMOTE_ORG_WORKFLOW_OPERATION_LOAD_POLICY_HISTORY";
   reserved "REMOTE_ORG_WORKFLOW_OPERATION_REWRAP_PRINCIPAL_MEMBER_ENVELOPES";
+  reserved "REMOTE_ORG_WORKFLOW_OPERATION_VERIFY_ROSTER_RECIPIENT";
   REMOTE_ORG_WORKFLOW_OPERATION_UNSPECIFIED = 0;
   REMOTE_ORG_WORKFLOW_OPERATION_SYNC_READ_MODEL = 1;
   REMOTE_ORG_WORKFLOW_OPERATION_SYNC_DATA_USAGE = 2;
@@ -89,9 +91,7 @@ enum RemoteOrgWorkflowOperation {
   REMOTE_ORG_WORKFLOW_OPERATION_UPDATE_ORG_PROFILE = 15;
   REMOTE_ORG_WORKFLOW_OPERATION_UPDATE_ROSTER_ENTRY = 16;
   REMOTE_ORG_WORKFLOW_OPERATION_SET_ROSTER_TWO_FACTOR_REQUIRED = 17;
-  REMOTE_ORG_WORKFLOW_OPERATION_LOAD_POLICY_HISTORY = 18;
   REMOTE_ORG_WORKFLOW_OPERATION_IMPORT_VERIFIED_USER = 19;
-  REMOTE_ORG_WORKFLOW_OPERATION_VERIFY_ROSTER_RECIPIENT = 21;
   REMOTE_ORG_WORKFLOW_OPERATION_FLUSH_PERSONAL_ORG_ROTATION = 22;
   REMOTE_ORG_WORKFLOW_OPERATION_SET_GRANT = 23;
   REMOTE_ORG_WORKFLOW_OPERATION_LOAD_POLICY_HISTORY_PAGE = 24;
@@ -102,17 +102,6 @@ message RemotePrincipalSigner {
   string device_id = 2 [(tearleads.core.v1.require_well_formed) = true];
   bytes signing_public_key = 3;
   bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
-}
-
-message RemotePrincipalHeadRef {
-  // `"group"` or `"organization"` when encoding a full `PrincipalHeadRef`;
-  // omitted for `LeaveOrganization.members_head`.
-  optional string principal_type = 1 [(tearleads.core.v1.require_well_formed) = true];
-  string principal_id = 2 [(tearleads.core.v1.require_well_formed) = true];
-  uint64 version = 3;
-  uint64 key_epoch = 4;
-  string state_hash = 5 [(tearleads.core.v1.require_well_formed) = true];
-  string key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemotePolicyHistorySigner {
@@ -151,7 +140,7 @@ message RemoteGroupCommit {
 }
 
 message RemoteOrgWorkflowRequest {
-  reserved 1, 14 to 16, 24, 28 to 46, 53, 54, 56 to 58, 65 to 67, 77, 78;
+  reserved 1, 14 to 16, 24, 25, 28 to 46, 53, 54, 56 to 58, 65 to 69, 77, 78;
   reserved "params_json", "journal", "request_json", "name", "payload_ciphertext", "initial_projection";
   reserved "member_targets", "initial_grants", "external_authority_head", "organization_policy_json";
   reserved "current", "target_member", "target_encryption", "signer_encryption_secret_key";
@@ -160,7 +149,8 @@ message RemoteOrgWorkflowRequest {
   reserved "expected_encapsulation_public_key", "caller_keys";
   reserved "external_authority_json", "authority_group_id", "authority_state_hash";
   reserved "expected_references", "root_container_id", "request_body_json", "creation_intent";
-  reserved "leave_request_json", "grant", "known_current_state_json", "stage_id";
+  reserved "leave_request_json", "grant", "known_current_state_json", "stage_id", "members_head";
+  reserved "members_group_id", "members_state_hash";
   RemoteOrgWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -186,7 +176,6 @@ message RemoteOrgWorkflowRequest {
   repeated RemoteProvisionedSystemContainer system_containers = 22;
   // `leaveOrganization` / `updateOrganizationMembership` fields.
   bool withdraw = 23;
-  optional RemotePrincipalHeadRef members_head = 25;
   // The root key, which the page holds. `leaveOrganization` takes `actor`
   // instead where the enrolled device signs with the key that the engine holds.
   optional RemotePrincipalSigner signer = 26;
@@ -196,21 +185,19 @@ message RemoteOrgWorkflowRequest {
   // Explicit clear flag: neither set nor cleared fails closed on profile updates.
   bool clear_profile_document_id = 48;
   optional bool required = 49;
-  // `loadPolicyHistory`, `loadPolicyHistoryPage`, `importVerifiedUser`,
-  // `verifyRosterRecipient`; the signers also with `policyJournalRecover`.
+  // `loadPolicyHistoryPage`; the signers also with `policyJournalRecover`.
   optional string principal_type = 50 [(tearleads.core.v1.require_well_formed) = true];
   optional string principal_id = 51 [(tearleads.core.v1.require_well_formed) = true];
   optional string pinned_state_hash = 52 [(tearleads.core.v1.require_well_formed) = true];
   repeated RemotePolicyHistorySigner policy_signers = 55;
+  // `importVerifiedUser`.
   IdentityPinProvenance provenance = 59;
   optional string expected_signing_key_fingerprint = 60 [(tearleads.core.v1.require_well_formed) = true];
   optional string expected_encapsulation_key_fingerprint = 61 [(tearleads.core.v1.require_well_formed) = true];
   optional string expected_bundle_fingerprint = 62 [(tearleads.core.v1.require_well_formed) = true];
   bool use_cached_pin = 63;
   bool pin_only = 64;
-  // `verifyRosterRecipient` & `flushPersonalOrgRotation`.
-  optional string members_group_id = 68 [(tearleads.core.v1.require_well_formed) = true];
-  optional string members_state_hash = 69 [(tearleads.core.v1.require_well_formed) = true];
+  // `flushPersonalOrgRotation`.
   optional bytes root_signing_public_key = 70;
   optional bytes root_recovery_public_key = 71;
   // `flushPersonalOrgRotation`, and `leaveOrganization` with `user_id`.

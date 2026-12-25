@@ -32,6 +32,8 @@ use crate::remote_tape::{
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 
+#[path = "commands_remote_org_founder.rs"]
+pub(crate) mod founder;
 #[path = "commands_remote_org_unanswered.rs"]
 mod unanswered;
 

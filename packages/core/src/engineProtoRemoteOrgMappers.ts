@@ -17,7 +17,6 @@ import {
 import {
   encodeGroupCommit,
   encodePolicySigners,
-  encodePrincipalHeadRef,
   encodePrincipalSigner,
   IDENTITY_PIN_PROVENANCE_MAP,
   type OrgReqInit,
@@ -100,27 +99,12 @@ function applyLeaveOrgFields(
   req.organizationId = input.organizationId;
   if ("withdraw" in input) {
     req.withdraw = input.withdraw;
+  } else if ("actor" in input) {
+    req.actor = encodeRemoteDeviceActor(input.actor, secrets);
+    req.userId = input.userId;
   } else {
-    req.membersHead = encodePrincipalHeadRef(input.membersHead);
-    if ("actor" in input) {
-      req.actor = encodeRemoteDeviceActor(input.actor, secrets);
-      req.userId = input.userId;
-    } else {
-      req.signer = encodePrincipalSigner(input.signer, secrets);
-    }
+    req.signer = encodePrincipalSigner(input.signer, secrets);
   }
-}
-
-function applyPolicyHistoryFields(
-  req: OrgReqInit,
-  input: OrgOp<"loadPolicyHistory">,
-): void {
-  req.operation = RemoteOrgWorkflowOperation.LOAD_POLICY_HISTORY;
-  req.organizationId = input.organizationId;
-  req.principalId = input.principalId;
-  req.principalType = input.principalType;
-  req.policySigners = encodePolicySigners(input.signers);
-  copyOptStringFields(req, input, ["pinnedStateHash"]);
 }
 
 function applyPolicyHistoryPageFields(
@@ -294,21 +278,11 @@ function applyOrgGroupsAndPolicy(
       req.userId = payload.userId;
       req.required = payload.required;
       return;
-    case "loadPolicyHistory":
-      applyPolicyHistoryFields(req, payload);
-      return;
     case "loadPolicyHistoryPage":
       applyPolicyHistoryPageFields(req, payload);
       return;
     case "importVerifiedUser":
       applyImportVerifiedUserFields(req, payload);
-      return;
-    case "verifyRosterRecipient":
-      req.operation = RemoteOrgWorkflowOperation.VERIFY_ROSTER_RECIPIENT;
-      req.organizationId = payload.organizationId;
-      req.userId = payload.userId;
-      req.policySigners = encodePolicySigners(payload.signers);
-      copyOptStringFields(req, payload, ["membersGroupId", "membersStateHash"]);
       return;
     case "flushPersonalOrgRotation":
       applyFlushRotationFields(req, payload, secrets);

@@ -23,7 +23,6 @@ import { useOrgManagerProfileDisplayNames } from "../hooks/useOrgManagerProfileD
 import { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGuard";
 import { useOrgManagerRosterActions } from "../hooks/useOrgManagerRosterActions";
 import { useOrgManagerRoute } from "../hooks/useOrgManagerRoute";
-import { useOrgManagerRouteMessages } from "../hooks/useOrgManagerRouteMessages";
 import { useOrgManagerSidebarPanel } from "../OrgManagerSidebar";
 import { useOrgManagerDetailRefreshEffects } from "../organization/useOrgManagerDetailRefreshEffects";
 import { useOrgManagerDirectorySync } from "../organization/useOrgManagerDirectorySync";
@@ -37,6 +36,7 @@ import { useOrgManagerRefreshers } from "../refreshers/useOrgManagerRefreshers";
 import type { OrgManagerView } from "../routes";
 import { useOrgManagerDataState } from "./useOrgManagerDataState";
 import { useOrgManagerDialogs } from "./useOrgManagerDialogs";
+import { useOrgManagerRouteMessages } from "./useOrgManagerRouteMessages";
 import { useOrgManagerUserSelection } from "./useOrgManagerUserSelection";
 
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: The hook keeps related async refresh and mutation ordering in one place.
@@ -301,7 +301,6 @@ export function useOrgManagerModel() {
   });
   const rosterCatchingUp = useOrgManagerDirectorySync({
     canLoadAuthenticatedOrgData,
-    groups: activeGroups,
     mutating,
     online: appData.state.online,
     organizationId,

@@ -72,8 +72,8 @@ impl Carol {
     /// the newest state.
     fn share_again(&self, groups: &mut Groups, access_level: &str) -> Value {
         groups.follow_devices_to(self.version, CAROL_ID, &self.root, &self.newest_hash);
-        let carol = json!({ "kind": "user", "userId": CAROL_ID, "accessLevel": access_level });
-        groups.ask_share(&carol, None)
+        let carol = json!({ "subjectId": CAROL_ID, "accessLevel": access_level });
+        groups.ask_access("share", &carol)
     }
 
     /// Answers what the engine reads about Carol and `folder` from `next` on. Returns its next

@@ -106,6 +106,42 @@ test("a member whose day of joining is missing gets no other day", () => {
   expect(projected?.directory.users[0]?.joinedAt).toBe("");
 });
 
+test("who runs the organization is told by Admins, and by who owns it", () => {
+  const [member] = readModel.directoryUsers;
+  const [custom] = readModel.groups;
+  if (!member || !custom) throw new Error("incomplete fixture");
+  const model: EngineOrgReadModelResult = {
+    ...readModel,
+    directoryUsers: [
+      { ...member, isPersonalOrganizationOwner: true, userId: "owner" },
+      { ...member, sortOrder: 1, userId: "admin" },
+      { ...member, sortOrder: 2, userId: "member" },
+    ],
+    groupMembers: [
+      { groupId: "admins", userId: "admin" },
+      { groupId: "engineers", userId: "member" },
+    ].map((at, sortOrder) => ({
+      ...at,
+      role: "member",
+      sortOrder,
+      stateHash: "state",
+    })),
+    groups: [
+      ...readModel.groups,
+      { ...custom, groupId: "admins", isBuiltin: true, name: "Admins" },
+    ],
+  };
+  const seenBy = (userId: string) =>
+    projectEngineDirectoryAndGroups(model, userId)?.directory;
+  expect(
+    seenBy("member")?.users.map((user) => user.isPersonalOrganizationOwner),
+  ).toEqual([true, false, false]);
+  const runsIt = ["owner", "admin", "member"].map(
+    (userId) => seenBy(userId)?.currentUser.isOrgAdmin,
+  );
+  expect(runsIt).toEqual([true, true, false]);
+});
+
 test("a grant shows its own times and the key state of its folder", () => {
   const names = new Map([["folder", "Plans"]]);
   expect(projectEngineContainerGrants(readModel, names)?.grants).toMatchObject([

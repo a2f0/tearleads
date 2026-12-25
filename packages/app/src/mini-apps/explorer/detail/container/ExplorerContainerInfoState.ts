@@ -1,11 +1,8 @@
-import {
-  type ContainerInfo,
-  type ContainerShareAccessLevel,
-  GroupShareNameMismatchError,
-  type OrganizationDirectoryAndGroups,
-  UnverifiedUserIdentityError,
+import type {
+  ContainerInfo,
+  ContainerShareAccessLevel,
+  OrganizationDirectoryAndGroups,
 } from "@tearleads/client-sdk";
-import { isFolderKeyNotRenewedError } from "@tearleads/client-sdk/engine-workflows";
 import {
   type FormEvent,
   useCallback,
@@ -22,6 +19,7 @@ import {
   createContainerInfoRefresh,
 } from "../../../../stores/explorer/containerInfoRefreshMachine";
 import { EXPLORER_LABELS } from "../../labels";
+import { shareFailureLabel } from "../../shared/shareFailureLabel";
 import { useContainerInfoOrganizationGroups } from "./explorerContainerInfoGroups";
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
@@ -269,16 +267,13 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
 }
 
 // The shared submit body of the group and user share flows: run the share,
-// surface its failure label, and optimistically fold the new grant into the
-// panel's container info on success. A thrown share is reported by the SDK
-// before it reaches this catch; only the label is the panel's to choose.
+// surface why it failed, and optimistically fold the new grant into the
+// panel's container info on success. The store throws if there is a reason to
+// tell the user, and answers false for one that it has only logged.
 // A share settling after a folder or session switch still ends the busy
 // state, but its reload and label belong to the scope it started in.
 async function runContainerInfoShare(params: {
   errorLabel: string;
-  // A label for a specific thrown error, taking precedence over errorLabel
-  // when it returns one.
-  errorLabelFor?: ((error: unknown) => string | null) | undefined;
   failureLabel: string;
   // Whether the scope the share was started in is still current.
   isCurrent: () => boolean;
@@ -293,7 +288,6 @@ async function runContainerInfoShare(params: {
 }): Promise<void> {
   const {
     errorLabel,
-    errorLabelFor,
     failureLabel,
     isCurrent,
     logError,
@@ -322,7 +316,7 @@ async function runContainerInfoShare(params: {
     // The panel shows a fixed label; keep the cause for diagnosis.
     logError(errorLabel, error);
     if (isCurrent()) {
-      setPanelError(errorLabelFor?.(error) ?? errorLabel);
+      setPanelError(shareFailureLabel(error) ?? errorLabel);
     }
   } finally {
     setIsSubmitting(false);
@@ -368,12 +362,6 @@ export function useExplorerContainerInfoGroupShare(
 
       await runContainerInfoShare({
         errorLabel: EXPLORER_LABELS.containerInfoShareGenericFailure,
-        // The SDK refused to wrap for a group whose signed name is not the
-        // label the user chose: say so, rather than a generic failure.
-        errorLabelFor: (error) =>
-          error instanceof GroupShareNameMismatchError
-            ? EXPLORER_LABELS.containerInfoShareToGroupNameMismatch
-            : null,
         failureLabel: EXPLORER_LABELS.containerInfoShareToGroupFailure,
         isCurrent: captureShareScope(),
         logError,
@@ -413,15 +401,6 @@ export function useExplorerContainerInfoGroupShare(
   );
 }
 
-function userShareErrorLabel(error: unknown): string | null {
-  if (error instanceof UnverifiedUserIdentityError) {
-    return EXPLORER_LABELS.containerInfoShareToUserNeedsIdentityLink;
-  }
-  return isFolderKeyNotRenewedError(error)
-    ? EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey
-    : null;
-}
-
 // The SDK authenticates recipients through direct self/link trust or signed
 // Members history for every permission. A directory row only selects a user.
 export function useExplorerContainerInfoUserShare(
@@ -447,7 +426,6 @@ export function useExplorerContainerInfoUserShare(
 
       await runContainerInfoShare({
         errorLabel: request.failureLabel,
-        errorLabelFor: userShareErrorLabel,
         failureLabel: request.failureLabel,
         isCurrent: captureShareScope(),
         logError,

@@ -121,7 +121,7 @@ request the API refuses with its error body.
 | `rotationHistory` | A group shrink, a revoke, and a move each rotate the folder key, and each shrink rotates the content key. A fresh install makes the first write after a shrink. A newcomer reads through the folder keyring before any re-wrap. |
 | `nestedTree` | A revoke rotates exactly the folder and the level above a deeper direct grant. The grantee repairs its own subtree with its first write, from a device that held the path before the revoke. A move takes a group's access away from the moved subtree. |
 | `multiLinkDocument` | A document linked into two folders follows each link's access through a write via either link, a group shrink, and an unlink. |
-| `groupPaths` | A member keeps access, and write access, while any of its groups still grants it. |
+| `groupPaths` | A member keeps access, and write access, while any of its groups still grants it. Through a group, somebody else moves a note to the owner's Trash and sees nothing above the two shared folders. After the root folder's key was renewed, a new device names a group, and another one reads the name. |
 | `groupShrinkCarry` | A group shrink above a deeper direct grant carries the level between in its policy commit. One group granted at two levels of a chain, in either order, re-signs both grants and shrinks in one commit, from fresh admin installs. |
 | `groupRevoke` | Unsharing a folder from a group carries the level above a deeper direct grant, whose grantee repairs from the device that held the path. Revoking either of one group's two grants on a chain leaves the member exactly what the other reaches. |
 | `heldPathRehydration` | Writers whose devices held a path from before a revoke, a group shrink, and a second revoke all write afterwards, each repairing what it may. |
@@ -136,7 +136,7 @@ request the API refuses with its error body.
 | `interruptedOrgCreation` | Closing the app while `POST /organizations` is in flight (before or after server commit) replays the pre-committed attempt on restart to create one organization, lets a later deliberate create mint a second, clears the ordinary attempt once memberships or the read model report the organization, and leaves an abandoned committed organization readable with its name and system folders on another device and after restart. |
 | `interruptedDeviceEnrollment` | Dropping the committed `PUT /auth/device-state` response during device enrollment or seed-phrase recovery persists the pending keys ahead of the request so restarting adopts the committed device without adding a second one, while a clear `403` refusal erases the pre-committed pending keys. |
 | `firstMemberAdd` | Adding an organization's first member from a fresh install, and a later one from the registering install, neither creates nor reads the organization profile that provisioning committed: no `409 document_manifest_already_exists` and no writer-projection read for it. |
-| `leaveRequestMembership` | A leave request survives another member's removal, which Alice's device confirms by walking verified Members history to the head the request cites. A dishonest server that serves the request again after its member was removed and added back cannot make Alice's device show it. |
+| `leaveRequestMembership` | A leave request survives another member's removal, which Alice's device confirms by walking verified Members history to the head the request cites. A dishonest server that serves the request again after its member was removed and added back cannot make Alice's device show it. A new device that has met nobody files a request as well. |
 | `offlineRevocation` | An offline outbox survives restart without publishing a revoked writer's edit or disclosing later content; the original database writes again after a regrant. |
 | `concurrentFirstWriters` | Two writers race the first content-key repair after revocation. One gets a stale-write refusal, retries, and preserves both edits while the revoked reader stays excluded. |
 | `concurrentShareAndRevoke` | In both controlled orderings, a stale share or revoke retries once against the newer path, preserving the concurrent grant and the revocation. |
@@ -163,7 +163,7 @@ request the API refuses with its error body.
 | `documentPurge` | A signed remote document purge removes a peer's clean copy and detaches a copy with unsent offline edits read-only, while a bare `404` removes nothing; a lost purge response completes teardown from the signed purge proof after restart; purging one folder of a multi-link document preserves the surviving link. |
 | `containerMoveReplay` | A committed folder move whose response is dropped (`after-response`) survives restart, settles via writer-projection replay with zero duplicate move requests or extra key rotations, and keeps the revoked peer excluded. |
 | `moveSharedElsewhere` | A folder moves although this device never read the keys of the person it, or a folder below it, is shared with: another device shared it, or this one did before a restart. A share ends, or a member leaves a group, while folders below are shared with somebody whom the page does not name. A server that hides a person's newer device state gets no request. |
-| `folderChangedMeanwhile` | A second device changes a folder's group between the first device's read and its request. The server refuses the move or the new folder as built on an outdated state, and the device reads again and sends it once more. A move that gets this answer every time is given up and holds up no later move. |
+| `folderChangedMeanwhile` | A second device changes a folder's group between the first device's read and its request. The server refuses the move or the new folder as built on an outdated state, and the device reads again and sends it once more. A move that gets this answer every time is given up and holds up no later move. A folder that is shared while another device renames it keeps the name and the share. |
 | `takenBackMove` | A note or folder moved into a shared folder, with the response dropped, and then moved back leaves that folder on the server: its reader cannot read the next edit, and both devices show the same folder. A cancelled move sends nothing and shows where the note is. |
 | `refusedFolderMove` | Recovery lists refused folder moves; a folder move refused because the mover lost `admin` while offline stays parked, lands once the access is back, and is tried only once per launch while it is still refused. |
 | `organizationSyncPause` | Pausing sync on a joined organization holds uploads and downloads across devices while personal organization sync continues normally, then drains held edits and merges peer edits on resume. |
@@ -236,10 +236,11 @@ bun run --cwd packages/bob-and-alice test
 ```
 
 The engine loads from `packages/core/pkg`, so rebuild `@tearleads/core`
-after a Rust edit (`bun run --cwd packages/core build:native` for native-only
-changes). The SDK resolves from `packages/client-sdk/dist`, so rebuild it after
-an SDK edit. The package's test preload ([`test/preload.ts`](test/preload.ts))
-refuses to start when either artifact is missing or older than its source, and
-omits `TEARLEADS_TEST_FAST_SIGNATURES` so scenarios always sign with real
-ML-DSA-87 keys. `bun run check:package @tearleads/bob-and-alice` builds both
-for you.
+after a Rust edit. `bun run --cwd packages/core build:native` renews only the
+native library; the few scenarios on the WASM engine fail with the command to
+run if that one is older than its source. The SDK resolves from
+`packages/client-sdk/dist`, so rebuild it after an SDK edit. The package's test
+preload ([`test/preload.ts`](test/preload.ts)) refuses to start when the
+native library or the SDK is missing or older than its source, and omits
+`TEARLEADS_TEST_FAST_SIGNATURES` so scenarios always sign with real ML-DSA-87
+keys. `bun run check:package @tearleads/bob-and-alice` builds both for you.

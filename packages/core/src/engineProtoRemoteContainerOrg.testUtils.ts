@@ -1,10 +1,9 @@
 import { expect } from "bun:test";
 import type {
   EngineRemoteGroupCommitBaseInput,
-  EngineRemotePrincipalHeadRefInput,
   EngineRemotePrincipalSignerInput,
 } from "./engineRemoteOrgWorkflowTypes";
-import type { EngineRemoteContainerMutationBaseInput } from "./engineRemoteWorkflowTypes";
+import type { EngineRemoteContainerMutationAuthorInput } from "./engineRemoteWorkflowTypes";
 import { encodeBase64 } from "./engineWasmCodec";
 import { createPqcClient } from "./index";
 import {
@@ -15,13 +14,12 @@ import {
 
 const API_ORIGIN = "https://api.example.test";
 const DEVICE_ID = "33333333-3333-4333-8333-333333333333";
-export const [ORG_ID, USER_ID, GROUP_ID, CONTAINER_ID, HEX64_A, HEX64_B] = [
+export const [ORG_ID, USER_ID, GROUP_ID, CONTAINER_ID, HEX64_A] = [
   "11111111-1111-4111-8111-111111111111",
   "22222222-2222-4222-8222-222222222222",
   "44444444-4444-4444-8444-444444444444",
   "55555555-5555-4555-8555-555555555555",
   "a".repeat(64),
-  "b".repeat(64),
 ] as const;
 
 const pqc = createPqcClient(createNativeCoreTransport());
@@ -32,21 +30,17 @@ const kem = pqc.mlKem1024Keygen({ seed: new Uint8Array(64).fill(6) });
 export const SIG_PUB_B64 = encodeBase64(DSA_KEYS.publicKey);
 const SIG_SEC_B64 = encodeBase64(DSA_KEYS.secretKey);
 export const KEM_PUB_B64 = encodeBase64(kem.publicKey);
-const KEK_B64 = encodeBase64(new Uint8Array(32).fill(0x77));
 
-export const BASE_CREDS: EngineRemoteContainerMutationBaseInput = {
-  author: {
-    organizationId: ORG_ID,
-    signerDeviceId: DEVICE_ID,
-    signerPublicKeyBase64: SIG_PUB_B64,
-    signerSecretKeyBase64: SIG_SEC_B64,
-    signerUserId: USER_ID,
-  },
-  knownKeks: { "ep-1": KEK_B64 },
+export const AUTHOR: EngineRemoteContainerMutationAuthorInput = {
+  organizationId: ORG_ID,
+  signerDeviceId: DEVICE_ID,
+  signerPublicKeyBase64: SIG_PUB_B64,
+  signerSecretKeyBase64: SIG_SEC_B64,
+  signerUserId: USER_ID,
 };
 
 export const GROUP_COMMIT: EngineRemoteGroupCommitBaseInput = {
-  author: BASE_CREDS.author,
+  author: AUTHOR,
   groupId: GROUP_ID,
   readModelCursor: "cur-1",
   scope: {
@@ -62,15 +56,6 @@ export const SIGNER: EngineRemotePrincipalSignerInput = {
   signingPublicKeyBase64: SIG_PUB_B64,
   signingSecretKeyBase64: SIG_SEC_B64,
   userId: USER_ID,
-};
-
-export const HEAD: EngineRemotePrincipalHeadRefInput = {
-  keyEpoch: 1,
-  keyFingerprint: HEX64_B,
-  principalId: GROUP_ID,
-  principalType: "group",
-  stateHash: HEX64_A,
-  version: 2,
 };
 
 export type ExpectedRemoteOutcome =
@@ -102,7 +87,7 @@ export function openAuthedRemoteHost(): NativeEngineHost {
     userId: USER_ID,
   });
   host.syncInstallCredentials({
-    author: BASE_CREDS.author,
+    author: AUTHOR,
     runtimePeerSeed: "peer-seed-cm-org",
   });
   return host;

@@ -2,16 +2,25 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { UnverifiedUserIdentityError } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import * as identityLinks from "../../../providers/identity-links/useIdentityLinks";
+import { ORG_MANAGER_LABELS } from "../labels";
 import { useOrgManagerMembershipMutations } from "./useOrgManagerMembershipMutations";
 
 type Params = Parameters<typeof useOrgManagerMembershipMutations>[0];
+type DirectoryUser = NonNullable<Params["directory"]>["users"][number];
 
 afterEach(() => {
   cleanup();
   mock.restore();
 });
 
-test("an active directory selection reaches SDK admission and displays its refusal without clearing the selection", async () => {
+/** What the engine hands back after a change. */
+const CHANGED = { directoryAndGroups: null, receipt: null };
+
+/** Alice, who owns the organization, has the group "Team" open and Bob selected. */
+function openTeam(
+  actions: Readonly<Record<string, unknown>>,
+  shown: Partial<Params> = {},
+) {
   const resolveVerified = mock(async () => null);
   const verifyLink = mock(async () => {
     throw new Error("A directory selection is not an identity link");
@@ -23,13 +32,9 @@ test("an active directory selection reaches SDK admission and displays its refus
     resolveVerified,
     verifyLink,
   });
-  const refusal = new UnverifiedUserIdentityError("bob");
-  const addUserToGroup = mock(async () => {
-    throw refusal;
-  });
-  const setError = mock(() => {});
-  const setAddUserId = mock(() => {});
-  const refreshDirectoryAndGroups = mock(async () => ({
+  const setError = mock((_error: unknown) => {});
+  const setAddUserId = mock((_userId: unknown) => {});
+  const refreshDirectoryAndGroups = mock(async (_options: unknown) => ({
     didLoad: false as const,
     groupId: null,
   }));
@@ -45,9 +50,11 @@ test("an active directory selection reaches SDK admission and displays its refus
         profileDocumentId: null,
         users: [
           {
-            userId: "bob",
+            isPersonalOrganizationOwner: true,
             status: "active",
-          } as NonNullable<Params["directory"]>["users"][number],
+            userId: "alice",
+          } as DirectoryUser,
+          { status: "active", userId: "bob" } as DirectoryUser,
         ],
       },
       invalidateSelectedGroupDetails: () => {},
@@ -56,9 +63,7 @@ test("an active directory selection reaches SDK admission and displays its refus
       logError: () => {},
       memberGroupId: "members",
       members: { groupId: "team", organizationId: "org-a", members: [] },
-      orgManagerActions: {
-        addUserToGroup,
-      } as unknown as Params["orgManagerActions"],
+      orgManagerActions: actions as unknown as Params["orgManagerActions"],
       refreshDirectoryAndGroups,
       refreshSelectedGroupDetails: async () => {},
       selectedGroupId: "team",
@@ -68,16 +73,92 @@ test("an active directory selection reaches SDK admission and displays its refus
       setAddUserId,
       setError,
       setMutating: () => {},
+      ...shown,
     }),
   );
+  return {
+    addUser: () => act(() => view.result.current.addUser()),
+    refreshDirectoryAndGroups,
+    removeMember: (userId: string) =>
+      act(() => view.result.current.removeMember(userId)),
+    resolveVerified,
+    setAddUserId,
+    setError,
+    verifyLink,
+  };
+}
 
-  await act(async () => {
-    await view.result.current.addUser();
+test("an active directory selection reaches SDK admission and displays its refusal without clearing the selection", async () => {
+  const refusal = new UnverifiedUserIdentityError("bob");
+  const addUserToGroup = mock(async () => {
+    throw refusal;
   });
+  const team = openTeam({ addUserToGroup });
+  await team.addUser();
   expect(addUserToGroup).toHaveBeenCalledWith("team", "bob", "Team");
-  expect(resolveVerified).not.toHaveBeenCalled();
-  expect(verifyLink).not.toHaveBeenCalled();
-  expect(setError).toHaveBeenLastCalledWith(refusal.message);
-  expect(setAddUserId).not.toHaveBeenCalled();
-  expect(refreshDirectoryAndGroups).not.toHaveBeenCalled();
+  expect(team.resolveVerified).not.toHaveBeenCalled();
+  expect(team.verifyLink).not.toHaveBeenCalled();
+  expect(team.setError).toHaveBeenLastCalledWith(refusal.message);
+  expect(team.setAddUserId).not.toHaveBeenCalled();
+  expect(team.refreshDirectoryAndGroups).not.toHaveBeenCalled();
+});
+
+test("the lists show what the engine hands back after a member joins or leaves", async () => {
+  const addUserToGroup = mock(async () => CHANGED);
+  const removeUserFromGroup = mock(async () => CHANGED);
+  const team = openTeam({ addUserToGroup, removeUserFromGroup });
+
+  await team.addUser();
+  expect(team.setAddUserId).toHaveBeenCalledWith("");
+  await team.removeMember("bob");
+  expect(removeUserFromGroup).toHaveBeenCalledWith("team", "bob", "Team");
+
+  // Applied as it is, without asking the server again.
+  const applied = {
+    afterMutation: true,
+    mutationResult: CHANGED,
+    skipNextGroupDetailsEffect: true,
+  };
+  expect(team.refreshDirectoryAndGroups.mock.calls).toEqual([
+    [applied],
+    [applied],
+  ]);
+  expect(team.setError).toHaveBeenLastCalledWith(null);
+});
+
+test("the owner of a personal organization stays in Admins and Members", async () => {
+  const removeUserFromGroup = mock(async () => CHANGED);
+  for (const shown of [
+    { selectedGroupId: "admins", selectedGroupIsAdminsGroup: true },
+    { selectedGroupId: "members", selectedGroupIsMembersGroup: true },
+  ]) {
+    const group = openTeam({ removeUserFromGroup }, shown);
+    await group.removeMember("alice");
+    expect(group.setError).toHaveBeenLastCalledWith(
+      ORG_MANAGER_LABELS.personalOrganizationOwnerProtection,
+    );
+    cleanup();
+  }
+  expect(removeUserFromGroup).not.toHaveBeenCalled();
+
+  // Any other group lets them go.
+  await openTeam({ removeUserFromGroup }).removeMember("alice");
+  expect(removeUserFromGroup).toHaveBeenCalledWith("team", "alice", "Team");
+});
+
+test("nobody joins or leaves a group whose name cannot be read", async () => {
+  const addUserToGroup = mock(async () => CHANGED);
+  const removeUserFromGroup = mock(async () => CHANGED);
+  const group = openTeam(
+    { addUserToGroup, removeUserFromGroup },
+    { selectedGroupName: null },
+  );
+  await group.addUser();
+  await group.removeMember("bob");
+  expect(group.setError.mock.calls).toEqual([
+    [ORG_MANAGER_LABELS.groupNameUnavailable],
+    [ORG_MANAGER_LABELS.groupNameUnavailable],
+  ]);
+  expect(addUserToGroup).not.toHaveBeenCalled();
+  expect(removeUserFromGroup).not.toHaveBeenCalled();
 });

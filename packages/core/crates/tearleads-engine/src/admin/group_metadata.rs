@@ -241,16 +241,6 @@ fn builtin_role(obj: &Map<String, Value>) -> Option<(GroupRole, &'static str)> {
     }
 }
 
-/// Whether `summary`'s signed payload is a well-formed built-in role marker.
-#[must_use]
-pub fn is_builtin_group_metadata(summary: &VerifiedPrincipalHistorySummary) -> bool {
-    parse_snapshot_from_summary(summary)
-        .and_then(|snapshot| decode_payload(&snapshot.payload_ciphertext))
-        .ok()
-        .and_then(|payload| builtin_role(payload.as_object()?))
-        .is_some()
-}
-
 /// Reads what `payload` says about the name of `group_id`.
 fn read_group_metadata<'a>(
     payload: &'a Value,

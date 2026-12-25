@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type { EngineRemoteGroupCommitBaseInput } from "@tearleads/core/engine-wasm";
 import {
   PendingPrincipalMutationError,
@@ -7,6 +7,11 @@ import {
 import type { EngineClient } from "../../engine";
 import { runEngineGroupChange } from "./engineOrgGroupCommit";
 import { assertJournalCommitted } from "./engineOrgMutationEnv";
+import * as rootRefresh from "./engineRootRefreshWorkflow";
+
+afterEach(() => {
+  mock.restore();
+});
 
 /** Answers each run with the next of `results`, and the last one again after that. */
 function workflowClient(...results: Record<string, unknown>[]): EngineClient {
@@ -51,6 +56,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   expect(
     assertJournalCommitted(
       { outcome: "committed", response: { ok: true } },
+      "createGroup",
       "fallback",
     ),
   ).toEqual({ ok: true });
@@ -62,6 +68,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
         outcome: "outcome_unknown",
         serverMayHaveCommitted: true,
       },
+      "createGroup",
       "fallback",
     ),
   ).toThrow(PrincipalMutationOutcomeUnknownError);
@@ -69,6 +76,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   expect(() =>
     assertJournalCommitted(
       { error: "transport dropped", serverMayHaveCommitted: true },
+      "createGroup",
       "fallback",
     ),
   ).toThrow(PrincipalMutationOutcomeUnknownError);
@@ -76,6 +84,7 @@ test("assertJournalCommitted returns committed responses and maps outcome_unknow
   expect(() =>
     assertJournalCommitted(
       { error: "403 Forbidden", outcome: "initial_refusal" },
+      "createGroup",
       "fallback",
     ),
   ).toThrow("403 Forbidden");
@@ -157,6 +166,31 @@ test("a change goes on until the engine has read everybody", async () => {
     readModelApplied: true,
     response: { groupPolicy: {} },
   });
+});
+
+test("a device that does not know the organization yet has its folders listed once", async () => {
+  const listed = spyOn(
+    rootRefresh,
+    "runEngineRefreshRootLane",
+  ).mockResolvedValue(true);
+  const notReady = answered({ outcome: "not_ready" });
+  const change = await runEngineGroupChange(
+    workflowClient(notReady, committed),
+    dummyCommitInput,
+    "fallback",
+  );
+  expect(change?.readModelApplied).toBe(true);
+  expect(
+    listed.mock.calls.map(([, options]) => options?.organizationId),
+  ).toEqual(["org-1"]);
+  await expect(
+    runEngineGroupChange(
+      workflowClient(notReady),
+      dummyCommitInput,
+      "fallback",
+    ),
+  ).rejects.toThrow("fallback");
+  expect(listed).toHaveBeenCalledTimes(2);
 });
 
 test("nothing is committed if there was nothing left to change", async () => {

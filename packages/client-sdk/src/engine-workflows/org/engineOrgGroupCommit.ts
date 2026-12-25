@@ -2,6 +2,7 @@ import type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
 } from "@tearleads/core/engine-wasm";
+import type { ReferencedPrincipalHead } from "@tearleads/crypto";
 import {
   GroupShareNameMismatchError,
   PendingPrincipalMutationError,
@@ -10,6 +11,7 @@ import type { EngineClient } from "../../engine";
 import { installMissingSyncCredentials } from "../engineLiveSyncCredentials";
 import {
   EngineRemoteWorkflowError,
+  isPlainRecord,
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
@@ -18,14 +20,13 @@ import {
   assertJournalCommitted,
   type OrgMutationEnv,
 } from "./engineOrgMutationEnv";
-import {
-  type EngineGroupHead,
-  parseEngineGroupHead,
-} from "./enginePolicyMetadata";
+import { listOrganizationFolders } from "./engineOrgQueries";
+
+type GroupHead = ReferencedPrincipalHead & { readonly principalType: "group" };
 
 interface CommittedGroupChange {
   /** The group's new policy head, or `null` once the group is deleted. */
-  readonly groupHead: EngineGroupHead | null;
+  readonly groupHead: GroupHead | null;
   readonly readModelApplied: boolean;
   readonly response: Readonly<Record<string, unknown>>;
 }
@@ -53,14 +54,43 @@ async function runGroupCommit(
   }
 }
 
+function parseGroupHead(entry: unknown): GroupHead {
+  if (!isPlainRecord(entry)) throw new Error("Group policy head is invalid");
+  const principalType = readRecordField(entry, "principalType");
+  const principalId = readRecordField(entry, "principalId");
+  const version = readRecordField(entry, "version");
+  const keyEpoch = readRecordField(entry, "keyEpoch");
+  const stateHash = readRecordField(entry, "stateHash");
+  const keyFingerprint = readRecordField(entry, "keyFingerprint");
+  if (
+    principalType !== "group" ||
+    typeof principalId !== "string" ||
+    typeof version !== "number" ||
+    typeof keyEpoch !== "number" ||
+    typeof stateHash !== "string" ||
+    typeof keyFingerprint !== "string"
+  ) {
+    throw new Error("Group policy head is invalid");
+  }
+  return {
+    keyEpoch,
+    keyFingerprint,
+    principalId,
+    principalType,
+    stateHash,
+    version,
+  };
+}
+
 function readCommitted(
   outcome: Readonly<Record<string, unknown>>,
+  operation: string,
   failureMessage: string,
 ): CommittedGroupChange {
-  const response = assertJournalCommitted(outcome, failureMessage);
+  const response = assertJournalCommitted(outcome, operation, failureMessage);
   const groupHead = readRecordField(outcome, "groupHead");
   return {
-    groupHead: groupHead == null ? null : parseEngineGroupHead(groupHead),
+    groupHead: groupHead == null ? null : parseGroupHead(groupHead),
     readModelApplied: readRecordField(outcome, "readModelApplied") === true,
     response,
   };
@@ -105,6 +135,7 @@ export async function runEngineGroupChange(
   failureMessage: string,
 ): Promise<CommittedGroupChange | null> {
   let diverged = 0;
+  let hasListedFolders = false;
   for (let run = 0; run < MAX_RUNS; run += 1) {
     let outcome: Readonly<Record<string, unknown>>;
     try {
@@ -121,7 +152,15 @@ export async function runEngineGroupChange(
     throwIfRefused(input, outcome);
     const answer = readRecordField(outcome, "outcome");
     if (answer === "already_so") return null;
-    if (answer !== "continue") return readCommitted(outcome, failureMessage);
+    if (answer === "not_ready" && !hasListedFolders) {
+      // As in the first moments of a new device, or of a new member.
+      hasListedFolders = true;
+      await listOrganizationFolders(client, input.scope.organizationId);
+      continue;
+    }
+    if (answer !== "continue") {
+      return readCommitted(outcome, input.operation, failureMessage);
+    }
   }
   throw new Error(failureMessage);
 }

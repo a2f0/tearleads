@@ -59,7 +59,7 @@ fn a_new_device_follows_the_server_if_a_file_says_something_else() {
         assert_eq!(restored.unwrap(), None);
 
         let nobody = gen_keys(0xb1);
-        let read = load_history(&mut device, &server, &nobody, MEMBER_GRP, &Value::Null);
+        let read = load_history(&mut device, &server, &nobody, MEMBER_GRP);
         assert_eq!(read["ok"], true, "{read}");
         let storage = &mut HostStoragePort::new(&device.host);
         let kept = get_current_principal_policy_bundle(storage, "group", MEMBER_GRP);

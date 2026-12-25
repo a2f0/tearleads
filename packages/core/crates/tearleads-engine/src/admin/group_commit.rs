@@ -2,10 +2,10 @@
 //! it commits: the group's next policy, the Members enrolment an added user may
 //! need, and the organization directory that records the new heads.
 //!
-//! Every current policy is read from the local cache, where `loadPolicyHistory`
-//! put it after verifying its history, and is named by a state hash: the
-//! organization's by the caller, and the groups' by the organization's signed
-//! directory. Nothing here reaches the network.
+//! Every current policy is read from the local cache, where a verified read of
+//! its history put it, and is named by a state hash: the organization's by the
+//! caller, and the groups' by the organization's signed directory. Nothing here
+//! reaches the network.
 
 use serde_json::{Map, Value};
 use tearleads_client::ports::{RngPort, StoragePort};

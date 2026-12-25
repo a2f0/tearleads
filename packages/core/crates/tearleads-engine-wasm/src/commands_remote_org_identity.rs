@@ -1,5 +1,5 @@
-//! Organization policy history (`loadPolicyHistory`) and verified user identity
-//! (`importVerifiedUser`) reads: what local state answers, and how results are
+//! Reads of a policy history page (`loadPolicyHistoryPage`) and of a verified user
+//! identity (`importVerifiedUser`): what local state answers, and how results are
 //! encoded.
 
 use serde_json::Value;
@@ -9,13 +9,10 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::group_commit::directory_member_identity;
-use tearleads_engine::admin::policy_history::{
-    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
-};
-use tearleads_engine::admin::policy_history_directory::{GroupHistoryReadStep, GroupRole};
 use tearleads_engine::admin::policy_history_page_step::{
     PolicyHistoryPageRead, PolicyHistoryPageReadStep,
 };
+use tearleads_engine::admin::roster_vouching::pin_bundle_fingerprint;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::{
     ExpectedUserIdentityFingerprints, verify_expected_identity_fingerprints,
@@ -49,44 +46,6 @@ pub(crate) fn merge_trusted_signers(
     signers
 }
 
-pub(crate) fn prepare_load_policy_history(
-    executor: Option<&DefaultSyncLaneExecutor>,
-    spec: OrgWorkflowSpec,
-    now_ms: u64,
-) -> Result<PreparedRead, SyncError> {
-    let OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id,
-        principal_type,
-        principal_id,
-        pinned_state_hash,
-        signers,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "expected LoadPolicyHistory spec".to_owned(),
-        ));
-    };
-    let is_group = principal_type == "group";
-    let read = PolicyHistoryRead {
-        organization_id,
-        principal_type,
-        principal_id,
-        source: PolicyHistorySource::Principal {
-            pinned_state_hash,
-            stage_id: None,
-        },
-        signers: merge_trusted_signers(signers, executor),
-        external_authority: None,
-        expected_references: Vec::new(),
-        now_epoch_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
-    };
-    Ok(PreparedRead::Remote(if is_group {
-        VerifiedRead::GroupHistory(Box::new(GroupHistoryReadStep::new(read)))
-    } else {
-        VerifiedRead::PolicyHistory(Box::new(PolicyHistoryReadStep::new(read)))
-    }))
-}
-
 /// The page is read beside whatever the engine shares with sync, so it only
 /// borrows the signers that sync already trusts.
 pub(crate) fn prepare_load_policy_history_page(
@@ -99,36 +58,6 @@ pub(crate) fn prepare_load_policy_history_page(
     PreparedRead::Remote(VerifiedRead::PolicyHistoryPage(Box::new(
         PolicyHistoryPageReadStep::new(read),
     )))
-}
-
-/// `group_role` is what the organization's policy says the principal is, if it
-/// is a group.
-pub(crate) fn encode_policy_history(
-    summary: VerifiedPrincipalHistorySummary,
-    group_role: Option<GroupRole>,
-) -> Value {
-    let external_authority = summary.external_authority();
-    let mut head_json = summary.head.to_json();
-    if let Some(obj) = head_json.as_object_mut() {
-        obj.insert(
-            "encapsulationPublicKey".to_owned(),
-            Value::String(summary.encapsulation_public_key),
-        );
-        obj.insert(
-            "memberUserIds".to_owned(),
-            serde_json::Value::from(summary.member_user_ids),
-        );
-    }
-    tearleads_engine::json_obj! {
-        "scopeId": summary.scope_id,
-        "head": head_json,
-        "currentBundle": summary.current_bundle,
-        "groupRole": group_role.map(GroupRole::as_str),
-        "externalAuthority": external_authority,
-        "indexRootHash": summary.index_root_hash,
-        "treeSize": summary.tree_size,
-        "pagesFetched": summary.pages_fetched,
-    }
 }
 
 fn verify_cached_user_identity_pin(
@@ -155,11 +84,22 @@ fn verify_cached_user_identity_pin(
 }
 
 /// Result of `importVerifiedUser` for a pin the caller may rely on.
-pub(crate) fn encode_imported_user(pin: &TrustedUserIdentityPin) -> ReadOutput {
-    (
-        encode_user_identity_pin(pin, false),
-        vec!["contacts", "org-manager"],
-    )
+pub(crate) fn encode_imported_user(pin: &TrustedUserIdentityPin) -> Result<ReadOutput, SyncError> {
+    let user = encode_linkable_user(pin, false)?;
+    Ok((user, vec!["contacts", "org-manager"]))
+}
+
+/// The pin with the fingerprint that an identity link to this user names.
+fn encode_linkable_user(
+    pin: &TrustedUserIdentityPin,
+    include_found: bool,
+) -> Result<Value, SyncError> {
+    let fingerprint = pin_bundle_fingerprint(&pin.identity_trust_domain, pin)?;
+    let mut user = encode_user_identity_pin(pin, include_found);
+    if let Some(fields) = user.as_object_mut() {
+        fields.insert("bundleFingerprint".to_owned(), Value::String(fingerprint));
+    }
+    Ok(user)
 }
 
 pub(crate) fn encode_user_identity_pin(pin: &TrustedUserIdentityPin, include_found: bool) -> Value {
@@ -222,7 +162,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         };
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         return Ok(PreparedRead::Local((
-            encode_user_identity_pin(&cached, true),
+            encode_linkable_user(&cached, true)?,
             Vec::new(),
         )));
     }
@@ -231,7 +171,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
     {
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         if cached.provenance >= *provenance {
-            return Ok(PreparedRead::Local(encode_imported_user(&cached)));
+            return Ok(PreparedRead::Local(encode_imported_user(&cached)?));
         }
         return Ok(PreparedRead::RaisePin {
             pin: Box::new(TrustedUserIdentityPin {

@@ -139,3 +139,21 @@ fn an_older_state_is_recorded_after_another_name_was_read() {
     assert_eq!(times(&asked, ORG_ID), 1, "{asked:?}");
     assert_eq!(names.incidents(), ["principal.policy.recover"]);
 }
+
+/// The device then knows nothing about the name in the group's current state.
+#[test]
+fn a_name_from_a_state_that_the_group_never_had_does_not_count() {
+    let mut names = Names::of(USER_ID);
+    names.want();
+    let _ = names.step();
+    let _ = names.server.commit("addUserToGroup", &add_bob());
+    names.list_groups();
+    names.sql(
+        r#"UPDATE "organization_group_names" SET state_hash = ?1, name = 'Made up'"#,
+        &[&"f".repeat(64)],
+    );
+    names.want();
+    let asked = names.step();
+    assert_eq!(times(&asked, "query"), 1, "{asked:?}");
+    assert_eq!(names.shown(), family());
+}

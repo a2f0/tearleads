@@ -39,16 +39,7 @@ pub(crate) fn revoke_person<H: EngineHostCallbacks>(
         if access_by_name(folder, "user", user_id).is_none() {
             return Ok(already_so());
         }
-        attempt_container_mutation(
-            ports.storage,
-            ports.client,
-            ports.rng,
-            ports.held,
-            Some(&mut *ports.exec),
-            spec,
-            folder,
-            now_iso,
-        )
+        attempt_container_mutation(ports, spec, folder, now_iso)
     })
 }
 

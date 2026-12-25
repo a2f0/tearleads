@@ -3,11 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::auth::enrolled_signer::EnrolledSigner;
-use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
     RemoteDeviceActor, RemoteDeviceActorKind, RemoteGroupCommit, RemoteOrgWorkflowOperation,
     RemoteOrgWorkflowRequest, RemotePolicyHistorySigner,
@@ -21,10 +19,8 @@ use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::proto_remote_org::decode_remote_org_workflow_request;
 use crate::remote_tape::RemoteTapeSpec;
 use crate::tests_remote_auth_parse::{actor_with, sample_root_keys};
-use crate::tests_remote_container_proto::{HEX64_A, HEX64_B, sample_author};
-use crate::tests_remote_org_proto::{
-    decode_spec, org_req, sample_head, sample_scope, sample_signer,
-};
+use crate::tests_remote_container_proto::{HEX64_A, sample_author};
+use crate::tests_remote_org_proto::{decode_spec, org_req, sample_scope, sample_signer};
 
 /// Every field set, whichever operation reads it.
 fn sample_commit() -> RemoteGroupCommit {
@@ -157,7 +153,6 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
     let leave = |edit: fn(&mut RemoteOrgWorkflowRequest)| {
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(sample_head(None));
             r.user_id = Some("u-1".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
             edit(r);
@@ -167,7 +162,6 @@ fn group_commit_and_leave_decoders_accept_the_enrolled_device_by_name() {
     assert_eq!(spec.awaited_signer().unwrap().user_id, "u-1");
     for bad in [
         leave(|r| r.user_id = None),
-        leave(|r| r.members_head = None),
         leave(|r| r.signer = Some(sample_signer())),
         leave(|r| r.withdraw = true),
         leave(|r| r.actor = Some(RemoteDeviceActor::default())),
@@ -229,35 +223,7 @@ fn group_commit_decoder_refuses_incomplete_and_mismatched_commits() {
 }
 
 #[test]
-fn org_decoder_preserves_roster_verify_and_rotation_fields() {
-    let signer_pub = vec![0x42; 8];
-    let signer_fp = hex_lower(&sha256_bytes(&signer_pub));
-    let policy_signer = RemotePolicyHistorySigner {
-        user_id: "u-1".to_owned(),
-        signing_public_key: signer_pub,
-        signing_key_fingerprint: Some(signer_fp),
-    };
-
-    let OrgWorkflowSpec::VerifyRosterRecipient(verify) = decode_spec(&org_req(
-        RemoteOrgWorkflowOperation::VerifyRosterRecipient,
-        |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.user_id = Some("u-2".to_owned());
-            r.members_group_id = Some("grp-members".to_owned());
-            r.members_state_hash = Some(HEX64_B.to_owned());
-            r.policy_signers = vec![policy_signer];
-        },
-    )) else {
-        panic!("expected VerifyRosterRecipient");
-    };
-    assert_eq!(
-        (verify.organization_id.as_str(), verify.user_id.as_str()),
-        ("org-1", "u-2")
-    );
-    assert_eq!(verify.members_group_id.as_deref(), Some("grp-members"));
-    assert_eq!(verify.members_state_hash.as_deref(), Some(HEX64_B));
-    assert_eq!(verify.signers.len(), 1);
-
+fn org_decoder_preserves_rotation_fields() {
     let mut rot_req = org_req(RemoteOrgWorkflowOperation::FlushPersonalOrgRotation, |r| {
         r.organization_id = Some("org-1".to_owned());
         r.user_id = Some("u-1".to_owned());
@@ -303,7 +269,6 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
             r.organization_id = Some("org-1".to_owned());
             r.withdraw = true;
-            r.members_head = Some(sample_head(None));
             r.signer = Some(sample_signer());
         }),
         org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
@@ -320,10 +285,11 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
             r.root_recovery_public_key = Some(vec![3; 4]);
             r.current_key_epoch = Some(0);
         }),
-        org_req(RemoteOrgWorkflowOperation::LoadPolicyHistory, |r| {
+        org_req(RemoteOrgWorkflowOperation::LoadPolicyHistoryPage, |r| {
             r.organization_id = Some("org-1".to_owned());
             r.principal_type = Some("group".to_owned());
             r.principal_id = Some("grp-1".to_owned());
+            r.pinned_state_hash = Some(HEX64_A.to_owned());
             r.policy_signers = vec![RemotePolicyHistorySigner {
                 user_id: "u-1".to_owned(),
                 signing_public_key: vec![0x42; 8],
@@ -351,39 +317,13 @@ fn org_workflow_decoder_rejects_missing_booleans_conflicts_and_bad_enums() {
 }
 
 #[test]
-fn org_decoder_rejects_invalid_head_refs_and_empty_optional_bytes() {
-    let bad_head = |f: fn(&mut tearleads_proto::engine::v1::RemotePrincipalHeadRef)| {
-        let mut h = sample_head(Some("group"));
-        f(&mut h);
-        h
-    };
-    let mut cases: Vec<_> = [
-        bad_head(|h| h.version = 0),
-        bad_head(|h| h.key_epoch = 0),
-        bad_head(|h| h.state_hash = "not-64-hex".to_owned()),
-        bad_head(|h| h.key_fingerprint = "ZZZZ".to_owned()),
-    ]
-    .into_iter()
-    .map(|bad| {
-        org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.members_head = Some(bad);
-            r.signer = Some(sample_signer());
-        })
-    })
-    .collect();
-    cases.push(org_req(
-        RemoteOrgWorkflowOperation::CreateOrganization,
-        |r| {
-            r.finalize_replacement = true;
-            r.user_id = Some("u-1".to_owned());
-            r.replaces_organization_id = Some("org-old".to_owned());
-            r.replacement_signer_public_key = Some(Vec::new());
-        },
-    ));
-    for bad_req in cases {
-        assert!(
-            matches!(decode_remote_org_workflow_request(&bad_req), Err(e) if e.code == ErrorCode::InvalidArgument)
-        );
-    }
+fn org_decoder_rejects_empty_optional_bytes() {
+    let bad = org_req(RemoteOrgWorkflowOperation::CreateOrganization, |r| {
+        r.finalize_replacement = true;
+        r.user_id = Some("u-1".to_owned());
+        r.replaces_organization_id = Some("org-old".to_owned());
+        r.replacement_signer_public_key = Some(Vec::new());
+    });
+    let refused = decode_remote_org_workflow_request(&bad);
+    assert!(matches!(refused, Err(err) if err.code == ErrorCode::InvalidArgument));
 }

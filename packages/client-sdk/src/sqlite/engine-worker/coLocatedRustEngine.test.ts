@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { readEngineWasm } from "@tearleads/test-utils";
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
 import {
   createScopeBridge,
@@ -33,7 +33,7 @@ function sha256Hex(bytes: Uint8Array): string {
 
 describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaCha20 sqlite3.wasm)", () => {
   test("executes 88-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one answer per message", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const blobs = createInMemoryEngineBlobStore();
     let clockMs = 1_775_044_800_000;
 
@@ -354,7 +354,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
     const secretBytes = new TextEncoder().encode(
       "PERSISTENT_OPFS_SECRET_PLAINTEXT_NEVER_STORED_RAW",
     );
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const host = createCoLocatedRustEngineWorkerHost({
       backend: {
         close: (db) => realSqliteWasmBackend.close(db),
@@ -451,7 +451,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
   });
 
   test("worker restoreBackup refuses unencrypted archive unless allowUnencrypted is true", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const host = createCoLocatedRustEngineWorkerHost({
       backend: realSqliteWasmBackend,
       wasmModule: wasmBytes,

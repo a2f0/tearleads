@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use tearleads_client::repos::identity_pins::IdentityPinProvenance;
+use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserIdentityPin};
 use tearleads_client::repos::incidents::SecurityIncidentRecord;
 use tearleads_client::repos::intents::{LocalIntentHold, LocalIntentRecord, LocalSyncNoticeRecord};
 use tearleads_client::repos::org_read_model::OrgContainerGrantSubject;
@@ -12,6 +12,7 @@ use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, DeviceSignerScope, PrincipalMutationJournalScope,
     UnreadableJournalReason,
 };
+use tearleads_engine::admin::roster_vouching::pin_bundle_fingerprint;
 use tearleads_proto::engine::v1::{
     AuthoredPrincipalMutation as ProtoAuthoredPrincipalMutation,
     AuthoredPrincipalMutationKind as ProtoMutationKind,
@@ -19,7 +20,7 @@ use tearleads_proto::engine::v1::{
     OrgContainerGrantSummary, OrgDataUsageCategoryBreakdown, OrgDataUsageSummary,
     OrgDeviceDocumentUsageCategory, OrgDirectoryUserSummary, OrgGroupMemberSummary,
     OrgGroupSummary, OrgReadModel, OrgStateSummary, PolicyJournalScope as ProtoPolicyJournalScope,
-    SecurityIncidentSummary, UnreadablePolicyJournalReason,
+    SecurityIncidentSummary, SetIdentityAccountBindingResponse, UnreadablePolicyJournalReason,
 };
 
 use crate::commands_org_read_model::OrgReadModelCore;
@@ -36,7 +37,24 @@ pub(crate) fn decode_pin_provenance(raw: i32) -> Result<IdentityPinProvenance, E
     }
 }
 
-pub(crate) fn encode_pin_provenance(prov: IdentityPinProvenance) -> i32 {
+/// The binding, with the fingerprint that an identity link to its user names.
+pub(crate) fn encode_identity_account_binding(
+    pin: TrustedUserIdentityPin,
+) -> Result<SetIdentityAccountBindingResponse, EngineProtoError> {
+    let bundle_fingerprint = pin_bundle_fingerprint(&pin.identity_trust_domain, &pin)
+        .map_err(|err| EngineProtoError::from_cmd_err(("crypto_error", err.to_string())))?;
+    Ok(SetIdentityAccountBindingResponse {
+        identity_trust_domain: pin.identity_trust_domain,
+        user_id: pin.user_id,
+        signing_key_fingerprint: pin.signing_key_fingerprint,
+        encapsulation_key_fingerprint: pin.encapsulation_key_fingerprint,
+        provenance: encode_pin_provenance(pin.provenance),
+        first_seen_at: pin.first_seen_at,
+        bundle_fingerprint,
+    })
+}
+
+fn encode_pin_provenance(prov: IdentityPinProvenance) -> i32 {
     match prov {
         IdentityPinProvenance::Observed => ProtoPinProvenance::Observed.into(),
         IdentityPinProvenance::Link => ProtoPinProvenance::Link.into(),

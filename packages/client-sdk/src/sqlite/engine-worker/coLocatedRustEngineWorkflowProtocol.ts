@@ -21,7 +21,6 @@ import type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
-  EngineOpenGroupNameInput,
   EngineOrgDeviceDataUsageResult,
   EnginePendingDownloadItem,
   EnginePolicyJournalScope,
@@ -164,8 +163,7 @@ export type CoLocatedRustEngineWorkflowRequest =
       readonly method: "takeRemoteWorkflowResult";
       readonly workflowId: number;
       readonly claimToken: string;
-    }
-  | ParamsRequest<"openGroupName", EngineOpenGroupNameInput>;
+    };
 
 type OmitWorkflowRequestId<T> = T extends { readonly id: number }
   ? Omit<T, "id">
@@ -258,8 +256,4 @@ export type CoLocatedRustEngineWorkflowResultPayload =
   | {
       readonly kind: "remoteWorkflowResult";
       readonly result: EngineRemoteWorkflowClaimResult;
-    }
-  | {
-      readonly kind: "groupNameOpened";
-      readonly name: string;
     };

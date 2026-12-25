@@ -14,6 +14,7 @@
 
 use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
+use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
 use tearleads_engine::auth::device_management::DeviceFieldUpdate;
 
 use crate::commands_container_delete_purge::ContainerDeletePurgeSpec;
@@ -83,6 +84,17 @@ macro_rules! remote_operations {
     };
 }
 
+/// What a security incident calls the workflow `operation`.
+pub(crate) fn incident_operation(operation: &'static str) -> &'static str {
+    match operation {
+        "revokeGrant" | "revoke" => "principal.grant.revoke",
+        "setGrant" | "share" => "principal.grant.create",
+        "flushPersonalOrgRotation" => ROTATION_OPERATION,
+        "syncReadModel" => "principal.policy.recover",
+        other => other,
+    }
+}
+
 remote_operations! {
     AuthOperation("remoteAuthWorkflow") {
         Login = "login" => SIGN_IN,
@@ -133,10 +145,8 @@ remote_operations! {
         UpdateOrgProfile = "updateOrgProfile" => EXCLUSIVE,
         UpdateRosterEntry = "updateRosterEntry" => EXCLUSIVE,
         SetRosterTwoFactorRequired = "setRosterTwoFactorRequired" => EXCLUSIVE,
-        LoadPolicyHistory = "loadPolicyHistory" => READ_AND_STORE,
         LoadPolicyHistoryPage = "loadPolicyHistoryPage" => READ_AND_STORE,
         ImportVerifiedUser = "importVerifiedUser" => READ_AND_STORE,
-        VerifyRosterRecipient = "verifyRosterRecipient" => READ_AND_STORE,
         FlushPersonalOrgRotation = "flushPersonalOrgRotation" => EXCLUSIVE,
     }
 }
@@ -255,10 +265,8 @@ impl OrgWorkflowSpec {
             Self::UpdateOrgProfile { .. } => OrgOperation::UpdateOrgProfile,
             Self::UpdateRosterEntry { .. } => OrgOperation::UpdateRosterEntry,
             Self::SetRosterTwoFactorRequired { .. } => OrgOperation::SetRosterTwoFactorRequired,
-            Self::LoadPolicyHistory { .. } => OrgOperation::LoadPolicyHistory,
             Self::LoadPolicyHistoryPage(_) => OrgOperation::LoadPolicyHistoryPage,
             Self::ImportVerifiedUser { .. } => OrgOperation::ImportVerifiedUser,
-            Self::VerifyRosterRecipient(_) => OrgOperation::VerifyRosterRecipient,
             Self::FlushPersonalOrgRotation(_) => OrgOperation::FlushPersonalOrgRotation,
         }
     }

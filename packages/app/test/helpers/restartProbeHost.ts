@@ -1,5 +1,4 @@
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   createEngineWasmHost,
@@ -7,6 +6,7 @@ import {
 } from "@tearleads/core/engine-wasm";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { readEngineWasm } from "@tearleads/test-utils";
 import {
   createBunSqliteAdapter,
   createMemoryEngineBlobStore,
@@ -28,7 +28,7 @@ export function openRestartProbeEngineHost(nowMs: () => number): {
     blobs: createMemoryEngineBlobStore(),
     database: createBunSqliteAdapter(db),
     nowMs,
-    wasmModule: new Uint8Array(readFileSync(ENGINE_WASM_PATH)),
+    wasmModule: readEngineWasm(ENGINE_WASM_PATH),
   });
   host.migrateSchema();
   host.upsertContainer({

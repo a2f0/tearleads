@@ -7,9 +7,11 @@ import * as remoteWorkflow from "../engineRemoteWorkflow";
 import {
   type OrgMutationEnv,
   prepareOrgMutationEnv,
+  reconcileAfterOrgMutation,
   settleSavedGroupChange,
 } from "./engineOrgMutationEnv";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
+import * as readModelAdapter from "./engineOrgReadModelAdapter";
 import * as orgSigner from "./engineOrgSigner";
 import * as policyReader from "./enginePolicyReader";
 
@@ -47,12 +49,12 @@ async function settle(status: string, outcome: Record<string, unknown>) {
 test("a saved change goes out again before the next one", async () => {
   for (const outcome of ["recovered", "settled"]) {
     const { recovery, sent, settled } = await settle("pending", { outcome });
-    await settled;
+    expect(await settled).toBe(true);
     expect(sent).toEqual([recovery]);
     mock.restore();
   }
   const { sent, settled } = await settle("empty", {});
-  await settled;
+  expect(await settled).toBe(false);
   expect(sent).toEqual([]);
 });
 
@@ -64,6 +66,26 @@ test("the next change waits while nobody knows what became of a saved one", asyn
   const error = await settled.catch((error: unknown) => error);
   expect(error).toBeInstanceOf(PendingPrincipalMutationError);
   expect((error as Error).cause).toEqual(new Error("no answer"));
+});
+
+test("a change does not fail if only the organization cannot be read again", async () => {
+  const offline = new Error("offline");
+  const sync = spyOn(
+    remoteWorkflow,
+    "runEngineRemoteOrgWorkflow",
+  ).mockRejectedValue(offline);
+  const logged: unknown[] = [];
+  const env = {
+    organizationId: "org-1",
+    tearleads: {
+      logError: (_message: string, cause: unknown) => logged.push(cause),
+    },
+    userId: "user-alice",
+  } as unknown as OrgMutationEnv;
+  // With `null`, the page would show what is stored and not ask the server.
+  expect(await reconcileAfterOrgMutation(env, false)).toBeUndefined();
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(logged).toEqual([offline]);
 });
 
 test("the next change and a retry both name who may have signed the history", async () => {
@@ -105,7 +127,7 @@ test("the next change and a retry both name who may have signed the history", as
   } as unknown as OrgMutationEnv["client"];
   const tearleads = {
     identity: { signingFingerprint: "fp-alice" },
-    network: { online: false },
+    network: { online: true },
     runtime: { input: () => ({ auth: { userId: "user-alice" }, crypto: {} }) },
     session: {},
   } as unknown as Tearleads;
@@ -116,9 +138,49 @@ test("the next change and a retry both name who may have signed the history", as
     "getPolicyJournalStatus",
     "policyJournalRecover",
     signers,
+    "syncReadModel",
+    false,
     "getOrgReadModel",
   ]);
   const actions = createEnginePolicyJournalActions(client, tearleads, api);
   await actions.retryPendingPolicyMutation("org-1");
   expect(asked.slice(-2)).toEqual(["policyJournalRecover", signers]);
+});
+
+/** Reads the lists again after a change. The first try gets no answer if `isLost`. */
+async function reconcile(readModelApplied: boolean, isLost: boolean) {
+  let reads = 0;
+  spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
+    async (_client, input) => {
+      expect(input.operation).toBe("syncReadModel");
+      reads += 1;
+      if (isLost && reads === 1) throw new Error("no answer");
+      return {};
+    },
+  );
+  const directory = { groups: [] } as never;
+  spyOn(readModelAdapter, "projectEngineDirectoryAndGroups").mockReturnValue(
+    directory,
+  );
+  const lists = await reconcileAfterOrgMutation(
+    {
+      client: {
+        dispatch: async () => ({ kind: "orgReadModel", readModel: {} }),
+      },
+      organizationId: "org-1",
+      userId: "user-alice",
+    } as unknown as OrgMutationEnv,
+    readModelApplied,
+  );
+  mock.restore();
+  return { lists: lists === directory ? "shown" : lists, reads };
+}
+
+test("the lists are read again after a change, unless its answer brought them", async () => {
+  expect(await reconcile(true, false)).toEqual({ lists: "shown", reads: 0 });
+  expect(await reconcile(false, false)).toEqual({ lists: "shown", reads: 1 });
+});
+
+test("one lost answer does not keep the change out of the lists", async () => {
+  expect(await reconcile(false, true)).toEqual({ lists: "shown", reads: 2 });
 });

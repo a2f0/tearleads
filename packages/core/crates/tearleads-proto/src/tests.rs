@@ -214,8 +214,6 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::SyncInstallCredentialsRequest>();
     assert_zeroize_on_drop::<engine_v1::SyncDeliverHttpResponseRequest>();
     assert_zeroize_on_drop::<engine_v1::SyncOnWsFrameRequest>();
-    assert_zeroize_on_drop::<engine_v1::OpenGroupNameRequest>();
-    assert_zeroize_on_drop::<engine_v1::OpenGroupNameResponse>();
     assert_zeroize_on_drop::<engine_v1::RemoteContainerMutationRequest>();
     assert_zeroize_on_drop::<engine_v1::RemoteRootKeys>();
     assert_zeroize_on_drop::<engine_v1::RemoteDeviceActor>();

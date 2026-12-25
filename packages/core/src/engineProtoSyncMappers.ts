@@ -2,11 +2,11 @@ import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import { mapProtoSyncStatus } from "./engineProtoSyncTypes";
+import type { EngineRemoteAuthorInput } from "./engineRemoteWorkflowTypes";
 import { assertBoundedSyncHttpBody } from "./engineWasmState";
 import type {
   EngineWasmPullDocumentPageInput,
   EngineWasmRefreshRootLaneOptions,
-  EngineWasmSyncAuthorInput,
   EngineWasmSyncConfig,
   EngineWasmSyncCredentialsInput,
   EngineWasmSyncHttpResponse,
@@ -66,7 +66,7 @@ function encodeBase64BytesMap(
   return out;
 }
 
-export function encodeCallerUnwrapKeys(
+function encodeCallerUnwrapKeys(
   callerKeys: EngineWasmSyncCredentialsInput["callerKeys"],
   secrets: Uint8Array[],
 ) {
@@ -86,9 +86,9 @@ export function encodeCallerUnwrapKeys(
 }
 
 function isEnrolledDeviceAuthor(
-  author: EngineWasmSyncAuthorInput,
+  author: EngineRemoteAuthorInput,
 ): author is Extract<
-  EngineWasmSyncAuthorInput,
+  EngineRemoteAuthorInput,
   { readonly useEnrolledDeviceSigner: true }
 > {
   return (
@@ -98,7 +98,7 @@ function isEnrolledDeviceAuthor(
 }
 
 export function encodeAuthorCredentials(
-  author: EngineWasmSyncAuthorInput,
+  author: EngineRemoteAuthorInput,
   secrets: Uint8Array[],
 ) {
   if (isEnrolledDeviceAuthor(author)) {
@@ -220,7 +220,7 @@ function encodeSignerPublicKeys(
   }));
 }
 
-export function encodeCredentialBundleFields(
+function encodeCredentialBundleFields(
   credentials: Pick<
     EngineWasmSyncCredentialsInput,
     | "author"

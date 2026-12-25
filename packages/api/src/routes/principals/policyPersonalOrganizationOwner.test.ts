@@ -5,6 +5,10 @@ import { createTestUser } from "@tearleads/test-utils";
 import { isOrganizationReadModelResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import {
+  createOrganizationRequestBody,
+  submitCreateOrganization,
+} from "../../../test/helpers/api";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
   addUserToAdminGroup,
@@ -119,6 +123,24 @@ test("directory identifies the personal owner for another admin", async () => {
       }),
     ]),
   );
+});
+
+test("nobody is the personal owner of another organization", async () => {
+  const { owner } = await setup();
+  const body = await createOrganizationRequestBody(owner);
+  const created = await submitCreateOrganization(owner, body);
+  expect(created.status).toBe(200);
+  const { currentUser, lanes } = await readModel(
+    body.organizationId,
+    owner.token,
+  );
+  expect(currentUser.isOrgAdmin).toBe(true);
+  expect(lanes.directory?.users).toEqual([
+    expect.objectContaining({
+      userId: owner.userId,
+      isPersonalOrganizationOwner: false,
+    }),
+  ]);
 });
 
 test("a personal org still allows disabling another roster member", async () => {

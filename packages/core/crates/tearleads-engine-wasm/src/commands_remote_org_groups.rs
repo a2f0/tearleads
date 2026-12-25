@@ -365,7 +365,7 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
     organization_state_hash: &str,
     now_iso: &str,
 ) -> Result<CommitAttempt, SyncError> {
-    let user_targets = current_user_targets(storage, &StringMap::new(), Some(exec))?;
+    let user_targets = current_user_targets(storage, exec)?;
     let author = spec.author.loaded()?;
     let mut caller_keys = merge_caller_keys(&spec.caller_keys, Some(exec.caller_keys()));
     let Some(change) = change_to_author(

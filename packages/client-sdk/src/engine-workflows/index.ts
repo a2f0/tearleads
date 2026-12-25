@@ -205,10 +205,7 @@ export {
   subscribeEngineUnsavedDocuments,
   unregisterEngineDocumentWriteProbe,
 } from "./engineDocumentWritesRegistry";
-export {
-  isDeviceRemovedError,
-  isFolderKeyNotRenewedError,
-} from "./engineErrorCode";
+export { isDeviceRemovedError } from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
   buildLiveSyncTarget,
@@ -270,6 +267,10 @@ export {
   scheduleAbandonedSecretCleanup,
   waitForHttpSlotFree,
 } from "./engineRemoteWorkflowMatch";
+export {
+  type ShareFailureReason,
+  shareFailureReason,
+} from "./engineShareFailure";
 export { subscribeEngineSliceUpdates } from "./engineSliceUpdates";
 export { isEngineSyncRetrying } from "./engineSyncStatus";
 export { WorkflowTimeoutError } from "./engineWorkflowTimeout";
@@ -285,11 +286,7 @@ export {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
-export {
-  cacheEngineCustomGroupName,
-  engineGroupNameRetryDelay,
-  hydrateEngineCustomGroupNames,
-} from "./org/engineGroupNameHydration";
+export { showEngineDirectoryAndGroups } from "./org/engineGroupNames";
 export { listEngineLocalOrganizations } from "./org/engineLocalOrganizations";
 export {
   cancelEngineStripeSubscription,
@@ -320,11 +317,6 @@ export {
   type EngineOrgManagerActionsInput,
 } from "./org/engineOrgManagerActions";
 export {
-  type EngineLeaveMembersHead,
-  resolveEngineOrganizationMembersHead,
-} from "./org/engineOrgMembersHead";
-export {
-  assertJournalCommitted,
   type OrgMutationEnv,
   prepareOrgMutationEnv,
   reconcileAfterOrgMutation,
@@ -356,18 +348,7 @@ export {
   projectEngineGroupMembers,
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
-export {
-  type EngineOrgAuthorityDescriptor,
-  type EngineOrgMetadataContainer,
-  loadEngineOrgMetadataContainer,
-  openEngineGroupName,
-  parseEngineOrgAuthorityDescriptor,
-} from "./org/enginePolicyMetadata";
-export {
-  collectEnginePolicySigners,
-  loadEnginePrincipalPolicyBundle,
-  loadEnginePrincipalPolicyHistory,
-} from "./org/enginePolicyResolution";
+export { collectEnginePolicySigners } from "./org/enginePolicyResolution";
 export {
   type RecoverEnginePurgedOrganizationInput,
   recoverEnginePurgedOrganization,

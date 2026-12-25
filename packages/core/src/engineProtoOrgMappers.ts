@@ -105,6 +105,7 @@ export function mapIdentityAccountBindingResponse(
   res: SetIdentityAccountBindingResponse,
 ): EngineIdentityAccountBindingResult {
   return {
+    bundleFingerprint: res.bundleFingerprint,
     encapsulationKeyFingerprint: res.encapsulationKeyFingerprint,
     firstSeenAt: res.firstSeenAt,
     identityTrustDomain: res.identityTrustDomain,

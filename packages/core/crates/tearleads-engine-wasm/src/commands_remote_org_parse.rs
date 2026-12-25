@@ -1,7 +1,7 @@
 //! Parameter parsers for non-group extended `remoteOrgWorkflow` operations
 //! (`createOrganization`, `leaveOrganization`, `listUserOrganizations`,
 //! `updateOrgProfile`, `updateRosterEntry`,
-//! `setRosterTwoFactorRequired`, `loadPolicyHistory`, `importVerifiedUser`).
+//! `setRosterTwoFactorRequired`, `loadPolicyHistoryPage`, `importVerifiedUser`).
 
 #[cfg(test)]
 use serde_json::Value;
@@ -9,7 +9,6 @@ use serde_json::Value;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 #[cfg(test)]
 use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::admin::org_leave::OrganizationLeaveMembersHead;
 #[cfg(test)]
 use tearleads_engine::admin::policy_history::{PolicyHistoryRead, PolicyHistorySource};
 #[cfg(test)]
@@ -23,9 +22,7 @@ use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::commands_remote_org_groups_parse::OwnedPrincipalSigner;
 #[cfg(test)]
-use crate::commands_remote_org_groups_parse::{
-    parse_group_commit_spec, parse_owned_signer, req_obj_field, req_u64_field,
-};
+use crate::commands_remote_org_groups_parse::{parse_group_commit_spec, parse_owned_signer};
 #[cfg(test)]
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 #[cfg(test)]
@@ -33,14 +30,8 @@ use crate::remote_tape::req_b64_bytes;
 
 pub(crate) enum LeaveOrgPayload {
     Withdraw,
-    Sign {
-        members_head: OrganizationLeaveMembersHead,
-        signer: OwnedPrincipalSigner,
-    },
-    SignWithEnrolledDevice {
-        members_head: OrganizationLeaveMembersHead,
-        user_id: String,
-    },
+    Sign { signer: OwnedPrincipalSigner },
+    SignWithEnrolledDevice { user_id: String },
 }
 
 #[cfg(test)]
@@ -113,12 +104,8 @@ pub(crate) fn parse_extended_org_workflow_spec(
                 required,
             })
         }
-        "loadPolicyHistory" => parse_load_policy_history(params),
         "loadPolicyHistoryPage" => parse_load_policy_history_page(params),
         "importVerifiedUser" => parse_import_verified_user(params),
-        "verifyRosterRecipient" => {
-            crate::commands_remote_org_admission::parse_verify_roster_recipient_spec(params)
-        }
         "flushPersonalOrgRotation" => {
             crate::commands_remote_org_admission::parse_flush_personal_org_rotation_spec(params)
         }
@@ -244,25 +231,13 @@ fn parse_leave_org(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, Str
     let organization_id = req_str(params, "organizationId")?.to_owned();
     let payload = if opt_bool(params, "withdraw", false)? {
         LeaveOrgPayload::Withdraw
+    } else if params.get("actor").is_some() {
+        LeaveOrgPayload::SignWithEnrolledDevice {
+            user_id: req_str(params, "userId")?.to_owned(),
+        }
     } else {
-        let mh = req_obj_field(params, "membersHead")?;
-        let members_head = OrganizationLeaveMembersHead {
-            principal_id: req_str(mh, "principalId")?.to_owned(),
-            version: req_u64_field(mh, "version")?,
-            key_epoch: req_u64_field(mh, "keyEpoch")?,
-            state_hash: req_str(mh, "stateHash")?.to_owned(),
-            key_fingerprint: req_str(mh, "keyFingerprint")?.to_owned(),
-        };
-        if params.get("actor").is_some() {
-            LeaveOrgPayload::SignWithEnrolledDevice {
-                members_head,
-                user_id: req_str(params, "userId")?.to_owned(),
-            }
-        } else {
-            LeaveOrgPayload::Sign {
-                members_head,
-                signer: parse_owned_signer(params)?,
-            }
+        LeaveOrgPayload::Sign {
+            signer: parse_owned_signer(params)?,
         }
     };
     Ok(OrgWorkflowSpec::LeaveOrganization {
@@ -309,31 +284,21 @@ pub(crate) fn parse_policy_signers_array(
 fn parse_load_policy_history_page(
     params: &Value,
 ) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id,
-        principal_type,
-        principal_id,
-        pinned_state_hash,
-        signers,
-        ..
-    } = parse_load_policy_history(params)?
-    else {
-        return Err(crate::cmd_errors::err_msg(
-            "invalid_params",
-            "not a history",
-        ));
-    };
+    let signers_arr = params
+        .get("signers")
+        .and_then(Value::as_array)
+        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
     Ok(OrgWorkflowSpec::LoadPolicyHistoryPage(Box::new(
         PolicyHistoryPageRead {
             history: PolicyHistoryRead {
-                organization_id,
-                principal_type,
-                principal_id,
+                organization_id: req_str(params, "organizationId")?.to_owned(),
+                principal_type: req_str(params, "principalType")?.to_owned(),
+                principal_id: req_str(params, "principalId")?.to_owned(),
                 source: PolicyHistorySource::Principal {
-                    pinned_state_hash,
+                    pinned_state_hash: Some(req_str(params, "pinnedStateHash")?.to_owned()),
                     stage_id: None,
                 },
-                signers,
+                signers: parse_policy_signers_array(signers_arr)?,
                 external_authority: None,
                 expected_references: Vec::new(),
                 now_epoch_ms: 0,
@@ -341,21 +306,4 @@ fn parse_load_policy_history_page(
             before_version: params.get("beforeVersion").and_then(Value::as_u64),
         },
     )))
-}
-
-#[cfg(test)]
-#[inline(never)]
-fn parse_load_policy_history(params: &Value) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let signers_arr = params
-        .get("signers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'signers' array"))?;
-    let signers = parse_policy_signers_array(signers_arr)?;
-    Ok(OrgWorkflowSpec::LoadPolicyHistory {
-        organization_id: req_str(params, "organizationId")?.to_owned(),
-        principal_type: req_str(params, "principalType")?.to_owned(),
-        principal_id: req_str(params, "principalId")?.to_owned(),
-        pinned_state_hash: opt_str(params, "pinnedStateHash")?.map(str::to_owned),
-        signers,
-    })
 }

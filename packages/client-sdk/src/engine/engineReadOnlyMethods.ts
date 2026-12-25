@@ -65,6 +65,5 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "getSliceSnapshot",
   "syncStatus",
   "takeRemoteWorkflowResult",
-  "openGroupName",
   "seedVerifyLocal",
 ]);

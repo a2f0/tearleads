@@ -1,6 +1,6 @@
 import { ContainerPathTooDeepError } from "@tearleads/client-sdk";
-import { isFolderKeyNotRenewedError } from "@tearleads/client-sdk/engine-workflows";
 import { EXPLORER_LABELS } from "../labels";
+import { shareFailureLabel } from "../shared/shareFailureLabel";
 import type { ExplorerModalState } from "./types";
 
 // One failure sentence per modal mode; the user-facing error ends with "." and
@@ -33,9 +33,8 @@ export function getExplorerModalError(
 ): string {
   if (error instanceof ContainerPathTooDeepError)
     return EXPLORER_LABELS.folderNestedTooDeeply;
-  if (isFolderKeyNotRenewedError(error))
-    return EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey;
-  return `${EXPLORER_MODAL_FAILURES[mode]}.`;
+  const reason = mode === "share-peer" ? shareFailureLabel(error) : null;
+  return reason ?? `${EXPLORER_MODAL_FAILURES[mode]}.`;
 }
 
 export function getExplorerModalLog(mode: ExplorerModalState["mode"]): string {

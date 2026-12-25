@@ -11,7 +11,6 @@ import {
   readNonEmptyString,
   readRecordField,
 } from "../engineRemoteWorkflow";
-import { cacheEngineCustomGroupName } from "./engineGroupNameHydration";
 import { changeEngineGroup } from "./engineOrgGroupCommit";
 import {
   prepareOrgMutationEnv,
@@ -39,7 +38,10 @@ export async function createEngineOrganizationGroup(input: {
   readonly tearleads: Tearleads;
 }): Promise<
   OrganizationGroupSummary & {
-    readonly directoryAndGroups: OrganizationDirectoryAndGroups | null;
+    readonly directoryAndGroups:
+      | OrganizationDirectoryAndGroups
+      | null
+      | undefined;
   }
 > {
   const env = await prepareOrgMutationEnv(
@@ -56,13 +58,6 @@ export async function createEngineOrganizationGroup(input: {
   );
   if (!created?.groupHead) throw new Error(failureMessage);
   const { groupHead, readModelApplied, response } = created;
-  const trimmedName = input.name.trim();
-  cacheEngineCustomGroupName(
-    env.client,
-    groupId,
-    groupHead.stateHash,
-    trimmedName,
-  );
   const directoryAndGroups = await reconcileAfterOrgMutation(
     env,
     readModelApplied,
@@ -79,7 +74,7 @@ export async function createEngineOrganizationGroup(input: {
     directoryAndGroups,
     groupId,
     isBuiltin: false,
-    name: trimmedName,
+    name: input.name.trim(),
     nameUnreadable: false,
     organizationId: env.organizationId,
   };
