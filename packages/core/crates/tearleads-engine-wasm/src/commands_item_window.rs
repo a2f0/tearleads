@@ -8,7 +8,7 @@ use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intents::{LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::refused_roots::without_refused_roots;
 use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, sort_stable_by};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use tearleads_proto::engine::v1::window_item::Item as ItemProto;
 use tearleads_proto::engine::v1::{
@@ -265,7 +265,9 @@ pub(crate) fn list_item_window<H: EngineHostCallbacks>(
         list_folders(storage, request, &mut items)?;
     }
     list_documents(storage, request, &mut items)?;
-    items.sort_by(|a, b| compare(a, b, request.sort(), request.descending));
+    sort_stable_by(&mut items, |a, b| {
+        compare(a, b, request.sort(), request.descending)
+    });
 
     let total_count = items.len() as u64;
     let offset = usize::try_from(request.offset).unwrap_or(usize::MAX);
