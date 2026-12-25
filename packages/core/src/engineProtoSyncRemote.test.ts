@@ -212,13 +212,6 @@ function runSyncAndRemoteWorkflows(
     engine.clearRemoteSyncState({ organizationId: "org-sr" })
       .resetDocumentCount,
   ).toBeGreaterThanOrEqual(0);
-  expect(() =>
-    engine.openGroupName({
-      groupId: "group-sr",
-      organizationId: "org-sr",
-      stateHash: "a".repeat(64),
-    }),
-  ).toThrow(TearleadsCoreError);
 
   expect(engine.syncLogout({ revokeSession: false }).lifecycle).toBe(
     "logged_out",

@@ -1,7 +1,6 @@
 //! Step-driven remote organization mutation & query workflow executors for
 //! `createOrganization`, `leaveOrganization`, `listUserOrganizations`,
-//! `updateOrgProfile`, `updateRosterEntry`,
-//! `setRosterTwoFactorRequired`, `loadPolicyHistory`, and `importVerifiedUser`
+//! `updateOrgProfile`, `updateRosterEntry`, and `setRosterTwoFactorRequired`
 //! (delegating group commits to `commands_remote_org_groups`).
 
 use serde_json::Value;
@@ -24,7 +23,6 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::commands_leave_request_check::encode_verified_roster_user;
-use crate::commands_remote_org_admission::exec_verify_roster_recipient;
 use crate::commands_remote_org_groups::execute_group_commit;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_stored_key::{keep_verified_key_state, stored_key};
@@ -300,13 +298,10 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
             exec_org_grant_or_roster(storage, client, spec)
         }
-        OrgWorkflowSpec::LoadPolicyHistory { .. }
-        | OrgWorkflowSpec::LoadPolicyHistoryPage(_)
-        | OrgWorkflowSpec::ImportVerifiedUser { .. } => Err(SyncError::Protocol(
-            "verified reads do not run as replayed workflows".to_owned(),
-        )),
-        OrgWorkflowSpec::VerifyRosterRecipient(inner) => {
-            exec_verify_roster_recipient(storage, client, inner, now_iso)
+        OrgWorkflowSpec::LoadPolicyHistoryPage(_) | OrgWorkflowSpec::ImportVerifiedUser { .. } => {
+            Err(SyncError::Protocol(
+                "verified reads do not run as replayed workflows".to_owned(),
+            ))
         }
         OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_settled_personal_org_rotation(
             storage, client, rng, held, executor, inner, now_ms, now_iso,

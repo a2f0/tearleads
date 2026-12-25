@@ -286,11 +286,7 @@ export {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
-export {
-  cacheEngineCustomGroupName,
-  engineGroupNameRetryDelay,
-  hydrateEngineCustomGroupNames,
-} from "./org/engineGroupNameHydration";
+export { showEngineDirectoryAndGroups } from "./org/engineGroupNames";
 export { listEngineLocalOrganizations } from "./org/engineLocalOrganizations";
 export {
   cancelEngineStripeSubscription,
@@ -352,18 +348,7 @@ export {
   projectEngineGroupMembers,
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
-export {
-  type EngineOrgAuthorityDescriptor,
-  type EngineOrgMetadataContainer,
-  loadEngineOrgMetadataContainer,
-  openEngineGroupName,
-  parseEngineOrgAuthorityDescriptor,
-} from "./org/enginePolicyMetadata";
-export {
-  collectEnginePolicySigners,
-  loadEnginePrincipalPolicyBundle,
-  loadEnginePrincipalPolicyHistory,
-} from "./org/enginePolicyResolution";
+export { collectEnginePolicySigners } from "./org/enginePolicyResolution";
 export {
   type RecoverEnginePurgedOrganizationInput,
   recoverEnginePurgedOrganization,

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import {
   type AsyncEngineHost,
   createAsyncEngineHost,
 } from "@tearleads/core/engine-wasm";
+import { readEngineWasm } from "@tearleads/test-utils";
 import {
   pbBytes,
   pbStr,
@@ -62,7 +62,7 @@ async function openHost(
   const host = createCoLocatedRustEngineWorkerHost({
     ...options,
     backend: realSqliteWasmBackend,
-    wasmModule: new Uint8Array(await readFile(ENGINE_WASM_URL)),
+    wasmModule: readEngineWasm(ENGINE_WASM_URL),
   });
   const opened = await host.dispatch({
     id: 1,
@@ -372,7 +372,7 @@ describe("engine worker forwarded frames", () => {
           });
         },
       },
-      wasmModule: new Uint8Array(await readFile(ENGINE_WASM_URL)),
+      wasmModule: readEngineWasm(ENGINE_WASM_URL),
     });
     const settle = async () => {
       for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();

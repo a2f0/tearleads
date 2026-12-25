@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const PREBUILT_CORE_WASM_ENV = "TEARLEADS_CORE_USE_PREBUILT_WASM";
 const NATIVE_CORE_LIBRARY_PATH_ENV = "TEARLEADS_NATIVE_LIBRARY_PATH";
-const DEFAULT_REPO_PACKAGES_DIR = fileURLToPath(
+export const DEFAULT_REPO_PACKAGES_DIR = fileURLToPath(
   new URL("../..", import.meta.url),
 );
 
@@ -21,7 +21,9 @@ const IGNORED_DIRECTORY_NAMES = new Set([
   "target",
 ]);
 const IGNORED_FILE_NAMES = new Set([".DS_Store"]);
-const MARKDOWN_FILE_PATTERN = /\.md$/;
+// Markdown and Rust tests do not feed what cargo builds. Matches `tests/` too.
+const NOT_IN_CORE_BUILD_PATTERN =
+  /\.md$|^tests$|^tests(?:_[a-z0-9_]+)?\.rs$|_tests\.rs$/;
 // Matches packages/client-sdk/tsconfig.build.json exclusions and non-compiled
 // Markdown docs so editing tests or READMEs does not mark built dist stale.
 const WORKSPACE_DEP_IGNORED_FILE_PATTERN =
@@ -93,6 +95,15 @@ function isNonEmptyEnvVar(value: string | undefined): boolean {
   return value !== undefined && value.length > 0;
 }
 
+/** Why a prebuilt core is not compared with the sources, or null if it is no prebuilt one. */
+export function prebuiltCoreReason(
+  env: Readonly<Record<string, string | undefined>>,
+): string | null {
+  return isNonEmptyEnvVar(env[PREBUILT_CORE_WASM_ENV])
+    ? `prebuilt core mode (${PREBUILT_CORE_WASM_ENV})`
+    : null;
+}
+
 function canonicalPathOrResolved(targetPath: string): string {
   const resolvedPath = resolve(targetPath);
   const missingSegments: string[] = [];
@@ -129,7 +140,7 @@ function walkNewestFileInDirectory(
   baseDir: string,
   dirPath: string,
   current: NewestFile | null,
-  excludeFile?: (fileName: string) => boolean,
+  exclude?: (name: string) => boolean,
 ): NewestFile | null {
   let newest = current;
   let entries: Dirent[];
@@ -144,21 +155,16 @@ function walkNewestFileInDirectory(
   for (const entry of entries) {
     const entryPath = join(dirPath, entry.name);
     if (entry.isDirectory()) {
-      if (IGNORED_DIRECTORY_NAMES.has(entry.name)) {
+      if (IGNORED_DIRECTORY_NAMES.has(entry.name) || exclude?.(entry.name)) {
         continue;
       }
-      newest = walkNewestFileInDirectory(
-        baseDir,
-        entryPath,
-        newest,
-        excludeFile,
-      );
+      newest = walkNewestFileInDirectory(baseDir, entryPath, newest, exclude);
       continue;
     }
     if (
       !entry.isFile() ||
       IGNORED_FILE_NAMES.has(entry.name) ||
-      excludeFile?.(entry.name)
+      exclude?.(entry.name)
     ) {
       continue;
     }
@@ -184,7 +190,7 @@ function walkNewestFileInDirectory(
 function findNewestFileInInputs(
   baseDir: string,
   relativeInputs: readonly string[],
-  excludeFile?: (fileName: string) => boolean,
+  exclude?: (name: string) => boolean,
 ): NewestFile | null {
   let newest: NewestFile | null = null;
   for (const relativeInput of relativeInputs) {
@@ -199,19 +205,14 @@ function findNewestFileInInputs(
       throw error;
     }
     if (stats.isDirectory()) {
-      newest = walkNewestFileInDirectory(
-        baseDir,
-        fullPath,
-        newest,
-        excludeFile,
-      );
+      newest = walkNewestFileInDirectory(baseDir, fullPath, newest, exclude);
       continue;
     }
     const fileName = basename(fullPath);
     if (
       stats.isFile() &&
       !IGNORED_FILE_NAMES.has(fileName) &&
-      !excludeFile?.(fileName) &&
+      !exclude?.(fileName) &&
       (newest === null || stats.mtimeMs > newest.mtimeMs)
     ) {
       newest = {
@@ -223,10 +224,17 @@ function findNewestFileInInputs(
   return newest;
 }
 
-const TURBO_MTIME_CAVEAT =
+/** The newest file that cargo builds the engine from, for the library and for WASM. */
+export function findNewestCoreSource(coreDir: string): NewestFile | null {
+  return findNewestFileInInputs(coreDir, NATIVE_CORE_SOURCE_INPUTS, (name) =>
+    NOT_IN_CORE_BUILD_PATTERN.test(name),
+  );
+}
+
+export const TURBO_MTIME_CAVEAT =
   "`turbo run test` and `bun run build:packages` cache on content hash — after an mtime-only change (git checkout, rebase, stash pop) they can report success without rewriting outputs. Prefer the command above.";
 
-function formatGuardFailure(
+export function formatGuardFailure(
   summary: string,
   detail: string,
   command: string,
@@ -236,7 +244,7 @@ function formatGuardFailure(
   return `${summary}\n${detail}\n\n${actionHeading}\n  ${command}\n\n${footnote}`;
 }
 
-function statFileMtimeMs(filePath: string): number | null {
+export function statFileMtimeMs(filePath: string): number | null {
   try {
     const stats = statSync(filePath);
     return stats.isFile() ? stats.mtimeMs : null;
@@ -370,22 +378,14 @@ export function checkNativeCoreLibraryFresh(
     return { message, reason: "missing", status: "failed" };
   }
 
-  if (isNonEmptyEnvVar(env[PREBUILT_CORE_WASM_ENV])) {
-    return {
-      reason: `prebuilt core mode (${PREBUILT_CORE_WASM_ENV})`,
-      status: "skipped",
-    };
-  }
+  const prebuilt = prebuiltCoreReason(env);
+  if (prebuilt) return { reason: prebuilt, status: "skipped" };
 
   if (isCustomLibraryPath) {
     return { reason: "custom native library path", status: "skipped" };
   }
 
-  const newestSource = findNewestFileInInputs(
-    coreDir,
-    NATIVE_CORE_SOURCE_INPUTS,
-    (fileName) => MARKDOWN_FILE_PATTERN.test(fileName),
-  );
+  const newestSource = findNewestCoreSource(coreDir);
   if (newestSource === null) {
     return { reason: "core source inputs unavailable", status: "skipped" };
   }

@@ -161,7 +161,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     }
   });
 
-  test("all 23 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
+  test("all 21 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
     const host = openAuthedRemoteHost();
     try {
       const cases: ReadonlyArray<
@@ -336,16 +336,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             path: `/organizations/${ORG_ID}/roster/${USER_ID}/two-factor`,
           },
         ],
-        [
-          {
-            operation: "loadPolicyHistory",
-            organizationId: ORG_ID,
-            principalId: GROUP_ID,
-            principalType: "group",
-            signers: [{ publicKeyBase64: SIG_PUB_B64, userId: USER_ID }],
-          },
-          ORGANIZATION_READ,
-        ],
         [{ ...HISTORY_PAGE, beforeVersion: 40 }, ORGANIZATION_READ],
         // No signed policy names this person, so the server is not asked.
         [
@@ -372,19 +362,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ],
         [
           {
-            operation: "verifyRosterRecipient",
-            organizationId: ORG_ID,
-            signers: [{ signingPublicKeyBase64: SIG_PUB_B64, userId: USER_ID }],
-            userId: USER_ID,
-          },
-          {
-            kind: "http",
-            method: "GET",
-            path: `/auth/user-identity/${USER_ID}`,
-          },
-        ],
-        [
-          {
             operation: "flushPersonalOrgRotation",
             organizationId: ORG_ID,
             rootRecoveryPublicKeyBase64: KEM_PUB_B64,
@@ -398,7 +375,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
           },
         ],
       ];
-      expect(cases).toHaveLength(26);
+      expect(cases).toHaveLength(24);
 
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),

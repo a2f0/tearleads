@@ -23,9 +23,8 @@ import {
   readRecordField,
   runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
-import { hydrateEngineCustomGroupNames } from "./engineGroupNameHydration";
+import { showEngineDirectoryAndGroups } from "./engineGroupNames";
 import { syncEngineOrgReadModelOnce } from "./engineOrgQueries";
-import { projectEngineDirectoryAndGroups } from "./engineOrgReadModelAdapter";
 import { policyJournalScopeOf } from "./engineOrgSigner";
 import {
   resolvePolicyReader,
@@ -220,18 +219,10 @@ async function readOrganizationAgain(
     requesterUserId: env.userId,
   });
   if (nextRes.kind !== "orgReadModel") return null;
-  const projected = projectEngineDirectoryAndGroups(
-    nextRes.readModel,
-    env.userId,
-  );
-  return projected
-    ? hydrateEngineCustomGroupNames({
-        apiBaseUrl: env.apiBaseUrl,
-        client: env.client,
-        directory: projected,
-        tearleads: env.tearleads,
-      })
-    : null;
+  return showEngineDirectoryAndGroups({
+    ...env,
+    readModel: nextRes.readModel,
+  });
 }
 
 /**

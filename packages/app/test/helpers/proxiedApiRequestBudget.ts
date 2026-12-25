@@ -144,7 +144,7 @@ function countProxiedApiRequestVolume(
   return countsByRequest;
 }
 
-export function summarizeProxiedApiRequestVolume(
+function summarizeProxiedApiRequestVolume(
   requests: readonly ProxiedApiRequest[],
 ): string {
   return [...countProxiedApiRequestVolume(requests).entries()]

@@ -67,7 +67,7 @@ const RULE_TABLE: ReadonlyArray<
   [
     "forward",
     SYNC,
-    "GetSyncStatus SyncRequestDocumentSync SyncRequestAttachmentSync SyncWantGroupNames ClearRemoteSyncState OpenGroupName".split(
+    "GetSyncStatus SyncRequestDocumentSync SyncRequestAttachmentSync SyncWantGroupNames ClearRemoteSyncState".split(
       " ",
     ),
   ],

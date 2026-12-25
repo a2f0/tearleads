@@ -26,6 +26,7 @@ use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
+use crate::tests_moved_note_place::nothing_listed;
 use crate::tests_mutations::{ROOT_ID, upsert_root};
 use crate::tests_proto_dispatch::call_proto;
 use crate::tests_remote_mutations_fixtures::build_doc_create_ack;
@@ -79,6 +80,17 @@ impl Device {
             root: root.projection,
             step: json!({}),
         }
+    }
+
+    fn pause(&mut self, paused: bool) {
+        let pause = json!({ "organizationId": ORG_ID, "paused": paused });
+        let _ = call_ok(&self.host, &mut self.state, "setOrgSyncPause", &pause);
+    }
+
+    /// What the device sends next.
+    fn next_intent(&self) -> SelectedIntent {
+        let sync = self.state.sync.as_ref().unwrap();
+        select_next_eligible_intent(sync, &self.host).unwrap()
     }
 
     fn write_note(&mut self, local_id: &str) {
@@ -321,20 +333,31 @@ fn a_change_that_has_to_wait_keeps_how_its_last_try_ended() {
     device.write_note(FIRST);
     let sent = device.next_try();
     device.fail(&sent);
-    let pause = |device: &mut Device, paused: bool| {
-        let pause = json!({ "organizationId": ORG_ID, "paused": paused });
-        let _ = call_ok(&device.host, &mut device.state, "setOrgSyncPause", &pause);
-    };
-    pause(&mut device, true);
+    device.pause(true);
     device.host.advance_ms(120_000);
-    let sync = device.state.sync.as_ref().unwrap();
-    let selected = select_next_eligible_intent(sync, &device.host).unwrap();
-    assert!(matches!(selected, SelectedIntent::None));
+    assert!(matches!(device.next_intent(), SelectedIntent::None));
     let _ = call_ok(&device.host, &mut device.state, "syncStep", &json!({}));
 
-    pause(&mut device, false);
+    device.pause(false);
     let failed = device.queued_note(FIRST).unwrap();
     assert_eq!(failed.last_try, Some(boom_at(sent.at_ms)));
+}
+
+#[test]
+fn a_folder_made_while_its_organization_is_paused_is_sent_afterwards() {
+    let mut device = Device::new();
+    device.pause(true);
+    let folder = create_child_id(&device.host, &mut device.state, ROOT_ID, "Folder");
+    assert!(matches!(device.next_intent(), SelectedIntent::None));
+
+    device.pause(false);
+    let mut sent = device.next_try();
+    // It looks first for what others have made meanwhile.
+    while sent.object_id.ends_with("/query") {
+        device.answer(sent.request_id, 200, &nothing_listed(&sent.body));
+        sent = device.next_try();
+    }
+    assert_eq!(sent.object_id, folder);
 }
 
 /// Each of them is sent by a lane of its own, whose failure is shown.

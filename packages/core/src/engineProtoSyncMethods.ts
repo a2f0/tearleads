@@ -6,11 +6,6 @@ import type {
 } from "./engineProtoClients";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import {
-  createAsyncGroupNameMethods,
-  createGroupNameMethods,
-  type GroupNameMethodKey,
-} from "./engineProtoGroupNameMethods";
-import {
   buildClearRemoteSyncStateRequest,
   buildSyncDeliverHttpErrorRequest,
   buildSyncDeliverHttpResponseRequest,
@@ -74,10 +69,7 @@ type SyncEventMethodKey =
   | "clearRemoteSyncState";
 
 export type EngineProtoSyncMethodKey =
-  | SyncSessionMethodKey
-  | SyncQueryMethodKey
-  | SyncEventMethodKey
-  | GroupNameMethodKey;
+  SyncSessionMethodKey | SyncQueryMethodKey | SyncEventMethodKey;
 
 type AllSyncMethods = EngineDomainMethods & EngineWasmSyncMethods;
 type SyncProtoMethods = Pick<AllSyncMethods, EngineProtoSyncMethodKey>;
@@ -285,7 +277,6 @@ export function createSyncProtoMethods(
   runtimePeerSeed: string,
 ): SyncProtoMethods {
   return {
-    ...createGroupNameMethods(clients),
     ...createSyncEventMethods(clients),
     ...createSyncQueryMethods(clients),
     ...createSyncSessionMethods(clients, runtimePeerSeed),
@@ -462,7 +453,6 @@ export function createAsyncSyncProtoMethods(
   runtimePeerSeed: string,
 ): AsyncSyncProtoMethods {
   return {
-    ...createAsyncGroupNameMethods(clients),
     ...createAsyncSyncEventMethods(clients),
     ...createAsyncSyncQueryMethods(clients),
     ...createAsyncSyncSessionMethods(clients, runtimePeerSeed),

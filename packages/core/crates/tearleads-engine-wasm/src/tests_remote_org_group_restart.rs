@@ -1,20 +1,13 @@
 //! What a device knows right after a start, before anything has synced: the policies
 //! that it has verified and stored, and the group keys that they open.
 
-use std::collections::HashMap;
-
-use tearleads_proto::engine::v1::{
-    OpenGroupNameRequest, OpenGroupNameResponse, SyncCallerUnwrapKeys,
-};
-use tearleads_proto::v1::ErrorCode;
+use tearleads_engine::admin::group_metadata::{GroupNameFailure, open_group_name};
+use tearleads_engine::admin::policy_history_directory::GroupRole;
 
 use super::*;
-use crate::commands_remote_org_group_keys::open_missing_group_keys;
+use crate::commands_remote_org_group_keys::{open_container_keys, open_missing_group_keys};
 use crate::commands_remote_org_policy_persist::persist_committed_policy_bundles;
 use crate::tests_child_projection_fixtures::{Reader, build_shared_container_fixture};
-use crate::tests_proto_dispatch::ProtoHarness;
-use crate::tests_proto_sync_unwrap::sync_rpc;
-use crate::tests_remote_auth_ops::start_app;
 
 #[path = "tests_group_names_read.rs"]
 mod names_read;
@@ -22,12 +15,6 @@ mod names_read;
 mod removed_members;
 #[path = "tests_remote_org_group_restored.rs"]
 mod restored_policies;
-
-/// The app of `user_id`, which has just started on what `host` has stored.
-fn started(host: NativeCallbackHost, user_id: &str) -> ProtoHarness {
-    let state = start_app(&host, user_id, true);
-    ProtoHarness { host, state }
-}
 
 /// Another device, which has stored what it read of the organization from `server`.
 fn downloaded(server: &Groups) -> Groups {
@@ -40,47 +27,65 @@ pub(super) fn with_groups(server: &Groups, groups: &[&str]) -> Groups {
     (device.host, device.state) = setup_sync(true);
     let nobody = gen_keys(0xb1);
     for group in groups {
-        let read = load_history(&mut device, &server.host, &nobody, group, &Value::Null);
+        let read = load_history(&mut device, &server.host, &nobody, group);
         assert_eq!(read["ok"], true, "{read}");
     }
     device
 }
 
-/// Reads the group's history as the page does, which must not need a request, and
-/// returns the request for the name in it.
-fn read_group(app: &mut ProtoHarness, alice: &TestKeys, folder: &Value) -> OpenGroupNameRequest {
+/// Reads the group's history as the page does, which must not need a request.
+fn read_again(device: &mut Groups) {
     for group in [ADMIN_GRP, MEMBER_GRP, GROUP_ID] {
-        let mut storage = HostStoragePort::new(&app.host);
+        let mut storage = HostStoragePort::new(&device.host);
         let held = get_current_principal_policy_bundle(&mut storage, "group", group);
         let envelopes = held.unwrap().unwrap().current_member_envelopes_json;
         assert!(envelopes.starts_with('['), "not as the engine writes it");
     }
-    let listed = served_policy(&app.host, GROUP_ID)["currentState"]["stateHash"].clone();
-    let history = json!({
-        "operation": "loadPolicyHistory",
-        "organizationId": ORG_ID,
-        "principalType": "group",
-        "principalId": GROUP_ID,
-        "pinnedStateHash": listed,
-        "signers": [{
-            "userId": USER_ID,
-            "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-        }],
-    });
-    let read = call_ok(&app.host, &mut app.state, "remoteOrgWorkflow", &history);
+    let listed = served_policy(&device.host, GROUP_ID)["currentState"]["stateHash"].clone();
+    let read = ask_for_history(device, &gen_keys(0xb1), GROUP_ID, &listed);
     assert_eq!(read["activeHttpRequestIds"], json!([]), "{read}");
-    assert_eq!(read["lastWorkflowResult"]["ok"], true, "{read}");
-    OpenGroupNameRequest {
-        organization_id: ORG_ID.to_owned(),
-        group_id: GROUP_ID.to_owned(),
-        state_hash: listed.as_str().unwrap().to_owned(),
-        projection_json: Some(folder.to_string()),
-        caller_keys: None,
+    let page = &read["lastWorkflowResult"]["data"];
+    assert!(page["entries"].is_array(), "{read}");
+}
+
+/// Opens the name of the group that `device` has stored, as sync does once it has read
+/// `folder`. The app was given `keys`.
+fn stored_name(
+    device: &Groups,
+    folder: &Value,
+    keys: CallerUnwrapKeys,
+) -> Result<String, GroupNameFailure> {
+    let mut storage = HostStoragePort::new(&device.host);
+    let held = cached_group(&device.host, GROUP_ID);
+    let policy = load_cached_group_policy(&mut storage, GROUP_ID, &held.state_hash).unwrap();
+    let config = device.state.sync.as_ref().unwrap().engine.config();
+    let role = GroupRole::Custom;
+    open_group_name(&PureRustBulkCrypto, &policy, ORG_ID, role, |_| {
+        open_container_keys(&mut storage, Some(config), ORG_ID, folder, keys)
+    })
+}
+
+/// The key of the container was not found.
+fn assert_no_key(opened: &Result<String, GroupNameFailure>, case: &str) {
+    let Err(GroupNameFailure::Missing(why)) = opened else {
+        panic!("{case}: {opened:?}");
+    };
+    let why = why.to_string();
+    assert!(why.contains("KEK target unreachable"), "{case}: {why}");
+}
+
+/// The user's own key, as the app gives it.
+fn user_keys(keys: &TestKeys) -> CallerUnwrapKeys {
+    let actor = live_actor(keys, ORG_ID);
+    let key = (actor.target.key_fingerprint, actor.kem_sk);
+    CallerUnwrapKeys {
+        user_secret_keys_by_fingerprint: StringMap::from([key]),
+        group_secret_keys_by_epoch_id: StringMap::new(),
     }
 }
 
-/// The page has no key to send here: the device that Alice enrolled holds hers. It
-/// made the group itself, or it has read it from the server.
+/// The app is given no key here: the device that Alice enrolled holds hers. It made the
+/// group itself, or it has read it from the server.
 #[test]
 fn a_founder_with_a_device_key_reads_a_group_name_after_a_restart() {
     let mut groups = Groups::live();
@@ -97,11 +102,11 @@ fn a_founder_with_a_device_key_reads_a_group_name_after_a_restart() {
     let elsewhere = create(&[&server.folder])["metadataProjection"].clone();
     let other = downloaded(&server);
     let _ = other.enrol_phone();
-    for (device, folder) in [(groups, folder), (other, elsewhere)] {
-        let mut app = started(device.host, USER_ID);
-        let request = read_group(&mut app, &device.fx.alice, &folder);
-        let opened = app.call::<_, OpenGroupNameResponse>(&sync_rpc("OpenGroupName"), &request);
-        assert_eq!(opened.unwrap().name, "Family Care");
+    for (mut device, folder) in [(groups, folder), (other, elsewhere)] {
+        device.state = start_app(&device.host, USER_ID, true);
+        read_again(&mut device);
+        let opened = stored_name(&device, &folder, CallerUnwrapKeys::default());
+        assert_eq!(opened.unwrap(), "Family Care");
     }
 }
 
@@ -115,33 +120,21 @@ fn an_ordinary_member_reads_a_group_name_after_a_restart() {
     let _ = groups.commit("addUserToGroup", &join);
     let folder = create(&[&groups.folder])["metadataProjection"].clone();
 
-    let mut app = started(downloaded(&groups).host, BOB_ID);
-    let mut request = read_group(&mut app, &groups.fx.alice, &folder);
-    request.caller_keys = Some(keys_of_bob(&groups));
-    let rpc = sync_rpc("OpenGroupName");
-    let opened = app.call::<_, OpenGroupNameResponse>(&rpc, &request);
-    assert_eq!(opened.unwrap().name, "Family Care");
+    let mut device = downloaded(&groups);
+    device.state = start_app(&device.host, BOB_ID, true);
+    read_again(&mut device);
+    let opened = stored_name(&device, &folder, user_keys(&groups.fx.bob));
+    assert_eq!(opened.unwrap(), "Family Care");
 
     // Somebody who is in neither group does not read it.
-    request.caller_keys = None;
-    let refused = app.expect_err_message(&rpc, &request, ErrorCode::Internal);
-    let message = refused.unwrap();
-    assert!(message.contains("KEK target unreachable"), "{message}");
-}
-
-fn keys_of_bob(groups: &Groups) -> SyncCallerUnwrapKeys {
-    let keys = &groups.fx.bob;
-    let fingerprint = hex_lower(&sha256_bytes(&keys.encap_key));
-    SyncCallerUnwrapKeys {
-        user_secret_keys_by_fingerprint: HashMap::from([(fingerprint, keys.decap_key.clone())]),
-        group_secret_keys_by_epoch_id: HashMap::new(),
-    }
+    let refused = stored_name(&device, &folder, CallerUnwrapKeys::default());
+    assert_no_key(&refused, "no keys");
 }
 
 /// The app was closed after it had stored one of the two, or after a sync that noted
 /// the organization's newest state without storing it. Then the stored group does not
-/// count, though nobody is at fault. The page must learn that a key is missing, and
-/// not that the name cannot be read, and its next read of Members brings the name.
+/// count, though nobody is at fault. A key is missing then, which is not to say that the
+/// name cannot be read, and the next read of Members brings it.
 #[test]
 fn a_name_waits_while_the_stored_group_and_organization_differ() {
     let mut server = Groups::new();
@@ -152,14 +145,6 @@ fn a_name_waits_while_the_stored_group_and_organization_differ() {
     let mut join = add_bob();
     join["groupId"] = json!(MEMBER_GRP);
     let joined = server.commit("addUserToGroup", &join).body;
-    let listed = &served_policy(&server.host, GROUP_ID)["currentState"]["stateHash"];
-    let request = OpenGroupNameRequest {
-        organization_id: ORG_ID.to_owned(),
-        group_id: GROUP_ID.to_owned(),
-        state_hash: listed.as_str().unwrap().to_owned(),
-        projection_json: Some(folder.to_string()),
-        caller_keys: Some(keys_of_bob(&server)),
-    };
 
     for (part, mut device) in devices {
         let mut storage = HostStoragePort::new(&device.host);
@@ -183,26 +168,16 @@ fn a_name_waits_while_the_stored_group_and_organization_differ() {
                 persist_committed_policy_bundles(&mut storage, ORG_ID, &commit, &receipts, NOW_ISO);
         }
 
-        let mut app = started(device.host, BOB_ID);
-        let rpc = sync_rpc("OpenGroupName");
-        let refused = app.expect_err_message(&rpc, &request, ErrorCode::Internal);
-        let message = refused.unwrap();
-        assert!(
-            message.contains("KEK target unreachable"),
-            "{part}: {message}"
-        );
-        assert!(
-            !message.contains("group_name_unreadable"),
-            "{part}: {message}"
-        );
+        device.state = start_app(&device.host, BOB_ID, true);
+        let refused = stored_name(&device, &folder, user_keys(&server.fx.bob));
+        assert_no_key(&refused, part);
 
-        (device.host, device.state) = (app.host, app.state);
         let nobody = gen_keys(0xb1);
-        let read = load_history(&mut device, &server.host, &nobody, MEMBER_GRP, &Value::Null);
+        let read = load_history(&mut device, &server.host, &nobody, MEMBER_GRP);
         assert_eq!(read["ok"], true, "{part}: {read}");
-        let mut app = started(device.host, BOB_ID);
-        let opened = app.call::<_, OpenGroupNameResponse>(&rpc, &request);
-        assert_eq!(opened.unwrap().name, "Family Care", "{part}");
+        device.state = start_app(&device.host, BOB_ID, true);
+        let opened = stored_name(&device, &folder, user_keys(&server.fx.bob));
+        assert_eq!(opened.unwrap(), "Family Care", "{part}");
     }
 }
 
@@ -262,13 +237,7 @@ fn a_stored_group_counts_only_if_the_organization_names_its_state() {
     let actor = live_actor(&groups.fx.alice, ORG_ID);
     let folder = groups.shared_with(&cached_group(&groups.host, MEMBER_GRP), &actor);
     let stored = |groups: &Groups, organization_id: &str| {
-        let mut keys = CallerUnwrapKeys {
-            user_secret_keys_by_fingerprint: StringMap::from([(
-                actor.target.key_fingerprint.clone(),
-                actor.kem_sk.clone(),
-            )]),
-            group_secret_keys_by_epoch_id: StringMap::new(),
-        };
+        let mut keys = user_keys(&groups.fx.alice);
         let mut storage = HostStoragePort::new(&groups.host);
         let named = open_missing_group_keys(&mut storage, organization_id, &folder, &mut keys);
         let is_opened = !keys.group_secret_keys_by_epoch_id.is_empty();
@@ -323,12 +292,7 @@ fn a_commit_is_read_again_without_a_request() {
     let mut groups = Groups::live();
     let created = groups.create();
     assert_eq!(stored(&groups.host), signed(&created.body));
-    let folder = create(&[&groups.folder])["metadataProjection"].clone();
-    let mut app = ProtoHarness {
-        host: groups.host,
-        state: groups.state,
-    };
-    let _ = read_group(&mut app, &groups.fx.alice, &folder);
+    read_again(&mut groups);
 }
 
 /// Whatever part of a commit the server answers differently, none of it counts.

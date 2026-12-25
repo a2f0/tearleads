@@ -11,7 +11,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
 use crate::admin::policy_history_bundle::{verify_and_build_current_bundle, whole_history_of};
-use crate::admin::policy_history_directory::{GroupRole, organization_group_role};
+use crate::admin::policy_history_directory::organization_names;
 use crate::admin::policy_history_persist::store_verified_policy;
 use crate::admin::policy_snapshot::check_covered_by_state;
 use crate::admin_group_commit_fixtures::{ORG, TEAM};
@@ -88,8 +88,8 @@ fn a_directory_that_the_organization_has_not_signed_says_nothing() {
     let device = &mut new_device(&dir);
     let mut world = World::with_team();
     world.copy_to(device, "organization", ORG);
-    let signed = organization_group_role(device, ORG, TEAM).unwrap();
-    assert_eq!(signed, Some(GroupRole::Custom));
+    let team = whole_history_of(&stored(&mut world.org.storage)).unwrap();
+    assert!(organization_names(device, ORG, &team.head).unwrap());
     let held = get_current_principal_policy_bundle(device, "organization", ORG);
     let mut payload: Value =
         serde_json::from_str(&held.unwrap().unwrap().current_payload_json).unwrap();
@@ -98,7 +98,7 @@ fn a_directory_that_the_organization_has_not_signed_says_nothing() {
     directory["adminGroupId"] = json!(TEAM);
     payload["ciphertext"] = json!(encode_canonical_base64(directory.to_string().as_bytes()));
     write_column(device, ORG, "current_payload_json", &payload.to_string());
-    assert_eq!(organization_group_role(device, ORG, TEAM).unwrap(), None);
+    assert!(!organization_names(device, ORG, &team.head).unwrap());
 }
 
 /// A caller is told only that the policy is stale, whatever does not match.

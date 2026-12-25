@@ -115,7 +115,6 @@ pub mod proto_dispatch;
 mod proto_documents;
 mod proto_documents_encode;
 mod proto_documents_mutations;
-mod proto_group_names;
 mod proto_identity;
 mod proto_org;
 mod proto_org_encode;
@@ -223,6 +222,8 @@ mod tests_foreign_doc_create;
 #[cfg(test)]
 mod tests_foreign_purge_proof;
 #[cfg(test)]
+mod tests_group_names_root;
+#[cfg(test)]
 mod tests_held_births;
 #[cfg(test)]
 mod tests_hidden_folder_repair;
@@ -294,8 +295,6 @@ mod tests_proto_containers_delete;
 mod tests_proto_dispatch;
 #[cfg(test)]
 mod tests_proto_documents;
-#[cfg(test)]
-mod tests_proto_group_names;
 #[cfg(test)]
 mod tests_proto_org;
 #[cfg(test)]

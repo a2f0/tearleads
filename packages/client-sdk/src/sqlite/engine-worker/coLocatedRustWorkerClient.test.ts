@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { readEngineWasm } from "@tearleads/test-utils";
 import { decodeRpcMethod, rpcOk } from "../../engine/engineProtoWire.testUtils";
 import {
   createBrowserRustEngineCoordinator,
@@ -268,7 +268,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
   });
 
   test("auto-recovers via backoff retry, serializes locks by dbName, rejects cross-scope open, signals failover, and dispatches syncSetSession", async () => {
-    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const locks = new TestLockManager();
     const hub = new LocalBroadcastHub();
 

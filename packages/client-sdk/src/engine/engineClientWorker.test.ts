@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createAsyncEngineHost } from "@tearleads/core/engine-wasm";
+import { readEngineWasm } from "@tearleads/test-utils";
 import {
   LocalBroadcastHub,
   realSqliteWasmBackend,
@@ -178,7 +178,7 @@ async function calendarSnapshotTag(): Promise<number> {
 
 describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
   test("propagates extra domain commands and ViewModel slice invalidations across tabs", async () => {
-    const wasmModule = new WebAssembly.Module(await readFile(ENGINE_WASM_PATH));
+    const wasmModule = new WebAssembly.Module(readEngineWasm(ENGINE_WASM_PATH));
     const locks = new TestLockManager();
     const hub = new LocalBroadcastHub();
     const openOptions: CoLocatedEngineOpenOptions = {
@@ -404,7 +404,7 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
   });
 
   test("default closeCoordinatorOnClose: false keeps shared coordinator open and unsubscribes only the closed client", async () => {
-    const wasmModule = new WebAssembly.Module(await readFile(ENGINE_WASM_PATH));
+    const wasmModule = new WebAssembly.Module(readEngineWasm(ENGINE_WASM_PATH));
     const locks = new TestLockManager();
     const hub = new LocalBroadcastHub();
     const coord = createCoLocatedRustEngineCoordinator({

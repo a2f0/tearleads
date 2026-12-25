@@ -11,6 +11,7 @@ import {
   settleSavedGroupChange,
 } from "./engineOrgMutationEnv";
 import { createEnginePolicyJournalActions } from "./engineOrgPolicyWorkflows";
+import * as readModelAdapter from "./engineOrgReadModelAdapter";
 import * as orgSigner from "./engineOrgSigner";
 import * as policyReader from "./enginePolicyReader";
 
@@ -144,4 +145,42 @@ test("the next change and a retry both name who may have signed the history", as
   const actions = createEnginePolicyJournalActions(client, tearleads, api);
   await actions.retryPendingPolicyMutation("org-1");
   expect(asked.slice(-2)).toEqual(["policyJournalRecover", signers]);
+});
+
+/** Reads the lists again after a change. The first try gets no answer if `isLost`. */
+async function reconcile(readModelApplied: boolean, isLost: boolean) {
+  let reads = 0;
+  spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
+    async (_client, input) => {
+      expect(input.operation).toBe("syncReadModel");
+      reads += 1;
+      if (isLost && reads === 1) throw new Error("no answer");
+      return {};
+    },
+  );
+  const directory = { groups: [] } as never;
+  spyOn(readModelAdapter, "projectEngineDirectoryAndGroups").mockReturnValue(
+    directory,
+  );
+  const lists = await reconcileAfterOrgMutation(
+    {
+      client: {
+        dispatch: async () => ({ kind: "orgReadModel", readModel: {} }),
+      },
+      organizationId: "org-1",
+      userId: "user-alice",
+    } as unknown as OrgMutationEnv,
+    readModelApplied,
+  );
+  mock.restore();
+  return { lists: lists === directory ? "shown" : lists, reads };
+}
+
+test("the lists are read again after a change, unless its answer brought them", async () => {
+  expect(await reconcile(true, false)).toEqual({ lists: "shown", reads: 0 });
+  expect(await reconcile(false, false)).toEqual({ lists: "shown", reads: 1 });
+});
+
+test("one lost answer does not keep the change out of the lists", async () => {
+  expect(await reconcile(false, true)).toEqual({ lists: "shown", reads: 2 });
 });

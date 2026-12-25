@@ -143,7 +143,7 @@ showed five faults:
 - **About 62 members were the limit.** Fixed: a look spans several workflows
   rather than hitting the 64-step cap (`MAX_REMOTE_WORKFLOW_STEPS`).
 - **A member this install never verified stops it.** Fixed for shared
-  organizations, which ask the signed member list (`verifyRosterRecipient`);
+  organizations, which ask the signed member list (`roster_vouching.rs`);
   personal ones still stop (`personal_org_rotation_trust.rs`).
 
 **Fix:** done, apart from the deleted folder; see
@@ -334,7 +334,7 @@ its documents, and when a duplicate was adopted.
 | `documents.retryDownload`, which always rejects now. "Refresh" in Explorer's Downloads panel calls it | A file whose download ended without its bytes waits for a reconnect, a restart, or the file's own Retry button | Ask for the attachment sync from the panel |
 | The API version and network failures of sync. The engine keeps the version and nothing reads it ([`http.rs:138`](../../../packages/core/crates/tearleads-engine/src/sync/http.rs)) | The System Monitor can show the API version as unknown | Put it in the engine's status |
 | Dropping the cached key projection behind Document Info. It hung on the events feed (`engineRuntimeShell.ts:292`) | Document Info can show old access details until the app restarts | Read it from the engine |
-| The names of custom groups while offline. They are kept in memory only ([`engineGroupNameHydration.ts:22`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts)). The engine can read and store them since, and the app does not ask it to yet | After a restart without a network, the group is called "Group name unavailable" | Save the names. Team B, late |
+| The names of custom groups while offline. They were kept in memory only | After a restart without a network, the group was called "Group name unavailable" | **Fixed.** Sync reads and stores them ([`sync_group_names.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_group_names.rs)) |
 | Linking a stored file to its imported document. The app writes the bytes first and attaches them in a second step ([`engineDocumentStoreOps.ts:68`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreOps.ts)), and nothing records in between which document they belong to. The document itself, which used to stay unsent, now goes out after two minutes ([`held_births.rs`](../../../packages/core/crates/tearleads-engine/src/editing/held_births.rs)) | If the app closes between the two steps, the document arrives without its file, and nothing says so. The user's own file is untouched and can be imported again. The next session deletes the stored bytes (entry 12) | Record the document and the key before the bytes are written, and say in the document that it has no file |
 | Signing the folders below a moved, rekeyed or unshared folder again, so that they cite its new head. [The list](engine-uncalled-functions.md#folders-below-a-changed-folder-are-not-signed-again) has each place | Nothing. A dishonest server can show the older evidence beside those folders for longer | Team A. Call `recite_held_pinned_descendants` there too |
 | Wiping a database that cannot be decrypted. #3970 removed this on purpose | The open fails and shows an error | Correct [the Sentry runbook](../operations/sentry.md), which still describes the wipe |
@@ -479,7 +479,7 @@ These were checked and are covered.
 | Session renewal and the remembered two-factor token | `useEngineSessionRenewal.ts` and the engine's login |
 | Pausing an organization, leaving it, and recovering a purged one | [`useOrganizationSyncChoices.ts`](../../../packages/app/src/mini-apps/shared-with-me/hooks/useOrganizationSyncChoices.ts), [`usePurgedOrganizationRecovery.ts`](../../../packages/app/src/mini-apps/org-manager/hooks/usePurgedOrganizationRecovery.ts) |
 | Finishing an interrupted group or organization change | [`usePendingPolicyMutation.ts`](../../../packages/app/src/mini-apps/org-manager/groups/usePendingPolicyMutation.ts) |
-| Names of groups | [`engineGroupNameHydration.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNameHydration.ts), in part with #4125 |
+| Names of groups | [`sync_group_names.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/sync_group_names.rs), which [`engineGroupNames.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineGroupNames.ts) asks |
 | The security incident ledger | The engine writes it and the app reads it |
 | Building the search and calendar indexes | [`engineDocumentIndexes.ts`](../../../packages/app/src/providers/engine/engineDocumentIndexes.ts) |
 | Asking for persistent storage | [`appRuntimeLifecycleBootstrap.ts:80`](../../../packages/app/src/providers/engine/appRuntimeLifecycleBootstrap.ts) |

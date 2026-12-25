@@ -1,5 +1,5 @@
 //! `SyncInstallCredentials` of `EngineSyncService`, and the Protobuf decoders for
-//! credentials, which `OpenGroupName` uses too.
+//! credentials.
 
 use std::collections::HashMap;
 
@@ -42,7 +42,7 @@ pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
     Ok(SyncInstallCredentialsResponse { status })
 }
 
-pub(crate) fn decode_caller_keys_proto(keys: Option<&SyncCallerUnwrapKeys>) -> CallerUnwrapKeys {
+fn decode_caller_keys_proto(keys: Option<&SyncCallerUnwrapKeys>) -> CallerUnwrapKeys {
     let Some(keys) = keys else {
         return CallerUnwrapKeys::default();
     };
