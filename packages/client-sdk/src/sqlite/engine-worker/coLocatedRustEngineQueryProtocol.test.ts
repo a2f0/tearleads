@@ -159,10 +159,9 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         method: "syncRequestAttachmentSync",
       },
       {
-        containerIds: ["ctr-1", "ctr-2"],
         id: 23,
-        includeMetadataDocument: true,
-        method: "syncQueryContainerProjections",
+        input: { containerId: "ctr-1", operation: "readFolderAccess" },
+        method: "remoteContainerMutation",
       },
       {
         id: 25,
@@ -295,9 +294,9 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         storageKey: "blob-1",
       },
       {
-        containerIds: [],
         id: 106,
-        method: "syncQueryContainerProjections",
+        input: { containerId: "ctr-1", operation: "readAnything" },
+        method: "remoteContainerMutation",
       },
       // Secret auth ops MUST fail validation without claimToken.
       { id: 108, input: { operation: "login" }, method: "remoteAuthWorkflow" },

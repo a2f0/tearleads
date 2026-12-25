@@ -24,6 +24,8 @@ use crate::tests_remote_auth_ops::start_app;
 pub(super) use crate::tests_remote_mutations_fixtures::served;
 use crate::tests_remote_org_mutations::API;
 
+#[path = "tests_remote_org_folder_access.rs"]
+mod folder_access;
 #[path = "tests_remote_org_founders.rs"]
 mod founders;
 #[path = "tests_remote_org_group_owners.rs"]

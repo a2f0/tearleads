@@ -4,11 +4,15 @@
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError};
+use tearleads_client::repos::RepoError;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
 use tearleads_engine::auth::device_enrollment::USER_DEVICE_STATE_CONFLICT_CODE;
 
 use crate::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
-use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
 use crate::session_renewal::{RenewalFailure, SessionEvent, response_code, started_workflow_id};
 use crate::session_state::InstalledBlobEncryption;
@@ -208,13 +212,12 @@ fn classify_enrollment_failure(
     result: &Value,
 ) -> RenewalFailure {
     http_failure.unwrap_or_else(|| {
-        // A 2xx response that still failed means local keying, empty-chain, rollback, or protocol
-        // verification refused the server's answer; only a mid-flight tape divergence is unclear.
-        let diverged = result
-            .get("error")
-            .and_then(Value::as_str)
-            .is_some_and(|msg| msg.starts_with("remote workflow aborted"));
-        if diverged {
+        // A 2xx response or synchronous local fault that failed means local verification refused
+        // the answer; only transient storage locks and mid-flight tape aborts are retryable.
+        let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
+        if msg.starts_with("storage busy:") {
+            RenewalFailure::Temporary
+        } else if msg.starts_with("remote workflow aborted") {
             RenewalFailure::Unclear
         } else {
             RenewalFailure::Final
@@ -244,11 +247,47 @@ impl WasmSyncRuntime {
         {
             return;
         }
+        let mut storage = HostStoragePort::new(host);
+        match get_user_device_enrollment(
+            &mut storage,
+            &self.engine.config().api_origin,
+            &enrollment.user_id,
+        ) {
+            Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Removed => {
+                // Never re-enroll a device that was marked removed meanwhile.
+                let user_id = enrollment.user_id.clone();
+                self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
+                self.stop_for_removed(&user_id);
+                self.session_renewal.apply(SessionEvent::Refused { now_ms });
+                self.session_renewal.apply(SessionEvent::Failed {
+                    failure: RenewalFailure::Final,
+                    now_ms,
+                });
+                return;
+            }
+            Ok(Some(row)) if row.status == DeviceEnrollmentStatus::Enrolled => {
+                self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
+                return;
+            }
+            Err(RepoError::Storage(PortError::Busy(_))) => {
+                self.enrollment_retry.apply(EnrollmentRetryEvent::Failed {
+                    failure: RenewalFailure::Temporary,
+                    now_ms,
+                });
+                return;
+            }
+            Err(_) => {
+                self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
+                return;
+            }
+            Ok(_) => {}
+        }
         let spec = AuthWorkflowSpec::EnrollDevice {
             user_id: enrollment.user_id.clone(),
             root_keys: enrollment.root_keys.clone(),
             label: None,
             descriptor: enrollment.descriptor.clone(),
+            from_retry: true,
         };
         let policy = spec.operation().policy();
         // A refusal holds other work back for a moment, so that this gets its turn.
@@ -267,16 +306,17 @@ impl WasmSyncRuntime {
         );
         let started = started_workflow_id(&start_effects).filter(|_| finished.is_none());
         effects.extend(start_effects);
-        let failed = EnrollmentRetryEvent::Failed {
-            failure: RenewalFailure::Unclear,
-            now_ms,
-        };
-        self.enrollment_retry
-            .apply(
-                started.map_or(failed, |workflow_id| EnrollmentRetryEvent::Started {
-                    workflow_id,
-                }),
-            );
+        if let Some(workflow_id) = started {
+            self.enrollment_retry
+                .apply(EnrollmentRetryEvent::Started { workflow_id });
+        } else if let Some(result) = finished {
+            self.finish_open_enrollment_result(&result, None, now_ms);
+        } else {
+            self.enrollment_retry.apply(EnrollmentRetryEvent::Failed {
+                failure: RenewalFailure::Unclear,
+                now_ms,
+            });
+        }
     }
 
     /// Advances a workflow by one answer. Returns its result once it ends, if a caller waits
@@ -300,6 +340,25 @@ impl WasmSyncRuntime {
         None
     }
 
+    fn finish_open_enrollment_result(
+        &mut self,
+        result: &Value,
+        http_failure: Option<RenewalFailure>,
+        now_ms: u64,
+    ) {
+        if result.get("ok").and_then(Value::as_bool) == Some(true) {
+            self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
+            let outcome = result.get("data").and_then(|data| data.get("outcome"));
+            if outcome.and_then(Value::as_str) == Some("removed") {
+                self.session_renewal.apply(SessionEvent::Refused { now_ms });
+            }
+        } else {
+            let failure = classify_enrollment_failure(http_failure, result);
+            self.enrollment_retry
+                .apply(EnrollmentRetryEvent::Failed { failure, now_ms });
+        }
+    }
+
     /// Advances the retry in flight by one answer.
     ///
     /// If it finds that the device was removed, its session is over. The page then signs in again,
@@ -318,18 +377,7 @@ impl WasmSyncRuntime {
         else {
             return;
         };
-        let now_ms = host.now_ms();
-        if result.get("ok").and_then(Value::as_bool) == Some(true) {
-            self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
-            let outcome = result.get("data").and_then(|data| data.get("outcome"));
-            if outcome.and_then(Value::as_str) == Some("removed") {
-                self.session_renewal.apply(SessionEvent::Refused { now_ms });
-            }
-        } else {
-            let failure = classify_enrollment_failure(http_failure, &result);
-            self.enrollment_retry
-                .apply(EnrollmentRetryEvent::Failed { failure, now_ms });
-        }
+        self.finish_open_enrollment_result(&result, http_failure, host.now_ms());
     }
 
     /// Drops the engine's own workflows, which no caller waits for.

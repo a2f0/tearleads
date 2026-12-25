@@ -17,8 +17,6 @@ pub(crate) enum CancelReason {
     Stopped,
     /// The server refused the session, whose renewal the workflow would delay.
     SessionRefused,
-    /// Another user signed in.
-    UserChanged,
     /// A backup has replaced the rows that the workflow read.
     Restored,
 }
@@ -28,7 +26,6 @@ impl CancelReason {
         match self {
             Self::Stopped => "sync logged out while request was in flight",
             Self::SessionRefused => "the session is being renewed",
-            Self::UserChanged => "active session user changed mid-flight",
             Self::Restored => "a backup was restored while the request was in flight",
         }
     }
@@ -38,19 +35,10 @@ impl CancelReason {
             Self::Stopped if server_may_have_committed => "logout_cancelled_outcome_unknown",
             Self::Stopped => "logout_cancelled",
             Self::SessionRefused => "session_refresh_required",
-            Self::UserChanged => "session_user_changed",
             // As for every workflow that finds other rows than it started with.
             Self::Restored if server_may_have_committed => "replay_diverged_outcome_unknown",
             Self::Restored => "replay_diverged",
         }
-    }
-}
-
-impl PendingHttpOp {
-    /// Whether this is a foreground read whose result carries no error code, so
-    /// that a refused session has to be told by its message.
-    pub(crate) const fn reports_refused_session_by_message(&self) -> bool {
-        matches!(self, Self::ContainerProjectionsQuery(_))
     }
 }
 
@@ -73,12 +61,6 @@ pub(crate) fn cancel_workflow<H: EngineHostCallbacks>(
     }
     let error = reason.message();
     match op {
-        PendingHttpOp::ContainerProjectionsQuery(p) => Some(json_obj! {
-            "kind": "containerProjectionsQuery",
-            "requestId": p.workflow_request_id,
-            "ok": false,
-            "error": error,
-        }),
         PendingHttpOp::RemoteWorkflow(r) if r.is_background() => None,
         PendingHttpOp::RemoteWorkflow(r) => {
             let committed = r.server_may_have_committed();

@@ -27,18 +27,18 @@ use crate::sync_container_test_helpers::{
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
-const SIGNED_AT: &str = "2026-04-01T00:00:00.000Z";
+pub(super) const SIGNED_AT: &str = "2026-04-01T00:00:00.000Z";
 const DELETED_AT: &str = "2026-04-02T00:00:00.000Z";
 
-struct World {
-    rng: TestRng,
+pub(super) struct World {
+    pub(super) rng: TestRng,
     alice: UserActor,
     bob: UserActor,
-    root: ContainerCreatePlan,
+    pub(super) root: ContainerCreatePlan,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut rng = TestRng(91);
         let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
         let bob = UserActor::new(&mut rng, "org-1", "bob", "dev-b");
@@ -52,7 +52,7 @@ impl World {
     }
 
     /// The folder `id` in the folder of `parent`.
-    fn folder(&mut self, id: &str, parent: &Value) -> Value {
+    pub(super) fn folder(&mut self, id: &str, parent: &Value) -> Value {
         build_child_container_create_plan(
             &PureRustBulkCrypto,
             &mut self.rng,
@@ -117,23 +117,38 @@ impl World {
         served: Vec<HttpResponse>,
         answers: Vec<HttpResponse>,
     ) -> (Result<Option<String>, SyncError>, Vec<RecordedRequest>) {
+        let (outcome, requests, cached) = self.delete_checked(id, known, ancestor, served, answers);
+        if matches!(outcome, Ok(Some(_))) {
+            assert!(!cached, "the device still goes by the deleted folder");
+        }
+        (outcome, requests)
+    }
+
+    fn delete_checked(
+        &mut self,
+        id: &str,
+        known: Option<&Value>,
+        ancestor: Option<&str>,
+        served: Vec<HttpResponse>,
+        answers: Vec<HttpResponse>,
+    ) -> (
+        Result<Option<String>, SyncError>,
+        Vec<RecordedRequest>,
+        bool,
+    ) {
         let dir = TempTestDir::new("ctr-signed-delete");
         let mut db = open_chacha_db(&dir, "client.db", 9);
-        let (author, keys) = (self.alice.author.clone(), self.alice.caller_keys());
-        let mut exec = DefaultSyncLaneExecutor::new(author, keys, "note", 1);
+        let mut exec = self.alice_executor();
         if let Some(known) = known {
             exec.prime_verified_container_projection(id.to_owned(), known.clone());
         }
         let clock = FixedClock(3_000);
         let (mut served, mut answers) = (served.into_iter(), answers.into_iter());
-        let mut http = DynamicMockHttp::new(|request| {
-            let turn = if request
-                .url
-                .ends_with("/containers/writer-projections/query")
-            {
+        let mut http = DynamicMockHttp::new(|req| {
+            let turn = if req.url.ends_with("/containers/writer-projections/query") {
                 served.next()
             } else {
-                assert!(request.url.ends_with(&format!("/containers/{id}/delete")));
+                assert!(req.url.ends_with(&format!("/containers/{id}/delete")));
                 answers.next()
             };
             turn.expect("a request that this test does not expect")
@@ -148,18 +163,24 @@ impl World {
             ancestor,
             SIGNED_AT,
         );
-        if matches!(outcome, Ok(Some(_))) {
-            let left = exec.cached_container_projection(&mut db, id).unwrap();
-            assert!(
-                left.is_none(),
-                "the device still goes by the deleted folder"
-            );
-        }
-        (outcome, http.requests)
+        let cached = exec
+            .cached_container_projection(&mut db, id)
+            .unwrap()
+            .is_some();
+        (outcome, http.requests, cached)
+    }
+
+    pub(super) fn alice_executor(&self) -> DefaultSyncLaneExecutor {
+        DefaultSyncLaneExecutor::new(
+            self.alice.author.clone(),
+            self.alice.caller_keys(),
+            "note",
+            1,
+        )
     }
 }
 
-fn read(folder: &Value) -> HttpResponse {
+pub(super) fn read(folder: &Value) -> HttpResponse {
     encode_container_query_response(&[folder])
 }
 
@@ -172,7 +193,7 @@ fn refusal(status: u16, code: &str) -> HttpResponse {
 }
 
 /// The deletions among `requests`.
-fn sent(requests: &[RecordedRequest]) -> Vec<&Value> {
+pub(super) fn sent(requests: &[RecordedRequest]) -> Vec<&Value> {
     let deletions = requests.iter().filter(|it| it.url.ends_with("/delete"));
     deletions.map(|it| it.body.as_ref().unwrap()).collect()
 }
@@ -434,4 +455,24 @@ fn no_other_folder_is_signed_away_in_its_place() {
     let (outcome, requests) = world.delete("ctr-gone", None, vec![read(&other)], vec![]);
     assert!(outcome.is_err());
     assert_eq!(sent(&requests), Vec::<&Value>::new());
+}
+
+/// After a stale refusal, the cached projection is evicted even if the retry fails.
+#[test]
+fn a_stale_cached_folder_is_evicted_even_when_the_retry_fails() {
+    let mut world = World::new();
+    let root = world.root.writer_projection.clone();
+    let before = world.folder("ctr-gone", &root);
+    let (outcome, _, cached) = world.delete_checked(
+        "ctr-gone",
+        Some(&before),
+        None,
+        vec![refusal(503, "unavailable")],
+        vec![refusal(409, "container_mutation_state_stale")],
+    );
+    assert!(matches!(
+        outcome,
+        Err(SyncError::HttpStatus { status: 503, .. })
+    ));
+    assert!(!cached, "stale folder stayed in cache after retry failure");
 }

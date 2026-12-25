@@ -10,13 +10,11 @@ use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::realtime::RealtimeConnectionState;
 use tearleads_proto::engine::v1::SessionStanding as ProtoSessionStanding;
 use tearleads_proto::engine::v1::{
-    CancelTimerEffect, CloseWebSocketEffect, ConnectWebSocketEffect, ContainerProjectionEntry,
-    ContainerProjectionFailure, ContainerProjectionResultItem,
-    ContainerProjectionsQueryWorkflowResult, HostEffect as ProtoHostEffect, InvalidateSlicesEffect,
-    OrganizationMembershipSummary, PendingDocumentSync, RealtimeState, RemoteWorkflowKind,
-    RemoteWorkflowResult, ScheduleTimerEffect, SendHttpEffect, SendWebSocketEffect, SyncHttpHeader,
-    SyncHttpMethod, SyncLifecycle, SyncStatus, SyncWorkflowResult,
-    container_projection_result_item, host_effect, send_web_socket_effect, sync_workflow_result,
+    CancelTimerEffect, CloseWebSocketEffect, ConnectWebSocketEffect, HostEffect as ProtoHostEffect,
+    InvalidateSlicesEffect, OrganizationMembershipSummary, PendingDocumentSync, RealtimeState,
+    RemoteWorkflowKind, RemoteWorkflowResult, ScheduleTimerEffect, SendHttpEffect,
+    SendWebSocketEffect, SyncHttpHeader, SyncHttpMethod, SyncLifecycle, SyncStatus,
+    SyncWorkflowResult, host_effect, send_web_socket_effect, sync_workflow_result,
 };
 
 use crate::session_renewal::SessionStanding;
@@ -117,54 +115,6 @@ fn val_json(v: &Value) -> String {
     serde_json::to_string(v).unwrap_or_else(|_| "null".to_owned())
 }
 
-fn encode_projection_failure(raw: &Value) -> ContainerProjectionFailure {
-    ContainerProjectionFailure {
-        status: val_u32(raw, "status").unwrap_or(0),
-        code: val_str(raw, "code").unwrap_or_default(),
-        error: val_str(raw, "error").unwrap_or_default(),
-    }
-}
-
-fn encode_projection_item(raw: &Value) -> Option<ContainerProjectionResultItem> {
-    let container_id = val_str(raw, "containerId")?;
-    let item = match raw.get("kind").and_then(Value::as_str)? {
-        "projection" => {
-            let projection_json = raw.get("projection").map(val_json).unwrap_or_default();
-            let metadata_document_json = raw
-                .get("metadataDocument")
-                .filter(|v| !v.is_null())
-                .map(val_json);
-            let metadata_document_failure = raw
-                .get("metadataDocumentFailure")
-                .filter(|v| !v.is_null())
-                .map(encode_projection_failure);
-            container_projection_result_item::Item::Projection(ContainerProjectionEntry {
-                projection_json,
-                metadata_document_json,
-                metadata_document_failure,
-            })
-        }
-        "failure" => {
-            let failure = raw
-                .get("failure")
-                .map(encode_projection_failure)
-                .unwrap_or_default();
-            container_projection_result_item::Item::Failure(failure)
-        }
-        other => {
-            debug_assert!(
-                false,
-                "unrecognized container projection item kind: {other:?}"
-            );
-            return None;
-        }
-    };
-    Some(ContainerProjectionResultItem {
-        container_id,
-        item: Some(item),
-    })
-}
-
 fn parse_remote_workflow_kind(kind: &str) -> Option<RemoteWorkflowKind> {
     match kind {
         "remoteContainerMutation" => Some(RemoteWorkflowKind::RemoteContainerMutation),
@@ -178,41 +128,23 @@ fn parse_remote_workflow_kind(kind: &str) -> Option<RemoteWorkflowKind> {
 
 pub(crate) fn encode_workflow_result(raw: &Value) -> Option<SyncWorkflowResult> {
     let kind = raw.get("kind").and_then(Value::as_str)?;
-    let ok = val_bool(raw, "ok").unwrap_or(false);
-    if let Some(remote_kind) = parse_remote_workflow_kind(kind) {
-        return Some(SyncWorkflowResult {
-            result: Some(sync_workflow_result::Result::RemoteWorkflow(
-                RemoteWorkflowResult {
-                    kind: remote_kind.into(),
-                    operation: val_str(raw, "operation").unwrap_or_default(),
-                    request_id: val_u64(raw, "requestId"),
-                    ok,
-                    data_json: raw.get("data").filter(|v| !v.is_null()).map(val_json),
-                    sensitive_result_available: val_bool(raw, "sensitiveResultAvailable"),
-                    error: val_str(raw, "error"),
-                    status: val_u32(raw, "status"),
-                    error_code: val_str(raw, "errorCode"),
-                    server_may_have_committed: val_bool(raw, "serverMayHaveCommitted"),
-                },
-            )),
-        });
-    }
-    if kind != "containerProjectionsQuery" {
+    let Some(remote_kind) = parse_remote_workflow_kind(kind) else {
         debug_assert!(false, "unrecognized sync workflow result kind: {kind}");
         return None;
-    }
-    let results = raw
-        .get("results")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(encode_projection_item).collect())
-        .unwrap_or_default();
+    };
     Some(SyncWorkflowResult {
-        result: Some(sync_workflow_result::Result::ContainerProjectionsQuery(
-            ContainerProjectionsQueryWorkflowResult {
-                request_id: val_u64(raw, "requestId").unwrap_or(0),
-                ok,
-                results,
+        result: Some(sync_workflow_result::Result::RemoteWorkflow(
+            RemoteWorkflowResult {
+                kind: remote_kind.into(),
+                operation: val_str(raw, "operation").unwrap_or_default(),
+                request_id: val_u64(raw, "requestId"),
+                ok: val_bool(raw, "ok").unwrap_or(false),
+                data_json: raw.get("data").filter(|v| !v.is_null()).map(val_json),
+                sensitive_result_available: val_bool(raw, "sensitiveResultAvailable"),
                 error: val_str(raw, "error"),
+                status: val_u32(raw, "status"),
+                error_code: val_str(raw, "errorCode"),
+                server_may_have_committed: val_bool(raw, "serverMayHaveCommitted"),
             },
         )),
     })

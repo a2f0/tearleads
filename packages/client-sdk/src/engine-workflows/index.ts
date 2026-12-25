@@ -259,13 +259,17 @@ export {
   runEngineContainerDeletePurge,
   runEngineRefreshRootLane,
   runEngineRemoteContainerMutation,
-  runEngineSyncQueryContainerProjections,
 } from "./org/engineContainerRemoteWorkflow";
 export { resolveShareAuthorContext } from "./org/engineContainerShareHelpers";
 export {
   runEngineShareContainerWithGroup,
   runEngineShareContainerWithUser,
 } from "./org/engineContainerShareWorkflow";
+export {
+  type EngineFolderAccess,
+  type EngineFolderAccessLevel,
+  runEngineReadFolderAccess,
+} from "./org/engineFolderAccess";
 export { showEngineDirectoryAndGroups } from "./org/engineGroupNames";
 export { listEngineLocalOrganizations } from "./org/engineLocalOrganizations";
 export {

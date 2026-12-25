@@ -328,7 +328,6 @@ fn dirty_slices_for_sync_command(
         | "syncRefreshRootLane"
         | "syncRequestDocumentSync"
         | "syncRequestAttachmentSync"
-        | "syncQueryContainerProjections"
         | "syncWantGroupNames"
         | "remoteContainerMutation"
         | "remoteAuthWorkflow"

@@ -3,7 +3,6 @@ import type {
   EnginePurgeContainerResult,
   EnginePurgeDocumentResult,
   EngineRemoteContainerMutationInput,
-  EngineWasmContainerProjectionItem,
   EngineWasmRemoteWorkflowKind,
   EngineWasmSyncWorkflowResult,
 } from "@tearleads/core/engine-wasm";
@@ -11,7 +10,6 @@ import type { EngineClient } from "../../engine";
 import {
   type EngineRemoteWorkflowOptions,
   remoteWorkflowFailure,
-  runSyncRead,
   runTypedRemoteWorkflow,
   runWithPolicy,
 } from "../engineRemoteWorkflow";
@@ -38,20 +36,6 @@ export function runEngineRemoteContainerMutation(
     input.claimToken,
     options,
   );
-}
-
-export async function runEngineSyncQueryContainerProjections(
-  client: EngineClient,
-  containerIds: ReadonlyArray<string>,
-  includeMetadataDocument = false,
-  options?: EngineRemoteWorkflowOptions,
-): Promise<ReadonlyArray<EngineWasmContainerProjectionItem>> {
-  const command = {
-    containerIds,
-    includeMetadataDocument,
-    method: "syncQueryContainerProjections",
-  } as const;
-  return (await runSyncRead(client, command, options)).results;
 }
 
 /** Deletes a folder, or what is in the Trash, for good. */

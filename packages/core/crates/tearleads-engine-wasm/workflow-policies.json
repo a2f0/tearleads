@@ -43,6 +43,7 @@
     "startTrial": "exclusive"
   },
   "remoteContainerMutation": {
+    "readFolderAccess": "concurrent",
     "recoverDetachedAttachments": "exclusive",
     "revoke": "exclusive",
     "share": "exclusive",
@@ -92,8 +93,5 @@
   "remoteRootBillingAdmin": {
     "listOrganizationRevenuecatEvents": "concurrent",
     "listRevenuecatEventsReport": "concurrent"
-  },
-  "sync": {
-    "syncQueryContainerProjections": "concurrent"
   }
 }

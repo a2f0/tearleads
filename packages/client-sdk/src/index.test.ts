@@ -186,7 +186,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "localKeyringScopeKey",
   "normalizeLocalKeyringScope",
   "parseEnvFileText",
-  "parseIdentityKeyPackage",
   "parseLocalKeyringManifest",
   "projectStoredDocumentState",
   "purgeOpfsBlobStore",

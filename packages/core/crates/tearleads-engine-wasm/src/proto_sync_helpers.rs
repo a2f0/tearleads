@@ -139,17 +139,6 @@ pub(crate) fn require_sync(
         .map_err(EngineProtoError::from_cmd_err)
 }
 
-pub(crate) fn require_sync_started(
-    state: &mut WasmEngineState,
-) -> Result<&mut WasmSyncRuntime, EngineProtoError> {
-    state.sync.as_mut().ok_or_else(|| {
-        EngineProtoError::from_cmd_err((
-            "sync_not_started",
-            "sync runtime has not been started".to_owned(),
-        ))
-    })
-}
-
 pub(crate) fn split_sync(
     state: &mut WasmEngineState,
 ) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), EngineProtoError> {

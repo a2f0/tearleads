@@ -104,6 +104,7 @@ pub(crate) fn parse_auth_workflow_spec(
             root_keys: parse_root_keys(params)?,
             label: opt_str(params, "label")?.map(str::to_owned),
             descriptor: parse_descriptor(params, "descriptor")?,
+            from_retry: false,
         }),
         "listDevices" => Ok(AuthWorkflowSpec::ListDevices {
             user_id: req_str(params, "userId")?.to_owned(),

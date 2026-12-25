@@ -48,8 +48,6 @@ type SyncSessionMethodKey =
   | "syncRequestAttachmentSync"
   | "syncWantGroupNames";
 
-type SyncQueryMethodKey = "syncQueryContainerProjections";
-
 type SyncEventMethodKey =
   | "syncSetOnline"
   | "syncStatus"
@@ -64,27 +62,11 @@ type SyncEventMethodKey =
   | "clearRemoteSyncState";
 
 export type EngineProtoSyncMethodKey =
-  SyncSessionMethodKey | SyncQueryMethodKey | SyncEventMethodKey;
+  SyncSessionMethodKey | SyncEventMethodKey;
 
 type AllSyncMethods = EngineDomainMethods & EngineWasmSyncMethods;
 type SyncProtoMethods = Pick<AllSyncMethods, EngineProtoSyncMethodKey>;
 type AsyncSyncProtoMethods = AsyncifyMethods<SyncProtoMethods>;
-
-function createSyncQueryMethods(
-  clients: Pick<EngineProtoClients, "sync">,
-): Pick<AllSyncMethods, SyncQueryMethodKey> {
-  return {
-    syncQueryContainerProjections(containerIds, includeMetadataDocument) {
-      return requireProtoSyncStatus(
-        clients.sync.syncQueryContainerProjections({
-          containerIds: [...containerIds],
-          includeMetadataDocument: includeMetadataDocument === true,
-        }).status,
-        "SyncQueryContainerProjections",
-      );
-    },
-  };
-}
 
 function createSyncSessionMethods(
   clients: Pick<EngineProtoClients, "sync">,
@@ -248,25 +230,7 @@ export function createSyncProtoMethods(
 ): SyncProtoMethods {
   return {
     ...createSyncEventMethods(clients),
-    ...createSyncQueryMethods(clients),
     ...createSyncSessionMethods(clients, runtimePeerSeed),
-  };
-}
-
-function createAsyncSyncQueryMethods(
-  clients: AsyncEngineProtoClients,
-): AsyncifyMethods<Pick<AllSyncMethods, SyncQueryMethodKey>> {
-  return {
-    async syncQueryContainerProjections(containerIds, includeMetadataDocument) {
-      const res = await clients.sync.syncQueryContainerProjections({
-        containerIds: [...containerIds],
-        includeMetadataDocument: includeMetadataDocument === true,
-      });
-      return requireProtoSyncStatus(
-        res.status,
-        "SyncQueryContainerProjections",
-      );
-    },
   };
 }
 
@@ -403,7 +367,6 @@ export function createAsyncSyncProtoMethods(
 ): AsyncSyncProtoMethods {
   return {
     ...createAsyncSyncEventMethods(clients),
-    ...createAsyncSyncQueryMethods(clients),
     ...createAsyncSyncSessionMethods(clients, runtimePeerSeed),
   };
 }

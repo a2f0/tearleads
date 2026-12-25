@@ -15,6 +15,7 @@ use crate::admin_shared_org_rotation_fixtures::{
     ADMIN_GRP, ALICE, CAROL, DAVE, Failure, FounderPin, MEMBER_GRP, Member, ORG_ID, ORIGIN,
     SharedOrg,
 };
+use crate::admin_shared_org_rotation_folder_fixtures::{FOLDER, OrgWithFolders};
 use crate::admin_shared_org_rotation_history_fixtures::{ManyRng, STATES_PER_PAGE};
 use crate::sync::SyncError;
 use crate::test_support::TestRng;
@@ -229,4 +230,33 @@ fn only_the_list_in_use_vouches() {
     assert!(pin_of_admitted(vouched_at("in use"), "in use").is_ok());
     let old = pin_of_admitted(vouched_at("old"), "in use");
     assert!(matches!(old, Err(SyncError::Protocol(_))), "{old:?}");
+}
+
+/// Another member (Carol, not the rotating actor Bob) adds a tablet and signs a
+/// folder's deletion proof. Pass 1 reads Carol's older device list first, then
+/// learns her newer tablet chain from the deletion proof. Pass 2 refreshes Carol's
+/// target and wraps `Members` to her newer `userDeviceStateHash`.
+#[test]
+fn a_rotation_that_signs_again_reloads_another_members_newer_devices() {
+    let mut rng = TestRng(121);
+    let mut folders = OrgWithFolders::create(&mut rng);
+    folders.carol_adds_a_tablet(&mut rng);
+    let carol_new_hash = folders.add_folder_deleted_by_carol(&mut rng, FOLDER);
+    let mut org = folders.org;
+    org.renew_founders_key(&mut rng);
+
+    assert_eq!(org.rotate_all(&mut rng), [ADMIN_GRP, MEMBER_GRP]);
+    let latest_members = org.http.policies[MEMBER_GRP].last().unwrap();
+    assert_eq!(latest_members.2, serde_json::json!([]));
+    let carol_env = latest_members
+        .4
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|env| env["userId"] == CAROL)
+        .unwrap();
+    assert_eq!(
+        carol_env["userDeviceStateHash"],
+        serde_json::json!(carol_new_hash)
+    );
 }

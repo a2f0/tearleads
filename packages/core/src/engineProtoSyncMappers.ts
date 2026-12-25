@@ -27,7 +27,7 @@ export function zeroizeBuffers(buffers: ReadonlyArray<Uint8Array>): void {
   }
 }
 
-function toRequiredUint32(value: number, field: string): number {
+export function toRequiredUint32(value: number, field: string): number {
   const parsed = toOptionalUint32(value, field);
   if (parsed === undefined) {
     throw new TearleadsCoreError(

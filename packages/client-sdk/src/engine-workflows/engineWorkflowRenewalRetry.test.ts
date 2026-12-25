@@ -7,7 +7,6 @@ import {
   dispatchAndAwaitWorkflowResult,
   type EngineRemoteWorkflowOptions,
   runEngineRemoteAuthWorkflow,
-  runSyncRead,
 } from "./engineRemoteWorkflow";
 import { fakeWorkflowEngine } from "./engineWorkflowFake.testFixtures";
 
@@ -104,30 +103,6 @@ describe("a read the engine cut short to renew its session", () => {
     );
     engine.succeed("listSessions");
     expect(await read).toEqual({ operation: "listSessions" });
-  });
-
-  test("runs again when it is a sync read, which has no error code", async () => {
-    const engine = renewingEngine();
-    const command = {
-      containerIds: ["ctr-1"],
-      method: "syncQueryContainerProjections",
-    } as const;
-    const read = runSyncRead(engine.client, command);
-    await Bun.sleep(5);
-    engine.end(command.method, {
-      error: CANCELLED.error,
-      kind: "containerProjectionsQuery",
-      ok: false,
-    });
-    await Bun.sleep(5);
-    engine.settleRenewal("usable");
-    await Bun.sleep(5);
-    engine.end(command.method, {
-      kind: "containerProjectionsQuery",
-      ok: true,
-      results: [],
-    });
-    expect((await read).results).toEqual([]);
   });
 
   test("runs again only once", async () => {

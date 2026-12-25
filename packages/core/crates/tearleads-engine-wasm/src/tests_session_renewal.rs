@@ -376,8 +376,8 @@ fn user_workflows_wait_for_a_due_renewal_but_logout_does_not() {
     for (method, params) in [
         ("remoteAuthWorkflow", json!({ "operation": "listSessions" })),
         (
-            "syncQueryContainerProjections",
-            json!({ "containerIds": ["ctr-1"] }),
+            "remoteOrgWorkflow",
+            json!({ "operation": "listUserOrganizations" }),
         ),
     ] {
         let waiting = call_raw(&sync.host, &mut sync.state, method, &params);

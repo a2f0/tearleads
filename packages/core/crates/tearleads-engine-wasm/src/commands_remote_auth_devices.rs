@@ -2,6 +2,9 @@
 //! `remoteAuthWorkflow`.
 
 use serde_json::Value;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
 use tearleads_engine::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{
@@ -69,7 +72,22 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
             root_keys,
             label,
             descriptor,
+            from_retry,
         } => {
+            if *from_retry
+                && let Some(existing) =
+                    get_user_device_enrollment(ctx.storage, ctx.client.api_origin(), user_id)?
+                && existing.status == DeviceEnrollmentStatus::Removed
+            {
+                let _ = logout_session(ctx.client);
+                return Ok((
+                    json_obj! {
+                        "outcome": "removed",
+                        "deviceId": existing.device_id,
+                    },
+                    vec!["runtime", "system-monitor"],
+                ));
+            }
             let outcome = enroll_user_device(
                 ctx.storage,
                 ctx.client,

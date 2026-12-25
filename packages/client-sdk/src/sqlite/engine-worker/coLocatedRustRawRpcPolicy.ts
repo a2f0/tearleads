@@ -69,11 +69,7 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
     "SyncWantGroupNames",
     "ClearRemoteSyncState",
   ]),
-  ...ruled(SYNC_SERVICE, STATUS, [
-    "SyncStep",
-    "SyncRefreshRootLane",
-    "SyncQueryContainerProjections",
-  ]),
+  ...ruled(SYNC_SERVICE, STATUS, ["SyncStep", "SyncRefreshRootLane"]),
   ...ruled(REMOTE_SERVICE, STATUS, [
     "RemoteContainerMutation",
     "RemoteOrgWorkflow",

@@ -32,6 +32,12 @@ export type {
   EngineRecordSecurityIncidentInput,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
+export type {
+  EngineItemSyncState,
+  EngineListItemWindowInput,
+  EngineListItemWindowResult,
+  EngineWindowItem,
+} from "./engineItemWindow";
 export {
   isEngineLocalIntentLane,
   isEngineLocalIntentStatus,
@@ -255,11 +261,9 @@ export {
   transitionEngineWasmHostState,
 } from "./engineWasmState";
 export type {
-  EngineWasmContainerProjectionItem,
   EngineWasmHostEffect,
   EngineWasmOrganizationMembership,
   EngineWasmPendingDocumentSync,
-  EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
   EngineWasmRefreshRootLaneOptions,
   EngineWasmRemoteWorkflowKind,

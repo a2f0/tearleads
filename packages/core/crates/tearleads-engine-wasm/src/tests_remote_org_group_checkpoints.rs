@@ -67,25 +67,31 @@ fn no_key_is_wrapped_for_a_container_older_than_the_one_verified() {
     }
 }
 
-/// The page names groups and shares with them from what this query returns.
+/// Get Info shows who can open a folder from the copy that this device has checked, as long
+/// as it has checked no later one.
 #[test]
 fn a_kept_container_behind_the_one_verified_is_asked_for_again() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     init_authed_sync(&host, &mut state);
-    let leaf = json!({ "organizationId": ORG_ID, "containerId": "ctr-kept", "epoch": 1 });
-    let kept = json!({ "containerId": "ctr-kept", "path": [{ "state": leaf }] });
+    let grant = json!({ "accessLevel": "read", "subjectId": BOB_ID, "subjectType": "user" });
+    let leaf = json!({
+        "organizationId": ORG_ID, "containerId": "ctr-kept", "epoch": 1, "directGrants": [grant],
+    });
+    let kept = json!({
+        "containerId": "ctr-kept", "path": [{ "state": leaf }], "containerKeks": [{}],
+    });
     let sync = state.sync.as_mut().unwrap();
     sync.executor
         .as_mut()
         .unwrap()
-        .prime_verified_container_projection("ctr-kept".to_owned(), kept.clone());
-    let query = json!({ "containerIds": ["ctr-kept"] });
+        .prime_verified_container_projection("ctr-kept".to_owned(), kept);
+    let query = json!({ "operation": "readFolderAccess", "containerId": "ctr-kept" });
 
-    let found = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
+    let found = call_ok(&host, &mut state, "remoteContainerMutation", &query);
     assert_eq!(found["effects"], json!([]), "{found}");
-    let results = &found["lastWorkflowResult"]["results"];
-    assert_eq!(results[0]["projection"], kept, "{found}");
+    let grants = &found["lastWorkflowResult"]["data"]["grants"];
+    assert_eq!(grants[0]["subjectId"], BOB_ID, "{found}");
 
     let _ = advance_access_manifest_checkpoint(
         &mut HostStoragePort::new(&host),
@@ -99,7 +105,7 @@ fn a_kept_container_behind_the_one_verified_is_asked_for_again() {
         },
     )
     .unwrap();
-    let asked = call_ok(&host, &mut state, "syncQueryContainerProjections", &query);
+    let asked = call_ok(&host, &mut state, "remoteContainerMutation", &query);
     let (_, _, url, _) = first_http(&asked);
     assert!(url.ends_with("/writer-projections/query"), "{url}");
 }

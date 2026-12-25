@@ -39,20 +39,6 @@ pub(crate) struct DocumentLanePageState {
     pub(crate) lanes: Vec<DocumentLaneAdmittedEntry>,
 }
 
-/// In-flight state for a step-driven container writer projections query.
-#[derive(Debug)]
-pub(crate) struct ContainerProjectionsOpState {
-    pub(crate) request_id: u64,
-    pub(crate) workflow_request_id: u64,
-    pub(crate) session_user_id: Option<String>,
-    /// Citations the request named. The server leaves those bundles out, so the
-    /// answer is read with them even if another operation evicts some meanwhile.
-    pub(crate) cited: Box<HeldProjectionCitations>,
-    pub(crate) container_ids: Vec<String>,
-    pub(crate) include_metadata_document: bool,
-    pub(crate) attempt: u8,
-}
-
 /// In-flight state for a step-driven live `DocumentSync` lane pass.
 #[derive(Debug)]
 pub(crate) struct DocumentSyncOpState {
@@ -121,7 +107,6 @@ pub(crate) enum PendingHttpOp {
     DocumentSync(Box<DocumentSyncOpState>),
     AttachmentSync(Box<AttachmentSyncOpState>),
     SignedRead(Box<SignedReadOpState>),
-    ContainerProjectionsQuery(Box<ContainerProjectionsOpState>),
     RemoteWorkflow(Box<RemoteWorkflowOpState>),
     RefreshOrganizationMemberships {
         request_id: u64,
@@ -144,7 +129,6 @@ impl PendingHttpOp {
             Self::DocumentSync(d) => d.request_id,
             Self::AttachmentSync(a) => a.request_id,
             Self::SignedRead(r) => r.request_id,
-            Self::ContainerProjectionsQuery(q) => q.request_id,
             Self::RemoteWorkflow(r) => r.request_id(),
         }
     }

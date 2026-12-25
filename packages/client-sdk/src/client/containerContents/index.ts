@@ -29,7 +29,7 @@ export type {
 export type {
   ContainerInfo,
   ContainerShareAccessLevel,
-} from "../../workflows/container-contents/info/containerInfo";
+} from "../../workflows/container-contents/info/containerInfoTypes";
 export type { DocumentInfo } from "../../workflows/container-contents/info/documentInfoTypes";
 export type {
   PendingHeldPlace,

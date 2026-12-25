@@ -132,39 +132,7 @@ export interface EngineWasmPendingDocumentSync {
   readonly documentId: string;
 }
 
-export interface EngineWasmProjectionFailure {
-  readonly status: number;
-  readonly code: string;
-  readonly error: string;
-}
-
-export type EngineWasmContainerProjectionItem =
-  | {
-      readonly kind: "projection";
-      readonly containerId: string;
-      readonly projection: Readonly<Record<string, unknown>>;
-      readonly metadataDocument: Readonly<Record<string, unknown>> | null;
-      readonly metadataDocumentFailure: EngineWasmProjectionFailure | null;
-    }
-  | {
-      readonly kind: "failure";
-      readonly containerId: string;
-      readonly failure: EngineWasmProjectionFailure;
-    };
-
 export type EngineWasmSyncWorkflowResult =
-  | {
-      readonly kind: "containerProjectionsQuery";
-      readonly requestId: number;
-      readonly ok: true;
-      readonly results: ReadonlyArray<EngineWasmContainerProjectionItem>;
-    }
-  | {
-      readonly kind: "containerProjectionsQuery";
-      readonly requestId: number;
-      readonly ok: false;
-      readonly error: string;
-    }
   | {
       readonly kind: EngineWasmRemoteWorkflowKind;
       readonly operation: string;
@@ -324,14 +292,9 @@ export interface EngineWasmSyncMethods {
    * changes. The host asks for it once it shows them.
    */
   syncWantGroupNames(organizationId: string): EngineWasmSyncStatus;
-  /** Reads container writer projections. */
-  syncQueryContainerProjections(
-    containerIds: ReadonlyArray<string>,
-    includeMetadataDocument?: boolean,
-  ): EngineWasmSyncStatus;
   /**
-   * Runs a container mutation (`create`/`share`/`move`/`rekey`/`revoke`), checks
-   * a document's history, or recovers its detached attachments.
+   * Shares a container or takes access away, reads who can open one, checks a
+   * document's history, or recovers its detached attachments.
    */
   remoteContainerMutation(
     input: EngineRemoteContainerMutationInput,

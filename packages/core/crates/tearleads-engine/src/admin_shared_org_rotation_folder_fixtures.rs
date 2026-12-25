@@ -31,6 +31,7 @@ use crate::sync::mutations::{
 use crate::sync::recipient_checkpoints::{RecipientCheckpoints, extract_member_identities};
 use crate::sync_container_query_helpers::share_container_to;
 use crate::sync_container_test_helpers::{SplitMixRng, UserActor, make_root_plan};
+use crate::sync_folder_deletion_helpers::sign_deletion;
 use crate::test_support::TestRng;
 
 pub(crate) const EDITORS_GRP: &str = "66666666-6666-4666-8666-666666666666";
@@ -207,6 +208,28 @@ impl OrgWithFolders {
         let ([before, after], tablet) = add_a_tablet(rng, &self.carol, &mut self.carols_devices);
         self.org.http.replace_devices(CAROL, &before, &after);
         self.carols_signer = tablet;
+    }
+
+    /// Creates a folder granted to `Members` and to Carol as admin, then records a
+    /// `container.delete` proof signed by `self.carols_signer`. Returns Carol's current
+    /// device-chain head hash.
+    pub(crate) fn add_folder_deleted_by_carol(&mut self, rng: &mut TestRng, id: &str) -> String {
+        let editors_group = self.editors.clone();
+        let folder = self.make_folder(rng, id, &editors_group, EditorsMayWrite::InTheFolder, false);
+        let alice = actor(&self.org.alice);
+        let carol_admin = ContainerShareRecipient::User {
+            target: &self.carols_signer.target,
+            access_level: "admin",
+        };
+        let (folder, _) = share_container_to(&mut self.rng, &folder, &alice, &carol_admin, NOW_ISO);
+        let proof = sign_deletion(&mut self.rng, &folder, &self.carols_signer.author);
+        self.publish(rng, id, folder);
+        self.org.http.folders.retain(|f| f["containerId"] != id);
+        self.org.http.deletions.push(proof);
+        self.carols_devices.head.as_ref().unwrap()["stateHash"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 
     /// The folder above the first one is shared with Alice by name, and has the first one in

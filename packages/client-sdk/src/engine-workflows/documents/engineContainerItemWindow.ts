@@ -1,21 +1,17 @@
 import type {
-  EnginePendingWritesResult,
-  EngineWasmContainerSummary,
+  EngineItemSyncState,
+  EngineListItemWindowInput,
+  EngineListItemWindowResult,
   EngineWasmDocumentSummary,
+  EngineWindowItem,
 } from "@tearleads/core/engine-wasm";
-import type {
-  ContainerDocumentQueries,
-  ContainerDocumentSidebarRow,
-  ContainerItemRow,
-  ContainerItemSort,
-} from "../../client";
+import type { ContainerDocumentQueries, ContainerItemRow } from "../../client";
 import type { EngineClient } from "../../engine";
 import {
   type ContainerDocumentObjectSyncState,
   createContainerDocumentObjectSyncState,
-  syncedContainerDocumentObjectSyncState,
 } from "../../workflows/container-contents/syncState";
-import { leadingRefusal, storedRefusal } from "./engineDocumentSyncState";
+import { storedRefusal } from "./engineDocumentSyncState";
 
 type ContainerItemWindow = Awaited<
   ReturnType<ContainerDocumentQueries["listContainerItemWindow"]>
@@ -24,432 +20,141 @@ type ContainerDocumentSidebarWindow = Awaited<
   ReturnType<ContainerDocumentQueries["listContainerDocumentSidebarWindow"]>
 >;
 
-const MAX_WINDOW_LIMIT = 200;
-const ENGINE_WINDOW_FETCH_LIMIT = 2000;
+const MAX_ITEM_WINDOW_LIMIT = 200;
 
-function clampWindowValue(value: number): number {
-  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+function wholeNumber(value: number, max = Number.MAX_SAFE_INTEGER): number {
+  return Number.isFinite(value)
+    ? Math.min(max, Math.max(0, Math.floor(value)))
+    : 0;
 }
 
-function clampWindowLimit(limit: number): number {
-  return Math.min(MAX_WINDOW_LIMIT, clampWindowValue(limit));
-}
-
-function compareStrings(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
-
-function compareAsciiNocase(left: string, right: string): number {
-  return compareStrings(left.toLowerCase(), right.toLowerCase());
-}
-
-function compareNullableTimestamp(
-  left: string | null,
-  right: string | null,
-  direction: "asc" | "desc",
-): number {
-  if (left === null && right === null) return 0;
-  if (left === null) return 1;
-  if (right === null) return -1;
-  if (left === right) return 0;
-  const cmp = left < right ? -1 : 1;
-  return direction === "desc" ? -cmp : cmp;
-}
-
-function buildDocumentSyncStateFromPending(
-  doc: EngineWasmDocumentSummary,
-  pending: EnginePendingWritesResult | null,
+function shownSyncState(
+  state: EngineItemSyncState,
 ): ContainerDocumentObjectSyncState {
-  const localOnly = !doc.documentId;
-  if (!pending) {
-    return localOnly
-      ? createContainerDocumentObjectSyncState({ localOnly: true })
-      : syncedContainerDocumentObjectSyncState;
-  }
-  const update = pending.queuedUpdates.find(
-    (entry) => entry.appKind === "documents" && entry.localId === doc.localId,
-  );
-  const attachments = pending.pendingAttachments.filter(
-    (entry) => entry.localId === doc.localId,
-  );
-  const intent = pending.localIntents.find(
-    (entry) =>
-      entry.localId === doc.localId ||
-      (doc.documentId !== null && entry.subjectId === doc.documentId),
-  );
-  const { lastError, refusalCode } = leadingRefusal(
-    storedRefusal(update?.syncFailureCode, update?.syncFailureMessage),
-    storedRefusal(attachments[0]?.syncFailureCode),
-    storedRefusal(intent?.failureCode, intent?.lastError),
-  );
-  const blocked =
-    refusalCode !== null ||
-    intent?.syncStatus === "blocked" ||
-    Boolean(update?.syncFailureMessage);
-  const pendingAttachmentBytes = attachments.reduce(
-    (sum, att) => sum + att.byteLength,
-    0,
-  );
-  const pendingUpdateCount = update?.updateCount ?? 0;
-  const hasPendingIntent = Boolean(intent);
-  if (
-    !localOnly &&
-    !blocked &&
-    !hasPendingIntent &&
-    pendingUpdateCount === 0 &&
-    attachments.length === 0
-  ) {
-    return syncedContainerDocumentObjectSyncState;
-  }
   return createContainerDocumentObjectSyncState({
-    blocked,
-    hasPendingIntent,
-    lastError,
-    localOnly,
-    pendingAttachmentBytes,
-    pendingAttachmentCount: attachments.length,
-    pendingUpdateCount,
-    refusalCode,
+    ...state,
+    ...storedRefusal(state.refusalCode, state.lastError),
   });
 }
 
-function buildContainerSyncStateFromSummary(
-  summary: EngineWasmContainerSummary,
-  pending: EnginePendingWritesResult | null,
-): ContainerDocumentObjectSyncState {
-  const localOnly = !summary.serverCreatedAt || !summary.metadataDocumentId;
-  const update = pending?.queuedUpdates.find(
-    (entry) =>
-      entry.appKind === "container-metadata" && entry.localId === summary.id,
-  );
-  const intent = pending?.localIntents.find(
-    (entry) => entry.subjectId === summary.id,
-  );
-  const { lastError, refusalCode } = leadingRefusal(
-    storedRefusal(update?.syncFailureCode, update?.syncFailureMessage),
-    storedRefusal(intent?.failureCode, intent?.lastError),
-  );
-  const blocked =
-    summary.syncState === "blocked" ||
-    refusalCode !== null ||
-    intent?.syncStatus === "blocked" ||
-    Boolean(update?.syncFailureMessage);
-  const hasPendingIntent = summary.syncState === "pending" || Boolean(intent);
-  const pendingUpdateCount = update?.updateCount ?? 0;
-  if (!localOnly && !blocked && !hasPendingIntent && pendingUpdateCount === 0) {
-    return syncedContainerDocumentObjectSyncState;
-  }
-  return createContainerDocumentObjectSyncState({
-    blocked,
-    hasPendingIntent,
-    lastError,
-    localOnly,
-    pendingUpdateCount,
-    refusalCode,
-  });
-}
-
-function isContainerVisibleInParent(
-  summary: EngineWasmContainerSummary,
-  parentId: string,
-  visibleSlots: ReadonlySet<string>,
-  currentOrganizationId: string | null,
-  visibleForeignNames: ReadonlySet<string>,
-): boolean {
-  if (summary.parentId !== parentId) return false;
-  if (summary.displayName === null) return false;
-  if (summary.systemSlot === null) return true;
-  if (visibleSlots.has(summary.systemSlot)) return true;
-  if (
-    currentOrganizationId !== null &&
-    visibleForeignNames.size > 0 &&
-    summary.organizationId !== "" &&
-    summary.organizationId !== currentOrganizationId &&
-    visibleForeignNames.has(summary.displayName)
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function mapEngineDocumentToItemRow(
+/** What the rows of both lists show of a document. */
+function documentFields(
   containerId: string | null,
-  doc: EngineWasmDocumentSummary,
-  pending: EnginePendingWritesResult | null,
-): ContainerItemRow {
-  const orgId = doc.organizationId || null;
+  document: EngineWasmDocumentSummary,
+  syncState: EngineItemSyncState,
+) {
   return {
-    avatar: doc.avatar
-      ? {
-          byteLength: doc.avatar.byteLength,
-          mimeType: doc.avatar.mimeType,
-          storageKey: doc.avatar.storageKey,
-        }
-      : null,
-    containerId: containerId ?? doc.containerId ?? null,
-    createdAt: doc.createdAt ?? doc.updatedAt ?? null,
-    documentId: doc.documentId,
-    documentKind: doc.documentKind || "note",
-    icon: doc.icon ?? null,
-    itemKind: "document",
-    localId: doc.localId,
-    name: doc.title,
-    ...(orgId !== null ? { organizationId: orgId } : {}),
-    syncState: buildDocumentSyncStateFromPending(doc, pending),
-    updatedAt: doc.updatedAt || null,
+    containerId: containerId ?? document.containerId ?? null,
+    documentId: document.documentId,
+    documentKind: document.documentKind || "note",
+    icon: document.icon ?? null,
+    localId: document.localId,
+    ...(document.organizationId
+      ? { organizationId: document.organizationId }
+      : {}),
+    syncState: shownSyncState(syncState),
+    updatedAt: document.updatedAt || null,
   };
 }
 
-function mapEngineContainerToItemRow(
-  summary: EngineWasmContainerSummary,
-  pending: EnginePendingWritesResult | null,
+function itemRow(
+  containerId: string | null,
+  item: EngineWindowItem,
 ): ContainerItemRow {
-  const orgId = summary.organizationId || null;
+  if (item.kind === "document") {
+    const { document } = item;
+    return {
+      ...documentFields(containerId, document, item.syncState),
+      avatar: document.avatar
+        ? {
+            byteLength: document.avatar.byteLength,
+            mimeType: document.avatar.mimeType,
+            storageKey: document.avatar.storageKey,
+          }
+        : null,
+      createdAt: document.createdAt ?? document.updatedAt ?? null,
+      itemKind: "document",
+      name: document.title,
+    };
+  }
+  const { folder } = item;
   return {
-    createdAt: summary.serverCreatedAt ?? summary.localCreatedAt ?? null,
-    icon: summary.icon ?? null,
-    id: summary.id,
+    createdAt: folder.serverCreatedAt ?? folder.localCreatedAt ?? null,
+    icon: folder.icon ?? null,
+    id: folder.id,
     itemKind: "container",
-    name: summary.displayName ?? "",
-    ...(orgId !== null ? { organizationId: orgId } : {}),
-    syncState: buildContainerSyncStateFromSummary(summary, pending),
-    updatedAt: summary.serverUpdatedAt ?? summary.localUpdatedAt ?? null,
+    name: folder.displayName ?? "",
+    ...(folder.organizationId ? { organizationId: folder.organizationId } : {}),
+    syncState: shownSyncState(item.syncState),
+    updatedAt: folder.serverUpdatedAt ?? folder.localUpdatedAt ?? null,
   };
 }
 
-function itemRowSortId(row: ContainerItemRow): string {
-  return row.itemKind === "container" ? row.id : row.localId;
-}
-
-function itemRowTypeSort(row: ContainerItemRow): string {
-  return row.itemKind === "container" ? "folder" : row.documentKind;
-}
-
-function compareContainerItemRows(
-  left: ContainerItemRow,
-  right: ContainerItemRow,
-  sort: ContainerItemSort,
-): number {
-  const dir = sort.direction === "desc" ? -1 : 1;
-  const kindLeft = left.itemKind === "container" ? 0 : 1;
-  const kindRight = right.itemKind === "container" ? 0 : 1;
-  if (sort.key === "type") {
-    return (
-      compareAsciiNocase(itemRowTypeSort(left), itemRowTypeSort(right)) * dir ||
-      compareAsciiNocase(left.name, right.name) ||
-      kindLeft - kindRight ||
-      compareStrings(itemRowSortId(left), itemRowSortId(right))
-    );
-  }
-  if (sort.key === "created") {
-    return (
-      compareNullableTimestamp(
-        left.createdAt,
-        right.createdAt,
-        sort.direction,
-      ) ||
-      compareAsciiNocase(left.name, right.name) ||
-      compareStrings(itemRowSortId(left), itemRowSortId(right))
-    );
-  }
-  if (sort.key === "modified") {
-    return (
-      compareNullableTimestamp(
-        left.updatedAt,
-        right.updatedAt,
-        sort.direction,
-      ) ||
-      compareAsciiNocase(left.name, right.name) ||
-      compareStrings(itemRowSortId(left), itemRowSortId(right))
-    );
-  }
-  return (
-    kindLeft - kindRight ||
-    compareAsciiNocase(left.name, right.name) * dir ||
-    compareAsciiNocase(itemRowTypeSort(left), itemRowTypeSort(right)) ||
-    compareStrings(itemRowSortId(left), itemRowSortId(right))
-  );
-}
-
-function filterOrphanedDocumentsForScope(
-  docs: ReadonlyArray<EngineWasmDocumentSummary>,
-  pending: EnginePendingWritesResult | null,
-  input: {
-    readonly accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
-    readonly currentOrganizationId?: string | null | undefined;
-  },
-): ReadonlyArray<EngineWasmDocumentSummary> {
-  if (!pending || pending.orphanedDocumentIds.length === 0) return [];
-  const orphanIds = new Set(pending.orphanedDocumentIds);
-  const accessible = input.accessibleOrganizationIds?.length
-    ? new Set(input.accessibleOrganizationIds)
-    : input.currentOrganizationId
-      ? new Set([input.currentOrganizationId])
-      : null;
-  return docs.filter((doc) => {
-    if (!orphanIds.has(doc.localId)) return false;
-    if (!accessible || !doc.organizationId) return true;
-    return accessible.has(doc.organizationId);
+async function listItemWindow(
+  client: EngineClient,
+  input: EngineListItemWindowInput,
+): Promise<EngineListItemWindowResult> {
+  const response = await client.dispatch({
+    input: {
+      ...input,
+      limit: wholeNumber(input.limit, MAX_ITEM_WINDOW_LIMIT),
+      offset: wholeNumber(input.offset),
+    },
+    method: "listItemWindow",
   });
-}
-
-function collectNonOrphanedContainerItems(input: {
-  readonly allDocs: ReadonlyArray<EngineWasmDocumentSummary>;
-  readonly containerId: string;
-  readonly containers: ReadonlyArray<EngineWasmContainerSummary>;
-  readonly currentOrganizationId?: string | null | undefined;
-  readonly pending: EnginePendingWritesResult | null;
-  readonly visibleForeignSystemContainerNames?:
-    | ReadonlyArray<string>
-    | undefined;
-  readonly visibleSystemSlots?: ReadonlyArray<string> | undefined;
-}): ContainerItemRow[] {
-  const items: ContainerItemRow[] = [];
-  const visibleSlots = new Set<string>(input.visibleSystemSlots ?? []);
-  const currentOrgId = input.currentOrganizationId || null;
-  const visibleForeignNames = new Set<string>(
-    currentOrgId ? (input.visibleForeignSystemContainerNames ?? []) : [],
-  );
-  for (const summary of input.containers) {
-    if (
-      isContainerVisibleInParent(
-        summary,
-        input.containerId,
-        visibleSlots,
-        currentOrgId,
-        visibleForeignNames,
-      )
-    ) {
-      items.push(mapEngineContainerToItemRow(summary, input.pending));
-    }
-  }
-  for (const doc of input.allDocs) {
-    items.push(
-      mapEngineDocumentToItemRow(input.containerId, doc, input.pending),
-    );
-  }
-  return items;
+  return response.kind === "itemWindow"
+    ? response.result
+    : { items: [], totalCount: 0 };
 }
 
 export async function listEngineContainerItemWindow(
   client: EngineClient,
   input: Parameters<ContainerDocumentQueries["listContainerItemWindow"]>[0],
 ): Promise<ContainerItemWindow> {
-  const limit = clampWindowLimit(input.limit);
-  const offset = clampWindowValue(input.offset);
-  const orphaned = input.containerId === null;
-
-  const [containersRes, docsRes, pendingRes] = await Promise.all([
-    orphaned
-      ? Promise.resolve(null)
-      : client.dispatch({ method: "listContainers" }),
-    client.dispatch({
-      method: "listAllDocuments",
-      options: {
-        ...(input.containerId !== null
-          ? { containerId: input.containerId }
-          : {}),
-        limit: ENGINE_WINDOW_FETCH_LIMIT,
-        requireHydrated: true,
-      },
-    }),
-    client.dispatch({ method: "listPendingWrites" }),
-  ]);
-
-  const pending =
-    pendingRes.kind === "pendingWrites" ? pendingRes.result : null;
-  const allDocs =
-    docsRes.kind === "allDocuments" ? docsRes.result.documents : [];
-  const items =
-    input.containerId === null
-      ? filterOrphanedDocumentsForScope(allDocs, pending, input).map((doc) =>
-          mapEngineDocumentToItemRow(null, doc, pending),
-        )
-      : collectNonOrphanedContainerItems({
-          allDocs,
-          containerId: input.containerId,
-          containers:
-            containersRes?.kind === "containers"
-              ? containersRes.containers
-              : [],
-          currentOrganizationId: input.currentOrganizationId,
-          pending,
-          visibleForeignSystemContainerNames:
-            input.visibleForeignSystemContainerNames,
-          visibleSystemSlots: input.visibleSystemSlots,
-        });
-
-  items.sort((left, right) =>
-    compareContainerItemRows(left, right, input.sort),
-  );
+  const { items, totalCount } = await listItemWindow(client, {
+    accessibleOrganizationIds: input.accessibleOrganizationIds ?? [],
+    containerId: input.containerId,
+    currentOrganizationId: input.currentOrganizationId || null,
+    limit: input.limit,
+    offset: input.offset,
+    sort: input.sort,
+    visibleForeignNames: input.visibleForeignSystemContainerNames ?? [],
+    visibleSystemSlots: input.visibleSystemSlots ?? [],
+  });
   return {
-    rows: items.slice(offset, offset + limit),
-    totalCount: items.length,
+    rows: items.map((item) => itemRow(input.containerId, item)),
+    totalCount,
   };
 }
 
+/** The documents alone, the last changed first. */
 export async function listEngineContainerDocumentSidebarWindow(
   client: EngineClient,
   input: Parameters<
     ContainerDocumentQueries["listContainerDocumentSidebarWindow"]
   >[0],
 ): Promise<ContainerDocumentSidebarWindow> {
-  const limit = clampWindowLimit(input.limit);
-  const offset = clampWindowValue(input.offset);
-  const orphaned = input.containerId === null;
-
-  const [docsRes, pendingRes] = await Promise.all([
-    client.dispatch({
-      method: "listAllDocuments",
-      options: {
-        ...(input.containerId !== null
-          ? { containerId: input.containerId }
-          : {}),
-        ...(input.documentKind !== undefined
-          ? { documentKind: input.documentKind }
-          : {}),
-        limit: ENGINE_WINDOW_FETCH_LIMIT,
-        requireHydrated: true,
-        sort: "updated_desc",
-      },
-    }),
-    client.dispatch({ method: "listPendingWrites" }),
-  ]);
-
-  const pending =
-    pendingRes.kind === "pendingWrites" ? pendingRes.result : null;
-  const rawDocs =
-    docsRes.kind === "allDocuments" ? docsRes.result.documents : [];
-  const filteredDocs = orphaned
-    ? filterOrphanedDocumentsForScope(rawDocs, pending, input)
-    : rawDocs;
-
-  const rows: ContainerDocumentSidebarRow[] = filteredDocs.map((doc) => {
-    const orgId = doc.organizationId || null;
-    return {
-      containerId: input.containerId ?? doc.containerId ?? null,
-      documentId: doc.documentId,
-      documentKind: doc.documentKind || "note",
-      icon: doc.icon ?? null,
-      localId: doc.localId,
-      ...(orgId !== null ? { organizationId: orgId } : {}),
-      syncState: buildDocumentSyncStateFromPending(doc, pending),
-      title: doc.title,
-      updatedAt: doc.updatedAt || null,
-    };
+  const { items, totalCount } = await listItemWindow(client, {
+    accessibleOrganizationIds: input.accessibleOrganizationIds ?? [],
+    containerId: input.containerId,
+    currentOrganizationId: input.currentOrganizationId || null,
+    ...(input.documentKind !== undefined
+      ? { documentKind: input.documentKind }
+      : {}),
+    documentsOnly: true,
+    limit: input.limit,
+    offset: input.offset,
+    sort: { direction: "desc", key: "modified" },
   });
-
-  rows.sort(
-    (left, right) =>
-      compareNullableTimestamp(left.updatedAt, right.updatedAt, "desc") ||
-      compareAsciiNocase(left.title, right.title) ||
-      compareStrings(left.localId, right.localId),
-  );
-
   return {
-    rows: rows.slice(offset, offset + limit),
-    totalCount: rows.length,
+    rows: items.flatMap((item) =>
+      item.kind === "document"
+        ? {
+            ...documentFields(input.containerId, item.document, item.syncState),
+            title: item.document.title,
+          }
+        : [],
+    ),
+    totalCount,
   };
 }

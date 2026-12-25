@@ -249,38 +249,3 @@ export function runEngineRemoteRootBillingAdmin(
     options,
   );
 }
-
-type SyncReadResult = Extract<
-  EngineWasmSyncWorkflowResult,
-  { readonly kind: "containerProjectionsQuery" }
->;
-
-/** Runs a sync read and returns its result. */
-export function runSyncRead(
-  client: EngineClient,
-  command: EngineClientCommand,
-  options?: EngineRemoteWorkflowOptions,
-) {
-  return runWithPolicy(
-    client,
-    command,
-    async () => {
-      const result = await dispatchAndAwaitWorkflowResult<SyncReadResult>({
-        client,
-        command,
-        match: (wf, expectedId): wf is SyncReadResult =>
-          wf.kind === "containerProjectionsQuery" &&
-          (expectedId === null || wf.requestId === expectedId),
-        mayStart: options?.mayStart,
-        operationLabel: command.method,
-        signal: options?.signal,
-        timeoutMs: options?.timeoutMs,
-      });
-      if (result.ok) return result;
-      throw new EngineRemoteWorkflowError(result.error, {
-        operation: command.method,
-      });
-    },
-    options?.signal,
-  );
-}

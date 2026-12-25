@@ -121,35 +121,6 @@ message HostEffect {
   }
 }
 
-message ContainerProjectionFailure {
-  uint32 status = 1;
-  string code = 2;
-  string error = 3;
-}
-
-message ContainerProjectionEntry {
-  // Opaque server-signed ContainerWriterProjectionResponse wire JSON object.
-  string projection_json = 1;
-  // Opaque server-signed container metadata document wire JSON object.
-  optional string metadata_document_json = 2;
-  optional ContainerProjectionFailure metadata_document_failure = 3;
-}
-
-message ContainerProjectionResultItem {
-  string container_id = 1;
-  oneof item {
-    ContainerProjectionEntry projection = 2;
-    ContainerProjectionFailure failure = 3;
-  }
-}
-
-message ContainerProjectionsQueryWorkflowResult {
-  uint64 request_id = 1;
-  bool ok = 2;
-  repeated ContainerProjectionResultItem results = 3;
-  optional string error = 4;
-}
-
 message RemoteWorkflowResult {
   RemoteWorkflowKind kind = 1;
   string operation = 2;
@@ -164,10 +135,9 @@ message RemoteWorkflowResult {
 }
 
 message SyncWorkflowResult {
-  reserved 1, 2, 4;
-  reserved "document_pull_page", "purge_proof_fetch", "document_attachments_list";
+  reserved 1, 2, 3, 4;
+  reserved "document_pull_page", "purge_proof_fetch", "container_projections_query", "document_attachments_list";
   oneof result {
-    ContainerProjectionsQueryWorkflowResult container_projections_query = 3;
     RemoteWorkflowResult remote_workflow = 5;
   }
 }

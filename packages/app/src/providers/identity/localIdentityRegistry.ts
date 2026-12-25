@@ -1,4 +1,5 @@
 import {
+  type EngineIdentityKeys,
   IDENTITY_KEY_PACKAGE_FORMAT,
   type IdentityKeyPackage,
   type LocalKeyring,
@@ -34,6 +35,7 @@ interface LocalIdentityRegistry {
 }
 
 interface LocalIdentityRepositoryOptions {
+  readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
   readonly keyring: LocalKeyring;
   readonly scope: LocalKeyringScope;
   readonly storage: LocalIdentityStorage;
@@ -296,19 +298,20 @@ export class LocalIdentityRepository {
     keyPackage: IdentityKeyPackage,
   ): Promise<readonly LocalIdentitySummary[]> {
     return this.enqueue(async () => {
+      const verified = await this.options.identityKeys.checkPackage(keyPackage);
       const registry = await this.readRegistry();
       const existingIndex = registry.identities.findIndex(
         (identity) =>
-          identity.signingFingerprint === keyPackage.signingFingerprint,
+          identity.signingFingerprint === verified.signingFingerprint,
       );
       const nextIdentity: StoredLocalIdentity = {
         addedAt:
           existingIndex === -1
-            ? keyPackage.createdAt
+            ? verified.createdAt
             : (registry.identities[existingIndex]?.addedAt ??
-              keyPackage.createdAt),
-        keyPackage,
-        signingFingerprint: keyPackage.signingFingerprint,
+              verified.createdAt),
+        keyPackage: verified,
+        signingFingerprint: verified.signingFingerprint,
       };
       const identities = [...registry.identities];
       if (existingIndex === -1) {
@@ -318,7 +321,7 @@ export class LocalIdentityRepository {
       }
       const nextRegistry: LocalIdentityRegistry = {
         ...registry,
-        activeSigningFingerprint: keyPackage.signingFingerprint,
+        activeSigningFingerprint: verified.signingFingerprint,
         identities,
       };
       await this.writeRegistry(nextRegistry);

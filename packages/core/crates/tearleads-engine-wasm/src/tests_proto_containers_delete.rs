@@ -7,9 +7,8 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_proto::engine::v1::{
     DeleteContainerRequest, DeleteContainerResponse, EmptyTrashRequest, EmptyTrashResponse,
     PurgeContainerRequest, PurgeContainerResponse, RemoteWorkflowKind, SyncHttpMethod,
-    SyncLifecycle, UpsertContainerRequest, UpsertContainerResponse,
-    container_projection_result_item, delete_container_response, empty_trash_response, host_effect,
-    purge_container_response, sync_workflow_result,
+    SyncLifecycle, UpsertContainerRequest, UpsertContainerResponse, delete_container_response,
+    empty_trash_response, host_effect, purge_container_response, sync_workflow_result,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -321,33 +320,5 @@ fn proto_sync_status_encode_remote_workflow_results() -> TestRes {
         Some("replay_diverged_outcome_unknown")
     );
     assert_eq!(rw_div.error.as_deref(), Some("tape mismatch"));
-    Ok(())
-}
-
-#[test]
-fn proto_sync_status_encode_query_workflow_result() -> TestRes {
-    let proj_val = json!({
-        "kind": "containerProjectionsQuery", "requestId": 16, "ok": true,
-        "results": [
-            { "containerId": "c-ok", "kind": "projection", "projection": { "id": "c-ok" } },
-            { "containerId": "c-err", "kind": "failure", "failure": { "status": 403, "code": "FORBIDDEN", "error": "denied" } },
-        ],
-    });
-    let Some(sync_workflow_result::Result::ContainerProjectionsQuery(cp)) =
-        encode_workflow_result(&proj_val).and_then(|r| r.result)
-    else {
-        return Err("expected ContainerProjectionsQuery".into());
-    };
-    assert_eq!(cp.results.len(), 2);
-    let first = cp.results.first().ok_or("missing first")?;
-    let second = cp.results.get(1).ok_or("missing second")?;
-    assert!(matches!(
-        first.item,
-        Some(container_projection_result_item::Item::Projection(_))
-    ));
-    assert!(matches!(
-        second.item,
-        Some(container_projection_result_item::Item::Failure(ref f)) if f.status == 403
-    ));
     Ok(())
 }

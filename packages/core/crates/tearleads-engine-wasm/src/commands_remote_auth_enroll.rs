@@ -1,6 +1,7 @@
 //! Makes this install a device of the account that the root key has just opened.
 
 use tearleads_client::ports::PortError;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -47,7 +48,8 @@ pub(crate) enum SignInEnrollment {
 /// Fails closed on security, integrity, auth, and non-conflict client refusals.
 pub(crate) fn is_retryable_enrollment_error(err: &SyncError) -> bool {
     match err {
-        SyncError::Port(PortError::Network(_))
+        SyncError::Port(PortError::Network(_) | PortError::Busy(_))
+        | SyncError::Repo(RepoError::Storage(PortError::Busy(_)))
         | SyncError::HttpStatus {
             status: 408 | 500..=599,
             ..
@@ -61,6 +63,27 @@ pub(crate) fn is_retryable_enrollment_error(err: &SyncError) -> bool {
             status: 409, code, ..
         } => code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE),
         _ => false,
+    }
+}
+
+fn enrollment_outcome_for_error<H: EngineHostCallbacks>(
+    ctx: &AuthExecCtx<'_, '_, '_, '_, H>,
+    offer: &SignInOffer,
+    user_id: &str,
+    root_keys: &RootKeyMaterial,
+    err: &SyncError,
+) -> SignInEnrollment {
+    if is_retryable_enrollment_error(err) {
+        SignInEnrollment::Open {
+            enrollment: Box::new(OpenEnrollment {
+                user_id: user_id.to_owned(),
+                root_keys: root_keys.clone(),
+                descriptor: offer.descriptor.clone(),
+            }),
+            now_ms: ctx.client.now_ms(),
+        }
+    } else {
+        SignInEnrollment::Refused
     }
 }
 
@@ -86,8 +109,15 @@ pub(crate) fn settle_root_sign_in<H: EngineHostCallbacks>(
         return Ok((authed, None));
     };
     let user_id = &authed.session.user_id;
-    let stored = get_user_device_enrollment(ctx.storage, ctx.client.api_origin(), user_id)?;
-    let stored = stored.map(|row| row.status);
+    let stored = match get_user_device_enrollment(ctx.storage, ctx.client.api_origin(), user_id) {
+        Ok(row) => row.map(|r| r.status),
+        Err(err) => {
+            let err = SyncError::from(err);
+            record_sign_in_refusal(ctx, &err);
+            scratch.enrollment = enrollment_outcome_for_error(ctx, offer, user_id, root_keys, &err);
+            return Ok((authed, Some(err.to_string())));
+        }
+    };
     if stored == Some(DeviceEnrollmentStatus::Enrolled) {
         // The registration that this sign-in follows did it.
         follow_device_head(ctx, &authed);
@@ -121,18 +151,7 @@ pub(crate) fn settle_root_sign_in<H: EngineHostCallbacks>(
         }
         Err(err) => {
             record_sign_in_refusal(ctx, &err);
-            scratch.enrollment = if is_retryable_enrollment_error(&err) {
-                SignInEnrollment::Open {
-                    enrollment: Box::new(OpenEnrollment {
-                        user_id: user_id.clone(),
-                        root_keys: root_keys.clone(),
-                        descriptor: offer.descriptor.clone(),
-                    }),
-                    now_ms: ctx.client.now_ms(),
-                }
-            } else {
-                SignInEnrollment::Refused
-            };
+            scratch.enrollment = enrollment_outcome_for_error(ctx, offer, user_id, root_keys, &err);
             Ok((authed, Some(err.to_string())))
         }
     }

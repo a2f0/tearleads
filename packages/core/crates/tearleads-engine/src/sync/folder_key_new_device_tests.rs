@@ -26,7 +26,7 @@ const DEEP: &str = "ctr-deep";
 /// The folder `id` as the page gets it.
 fn loaded_by_the_page(l: &mut Lane<'_, '_>, id: &str) -> Value {
     let ids = [id.to_owned()];
-    let batch = query_container_writer_projections(l.client, &ids, false, l.held).unwrap();
+    let batch = query_container_writer_projections(l.client, &ids, l.held).unwrap();
     match batch.results.into_iter().next() {
         Some(DecodedContainerProjectionItem::Projection { projection, .. }) => projection,
         other => panic!("{other:?}"),

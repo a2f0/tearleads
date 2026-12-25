@@ -3,7 +3,9 @@
 use serde_json::json;
 use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, save_user_device_enrollment,
+};
 use tearleads_engine::auth::device_enrollment::{RootKeyMaterial, USER_DEVICE_STATE_CONFLICT_CODE};
 use tearleads_engine::sync::SyncError;
 use zeroize::Zeroizing;
@@ -130,6 +132,8 @@ fn retryable_enrollment_error_predicate_fails_closed() {
     };
     for yes in [
         SyncError::Port(PortError::Network("offline".to_owned())),
+        SyncError::Port(PortError::Busy("locked".to_owned())),
+        SyncError::Repo(RepoError::Storage(PortError::Busy("locked".to_owned()))),
         http(408, None),
         http(429, Some("rate_limited")),
         http(500, None),
@@ -216,9 +220,16 @@ fn enrollment_http_classifier_handles_conflicts_refusals_and_2xx_verification_er
         classify_enrollment_http(&resp(503, r#"{"error":"down"}"#)),
         Some(RenewalFailure::Temporary)
     );
-    // 200 OK whose workflow fails verification is Final; mid-flight tape abort is Unclear.
+    // 200 OK whose workflow fails verification is Final; storage busy is Temporary; tape abort is Unclear.
     let ok_http = classify_enrollment_http(&resp(200, r#"{"links":[]}"#));
     assert_eq!(ok_http, None);
+    assert_eq!(
+        classify_enrollment_failure(
+            ok_http,
+            &json!({ "ok": false, "error": "storage busy: database is locked" })
+        ),
+        RenewalFailure::Temporary
+    );
     assert_eq!(
         classify_enrollment_failure(ok_http, &json!({ "ok": false, "error": "empty chain" })),
         RenewalFailure::Final
@@ -310,4 +321,28 @@ fn conflict_retries_beyond_three_while_permanent_retry_failures_stop_immediately
         assert!(!stopped.is_open(), "should give up immediately on {path}");
         assert_eq!(stopped.wait(86_400_000, None).paths, NOTHING);
     }
+}
+
+#[test]
+fn never_adds_a_device_again_that_was_found_to_be_removed_meanwhile() {
+    let mut world = World::new();
+    let done = world.sign_in(Some((CHANGE, Fault::Lost)));
+    assert_eq!(done.result["ok"], true, "{}", done.result);
+    assert_eq!(world.stored(), Some(DeviceEnrollmentStatus::Pending));
+    assert!(world.is_open());
+
+    // Another path (e.g. another tab or read) marks the stored enrollment Removed before retry.
+    let mut row = crate::tests_remote_unanswered_enrollment::read_enrollment(&world.laptop.host)
+        .unwrap_or_else(|| panic!("expected pending enrollment"));
+    row.mark_removed("2026-05-01T00:00:00.000Z");
+    let mut storage = HostStoragePort::new(&world.laptop.host);
+    let saved = save_user_device_enrollment(&mut storage, &row, false);
+    assert!(saved.is_ok(), "save removed row: {saved:?}");
+    assert_eq!(world.stored(), Some(DeviceEnrollmentStatus::Removed));
+
+    let later = world.wait(5_000, None);
+    assert_eq!(later.paths, NOTHING, "removed install must not call enroll");
+    assert_eq!(world.stored(), Some(DeviceEnrollmentStatus::Removed));
+    assert!(!world.is_open());
+    assert_eq!(later.status["sessionStanding"], "sign_in_required");
 }

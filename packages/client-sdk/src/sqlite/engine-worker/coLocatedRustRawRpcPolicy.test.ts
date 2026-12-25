@@ -82,11 +82,7 @@ const RULE_TABLE: ReadonlyArray<
     ),
   ],
   // `SyncStatus status = 1` on the response.
-  [
-    "applyStatus:1",
-    SYNC,
-    ["SyncStep", "SyncRefreshRootLane", "SyncQueryContainerProjections"],
-  ],
+  ["applyStatus:1", SYNC, ["SyncStep", "SyncRefreshRootLane"]],
   [
     "applyStatus:1",
     REMOTE,

@@ -51,8 +51,6 @@ export function workflowPolicyOf(
         ENGINE_WORKFLOW_POLICIES[command.method],
         command.input.operation,
       );
-    case "syncQueryContainerProjections":
-      return "concurrent";
     default:
       return "exclusive";
   }
