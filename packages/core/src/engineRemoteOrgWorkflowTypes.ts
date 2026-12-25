@@ -46,13 +46,6 @@ export interface EngineRemotePrincipalSignerInput {
   readonly signingSecretKeyBase64: string;
 }
 
-export interface EngineRemotePolicyHistorySignerInput {
-  readonly userId: string;
-  readonly signingPublicKeyBase64?: string;
-  readonly publicKeyBase64?: string;
-  readonly signingKeyFingerprint?: string;
-}
-
 interface EngineRemoteProvisionOrganizationBase {
   readonly operation: "provisionOrganization";
   readonly userId: string;
@@ -86,8 +79,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly operation: "policyJournalRecover";
       readonly scope: EnginePolicyJournalScope;
       readonly signingPublicKeyBase64: string;
-      /** Who may have signed the organization's history, which settles a refused change. */
-      readonly signers?: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
       readonly readModelCursor?: string;
       readonly nowIso?: string;
     }
@@ -178,7 +169,6 @@ export type EngineRemoteOrgWorkflowInput = {
       readonly principalId: string;
       /** The head the page belongs to. */
       readonly pinnedStateHash: string;
-      readonly signers: ReadonlyArray<EngineRemotePolicyHistorySignerInput>;
       /** The version after the newest one wanted; the newest page if omitted. */
       readonly beforeVersion?: number;
       readonly nowIso?: string;

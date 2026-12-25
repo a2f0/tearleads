@@ -45,7 +45,7 @@ pub struct GroupNow {
 }
 
 /// Whoever has signed a policy is read by what the signed lists name of them.
-fn by_signed_lists() -> ResolvedRotationTrust {
+pub(super) fn by_signed_lists() -> ResolvedRotationTrust {
     let mut trust = ResolvedRotationTrust::new();
     trust.is_shared = true;
     trust

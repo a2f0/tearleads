@@ -70,18 +70,12 @@ export type GroupShareAnswer =
 /** An engine that gives `answers`, one after the other, to shares with a group. */
 export function createGroupShareEngine(
   answers: ReadonlyArray<GroupShareAnswer>,
-  options: { readonly savedChange?: "recovered" | "unanswered" } = {},
 ) {
   const inputs: WorkflowInput[] = [];
   const listeners = new Set<(status: SyncStatus) => void>();
   const isShare = ({ operation }: WorkflowInput) => operation === "setGrant";
 
   const answerTo = (input: WorkflowInput) => {
-    if (input.operation === "policyJournalRecover") {
-      return options.savedChange === "recovered"
-        ? { data: { outcome: "recovered" } }
-        : { error: "offline" };
-    }
     if (!isShare(input)) return { data: {} };
     const answer = answers[inputs.filter(isShare).length - 1];
     if (!answer) throw new Error("The engine was asked once too often");
@@ -95,11 +89,6 @@ export function createGroupShareEngine(
       switch (command.method) {
         case "getDeviceEnrollment":
           return { enrollment: null, kind: "deviceEnrollment" };
-        case "getPolicyJournalStatus":
-          return {
-            kind: "policyJournalStatus",
-            status: { status: options.savedChange ? "pending" : "empty" },
-          } as unknown as EngineClientCommandResult;
         case "syncInstallCredentials":
           return { kind: "syncStatus", status: makeSyncStatus(null, null) };
         case "remoteOrgWorkflow": {

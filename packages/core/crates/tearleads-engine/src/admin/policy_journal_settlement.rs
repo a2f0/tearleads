@@ -15,22 +15,20 @@ use tearleads_client::repos::principal_policy::{
     get_principal_mutation_journal,
 };
 
+use super::group_change_reads::by_signed_lists;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_remat::{
     build_rotation_journal_scope, recover_pending_rotation_journal,
 };
-use super::policy_history::{
-    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
-    fetch_and_verify_principal_policy_history,
-};
+use super::personal_org_rotation_trust::load_org_and_descriptor;
+use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal::{
     AuthoredPrincipalMutation, PrincipalMutationJournalScope, is_known_initial_refusal,
     open_principal_mutation, principal_mutation_journal_scope_id,
 };
 use super::policy_mutations::compute_authored_policy_head;
 use crate::sync::SyncError;
-use crate::sync::principal_sync::PrincipalPolicySignerKey;
 
 /// Whether the server refused a change that was sent again, and did not only fail to answer.
 #[must_use]
@@ -40,16 +38,15 @@ pub fn is_resend_refusal(err: &SyncError) -> bool {
             || matches!(err, SyncError::HttpStatus { status: 404, .. }))
 }
 
-/// Reads the organization's signed history, to settle a refused change by it.
+/// Reads the organization's signed history as the server has it now, to settle a refused
+/// change by it. The signed lists say who may have signed it.
 ///
 /// # Errors
-/// Like [`fetch_and_verify_principal_policy_history`].
+/// Returns the error of the read.
 pub fn read_organization_history<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     organization_id: &str,
-    signers: &[PrincipalPolicySignerKey],
-    now_ms: u64,
     now_iso: &str,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError>
 where
@@ -57,22 +54,10 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    fetch_and_verify_principal_policy_history(
-        storage,
-        client,
-        &PrincipalHistoryFetchRequest {
-            organization_id,
-            principal_type: "organization",
-            principal_id: organization_id,
-            pinned_state_hash: None,
-            signers,
-            external_authority: None,
-            expected_references: &[],
-            now_iso,
-            now_epoch_ms: i64::try_from(now_ms).unwrap_or(i64::MAX),
-            stage_id: None,
-        },
-    )
+    let now_ms = i64::try_from(client.now_ms()).unwrap_or(i64::MAX);
+    let trust = by_signed_lists();
+    load_org_and_descriptor(storage, client, &trust, organization_id, now_iso, now_ms)
+        .map(|(history, _)| history)
 }
 
 /// Takes the saved change of `scope` away, which the server refused when it was sent again.

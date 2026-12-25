@@ -23,7 +23,7 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
-use crate::tests_remote_auth_ops::{call_ok, call_raw, deliver_json, first_http, setup_sync};
+use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 use crate::tests_remote_org_history_page::hold_directory_with;
 
 #[path = "tests_remote_org_served_people.rs"]
@@ -334,23 +334,13 @@ fn a_page_of_a_history_records_how_far_it_was_verified() {
     let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
     hold_directory_with(&host, &alice, &g2.head);
-    let mut read = json!({
+    let read = json!({
         "operation": "loadPolicyHistoryPage",
         "organizationId": ORG_ID,
         "principalType": "group",
         "principalId": GROUP_ID,
         "pinnedStateHash": g2.head.state_hash,
-        "signers": [{
-            "userId": USER_ID,
-            "signingPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-            "signingKeyFingerprint": "0".repeat(64),
-        }],
     });
-    let bad_fp = call_raw(&host, &mut state, "remoteOrgWorkflow", &read);
-    assert_eq!(bad_fp["ok"], false);
-    assert_eq!(bad_fp["code"], "invalid_params");
-
-    read["signers"][0]["signingKeyFingerprint"] = json!(alice.signing_fp);
     let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
     let (request, method, ..) = first_http(&started);
     assert_eq!(method, "GET");
