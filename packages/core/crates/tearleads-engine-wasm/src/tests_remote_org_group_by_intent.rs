@@ -189,6 +189,45 @@ fn a_member_whom_this_device_has_not_met_gets_the_new_key() {
     assert_eq!(shared.incidents(), 0);
 }
 
+/// The key of the group in `change` that Carol can open.
+fn key_of_carol(change: &Change) -> &Value {
+    let wrapped = change.body["groupPolicy"]["memberEnvelopes"].as_array();
+    let mut wrapped = wrapped.unwrap().iter();
+    &wrapped.find(|it| it["userId"] == CAROL_ID).unwrap()["memberKeyFingerprint"]
+}
+
+/// Carol renews her key after this device has read of it. The server refuses what is wrapped
+/// for the older one, and says whose it is.
+#[test]
+fn a_member_with_a_newer_key_is_read_again_after_the_refusal() {
+    let (mut shared, _) = with_carol();
+    shared.groups.sign_in();
+    shared.share_with_members();
+    let path = format!("/auth/device-states/{CAROL_ID}");
+    let key_in = |devices: &Value| {
+        let state = &devices["links"][0]["state"];
+        state["userEncryptionKeyFingerprint"].clone()
+    };
+    let older = key_in(&shared.known_of_deleter[&path]);
+    let first = shared.revoke_plainly(MEMBER_GRP);
+    assert_eq!(*key_of_carol(&first), older);
+
+    let epoch_secret = gen_keys(0xC9).epoch_secret[0];
+    let devices = gen_keys(0xC1).renewed_key(CAROL_ID, epoch_secret);
+    let newest = key_in(&devices);
+    assert_ne!(newest, older);
+    let _ = shared.known_of_deleter.insert(path, devices);
+    let refusal = json!({
+        "error": "stale", "code": "user_key_epoch_stale", "userIds": [CAROL_ID, BOB_ID],
+    });
+    let Groups { host, state, .. } = &mut shared.groups;
+    let next = deliver_json(host, state, first.id, 409, &refusal);
+    // Nobody asks about Bob, for whom nothing was wrapped.
+    let second = shared.next_change(next);
+    assert_eq!(second.url, first.url);
+    assert_eq!(*key_of_carol(&second), newest);
+}
+
 /// The signed list of Members says who Carol is. A server that names somebody else's keys as
 /// hers would read the folders of the group from then on.
 #[test]

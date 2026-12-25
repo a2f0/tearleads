@@ -126,6 +126,7 @@ function toPrincipalPolicyErrorResponse(error: unknown): Response | null {
     const body = {
       error: error.message,
       ...(error.code === undefined ? {} : { code: error.code }),
+      ...(error.userIds ? { userIds: [...error.userIds] } : {}),
       ...(error.requiredContainerIds?.length
         ? {
             code: CONTAINER_MUTATION_ERROR_CODES.descendantRekeysRequired,

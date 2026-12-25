@@ -26,7 +26,10 @@ import {
   type OrganizationGroupIds,
   requireDirectOrganizationAccess,
 } from "./access";
-import { OrganizationManagerError } from "./errors";
+import {
+  OrganizationManagerError,
+  organizationManagerErrorFromPolicy,
+} from "./errors";
 import {
   loadOrganizationGroupCatalog,
   type OrganizationGroupCatalog,
@@ -187,10 +190,7 @@ export async function runDeleteOrganizationGroupWorkflow(
         ? error
         : toPrincipalPolicyError(error);
     if (policyError) {
-      throw new OrganizationManagerError(
-        policyError.message,
-        policyError.status,
-      );
+      throw organizationManagerErrorFromPolicy(policyError);
     }
     throw error;
   }
