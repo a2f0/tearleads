@@ -139,23 +139,25 @@ a file moved to another key, or a chunk moved within a file, fails to decrypt.
 The key is derived from the local keyring for the purpose
 `blob-store:<fingerprint>`, one per namespace.
 
-### The thumbnail namespace
+### Thumbnail storage
 
 While the device's **Generate thumbnails** setting is on (the default), the
-SDK draws two thumbnails of each image or PDF attachment (an image's pixels or
-a PDF's first page) and keeps them in a sibling namespace,
-`/tearleads/<fingerprint>.thumbnails/`. Thumbnails are never synced: every
-device draws its own from the bytes it holds.
+app draws two thumbnails of each image or PDF attachment (an image's pixels or
+a PDF's first page). In the Rust engine, thumbnails are encrypted and stored
+under derived keys in the identity's main blob store alongside attachments
+(legacy browser installs used a sibling `/tearleads/<fingerprint>.thumbnails/`
+namespace, still cleaned on identity purge). Thumbnails are never synced:
+every device draws its own from the bytes it holds.
 
-| Storage key | File | What it is |
-| --- | --- | --- |
-| `<source key>@small` | `<source key>%40small.blob` | Fits a 192-pixel square, for lists and avatars |
-| `<source key>@large` | `<source key>%40large.blob` | Fits a 640-pixel square, for tiles and previews |
+| Storage key | What it is |
+| --- | --- |
+| `<source key>@small` | Fits a 192-pixel square, for lists and avatars |
+| `<source key>@large` | Fits a 640-pixel square, for tiles and previews |
 
-The source key is the attachment's storage key in the blob namespace. The files
-use the same encrypted format under the namespace's own key
-(`blob-store:<fingerprint>.thumbnails`). Native shells hash the namespace like
-any other, so thumbnails get their own `<sha256(namespace)>` directory.
+The source key is the attachment's storage key in the identity's blob store.
+Because derived thumbnail keys are written beside attachment blobs in the same
+encrypted store, `list_blobs_needing_thumbnails` selects only from attachment
+tables so thumbnail blobs are never queued as thumbnail sources.
 
 The device-local `blob_thumbnails` table records, per source key, whether its
 thumbnails are `ready` (with their encoding), `retryable` (a transient failure

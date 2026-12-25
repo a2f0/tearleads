@@ -202,7 +202,9 @@ fn clear_blob_thumbnails_keeps_non_ready_row_when_blob_delete_fails() {
     );
 
     let failing = FailingDeleteHost(inner);
-    let err = clear_blob_thumbnails_core(&failing, &state).unwrap_err();
+    let outcome = clear_blob_thumbnails_core(&failing);
+    assert!(outcome.changed);
+    let err = outcome.result.unwrap_err();
     assert!(err.1.contains("disk busy"));
 
     // Row stays tracked as non-ready (never left `ready`, never dropped while files remain).
@@ -213,4 +215,31 @@ fn clear_blob_thumbnails_keeps_non_ready_row_when_blob_delete_fails() {
         &json!({ "storageKey": "blob-fail" }),
     );
     assert_eq!(thumb["thumbnail"]["status"], "retryable");
+}
+
+#[test]
+fn clear_blob_thumbnails_deletes_files_even_without_installed_blob_key() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    host.write_blob_direct("blob-nokey@small", b"sm").unwrap();
+    host.write_blob_direct("blob-nokey@large", b"lg").unwrap();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "recordBlobThumbnail",
+        &json!({
+            "storageKey": "blob-nokey",
+            "status": "ready",
+            "mimeType": "image/webp",
+            "rendererVersion": 1,
+        }),
+    );
+
+    // No blob key installed on `state`, yet clear still deletes both files and the row.
+    let outcome = clear_blob_thumbnails_core(&host);
+    assert!(outcome.changed);
+    assert_eq!(outcome.result.unwrap(), 1);
+    assert_eq!(host.read_blob_direct("blob-nokey@small").unwrap(), None);
+    assert_eq!(host.read_blob_direct("blob-nokey@large").unwrap(), None);
 }

@@ -170,3 +170,68 @@ fn blob_thumbnails_late_retryable_does_not_clobber_settled_and_mark_non_ready() 
         1
     );
 }
+
+#[test]
+fn blob_thumbnails_older_renderer_version_never_overwrites_newer_row() {
+    let mut db = open_db_with_pdf_and_svg();
+
+    // Newer retryable row at version 2 (attempt 2).
+    let _ = record_blob_thumbnail_outcome(
+        &mut db,
+        "k-pdf",
+        BlobThumbnailStatus::Retryable,
+        None,
+        2,
+        1_000,
+    )
+    .unwrap();
+    let v2_retry = record_blob_thumbnail_outcome(
+        &mut db,
+        "k-pdf",
+        BlobThumbnailStatus::Retryable,
+        None,
+        2,
+        2_000,
+    )
+    .unwrap();
+    assert_eq!(v2_retry.attempt_count, 2);
+
+    // Older version 1 outcomes (Retryable, Ready, Unrenderable) are all ignored.
+    for (status, mime) in [
+        (BlobThumbnailStatus::Retryable, None),
+        (BlobThumbnailStatus::Ready, Some("image/webp".to_owned())),
+        (BlobThumbnailStatus::Unrenderable, None),
+    ] {
+        let res = record_blob_thumbnail_outcome(&mut db, "k-pdf", status, mime, 1, 3_000).unwrap();
+        assert_eq!(res, v2_retry);
+        assert_eq!(
+            get_blob_thumbnail(&mut db, "k-pdf").unwrap(),
+            Some(v2_retry.clone())
+        );
+    }
+
+    // Newer ready row at version 2 is also immune to older version 1 outcomes.
+    let v2_ready = record_blob_thumbnail_outcome(
+        &mut db,
+        "k-pdf",
+        BlobThumbnailStatus::Ready,
+        Some("image/webp".to_owned()),
+        2,
+        4_000,
+    )
+    .unwrap();
+    let stale_unrenderable = record_blob_thumbnail_outcome(
+        &mut db,
+        "k-pdf",
+        BlobThumbnailStatus::Unrenderable,
+        None,
+        1,
+        5_000,
+    )
+    .unwrap();
+    assert_eq!(stale_unrenderable, v2_ready);
+    assert_eq!(
+        get_blob_thumbnail(&mut db, "k-pdf").unwrap(),
+        Some(v2_ready)
+    );
+}

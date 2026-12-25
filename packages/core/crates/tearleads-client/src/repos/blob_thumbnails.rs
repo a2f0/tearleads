@@ -153,6 +153,12 @@ pub fn record_blob_thumbnail_outcome<S: StoragePort + ?Sized>(
     renderer_version: u32,
     now_ms: i64,
 ) -> Result<BlobThumbnailRecord, RepoError> {
+    let previous = get_blob_thumbnail(storage, storage_key)?;
+    if let Some(prev) = previous.as_ref()
+        && prev.renderer_version > renderer_version
+    {
+        return Ok(prev.clone());
+    }
     let record = match status {
         BlobThumbnailStatus::Ready => BlobThumbnailRecord {
             storage_key: storage_key.to_owned(),
@@ -171,13 +177,11 @@ pub fn record_blob_thumbnail_outcome<S: StoragePort + ?Sized>(
             next_retry_at_ms: None,
         },
         BlobThumbnailStatus::Retryable => {
-            let previous = get_blob_thumbnail(storage, storage_key)?;
             if let Some(prev) = previous.as_ref()
                 && matches!(
                     prev.status,
                     BlobThumbnailStatus::Ready | BlobThumbnailStatus::Unrenderable
                 )
-                && prev.renderer_version >= renderer_version
             {
                 return Ok(prev.clone());
             }

@@ -247,10 +247,12 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         request: DeleteBlobThumbnailRequest,
     ) -> Result<DeleteBlobThumbnailResponse, Self::Error> {
         let storage_key = require_non_empty(&request.storage_key, "storageKey")?;
-        let deleted = delete_blob_thumbnail_core(self.host, self.state, storage_key)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        self.state
-            .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
+        let outcome = delete_blob_thumbnail_core(self.host, storage_key);
+        if outcome.changed {
+            self.state
+                .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
+        }
+        let deleted = outcome.result.map_err(EngineProtoError::from_cmd_err)?;
         Ok(DeleteBlobThumbnailResponse {
             storage_key: storage_key.to_owned(),
             deleted,
@@ -261,12 +263,12 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         &mut self,
         _request: ClearBlobThumbnailsRequest,
     ) -> Result<ClearBlobThumbnailsResponse, Self::Error> {
-        let cleared_count = clear_blob_thumbnails_core(self.host, self.state)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        if cleared_count > 0 {
+        let outcome = clear_blob_thumbnails_core(self.host);
+        if outcome.changed {
             self.state
                 .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
         }
+        let cleared_count = outcome.result.map_err(EngineProtoError::from_cmd_err)?;
         Ok(ClearBlobThumbnailsResponse { cleared_count })
     }
 

@@ -4,15 +4,20 @@
 
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailCandidate, BlobThumbnailRecord, BlobThumbnailStatus, blob_thumbnail_storage_keys,
-    clear_blob_thumbnails, count_blobs_needing_thumbnails, delete_blob_thumbnail,
-    list_blob_thumbnail_keys, list_blobs_needing_thumbnails, mark_blob_thumbnail_non_ready,
-    record_blob_thumbnail_outcome,
+    count_blobs_needing_thumbnails, delete_blob_thumbnail, list_blob_thumbnail_keys,
+    list_blobs_needing_thumbnails, mark_blob_thumbnail_non_ready, record_blob_thumbnail_outcome,
 };
 use tearleads_engine::blobs::BlobStorePort;
 
-use crate::commands_backup::HostEncryptedBlobStore;
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::session_state::WasmEngineState;
+use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostStoragePort};
+
+/// Result of a thumbnail delete/clear mutation alongside whether any
+/// `blob_thumbnails` row was mutated (removed or marked non-ready) so
+/// callers can still invalidate slices after a partial failure.
+pub(crate) struct ThumbnailMutationOutcome<T> {
+    pub(crate) changed: bool,
+    pub(crate) result: Result<T, (&'static str, String)>,
+}
 
 fn host_now_ms_i64<H: EngineHostCallbacks>(host: &H) -> i64 {
     i64::try_from(host.now_ms()).unwrap_or(i64::MAX)
@@ -49,48 +54,77 @@ pub(crate) fn record_blob_thumbnail_core<H: EngineHostCallbacks>(
 
 fn remove_one_thumbnail<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    blobs: Option<&mut HostEncryptedBlobStore<'_, H>>,
+    blobs: &mut HostBlobStore<'_, H>,
     storage_key: &str,
-) -> Result<bool, (&'static str, String)> {
-    if let Some(blobs) = blobs {
-        // Mark non-ready before deleting files so a crash or delete failure
-        // neither leaves a ready row pointing at missing files nor drops the
-        // row that tracks remaining files.
-        let _ = mark_blob_thumbnail_non_ready(storage, storage_key)
-            .map_err(crate::cmd_errors::repo_err)?;
-        for thumb_key in blob_thumbnail_storage_keys(storage_key) {
-            blobs
-                .delete_blob(&thumb_key)
-                .map_err(crate::cmd_errors::blob_err)?;
+) -> ThumbnailMutationOutcome<bool> {
+    // Mark non-ready before deleting files so a crash or delete failure
+    // neither leaves a ready row pointing at missing files nor drops the
+    // row that tracks remaining files.
+    let marked = match mark_blob_thumbnail_non_ready(storage, storage_key) {
+        Ok(changed) => changed,
+        Err(err) => {
+            return ThumbnailMutationOutcome {
+                changed: false,
+                result: Err(crate::cmd_errors::repo_err(err)),
+            };
+        }
+    };
+    let mut first_err: Option<(&'static str, String)> = None;
+    for thumb_key in blob_thumbnail_storage_keys(storage_key) {
+        if let Err(err) = blobs.delete_blob(&thumb_key)
+            && first_err.is_none()
+        {
+            first_err = Some(crate::cmd_errors::blob_err(err));
         }
     }
-    delete_blob_thumbnail(storage, storage_key).map_err(crate::cmd_errors::repo_err)
+    if let Some(err) = first_err {
+        return ThumbnailMutationOutcome {
+            changed: marked,
+            result: Err(err),
+        };
+    }
+    match delete_blob_thumbnail(storage, storage_key) {
+        Ok(deleted) => ThumbnailMutationOutcome {
+            changed: marked || deleted,
+            result: Ok(deleted),
+        },
+        Err(err) => ThumbnailMutationOutcome {
+            changed: marked,
+            result: Err(crate::cmd_errors::repo_err(err)),
+        },
+    }
 }
 
 pub(crate) fn delete_blob_thumbnail_core<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
     storage_key: &str,
-) -> Result<bool, (&'static str, String)> {
-    let mut blobs = state.open_installed_blob_store(host)?;
+) -> ThumbnailMutationOutcome<bool> {
+    let mut blobs = HostBlobStore::new(host);
     let mut storage = HostStoragePort::new(host);
-    remove_one_thumbnail(&mut storage, blobs.as_mut(), storage_key)
+    remove_one_thumbnail(&mut storage, &mut blobs, storage_key)
 }
 
 pub(crate) fn clear_blob_thumbnails_core<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
-) -> Result<u64, (&'static str, String)> {
-    let mut blobs = state.open_installed_blob_store(host)?;
+) -> ThumbnailMutationOutcome<u64> {
+    let mut blobs = HostBlobStore::new(host);
     let mut storage = HostStoragePort::new(host);
-    if blobs.is_none() {
-        return clear_blob_thumbnails(&mut storage).map_err(crate::cmd_errors::repo_err);
-    }
-    let keys = list_blob_thumbnail_keys(&mut storage).map_err(crate::cmd_errors::repo_err)?;
+    let keys = match list_blob_thumbnail_keys(&mut storage) {
+        Ok(keys) => keys,
+        Err(err) => {
+            return ThumbnailMutationOutcome {
+                changed: false,
+                result: Err(crate::cmd_errors::repo_err(err)),
+            };
+        }
+    };
     let mut cleared = 0_u64;
+    let mut any_changed = false;
     let mut first_err: Option<(&'static str, String)> = None;
     for key in &keys {
-        match remove_one_thumbnail(&mut storage, blobs.as_mut(), key) {
+        let outcome = remove_one_thumbnail(&mut storage, &mut blobs, key);
+        any_changed |= outcome.changed;
+        match outcome.result {
             Ok(true) => cleared = cleared.saturating_add(1),
             Ok(false) => {}
             Err(err) => {
@@ -101,9 +135,15 @@ pub(crate) fn clear_blob_thumbnails_core<H: EngineHostCallbacks>(
         }
     }
     if let Some(err) = first_err {
-        return Err(err);
+        return ThumbnailMutationOutcome {
+            changed: any_changed,
+            result: Err(err),
+        };
     }
-    Ok(cleared)
+    ThumbnailMutationOutcome {
+        changed: any_changed,
+        result: Ok(cleared),
+    }
 }
 
 pub(crate) fn list_blobs_needing_thumbnails_core<H: EngineHostCallbacks>(
@@ -141,7 +181,6 @@ mod json_cmds {
     };
     use crate::commands::{opt_limit, opt_str, req_str};
     use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-    use crate::session_state::WasmEngineState;
 
     fn opt_renderer_version(params: &Value) -> Result<u32, (&'static str, String)> {
         match params.get("rendererVersion") {
@@ -213,20 +252,18 @@ mod json_cmds {
     #[inline(never)]
     pub(crate) fn cmd_delete_blob_thumbnail<H: EngineHostCallbacks>(
         host: &H,
-        state: &WasmEngineState,
         params: &Value,
     ) -> Result<Value, (&'static str, String)> {
         let storage_key = req_str(params, "storageKey")?;
-        let deleted = delete_blob_thumbnail_core(host, state, storage_key)?;
+        let deleted = delete_blob_thumbnail_core(host, storage_key).result?;
         Ok(json!({ "storageKey": storage_key, "deleted": deleted }))
     }
 
     #[inline(never)]
     pub(crate) fn cmd_clear_blob_thumbnails<H: EngineHostCallbacks>(
         host: &H,
-        state: &WasmEngineState,
     ) -> Result<Value, (&'static str, String)> {
-        let cleared_count = clear_blob_thumbnails_core(host, state)?;
+        let cleared_count = clear_blob_thumbnails_core(host).result?;
         Ok(json!({ "clearedCount": cleared_count }))
     }
 

@@ -3,7 +3,7 @@
 The SDK keeps a local cache of thumbnails for image and PDF attachments, so
 lists, avatars, and tiles can show a small image without decoding the original.
 Thumbnails are never synced: each device draws its own from the attachment
-bytes it holds. The [storage layout](../../storage-layout.md#the-thumbnail-namespace)
+bytes it holds. The [storage layout](../../storage-layout.md#thumbnail-storage)
 describes where they live on disk.
 
 ## The renderer
@@ -68,14 +68,16 @@ While it is on and a renderer is present:
   loses its record when read, so the next pass draws it again.
 
 Turning the setting off stops drawing and aborts a running pass. Thumbnails
-already drawn are kept and still read. A source the renderer refuses, or
-whose type gets no thumbnail, is recorded as `unrenderable` under the current
-`renderer_version` and not tried again until the renderer version bumps or the
-cache is cleared; transient failures can be recorded as `retryable` with a
-bounded retry budget (three attempts with cooldown) before settling as
-`unrenderable`. Reclaiming an orphaned attachment, purging a document's
-unreferenced blobs, or restoring a backup removes the affected thumbnail files
-and `blob_thumbnails` rows
+already drawn are kept and still read. In the Rust engine, a source the
+renderer refuses, or whose type gets no thumbnail, is recorded as
+`unrenderable` under `renderer_version` and not tried again until the renderer
+version bumps or the cache is cleared; transient failures can be recorded as
+`retryable` with a bounded retry budget (three attempts with cooldown via
+`next_retry_at_ms`) before settling as `unrenderable` (wiring the app runner
+to pass `rendererVersion`, record `retryable`, and schedule cooldown wake-ups
+is tracked as the follow-up app PR). Reclaiming an orphaned attachment, purging
+a document's unreferenced blobs, or restoring a backup removes the affected
+thumbnail files and `blob_thumbnails` rows
 ([`local_files.rs`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/local_files.rs),
 [`commands_doc_lifecycle.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_doc_lifecycle.rs),
 [`pipeline.rs`](../../../packages/core/crates/tearleads-engine/src/backup/pipeline.rs)).

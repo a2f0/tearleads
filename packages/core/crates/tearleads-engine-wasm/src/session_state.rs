@@ -352,18 +352,6 @@ impl WasmEngineState {
         self.resolve_blob_encryption(params)?.open_store(host)
     }
 
-    /// Opens the installed encrypted blob store when a key has been installed,
-    /// returning `Ok(None)` in pure-SQLite sessions without blob encryption.
-    pub(crate) fn open_installed_blob_store<'a, H: EngineHostCallbacks>(
-        &self,
-        host: &'a H,
-    ) -> Result<Option<HostEncryptedBlobStore<'a, H>>, (&'static str, String)> {
-        match self.blob_encryption.as_ref() {
-            Some(enc) => enc.open_store(host).map(Some),
-            None => Ok(None),
-        }
-    }
-
     pub(crate) fn resolve_blob_encryption_raw(
         &self,
         override_key: Option<(&[u8], &str)>,
