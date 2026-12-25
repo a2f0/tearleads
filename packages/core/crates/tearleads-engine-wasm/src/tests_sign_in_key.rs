@@ -148,6 +148,24 @@ fn an_install_with_a_device_signs_in_as_that_device() {
     }
 }
 
+/// The device of the other account cannot be read, so it would refuse.
+#[test]
+fn the_fingerprint_of_the_root_key_picks_between_two_accounts() {
+    let other = r#"INSERT INTO "user_device_enrollments" (
+            identity_trust_domain, user_id, status, device_id, signing_public_key,
+            signing_private_key, encapsulation_public_key, encapsulation_secret_key,
+            key_epoch_secrets, chain_version, chain_state_hash, updated_at)
+        SELECT identity_trust_domain, 'u-2', status, 'dev-2', signing_public_key,
+            '!', encapsulation_public_key, encapsulation_secret_key,
+            key_epoch_secrets, chain_version, chain_state_hash, '2026-05-01T00:00:00.000Z'
+        FROM "user_device_enrollments";"#;
+    let mut install = Install::new(Some("enrolled")).knowing_its_account();
+    run_sql(&install.host, other);
+    let device = install.device.clone().unwrap();
+    let fingerprint = json!({ "rootSigningKeyFingerprint": install.root() });
+    assert_eq!(install.key(&[&fingerprint]), device);
+}
+
 #[test]
 fn an_install_whose_device_was_removed_does_not_sign_in() {
     let mut install = Install::new(Some("removed")).knowing_its_account();
