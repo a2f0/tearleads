@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { createAsyncEngineProtoClients } from "@tearleads/core/engine-wasm";
+import {
+  createAsyncEngineProtoClients,
+  IdentityCheckStatus,
+} from "@tearleads/core/engine-wasm";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
@@ -18,12 +21,18 @@ const ENGINE_WASM_URL = new URL(
 const PHRASE = `${"abandon ".repeat(23)}art`;
 
 async function createWorker(
-  options: { readonly fillRandomBytes?: (dest: Uint8Array) => void } = {},
+  options: {
+    readonly fillRandomBytes?: (dest: Uint8Array) => void;
+    readonly wasmModule?:
+      | Uint8Array
+      | WebAssembly.Module
+      | (() => Promise<Uint8Array | WebAssembly.Module>);
+  } = {},
 ): Promise<CoLocatedRustEngineWorkerHost> {
   return createCoLocatedRustEngineWorkerHost({
-    ...options,
     backend: realSqliteWasmBackend,
     wasmModule: readEngineWasm(ENGINE_WASM_URL),
+    ...options,
   });
 }
 
@@ -55,7 +64,7 @@ async function open(host: CoLocatedRustEngineWorkerHost): Promise<void> {
 }
 
 describe("engine calls without a database", () => {
-  test("a worker with no database derives the keys that the page derives", async () => {
+  test("a worker with no database derives and checks the keys that the page derives", async () => {
     const host = await createWorker();
     try {
       const { identity, system } = callsOf(host);
@@ -71,6 +80,27 @@ describe("engine calls without a database", () => {
         signingPublicKey: page.signingKeyPair.signingPublicKey,
         signingSecretKey: page.signingKeyPair.signingPrivateKey,
       });
+
+      const valid = await identity.checkIdentity({
+        keyPairs: derived.keyPairs,
+        seedPhrase: `  ${PHRASE.toUpperCase()}  `,
+      });
+      expect(valid.status).toBe(IdentityCheckStatus.VALID);
+      expect(valid.signingFingerprint).toBe(derived.signingFingerprint);
+      expect(valid.seedPhrase).toBe(PHRASE);
+
+      const other = await identity.createIdentity({});
+      if (!derived.keyPairs || !other.keyPairs) {
+        throw new Error("Expected key pairs from engine.");
+      }
+      const mismatched = await identity.checkIdentity({
+        keyPairs: {
+          ...derived.keyPairs,
+          signingSecretKey: other.keyPairs.signingSecretKey,
+        },
+      });
+      expect(mismatched.status).toBe(IdentityCheckStatus.SIGNING_KEYS_DIFFER);
+
       expect(host.state.status).toBe("closed");
       // Every other call still waits for a database.
       await expect(system.getVersion({})).rejects.toThrow("is not open");
@@ -79,11 +109,17 @@ describe("engine calls without a database", () => {
     }
   });
 
-  test("the open engine is not asked, and a failure leaves it open", async () => {
-    let fails = false;
+  test("the open engine is not asked, and an in-engine failure leaves it open", async () => {
+    let failOnCall = 0;
+    let callsAfterArm = 0;
     const host = await createWorker({
       fillRandomBytes(dest) {
-        if (fails) throw new Error("no random bytes");
+        if (failOnCall > 0) {
+          callsAfterArm += 1;
+          if (callsAfterArm === failOnCall) {
+            throw new Error("no random bytes");
+          }
+        }
         crypto.getRandomValues(dest);
       },
     });
@@ -102,8 +138,12 @@ describe("engine calls without a database", () => {
       const { identity, system } = callsOf(host);
       const created = await identity.createIdentity({});
       expect(created.seedPhrase.split(" ")).toHaveLength(24);
-      fails = true;
+
+      // Call 1 fills the ephemeral blob key during WASM host setup; call 2 is
+      // `host_random_bytes` inside `callRawProto` for `CreateIdentity`.
+      failOnCall = 2;
       await expect(identity.createIdentity({})).rejects.toThrow();
+      expect(callsAfterArm).toBe(2);
       expect(asked).toEqual([]);
 
       await system.getVersion({});
@@ -114,11 +154,30 @@ describe("engine calls without a database", () => {
     }
   });
 
-  test("a worker that was disposed answers nothing", async () => {
+  test("a worker that was disposed answers nothing, including mid-WASM load", async () => {
     const host = await createWorker();
     host.dispose();
     await expect(callsOf(host).identity.createIdentity({})).rejects.toThrow(
       "has been disposed",
     );
+
+    const wasmLoaded = Promise.withResolvers<Uint8Array>();
+    let randomCalls = 0;
+    const racing = await createWorker({
+      fillRandomBytes(dest) {
+        randomCalls += 1;
+        crypto.getRandomValues(dest);
+      },
+      wasmModule: () => wasmLoaded.promise,
+    });
+    const pending = callsOf(racing).identity.deriveIdentity({
+      seedPhrase: PHRASE,
+    });
+    // Flush the worker queue microtask so `runRawProto` reaches `await resolveWasmModule()`.
+    await Promise.resolve();
+    racing.dispose();
+    wasmLoaded.resolve(readEngineWasm(ENGINE_WASM_URL));
+    await expect(pending).rejects.toThrow("has been disposed");
+    expect(randomCalls).toBe(0);
   });
 });

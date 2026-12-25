@@ -77,6 +77,7 @@ export {
   DocumentSessionCommitMode,
   DocumentSessionWriteAccess,
   type EngineProtoClients,
+  IdentityCheckStatus,
   IdentityPinProvenance,
   ListAllDocumentsSort,
   OrgDeviceDocumentUsageCategory,
