@@ -53,10 +53,33 @@ pub struct GroupNamesReport {
     pub stored: usize,
     /// The names that it did not read, and why.
     pub missed: Vec<(UnreadGroupName, NameMiss)>,
-    /// The first refusal of what the server sent, and the group it is about.
-    pub refusal: Option<(String, SyncError)>,
+    /// The refusals to record, and the group that each is about.
+    pub refusals: Vec<(String, SyncError)>,
     /// Whether it may have stored policies, and moved their checkpoints with that.
     pub kept_policies: bool,
+}
+
+impl GroupNamesReport {
+    /// Keeps why a name was not read, if that is to be recorded. No later pass comes across a
+    /// false policy, so each is kept, but only once if several groups depend on it, as on that
+    /// of Admins. Anything else comes again, and may well have the same cause for every group,
+    /// so one of those is enough.
+    fn keep_refusal(&mut self, group_id: &str, err: SyncError) {
+        let cause = false_group(&err);
+        let mut kept = self.refusals.iter();
+        let is_new = kept.all(|(_, kept)| false_group(kept) != cause);
+        if is_new && keying_incident_code(&err).is_some() {
+            self.refusals.push((group_id.to_owned(), err));
+        }
+    }
+}
+
+/// The group of which this device holds a false policy.
+fn false_group(err: &SyncError) -> Option<&str> {
+    match err {
+        SyncError::Repo(RepoError::FalseGroupPolicy { group_id, .. }) => Some(group_id),
+        _ => None,
+    }
 }
 
 /// Reads `names` and stores each as soon as it has it. A pass that lacks an answer
@@ -107,9 +130,7 @@ where
                 }
                 report.kept_policies |= !matches!(err, SyncError::Port(_));
                 report.missed.push((group.clone(), miss));
-                if report.refusal.is_none() && keying_incident_code(&err).is_some() {
-                    report.refusal = Some((group.group_id.clone(), err));
-                }
+                report.keep_refusal(&group.group_id, err);
                 continue;
             }
         };
@@ -251,5 +272,51 @@ where
                 keys
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
+
+    use super::*;
+
+    #[test]
+    fn every_false_policy_is_kept_and_one_other_refusal() {
+        let outdated = || {
+            let code = KeyingVerificationCode::Rollback;
+            SyncError::Keying(KeyingRefusal::verification(code, "older"))
+        };
+        let is_false = |group_id: &str| {
+            SyncError::Repo(RepoError::FalseGroupPolicy {
+                organization_id: "org".to_owned(),
+                group_id: group_id.to_owned(),
+            })
+        };
+        let hidden = || SyncError::protocol("no signature is wrong");
+        let kept = |found: Vec<(&str, SyncError)>| {
+            let mut report = GroupNamesReport::default();
+            for (id, err) in found {
+                report.keep_refusal(id, err);
+            }
+            let kept = report.refusals.into_iter().map(|(id, _)| id);
+            kept.collect::<Vec<_>>()
+        };
+        let others_first = vec![
+            ("hidden", hidden()),
+            ("outdated", outdated()),
+            ("outdated too", outdated()),
+            ("false", is_false("false")),
+            ("depends", is_false("admins")),
+            ("depends too", is_false("admins")),
+        ];
+        assert_eq!(kept(others_first), ["outdated", "false", "depends"]);
+        let false_first = vec![
+            ("false", is_false("false")),
+            ("hidden", hidden()),
+            ("outdated", outdated()),
+            ("outdated too", outdated()),
+        ];
+        assert_eq!(kept(false_first), ["false", "outdated"]);
     }
 }
