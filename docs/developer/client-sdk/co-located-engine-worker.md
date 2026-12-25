@@ -50,7 +50,7 @@ The worker reads only these messages as structured values
 | `open`, `close`, `delete` | It owns the SQLite connection, the blob store, and the engine instance, and installs the blob key. |
 | `syncStart`, `syncSetSession`, `syncInstallCredentials`, `syncNow`, `syncStatus`, `syncLogout`, `syncSetOnline` | Its effect runner takes part: it remembers the active configuration and session, and aborts requests before a sign-out or going offline. |
 | `syncKick` | Steps sync after a local write, when sync is running. The tab sends it after the write's frame and does not wait for the answer. |
-| `rawProto` | One encoded request for the engine. |
+| `rawProto` | One encoded request for the engine. All but [three calls](../../../packages/client-sdk/src/sqlite/engine-worker/README.md#calls-without-a-database) need an open database. |
 
 The worker decodes one thing in a frame's answer: the `SyncStatus` of a call
 whose effects its runner must carry out (a sync step, a remote workflow, a
@@ -74,9 +74,9 @@ some of them
 - the effect answers (`SyncDeliverHttpResponse`, `SyncDeliverHttpError`,
   `SyncOnWsOpen`, `SyncOnWsFrame`, `SyncOnWsClose`, `SyncOnTimer`), which
   only the runner's own `fetch`, `WebSocket`, and timers may produce;
-- any other method of the sync, system, remote workflow, or billing service
-  that has no rule, so a call added to one of them later is refused until it
-  is given one;
+- any other method of the identity, sync, system, remote workflow, or
+  billing service that has no rule, so a call added to one of them later is
+  refused until it is given one;
 - the local seed calls, unless the worker was started with
   `allowLocalSeeding`. The engine file in the SDK's package has none of them and
   answers "unimplemented" even then;

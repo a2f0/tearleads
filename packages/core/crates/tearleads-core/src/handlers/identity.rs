@@ -14,11 +14,13 @@ use crate::identity::{self, SeedPhraseError};
 
 pub(super) struct IdentityHandler;
 
-const fn refusal_status(error: SeedPhraseError) -> SeedPhraseStatus {
-    match error {
-        SeedPhraseError::WrongWordCount => SeedPhraseStatus::WrongWordCount,
-        SeedPhraseError::UnknownWord => SeedPhraseStatus::UnknownWord,
-        SeedPhraseError::InvalidChecksum => SeedPhraseStatus::InvalidChecksum,
+impl From<SeedPhraseError> for SeedPhraseStatus {
+    fn from(error: SeedPhraseError) -> Self {
+        match error {
+            SeedPhraseError::WrongWordCount => Self::WrongWordCount,
+            SeedPhraseError::UnknownWord => Self::UnknownWord,
+            SeedPhraseError::InvalidChecksum => Self::InvalidChecksum,
+        }
     }
 }
 
@@ -51,7 +53,7 @@ impl IdentityServiceHandler for IdentityHandler {
     ) -> Result<ValidateSeedPhraseResponse, Self::Error> {
         let status = match identity::read_seed_phrase(&request.seed_phrase) {
             Ok(_) => SeedPhraseStatus::Valid,
-            Err(error) => refusal_status(error),
+            Err(error) => SeedPhraseStatus::from(error),
         };
         Ok(ValidateSeedPhraseResponse {
             status: status.into(),
@@ -66,7 +68,7 @@ impl IdentityServiceHandler for IdentityHandler {
             Ok(seed_phrase) => seed_phrase,
             Err(error) => {
                 return Ok(DeriveIdentityKeyPairsResponse {
-                    status: refusal_status(error).into(),
+                    status: SeedPhraseStatus::from(error).into(),
                     seed_phrase: String::new(),
                     key_pairs: None,
                 });

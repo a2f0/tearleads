@@ -2,6 +2,7 @@ import {
   EngineWasmTrappedError,
   type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
+import { answerWithoutDatabase } from "./coLocatedRustDatabaseFreeCalls";
 import {
   buildDeletedTransition,
   closeBlobsBestEffort,
@@ -437,11 +438,7 @@ class CoLocatedRustEngineWorkerHostImpl
     await closeDatabaseBestEffort(this.options.backend, openState.db);
   }
 
-  /**
-   * Runs one encoded `RpcRequest` from the tab. The method the frame names
-   * decides whether the engine sees it at all, and whether the worker's sync
-   * runner acts on the status in the answer.
-   */
+  /** Runs one encoded `RpcRequest` from the tab, by the rule of its method. */
   private async runRawProto(
     request: CoLocatedRustRawProtoRequest,
   ): Promise<CoLocatedRustWorkerResultPayload> {
@@ -449,6 +446,12 @@ class CoLocatedRustEngineWorkerHostImpl
       request.bytes,
       this.options.allowLocalSeeding === true,
     );
+    if (rule.kind === "withoutDatabase") {
+      const generation = this.openGeneration;
+      const wasm = await this.resolveWasmModule();
+      this.assertNotStale(generation);
+      return answerWithoutDatabase(wasm, this.options, request.bytes);
+    }
     const bytes = await this.withTrapHandling(this.requireOpen(), (state) =>
       state.engine.callRawProto(request.bytes),
     );
