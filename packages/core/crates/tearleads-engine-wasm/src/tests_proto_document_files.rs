@@ -1,17 +1,19 @@
-//! `CheckDocumentFiles`: when a file is held, lost, not here yet, or not readable.
+//! `CheckDocumentFiles`: when a file is held, lost, not here yet, or not readable. And
+//! what an open document says about the files that it shows.
 #![allow(clippy::unwrap_used)]
 
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::{
-    delete_pending_attachment, list_attachment_blob_projections, upsert_attachment_blob_projection,
+    delete_pending_attachment, list_attachment_blob_projections, list_pending_attachments,
+    upsert_attachment_blob_projection, upsert_pending_attachment,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::document_session_edit::Edit;
 use tearleads_proto::engine::v1::{
     AddAttachmentsSessionEdit, CheckDocumentFilesRequest, CheckDocumentFilesResponse,
-    DocumentAttachmentEditInput, DocumentFileRef, DocumentFileState, InstallBlobKeyRequest,
-    InstallBlobKeyResponse, RemoveAttachmentsSessionEdit,
+    DocumentAttachmentCopy, DocumentAttachmentEditInput, DocumentFileRef, DocumentFileState,
+    InstallBlobKeyRequest, InstallBlobKeyResponse, RemoveAttachmentsSessionEdit,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -20,6 +22,7 @@ use crate::tests_proto_containers::{boot_root, create_child};
 use crate::tests_proto_dispatch::ProtoHarness;
 use crate::tests_proto_documents::doc_rpc;
 use crate::tests_proto_sessions::{edit_document, open_doc_session};
+use crate::tests_sync_credentials_device::run_sql;
 
 const PLAN: &[u8] = b"the plan";
 const PHOTO: &[u8] = b"the photo";
@@ -211,6 +214,70 @@ fn a_file_that_cannot_be_opened_is_not_lost() {
     put_unreadable(&h, &local(PLAN));
     assert_eq!(check(&mut h, "slot", PLAN), unreadable);
     assert_eq!(check(&mut h, "new-slot", PLAN), unreadable);
+}
+
+/// What the open note says about the file in its slot, and the key of that file.
+fn shown(h: &mut ProtoHarness) -> (DocumentAttachmentCopy, Option<String>) {
+    let answer = open_doc_session(h, "note", "folder", "note", "seed", "text").unwrap();
+    let snapshot = answer.snapshot.unwrap();
+    let file = snapshot.attachments.first().unwrap();
+    assert_eq!(
+        (file.slot_id.as_str(), snapshot.attachments.len()),
+        ("slot", 1)
+    );
+    (file.copy(), file.storage_key.clone())
+}
+
+fn uploaded(h: &ProtoHarness) {
+    let mut storage = HostStoragePort::new(&h.host);
+    assert!(delete_pending_attachment(&mut storage, "note", "slot").unwrap());
+}
+
+#[test]
+fn a_shown_file_waits_until_its_upload_has_ended() {
+    let mut h = device();
+    let waits = (DocumentAttachmentCopy::WaitsForUpload, Some(local(PLAN)));
+    assert_eq!(shown(&mut h), waits);
+    uploaded(&h);
+    let settled = (DocumentAttachmentCopy::Unspecified, Some(local(PLAN)));
+    assert_eq!(shown(&mut h), settled);
+}
+
+#[test]
+fn a_shown_file_that_the_document_does_not_record_differs() {
+    let mut h = device();
+    fetched(&h, PHOTO);
+    // The one that waits is shown, and that is the recorded one.
+    let waits = (DocumentAttachmentCopy::WaitsForUpload, Some(local(PLAN)));
+    assert_eq!(shown(&mut h), waits);
+    uploaded(&h);
+    let differs = (DocumentAttachmentCopy::Differs, Some(FETCHED.to_owned()));
+    assert_eq!(shown(&mut h), differs);
+}
+
+/// Another device has replaced the file before this one could send its own.
+#[test]
+fn a_waiting_file_that_the_document_does_not_record_differs() {
+    let mut h = device();
+    let mut storage = HostStoragePort::new(&h.host);
+    let mut row = list_pending_attachments(&mut storage, "note")
+        .unwrap()
+        .remove(0);
+    row.content_sha256 = sha(PHOTO);
+    upsert_pending_attachment(&mut storage, &row).unwrap();
+    let differs = (DocumentAttachmentCopy::Differs, Some(local(PLAN)));
+    assert_eq!(shown(&mut h), differs);
+}
+
+#[test]
+fn nothing_is_said_about_a_file_that_was_never_here() {
+    let mut h = device();
+    uploaded(&h);
+    run_sql(
+        &h.host,
+        r#"DELETE FROM "document_attachment_blob_projection";"#,
+    );
+    assert_eq!(shown(&mut h), (DocumentAttachmentCopy::Unspecified, None));
 }
 
 #[test]

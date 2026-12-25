@@ -117,15 +117,13 @@ function applyLoginFields(
 ): void {
   req.operation = RemoteAuthWorkflowOperation.LOGIN;
   applyCommonTwoFactorFields(req, input);
-  copyOptStringFields(req, input, ["userId", "challengeHex"]);
-  if (input.useEnrolledDeviceKey) {
-    req.useEnrolledDeviceKey = true;
-    if (input.rootSigningKeyFingerprint !== undefined) {
-      req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
-    }
-    return;
-  }
-  req.useEnrolledDeviceKey = false;
+  copyOptStringFields(req, input, [
+    "userId",
+    "challengeHex",
+    "rootSigningKeyFingerprint",
+  ]);
+  req.addDevice = input.addDevice === true;
+  if (input.signingPublicKeyBase64 === undefined) return;
   Object.assign(
     req,
     decodeSigningKeyPair(

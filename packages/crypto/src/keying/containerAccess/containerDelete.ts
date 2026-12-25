@@ -69,7 +69,7 @@ export function containerDeleteEvidence(
       ? answerContainerPathGrants(path, {
           membershipAt: "referenced",
           principalPolicies,
-          userId: event.event.signerUserId,
+          userId: event?.event?.signerUserId,
         })
       : path,
     expectedContainerId,
@@ -97,7 +97,7 @@ export async function verifyContainerDeleteEvent(
 ): Promise<KeyingVerificationResult<VerifiedAccessEvent>> {
   return runVerifier(async () => {
     const { outcome } = containerKeyingClient.verifyContainerDeleteEvent({
-      body: encodeArtifactJson(input.event.body, BODY_BOUND),
+      body: encodeArtifactJson(input.event?.body, BODY_BOUND),
       evidence: encodedEvidence(input),
     });
     if (outcome.case !== "held" || !outcome.value) {

@@ -1,7 +1,7 @@
 //! Sans-I/O local `.tbu` v19 backup container framing, SQLite DDL schema
-//! validation, and monotonic security-anchor restore merge logic.
+//! validation, and security-anchor restore merge logic that never goes back.
 
-/// Monotonic restore merges for access-manifest and principal-policy checkpoints.
+/// Keeps the checkpoints of this device, and what a file says beyond them apart.
 pub mod anchors;
 /// Monotonic restore merges for trusted identity pins, organization founders,
 /// and principal grant retirements.

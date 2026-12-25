@@ -316,6 +316,7 @@ async function loginPerfAccount(
   loginInput: Parameters<PerfEngineHost["login"]>[0],
 ) {
   const data = await runRemoteAuth(client, {
+    addDevice: true,
     ...(loginInput.challengeHex
       ? { challengeHex: loginInput.challengeHex }
       : {}),
@@ -324,7 +325,6 @@ async function loginPerfAccount(
     operation: "login",
     signingPublicKeyBase64: loginInput.identity.rootKeys.signingPublicKeyBase64,
     signingSecretKeyBase64: loginInput.identity.rootKeys.signingSecretKeyBase64,
-    useEnrolledDeviceKey: false,
     userId: loginInput.userId,
   });
   const token = readStringField(data, "token");

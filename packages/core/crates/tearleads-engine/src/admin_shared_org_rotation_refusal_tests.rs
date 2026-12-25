@@ -396,7 +396,7 @@ fn a_false_group_policy_is_refused_with_its_incident() {
     let _ = other.rotate_all(&mut other_rng);
 
     // Seed Bob's database with `other`'s version-2 Admins policy and checkpoint
-    // so `org`'s version-1 directory triggers `outdated_directory` -> `FalseGroupPolicy`.
+    // so `org`'s version-1 directory is outdated -> `FalseGroupPolicy`.
     let held = get_current_principal_policy_bundle(&mut other.bob_device.db, "group", ADMIN_GRP)
         .unwrap()
         .unwrap();

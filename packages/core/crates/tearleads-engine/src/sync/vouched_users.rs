@@ -217,7 +217,9 @@ pub(super) fn accept_signed_container<S: StoragePort + ?Sized>(
 ) -> Result<Signatures, SyncError> {
     let signatures = Signatures::of_container(projection, signer_public_keys, group_policies)?;
     check_projection_authority(storage, founders, projection, group_policies)?;
-    enforce_container_projection_checkpoint(storage, projection, now_iso)?;
+    // The caller can have held it for a while.
+    let is_newest = false;
+    enforce_container_projection_checkpoint(storage, projection, is_newest, now_iso)?;
     Ok(signatures)
 }
 
@@ -233,7 +235,10 @@ pub(super) fn accept_signed_document<S: StoragePort + ?Sized>(
 ) -> Result<(), SyncError> {
     let signatures = Signatures::of_document(projection, signer_public_keys, group_policies)?;
     check_projection_authority(storage, founders, projection, group_policies)?;
-    advance_document_manifest_checkpoint(storage, projection, Some(&signatures), now_iso)
+    // The caller can have held it for a while.
+    let is_newest = false;
+    let folders = Some(&signatures);
+    advance_document_manifest_checkpoint(storage, projection, folders, is_newest, now_iso)
 }
 
 /// Outcome of accepting a verified primary projection and its batch extras.

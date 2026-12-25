@@ -290,6 +290,7 @@ fn encode_pending_attachment_proto(a: PendingAttachmentRow) -> PendingAttachment
 
 pub(crate) fn encode_pending_writes_proto(
     res: PendingWritesCoreResult,
+    leavers_error: Option<String>,
 ) -> ListPendingWritesResponse {
     ListPendingWritesResponse {
         queued_updates: res
@@ -320,6 +321,7 @@ pub(crate) fn encode_pending_writes_proto(
             .map(|(id, failed)| (id, encode_failed_try_proto(failed)))
             .collect(),
         intent_leavers: res.intent_leavers,
+        leavers_error,
     }
 }
 

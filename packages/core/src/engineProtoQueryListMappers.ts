@@ -122,6 +122,7 @@ export function mapPendingWritesResponse(
       heldPath: h.heldPath,
       localId: h.localId,
     })),
+    leaversError: res.leaversError ?? null,
     localIntents: res.localIntents.map((intent) => ({
       ...mapLocalIntent(intent),
       lastTry: mapFailedTry(res.intentLastTries[intent.id]),

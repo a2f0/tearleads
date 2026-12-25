@@ -15,21 +15,25 @@ open Tearleads.Canonical
 
 structure AccessMergeCase where
   label : String
-  current : AccessCheckpointRow
+  /-- This device's own row, if it has one. -/
+  current : Option AccessCheckpointRow
   restored : AccessCheckpointRow
 
 def accessMergeCases : List AccessMergeCase := [
   { label := "same-epoch-same-hash",
-    current := { epoch := 4, manifestHash := 40 },
+    current := some { epoch := 4, manifestHash := 40 },
     restored := { epoch := 4, manifestHash := 40 } },
   { label := "same-epoch-equivocation",
-    current := { epoch := 4, manifestHash := 40 },
+    current := some { epoch := 4, manifestHash := 40 },
     restored := { epoch := 4, manifestHash := 41 } },
-  { label := "restored-newer-advances",
-    current := { epoch := 4, manifestHash := 40 },
+  { label := "file-is-further",
+    current := some { epoch := 4, manifestHash := 40 },
     restored := { epoch := 7, manifestHash := 70 } },
-  { label := "local-newer-prevents-rollback",
-    current := { epoch := 7, manifestHash := 70 },
+  { label := "device-is-further",
+    current := some { epoch := 7, manifestHash := 70 },
+    restored := { epoch := 3, manifestHash := 30 } },
+  { label := "only-the-file-has-one",
+    current := none,
     restored := { epoch := 3, manifestHash := 30 } }
 ]
 
@@ -125,13 +129,21 @@ def orderingName : Ordering → String
   | .eq => "eq"
   | .gt => "gt"
 
+def accessRowJson (row : AccessCheckpointRow) : String :=
+  s!"\{\"epoch\":{row.epoch},\"manifestHash\":{row.manifestHash}}"
+
+def optionalAccessRowJson : Option AccessCheckpointRow → String
+  | some row => accessRowJson row
+  | none => "null"
+
 def accessCaseJson (c : AccessMergeCase) : String :=
   let outcome := match mergeAccessCheckpoint c.current c.restored with
-    | .ok row => s!"\{\"status\":\"ok\",\"epoch\":{row.epoch},\"manifestHash\":{row.manifestHash}}"
+    | .ok merged =>
+      s!"\{\"status\":\"ok\",\"own\":{optionalAccessRowJson merged.own},\"fromFile\":{optionalAccessRowJson merged.fromFile}}"
     | .error err => s!"\{\"status\":\"error\",\"code\":\"{err.name}\"}"
   s!"\{\"label\":\"{c.label}\"," ++
-  s!"\"current\":\{\"epoch\":{c.current.epoch},\"manifestHash\":{c.current.manifestHash}}," ++
-  s!"\"restored\":\{\"epoch\":{c.restored.epoch},\"manifestHash\":{c.restored.manifestHash}}," ++
+  s!"\"current\":{optionalAccessRowJson c.current}," ++
+  s!"\"restored\":{accessRowJson c.restored}," ++
   s!"\"expect\":{outcome}}"
 
 def identityPinJson (row : IdentityPinRow) : String :=
