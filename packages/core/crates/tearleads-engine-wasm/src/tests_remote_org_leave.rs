@@ -56,7 +56,7 @@ impl NewDevice {
     /// Asks to leave. Returns what was read, and what the engine said last.
     fn ask_to_leave(&mut self) -> (Vec<String>, Value) {
         let Groups { host, fx, .. } = &self.server;
-        // She signs with her root key.
+        // Alice signs with her root key.
         let no_devices = json!({ "head": null, "links": [] });
         let identity = fx.alice.identity(USER_ID);
         let answer = |path: &str| {
