@@ -1,4 +1,3 @@
-import type { EngineRemotePolicyHistorySignerInput } from "@tearleads/core/engine-wasm";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
@@ -8,11 +7,7 @@ import {
   buildSyncCredentialsPayload,
   resolveEncryptionSecretKeys,
 } from "../engineLiveSyncCredentials";
-import {
-  readNonEmptyString,
-  readRecordField,
-  runEngineRemoteOrgWorkflow,
-} from "../engineRemoteWorkflow";
+import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
 import {
   callerDeviceSignerOf,
   resolveEngineOrgSigner,
@@ -57,35 +52,6 @@ export async function resolveShareAuthorContext(input: {
     rootSigningPublicKeyBase64,
     signer,
   };
-}
-
-export async function verifyEngineRosterRecipient(input: {
-  readonly client: EngineClient;
-  readonly membersGroupId?: string | null | undefined;
-  readonly membersStateHash?: string | null | undefined;
-  readonly organizationId: string;
-  readonly signers?:
-    | ReadonlyArray<EngineRemotePolicyHistorySignerInput>
-    | undefined;
-  readonly userId: string;
-}): Promise<void> {
-  const result = await runEngineRemoteOrgWorkflow(input.client, {
-    ...(input.membersGroupId ? { membersGroupId: input.membersGroupId } : {}),
-    ...(input.membersStateHash
-      ? { membersStateHash: input.membersStateHash }
-      : {}),
-    operation: "verifyRosterRecipient",
-    organizationId: input.organizationId,
-    ...(input.signers && input.signers.length > 0
-      ? { signers: input.signers }
-      : {}),
-    userId: input.userId,
-  });
-  throwUnlessVouchedFor(result, input.userId);
-  const status = readRecordField(result, "status");
-  if (status !== "verified" && status !== "roster_vouched") {
-    throw new UnverifiedUserIdentityError(input.userId);
-  }
 }
 
 /** Throws if the engine's `answer` is that it knows nobody who vouches for the user. */

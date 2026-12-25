@@ -242,6 +242,7 @@ impl OrgWorkflowSpec {
             Self::UpdateOrganizationMembership { .. } => OrgOperation::UpdateOrganizationMembership,
             Self::GroupCommit(spec) => match &spec.change {
                 RequestedGroupChange::Create { .. } => OrgOperation::CreateGroup,
+                RequestedGroupChange::AddUser { .. } => OrgOperation::AddUserToGroup,
                 RequestedGroupChange::Edit(change) => match change {
                     GroupCommitChange::Create { .. } => OrgOperation::CreateGroup,
                     GroupCommitChange::Delete => OrgOperation::DeleteGroup,

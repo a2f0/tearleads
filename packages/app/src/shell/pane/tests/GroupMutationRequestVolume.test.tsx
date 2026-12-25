@@ -102,19 +102,23 @@ test("group creation and adding a peer have separate request budgets", async () 
         );
       },
       budget: {
-        // Adding a peer checks the peer's current user device chain head
-        // once to target its active user key epoch (#3580), on a first add
-        // too, though it enrolls the peer in Members and in the group. The
-        // admin's device signs, so the peer reads the admin's chain once to
-        // verify it, and holds it for the second group.
-        // Measured 15 and 4 in every run; the first add keeps the one call
+        // Adding a peer reads the peer's user device chain once to target its
+        // active user key epoch (#3580), though it enrolls the peer in Members
+        // and in the group. The admin's device signs, so the peer reads the
+        // admin's chain once to verify it, and holds it for the second group.
+        // The admin's own key is never read: that device signs with it.
+        // Each add reads the folder that seals the group names, since the
+        // engine compares the group's name with the one the user chose. The
+        // first one reads it again for the change, as it gives Members a new
+        // key.
+        // Measured 16 and 3 in every run; the first add keeps the one call
         // of headroom its document projection names.
-        total: group === "first" ? 16 : 4,
+        total: group === "first" ? 17 : 3,
         byRequest: {
           "GET /principals/history": 0,
-          "GET /auth/device-states/:userId": group === "first" ? 2 : 1,
+          "GET /auth/device-states/:userId": group === "first" ? 2 : 0,
           "POST /containers/writer-projections/query":
-            group === "first" ? 2 : 1,
+            group === "first" ? 3 : 1,
           // The commit's response carries the delta, on a first add too.
           "GET /organizations/:organizationId/read-model": 0,
           "GET /organization-memberships": group === "first" ? 1 : 0,
@@ -155,16 +159,15 @@ test("group creation and adding a peer have separate request budgets", async () 
     if (group === "first") expect(body).toHaveProperty("memberPolicy");
     else expect(body).not.toHaveProperty("memberPolicy");
     // The first pair adds private metadata-root authority reads. Each pair's
-    // ceiling is the sum of its phases' (measured 19/7, plus the first add's
-    // one call of headroom), so it limits nothing the phase budgets do not:
-    // it only catches a request sent outside the two measured windows, after
-    // the create's closes and before the add's opens.
+    // ceiling is the sum of its phases', so it limits nothing the phase
+    // budgets do not: it only catches a request sent outside the two measured
+    // windows, after the create's closes and before the add's opens.
     const combined = listProxiedApiRequests().slice(pairStart);
     profileProxiedApiRequests(
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 20 : 7);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 21 : 6);
     expect(
       combined.filter(
         (request) =>

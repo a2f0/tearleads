@@ -11,6 +11,8 @@ use super::*;
 
 #[path = "tests_remote_org_invented_members.rs"]
 mod invented_members;
+#[path = "tests_remote_org_vouched_joins.rs"]
+mod vouched_joins;
 #[path = "tests_remote_org_vouched_shares.rs"]
 mod vouched_shares;
 
@@ -187,6 +189,8 @@ impl Installs {
                     .map_or_else(|| self.bobs_devices.clone(), made_up)
             } else if is_list {
                 self.list()
+            } else if body["containerIds"] == json!([FOLDER_ID]) {
+                projection_batch(ORG_ID, &[&self.device.folder])
             } else if url.ends_with("/writer-projections/query") {
                 served(&create(&[&self.device.container])["metadataProjection"])
             } else {

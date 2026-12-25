@@ -35,11 +35,15 @@ const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
   },
   { operation: "deleteGroup" },
   {
-    identityBundleFingerprint: HEX64_A,
+    chosenGroupName: "Family",
     operation: "addUserToGroup",
     userId: OTHER_USER_ID,
   },
-  { operation: "removeUserFromGroup", userId: OTHER_USER_ID },
+  {
+    chosenGroupName: "Family",
+    operation: "removeUserFromGroup",
+    userId: OTHER_USER_ID,
+  },
   {
     accessLevel: "write",
     chosenGroupName: "Family",
@@ -124,7 +128,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     const { request, secrets } = buildRemoteOrgWorkflowRequest({
       ...GROUP_COMMIT,
       callerKeys: { userSecretKeysByFingerprint: { [HEX64_A]: KEK_B64 } },
-      identityBundleFingerprint: HEX64_B,
       operation: "addUserToGroup",
       signerPublicKeys: [
         {
@@ -151,7 +154,6 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
     expect(request.groupCommit).toMatchObject({
       author: { organizationId: ORG_ID, signerUserId: USER_ID },
       groupId: GROUP_ID,
-      identityBundleFingerprint: HEX64_B,
       organizationStateHash: HEX64_B,
       readModelCursor: "cur-1",
       scope: { organizationId: ORG_ID, userId: USER_ID },
@@ -336,7 +338,10 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             [
               { ...GROUP_COMMIT, ...change },
               {
-                errorIncludes: "organization policy",
+                errorIncludes:
+                  change.operation === "addUserToGroup"
+                    ? "has not verified the devices"
+                    : "organization policy",
                 kind: "local",
                 ok: false,
               },
