@@ -447,7 +447,9 @@ class CoLocatedRustEngineWorkerHostImpl
       this.options.allowLocalSeeding === true,
     );
     if (rule.kind === "withoutDatabase") {
+      const generation = this.openGeneration;
       const wasm = await this.resolveWasmModule();
+      this.assertNotStale(generation);
       return answerWithoutDatabase(wasm, this.options, request.bytes);
     }
     const bytes = await this.withTrapHandling(this.requireOpen(), (state) =>
