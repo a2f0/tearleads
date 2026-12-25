@@ -266,9 +266,10 @@ changing too.
    account, `setIdentityAccountBinding` returns it, since that needs no session
    and works before the sign-in has pinned the user's keys. A user id that no
    server has confirmed gets neither link nor pin. Nothing in
-   `engine-workflows/auth` reaches the page's WASM now. Still open:
-   `userIdentities.createLink` in the SDK hashes on the page and under the whole
-   API address, so the engine refuses its links where that address has a path.
+   `engine-workflows/auth` reaches the page's WASM now. `useIdentityLinks.createLink`
+   and `usePublishIdentityLink` ask the engine when an engine client is active,
+   and `userIdentities.createLink` hashes under the canonical API origin so its
+   links match the engine even when the API address has a path.
 7. **An identity service that needs no open database.** It creates an identity,
    derives one from a phrase, and checks and exports a key package. In three PRs.
    The first is done: `EngineIdentityService` has the calls, and the worker
