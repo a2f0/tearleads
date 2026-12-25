@@ -55,8 +55,7 @@ type TwoFactorRequestErrorStatus = 400 | 403 | 409 | 429;
  * 403 root-key refusal schema (`TwoFactorRootKeyRequiredResponse["code"]`).
  */
 type TwoFactorRequestErrorCode =
-  | TwoFactorErrorCode
-  | TwoFactorRootKeyRequiredResponse["code"];
+  TwoFactorErrorCode | TwoFactorRootKeyRequiredResponse["code"];
 
 export class TwoFactorRequestError extends Error {
   constructor(

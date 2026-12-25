@@ -375,7 +375,6 @@ fn sync_service_workflow_queries_and_unwrap_validation() -> TestRes<()> {
         &SyncQueryContainerProjectionsRequest {
             container_ids: vec!["ctr-1".to_owned()],
             include_metadata_document: false,
-            bypass_cache: true,
         },
     )?;
     cancel_pending_http(&mut h, proj.status.as_ref(), "projections")?;

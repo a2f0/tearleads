@@ -14,8 +14,7 @@ import { ContainerWriterProjectionError } from "../writerProjection/types";
 import type { ContainerMutationStatus } from "./types";
 
 type ContainerMutationErrorBody =
-  | ContainerMutationFailureResponse
-  | PrincipalPolicyStaleErrorResponse;
+  ContainerMutationFailureResponse | PrincipalPolicyStaleErrorResponse;
 
 type ContainerMutationErrorRecovery = "state_stale";
 

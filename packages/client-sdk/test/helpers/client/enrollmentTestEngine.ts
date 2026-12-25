@@ -56,9 +56,7 @@ interface WorkflowError {
 }
 
 export type EnrollAnswer =
-  | { readonly kind: "enrolled" }
-  | { readonly kind: "removed" }
-  | WorkflowError;
+  { readonly kind: "enrolled" } | { readonly kind: "removed" } | WorkflowError;
 
 /**
  * An engine that signs in, enrolls and signs out as told. Its sign-ins open the

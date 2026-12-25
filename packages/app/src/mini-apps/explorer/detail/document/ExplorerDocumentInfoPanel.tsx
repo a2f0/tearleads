@@ -48,12 +48,7 @@ import { useExplorerDocumentInfoIcon } from "./useExplorerDocumentInfoIcon";
 import { useExplorerDocumentSummary } from "./useExplorerDocumentSummary";
 
 type DocumentInfoTabId =
-  | "general"
-  | "icon"
-  | "attribution"
-  | "links"
-  | "blobs"
-  | "security";
+  "general" | "icon" | "attribution" | "links" | "blobs" | "security";
 
 const DOCUMENT_INFO_TABS: ReadonlyArray<
   MiniAppTabDescriptor<DocumentInfoTabId>

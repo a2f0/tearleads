@@ -364,6 +364,7 @@ test("the required gate always evaluates all jobs and platform workflows are cal
     "windows",
     "native",
     "models",
+    "terraform",
   ]) {
     const path = ci.jobs[job]?.uses;
     expect(path).toBeDefined();

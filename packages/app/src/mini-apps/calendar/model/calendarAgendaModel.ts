@@ -15,6 +15,7 @@ import {
   addDaysClampedIso,
   clampIsoDate,
   compareLex,
+  laterIsoDate,
   MAX_CALENDAR_ISO_DATE,
   MIN_CALENDAR_ISO_DATE,
 } from "./calendarRange";
@@ -175,8 +176,7 @@ function collectOccurrencesBeforeDate(
     durationDays > 0
       ? addDaysClampedIso(minEndDate, -durationDays)
       : minEndDate;
-  const stopStart =
-    minStartFloor > item.startDate ? minStartFloor : item.startDate;
+  const stopStart = laterIsoDate(minStartFloor, item.startDate);
   if (until < stopStart) {
     return [];
   }
@@ -198,7 +198,7 @@ function collectOccurrencesBeforeDate(
       interval,
       needed,
     );
-    const chunkStart = rawStart < stopStart ? stopStart : rawStart;
+    const chunkStart = laterIsoDate(rawStart, stopStart);
     const batch = expandCalendarOccurrences(
       startOnlyItem,
       chunkStart,

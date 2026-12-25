@@ -16,8 +16,7 @@ import type {
 } from "./engineSliceTypes";
 
 export type EngineProtoSliceMethodKey =
-  | "getSliceSnapshot"
-  | "listSliceRevisions";
+  "getSliceSnapshot" | "listSliceRevisions";
 
 export interface AsyncProtoSliceMethods {
   listSliceRevisions(): Promise<ReadonlyArray<EngineSliceRevisionEntry>>;

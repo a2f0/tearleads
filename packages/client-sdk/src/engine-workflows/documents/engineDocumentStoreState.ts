@@ -55,10 +55,7 @@ export interface EngineDocumentSessionConfig {
  * An unstored document is shown, and a write has to create it.
  */
 export type EngineDocumentOpenOutcome =
-  | "engine-lost"
-  | "failed"
-  | "open"
-  | "unstored";
+  "engine-lost" | "failed" | "open" | "unstored";
 
 export interface EngineDocumentStoreState {
   readonly closeWaiters: Array<() => void>;

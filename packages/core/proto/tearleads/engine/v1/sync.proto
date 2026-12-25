@@ -228,7 +228,8 @@ message SyncListDocumentAttachmentsResponse {
 message SyncQueryContainerProjectionsRequest {
   repeated string container_ids = 1 [(tearleads.core.v1.require_well_formed) = true];
   bool include_metadata_document = 2;
-  bool bypass_cache = 3;
+  reserved 3;
+  reserved "bypass_cache";
 }
 
 message SyncQueryContainerProjectionsResponse {

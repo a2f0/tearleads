@@ -68,10 +68,7 @@ const SAFE_FAILURE_CODES: ReadonlySet<string> = new Set([
 ]);
 
 type DocumentSyncTraceAction =
-  | "rebase-peer"
-  | "recover-update-ids"
-  | "retry"
-  | "stop";
+  "rebase-peer" | "recover-update-ids" | "retry" | "stop";
 
 const TRACE_ACTIONS: ReadonlyArray<DocumentSyncTraceAction> = [
   "rebase-peer",

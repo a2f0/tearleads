@@ -16,10 +16,7 @@ export interface TransportFaultStep {
 }
 
 export type TransportExpectedOutcome =
-  | "response"
-  | "network-error"
-  | "lost-response"
-  | "aborted";
+  "response" | "network-error" | "lost-response" | "aborted";
 
 export interface TransportAttempt {
   sequence: number;

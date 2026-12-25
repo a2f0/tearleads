@@ -5,13 +5,7 @@
  */
 
 export type TokenKind =
-  | "doc"
-  | "comment"
-  | "string"
-  | "char"
-  | "ident"
-  | "number"
-  | "punct";
+  "doc" | "comment" | "string" | "char" | "ident" | "number" | "punct";
 
 export interface Token {
   readonly kind: TokenKind;

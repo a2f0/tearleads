@@ -5,10 +5,7 @@
 // identity link is offered from the contact's menu instead.
 
 export type ContactFieldKey =
-  | "nickname"
-  | "firstName"
-  | "lastName"
-  | "birthday";
+  "nickname" | "firstName" | "lastName" | "birthday";
 
 export interface ContactFieldDescriptor {
   key: ContactFieldKey;

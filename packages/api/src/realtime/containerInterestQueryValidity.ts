@@ -19,9 +19,7 @@
  * `-` returns the same state.
  */
 export type ContainerInterestQueryValidity =
-  | "reusable"
-  | "stale"
-  | "overflowed";
+  "reusable" | "stale" | "overflowed";
 
 export type ContainerInterestQueryValidityEvent =
   /** The query's answer can no longer be trusted, but readers may retry. */
