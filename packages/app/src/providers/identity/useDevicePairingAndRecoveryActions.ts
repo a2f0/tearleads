@@ -269,6 +269,7 @@ function useCompleteDevicePairingAction(
 }
 
 async function runSeedPhraseRecovery(input: {
+  readonly apiBaseUrl: string | undefined;
   readonly clearDatabase?: (() => void) | undefined;
   readonly detectDeviceDescriptor: ReturnType<typeof useDetectDeviceDescriptor>;
   readonly ensureIdentityDatabaseReady: DevicePairingAndRecoveryActionsInput["ensureIdentityDatabaseReady"];
@@ -303,6 +304,7 @@ async function runSeedPhraseRecovery(input: {
   let outcome: RecoverWithSeedPhraseOutcome;
   if (input.rustEngineBacked) {
     outcome = await runRustEngineSeedPhraseRecovery({
+      apiBaseUrl: input.apiBaseUrl,
       clearDatabase: input.clearDatabase,
       ensureIdentityDatabaseReady: input.ensureIdentityDatabaseReady,
       getEngineClient: input.getEngineClient,
@@ -330,6 +332,7 @@ function useRecoverWithSeedPhraseAction(
   input: DevicePairingAndRecoveryActionsInput,
 ) {
   const {
+    apiBaseUrl,
     clearDatabase,
     ensureIdentityDatabaseReady,
     generationIdRef,
@@ -360,6 +363,7 @@ function useRecoverWithSeedPhraseAction(
       setTransitionInFlight(true);
       try {
         return await runSeedPhraseRecovery({
+          apiBaseUrl,
           clearDatabase,
           detectDeviceDescriptor,
           ensureIdentityDatabaseReady,
@@ -377,6 +381,7 @@ function useRecoverWithSeedPhraseAction(
       }
     },
     [
+      apiBaseUrl,
       clearDatabase,
       detectDeviceDescriptor,
       ensureIdentityDatabaseReady,

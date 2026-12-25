@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
+import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import {
   createRootShell,
   createSignInTestEngine,
@@ -8,6 +9,8 @@ import {
 import type { SessionContext } from "../../client";
 import { DETECTION_LIMIT_MS } from "../../client/runtime/deviceDescriptorDetection";
 import { loginViaEngine } from "./engineAuthActions";
+import { recoverEngineWithSeedPhrase } from "./enginePairingAndDevices";
+import { deriveSeedPhraseRootIdentity } from "./engineSeedRecoveryOrchestrator";
 
 const cleanups: Array<() => void> = [];
 
@@ -197,6 +200,54 @@ describe("a sign-in that the user leaves", () => {
     // Only leaving it ends one.
     tearleads.session.logout();
     expect(methods().filter((it) => it === "syncLogout")).toHaveLength(1);
+  });
+
+  test("has ended before the next one looks at the engine", async () => {
+    let leave = () => {};
+    const ended = Promise.withResolvers<void>();
+    const { methods, signIn, tearleads } = await install({
+      onCommand: (method) =>
+        method === "syncLogout" ? ended.promise : undefined,
+      onSignIn: (count) => {
+        if (count === 1) leave();
+        return null;
+      },
+    });
+    leave = () => tearleads.session.logout();
+    expect(await signIn()).toBe(false);
+
+    const next = signIn();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(methods().at(-1)).toBe("syncLogout");
+    ended.resolve();
+    expect(await next).toBe(true);
+    expect(tearleads.session.authToken).toBe("tok-2");
+  });
+
+  test("does not keep the account from being recovered", async () => {
+    let leave = () => {};
+    const { engine, signIn, tearleads } = await install({
+      onSignIn: () => {
+        leave();
+        return null;
+      },
+    });
+    const seedPhrase = createIdentitySeedPhrase();
+    await tearleads.identity.importSeedPhrase(seedPhrase);
+    leave = () => tearleads.session.logout();
+    expect(await signIn()).toBe(false);
+
+    const outcome = await recoverEngineWithSeedPhrase(
+      engine.client,
+      tearleads,
+      SIGN_IN_API_BASE_URL,
+      {
+        rootIdentity: await deriveSeedPhraseRootIdentity(seedPhrase),
+        seedPhrase,
+      },
+    );
+    expect(outcome.status).toBe("recovered");
+    expect(tearleads.session.authToken).toBe("tok-recovered");
   });
 
   test("never begins if it was still waiting", async () => {

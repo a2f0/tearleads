@@ -51,10 +51,12 @@ export async function runRustEngineSeedPhraseRecoveryWith(
   recover: (
     client: EngineClient,
     tearleads: Tearleads,
+    apiBaseUrl: string | undefined,
     account: SeedPhraseAccount,
     options?: RecoverWithSeedPhraseOptions,
   ) => Promise<RecoverWithSeedPhraseOutcome>,
   input: {
+    readonly apiBaseUrl: string | undefined;
     readonly clearDatabase?: (() => void) | undefined;
     readonly ensureIdentityDatabaseReady: (
       signingFingerprint: string,
@@ -101,6 +103,7 @@ export async function runRustEngineSeedPhraseRecoveryWith(
     const outcome = await recover(
       activeEngineClient,
       tearleads,
+      input.apiBaseUrl,
       { rootIdentity, seedPhrase },
       options,
     );

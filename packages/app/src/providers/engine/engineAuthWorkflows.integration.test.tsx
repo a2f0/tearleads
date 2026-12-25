@@ -429,6 +429,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     const refused = await recoverEngineWithSeedPhrase(
       harness.client,
       tearleads,
+      undefined,
       { rootIdentity: other, seedPhrase },
     );
     expect(refused.status).toBe("unavailable");
@@ -440,6 +441,7 @@ test("device pairing, seed recovery, device management, 2FA, and sessions route 
     const recovered = await recoverEngineWithSeedPhrase(
       harness.client,
       tearleads,
+      undefined,
       { rootIdentity, seedPhrase },
       { removeOtherDevices: true },
     );

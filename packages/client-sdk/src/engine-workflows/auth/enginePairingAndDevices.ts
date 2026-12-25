@@ -360,6 +360,7 @@ export async function approveEngineDevicePairing(
 export async function recoverEngineWithSeedPhrase(
   client: EngineClient,
   tearleads: Tearleads,
+  apiBaseUrl: string | undefined,
   account: SeedPhraseAccount,
   options?: RecoverWithSeedPhraseOptions | undefined,
 ): Promise<RecoverWithSeedPhraseOutcome> {
@@ -372,6 +373,14 @@ export async function recoverEngineWithSeedPhrase(
   const mappedDescriptor = mapDeviceDescriptorInput(options?.descriptor);
   let data: Readonly<Record<string, unknown>>;
   try {
+    if (apiBaseUrl) {
+      // A sign-in that was refused or left can have logged the engine out.
+      await ensureUnauthenticatedEngineSyncActive(
+        client,
+        apiBaseUrl,
+        signingFingerprint,
+      );
+    }
     data = await runEngineRemoteAuthWorkflow(client, {
       claimToken,
       ...(mappedDescriptor ? { descriptor: mappedDescriptor } : {}),
@@ -434,6 +443,7 @@ export async function recoverEngineWithSeedPhrase(
 }
 
 export function runRustEngineSeedPhraseRecovery(input: {
+  readonly apiBaseUrl: string | undefined;
   readonly clearDatabase?: (() => void) | undefined;
   readonly ensureIdentityDatabaseReady: (
     signingFingerprint: string,

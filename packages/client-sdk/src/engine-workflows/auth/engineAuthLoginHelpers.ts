@@ -11,6 +11,7 @@ import {
 } from "../engineRemoteWorkflow";
 import {
   buildRootKeysFromIdentity,
+  endEngineSignIn,
   ensureUnauthenticatedEngineSyncActive,
   mapDeviceDescriptorInput,
 } from "./engineAuthSessionHelpers";
@@ -51,9 +52,7 @@ function endSignInOnceLeft(input: EngineSignIn): () => void {
   const check = () => {
     if (ended || isCurrent() || tearleads.session.isAuthenticated) return;
     ended = true;
-    void client
-      .dispatch({ method: "syncLogout", revokeSession: false })
-      .catch(() => undefined);
+    endEngineSignIn(client);
   };
   const stopSession = tearleads.session.subscribe(check);
   const stopIdentity = tearleads.identity.subscribe(check);

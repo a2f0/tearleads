@@ -89,7 +89,7 @@ export function createSignInTestEngine(
     lifecycle,
   });
   const finish = (
-    operation: "login" | "logout",
+    operation: "login" | "logout" | "recoverWithSeedPhrase",
     result:
       | (WorkflowError & { readonly ok: false })
       | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true },
@@ -123,6 +123,20 @@ export function createSignInTestEngine(
         if (input.operation === "login") return signIn(input);
         if (input.operation === "logout") {
           return finish("logout", { data: { loggedOut: true }, ok: true });
+        }
+        if (input.operation === "recoverWithSeedPhrase") {
+          if (lifecycle !== "active")
+            throw new Error("the engine is logged out");
+          return finish("recoverWithSeedPhrase", {
+            data: {
+              deviceId: "device-recovered",
+              rootSigningKeyFingerprint: input.expectedRootFingerprint,
+              status: "recovered",
+              token: "tok-recovered",
+              userId: SIGN_IN_USER_ID,
+            },
+            ok: true,
+          });
         }
         throw new Error(`unexpected operation: ${input.operation}`);
       }

@@ -404,6 +404,8 @@ export class EngineShellSession implements Session {
       lifetime.lastRenewal = kind === "renewal" ? next : null;
     }
     if (!retired && sessionSnapshotsEqual(previous, next)) {
+      // It shows nothing new, but it ends a sign-in that was still under way.
+      if (boundary) this.listeners.notify();
       return;
     }
     this.snapshotValue = next;

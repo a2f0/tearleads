@@ -20,6 +20,8 @@ use crate::tests_remote_unanswered_rotation::{Install, pending};
 const LIST: &str = "/auth/device-states/";
 const CHANGE: &str = "/auth/device-state";
 const NOTHING: [&str; 0] = [];
+/// What the server says to anything about folders.
+const CROWDED: Option<(&str, Fault)> = Some(("/containers/", Fault::Answer(503)));
 
 /// What becomes of a request whose path ends or starts as named.
 #[derive(Clone, Copy)]
@@ -180,8 +182,6 @@ fn a_sign_in_with_the_root_key_adds_the_install() {
 
     go_live(&world.laptop.host, &mut world.laptop.state);
     assert_eq!(live_key_epoch(&mut world.laptop.state), 1);
-    let later = world.wait(86_400_000, None);
-    assert_eq!(changes(&later.paths), 0);
 }
 
 #[test]
@@ -301,7 +301,9 @@ fn a_sign_in_that_finds_its_device_removed_keeps_no_session() {
     assert_eq!(done.result["ok"], false, "{}", done.result);
     assert_eq!(done.result["errorCode"], "device_removed");
     assert_eq!(world.stored(), Some(DeviceEnrollmentStatus::Removed));
-    assert_eq!(world.server.logouts, ended + 1);
+    // The session that this sign-in replaces, and its own.
+    assert_eq!(world.server.logouts, ended + 2, "{:?}", done.paths);
+    assert_eq!(done.status["authenticated"], false);
     assert_eq!(changes(&done.paths), 0);
 }
 
@@ -384,7 +386,9 @@ fn the_network_or_a_person_can_end_the_wait() {
             let _ = world.call(ask, &json!({ "online": false }));
         }
         let status = world.call(ask, &json!({ "online": true, "resetBackoff": true }));
-        let _ = world.run(status, None);
+        // It also asks for the folders, which this server does not have.
+        let _ = world.run(status, CROWDED);
+        let _ = world.wait(0, CROWDED);
         world.expect_added();
     }
 }

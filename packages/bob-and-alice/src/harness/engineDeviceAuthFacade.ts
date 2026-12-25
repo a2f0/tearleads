@@ -356,14 +356,10 @@ export function createEngineDevicesFacade(
       return listEngineDevices(engine, shell);
     },
     async recoverWithSeedPhrase(seedPhrase, options) {
-      await ensureUnauthenticatedEngineSyncActive(
-        engine,
-        origin,
-        shell.identity.signingFingerprint,
-      );
       const outcome = await recoverEngineWithSeedPhrase(
         engine,
         shell,
+        origin,
         {
           rootIdentity: await deriveSeedPhraseRootIdentity(seedPhrase),
           seedPhrase,

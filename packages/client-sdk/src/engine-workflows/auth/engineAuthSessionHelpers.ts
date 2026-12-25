@@ -130,6 +130,17 @@ async function isEngineSyncActive(client: EngineClient): Promise<boolean> {
   }
 }
 
+/** Sign-ins that were left, and that the engine may not have ended yet. */
+const endingSignIns = new WeakMap<EngineClient, Promise<unknown>>();
+
+/** Ends the engine's sign-in. What needs the engine next waits for that. */
+export function endEngineSignIn(client: EngineClient): void {
+  const ending = client
+    .dispatch({ method: "syncLogout", revokeSession: false })
+    .catch(() => undefined);
+  endingSignIns.set(client, ending);
+}
+
 export async function ensureUnauthenticatedEngineSyncActive(
   client: EngineClient,
   apiBaseUrl: string,
@@ -139,6 +150,7 @@ export async function ensureUnauthenticatedEngineSyncActive(
   if (!apiOrigin) {
     return;
   }
+  await endingSignIns.get(client);
   if (await isEngineSyncActive(client)) {
     return;
   }
