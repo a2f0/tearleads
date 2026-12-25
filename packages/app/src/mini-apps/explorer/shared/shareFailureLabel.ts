@@ -13,7 +13,7 @@ const SHARE_FAILURES: Readonly<Record<ShareFailureReason, string>> = {
   payment_required:
     "This organization needs a subscription before it can share more. Nothing was shared; see Billing in Org Manager.",
   saved_change:
-    "An earlier change to this organization has no answer yet. Nothing was shared; open Groups in Org Manager to repeat or drop that change.",
+    "An earlier change to this organization has no answer yet; it may be this same share. Nothing new was sent. Open Groups in Org Manager to repeat or drop that change.",
   unanswered:
     "No answer came back, so the folder may be shared already. Reload to check, or share it again.",
   unverified_recipient:
