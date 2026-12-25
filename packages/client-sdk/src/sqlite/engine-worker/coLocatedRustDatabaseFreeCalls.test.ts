@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
 import { createAsyncEngineProtoClients } from "@tearleads/core/engine-wasm";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
+import { readEngineWasm } from "@tearleads/test-utils";
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
 import {
   type CoLocatedRustEngineWorkerHost,
@@ -23,7 +23,7 @@ async function createWorker(
   return createCoLocatedRustEngineWorkerHost({
     ...options,
     backend: realSqliteWasmBackend,
-    wasmModule: new Uint8Array(await readFile(ENGINE_WASM_URL)),
+    wasmModule: readEngineWasm(ENGINE_WASM_URL),
   });
 }
 
