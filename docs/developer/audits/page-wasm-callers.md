@@ -73,16 +73,9 @@ would take 38 ms or more in place of 7 ms.
 | Seed phrase check | `useDevicePairingAndRecoveryActions.ts:354`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
 | Seed account key pairs (manual seeding) | [`engineSeedAccounts.ts:57`](../../../packages/app/src/providers/seed/engineSeedAccounts.ts) | no | none |
 
-The worker cannot take these over yet, for two reasons:
-
-- It refuses every RPC until a database is open. This stops all of them but the
-  exports (`requireOpen` in
-  [`coLocatedRustEngineWorker.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts)).
-- The engine answers only `tearleads.engine.*` methods
-  ([`proto_dispatch.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/proto_dispatch.rs)),
-  and none of them returns identity keys or checks a key package. Recovery checks
-  the phrase and derives the keys, but only as part of signing in. The page has
-  to derive them first, because it opens the database by their fingerprint.
+`EngineIdentityService` now answers identity creation, phrase derivation, and
+key-package checks without an open database, leaving only the synchronous phrase
+syntax check during QR/form input and manual dev/demo seeding on the page.
 
 ### Can move to the worker
 
