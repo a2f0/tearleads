@@ -287,6 +287,7 @@ export async function firstCompoundMutation(
  */
 export async function shareWithNewGroup(
   input: ContainerHead & {
+    readonly accessLevel?: "admin" | "read" | "write";
     readonly containerManifestHistory?: readonly AccessManifestBundleWire[];
     readonly members?: readonly PrincipalStateMember[];
     readonly signer: TestUser;
@@ -300,10 +301,16 @@ export async function shareWithNewGroup(
     principalId: groupPrincipalId,
   });
   const grantedGroup = await commitGroupGrant({
+    ...(input.accessLevel === undefined
+      ? {}
+      : { accessLevel: input.accessLevel }),
     actor: input.signer,
     buildMutation: ({ policy, reference }) =>
       buildGroupGrantRequest({
         ...headRequestBase(input),
+        ...(input.accessLevel === undefined
+          ? {}
+          : { accessLevel: input.accessLevel }),
         ...(input.containerManifestHistory === undefined
           ? {}
           : { containerManifestHistory: input.containerManifestHistory }),
