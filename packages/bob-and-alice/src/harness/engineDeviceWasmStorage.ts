@@ -6,6 +6,7 @@ import {
   type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
+import { assertEngineWasmFresh } from "@tearleads/test-utils";
 import {
   type DeviceBacking,
   type DeviceSql,
@@ -23,6 +24,7 @@ let cachedWasmModule: WebAssembly.Module | null = null;
 
 async function loadEngineWasmModule(): Promise<WebAssembly.Module> {
   if (!cachedWasmModule) {
+    assertEngineWasmFresh(ENGINE_WASM_PATH);
     const bytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
     cachedWasmModule = new WebAssembly.Module(bytes);
   }

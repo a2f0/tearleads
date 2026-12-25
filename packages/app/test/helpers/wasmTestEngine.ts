@@ -11,6 +11,7 @@ import {
   type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
+import { assertEngineWasmFresh } from "@tearleads/test-utils";
 import type { TestSyncNetwork } from "./testSyncNetwork";
 
 /**
@@ -48,6 +49,7 @@ export async function loadEngineWasmModule(options?: {
   const path = options?.devServices ? DEV_ENGINE_WASM_PATH : ENGINE_WASM_PATH;
   const cached = cachedWasmModules.get(path);
   if (cached) return cached;
+  assertEngineWasmFresh(path);
   const bytes = new Uint8Array(await readFile(path));
   const module = new WebAssembly.Module(bytes);
   cachedWasmModules.set(path, module);
