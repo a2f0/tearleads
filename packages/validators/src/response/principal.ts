@@ -8,7 +8,6 @@ import { CONTAINER_MUTATION_STATE_STALE_ERROR_CODE } from "./containerMutationSt
 import { CONTAINER_DESCENDANT_REKEYS_REQUIRED_ERROR_CODE } from "./descendantRekeysRequiredError";
 import { BillingErrorResponseSchema } from "./organizationBilling";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
-
 import {
   CurrentPrincipalMemberEnvelopesResponseSchema,
   PrincipalContainerGrantResponseSchema,
@@ -17,6 +16,7 @@ import {
   PrincipalStatePayloadResponseSchema,
   PrincipalStateResponseSchema,
 } from "./principalSnapshot";
+import { MemberKeysStaleErrorResponseSchema } from "./userKeyEpochStaleError";
 
 export {
   type CurrentPrincipalMemberEnvelopesResponse,
@@ -114,6 +114,7 @@ export const CommitOrganizationGroupPolicyConflictResponseSchema = z.union([
     code: z.literal(CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE),
     error: z.string().min(1),
   }),
+  MemberKeysStaleErrorResponseSchema,
 ]);
 
 export const PrincipalPolicyStaleErrorResponseSchema = loosePlainObject({
