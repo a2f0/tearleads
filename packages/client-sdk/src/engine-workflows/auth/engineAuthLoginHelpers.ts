@@ -31,14 +31,6 @@ import {
 } from "./engineEnrollmentRetryBus";
 import { isRetryableEnrollmentError } from "./engineEnrollmentRetryMachine";
 
-export type EngineLoginKeyResolution =
-  | { readonly mode: "enrolled"; readonly userId: string | null }
-  | { readonly mode: "root"; readonly userId: string | null }
-  | {
-      readonly mode: "refused";
-      readonly reason?: SessionSignInRefusal | undefined;
-    };
-
 export async function resolveBoundUserIdStrictly(
   client: EngineClient,
   identityTrustDomain: string,
@@ -65,179 +57,75 @@ export async function resolveBoundUserIdStrictly(
   }
 }
 
-async function resolveDeviceEnrollmentMode(
-  client: EngineClient,
-  identityTrustDomain: string,
-  userId: string,
-  rootKey: { readonly addDevice: boolean } | null,
-): Promise<EngineLoginKeyResolution> {
-  try {
-    const enrolled = await client.dispatch({
-      identityTrustDomain,
-      method: "getDeviceEnrollment",
-      userId,
-    });
-    if (enrolled.kind !== "deviceEnrollment") return { mode: "refused" };
-    if (enrolled.enrollment?.status === "removed") {
-      return { mode: "refused", reason: "device_removed" };
-    }
-    if (enrolled.enrollment?.status === "enrolled") {
-      return {
-        mode: "enrolled",
-        userId: enrolled.enrollment.userId || userId || null,
-      };
-    }
-    if (!rootKey) return { mode: "refused" };
-    // The root key would add this install as a new device. It may be one that was
-    // removed, so a person has to ask for that.
-    if (!enrolled.enrollment && !rootKey.addDevice) {
-      return { mode: "refused", reason: "device_unknown" };
-    }
-    // Also for a pending enrollment that follows a removal: it takes a session to
-    // confirm its keys or send them again, and it ends as `removed` if that device
-    // was removed meanwhile.
-    return { mode: "root", userId: userId || null };
-  } catch {
-    return { mode: "refused" };
-  }
-}
-
 /**
- * Resolves whether engine login must use the enrolled device key, may use the
- * root key, or must fail closed — matching `installDeviceHooks.ts` /
- * `sessionDeviceSignIn.ts` (#3580). A missing trust domain, an unreachable
- * binding/enrollment lookup, or a `removed` enrollment NEVER falls back to
- * signing with the root key. Nor does an install that knows its account but has
- * no device keys for it, unless a person asked to `addDevice`. An account that
- * is not known here is being created, its recovery phrase was entered, or this
- * install lost both its session and its database. The last cannot be told from a
- * new install, so it adds itself without being asked.
+ * Asks the engine to sign in. It gets the root key whenever this install holds it, and
+ * decides by the device that it has stored whether that key may be used.
  */
-export async function resolveEngineLoginKey(
-  client: EngineClient,
-  apiBaseUrl: string,
-  tearleads: Tearleads,
-  signIn: {
-    readonly addDevice?: boolean | undefined;
-    readonly challengeHex?: string | undefined;
-  } = {},
-): Promise<EngineLoginKeyResolution> {
-  const { signingKeyPair } = tearleads.identity;
-  if (signIn.challengeHex) {
-    return signingKeyPair
-      ? { mode: "root", userId: tearleads.session.userId }
-      : { mode: "refused" };
-  }
-  const identityTrustDomain = resolveCanonicalApiOrigin(apiBaseUrl);
-  if (!identityTrustDomain) return { mode: "refused" };
-
-  const bound = await resolveBoundUserIdStrictly(
-    client,
-    identityTrustDomain,
-    tearleads,
-  );
-  if (!bound.ok) return { mode: "refused" };
-  if (!signingKeyPair) {
-    return resolveDeviceEnrollmentMode(
-      client,
-      identityTrustDomain,
-      bound.userId ?? "",
-      null,
-    );
-  }
-  if (!bound.userId) return { mode: "root", userId: null };
-  return resolveDeviceEnrollmentMode(
-    client,
-    identityTrustDomain,
-    bound.userId,
-    { addDevice: signIn.addDevice === true },
-  );
-}
-
 export async function dispatchEngineLoginWorkflow(input: {
-  readonly challengeHex: string | undefined;
-  readonly claimToken: string;
+  readonly addDevice?: boolean | undefined;
+  readonly challengeHex?: string | undefined;
   readonly client: EngineClient;
-  readonly signingFingerprint: string | null;
-  readonly signingKeyPair: Tearleads["identity"]["signingKeyPair"];
-  readonly twoFactor: EngineRemoteTwoFactorInput | undefined;
+  readonly identitySnapshot: Tearleads["identity"]["snapshot"];
+  readonly twoFactor?: EngineRemoteTwoFactorInput | undefined;
   readonly twoFactorDeviceToken: string | null;
-  readonly useEnrolled: boolean;
   readonly userId: string | null;
-}): Promise<Readonly<Record<string, unknown>> | null> {
-  const shared = {
+}): Promise<Readonly<Record<string, unknown>>> {
+  const { signingFingerprint, signingKeyPair } = input.identitySnapshot;
+  return runEngineRemoteAuthWorkflow(input.client, {
+    addDevice: input.addDevice === true,
     ...(input.challengeHex ? { challengeHex: input.challengeHex } : {}),
-    claimToken: input.claimToken,
+    claimToken: generateEngineClaimToken(),
     installSession: true,
-    operation: "login" as const,
+    operation: "login",
+    ...(signingFingerprint
+      ? { rootSigningKeyFingerprint: signingFingerprint }
+      : {}),
+    ...(signingKeyPair
+      ? {
+          signingPublicKeyBase64: bytesToBase64(
+            signingKeyPair.signingPublicKey,
+          ),
+          signingSecretKeyBase64: bytesToBase64(
+            signingKeyPair.signingPrivateKey,
+          ),
+        }
+      : {}),
     ...(input.twoFactor ? { twoFactor: input.twoFactor } : {}),
     ...(input.twoFactorDeviceToken
       ? { twoFactorDeviceToken: input.twoFactorDeviceToken }
       : {}),
     ...(input.userId ? { userId: input.userId } : {}),
-  };
-  if (input.useEnrolled) {
-    return runEngineRemoteAuthWorkflow(input.client, {
-      ...shared,
-      ...(input.signingFingerprint
-        ? { rootSigningKeyFingerprint: input.signingFingerprint }
-        : {}),
-      useEnrolledDeviceKey: true,
-    });
-  }
-  if (!input.signingKeyPair) {
-    return null;
-  }
-  return runEngineRemoteAuthWorkflow(input.client, {
-    ...shared,
-    signingPublicKeyBase64: bytesToBase64(
-      input.signingKeyPair.signingPublicKey,
-    ),
-    signingSecretKeyBase64: bytesToBase64(
-      input.signingKeyPair.signingPrivateKey,
-    ),
-    useEnrolledDeviceKey: false,
   });
 }
 
-/** The API's answer to a sign-in with a key that belongs to no account. */
-const UNKNOWN_SIGN_IN_KEY = "Unknown fingerprint";
-
-/**
- * Whether a failed sign-in means that this install's device is no longer
- * registered: the engine knows of its removal, or the API does not know its key.
- * Any other 404, such as a proxy's, says nothing about the device.
- */
-export function signInRefusalOf(
-  error: unknown,
-  mode: "enrolled" | "root",
-): "device_removed" | null {
+/** What a failed sign-in says of this install's device, if anything. */
+export function signInRefusalOf(error: unknown): SessionSignInRefusal {
   if (!(error instanceof EngineRemoteWorkflowError)) return null;
-  const unknownDevice =
-    mode === "enrolled" &&
-    error.status === 404 &&
-    error.message === UNKNOWN_SIGN_IN_KEY;
-  return error.errorCode === "device_removed" || unknownDevice
-    ? "device_removed"
-    : null;
+  switch (error.errorCode) {
+    case "device_removed":
+    // The API does not know its key. Only a removal explains that.
+    case "device_unregistered":
+      return "device_removed";
+    case "device_unknown":
+      return "device_unknown";
+    default:
+      return null;
+  }
 }
 
-/** Signs in again, with the key that `keyResolution` names and no second factor. */
+/** Signs in again, without a second factor and without adding this install. */
 export async function runEngineRenewalLogin(input: {
   readonly apiBaseUrl: string;
   readonly client: EngineClient;
   readonly identitySnapshot: Tearleads["identity"]["snapshot"];
-  readonly keyResolution: Exclude<
-    EngineLoginKeyResolution,
-    { mode: "refused" }
-  >;
   readonly twoFactorDeviceToken: string | null;
+  readonly userId: string | null;
 }): Promise<
   | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true }
   | {
-      readonly error?: unknown;
+      readonly error: unknown;
       readonly ok: false;
-      readonly signInRefusal?: "device_removed" | null | undefined;
+      readonly signInRefusal: SessionSignInRefusal;
     }
 > {
   try {
@@ -246,24 +134,9 @@ export async function runEngineRenewalLogin(input: {
       input.apiBaseUrl,
       input.identitySnapshot.signingFingerprint,
     );
-    const data = await dispatchEngineLoginWorkflow({
-      challengeHex: undefined,
-      claimToken: generateEngineClaimToken(),
-      client: input.client,
-      signingFingerprint: input.identitySnapshot.signingFingerprint,
-      signingKeyPair: input.identitySnapshot.signingKeyPair,
-      twoFactor: undefined,
-      twoFactorDeviceToken: input.twoFactorDeviceToken,
-      useEnrolled: input.keyResolution.mode === "enrolled",
-      userId: input.keyResolution.userId,
-    });
-    return data ? { data, ok: true } : { ok: false };
+    return { data: await dispatchEngineLoginWorkflow(input), ok: true };
   } catch (error: unknown) {
-    return {
-      error,
-      ok: false,
-      signInRefusal: signInRefusalOf(error, input.keyResolution.mode),
-    };
+    return { error, ok: false, signInRefusal: signInRefusalOf(error) };
   }
 }
 
@@ -471,11 +344,8 @@ export async function settleEngineSignIn(input: {
       apiBaseUrl,
       client,
       identitySnapshot,
-      keyResolution: {
-        mode: "enrolled",
-        userId: readNonEmptyString(readRecordField(data, "userId")),
-      },
       twoFactorDeviceToken,
+      userId: readNonEmptyString(readRecordField(data, "userId")),
     });
     if (own.ok) settled = { ...own.data, twoFactorDeviceToken };
     else if (own.signInRefusal === "device_removed") removed = true;

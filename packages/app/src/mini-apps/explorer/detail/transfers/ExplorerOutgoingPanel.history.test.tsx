@@ -436,3 +436,25 @@ test("Clear completed uploads stays disabled when the only uploaded file has a p
   expectRow(view, "alpha.txt", { percent: "25", status: "Queued" });
   expect(clearButton.disabled).toBe(true);
 });
+
+test("the Outgoing tab asks the write queue for folder leavers", async () => {
+  const world = createUploadWorld();
+  const asked: Array<{ readonly withLeavers?: boolean } | undefined> = [];
+  const startRef = { current: (_files: ReadonlyArray<File>) => {} };
+  render(
+    <Harness
+      {...world}
+      dbReady
+      documentQueries={{
+        ...world.documentQueries,
+        listPendingWrites: async (options) => {
+          asked.push(options);
+          return [];
+        },
+      }}
+      startRef={startRef}
+    />,
+  );
+
+  await waitFor(() => expect(asked).toEqual([{ withLeavers: true }]));
+});

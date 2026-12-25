@@ -311,6 +311,7 @@ export interface EnginePendingWritesResult {
   readonly retainedRecoveryFolderIds: ReadonlyArray<string>;
   readonly totalCount: number;
   readonly heldPlaces: ReadonlyArray<EnginePendingHeldPlace>;
+  readonly leaversError?: string | null;
 }
 
 export interface EngineDismissLocalSyncNoticeResult {

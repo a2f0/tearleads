@@ -121,6 +121,27 @@ test("a path too long to cross whole still says who may delete", async () => {
     await verifyContainerDeleteEvent(await signDeletion(path, "user-00007")),
     "unauthorized",
   );
+  // Malformed events on a long path still produce refusals, not TypeErrors.
+  const valid = await signDeletion(path, "helper");
+  const missingInnerEvent = {
+    ...valid,
+    event: { ...valid.event, event: undefined },
+  } as unknown as Parameters<typeof verifyContainerDeleteEvent>[0];
+  expectVerificationError(
+    await verifyContainerDeleteEvent(missingInnerEvent),
+    "invalid_domain",
+  );
+  const missingEvent = {
+    ...valid,
+    event: undefined,
+  } as unknown as Parameters<typeof verifyContainerDeleteEvent>[0];
+  const missingResult = await verifyContainerDeleteEvent(missingEvent);
+  expectVerificationError(missingResult, "invalid_shape");
+  if (!missingResult.ok) {
+    expect(missingResult.error.message).toContain(
+      "container.delete event body must be a plain object",
+    );
+  }
 });
 
 test("a deletion's body names its path and nothing else", () => {

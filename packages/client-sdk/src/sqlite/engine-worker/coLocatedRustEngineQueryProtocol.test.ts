@@ -202,7 +202,6 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         input: {
           claimToken: CLAIM_TOKEN,
           operation: "login",
-          useEnrolledDeviceKey: true,
           userId: "u-1",
         },
         method: "remoteAuthWorkflow",
