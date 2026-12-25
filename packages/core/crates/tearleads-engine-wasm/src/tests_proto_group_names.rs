@@ -34,6 +34,9 @@ const MEMBER_ID: &str = "44444444-4444-4444-8444-444444444444";
 const CUSTOM_MEMBERS_ID: &str = "55555555-5555-4555-8555-555555555555";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
+#[path = "tests_group_names_root.rs"]
+mod root;
+
 impl KekFixture {
     fn by_user(&self) -> SyncCallerUnwrapKeys {
         SyncCallerUnwrapKeys {

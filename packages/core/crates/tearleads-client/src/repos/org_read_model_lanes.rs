@@ -4,6 +4,7 @@
 use crate::ports::{SqlValue, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use super::group_names::forget_names_of_gone_groups;
 use super::org_read_model::{load_org_directory_users, load_org_groups};
 use super::org_read_model_types::{
     OrgContainerGrantRow, OrgContainerGrantSubject, OrgDirectoryUserRow, OrgGroupRow,
@@ -264,7 +265,7 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
     let preserved = tearleads_core::canonical::StringMap::from_pairs(
         existing
             .into_iter()
-            .map(|g| (g.group_id, (g.name, g.members_state_hash))),
+            .filter_map(|g| Some((g.group_id, g.members_state_hash?))),
     );
     let _ = exec_sql(
         tx,
@@ -273,17 +274,10 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
     )?;
     for (idx, g) in groups.iter().enumerate() {
         let sort_order = i64::try_from(idx).unwrap_or(g.sort_order);
-        let (name, members_state_hash) = match preserved.get(&g.group_id) {
-            Some((prev_name, prev_msh)) => (
-                if g.name.is_empty() {
-                    prev_name.clone()
-                } else {
-                    g.name.clone()
-                },
-                g.members_state_hash.clone().or_else(|| prev_msh.clone()),
-            ),
-            None => (g.name.clone(), g.members_state_hash.clone()),
-        };
+        let members_state_hash = g
+            .members_state_hash
+            .as_ref()
+            .or_else(|| preserved.get(&g.group_id));
         let _ = exec_sql(
             tx,
             r#"INSERT INTO "organization_read_model_groups"
@@ -295,7 +289,7 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
                 SqlValue::Text(org_id.to_owned()),
                 SqlValue::Text(g.group_id.clone()),
                 SqlValue::Integer(sort_order),
-                SqlValue::Text(name),
+                SqlValue::Text(g.name.clone()),
                 SqlValue::Text(g.created_at.clone()),
                 SqlValue::Integer(i64::from(g.is_builtin)),
                 opt_text_bind(g.verified_state.as_ref().map(|v| v.state_hash.as_str())),
@@ -307,11 +301,11 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
                         .map(|v| v.key_fingerprint.as_str()),
                 ),
                 opt_i64_bind(g.verified_state.as_ref().map(|v| v.member_count)),
-                opt_text_bind(members_state_hash.as_deref()),
+                opt_text_bind(members_state_hash.map(String::as_str)),
             ],
         )?;
     }
-    Ok(())
+    forget_names_of_gone_groups(tx, org_id)
 }
 
 pub(super) fn apply_grants_lane<S: StoragePort + ?Sized>(

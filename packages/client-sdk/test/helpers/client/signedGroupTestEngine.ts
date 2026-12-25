@@ -193,6 +193,7 @@ export async function createGroupEngine(options: GroupEngineOptions) {
                   memberCount: 1,
                   membersStateHash: null,
                   name: "Listed Name",
+                  nameUnreadable: false,
                   sortOrder: 0,
                   stateHash: STATE_HASH,
                   stateVersion: 1,

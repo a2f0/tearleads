@@ -25,6 +25,7 @@ function group(groupId: string, name: string, isBuiltin: boolean) {
     memberCount: 1,
     membersStateHash: `members-of-${groupId}`,
     name,
+    nameUnreadable: false,
     sortOrder: 0,
     stateHash: `head-of-${groupId}`,
     stateVersion: 1,

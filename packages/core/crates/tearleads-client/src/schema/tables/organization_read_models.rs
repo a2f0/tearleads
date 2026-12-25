@@ -166,9 +166,8 @@ const ORGANIZATION_READ_MODEL_GROUP_MEMBERS: TableDefinition = TableDefinition {
 /// - `organization_id`: Organization that owns the group.
 /// - `group_id`: Group id.
 /// - `sort_order`: Zero-based position in the served group catalog; reads sort by it.
-/// - `name`: Display name read from the group's verified current policy, or an
-///   empty string until read. A local display cache, never sent to the
-///   server.
+/// - `name`: Name of a built-in group. Empty for a custom group, whose name is in
+///   `organization_group_names`.
 /// - `created_at`: ISO-8601 time the server created the group.
 /// - `is_builtin`: True for the reserved Admins group.
 /// - `state_hash`: State hash of the group's current policy state.
@@ -300,7 +299,31 @@ const ORGANIZATION_LEAVE_REQUEST_CHECKS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Names of custom groups, as this device read them out of signed policies. A group
+/// without a row, or whose row is of an older state, is still to be read.
+///
+/// Columns:
+/// - `organization_id`: Organization that the group belongs to.
+/// - `group_id`: The custom group.
+/// - `state_hash`: The group's signed state that the name was read from.
+/// - `name`: The name; null when nobody can read the one in that state.
+const ORGANIZATION_GROUP_NAMES: TableDefinition = TableDefinition {
+    name: "organization_group_names",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "organization_group_names" (
+  "organization_id" TEXT NOT NULL,
+  "group_id" TEXT NOT NULL,
+  "state_hash" TEXT NOT NULL,
+  "name" TEXT,
+  PRIMARY KEY ("organization_id", "group_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
+    ORGANIZATION_GROUP_NAMES,
     ORGANIZATION_LEAVE_REQUEST_CHECKS,
     ORGANIZATION_PRESENTATION_DENIALS,
     ORGANIZATION_READ_MODEL_CONTAINER_GRANTS,

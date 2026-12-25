@@ -57,6 +57,7 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
     "GetSyncStatus",
     "SyncRequestDocumentSync",
     "SyncRequestAttachmentSync",
+    "SyncWantGroupNames",
     "ClearRemoteSyncState",
     "OpenGroupName",
   ]),

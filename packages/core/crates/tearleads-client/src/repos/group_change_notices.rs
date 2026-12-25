@@ -58,8 +58,10 @@ pub fn record_group_change_not_made<S: StoragePort + ?Sized>(
     let names = exec_sql(
         storage,
         r#"SELECT
-             (SELECT name FROM "organization_read_model_groups"
-              WHERE organization_id = ?1 AND group_id = ?2) AS group_name,
+             (SELECT coalesce(n.name, g.name) FROM "organization_read_model_groups" g
+              LEFT JOIN "organization_group_names" n
+                ON n.organization_id = g.organization_id AND n.group_id = g.group_id
+              WHERE g.organization_id = ?1 AND g.group_id = ?2) AS group_name,
              (SELECT coalesce(nullif(p.nickname, ''), trim(p.first_name || ' ' || p.last_name))
               FROM "contact_projection" p
               LEFT JOIN "organization_read_model_directory_users" u

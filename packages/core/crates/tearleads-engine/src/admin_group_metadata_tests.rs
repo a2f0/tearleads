@@ -11,8 +11,8 @@ use zeroize::Zeroizing;
 
 use crate::admin::group_commit::{GroupCommitChange, directory_group_policies};
 use crate::admin::group_metadata::{
-    GroupMetadataKey, current_group_metadata_key, decrypt_group_metadata, encrypt_group_metadata,
-    open_group_name,
+    GroupMetadataKey, GroupNameFailure, current_group_metadata_key, decrypt_group_metadata,
+    encrypt_group_metadata, open_group_name,
 };
 use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
 use crate::admin::policy_history_directory::GroupRole;
@@ -245,6 +245,18 @@ fn team_policy(payload_ciphertext: String) -> VerifiedPrincipalHistorySummary {
     load_cached_group_policy(&mut org.storage, TEAM, &head.state_hash).unwrap()
 }
 
+/// Asserts that `opened` failed for good, because the name is another group's.
+fn assert_out_of_scope(opened: Result<String, GroupNameFailure>, case: &str) {
+    let Err(GroupNameFailure::Unreadable(refused)) = opened else {
+        panic!("{case}: {opened:?}");
+    };
+    let refused = refused.to_string();
+    assert!(
+        refused.contains("scope does not match"),
+        "{case}: {refused}"
+    );
+}
+
 #[test]
 fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
     let policy = team_policy(seal(&key(), TEAM, "Family"));
@@ -254,7 +266,10 @@ fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
             &policy,
             organization_id,
             GroupRole::Custom,
-            || Ok(keks.clone()),
+            |container_id| {
+                assert_eq!(container_id, CONTAINER);
+                Ok(keks.clone())
+            },
         )
     };
     // The container's key has moved on since; its readers hold both.
@@ -263,23 +278,25 @@ fn the_name_in_a_policy_opens_with_the_key_it_was_sealed_under() {
 
     assert!(matches!(
         open(ORG, &keks(&[("epoch-3", [7; 32])])),
-        Err(SyncError::ContainerKekTargetUnreachable { .. })
+        Err(GroupNameFailure::Missing(
+            SyncError::ContainerKekTargetUnreachable { .. }
+        ))
     ));
-    assert!(
-        open("other-org", &held)
-            .unwrap_err()
-            .to_string()
-            .contains("scope does not match")
-    );
+    assert_out_of_scope(open("other-org", &held), "another organization");
     let copied = team_policy(seal(&key(), "other-group", "Family"));
-    assert!(
-        open_group_name(&PureRustBulkCrypto, &copied, ORG, GroupRole::Custom, || Ok(
-            held.clone()
-        ),)
-        .unwrap_err()
-        .to_string()
-        .contains("scope does not match")
-    );
+    let custom = GroupRole::Custom;
+    let opened = open_group_name(&PureRustBulkCrypto, &copied, ORG, custom, |_| {
+        Ok(held.clone())
+    });
+    assert_out_of_scope(opened, "another group");
+    // Whoever cannot ask for the key may be able to later.
+    let offline = open_group_name(&PureRustBulkCrypto, &policy, ORG, custom, |_| {
+        Err(SyncError::Protocol("no answer".to_owned()))
+    });
+    assert!(matches!(
+        offline,
+        Err(GroupNameFailure::Missing(SyncError::Protocol(_)))
+    ));
 }
 
 #[test]
@@ -290,7 +307,7 @@ fn a_builtin_group_is_named_by_its_verified_role() {
     ] {
         let payload = json!({ "format": "group-metadata-v1", "role": role_str }).to_string();
         let policy = team_policy(encode_canonical_base64(payload.as_bytes()));
-        let opened = open_group_name(&PureRustBulkCrypto, &policy, ORG, expected_role, || {
+        let opened = open_group_name(&PureRustBulkCrypto, &policy, ORG, expected_role, |_| {
             panic!("a built-in group's name needs no key")
         });
         assert_eq!(opened.unwrap(), name);
@@ -299,29 +316,19 @@ fn a_builtin_group_is_named_by_its_verified_role() {
             .into_iter()
             .filter(|&candidate| candidate != expected_role)
         {
-            let refused = open_group_name(&PureRustBulkCrypto, &policy, ORG, wrong_role, || {
+            let opened = open_group_name(&PureRustBulkCrypto, &policy, ORG, wrong_role, |_| {
                 panic!("mismatched role must fail before opening container keys")
-            })
-            .unwrap_err()
-            .to_string();
-            assert!(
-                refused.contains("scope does not match"),
-                "{role_str} as {wrong_role:?}: {refused}"
-            );
+            });
+            assert_out_of_scope(opened, &format!("{role_str} as {wrong_role:?}"));
         }
     }
 
     let sealed = team_policy(seal(&key(), TEAM, "Family"));
     for builtin_role in [GroupRole::Admins, GroupRole::Members] {
-        let refused = open_group_name(&PureRustBulkCrypto, &sealed, ORG, builtin_role, || {
+        let opened = open_group_name(&PureRustBulkCrypto, &sealed, ORG, builtin_role, |_| {
             panic!("a built-in group must reject sealed custom metadata")
-        })
-        .unwrap_err()
-        .to_string();
-        assert!(
-            refused.contains("scope does not match"),
-            "sealed as {builtin_role:?}: {refused}"
-        );
+        });
+        assert_out_of_scope(opened, &format!("sealed as {builtin_role:?}"));
     }
 }
 

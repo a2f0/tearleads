@@ -1,0 +1,255 @@
+//! Reads the names of an organization's custom groups out of their signed policies.
+//!
+//! The policy itself says which container's key seals the name. So the server has no
+//! say in that, and nothing here trusts what it answers about the container: the keys
+//! that come out open the name, or they do not.
+
+use serde_json::Value;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::group_names::{UnreadGroupName, save_group_name};
+use tearleads_client::repos::org_read_model::load_org_read_model_state;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringMap;
+use zeroize::Zeroizing;
+
+use super::group_metadata::{GroupNameFailure, open_group_name};
+use super::group_name_schedule::NameMiss;
+use super::policy_history_directory::{GroupHistory, GroupHistoryReadStep};
+use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
+use crate::blobs::PureRustBulkCrypto;
+use crate::sync::SyncError;
+use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::query_single_container_projection;
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::root_founders::NEEDS_TWO_FACTORS;
+use crate::sync::step_projection_checkpoints::keying_incident_code;
+use crate::sync::verified_read::run_verified_read;
+
+/// One group may have a fault of its own. If two fail, the rest would as well, and a
+/// fault of the server costs no more requests for many groups than for a few.
+const MISSES_PER_PASS: usize = 2;
+
+/// The keys of a container by key epoch.
+pub type ContainerKeys = StringMap<Zeroizing<[u8; 32]>>;
+
+/// Whose group names a pass reads, and as whom.
+#[derive(Debug)]
+pub struct GroupNamesRead<'a> {
+    /// The organization.
+    pub organization_id: &'a str,
+    /// Keys of signers that this device trusts already.
+    pub signers: Vec<PrincipalPolicySignerKey>,
+    /// Time of the pass.
+    pub now_iso: &'a str,
+    /// The same as epoch milliseconds.
+    pub now_epoch_ms: i64,
+}
+
+/// What a pass did.
+#[derive(Debug, Default)]
+pub struct GroupNamesReport {
+    /// How many names it stored, with those that nobody can read.
+    pub stored: usize,
+    /// The names that it did not read, and why.
+    pub missed: Vec<(UnreadGroupName, NameMiss)>,
+    /// The first refusal of what the server sent, and the group it is about.
+    pub refusal: Option<(String, SyncError)>,
+    /// Whether it may have stored policies, and moved their checkpoints with that.
+    pub kept_policies: bool,
+}
+
+/// Reads `names` and stores each as soon as it has it. A pass that lacks an answer
+/// ends there, and has changed nothing for the name it was at.
+///
+/// `open_container` opens the keys of the container that a projection ends at, with
+/// those of the user and of the groups whose policies are stored.
+///
+/// # Errors
+/// Returns [`SyncError`] if storage fails.
+pub fn read_group_names<S, H, K, O>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    read: &GroupNamesRead<'_>,
+    names: &[UnreadGroupName],
+    open_container: O,
+) -> Result<GroupNamesReport, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    O: FnMut(&mut S, &Value) -> Result<ContainerKeys, SyncError>,
+{
+    let mut report = GroupNamesReport::default();
+    let mut pass = Pass {
+        client,
+        read,
+        open_container,
+        containers: StringMap::new(),
+        has_read_members: false,
+    };
+    let mut misses = 0;
+    for group in names {
+        if misses >= MISSES_PER_PASS {
+            report.missed.push((group.clone(), NameMiss::Postponed));
+            continue;
+        }
+        let name = match pass.read_name(storage, group)? {
+            Ok(name) => Some(name),
+            Err(GroupNameFailure::Unreadable(_)) => None,
+            Err(GroupNameFailure::Missing(err)) => {
+                let miss = miss_of(&err);
+                match (&err, miss) {
+                    // Without a connection the others get no answer either.
+                    (SyncError::Port(_), _) => misses = MISSES_PER_PASS,
+                    (_, NameMiss::Missed) => misses += 1,
+                    _ => {}
+                }
+                report.kept_policies |= !matches!(err, SyncError::Port(_));
+                report.missed.push((group.clone(), miss));
+                if report.refusal.is_none() && keying_incident_code(&err).is_some() {
+                    report.refusal = Some((group.group_id.clone(), err));
+                }
+                continue;
+            }
+        };
+        save_group_name(storage, read.organization_id, group, name.as_deref())?;
+        report.stored += 1;
+        report.kept_policies = true;
+    }
+    Ok(report)
+}
+
+fn miss_of(err: &SyncError) -> NameMiss {
+    match err {
+        // The user can turn that on at any time.
+        SyncError::HttpStatus { code, .. } if code.as_deref() == Some(NEEDS_TWO_FACTORS) => {
+            NameMiss::Missed
+        }
+        SyncError::Repo(RepoError::FalseGroupPolicy { .. })
+        | SyncError::HttpStatus {
+            status: 403 | 404 | 410,
+            ..
+        } => NameMiss::Refused,
+        _ => NameMiss::Missed,
+    }
+}
+
+struct Pass<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, O> {
+    client: &'a mut SyncHttpClient<'c, H, K>,
+    read: &'a GroupNamesRead<'a>,
+    open_container: O,
+    /// The containers that seal names, as the server has them. Nothing verified them.
+    containers: StringMap<Value>,
+    has_read_members: bool,
+}
+
+impl<H, K, O> Pass<'_, '_, H, K, O>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    /// Reads the name of `group`. Undoes what it stored if an answer is missing, since
+    /// the pass then runs again from here, with that answer.
+    fn read_name<S>(
+        &mut self,
+        storage: &mut S,
+        group: &UnreadGroupName,
+    ) -> Result<Result<String, GroupNameFailure>, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        O: FnMut(&mut S, &Value) -> Result<ContainerKeys, SyncError>,
+    {
+        let mut unanswered = None;
+        let result = run_in_savepoint(storage, "read_group_name", |tx| {
+            match self.try_read_name(tx, group) {
+                Err(GroupNameFailure::Missing(err @ SyncError::Port(_))) => {
+                    unanswered = Some(err);
+                    Err(RepoError::InvalidInput("an answer is missing".to_owned()))
+                }
+                result => Ok(result),
+            }
+        });
+        match (result, unanswered) {
+            (Err(RepoError::InvalidInput(_)), Some(err)) => Ok(Err(GroupNameFailure::Missing(err))),
+            (result, _) => Ok(result?),
+        }
+    }
+
+    fn try_read_name<S>(
+        &mut self,
+        storage: &mut S,
+        group: &UnreadGroupName,
+    ) -> Result<String, GroupNameFailure>
+    where
+        S: StoragePort + ?Sized,
+        O: FnMut(&mut S, &Value) -> Result<ContainerKeys, SyncError>,
+    {
+        let missing = GroupNameFailure::Missing;
+        let policy = self.read_policy(storage, &group.group_id, &group.state_hash);
+        let policy = policy.map_err(missing)?;
+        match self.open(storage, &policy) {
+            Err(GroupNameFailure::Missing(SyncError::ContainerKekTargetUnreachable { .. }))
+                if !self.has_read_members => {}
+            opened => return opened,
+        }
+        // A device that has not synced yet opens the container only once it has read
+        // Members, which everyone in the organization is in.
+        self.has_read_members = true;
+        let directory = load_org_read_model_state(storage, self.read.organization_id);
+        if let Some(directory) = directory.map_err(|err| missing(err.into()))? {
+            let (id, state_hash) = (directory.member_group_id, directory.member_group_state_hash);
+            // Its failure is not the group's: what opens next says what is missing.
+            if let Err(err @ SyncError::Port(_)) = self.read_policy(storage, &id, &state_hash) {
+                return Err(missing(err));
+            }
+        }
+        self.open(storage, &policy)
+    }
+
+    fn read_policy<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        group_id: &str,
+        state_hash: &str,
+    ) -> Result<GroupHistory, SyncError> {
+        let mut step = GroupHistoryReadStep::new(PolicyHistoryRead {
+            organization_id: self.read.organization_id.to_owned(),
+            principal_type: "group".to_owned(),
+            principal_id: group_id.to_owned(),
+            source: PolicyHistorySource::pinned(state_hash),
+            signers: self.read.signers.clone(),
+            external_authority: None,
+            expected_references: Vec::new(),
+            now_epoch_ms: self.read.now_epoch_ms,
+        });
+        run_verified_read(&mut step, storage, self.client, self.read.now_iso)
+    }
+
+    fn open<S>(
+        &mut self,
+        storage: &mut S,
+        policy: &GroupHistory,
+    ) -> Result<String, GroupNameFailure>
+    where
+        S: StoragePort + ?Sized,
+        O: FnMut(&mut S, &Value) -> Result<ContainerKeys, SyncError>,
+    {
+        open_group_name(
+            &PureRustBulkCrypto,
+            &policy.summary,
+            self.read.organization_id,
+            policy.role,
+            |container_id| {
+                if let Some(held) = self.containers.get(container_id) {
+                    return (self.open_container)(storage, held);
+                }
+                let held = &mut HeldProjectionCitations::default();
+                let found = query_single_container_projection(self.client, held, container_id)?;
+                let keys = (self.open_container)(storage, &found);
+                let _ = self.containers.insert(container_id.to_owned(), found);
+                keys
+            },
+        )
+    }
+}

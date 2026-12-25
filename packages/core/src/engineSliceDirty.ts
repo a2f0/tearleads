@@ -173,6 +173,7 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   recordSecurityIncident: ["system-monitor"],
   syncSetSession: SYNC_RUNTIME_SLICES,
   syncStart: SYNC_RUNTIME_SLICES,
+  syncWantGroupNames: SYNC_RUNTIME_SLICES,
   upsertContainer: [
     "explorer",
     "favorites",

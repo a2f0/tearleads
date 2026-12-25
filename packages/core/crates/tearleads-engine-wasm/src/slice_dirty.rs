@@ -327,6 +327,7 @@ fn dirty_slices_for_sync_command(
         | "syncFetchPurgeProof"
         | "syncQueryContainerProjections"
         | "syncListDocumentAttachments"
+        | "syncWantGroupNames"
         | "remoteContainerMutation"
         | "remoteAuthWorkflow"
         | "remoteOrgWorkflow"

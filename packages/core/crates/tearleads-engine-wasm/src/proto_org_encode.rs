@@ -209,8 +209,8 @@ fn encode_org_grant_proto(
     }
 }
 
-pub(crate) fn encode_org_read_model_proto(rm: OrgReadModelCore) -> OrgReadModel {
-    let state = rm.state.map(|s| OrgStateSummary {
+pub(crate) fn encode_org_read_model_proto(mut rm: OrgReadModelCore) -> OrgReadModel {
+    let state = rm.state.take().map(|s| OrgStateSummary {
         organization_id: s.organization_id,
         cursor: Some(s.cursor),
         profile_document_id: s.profile_document_id,
@@ -223,26 +223,28 @@ pub(crate) fn encode_org_read_model_proto(rm: OrgReadModelCore) -> OrgReadModel 
         organization_member_count: Some(s.organization_member_count),
         updated_at: s.updated_at,
     });
-    let directory_users = rm
-        .directory_users
+    let directory_users = std::mem::take(&mut rm.directory_users)
         .into_iter()
         .map(encode_org_directory_user_proto)
         .collect();
-    let groups = rm
-        .groups
+    let groups = std::mem::take(&mut rm.groups)
         .into_iter()
-        .map(|g| OrgGroupSummary {
-            group_id: g.group_id,
-            sort_order: g.sort_order,
-            name: g.name,
-            is_builtin: g.is_builtin,
-            state_hash: g.verified_state.as_ref().map(|v| v.state_hash.clone()),
-            state_version: g.verified_state.as_ref().map(|v| v.state_version),
-            key_epoch: g.verified_state.as_ref().map(|v| v.key_epoch),
-            key_fingerprint: g.verified_state.as_ref().map(|v| v.key_fingerprint.clone()),
-            member_count: g.verified_state.as_ref().map(|v| v.member_count),
-            members_state_hash: g.members_state_hash,
-            created_at: g.created_at,
+        .map(|g| {
+            let (name, name_unreadable) = rm.shown_name(&g);
+            OrgGroupSummary {
+                group_id: g.group_id,
+                sort_order: g.sort_order,
+                name,
+                name_unreadable,
+                is_builtin: g.is_builtin,
+                state_hash: g.verified_state.as_ref().map(|v| v.state_hash.clone()),
+                state_version: g.verified_state.as_ref().map(|v| v.state_version),
+                key_epoch: g.verified_state.as_ref().map(|v| v.key_epoch),
+                key_fingerprint: g.verified_state.as_ref().map(|v| v.key_fingerprint.clone()),
+                member_count: g.verified_state.as_ref().map(|v| v.member_count),
+                members_state_hash: g.members_state_hash,
+                created_at: g.created_at,
+            }
         })
         .collect();
     let group_members = rm

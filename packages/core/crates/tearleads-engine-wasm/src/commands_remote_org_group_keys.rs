@@ -3,17 +3,28 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::group_names::{UnreadGroupName, save_group_name};
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::StringMap;
+use tearleads_engine::admin::group_metadata::trimmed_group_name;
+use tearleads_engine::admin::group_names::ContainerKeys;
 use tearleads_engine::admin::policy_history::VerifiedPrincipalHistorySummary;
 use tearleads_engine::admin::policy_history_directory::organization_names;
+use tearleads_engine::admin::policy_mutations::PrincipalHeadRef;
 use tearleads_engine::admin::policy_snapshot::{
     group_policy_ref, load_cached_group_policy, opened_group_keys,
 };
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::mutations::{CallerUnwrapKeys, GroupPrincipalPolicyRef};
+use tearleads_engine::sync::mutations::{
+    CallerUnwrapKeys, GroupPrincipalPolicyRef, unwrap_container_kek_path_for_mutation,
+};
 
+use crate::commands_enrolled_signer::add_enrolled_user_keys;
 use crate::commands_remote_containers::merge_caller_keys;
+use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_policy_persist::persist_committed_policy_bundles;
 
 /// Files a verified group policy, and the group's key if `keys` or the
@@ -55,6 +66,44 @@ pub(crate) fn adopt_committed_groups<S: StoragePort + ?Sized>(
             warm_executor_group(executor, Some(&keys), &summary);
         }
     }
+}
+
+/// Stores the name of the group that `spec` made, so that nobody has to read it back. If it
+/// is not stored, the group is still made, and sync reads its name.
+pub(crate) fn keep_new_group_name<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    spec: &GroupCommitSpec,
+    group_head: Option<&PrincipalHeadRef>,
+) {
+    if let (RequestedGroupChange::Create { name, .. }, Some(head)) = (&spec.change, group_head) {
+        let group = UnreadGroupName {
+            group_id: spec.group_id.clone(),
+            state_hash: head.state_hash.clone(),
+        };
+        let name = trimmed_group_name(name);
+        let _ = save_group_name(storage, &spec.scope.organization_id, &group, Some(name));
+    }
+}
+
+/// Opens the container that `projection` ends at with `keys`, those of this install's
+/// enrolled device, and those of the groups whose policies are stored.
+pub(crate) fn open_container_keys<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    config: Option<&SyncEngineConfig>,
+    organization_id: &str,
+    projection: &Value,
+    mut keys: CallerUnwrapKeys,
+) -> Result<ContainerKeys, SyncError> {
+    if let Some(config) = config {
+        add_enrolled_user_keys(storage, config, &mut keys)?;
+    }
+    let _ = open_missing_group_keys(storage, organization_id, projection, &mut keys);
+    unwrap_container_kek_path_for_mutation(
+        &PureRustBulkCrypto,
+        projection,
+        &keys,
+        &StringMap::new(),
+    )
 }
 
 /// Opens the key of each group that `projection` wraps a container key for and

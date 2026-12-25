@@ -4826,6 +4826,71 @@
       ]
     },
     {
+      "name": "organization_group_names",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
+      "description": "Names of custom groups, as this device read them out of signed policies. A group\nwithout a row, or whose row is of an older state, is still to be read.",
+      "columns": [
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization that the group belongs to."
+        },
+        {
+          "name": "group_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The custom group."
+        },
+        {
+          "name": "state_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The group's signed state that the name was read from."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The name; null when nobody can read the one in that state."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "organization_group_names_organization_id_group_id_pk",
+          "columns": [
+            "organization_id",
+            "group_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"organization_group_names\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"group_id\" TEXT NOT NULL,\n  \"state_hash\" TEXT NOT NULL,\n  \"name\" TEXT,\n  PRIMARY KEY (\"organization_id\", \"group_id\")\n)"
+      ]
+    },
+    {
       "name": "organization_key_looks",
       "kind": "table",
       "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
@@ -5702,7 +5767,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Display name read from the group's verified current policy, or an\nempty string until read. A local display cache, never sent to the\nserver."
+          "description": "Name of a built-in group. Empty for a custom group, whose name is in\n`organization_group_names`."
         },
         {
           "name": "created_at",

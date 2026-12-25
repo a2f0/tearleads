@@ -50,6 +50,7 @@ test("billing and organization query workflows route through remoteBillingWorkfl
                 memberCount: 1,
                 membersStateHash: "hash-mm1",
                 name: "Members",
+                nameUnreadable: false,
                 sortOrder: 0,
                 stateHash: "hash-m1",
                 stateVersion: 2,

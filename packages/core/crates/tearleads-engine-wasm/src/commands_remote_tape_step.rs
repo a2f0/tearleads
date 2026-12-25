@@ -136,7 +136,7 @@ impl WasmSyncRuntime {
     ) -> Value {
         push_invalidation_effect(effects, invalidate_slices);
         if invalidate_slices.contains(&"org-manager") {
-            self.plan_leave_request_checks(host);
+            self.plan_organization_checks(host);
         }
         if ok
             && matches!(

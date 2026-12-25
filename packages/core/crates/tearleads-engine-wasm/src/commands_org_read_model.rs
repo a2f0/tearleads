@@ -4,6 +4,7 @@
 #[cfg(test)]
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::group_names::{StoredGroupName, list_group_names};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, load_org_data_usage_snapshot, read_org_sync_pause_state,
 };
@@ -52,9 +53,30 @@ pub(crate) struct OrgReadModelCore {
     pub(crate) state: Option<OrgReadModelStateRow>,
     pub(crate) directory_users: Vec<OrgDirectoryUserRow>,
     pub(crate) groups: Vec<OrgGroupRow>,
+    /// What this device has read of the names of custom groups, by group ID.
+    pub(crate) group_names: StringMap<StoredGroupName>,
     pub(crate) group_members: Vec<OrgGroupMemberRow>,
     pub(crate) grants: Vec<OrgContainerGrantRow>,
     pub(crate) data_usage: Option<OrganizationDataUsageSnapshot>,
+}
+
+impl OrgReadModelCore {
+    /// The name to show for `group`, and whether nobody can read the one in its
+    /// current state. While a newer state is unread, the last name stays.
+    pub(crate) fn shown_name(&mut self, group: &OrgGroupRow) -> (String, bool) {
+        if group.is_builtin {
+            // The server may have called it a custom one before.
+            return (group.name.clone(), false);
+        }
+        let state_hash = group.verified_state.as_ref().map(|it| &it.state_hash);
+        match self.group_names.remove(&group.group_id) {
+            Some(StoredGroupName {
+                name: Some(name), ..
+            }) => (name, false),
+            Some(stored) => (String::new(), Some(&stored.state_hash) == state_hash),
+            None => (group.name.clone(), false),
+        }
+    }
 }
 
 /// Lists all organizations visible in local SQLite (`organization_read_model_state`,
@@ -198,6 +220,10 @@ pub(crate) fn get_org_read_model_core<H: EngineHostCallbacks>(
     let directory_users =
         load_org_directory_users(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
     let groups = load_org_groups(&mut storage, org_id).map_err(crate::cmd_errors::repo_err)?;
+    let group_names = list_group_names(&mut storage, org_id)
+        .map_err(crate::cmd_errors::repo_err)?
+        .into_iter()
+        .map(|stored| (stored.group_id.clone(), stored));
     let group_members =
         load_org_group_members(&mut storage, org_id, None).map_err(crate::cmd_errors::repo_err)?;
     let grants =
@@ -216,6 +242,7 @@ pub(crate) fn get_org_read_model_core<H: EngineHostCallbacks>(
         state,
         directory_users,
         groups,
+        group_names: StringMap::from_iter(group_names),
         group_members,
         grants,
         data_usage,
@@ -295,11 +322,15 @@ pub(crate) fn cmd_get_org_read_model<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let rm = get_org_read_model_core(
+    let mut rm = get_org_read_model_core(
         host,
         req_str(params, "organizationId")?,
         opt_str(params, "requesterUserId")?,
     )?;
+    let mut groups = std::mem::take(&mut rm.groups);
+    for group in &mut groups {
+        group.name = rm.shown_name(group).0;
+    }
     let state_json = rm.state.map(|s| {
         json!({
             "organizationId": s.organization_id, "cursor": s.cursor,
@@ -313,7 +344,7 @@ pub(crate) fn cmd_get_org_read_model<H: EngineHostCallbacks>(
         })
     });
     let (dir_json, groups_json, members_json, grants_json) =
-        encode_org_read_model_lanes(rm.directory_users, rm.groups, rm.group_members, rm.grants);
+        encode_org_read_model_lanes(rm.directory_users, groups, rm.group_members, rm.grants);
     let usage_json = rm.data_usage.map(|u| {
         json!({
             "projectionVersion": u.projection_version, "blobCount": u.blob_count,

@@ -15,6 +15,7 @@ service EngineSyncService {
   rpc SyncRefreshRootLane(SyncRefreshRootLaneRequest) returns (SyncRefreshRootLaneResponse);
   rpc SyncRequestDocumentSync(SyncRequestDocumentSyncRequest) returns (SyncRequestDocumentSyncResponse);
   rpc SyncRequestAttachmentSync(SyncRequestAttachmentSyncRequest) returns (SyncRequestAttachmentSyncResponse);
+  rpc SyncWantGroupNames(SyncWantGroupNamesRequest) returns (SyncWantGroupNamesResponse);
   rpc SyncPullDocumentPage(SyncPullDocumentPageRequest) returns (SyncPullDocumentPageResponse);
   rpc SyncFetchPurgeProof(SyncFetchPurgeProofRequest) returns (SyncFetchPurgeProofResponse);
   rpc SyncListDocumentAttachments(SyncListDocumentAttachmentsRequest) returns (SyncListDocumentAttachmentsResponse);
@@ -178,6 +179,16 @@ message SyncRequestAttachmentSyncRequest {
 }
 
 message SyncRequestAttachmentSyncResponse {
+  SyncStatus status = 1;
+}
+
+// The host shows the group names of an organization. From now on sync reads those
+// that are missing or have changed, until this user signs out.
+message SyncWantGroupNamesRequest {
+  string organization_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message SyncWantGroupNamesResponse {
   SyncStatus status = 1;
 }
 

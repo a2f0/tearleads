@@ -164,7 +164,8 @@ pub struct OrgGroupRow {
     pub group_id: String,
     /// Server-assigned display order.
     pub sort_order: i64,
-    /// Display name (preserved across catalog refreshes when unchanged).
+    /// Name of a built-in group. A custom group's is empty here, and stored in
+    /// `organization_group_names` once this device has read it.
     pub name: String,
     /// ISO-8601 creation timestamp.
     pub created_at: String,

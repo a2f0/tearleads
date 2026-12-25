@@ -97,8 +97,7 @@ function toGroupSummary(
     groupId: group.groupId,
     isBuiltin: group.isBuiltin,
     name: resolveEngineGroupName(group, memberGroupId),
-    // Only opening the signed name tells, which the name hydration does.
-    nameUnreadable: false,
+    nameUnreadable: group.nameUnreadable,
     organizationId,
   };
 }
