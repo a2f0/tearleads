@@ -86,10 +86,7 @@ export function resolveStoragePersistencePolicy(
 }
 
 export type RequestPersistentStorageResult =
-  | "persisted"
-  | "not-persisted"
-  | "unsupported"
-  | "not-requested";
+  "persisted" | "not-persisted" | "unsupported" | "not-requested";
 
 /**
  * Ask the browser to make this origin's storage durable so OPFS data (the

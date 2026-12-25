@@ -3,7 +3,9 @@
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::identity_pins::{
+    get_trusted_user_identity_pin, is_device_chain_scope,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -158,7 +160,7 @@ impl ResolvedRotationTrust {
 fn unless_about_root_keys(err: SyncError) -> SyncError {
     match err {
         SyncError::Repo(RepoError::EquivocationDetected { ref scope, .. })
-            if !scope.starts_with("user_device_chain:") =>
+            if !is_device_chain_scope(scope) =>
         {
             SyncError::Protocol(err.to_string())
         }

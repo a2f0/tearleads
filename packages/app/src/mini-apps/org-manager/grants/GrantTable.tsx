@@ -37,11 +37,7 @@ import type { OrgManagerGrantRouteRef } from "../routes";
 import type { NamedGrant } from "./namedGrants";
 
 type GrantTableColumnId =
-  | "principal"
-  | "container"
-  | "access"
-  | "updated"
-  | "action";
+  "principal" | "container" | "access" | "updated" | "action";
 type GrantDataColumnId = Exclude<GrantTableColumnId, "action">;
 
 // The data columns without the trailing inline "action" (Revoke) column, used

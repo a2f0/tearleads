@@ -68,8 +68,9 @@ Sharing the folder with the same person again is the exception, and the model
 does not have it. The share names their newest key, which hides that the
 folder's key is wrapped for an older one. So the new key comes first there
 ([`folder_for_share`](../../../packages/core/crates/tearleads-engine/src/sync/folder_key_share.rs)),
-and without it only less access is granted. Nobody is stuck by that: a refused
-share leaves the folder as it was, and writes go on.
+and without it only less access is granted, if the person's devices could be read.
+Nobody is stuck by that: a refused share leaves the folder as it was, and writes
+go on.
 
 ## Properties
 

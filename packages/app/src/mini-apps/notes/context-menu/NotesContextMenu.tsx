@@ -8,8 +8,7 @@ import { useMiniAppListContextMenu } from "../../shared/list-panel/useMiniAppLis
 import { NOTES_LABELS } from "../labels";
 
 export type NotesContextMenuTarget =
-  | { kind: "area" }
-  | { kind: "note"; noteId: string };
+  { kind: "area" } | { kind: "note"; noteId: string };
 
 export type NotesContextMenuState = ContextMenuState<NotesContextMenuTarget>;
 

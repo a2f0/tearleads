@@ -2,8 +2,7 @@ import { validator } from "hono/validator";
 import type { SafeParseSchema } from "./schema";
 
 type QueryParamsErrorMessage =
-  | string
-  | ((schemaMessage: string | undefined) => string);
+  string | ((schemaMessage: string | undefined) => string);
 
 function firstQueryValues(value: unknown): unknown {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {

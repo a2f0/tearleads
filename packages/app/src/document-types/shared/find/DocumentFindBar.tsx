@@ -15,10 +15,7 @@ import "./DocumentFindBar.css";
 import type { DocumentFindOpenOptions } from "./documentFindMachine";
 
 export type DocumentFindCloseReason =
-  | "bar-close"
-  | "bar-escape"
-  | "editor-escape"
-  | "toolbar-toggle";
+  "bar-close" | "bar-escape" | "editor-escape" | "toolbar-toggle";
 
 /**
  * A bar in a host pane's header: a search box that stays while Find is closed

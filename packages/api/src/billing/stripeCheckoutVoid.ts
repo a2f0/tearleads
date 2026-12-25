@@ -65,9 +65,7 @@ const checkoutSessionSchema = z.looseObject({
 });
 
 type StaleCheckoutSessionOutcome =
-  | "conflict"
-  | "retired"
-  | "return_url_mismatch";
+  "conflict" | "retired" | "return_url_mismatch";
 
 interface StaleCheckoutInput {
   readonly customerId: string;

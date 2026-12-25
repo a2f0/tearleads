@@ -16,14 +16,10 @@ import {
 } from "../../shared/writeQueueLabels";
 
 export type WriteQueueDiscardMode =
-  | "local-edits"
-  | "local-copy"
-  | "blocked-folder";
+  "local-edits" | "local-copy" | "blocked-folder";
 
 export type WriteQueueConfirmMode =
-  | WriteQueueDiscardMode
-  | "cancel-move"
-  | "confirm-place";
+  WriteQueueDiscardMode | "cancel-move" | "confirm-place";
 
 const DISCARD_LABELS = {
   "blocked-folder": "writeQueueDiscardBlockedFolder",

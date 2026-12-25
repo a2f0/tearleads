@@ -23,8 +23,7 @@ export function formatRootTimestamp(
 
 /** A listing filter; `fingerprint` may be any long enough leading part. */
 export type RootIdentityFilter =
-  | { readonly fingerprint: string }
-  | { readonly userId: string };
+  { readonly fingerprint: string } | { readonly userId: string };
 
 const FINGERPRINT_PREFIX_PATTERN = new RegExp(
   `^[0-9a-f]{${MIN_ROOT_FINGERPRINT_PREFIX_LENGTH},64}$`,

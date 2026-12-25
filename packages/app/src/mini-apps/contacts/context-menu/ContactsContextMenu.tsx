@@ -18,8 +18,7 @@ import { CONTACTS_LABELS } from "../labels";
 import type { ContactEntries } from "../types";
 
 export type ContactsContextMenuTarget =
-  | { kind: "area" }
-  | { contactId: string; kind: "contact" };
+  { kind: "area" } | { contactId: string; kind: "contact" };
 
 export type ContactsContextMenuState =
   ContextMenuState<ContactsContextMenuTarget>;

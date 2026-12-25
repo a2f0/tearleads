@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { KeyingVerificationError } from "../keying/core/verificationError";
 import { computeUserIdentityBundleFingerprint } from "./userIdentityBundle";
 
@@ -56,7 +56,7 @@ test("identity bundle fingerprint escapes text exactly as JSON.stringify does", 
 
 test("identity bundle fingerprint matches the documented tuple for any well-formed input", async () => {
   await fc.assert(
-    fc.asyncProperty(
+    fc.property(
       fc.string({ unit: "binary", maxLength: 40 }),
       fc.string({ unit: "binary", maxLength: 40 }),
       fc.uint8Array({ maxLength: 64 }),

@@ -1,10 +1,11 @@
+# Neither role sets `ttl`, so neither expires. Newer PlanetScale providers read
+# "never" back as null, so a configured 0 would make them replace both logins.
 resource "planetscale_postgres_branch_role" "runtime" {
   organization    = data.planetscale_postgres_branch.main.organization
   database        = data.planetscale_postgres_branch.main.database
   branch          = data.planetscale_postgres_branch.main.name
   name            = "tearleads-runtime"
   inherited_roles = ["pg_read_all_data", "pg_write_all_data"]
-  ttl             = 0
 }
 
 resource "planetscale_postgres_branch_role" "migrations" {
@@ -13,7 +14,6 @@ resource "planetscale_postgres_branch_role" "migrations" {
   branch          = data.planetscale_postgres_branch.main.name
   name            = "tearleads-migrations"
   inherited_roles = ["postgres"]
-  ttl             = 0
 }
 
 # Consumed by packages/api/scripts/deployApi.sh, which runs migrations with

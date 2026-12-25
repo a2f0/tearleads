@@ -67,9 +67,7 @@ export type AppliedInterest = {
 } | null;
 
 type ClientMessageAction =
-  | Exclude<AppliedInterest, null>
-  | OrganizationInterestDeclaration
-  | null;
+  Exclude<AppliedInterest, null> | OrganizationInterestDeclaration | null;
 
 function containerInterestAction(
   kind: Exclude<AppliedInterest, null>["kind"],

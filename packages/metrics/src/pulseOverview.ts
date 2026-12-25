@@ -28,6 +28,7 @@ import {
   formatMetricValue,
   formatNumber,
   formatSignedPercent,
+  latestIso,
 } from "./web";
 
 const STALE_LAG_HOURS = 48;
@@ -378,9 +379,7 @@ function buildCiCard(
   const primary = ciTimings ? pickPrimaryWorkflow(ciTimings) : undefined;
   const generatedAt =
     ciTimings && delivery
-      ? ciTimings.generatedAt > delivery.generatedAt
-        ? ciTimings.generatedAt
-        : delivery.generatedAt
+      ? latestIso(ciTimings.generatedAt, delivery.generatedAt)
       : (ciTimings?.generatedAt ?? delivery?.generatedAt ?? referenceIso);
   if (primary && primary.totals.wallP50Ms !== null) {
     const timed = primary.daily.filter((d) => d.wallP50Ms !== null);

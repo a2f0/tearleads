@@ -14,5 +14,4 @@ export interface OrgManagerOpenGrantMessage {
 }
 
 export type OrgManagerMiniAppMessage =
-  | OrgManagerOpenGrantMessage
-  | OrgManagerOpenGroupMessage;
+  OrgManagerOpenGrantMessage | OrgManagerOpenGroupMessage;
