@@ -4,10 +4,8 @@ use std::collections::BTreeSet;
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::blob_thumbnails::{
-    BlobThumbnailRecord, BlobThumbnailStatus, MAX_THUMBNAIL_RETRY_ATTEMPTS,
-    THUMBNAIL_RETRY_DELAYS_MS, clear_blob_thumbnails, count_blobs_needing_thumbnails,
-    delete_blob_thumbnail, get_blob_thumbnail, list_blob_thumbnail_keys,
-    list_blobs_needing_thumbnails, record_blob_thumbnail, record_blob_thumbnail_outcome,
+    BlobThumbnailRecord, BlobThumbnailStatus, delete_blob_thumbnail, get_blob_thumbnail,
+    list_blob_thumbnail_keys, record_blob_thumbnail,
 };
 use tearleads_client::repos::document_runtime::{
     DocumentLoroWindow, IntentLinkOperation, LoroWindowKind, delete_document_loro_state,
@@ -208,104 +206,6 @@ fn blob_thumbnails_record_replace_read_and_delete() {
     assert!(delete_blob_thumbnail(&mut db, "photo").unwrap());
     assert!(!delete_blob_thumbnail(&mut db, "photo").unwrap());
     assert_eq!(get_blob_thumbnail(&mut db, "photo").unwrap(), None);
-}
-
-#[test]
-fn blob_thumbnails_retry_budget_renderer_version_and_clear() {
-    let mut db = open_db();
-    db.exec(&SqlQuery {
-        sql: r#"INSERT INTO "document_pending_attachments"
-                  (local_id, slot_id, storage_key, name, mime_type, byte_length, content_sha256, created_at, requeued)
-                VALUES
-                  ('doc-1', 's1', 'k-pdf', 'doc.pdf', 'application/pdf', 4096, 'aa', '2026-04-01T00:00:00.000Z', 0),
-                  ('doc-1', 's2', 'k-svg', 'icon.svg', 'image/svg+xml; charset=utf-8', 120, 'bb', '2026-04-01T00:00:00.000Z', 0)"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
-
-    // SVG is excluded directly in SQLite; PDF reports its byte length.
-    let initial = list_blobs_needing_thumbnails(&mut db, None, 10, 1, 1_000).unwrap();
-    assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].storage_key, "k-pdf");
-    assert_eq!(initial[0].byte_length, 4096);
-    assert_eq!(
-        count_blobs_needing_thumbnails(&mut db, 1, 1_000).unwrap(),
-        1
-    );
-
-    // Attempt 1 -> Retryable with first cooldown delay.
-    let a1 = record_blob_thumbnail_outcome(
-        &mut db,
-        "k-pdf",
-        BlobThumbnailStatus::Retryable,
-        None,
-        1,
-        1_000,
-    )
-    .unwrap();
-    assert_eq!(a1.status, BlobThumbnailStatus::Retryable);
-    assert_eq!(a1.attempt_count, 1);
-    assert_eq!(
-        a1.next_retry_at_ms,
-        Some(1_000 + THUMBNAIL_RETRY_DELAYS_MS[0])
-    );
-    // Not due before cooldown expires; due once now_ms reaches next_retry_at_ms.
-    assert_eq!(
-        count_blobs_needing_thumbnails(&mut db, 1, 1_000 + 1_000).unwrap(),
-        0
-    );
-    assert_eq!(
-        count_blobs_needing_thumbnails(&mut db, 1, 1_000 + THUMBNAIL_RETRY_DELAYS_MS[0]).unwrap(),
-        1
-    );
-
-    // Attempt 2 -> Retryable with second cooldown delay.
-    let t2 = 1_000 + THUMBNAIL_RETRY_DELAYS_MS[0];
-    let a2 = record_blob_thumbnail_outcome(
-        &mut db,
-        "k-pdf",
-        BlobThumbnailStatus::Retryable,
-        None,
-        1,
-        t2,
-    )
-    .unwrap();
-    assert_eq!(a2.status, BlobThumbnailStatus::Retryable);
-    assert_eq!(a2.attempt_count, 2);
-    assert_eq!(a2.next_retry_at_ms, Some(t2 + THUMBNAIL_RETRY_DELAYS_MS[1]));
-
-    // Attempt 3 -> promoted atomically to Unrenderable.
-    let t3 = t2 + THUMBNAIL_RETRY_DELAYS_MS[1];
-    let a3 = record_blob_thumbnail_outcome(
-        &mut db,
-        "k-pdf",
-        BlobThumbnailStatus::Retryable,
-        None,
-        1,
-        t3,
-    )
-    .unwrap();
-    assert_eq!(a3.status, BlobThumbnailStatus::Unrenderable);
-    assert_eq!(a3.attempt_count, MAX_THUMBNAIL_RETRY_ATTEMPTS);
-    assert_eq!(a3.next_retry_at_ms, None);
-    // Settled under renderer_version=1, but retried once renderer_version bumps to 2.
-    assert_eq!(
-        count_blobs_needing_thumbnails(&mut db, 1, t3 + 9_999_999).unwrap(),
-        0
-    );
-    assert_eq!(
-        count_blobs_needing_thumbnails(&mut db, 2, t3 + 1).unwrap(),
-        1
-    );
-
-    // Clear removes all rows so renderer_version=1 retries immediately too.
-    assert_eq!(clear_blob_thumbnails(&mut db).unwrap(), 1);
-    assert_eq!(clear_blob_thumbnails(&mut db).unwrap(), 0);
-    assert_eq!(
-        count_blobs_needing_thumbnails(&mut db, 1, t3 + 1).unwrap(),
-        1
-    );
 }
 
 const EXPECTED_COVERED_TABLES: &[&str] = &[

@@ -172,6 +172,15 @@ pub fn record_blob_thumbnail_outcome<S: StoragePort + ?Sized>(
         },
         BlobThumbnailStatus::Retryable => {
             let previous = get_blob_thumbnail(storage, storage_key)?;
+            if let Some(prev) = previous.as_ref()
+                && matches!(
+                    prev.status,
+                    BlobThumbnailStatus::Ready | BlobThumbnailStatus::Unrenderable
+                )
+                && prev.renderer_version >= renderer_version
+            {
+                return Ok(prev.clone());
+            }
             let attempt_count = match previous {
                 Some(prev)
                     if prev.status == BlobThumbnailStatus::Retryable
@@ -232,6 +241,27 @@ pub fn get_blob_thumbnail<S: StoragePort + ?Sized>(
         attempt_count: req_u32(row, "attempt_count")?,
         next_retry_at_ms: opt_i64(row, TABLE, "next_retry_at_ms")?,
     }))
+}
+
+/// Marks a `ready` row non-ready (`retryable`, immediately due) before its
+/// derived thumbnail files are deleted, so a crash or I/O failure mid-delete
+/// never leaves a `ready` row pointing at missing files while still tracking
+/// the key for retry or cache clearing.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn mark_blob_thumbnail_non_ready<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    storage_key: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"UPDATE "blob_thumbnails"
+           SET status = 'retryable', mime_type = NULL, next_retry_at_ms = NULL
+           WHERE storage_key = ?1 AND status = 'ready'"#,
+        vec![SqlValue::Text(storage_key.to_owned())],
+    )?;
+    Ok(res.rows_affected > 0)
 }
 
 /// Forgets a source's thumbnail outcome; returns whether a row was removed.

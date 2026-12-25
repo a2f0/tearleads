@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
+use tearleads_client::repos::blob_thumbnails::{
+    blob_thumbnail_storage_keys, delete_blob_thumbnail, mark_blob_thumbnail_non_ready,
+};
 use tearleads_client::repos::documents::{
     delete_document_local_records, get_document, get_document_projection,
     is_storage_key_referenced_by_any_attachment,
@@ -169,9 +172,17 @@ fn delete_document_with_store<H: EngineHostCallbacks>(
     let mut purged_blob_count = 0_u64;
     let mut failed_blob_keys = Vec::new();
     if let Some(ref mut blobs) = blob_store {
+        let mut storage = HostStoragePort::new(host);
         for key in &unreferenced_keys {
             if blobs.delete_blob(key).is_ok() {
                 purged_blob_count = purged_blob_count.saturating_add(1);
+                let _ = mark_blob_thumbnail_non_ready(&mut storage, key);
+                let all_thumbs_deleted = blob_thumbnail_storage_keys(key)
+                    .iter()
+                    .all(|thumb_key| blobs.delete_blob(thumb_key).is_ok());
+                if all_thumbs_deleted {
+                    let _ = delete_blob_thumbnail(&mut storage, key);
+                }
             } else {
                 failed_blob_keys.push(key.clone());
             }

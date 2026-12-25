@@ -5,10 +5,12 @@
 use tearleads_client::repos::blob_thumbnails::{
     BlobThumbnailCandidate, BlobThumbnailRecord, BlobThumbnailStatus, blob_thumbnail_storage_keys,
     clear_blob_thumbnails, count_blobs_needing_thumbnails, delete_blob_thumbnail,
-    list_blob_thumbnail_keys, list_blobs_needing_thumbnails, record_blob_thumbnail_outcome,
+    list_blob_thumbnail_keys, list_blobs_needing_thumbnails, mark_blob_thumbnail_non_ready,
+    record_blob_thumbnail_outcome,
 };
 use tearleads_engine::blobs::BlobStorePort;
 
+use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -45,23 +47,24 @@ pub(crate) fn record_blob_thumbnail_core<H: EngineHostCallbacks>(
     .map_err(crate::cmd_errors::repo_err)
 }
 
-fn delete_thumbnail_blobs_best_effort<H: EngineHostCallbacks>(
-    host: &H,
-    state: &WasmEngineState,
-    storage_keys: &[impl AsRef<str>],
-) {
-    if storage_keys.is_empty() {
-        return;
-    }
-    if let Ok(enc) = state.resolve_blob_encryption_raw(None)
-        && let Ok(mut blobs) = enc.open_store(host)
-    {
-        for key in storage_keys {
-            for thumb_key in blob_thumbnail_storage_keys(key.as_ref()) {
-                let _ = blobs.delete_blob(&thumb_key);
-            }
+fn remove_one_thumbnail<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    blobs: Option<&mut HostEncryptedBlobStore<'_, H>>,
+    storage_key: &str,
+) -> Result<bool, (&'static str, String)> {
+    if let Some(blobs) = blobs {
+        // Mark non-ready before deleting files so a crash or delete failure
+        // neither leaves a ready row pointing at missing files nor drops the
+        // row that tracks remaining files.
+        let _ = mark_blob_thumbnail_non_ready(storage, storage_key)
+            .map_err(crate::cmd_errors::repo_err)?;
+        for thumb_key in blob_thumbnail_storage_keys(storage_key) {
+            blobs
+                .delete_blob(&thumb_key)
+                .map_err(crate::cmd_errors::blob_err)?;
         }
     }
+    delete_blob_thumbnail(storage, storage_key).map_err(crate::cmd_errors::repo_err)
 }
 
 pub(crate) fn delete_blob_thumbnail_core<H: EngineHostCallbacks>(
@@ -69,19 +72,38 @@ pub(crate) fn delete_blob_thumbnail_core<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     storage_key: &str,
 ) -> Result<bool, (&'static str, String)> {
-    delete_thumbnail_blobs_best_effort(host, state, &[storage_key]);
+    let mut blobs = state.open_installed_blob_store(host)?;
     let mut storage = HostStoragePort::new(host);
-    delete_blob_thumbnail(&mut storage, storage_key).map_err(crate::cmd_errors::repo_err)
+    remove_one_thumbnail(&mut storage, blobs.as_mut(), storage_key)
 }
 
 pub(crate) fn clear_blob_thumbnails_core<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,
 ) -> Result<u64, (&'static str, String)> {
+    let mut blobs = state.open_installed_blob_store(host)?;
     let mut storage = HostStoragePort::new(host);
+    if blobs.is_none() {
+        return clear_blob_thumbnails(&mut storage).map_err(crate::cmd_errors::repo_err);
+    }
     let keys = list_blob_thumbnail_keys(&mut storage).map_err(crate::cmd_errors::repo_err)?;
-    delete_thumbnail_blobs_best_effort(host, state, &keys);
-    clear_blob_thumbnails(&mut storage).map_err(crate::cmd_errors::repo_err)
+    let mut cleared = 0_u64;
+    let mut first_err: Option<(&'static str, String)> = None;
+    for key in &keys {
+        match remove_one_thumbnail(&mut storage, blobs.as_mut(), key) {
+            Ok(true) => cleared = cleared.saturating_add(1),
+            Ok(false) => {}
+            Err(err) => {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+    }
+    if let Some(err) = first_err {
+        return Err(err);
+    }
+    Ok(cleared)
 }
 
 pub(crate) fn list_blobs_needing_thumbnails_core<H: EngineHostCallbacks>(
@@ -231,3 +253,7 @@ mod json_cmds {
         Ok(json!({ "candidates": encoded, "totalCount": total_count }))
     }
 }
+
+#[cfg(test)]
+#[path = "tests_thumbnails.rs"]
+mod tests;

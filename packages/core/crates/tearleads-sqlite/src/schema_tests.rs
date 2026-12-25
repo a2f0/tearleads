@@ -258,6 +258,13 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         assert!(thumb_cols.contains(&"renderer_version".to_owned()));
         assert!(thumb_cols.contains(&"attempt_count".to_owned()));
         assert!(thumb_cols.contains(&"next_retry_at_ms".to_owned()));
+        let migrated =
+            tearleads_client::repos::blob_thumbnails::get_blob_thumbnail(&mut conn, "legacy-key")
+                .unwrap()
+                .unwrap();
+        assert_eq!(migrated.renderer_version, 0);
+        assert_eq!(migrated.attempt_count, 0);
+        assert_eq!(migrated.next_retry_at_ms, None);
     }
 
     // 4. Case-insensitive uppercase "DOCUMENTS" table migrates cleanly.

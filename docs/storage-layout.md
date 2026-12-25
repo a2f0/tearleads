@@ -158,18 +158,19 @@ use the same encrypted format under the namespace's own key
 any other, so thumbnails get their own `<sha256(namespace)>` directory.
 
 The device-local `blob_thumbnails` table records, per source key, whether its
-thumbnails are `ready` (with their encoding) or the source is `unrenderable`
-(too large, of a type that gets none, or the host could not draw it), so
-neither is drawn again. Backups skip the table and the namespace. The SDK
-queues thumbnails when it commits an upload or a download and draws them in
-the background. A backfill pass draws
-every held source without a row when a database opens or the setting is turned
-on. Turning the setting off stops drawing and keeps what was drawn. Reclaiming
-an orphaned source deletes its thumbnails and row under the same per-blob lock
+thumbnails are `ready` (with their encoding), `retryable` (a transient failure
+with `attempt_count` and cooldown `next_retry_at_ms`, promoted to
+`unrenderable` after three attempts), or `unrenderable` (refused by the
+renderer or retries exhausted under `renderer_version`), so neither `ready` nor
+settled `unrenderable` entries are redrawn until the renderer version bumps or
+the cache is cleared. Backups skip the table and thumbnails; committing a
+backup restore clears `blob_thumbnails` and removes prior thumbnail files so
+restored attachments are redrawn fresh. Reclaiming an orphaned source or
+purging a document's unreferenced blobs removes its thumbnail files and row
 ([`blob_thumbnails.rs`](../packages/core/crates/tearleads-client/src/repos/blob_thumbnails.rs)).
-Nothing else refers to them, so deleting the namespace and the table's rows
-clears the cache without losing data, and the next backfill draws it again.
-Hosts without a renderer, such as the CLI, draw none.
+Nothing else refers to them, so clearing the cache loses no data and the next
+backfill draws them again. Hosts without a renderer, such as the CLI, draw
+none.
 
 ### Co-located Rust engine worker dual-pack blobs
 

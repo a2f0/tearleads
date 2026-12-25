@@ -69,11 +69,16 @@ While it is on and a renderer is present:
 
 Turning the setting off stops drawing and aborts a running pass. Thumbnails
 already drawn are kept and still read. A source the renderer refuses, or
-whose type gets no thumbnail, is recorded as unrenderable and not tried again;
-a renderer or store that throws leaves no record, so the next pass tries
-again.
-They stay on the device until log-out, also when the engine deletes the
-attachment as [a file that nothing uses](../../sync/orphan-and-container-recovery.md#attachment-files-that-nothing-uses).
+whose type gets no thumbnail, is recorded as `unrenderable` under the current
+`renderer_version` and not tried again until the renderer version bumps or the
+cache is cleared; transient failures can be recorded as `retryable` with a
+bounded retry budget (three attempts with cooldown) before settling as
+`unrenderable`. Reclaiming an orphaned attachment, purging a document's
+unreferenced blobs, or restoring a backup removes the affected thumbnail files
+and `blob_thumbnails` rows
+([`local_files.rs`](../../../packages/core/crates/tearleads-engine/src/sync/attachments/local_files.rs),
+[`commands_doc_lifecycle.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_doc_lifecycle.rs),
+[`pipeline.rs`](../../../packages/core/crates/tearleads-engine/src/backup/pipeline.rs)).
 
 ## Logs and profiling
 
