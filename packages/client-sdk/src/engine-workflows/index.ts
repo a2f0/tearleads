@@ -346,7 +346,6 @@ export {
   projectEngineGroupMembers,
   projectEngineUserDetail,
 } from "./org/engineOrgReadModelAdapter";
-export { collectEnginePolicySigners } from "./org/enginePolicyResolution";
 export {
   type RecoverEnginePurgedOrganizationInput,
   recoverEnginePurgedOrganization,

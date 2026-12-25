@@ -323,6 +323,13 @@ pub(crate) fn keep_yield_precommit<S: StoragePort + ?Sized>(
             )
         }
         YieldPrecommit::GroupChange(row) => {
+            // What an earlier run saved goes out again. It stays saved until this run ends,
+            // which knows then what became of it.
+            if replay.group_change.is_none()
+                && get_principal_mutation_journal(storage, &row.scope_id)?.as_ref() == Some(&**row)
+            {
+                return Ok(());
+            }
             run_in_commit_savepoint(storage, |tx| {
                 // An attempt that was refused may have been authored again.
                 if let Some(kept) = replay.group_change.as_deref() {

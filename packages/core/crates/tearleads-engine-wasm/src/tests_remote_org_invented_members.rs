@@ -94,17 +94,13 @@ impl Installs {
     /// Alice's device reads the Members of Eve's organization, who name a false Bob.
     fn read_eves_organization(&mut self) {
         let server = eves_organization(&self.device.fx.alice, &false_bob());
-        let eve = gen_keys(0xa1);
+        gen_keys(0xa1).verify_as(&self.device.host, EVE_ID);
         let read = json!({
             "operation": "loadPolicyHistoryPage",
             "organizationId": EVES_ORG,
             "principalType": "group",
             "principalId": EVES_MEMBERS,
             "pinnedStateHash": served_policy(&server, EVES_MEMBERS)["currentState"]["stateHash"],
-            "signers": [{
-                "userId": EVE_ID,
-                "signingPublicKeyBase64": encode_canonical_base64(&eve.verify_key),
-            }],
         });
         let Groups { host, state, .. } = &mut self.device;
         let mut next = call_ok(host, state, "remoteOrgWorkflow", &read);
