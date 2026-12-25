@@ -186,9 +186,15 @@ test("the real Contacts is found if a listing was on its way as the false one wa
   install.setOnline(true);
   contact.updateRuntime(install.sdk.documents.workflowRuntime(shared.id));
   await signer.wait();
-  // A live connection asks for this too, but if it fails at first, the next one waits
-  // for the answer that is held here.
-  await install.engine.dispatch({ method: "syncNow", parentId: root.id });
+  // The live connection normally brings this listing. If its first attempt fails, the
+  // next one waits for the answer about the signer that is held above, so the test asks
+  // itself. Not earlier: a second listing in the queue would do what this test expects
+  // of the device.
+  await listing
+    .wait(5_000)
+    .catch(() =>
+      install.engine.dispatch({ method: "syncNow", parentId: root.id }),
+    );
   await listing.wait();
   expect(hasStoredRole(install, slot, shared.id)).toBe(true);
   signer.release();
