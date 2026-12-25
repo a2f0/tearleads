@@ -5,12 +5,32 @@ import type {
   EngineSliceView,
   EngineWasmSyncStatus,
 } from "@tearleads/client-sdk";
-import { subscribeEngineSliceUpdates } from "@tearleads/client-sdk/engine-workflows";
+import {
+  subscribeEngineSliceInvalidations,
+  subscribeEngineSliceUpdates,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useState } from "react";
 import { useEngineSliceSnapshot } from "../sdk/useTearleadsSubscription";
 import { useIdentityEngineClient } from "./useIdentityEngineClient";
 
 export { subscribeEngineSliceUpdates };
+
+/**
+ * Subscribes to engine changes that can alter listed documents, containers, or
+ * hydrated attachment/avatar state, ignoring thumbnail-only writes (`explorer`
+ * + `document-session` without `sync-queues`) and empty sync status ticks
+ * (`runtime` + `sync-queues` + `system-monitor` without `explorer`).
+ */
+export function subscribeEngineDocumentListChanges(
+  client: EngineClient,
+  onChange: () => void,
+): () => void {
+  return subscribeEngineSliceInvalidations(
+    client,
+    ["sync-queues", "explorer"],
+    onChange,
+  );
+}
 
 export interface OptionalEngineSliceOptions {
   readonly enabled?: boolean | undefined;

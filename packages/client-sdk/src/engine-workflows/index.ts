@@ -259,7 +259,10 @@ export {
   type ShareFailureReason,
   shareFailureReason,
 } from "./engineShareFailure";
-export { subscribeEngineSliceUpdates } from "./engineSliceUpdates";
+export {
+  subscribeEngineSliceInvalidations,
+  subscribeEngineSliceUpdates,
+} from "./engineSliceUpdates";
 export { isEngineSyncRetrying } from "./engineSyncStatus";
 export { WorkflowTimeoutError } from "./engineWorkflowTimeout";
 export {

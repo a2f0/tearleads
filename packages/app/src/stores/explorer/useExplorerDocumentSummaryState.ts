@@ -10,6 +10,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { subscribeEngineDocumentListChanges } from "../../providers/engine/useEngineSlice";
+import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { loadExplorerPlacementSummary } from "./documentPlacementSummary";
@@ -49,7 +51,9 @@ function useTrackedDocumentSummarySubscription(params: {
     setDocumentSummaries,
     tearleads,
   } = params;
+  const engineClient = useIdentityEngineClient();
   const pendingTrackedSummariesRef = useRef(new Map<string, DocumentSummary>());
+  const pendingEngineRefreshRef = useRef(false);
   const flushTrackedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -60,29 +64,37 @@ function useTrackedDocumentSummarySubscription(params: {
   const flushTrackedDocumentSummaries = useCallback(() => {
     flushTrackedTimerRef.current = null;
     const pending = pendingTrackedSummariesRef.current;
-    if (pending.size === 0) {
+    const hasEngineRefresh = pendingEngineRefreshRef.current;
+    pendingEngineRefreshRef.current = false;
+    if (pending.size === 0 && !hasEngineRefresh) {
       return;
     }
 
     const updates = Array.from(pending.values());
     pending.clear();
     setDocumentListRevision((revision) => revision + 1);
-    setDocumentSummaries((currentDocumentSummaries) =>
-      applyTrackedDocumentSummaryUpdates(currentDocumentSummaries, updates),
-    );
+    if (updates.length > 0) {
+      setDocumentSummaries((currentDocumentSummaries) =>
+        applyTrackedDocumentSummaryUpdates(currentDocumentSummaries, updates),
+      );
+    }
   }, [setDocumentListRevision, setDocumentSummaries]);
+
+  const scheduleTrackedFlush = useCallback(() => {
+    if (flushTrackedTimerRef.current === null) {
+      flushTrackedTimerRef.current = setTimeout(
+        flushTrackedDocumentSummaries,
+        TRACKED_SUMMARY_FLUSH_MS,
+      );
+    }
+  }, [flushTrackedDocumentSummaries]);
 
   const mergeTrackedDocumentSummary = useCallback(
     (nextDocument: DocumentSummary) => {
       pendingTrackedSummariesRef.current.set(nextDocument.id, nextDocument);
-      if (flushTrackedTimerRef.current === null) {
-        flushTrackedTimerRef.current = setTimeout(
-          flushTrackedDocumentSummaries,
-          TRACKED_SUMMARY_FLUSH_MS,
-        );
-      }
+      scheduleTrackedFlush();
     },
-    [flushTrackedDocumentSummaries],
+    [scheduleTrackedFlush],
   );
 
   useEffect(() => {
@@ -99,8 +111,30 @@ function useTrackedDocumentSummarySubscription(params: {
         flushTrackedTimerRef.current = null;
       }
       pendingTrackedSummariesRef.current.clear();
+      pendingEngineRefreshRef.current = false;
     };
   }, [containerId, domainScope, mergeTrackedDocumentSummary, tearleads]);
+
+  useEffect(() => {
+    if (!engineClient) {
+      return undefined;
+    }
+    const unsubscribe = subscribeEngineDocumentListChanges(engineClient, () => {
+      pendingEngineRefreshRef.current = true;
+      scheduleTrackedFlush();
+    });
+    return () => {
+      unsubscribe();
+      pendingEngineRefreshRef.current = false;
+      if (
+        pendingTrackedSummariesRef.current.size === 0 &&
+        flushTrackedTimerRef.current !== null
+      ) {
+        clearTimeout(flushTrackedTimerRef.current);
+        flushTrackedTimerRef.current = null;
+      }
+    };
+  }, [engineClient, scheduleTrackedFlush]);
 }
 
 interface ExplorerDocumentSummaryLoadersParams {

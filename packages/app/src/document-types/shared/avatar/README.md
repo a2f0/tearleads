@@ -55,9 +55,11 @@ with galleries through `getDocumentPhotoCapability` in the
 Each time a document is projected, locally or as it syncs in, the Rust
 projector resolves the attachment a list shows: the chosen photo's current
 square crop, else the photo. The SDK stores it in
-`document_avatar_projection`. Explorer's item rows, search rows, and document
-summaries carry it as `avatar` (its storage key, MIME type, and size) once
-its bytes are on this device.
+`document_avatar_projection`. Explorer's item rows, search rows, contact
+summaries, and document summaries carry it as `avatar` (its storage key, MIME
+type, and size) once its bytes are on this device. Explorer lists, Search, and
+the document info header subscribe to engine document/attachment changes so
+newly hydrated avatar bytes appear live without reopening each document.
 
 ## Cost
 

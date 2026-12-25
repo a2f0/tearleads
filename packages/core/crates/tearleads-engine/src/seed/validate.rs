@@ -1,7 +1,7 @@
 //! Strict Continuity schema v8 specification validator matching
 //! `validateSeedSpec.ts` and `validateSeedFolders.ts` rule-for-rule.
 
-use tearleads_client::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
+use tearleads_client::projectors::{ALL_REGISTERED_DOCUMENT_KINDS, avatar_gallery_slot};
 use tearleads_core::canonical::StringSet;
 
 use super::SeedError;
@@ -35,15 +35,10 @@ pub fn is_valid_asset_name(name: &str) -> bool {
 }
 
 /// Returns the photo-gallery slot ID for kinds that support an avatar photo,
-/// matching `APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS[kind].photos?.slotId`.
+/// delegating to the projector's single Rust definition.
 #[must_use]
 pub fn photo_gallery_slot_id(kind: &str) -> Option<&'static str> {
-    match kind {
-        "contact" => Some("contact-photos"),
-        "tool" | "appliance" => Some("equipment-photos"),
-        "vehicle" => Some("vehicle-photos"),
-        _ => None,
-    }
+    avatar_gallery_slot(kind)
 }
 
 /// Validates a parsed [`OrderedJson`] value against the Continuity schema v8

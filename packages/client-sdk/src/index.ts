@@ -345,7 +345,10 @@ export type {
   DocumentSearchContentProjection,
   DocumentSearchProjectionInput,
 } from "./data/documents/documentSearchProjection";
-export type { DocumentSummary } from "./data/documents/documentSummary";
+export type {
+  DocumentListAvatar,
+  DocumentSummary,
+} from "./data/documents/documentSummary";
 export { writerByPeerId } from "./data/documents/editAttribution";
 export {
   ENV_FILE_DOCUMENT_KIND,

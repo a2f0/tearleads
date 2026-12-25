@@ -8,19 +8,19 @@ use tearleads_engine::editing::list_pending_downloads;
 use tearleads_engine::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use tearleads_proto::engine::v1::{
     ClearDownloadHistoryRequest, ClearDownloadHistoryResponse, ConfirmHeldPlaceRequest,
-    ConfirmHeldPlaceResponse, ContactSummary, DigestDocumentFoldersRequest,
-    DigestDocumentFoldersResponse, DigestDocumentsRequest, DigestDocumentsResponse,
-    DismissLocalSyncNoticeRequest, DismissLocalSyncNoticeResponse, DocumentSummary,
-    EngineQueryServiceHandler, FindDocumentSummaryRequest, FindDocumentSummaryResponse,
-    ListAllDocumentsRequest, ListAllDocumentsResponse, ListCalendarSourcesRequest,
-    ListCalendarSourcesResponse, ListContactIdentityCandidatesRequest,
-    ListContactIdentityCandidatesResponse, ListContactsRequest, ListContactsResponse,
-    ListDocumentFinalVoidUpdateIdsRequest, ListDocumentFinalVoidUpdateIdsResponse,
-    ListDownloadHistoryRequest, ListDownloadHistoryResponse, ListItemWindowRequest,
-    ListItemWindowResponse, ListPendingDownloadsRequest, ListPendingDownloadsResponse,
-    ListPendingWritesRequest, ListPendingWritesResponse, LoadDocumentSummaryRequest,
-    LoadDocumentSummaryResponse, QueryCalendarRequest, QueryCalendarResponse, QueryScopeKind,
-    SearchDocumentsRequest, SearchDocumentsResponse,
+    ConfirmHeldPlaceResponse, DigestDocumentFoldersRequest, DigestDocumentFoldersResponse,
+    DigestDocumentsRequest, DigestDocumentsResponse, DismissLocalSyncNoticeRequest,
+    DismissLocalSyncNoticeResponse, DocumentSummary, EngineQueryServiceHandler,
+    FindDocumentSummaryRequest, FindDocumentSummaryResponse, ListAllDocumentsRequest,
+    ListAllDocumentsResponse, ListCalendarSourcesRequest, ListCalendarSourcesResponse,
+    ListContactIdentityCandidatesRequest, ListContactIdentityCandidatesResponse,
+    ListContactsRequest, ListContactsResponse, ListDocumentFinalVoidUpdateIdsRequest,
+    ListDocumentFinalVoidUpdateIdsResponse, ListDownloadHistoryRequest,
+    ListDownloadHistoryResponse, ListItemWindowRequest, ListItemWindowResponse,
+    ListPendingDownloadsRequest, ListPendingDownloadsResponse, ListPendingWritesRequest,
+    ListPendingWritesResponse, LoadDocumentSummaryRequest, LoadDocumentSummaryResponse,
+    QueryCalendarRequest, QueryCalendarResponse, QueryScopeKind, SearchDocumentsRequest,
+    SearchDocumentsResponse,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -29,8 +29,8 @@ use crate::commands_calendar_queries::{
     query_calendar_core,
 };
 use crate::commands_contacts::{
-    ListContactIdentityCandidatesCoreInput, list_contact_identity_candidates_core,
-    load_contact_documents,
+    ListContactIdentityCandidatesCoreInput, encode_contact_summary_proto,
+    list_contact_identity_candidates_core, load_contact_documents,
 };
 use crate::commands_document_digests::{digest_document_folders, digest_documents};
 use crate::commands_document_summaries::with_security;
@@ -339,20 +339,9 @@ impl<H: EngineHostCallbacks> EngineQueryServiceHandler for EngineDispatchCtx<'_,
         Ok(ListContactsResponse {
             contacts: contacts
                 .into_iter()
-                .map(|c| (documents.remove(&c.local_id).unwrap_or_default(), c))
-                .map(|(document, c)| ContactSummary {
-                    local_id: c.local_id,
-                    document_id: c.document_id.or(document.document_id),
-                    effective_access_level: document.effective_access_level,
-                    container_id: c.container_id,
-                    first_name: c.first_name,
-                    last_name: c.last_name,
-                    nickname: c.nickname,
-                    birthday: c.birthday,
-                    user_id: c.user_id,
-                    encapsulation_public_key: c.encapsulation_public_key,
-                    is_self: c.is_self,
-                    updated_at: c.updated_at,
+                .map(|c| {
+                    let document = documents.remove(&c.local_id).unwrap_or_default();
+                    encode_contact_summary_proto(c, document)
                 })
                 .collect(),
         })

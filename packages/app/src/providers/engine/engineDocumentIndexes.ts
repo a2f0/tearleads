@@ -5,6 +5,7 @@ import type {
   EngineClient,
 } from "@tearleads/client-sdk";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import { subscribeEngineDocumentListChanges } from "./useEngineSlice";
 
 const BACKFILL_BATCH_LIMIT = 32;
 const MAX_BACKFILL_BATCHES = 512;
@@ -35,6 +36,7 @@ class EngineDocumentIndexes implements DocumentIndexes {
   private readonly listeners = new Set<() => void>();
   private retainCount = 0;
   private passState: BackfillPassState = { status: "idle" };
+  private unsubscribeChanges: (() => void) | null = null;
   private snapshot: DocumentIndexesSnapshot = {
     calendar: INITIAL_INDEX_SNAPSHOT,
     search: INITIAL_INDEX_SNAPSHOT,
@@ -66,6 +68,16 @@ class EngineDocumentIndexes implements DocumentIndexes {
   readonly retain = (): (() => void) => {
     this.retainCount += 1;
     if (this.retainCount === 1) {
+      this.unsubscribeChanges = subscribeEngineDocumentListChanges(
+        this.client,
+        () => {
+          if (this.retainCount === 0) return;
+          this.publish({
+            revision: this.snapshot.search.revision + 1,
+            state: this.snapshot.search.state,
+          });
+        },
+      );
       this.scheduleRun(undefined, 0);
     }
     let released = false;
@@ -89,6 +101,8 @@ class EngineDocumentIndexes implements DocumentIndexes {
   };
 
   private transitionToIdle(): void {
+    this.unsubscribeChanges?.();
+    this.unsubscribeChanges = null;
     if (this.passState.status === "yielded") {
       clearTimeout(this.passState.timer);
     }

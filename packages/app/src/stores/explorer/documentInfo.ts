@@ -21,6 +21,7 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
+import { subscribeEngineDocumentListChanges } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   type RuntimeSnapshot,
@@ -333,6 +334,23 @@ async function hydrateEngineDocumentBlame(
   };
 }
 
+function useEngineDocumentChangeRevision(
+  engineClient: EngineClient | null,
+): number {
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    if (!engineClient) {
+      return undefined;
+    }
+    return subscribeEngineDocumentListChanges(engineClient, () => {
+      setRevision((current) => current + 1);
+    });
+  }, [engineClient]);
+
+  return revision;
+}
+
 export function useExplorerDocumentInfoLoader(input: {
   readonly appData: Pick<RuntimeSnapshot, "auth" | "state">;
   readonly documentContainerId?: string | null | undefined;
@@ -359,6 +377,7 @@ export function useExplorerDocumentInfoLoader(input: {
     documentKind,
     documentLocalId,
   });
+  const documentChangeRevision = useEngineDocumentChangeRevision(engineClient);
   const refreshKey = documentInfoRefreshKey(
     appData.state.events,
     documentId,
@@ -368,9 +387,10 @@ export function useExplorerDocumentInfoLoader(input: {
 
   return useCallback(
     async (localId: string) => {
-      // The key deliberately participates in callback identity so the mounted
-      // Info panel refreshes for this document's events, not every runtime event.
+      // The keys deliberately participate in callback identity so the mounted
+      // Info panel refreshes on this document's events and hydrated attachments.
       void refreshKey;
+      void documentChangeRevision;
       const remoteInfoMode = isAuthenticated && online ? "if-synced" : "never";
       if (!engineClient) {
         return {
@@ -409,7 +429,14 @@ export function useExplorerDocumentInfoLoader(input: {
       });
       return hydrateEngineDocumentBlame(engineClient, localId, info);
     },
-    [containerContents, engineClient, isAuthenticated, online, refreshKey],
+    [
+      containerContents,
+      documentChangeRevision,
+      engineClient,
+      isAuthenticated,
+      online,
+      refreshKey,
+    ],
   );
 }
 

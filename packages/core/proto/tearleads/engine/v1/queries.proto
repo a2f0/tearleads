@@ -336,6 +336,7 @@ message ContactSummary {
   bool is_self = 10;
   string updated_at = 11;
   optional string effective_access_level = 12;
+  optional DocumentAvatarSummary avatar = 13;
 }
 
 message ListContactsResponse {

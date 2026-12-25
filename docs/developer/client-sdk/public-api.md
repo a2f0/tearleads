@@ -77,6 +77,21 @@ lists the documents that the device holds. Choose by what the caller shows:
 - `digestEngineDocumentFolders` says how many documents each container holds and
   whether they changed, without reading them
   ([fingerprints](device-first/architecture.md#layer-a--localprojectionstore)).
+- Projected list rows and document metadata carry an optional
+  `avatar?: DocumentListAvatar`
+  ([`documentSummary.ts`](../../../packages/client-sdk/src/data/documents/documentSummary.ts),
+  re-exported from `@tearleads/client-sdk`) once the chosen avatar attachment's
+  bytes are on this device: `DocumentSummary`, `ContainerItemRow`,
+  `DocumentSearchDocumentRow`, and `DocumentInfo.local`. Document projector
+  definitions set `readsAttachments?: boolean`
+  ([`documentKindTypes.ts`](../../../packages/client-sdk/src/data/documents/documentKindTypes.ts))
+  when projection needs attachment metadata (such as avatar slot selection).
+- [`subscribeEngineSliceInvalidations`](../../../packages/client-sdk/src/engine-workflows/engineSliceUpdates.ts)
+  (from `@tearleads/client-sdk/engine-workflows`, backed by
+  `EngineClient.onSlicesInvalidated`) lets list, search, and info views observe
+  canonical slice invalidation batches without forcing a `getSliceSnapshot`
+  read, so document writes and hydrated attachments refresh views without
+  triggering on thumbnail-only writes or empty sync status ticks.
 
 ## Local Document Indexes
 

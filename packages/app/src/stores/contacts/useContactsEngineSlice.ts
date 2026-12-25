@@ -5,16 +5,33 @@ import type {
 } from "@tearleads/client-sdk";
 import { useMemo } from "react";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
+import type { DocumentAvatarRef } from "../../document-types/shared/avatar/documentAvatarRef";
 import {
   type OptionalEngineSliceOptions,
   useOptionalEngineSlice,
 } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 
+type ProjectedContactAvatar =
+  EngineSliceStateMap["contacts"]["contacts"][number]["avatar"];
+
+export function toContactAvatarRef(
+  avatar: ProjectedContactAvatar,
+): DocumentAvatarRef | undefined {
+  return avatar
+    ? {
+        byteLength: avatar.byteLength,
+        mimeType: avatar.mimeType,
+        storageKey: avatar.storageKey,
+      }
+    : undefined;
+}
+
 /**
  * Projects Rust `"contacts"` slice summaries into {@link ContactEntry} rows
- * matching the legacy SQLite contact projection shape, preserving per-document
- * `rows`, `avatar`, and `serverCopy` hydrated by open contact document stores.
+ * matching the legacy SQLite contact projection shape, carrying projected row
+ * avatars and preserving per-document `rows`, `avatar`, and `serverCopy`
+ * hydrated by open contact document stores.
  * The slice can know an id before or after the open document does, so its
  * `documentId` says nothing about those rows.
  */
@@ -29,8 +46,16 @@ export function mapEngineContactsToEntries(
   return contacts.map((contact) => {
     const birthday = contact.birthday.trim();
     const hydrated = storeById?.get(contact.localId);
+    // An open contact document store (`rows !== undefined`) is authoritative
+    // for live avatar edits/removals; otherwise prefer the live projected row.
+    const avatar =
+      hydrated?.rows !== undefined
+        ? hydrated.avatar
+        : contact.avatar !== undefined
+          ? toContactAvatarRef(contact.avatar)
+          : hydrated?.avatar;
     return {
-      ...(hydrated?.avatar !== undefined ? { avatar: hydrated.avatar } : {}),
+      ...(avatar !== undefined ? { avatar } : {}),
       ...(birthday.length > 0 ? { birthday } : {}),
       canWrite: canWrite && contact.effectiveAccessLevel !== "read",
       documentId: contact.documentId,
