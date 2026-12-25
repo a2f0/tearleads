@@ -16,7 +16,7 @@ wrapped for an old one.
 | --- | --- |
 | Once in 24 hours, also across restarts, and at the first start after an update | 1 for the user's own device states, 1 for the organization's policy, and 1 for each other member |
 | 10 minutes after the organization changed | The same |
-| At once when a member's new key is known from another read, or the server's list of members names one; once for each named number | The same |
+| At once when a member's new key is known from another read, or the server's list of members names one; once as long as it names the same number | The same |
 | After a look that left a refused group or folder: 10 minutes later, then after 20, 40 and so on, up to once in 24 hours | The same, and 1 for each attempt to commit the new key |
 | After such a look, when the organization changed, a newer key is known, or the user verified the member through a link | The first 2, and 1 for each refused member and each member not read in the last 10 minutes |
 | Any other start, and any other user | None |
