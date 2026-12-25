@@ -184,15 +184,21 @@ const FOREIGN_ITEM_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
     }),
   );
 
-/** What to say if a person's keys were refused when a group was to get a new key. */
+/** What to say if this device refused the keys that the server has for a person. */
 const REFUSED_KEYS_GUIDANCE = refusedData(
   "Person's keys refused",
   "What the server sent about this person's devices does not fit the keys that this device remembers for them.",
 );
 
+/** The background renewal of a group's key, and any change that needs a person's keys. */
+const KEY_READING_OPERATIONS: ReadonlySet<string> = new Set([
+  "container.recipient.verify",
+  "principal.group.rotate",
+]);
+
 function isRefusedKeys(incident: SecurityIncidentKind): boolean {
   return (
-    incident.operation === "principal.group.rotate" &&
+    KEY_READING_OPERATIONS.has(incident.operation) &&
     incident.objectKind === "user" &&
     incident.code === "object_mismatch"
   );
@@ -257,7 +263,7 @@ const RECOVERY_GUIDANCE: Readonly<
  */
 export const WRONG_KEYS_GUIDANCE: SecurityIncidentRecoveryGuidance = {
   description:
-    "The server may be in order again while this device still refuses to change a group and says “fetched user signingKeyFingerprint does not match expected fingerprint”. Then it remembers wrong keys for a member, and that does not go away by itself. Have your recovery key at hand, and copy changes that have not been sent to somewhere outside the app. Then choose “Destroy Key Pair” in Identity Manager and restore this identity from your recovery key. Do not restore a backup made on this device. It contains the wrong keys. At the end, remove this device's old entry under Devices in Identity Manager. Your other devices stay signed in.",
+    "The server may be in order again while this device still refuses to change a group and says “user device state does not belong to the pinned root identity”. Then it remembers wrong keys for a member, and that does not go away by itself. Have your recovery key at hand, and copy changes that have not been sent to somewhere outside the app. Then choose “Destroy Key Pair” in Identity Manager and restore this identity from your recovery key. Do not restore a backup made on this device. It contains the wrong keys. At the end, remove this device's old entry under Devices in Identity Manager. Your other devices stay signed in.",
   title: "If changes to a group keep failing",
 };
 

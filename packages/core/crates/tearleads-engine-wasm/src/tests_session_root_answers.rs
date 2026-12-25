@@ -40,7 +40,7 @@ const USER: &str = "u-1";
 const ORG: &str = "401c6dfa-0072-4f03-b8ea-af33d7e612b0";
 /// What replaces it after a purge: the id is derived from `NEW_ROOT`.
 const NEW_ORG: &str = "7fa328ff-0ec2-40e0-8484-c165ff3fe660";
-/// Another organization that the user founded. Its id is random.
+/// Another one that the user founded. Its id is random.
 const CLUB: &str = "22222222-2222-4222-8222-222222222222";
 const ROOT: &str = "33333333-3333-4333-8333-333333333333";
 const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
@@ -402,7 +402,7 @@ fn known_as_own(host: &NativeCallbackHost) -> Option<String> {
 #[test]
 fn a_root_known_from_its_history_stays_known_without_it() {
     for signs_in in [true, false] {
-        let (host, mut state) = sync_with_root_history(USER_ID);
+        let (host, mut state) = sync_with_root_history(LIVE_ORG, LIVE_ROOT, USER_ID);
         if signs_in {
             name_root(&mut state, LIVE_ROOT);
         }

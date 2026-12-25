@@ -62,11 +62,15 @@ These preparation helpers do not advance checkpoints. Before a change, the SDK
 asks the engine for the organization's policy, then for Admins and the changed
 group as the signed directory names them
 ([`engineOrgPolicyLoading.ts`](../../../packages/client-sdk/src/engine-workflows/org/engineOrgPolicyLoading.ts)).
-To share a folder with a group, to take one away from it, or to delete a group,
-it names only that, and the engine reads the policies itself
+To share a folder with a group, to take one away from it, to let a person into a
+group or take one out, or to delete a group, it names only that, and the engine
+reads the policies itself
 ([`group_change_reads.rs`](../../../packages/core/crates/tearleads-engine/src/admin/group_change_reads.rs)).
 A deletion changes only the directory, so it reads the policies of the
-organization and of Admins, and not the group.
+organization and of Admins, and not the group. A removal reads the keys of
+whoever stays, and not those of the person who leaves. Before the engine reads
+the keys of somebody who is to join, it checks
+[who vouches for them](../client-sdk/trusted-user-identity.md).
 A history that cannot be read, or that fails a check, ends the operation before
 anything is sent. The engine saves each history that it has verified, together
 with its checkpoint.
@@ -93,7 +97,8 @@ successor; served historical references still resolve to acknowledged policies.
 `Organizations.addUserToGroup` and `removeUserFromGroup` return
 [`OrganizationGroupMutationResult`](../../../packages/client-sdk/src/client/organizations/organizationsTypes.ts),
 carrying `receipt` (`OrganizationGroupMutationReceipt`) and the reconciled
-`directoryAndGroups`; the group result of `revokeGrant` returns
+`directoryAndGroups`. The receipt is `null` if the person was in the group, or had
+left it, already. The group result of `revokeGrant` returns
 `OrganizationGroupMutationReceipt` directly. The receipt carries the committed
 head, its server-assigned `createdAt` and container receipts; the SDK rebuilt
 and retained the current artifacts from its authored request after the head

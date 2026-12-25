@@ -76,11 +76,12 @@ change to a group that the person is in. Neither the engine nor the app can tell
 this from a server that sends wrong keys now, so the advice in the app begins
 with how to recognize it:
 
-- The server is in order again, and changes to a group still fail with "fetched
-  user signingKeyFingerprint does not match expected fingerprint". Another admin,
-  or another device of the same user, can change the group.
+- The server is in order again, and changes to a group still fail with "user
+  device state does not belong to the pinned root identity". Another admin, or
+  another device of the same user, can change the group.
 - A notice says that the group's key was not renewed. The Security tab lists
-  "Person's keys refused", with the operation `principal.group.rotate`.
+  "Person's keys refused", with the operation `principal.group.rotate`, and with
+  `container.recipient.verify` for a change that the user made.
 
 The way out, on that device
 ([`PaneWrongIdentity.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneWrongIdentity.test.tsx)

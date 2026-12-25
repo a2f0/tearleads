@@ -3,17 +3,20 @@
 //! somebody else was faster.
 
 use serde_json::Value;
-use tearleads_engine::admin::group_change_reads::{read_directory_of, read_group_now};
+use tearleads_core::canonical::StringSet;
+use tearleads_engine::admin::group_change_reads::{GroupNow, read_directory_of, read_group_now};
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
+use tearleads_engine::admin::policy_history_directory::GroupRole;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
+use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::Recipient;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 
-use super::access::answer_without_commit;
+use super::access::{answer_without_commit, refuse_unknown_newcomer};
 use crate::commands_remote_containers_rotate::already_so;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
@@ -57,10 +60,60 @@ pub(crate) enum Settled {
     Refused,
 }
 
+/// Everyone whom the change wraps a new key for. Whoever leaves the group is not among them,
+/// so nothing that the server says about them can keep them in it.
+fn who_gets_a_key(
+    admins: StringSet,
+    group: Option<&GroupNow>,
+    change: &RequestedGroupChange,
+) -> StringSet {
+    let Some(group) = group else {
+        return admins;
+    };
+    let mut members = StringSet::from_iter(group.summary.member_user_ids.iter().cloned());
+    match change {
+        RequestedGroupChange::AddUser { user_id } => {
+            if !group.people.contains(user_id) {
+                // They join Members as well, whose key they get too.
+                members.extend(group.people.iter().cloned());
+            }
+            let _ = members.insert(user_id.clone());
+        }
+        // The group keeps its key.
+        RequestedGroupChange::Edit(GroupCommitChange::SetGrant(_)) => return admins,
+        RequestedGroupChange::Edit(GroupCommitChange::RemoveUser { user_id }) => {
+            let _ = members.remove(user_id);
+            if matches!(group.role, GroupRole::Admins) {
+                return members;
+            }
+        }
+        _ => {}
+    }
+    members.extend(admins);
+    members
+}
+
+/// Whether a run that has `read` so many people, and sent so many requests, reads one more.
+/// Each run reads somebody: what comes before that can take as many requests in every run, as
+/// the history of Members does when the members have to vouch for somebody new.
+const fn may_read_another(read: usize, sent: usize) -> bool {
+    read == 0 || sent < REQUESTS_FOR_READS
+}
+
 /// The page asks again. What this run has read is kept, so the next one gets further.
 fn in_another_run() -> Settled {
     let answer = tearleads_engine::json_obj! { "outcome": "continue" };
     Settled::Answered((answer, Vec::new()))
+}
+
+/// The key that this device signs the change with.
+fn own_key(spec: &GroupCommitSpec) -> Result<PrincipalPolicySignerKey, SyncError> {
+    let author = spec.author.loaded()?;
+    Ok(PrincipalPolicySignerKey {
+        user_id: author.signer_user_id.clone(),
+        signing_key_fingerprint: author.signer_key_fingerprint(),
+        signing_public_key: author.signer_public_key.clone(),
+    })
 }
 
 impl ChangeBasis {
@@ -141,12 +194,16 @@ impl ChangeBasis {
             .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
         let organization_id = &spec.scope.organization_id;
         let group_id = &spec.group_id;
+        let (wanted, own) = (
+            (organization_id.as_str(), group_id.as_str()),
+            own_key(spec)?,
+        );
         let is_deletion = matches!(
             &spec.change,
             RequestedGroupChange::Edit(GroupCommitChange::Delete)
         );
         let (organization, group) = if is_deletion {
-            match read_directory_of(storage, client, organization_id, group_id, now_iso)? {
+            match read_directory_of(storage, client, wanted, &own, now_iso)? {
                 // A deletion builds on nothing else.
                 Some(now) if refused_on.as_ref() == Some(&now.state_hash) => {
                     return Ok(Settled::Refused);
@@ -156,12 +213,17 @@ impl ChangeBasis {
             }
         } else {
             let limit = REQUESTS_FOR_READS;
-            let read = read_group_now(storage, client, organization_id, group_id, limit, now_iso)?;
+            let read = read_group_now(storage, client, wanted, &own, limit, now_iso)?;
             let Some(group) = read else {
                 return Ok(in_another_run());
             };
             (group.organization.clone(), Some(group))
         };
+        if let Some(group) = &group
+            && let Some(answer) = refuse_unknown_newcomer(storage, client, spec, group, now_iso)?
+        {
+            return Ok(Settled::Answered(answer));
+        }
         let mut ports = MutationPorts {
             exec,
             storage,
@@ -170,22 +232,15 @@ impl ChangeBasis {
             rng,
             held,
         };
-        let mut people = organization.admins;
-        if let Some(group) = &group {
-            if let Some(answer) = answer_without_commit(&mut ports, spec, group, now_iso)? {
-                return Ok(Settled::Answered(answer));
-            }
-            if !matches!(
-                spec.change,
-                RequestedGroupChange::Edit(GroupCommitChange::SetGrant(_))
-            ) {
-                // The group may get a new key.
-                people.extend(group.summary.member_user_ids.iter().cloned());
-            }
+        if let Some(group) = &group
+            && let Some(answer) = answer_without_commit(&mut ports, spec, group, now_iso)?
+        {
+            return Ok(Settled::Answered(answer));
         }
+        let people = who_gets_a_key(organization.admins, group.as_ref(), &spec.change);
         let unread = ports.people_without_key(&people)?;
-        for user_id in &unread {
-            if ports.client.requests_sent() >= REQUESTS_FOR_READS {
+        for (read, user_id) in unread.iter().enumerate() {
+            if !may_read_another(read, ports.client.requests_sent()) {
                 return Ok(in_another_run());
             }
             let _ = ports.newest_key_of(user_id, now_iso)?;
@@ -198,5 +253,21 @@ impl ChangeBasis {
             conflicts,
         };
         Ok(Settled::Ready)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_run_reads_somebody() {
+        for (read, sent, expected) in [
+            (0, REQUESTS_FOR_READS + 10, true),
+            (1, REQUESTS_FOR_READS - 1, true),
+            (1, REQUESTS_FOR_READS, false),
+        ] {
+            assert_eq!(may_read_another(read, sent), expected, "{read} {sent}");
+        }
     }
 }
