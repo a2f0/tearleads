@@ -168,6 +168,30 @@ test("fails when the hostname never serves the maintenance response", async () =
   expect(result.stdout).not.toContain("API maintenance is live");
 });
 
+// More than a pipe holds, so a reader that stops at its match fails the writer.
+const padding = `x-padding: ${"0".repeat(1_000)}\r\n`.repeat(200);
+
+test("sees the maintenance header ahead of a long reply", async () => {
+  const result = await runMaintenance("staging", {
+    answers: [`HTTP/2 503\r\nx-tearleads-maintenance: reset\r\n${padding}\r\n`],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.calls.at(-1)).toBe(drain);
+  expect(result.calls).not.toContain("sleep|2");
+});
+
+test("keeps waiting on a long reply without the header and on a failed request", async () => {
+  // Only the first request has an answer; curl fails for the rest.
+  const result = await runMaintenance("staging", {
+    answers: [`HTTP/2 200\r\n${padding}\r\n`],
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.calls.filter((call) => call.startsWith("curl|"))).toHaveLength(
+    30,
+  );
+  expect(result.calls).not.toContain(drain);
+});
+
 test("rejects an unknown tier before loading credentials", async () => {
   const result = await runMaintenance("dev");
   expect(result.exitCode).toBe(1);

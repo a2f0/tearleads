@@ -283,7 +283,7 @@ fn a_second_history_of_a_known_signers_devices_is_the_servers_fault() {
     has_seen_other_devices(&mut device.storage, EVE);
 
     let refused = device.opens_admins(&mut served, &people.alice);
-    let Err(SyncError::Keying(KeyingRefusal { kind, message })) = refused else {
+    let Err(SyncError::Keying(KeyingRefusal { kind, message, .. })) = refused else {
         panic!("{refused:?}");
     };
     let forked = KeyingRefusalKind::Verification(KeyingVerificationCode::Equivocation);

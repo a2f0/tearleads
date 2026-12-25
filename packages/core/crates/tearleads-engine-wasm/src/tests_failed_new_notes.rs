@@ -416,6 +416,7 @@ fn last_tries_of_a_name_and_a_file(
         held_places: Vec::new(),
         intent_organization_ids: std::collections::HashMap::new(),
         intent_last_tries: std::collections::HashMap::new(),
+        intent_leavers: std::collections::HashMap::new(),
     };
     sync.name_failed_tries(&mut writes);
     [
