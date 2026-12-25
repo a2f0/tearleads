@@ -75,8 +75,9 @@ stale-preflight race; the first of them also restores a backup's older
 checkpoint and violates `CheckpointsNeverRegress`. `KeepOwnCheckpoints = FALSE`
 takes the later checkpoint of the two, as earlier versions did, and violates
 `CheckpointsWereVerified`: a wrong number in a file would then stop an honest
-server for good. A backup with a different hash at the local checkpoint's
-position refuses the whole restore.
+server for good. `RecordContradictions = FALSE` follows a server that contradicts
+the file without an incident, and violates `ContradictionsAreRecorded`. A backup
+with a different hash at the local checkpoint's position refuses the whole restore.
 
 The model does not say that a restored device is safe from an older state. It is
 not: a new device that restores a file accepts an older state that the server
@@ -107,8 +108,9 @@ principal's type and ID select one organization, which cannot be replaced by an
 older backup. In that interpretation the model's document key represents a
 principal key and its pin value represents the organization ID. Checkpoint
 versions follow the verified kind above. The restore keeps current-only
-ownership, keeps an owner that only the backup has with the claim about its
-version, and rejects conflicting owners before writing. Retaining a group
+ownership and rejects conflicting owners before writing. An owner that only the
+backup has does not become one that this device knows: it is kept with the claim
+about its version, and left out if the backup names no version. Retaining a group
 checkpoint without its owner would strand later organization-scoped recovery.
 Native SQLite regressions cover restoring an empty or absent owner table,
 merging overlapping scopes, conflict refusal, and successful remote-state reset

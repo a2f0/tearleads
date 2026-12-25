@@ -52,4 +52,12 @@ export const TERMINAL_ANCHOR_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     expect: { kind: "invariant", name: "CheckpointsWereVerified" },
     why: "Anybody can have written a backup. A checkpoint out of one that the server never reached refuses an honest server for good (#4256).",
   },
+  {
+    id: "terminal-anchor-forgets-a-contradiction",
+    module: MODULE,
+    config: CONFIG,
+    constants: { RecordContradictions: "FALSE" },
+    expect: { kind: "action", name: "ContradictionsAreRecorded" },
+    why: "A server that contradicts a restored file is followed. Without an incident nobody would learn of it (#4256).",
+  },
 ];

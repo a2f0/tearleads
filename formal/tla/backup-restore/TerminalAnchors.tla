@@ -13,14 +13,16 @@ EXTENDS Naturals, FiniteSets
 (* compared with the next state that this device verifies.                  *)
 CONSTANTS Documents, PinValues, Incidents, None,
           MaxPosition, CheckpointHashes,
-          PreserveAnchors, RecheckAtCommit, KeepOwnCheckpoints
+          PreserveAnchors, RecheckAtCommit, KeepOwnCheckpoints,
+          RecordContradictions
 ASSUME /\ Documents # {} /\ IsFiniteSet(Documents)
        /\ PinValues # {} /\ IsFiniteSet(PinValues)
        /\ Incidents # {} /\ IsFiniteSet(Incidents)
        /\ None \notin PinValues
        /\ MaxPosition \in Nat \ {0}
        /\ CheckpointHashes # {} /\ None \notin CheckpointHashes
-       /\ {PreserveAnchors, RecheckAtCommit, KeepOwnCheckpoints} \subseteq BOOLEAN
+       /\ {PreserveAnchors, RecheckAtCommit, KeepOwnCheckpoints,
+           RecordContradictions} \subseteq BOOLEAN
 
 Pins == [Documents -> PinValues \cup {None}]
 EmptyPins == [d \in Documents |-> None]
@@ -34,8 +36,8 @@ VARIABLES pins, incidents, checkpoint,
           plannedPins, plannedIncidents, plannedCheckpoint, pending,
           claim, contradicted, verified
 (* claim: what the last file says beyond the checkpoint of this device.     *)
-(* contradicted: whether an incident names a file. verified: a ghost, the   *)
-(* last state that this device has verified itself.                         *)
+(* contradicted: whether the last comparison left an incident. verified: a  *)
+(* ghost, the last state that this device has verified itself.              *)
 vars == <<pins, incidents, checkpoint,
           backupPins, backupIncidents, backupCheckpoint,
           plannedPins, plannedIncidents, plannedCheckpoint, pending,
@@ -93,7 +95,7 @@ Verify(state) ==
   /\ state.position > checkpoint.position \/ state = checkpoint
   /\ state.position > 0
   /\ checkpoint' = state /\ verified' = state
-  /\ contradicted' = (contradicted \/ Contradicts(state, claim))
+  /\ contradicted' = (RecordContradictions /\ Contradicts(state, claim))
   /\ claim' = IF state.position > claim.position THEN claim ELSE NoCheckpoint
   /\ UNCHANGED <<pins, incidents, backupVars, plannedVars, pending>>
 

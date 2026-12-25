@@ -1,5 +1,6 @@
-//! All-7 monotonic security-anchor backup merge orchestration, post-restore
-//! document purge reconciliation, and external-content FTS5 rebuild helpers.
+//! Merges the 7 security-anchor tables of a backup into this device: its own
+//! checkpoints stay, and the other five are united. Also post-restore document purge
+//! reconciliation, and external-content FTS5 rebuild helpers.
 
 use tearleads_core::canonical::StringMap;
 
