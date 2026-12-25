@@ -144,11 +144,16 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
     expect(tearleads.session.snapshot.twoFactorDeviceToken).toBe(
       "claimed-2fa-dev-token",
     );
-    // The engine gets the root key and what the page knows, and picks the key itself.
+    // The engine gets the root keys and what the page knows, and does the rest itself.
     expect(seenLoginInputs).toMatchObject([
       { addDevice: false, challengeHex: "chal-hex-1" },
     ]);
-    expect(seenLoginInputs[0]).toHaveProperty("signingSecretKeyBase64");
+    expect(seenLoginInputs[0]).toHaveProperty(
+      "rootKeys.signingSecretKeyBase64",
+    );
+    expect(seenLoginInputs[0]).toHaveProperty(
+      "rootKeys.recoverySecretKeyBase64",
+    );
 
     // TwoFactorLoginError translation.
     nextLoginTwoFactorError = true;

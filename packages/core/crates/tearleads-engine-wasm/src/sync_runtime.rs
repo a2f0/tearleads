@@ -14,6 +14,7 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands_organization_check::OrganizationChecks;
+use crate::enrollment_retry::EnrollmentRetry;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
@@ -112,6 +113,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) cancelled_workflow_results: Vec<Value>,
     /// Standing of the installed session and its automatic replacement.
     pub(crate) session_renewal: SessionRenewal,
+    /// The enrollment that the last sign-in left open.
+    pub(crate) enrollment_retry: EnrollmentRetry,
     /// Reset on logout, so that a fresh sign-in wakes once.
     pub(crate) launch_move_wake: LaunchMoveWakeState,
     /// When unused attachment files are deleted next.
@@ -156,6 +159,7 @@ impl WasmSyncRuntime {
             verified_read_commits: 0,
             cancelled_workflow_results: Vec::new(),
             session_renewal: SessionRenewal::default(),
+            enrollment_retry: EnrollmentRetry::Idle,
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
@@ -403,23 +407,9 @@ impl WasmSyncRuntime {
             PendingHttpOp::DocumentAttachmentsList(op) => {
                 Some(self.finish_document_attachments_list(host, &op, response))
             }
-            PendingHttpOp::RemoteWorkflow(op) if renews_session => {
-                self.deliver_session_renewal(
-                    host,
-                    sync_deps.blob_encryption,
-                    *op,
-                    response,
-                    effects,
-                );
-                None
+            PendingHttpOp::RemoteWorkflow(op) => {
+                self.deliver_workflow(host, sync_deps.blob_encryption, *op, response, effects)
             }
-            PendingHttpOp::RemoteWorkflow(op) => self.deliver_remote_workflow(
-                host,
-                sync_deps.blob_encryption,
-                *op,
-                response,
-                effects,
-            ),
             PendingHttpOp::RefreshOrganizationMemberships {
                 session_user_id, ..
             } => {

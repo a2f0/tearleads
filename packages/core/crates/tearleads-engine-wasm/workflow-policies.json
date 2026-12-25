@@ -9,7 +9,6 @@
     "approveDevicePairing": "exclusive",
     "cancelDevicePairing": "concurrent",
     "deviceStateRead": "concurrent",
-    "enrollDevice": "exclusive",
     "exportPairingSession": "local",
     "finishDevicePairing": "exclusive",
     "inspectDevicePairing": "concurrent",

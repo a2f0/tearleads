@@ -1,0 +1,300 @@
+//! Explicit state machine that repeats an enrollment which a sign-in left open, for as long as
+//! that session lasts.
+
+use serde_json::Value;
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::{HttpResponse, PortError};
+
+use crate::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
+use crate::commands_remote_auth_parse::AuthWorkflowSpec;
+use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
+use crate::remote_tape::{RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeSlot};
+use crate::session_renewal::{
+    RenewalFailure, SessionEvent, classify_renewal_failure, started_workflow_id,
+};
+use crate::session_state::InstalledBlobEncryption;
+use crate::sync_runtime::WasmSyncRuntime;
+
+const FIRST_WAIT_MS: u64 = 5_000;
+const MAX_WAIT_MS: u64 = 600_000;
+/// The attempt from which a failure that is neither clearly temporary nor final ends the retries.
+const MAX_UNCLEAR_ATTEMPTS: u32 = 3;
+
+/// Closed state of the enrollment that a sign-in left open.
+#[derive(Debug, Default)]
+pub(crate) enum EnrollmentRetry {
+    /// There is none.
+    #[default]
+    Idle,
+    /// Send it again at `at_ms`.
+    Waiting {
+        enrollment: Box<OpenEnrollment>,
+        attempt: u32,
+        at_ms: u64,
+    },
+    Sending {
+        enrollment: Box<OpenEnrollment>,
+        attempt: u32,
+        workflow_id: u64,
+    },
+}
+
+/// Typed events transitioning [`EnrollmentRetry`].
+#[derive(Debug)]
+pub(crate) enum EnrollmentRetryEvent {
+    /// A sign-in installed its session.
+    SignedIn(SignInEnrollment),
+    Started {
+        workflow_id: u64,
+    },
+    Failed {
+        failure: RenewalFailure,
+        now_ms: u64,
+    },
+    /// The request was dropped before an answer.
+    Interrupted,
+    /// The network is back, or a person asked to sync now.
+    RetryNow,
+    /// The enrollment is done, or its session is gone.
+    Ended,
+}
+
+fn wait_ms(attempt: u32) -> u64 {
+    FIRST_WAIT_MS
+        .saturating_mul(1_u64 << attempt.min(16))
+        .min(MAX_WAIT_MS)
+}
+
+/// Pure transition; events that do not apply to `state` leave it unchanged.
+pub(crate) fn transition_enrollment_retry(
+    state: EnrollmentRetry,
+    event: EnrollmentRetryEvent,
+) -> EnrollmentRetry {
+    let wait = |enrollment, attempt, at_ms| EnrollmentRetry::Waiting {
+        enrollment,
+        attempt,
+        at_ms,
+    };
+    match (state, event) {
+        (
+            _,
+            EnrollmentRetryEvent::SignedIn(SignInEnrollment::Open {
+                enrollment, now_ms, ..
+            }),
+        ) => wait(enrollment, 0, now_ms.saturating_add(wait_ms(0))),
+        (_, EnrollmentRetryEvent::SignedIn(_) | EnrollmentRetryEvent::Ended) => {
+            EnrollmentRetry::Idle
+        }
+        (
+            EnrollmentRetry::Waiting {
+                enrollment,
+                attempt,
+                ..
+            },
+            EnrollmentRetryEvent::Started { workflow_id },
+        ) => EnrollmentRetry::Sending {
+            enrollment,
+            attempt,
+            workflow_id,
+        },
+        (
+            EnrollmentRetry::Waiting {
+                enrollment,
+                attempt,
+                ..
+            }
+            | EnrollmentRetry::Sending {
+                enrollment,
+                attempt,
+                ..
+            },
+            EnrollmentRetryEvent::Failed { failure, now_ms },
+        ) => {
+            let next = attempt.saturating_add(1);
+            let gives_up = match failure {
+                RenewalFailure::Final => true,
+                RenewalFailure::Unclear => next >= MAX_UNCLEAR_ATTEMPTS,
+                RenewalFailure::Temporary => false,
+            };
+            if gives_up {
+                EnrollmentRetry::Idle
+            } else {
+                wait(enrollment, next, now_ms.saturating_add(wait_ms(next)))
+            }
+        }
+        (
+            EnrollmentRetry::Sending {
+                enrollment,
+                attempt,
+                ..
+            },
+            EnrollmentRetryEvent::Interrupted,
+        )
+        | (
+            EnrollmentRetry::Waiting {
+                enrollment,
+                attempt,
+                ..
+            },
+            EnrollmentRetryEvent::RetryNow,
+        ) => wait(enrollment, attempt, 0),
+        (unchanged, _) => unchanged,
+    }
+}
+
+impl EnrollmentRetry {
+    pub(crate) fn apply(&mut self, event: EnrollmentRetryEvent) {
+        *self = transition_enrollment_retry(std::mem::take(self), event);
+    }
+
+    /// When the next try is due.
+    pub(crate) const fn due_at_ms(&self) -> Option<u64> {
+        match self {
+            Self::Waiting { at_ms, .. } => Some(*at_ms),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn in_flight_workflow_id(&self) -> Option<u64> {
+        match self {
+            Self::Sending { workflow_id, .. } => Some(*workflow_id),
+            _ => None,
+        }
+    }
+
+    /// Hands it to the runtime that takes over for `user_id`.
+    pub(crate) fn handed_to(&mut self, user_id: &str) -> Self {
+        self.apply(EnrollmentRetryEvent::Interrupted);
+        match self {
+            Self::Waiting { enrollment, .. } if enrollment.user_id == user_id => {
+                std::mem::take(self)
+            }
+            _ => Self::Idle,
+        }
+    }
+}
+
+impl WasmSyncRuntime {
+    pub(crate) fn try_start_open_enrollment<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let EnrollmentRetry::Waiting {
+            enrollment, at_ms, ..
+        } = &self.enrollment_retry
+        else {
+            return;
+        };
+        let is_its_session = |id: &str| id == enrollment.user_id;
+        if *at_ms > now_ms
+            || !self
+                .engine
+                .session()
+                .is_some_and(|session| is_its_session(&session.user_id))
+        {
+            return;
+        }
+        let spec = AuthWorkflowSpec::EnrollDevice {
+            user_id: enrollment.user_id.clone(),
+            root_keys: enrollment.root_keys.clone(),
+            label: None,
+            descriptor: enrollment.descriptor.clone(),
+        };
+        let policy = spec.operation().policy();
+        // A refusal holds other work back for a moment, so that this gets its turn.
+        if self.admit_foreground(policy, None, false, now_ms).is_err() {
+            return;
+        }
+        let (start_effects, finished) = self.start_remote_tape(
+            host,
+            RemoteWorkflowStart {
+                spec: RemoteTapeSpec::AuthWorkflow(Box::new(spec)),
+                now_ms,
+                now_iso: format_epoch_ms_iso(now_ms),
+                claim_token_digest: None,
+            },
+            TapeSlot::Exclusive,
+        );
+        let started = started_workflow_id(&start_effects).filter(|_| finished.is_none());
+        effects.extend(start_effects);
+        let failed = EnrollmentRetryEvent::Failed {
+            failure: RenewalFailure::Unclear,
+            now_ms,
+        };
+        self.enrollment_retry
+            .apply(
+                started.map_or(failed, |workflow_id| EnrollmentRetryEvent::Started {
+                    workflow_id,
+                }),
+            );
+    }
+
+    /// Advances a workflow by one answer. Returns its result once it ends, if a caller waits
+    /// for it.
+    pub(crate) fn deliver_workflow<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        op: RemoteWorkflowOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) -> Option<Value> {
+        let workflow_id = Some(op.workflow_id());
+        if self.session_renewal.in_flight_workflow_id() == workflow_id {
+            self.deliver_session_renewal(host, blob_encryption, op, response, effects);
+        } else if self.enrollment_retry.in_flight_workflow_id() == workflow_id {
+            self.deliver_open_enrollment(host, blob_encryption, op, response, effects);
+        } else {
+            return self.deliver_remote_workflow(host, blob_encryption, op, response, effects);
+        }
+        None
+    }
+
+    /// Advances the retry in flight by one answer.
+    ///
+    /// If it finds that the device was removed, its session is over. The page then signs in again,
+    /// and hears of the removal.
+    fn deliver_open_enrollment<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        blob_encryption: Option<&InstalledBlobEncryption>,
+        op: RemoteWorkflowOpState,
+        response: Result<HttpResponse, PortError>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let failure = classify_renewal_failure(&response);
+        let Some(result) =
+            self.deliver_remote_workflow(host, blob_encryption, op, response, effects)
+        else {
+            return;
+        };
+        let now_ms = host.now_ms();
+        if result.get("ok").and_then(Value::as_bool) == Some(true) {
+            self.enrollment_retry.apply(EnrollmentRetryEvent::Ended);
+            let outcome = result.get("data").and_then(|data| data.get("outcome"));
+            if outcome.and_then(Value::as_str) == Some("removed") {
+                self.session_renewal.apply(SessionEvent::Refused { now_ms });
+            }
+        } else {
+            self.enrollment_retry
+                .apply(EnrollmentRetryEvent::Failed { failure, now_ms });
+        }
+    }
+
+    /// Drops the engine's own workflows, which no caller waits for.
+    pub(crate) fn drop_own_workflows(&mut self) {
+        let own = [
+            self.session_renewal.in_flight_workflow_id(),
+            self.enrollment_retry.in_flight_workflow_id(),
+        ];
+        for workflow_id in own.into_iter().flatten() {
+            self.driver.drop_remote_workflow(workflow_id);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests_enrollment_retry.rs"]
+mod tests;

@@ -323,8 +323,7 @@ async function loginPerfAccount(
     claimToken: createRandomHex(16),
     installSession: true,
     operation: "login",
-    signingPublicKeyBase64: loginInput.identity.rootKeys.signingPublicKeyBase64,
-    signingSecretKeyBase64: loginInput.identity.rootKeys.signingSecretKeyBase64,
+    rootKeys: loginInput.identity.rootKeys,
     userId: loginInput.userId,
   });
   const token = readStringField(data, "token");

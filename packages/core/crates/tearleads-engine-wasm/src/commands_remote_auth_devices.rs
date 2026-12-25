@@ -11,6 +11,7 @@ use tearleads_engine::auth::device_management::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::auth::logout_session;
 use tearleads_engine::sync::step_self_keys::install_user_key_epochs_into_executor;
 use zeroize::Zeroizing;
 
@@ -102,10 +103,14 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
                         "keyEpochCount": key_epoch_secrets.len(),
                     }
                 }
-                DeviceEnrollmentOutcome::Removed { enrollment } => json_obj! {
-                    "outcome": "removed",
-                    "deviceId": enrollment.device_id,
-                },
+                DeviceEnrollmentOutcome::Removed { enrollment } => {
+                    // Such an install keeps no session.
+                    let _ = logout_session(ctx.client);
+                    json_obj! {
+                        "outcome": "removed",
+                        "deviceId": enrollment.device_id,
+                    }
+                }
             };
             Ok((data, vec!["runtime", "system-monitor"]))
         }

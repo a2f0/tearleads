@@ -250,7 +250,7 @@ impl SyncError {
 
     /// Whether the failure says nothing about what was read or sent.
     #[must_use]
-    pub(crate) fn is_temporary(&self) -> bool {
+    pub fn is_temporary(&self) -> bool {
         #[cfg(feature = "billing")]
         if matches!(self, Self::PaymentRequired { .. }) {
             return true;

@@ -10,10 +10,6 @@ export {
   revokeEngineSession,
 } from "./auth/engineAuthActions";
 export {
-  dispatchEngineLoginWorkflow,
-  ensureRootLoginDeviceEnrolled,
-} from "./auth/engineAuthLoginHelpers";
-export {
   applyAuthenticatedEngineSession,
   bootstrapEngineLocalRootContainer,
   buildRootKeysFromIdentity,
@@ -59,10 +55,6 @@ export {
   subscribeEngineTwoFactorStatus,
   updateEngineDeviceDescriptor,
 } from "./auth/engineDevicesAndTwoFactor";
-export {
-  bindEngineDeferredEnrollmentRetry,
-  type DeferredEnrollmentRetryOptions,
-} from "./auth/engineEnrollmentRetry";
 export {
   type GroupKeyRefusal,
   getGroupKeyRefusals,

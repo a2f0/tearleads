@@ -151,7 +151,7 @@ function expectSendHttp(
   return eff.requestId;
 }
 
-describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow operations", () => {
+describe("Typed Protobuf round-trip coverage for all 24 RemoteAuthWorkflow operations", () => {
   test("every EngineRemoteAuthWorkflowInput routes cleanly to its Rust executor branch", () => {
     const host = openAuthedAuthHost();
     try {
@@ -165,9 +165,9 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
         [
           {
             claimToken: CLAIM,
+            deviceDescriptor: { platform: "web" },
             operation: "login",
-            signingPublicKeyBase64: SIG_PUB_B64,
-            signingSecretKeyBase64: SIG_SEC_B64,
+            rootKeys: ROOT_KEYS,
           },
           "POST",
           "/auth/challenge",
@@ -201,17 +201,6 @@ describe("Typed Protobuf round-trip coverage for all 25 RemoteAuthWorkflow opera
             rootRecoveryPublicKeyBase64: KEM_PUB_B64,
             rootSigningPublicKeyBase64: SIG_PUB_B64,
             selfPinRoot: true,
-            userId: USER_ID,
-          },
-          "GET",
-          `/auth/device-states/${USER_ID}`,
-        ],
-        [
-          {
-            descriptor: { platform: "web" },
-            label: "Laptop",
-            operation: "enrollDevice",
-            rootKeys: ROOT_KEYS,
             userId: USER_ID,
           },
           "GET",

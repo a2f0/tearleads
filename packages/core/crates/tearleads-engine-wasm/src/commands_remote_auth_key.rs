@@ -2,11 +2,12 @@
 //! is stored here decides whether that key may be used.
 
 use tearleads_client::repos::device_enrollments::{
-    DeviceEnrollmentStatus, get_user_device_enrollment,
+    DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
 use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
+use tearleads_engine::auth::device_enrollment::{RootKeyMaterial, decode_enrollment_keys};
+use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError, hex_lower};
 use zeroize::Zeroizing;
 
@@ -15,12 +16,15 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 /// What the page knows and offers. An account that it does not name is looked up by the root key.
 pub(crate) struct SignInOffer {
     pub(crate) user_id: Option<String>,
-    /// The public and the secret root key.
-    pub(crate) root_key: Option<(Vec<u8>, Zeroizing<Vec<u8>>)>,
+    pub(crate) root_keys: Option<RootKeyMaterial>,
     /// Names the root key to an install that does not hold it.
     pub(crate) root_fingerprint: Option<String>,
     /// A person asked to use this install with the account.
     pub(crate) add_device: bool,
+    /// The root key only opens a session. Nobody keeps this install.
+    pub(crate) sign_in_only: bool,
+    /// What the list of devices says of this install once it is added.
+    pub(crate) descriptor: Option<UserDeviceDescriptor>,
 }
 
 pub(crate) struct SignInKey {
@@ -31,12 +35,25 @@ pub(crate) struct SignInKey {
     pub(crate) device_id: Option<String>,
 }
 
+impl SignInKey {
+    pub(crate) fn of_device(row: &UserDeviceEnrollment) -> Result<Self, SyncError> {
+        let keys = decode_enrollment_keys(row)?;
+        Ok(Self {
+            public: keys.signing_public_key,
+            secret: keys.signing_secret_key,
+            user_id: Some(row.user_id.clone()),
+            device_id: Some(keys.device_id),
+        })
+    }
+}
+
 impl SignInOffer {
     pub(crate) fn root_key(&self, user_id: Option<String>) -> Result<SignInKey, SyncError> {
-        let (public, secret) = self.root_key.clone().ok_or(OwnDeviceFault::NotEnrolled)?;
+        let keys = self.root_keys.as_ref();
+        let keys = keys.ok_or(OwnDeviceFault::NotEnrolled)?;
         Ok(SignInKey {
-            public,
-            secret,
+            public: keys.signing_public_key.clone(),
+            secret: keys.signing_secret_key.clone(),
             user_id,
             device_id: None,
         })
@@ -50,8 +67,8 @@ impl SignInOffer {
         if self.user_id.is_some() {
             return Ok(self.user_id.clone());
         }
-        let held = self.root_key.as_ref();
-        let held = held.map(|(public, _)| hex_lower(&sha256_bytes(public)));
+        let held = self.root_keys.as_ref();
+        let held = held.map(|keys| hex_lower(&sha256_bytes(&keys.signing_public_key)));
         match held.as_ref().or(self.root_fingerprint.as_ref()) {
             Some(root) => Ok(get_bound_user_id_for_signing_key(
                 storage, api_origin, root,
@@ -78,27 +95,19 @@ impl SignInOffer {
         api_origin: &str,
     ) -> Result<SignInKey, SyncError> {
         let account = self.account(storage, api_origin)?;
-        if account.is_none() && self.root_key.is_some() {
+        if account.is_none() && self.root_keys.is_some() {
             return self.root_key(None);
         }
         let user_id = account.as_deref().unwrap_or_default();
         let Some(row) = get_user_device_enrollment(storage, api_origin, user_id)? else {
-            return if self.root_key.is_some() && !self.add_device {
+            return if self.root_keys.is_some() && !self.add_device {
                 Err(OwnDeviceFault::Unknown.into())
             } else {
                 self.root_key(account)
             };
         };
         match row.status {
-            DeviceEnrollmentStatus::Enrolled => {
-                let keys = decode_enrollment_keys(&row)?;
-                Ok(SignInKey {
-                    public: keys.signing_public_key,
-                    secret: keys.signing_secret_key,
-                    user_id: Some(row.user_id),
-                    device_id: Some(keys.device_id),
-                })
-            }
+            DeviceEnrollmentStatus::Enrolled => SignInKey::of_device(&row),
             DeviceEnrollmentStatus::Pending => self.root_key(account),
             DeviceEnrollmentStatus::Removed => Err(OwnDeviceFault::Removed {
                 user_id: row.user_id,

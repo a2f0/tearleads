@@ -76,6 +76,8 @@ message RemoteContainerMutationResponse {
 }
 
 enum RemoteAuthWorkflowOperation {
+  reserved 13;
+  reserved "REMOTE_AUTH_WORKFLOW_OPERATION_ENROLL_DEVICE";
   REMOTE_AUTH_WORKFLOW_OPERATION_UNSPECIFIED = 0;
   REMOTE_AUTH_WORKFLOW_OPERATION_LOGIN = 1;
   REMOTE_AUTH_WORKFLOW_OPERATION_LOGOUT = 2;
@@ -89,7 +91,6 @@ enum RemoteAuthWorkflowOperation {
   REMOTE_AUTH_WORKFLOW_OPERATION_RECOVER_WITH_SEED_PHRASE = 10;
   REMOTE_AUTH_WORKFLOW_OPERATION_REGISTER = 11;
   REMOTE_AUTH_WORKFLOW_OPERATION_DEVICE_STATE_READ = 12;
-  REMOTE_AUTH_WORKFLOW_OPERATION_ENROLL_DEVICE = 13;
   REMOTE_AUTH_WORKFLOW_OPERATION_LIST_DEVICES = 14;
   REMOTE_AUTH_WORKFLOW_OPERATION_RENAME_DEVICE = 15;
   REMOTE_AUTH_WORKFLOW_OPERATION_UPDATE_DEVICE_DESCRIPTOR = 16;
@@ -167,6 +168,8 @@ message RemoteAuthWorkflowRequest {
   bool remember_device = 38;
   RemoteTwoFactorMethod two_factor_method = 39;
   optional string session_id = 40 [(tearleads.core.v1.require_well_formed) = true];
+  // A login with the root key opens a session and does not add this install to the devices.
+  bool sign_in_only = 41;
 }
 
 message RemoteAuthWorkflowResponse {

@@ -12,6 +12,8 @@ use tearleads_engine::sync::http::SessionContext;
 use tearleads_engine::sync::session_root::accept_served_root;
 use zeroize::Zeroizing;
 
+use crate::commands_remote_auth_enroll::SignInEnrollment;
+use crate::enrollment_retry::EnrollmentRetryEvent;
 use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) const MAX_ACTIVE_PAIRINGS: usize = 8;
@@ -63,6 +65,8 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
     /// The user whose device was stored here, if a recovery found that it was removed.
     pub(crate) removed_for: Option<String>,
+    /// How the enrollment ended that belongs to a sign-in with the root key.
+    pub(crate) enrollment: SignInEnrollment,
 }
 
 /// Copy of the active pairings that commits only those a workflow changed, so
@@ -153,7 +157,13 @@ impl AuthRuntimeScratch {
             authenticated_root: None,
             primed_bootstrap: None,
             removed_for: None,
+            enrollment: SignInEnrollment::Settled,
         }
+    }
+
+    /// Whether a sign-in with the root key left this install without its device.
+    pub(crate) const fn lacks_enrollment(&self) -> bool {
+        !matches!(self.enrollment, SignInEnrollment::Settled)
     }
 
     /// Decides which root the answer to a sign-in names to the page: the one
@@ -221,6 +231,8 @@ impl AuthRuntimeScratch {
                 }
                 rt.session_renewal
                     .trust_device(&session.user_id, two_factor_device_token);
+                rt.enrollment_retry
+                    .apply(EnrollmentRetryEvent::SignedIn(self.enrollment));
                 if rt.engine.config().user_id != session.user_id {
                     if let Some(ticket) = session.login_ws_ticket {
                         rt.pending_login_ws_ticket = Some((session.user_id, session.token, ticket));

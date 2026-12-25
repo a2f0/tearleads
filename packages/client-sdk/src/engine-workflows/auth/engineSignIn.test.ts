@@ -1,0 +1,233 @@
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
+import {
+  createRootShell,
+  createSignInTestEngine,
+  SIGN_IN_API_BASE_URL,
+  SIGN_IN_USER_ID,
+} from "../../../test/helpers/client/signInTestEngine";
+import type { SessionContext } from "../../client";
+import { DETECTION_LIMIT_MS } from "../../client/runtime/deviceDescriptorDetection";
+import { loginViaEngine } from "./engineAuthActions";
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  jest.useRealTimers();
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+/** An install with the root key, and an engine that answers it as told. */
+async function install(
+  options?: Parameters<typeof createSignInTestEngine>[0],
+  shell?: Parameters<typeof createRootShell>[0],
+) {
+  const engine = createSignInTestEngine(options);
+  const tearleads = await createRootShell({ ...shell, engine: engine.client });
+  cleanups.push(() => tearleads.dispose());
+  return {
+    engine,
+    /** The names of the commands that the engine got so far. */
+    methods: () => engine.commands.map((command) => command.method),
+    signIn: (options?: Parameters<typeof loginViaEngine>[3]) =>
+      loginViaEngine(engine.client, tearleads, SIGN_IN_API_BASE_URL, options),
+    tearleads,
+  };
+}
+
+/** The session that the server is about to refuse. */
+const STALE_SESSION: SessionContext = {
+  authToken: "tok-stale",
+  isAuthenticated: true,
+  twoFactorDeviceToken: "trusted",
+  userId: SIGN_IN_USER_ID,
+};
+
+describe("what the engine gets for a sign-in", () => {
+  test("is both root keys and what this install is", async () => {
+    const { engine, signIn, tearleads } = await install(undefined, {
+      detectDeviceDescriptor: async () => ({ os: "iOS 19", platform: "ios" }),
+    });
+    expect(await signIn({ addDevice: true })).toBe(true);
+    expect(tearleads.session.authToken).toBe("tok-1");
+    expect(engine.signIns).toEqual([
+      {
+        addDevice: true,
+        claimToken: expect.any(String),
+        deviceDescriptor: { os: "iOS 19", platform: "ios" },
+        installSession: true,
+        operation: "login",
+        rootKeys: {
+          recoveryPublicKeyBase64: expect.any(String),
+          recoverySecretKeyBase64: expect.any(String),
+          signingPublicKeyBase64: expect.any(String),
+          signingSecretKeyBase64: expect.any(String),
+        },
+        rootSigningKeyFingerprint: tearleads.identity.signingFingerprint ?? "",
+      },
+    ]);
+  });
+
+  test("adds no device and offers the trusted one if a session ended", async () => {
+    const { engine, tearleads } = await install();
+    tearleads.session.setContext(STALE_SESSION);
+    expect(await tearleads.session.renewExpired()).toBe(true);
+    expect(tearleads.session.snapshot).toMatchObject({
+      authToken: "tok-1",
+      twoFactorDeviceToken: "trusted",
+    });
+    expect(engine.signIns).toMatchObject([
+      {
+        addDevice: false,
+        twoFactorDeviceToken: "trusted",
+        userId: SIGN_IN_USER_ID,
+      },
+    ]);
+    expect(engine.signIns[0]).toHaveProperty("rootKeys");
+  });
+
+  for (const [os, sealed] of [
+    [" macOS 15 ", { os: "macOS 15", platform: "web" }],
+    ["  ", { platform: "web" }],
+    ["Linux\u0007", undefined],
+  ] as const) {
+    test(`names a system only if it can be sealed: ${JSON.stringify(os)}`, async () => {
+      const { engine, signIn } = await install(undefined, {
+        detectDeviceDescriptor: async () => ({ os, platform: "web" }),
+      });
+      expect(await signIn()).toBe(true);
+      expect(engine.signIns[0]?.deviceDescriptor).toEqual(sealed);
+    });
+  }
+
+  test("does not wait for a host that never says what it is", async () => {
+    jest.useFakeTimers();
+    const asked = Promise.withResolvers<void>();
+    const { engine, signIn } = await install(undefined, {
+      detectDeviceDescriptor: () => {
+        asked.resolve();
+        return new Promise<never>(() => {});
+      },
+    });
+    const signedIn = signIn();
+    await asked.promise;
+    jest.advanceTimersByTime(DETECTION_LIMIT_MS);
+    expect(await signedIn).toBe(true);
+    expect(engine.signIns[0]?.deviceDescriptor).toBeUndefined();
+  });
+});
+
+test("a sign-in stands though the engine could not add the device", async () => {
+  const { signIn, tearleads } = await install({
+    onSignIn: () => ({ enrollmentError: "service unavailable" }),
+  });
+  const logged = spyOn(tearleads, "logError");
+  expect(await signIn()).toBe(true);
+  expect(tearleads.session.authToken).toBe("tok-1");
+  expect(logged.mock.calls).toEqual([
+    ["Failed to enroll device after sign-in", new Error("service unavailable")],
+  ]);
+});
+
+describe("a sign-in that the engine refuses", () => {
+  for (const [errorCode, signInRefusal] of [
+    ["device_removed", "device_removed"],
+    ["device_unregistered", "device_removed"],
+    ["device_unknown", "device_unknown"],
+    [undefined, null],
+  ] as const) {
+    test(`tells the page of ${errorCode ?? "no device"}`, async () => {
+      const { signIn, tearleads } = await install({
+        onSignIn: () => ({ error: "no", errorCode }),
+      });
+      const refused = {
+        authToken: null,
+        isAuthenticated: false,
+        signInRefusal,
+      };
+      expect(await signIn()).toBe(false);
+      expect(tearleads.session.snapshot).toMatchObject(refused);
+
+      tearleads.session.setContext(STALE_SESSION);
+      expect(await tearleads.session.renewExpired()).toBe(false);
+      expect(tearleads.session.snapshot).toMatchObject(refused);
+    });
+  }
+
+  test("leaves the first sign-in open if a registration lost its challenge", async () => {
+    const { signIn, tearleads } = await install({
+      onSignIn: (count) =>
+        count === 1 ? { error: "Invalid challenge", status: 401 } : null,
+    });
+    tearleads.session.setContext({
+      pendingInitialSignIn: true,
+      userId: SIGN_IN_USER_ID,
+    });
+    expect(await signIn({ challengeHex: "aa".repeat(32) })).toBe(false);
+    expect(tearleads.session.snapshot.pendingInitialSignIn).toBe(true);
+    expect(await signIn()).toBe(true);
+    expect(tearleads.session.snapshot.pendingInitialSignIn).toBe(false);
+  });
+});
+
+/** The engine would go on and add this install to the account. */
+describe("a sign-in that the user leaves", () => {
+  test("ends in the engine, and the next one starts anew", async () => {
+    let leave = () => {};
+    const { engine, methods, signIn, tearleads } = await install({
+      onSignIn: (count) => {
+        if (count === 1) leave();
+        return null;
+      },
+    });
+    leave = () => tearleads.session.logout();
+    expect(await signIn()).toBe(false);
+    expect(tearleads.session.snapshot).toMatchObject({
+      isAuthenticated: false,
+      signInRefusal: null,
+    });
+    expect(engine.commands.at(-1)).toEqual({
+      method: "syncLogout",
+      revokeSession: false,
+    });
+
+    const before = engine.commands.length;
+    expect(await signIn()).toBe(true);
+    expect(methods().slice(before)).toContain("syncStart");
+    expect(tearleads.session.authToken).toBe("tok-2");
+    // Only leaving it ends one.
+    tearleads.session.logout();
+    expect(methods().filter((it) => it === "syncLogout")).toHaveLength(1);
+  });
+
+  test("never begins if it was still waiting", async () => {
+    let leave = () => {};
+    const { engine, methods, signIn, tearleads } = await install({
+      onCommand: (method) => {
+        if (method === "syncStart") leave();
+      },
+    });
+    leave = () => tearleads.session.logout();
+    expect(await signIn()).toBe(false);
+    expect(engine.signIns).toEqual([]);
+    expect(methods()).not.toContain("syncLogout");
+  });
+
+  test("ends no session that another one has opened", async () => {
+    let signInElsewhere = () => {};
+    const { methods, signIn, tearleads } = await install({
+      onSignIn: () => {
+        signInElsewhere();
+        return null;
+      },
+    });
+    signInElsewhere = () =>
+      tearleads.session.setContext({
+        authToken: "tok-other",
+        isAuthenticated: true,
+        userId: SIGN_IN_USER_ID,
+      });
+    expect(await signIn()).toBe(false);
+    expect(tearleads.session.authToken).toBe("tok-other");
+    expect(methods()).not.toContain("syncLogout");
+  });
+});

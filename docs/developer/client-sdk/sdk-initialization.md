@@ -109,13 +109,13 @@ The SDK never creates an identity by itself: a host calls `generate()` or
 
 `detectDeviceDescriptor` says what the install is: it resolves to a
 `UserDeviceDescriptor` platform and, when known, operating system. A sign-in
-that adds the install to its user's device chain asks it and seals the answer
-into the new entry, as registration's own `deviceDescriptor` does, so the
-Devices list can tell the install apart; the deferred retry of that enrollment
-asks again. The operating system is trimmed, and an empty one counts as unknown.
-The entry has no descriptor if the option is missing, resolves to `null` or to
-one that cannot be sealed, rejects, or does not answer within two seconds; the
-sign-in goes on, and the last three are logged. The standalone Rust CLI passes
+that offers the root keys asks it. If that adds the install to its user's device
+chain, the engine seals the answer into the new entry, as registration's own
+`deviceDescriptor` does, so the Devices list can tell the install apart. The
+operating system is trimmed, and an empty one counts as unknown. The entry has no
+descriptor if the option is missing, resolves to `null` or to one that cannot be
+sealed, rejects, or does not answer within two seconds; the sign-in goes on, and
+the last three are logged. The standalone Rust CLI passes
 the same `cli` descriptor via
 [`cli_device_descriptor()`](../../../packages/core/crates/tearleads-cli/src/cmd_register.rs)
 when registering an account; see

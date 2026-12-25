@@ -39,6 +39,7 @@ impl WasmSyncRuntime {
             self.reconcile_wakeup_timer(now_ms, effects);
             return;
         }
+        self.try_start_open_enrollment(host, now_ms, effects);
         if matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Unread

@@ -184,6 +184,14 @@ pub(crate) fn classify_renewal_failure(
     }
 }
 
+/// The ID of the workflow that began with `effects`, if it sent a request.
+pub(crate) fn started_workflow_id(effects: &[HostEffect]) -> Option<u64> {
+    effects.iter().find_map(|effect| match effect {
+        HostEffect::SendHttp { request_id, .. } => Some(*request_id),
+        _ => None,
+    })
+}
+
 /// Session standing plus what a renewal needs beyond the enrolled device key.
 pub(crate) struct SessionRenewal {
     standing: SessionStanding,
@@ -337,9 +345,11 @@ impl WasmSyncRuntime {
         let spec = RemoteTapeSpec::AuthWorkflow(Box::new(AuthWorkflowSpec::Login {
             offer: SignInOffer {
                 user_id: Some(session.user_id.clone()),
-                root_key: None,
+                root_keys: None,
                 root_fingerprint: None,
                 add_device: false,
+                sign_in_only: false,
+                descriptor: None,
             },
             challenge_hex: None,
             two_factor: None,
@@ -358,10 +368,7 @@ impl WasmSyncRuntime {
         );
         let event = match started {
             (start_effects, None) => {
-                let workflow_id = start_effects.iter().find_map(|effect| match effect {
-                    HostEffect::SendHttp { request_id, .. } => Some(*request_id),
-                    _ => None,
-                });
+                let workflow_id = started_workflow_id(&start_effects);
                 effects.extend(start_effects);
                 workflow_id.map_or(
                     SessionEvent::Failed {

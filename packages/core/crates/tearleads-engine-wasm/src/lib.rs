@@ -46,6 +46,7 @@ mod commands_query_scope;
 mod commands_remote;
 mod commands_remote_auth;
 mod commands_remote_auth_devices;
+mod commands_remote_auth_enroll;
 mod commands_remote_auth_key;
 mod commands_remote_auth_login;
 mod commands_remote_auth_pairing;
@@ -101,6 +102,7 @@ mod commands_verified_device_read;
 mod commands_verified_read;
 mod db_characteristics;
 mod document_placements;
+mod enrollment_retry;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
 mod host_frame;

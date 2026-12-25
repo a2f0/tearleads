@@ -70,9 +70,12 @@ impl Install {
 
     /// What the page sends if it holds the root key.
     fn root_key(&self) -> Value {
+        let (recovery_public, recovery_secret) = ml_kem1024_keygen(&[0x32_u8; 64]).unwrap();
         json!({
             "signingPublicKeyBase64": encode_canonical_base64(&self.root_public),
             "signingSecretKeyBase64": encode_canonical_base64(&self.root_secret),
+            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_public),
+            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_secret),
         })
     }
 
@@ -146,6 +149,24 @@ fn an_install_with_a_device_signs_in_as_that_device() {
         let device = install.device.clone().unwrap();
         assert_eq!(install.key(&parts), device, "{parts:?}");
     }
+}
+
+/// The device of the other account cannot be read, so it would refuse.
+#[test]
+fn the_fingerprint_of_the_root_key_picks_between_two_accounts() {
+    let other = r#"INSERT INTO "user_device_enrollments" (
+            identity_trust_domain, user_id, status, device_id, signing_public_key,
+            signing_private_key, encapsulation_public_key, encapsulation_secret_key,
+            key_epoch_secrets, chain_version, chain_state_hash, updated_at)
+        SELECT identity_trust_domain, 'u-2', status, 'dev-2', signing_public_key,
+            '!', encapsulation_public_key, encapsulation_secret_key,
+            key_epoch_secrets, chain_version, chain_state_hash, '2026-05-01T00:00:00.000Z'
+        FROM "user_device_enrollments";"#;
+    let mut install = Install::new(Some("enrolled")).knowing_its_account();
+    run_sql(&install.host, other);
+    let device = install.device.clone().unwrap();
+    let fingerprint = json!({ "rootSigningKeyFingerprint": install.root() });
+    assert_eq!(install.key(&[&fingerprint]), device);
 }
 
 #[test]

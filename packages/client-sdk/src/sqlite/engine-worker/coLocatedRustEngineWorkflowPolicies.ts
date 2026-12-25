@@ -43,7 +43,6 @@ export const ENGINE_WORKFLOW_POLICIES: {
     approveDevicePairing: "exclusive",
     cancelDevicePairing: "concurrent",
     deviceStateRead: "concurrent",
-    enrollDevice: "exclusive",
     exportPairingSession: "local",
     finishDevicePairing: "exclusive",
     inspectDevicePairing: "concurrent",
