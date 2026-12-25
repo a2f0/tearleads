@@ -3,8 +3,6 @@ import type {
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
 import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
   readProjectedFieldsWithRust,
   readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
@@ -138,10 +136,9 @@ export const INSURANCE_POLICY_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
 export const insurancePolicyDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Insurance Policy",
-    extractCalendarItems: extractDocumentCalendarWithRust,
+    hasCalendarItems: true,
     kind: INSURANCE_POLICY_DOCUMENT_KIND,
     label: "insurance policy",
-    project: projectDocumentWithRust,
     searchAliases: ["policies"],
     untitledTitle,
   };

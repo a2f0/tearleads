@@ -112,3 +112,33 @@ test("a __proto__ evidence key survives reporting and reading back", async () =>
     await close();
   }
 });
+
+test("retiring scope during async incident id hashing drops the stale incident", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "security-incidents-retire-during-hash",
+  );
+  const service = createSecurityIncidentService({
+    database: new Database({ execSql, status: "ready" }),
+    logError: () => undefined,
+    trustDomain: "https://api.example.test",
+  });
+
+  try {
+    const pending = service.incidents.record(
+      new KeyingVerificationError("rollback", "stale head"),
+      {
+        objectId: "doc-1",
+        objectKind: "document",
+        operation: "document.sync",
+        organizationId: "org-1",
+      },
+    );
+    service.retireScope();
+
+    expect(await pending).toBe("failed");
+    expect(await service.incidents.list()).toEqual([]);
+  } finally {
+    service.dispose();
+    await close();
+  }
+});

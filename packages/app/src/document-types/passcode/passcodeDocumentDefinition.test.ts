@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import {
   PASSCODE_DOCUMENT_KIND,
   PASSCODE_FIELD_KEYS,
-  passcodeDocumentProjectorDefinition,
 } from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
+import { projectDocumentWithRust } from "@tearleads/app-domain/rust-document-projector-test-utils";
 import type {
   DocumentProjection,
   DocumentRowSummary,
@@ -14,7 +14,7 @@ function project(
   structuredFields: Record<string, string>,
   rows: DocumentRowSummary[] = [],
 ): DocumentProjection {
-  return passcodeDocumentProjectorDefinition.project({
+  return projectDocumentWithRust({
     documentKind: PASSCODE_DOCUMENT_KIND,
     rows,
     structuredFields,

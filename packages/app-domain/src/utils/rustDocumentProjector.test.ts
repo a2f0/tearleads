@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { DocumentValueKind } from "@tearleads/core";
 import {
-  extractDocumentCalendarWithRust,
-  extractDocumentSearchWithRust,
-  projectDocumentWithRust,
   readProjectedFieldsWithRust,
   readStringFieldValues,
   validateDocumentValueWithRust,
 } from "./rustDocumentProjector";
+import {
+  extractDocumentCalendarWithRust,
+  extractDocumentSearchWithRust,
+  projectDocumentWithRust,
+} from "./rustDocumentProjector.testUtils";
 
 describe("rustDocumentProjector", () => {
   test("encodes undefined and null without errors and preserves original JS non-string values in issues", () => {

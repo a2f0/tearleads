@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import type { DocumentRowSummary } from "@tearleads/client-sdk";
 import {
-  TODO_LIST_DOCUMENT_KIND,
-  todoListDocumentProjectorDefinition,
-} from "./todoListDocumentDefinition";
+  extractDocumentSearchWithRust,
+  projectDocumentWithRust,
+} from "../../utils/rustDocumentProjector.testUtils";
+import { TODO_LIST_DOCUMENT_KIND } from "./todoListDocumentDefinition";
 
 function project(
   structuredFields: Record<string, string>,
   rows: DocumentRowSummary[] = [],
 ) {
-  return todoListDocumentProjectorDefinition.project({
+  return projectDocumentWithRust({
     documentKind: TODO_LIST_DOCUMENT_KIND,
     rows,
     structuredFields,
@@ -51,8 +52,7 @@ test("malformed item cells are reported per row", () => {
 });
 
 test("search indexes the list and its items' text and notes", () => {
-  const extract = todoListDocumentProjectorDefinition.extractSearchText;
-  const projection = extract({
+  const projection = extractDocumentSearchWithRust({
     attachments: [],
     documentKind: TODO_LIST_DOCUMENT_KIND,
     rows: [

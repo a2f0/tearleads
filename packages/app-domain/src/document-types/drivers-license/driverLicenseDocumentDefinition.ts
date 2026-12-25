@@ -2,11 +2,7 @@ import type {
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
-  readProjectedFieldsWithRust,
-} from "../../utils/rustDocumentProjector";
+import { readProjectedFieldsWithRust } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const DRIVER_LICENSE_DOCUMENT_KIND =
@@ -33,10 +29,9 @@ export function readDriverLicenseFieldsFromRecord(
 export const driverLicenseDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Driver's License",
-    extractCalendarItems: extractDocumentCalendarWithRust,
+    hasCalendarItems: true,
     kind: DRIVER_LICENSE_DOCUMENT_KIND,
     label: "driver's license",
-    project: projectDocumentWithRust,
     searchAliases: ["drivers license", "licenses"],
     untitledTitle: "Untitled driver's license",
   };

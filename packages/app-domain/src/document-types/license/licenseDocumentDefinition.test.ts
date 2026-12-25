@@ -1,21 +1,15 @@
 import { expect, test } from "bun:test";
+import { projectFieldsWithRust } from "../../utils/rustDocumentProjector.testUtils";
 import { getVisibleVariantFields } from "../shared/variantDocumentFieldModel";
 import {
   getLicenseFieldLabel,
   LICENSE_DOCUMENT_KIND,
   LICENSE_FIELDS,
-  licenseDocumentProjectorDefinition,
   readLicenseFields,
 } from "./licenseDocumentDefinition";
 
-function projectLicense(fields: Readonly<Record<string, unknown>>) {
-  return licenseDocumentProjectorDefinition.project({
-    documentKind: LICENSE_DOCUMENT_KIND,
-    rows: [],
-    structuredFields: fields,
-    text: "",
-  });
-}
+const projectLicense = (fields: Readonly<Record<string, unknown>>) =>
+  projectFieldsWithRust(LICENSE_DOCUMENT_KIND, fields);
 
 test("a hunting license projection keeps its wildlife details", () => {
   expect(projectLicense({}).title).toBe("Untitled license");
@@ -40,39 +34,37 @@ test("a hunting license projection keeps its wildlife details", () => {
 });
 
 test("titles name where and what, never a whole identifier", () => {
-  expect(
-    projectLicense({ jurisdiction: "Texas", licenseType: "fishing" }).title,
-  ).toBe("Texas Fishing License");
-  expect(projectLicense({ licenseType: "concealed_carry" }).title).toBe(
-    "Concealed Carry Permit",
-  );
-  expect(projectLicense({ licenseType: "hunter_education" }).title).toBe(
-    "Hunter Education Certificate",
-  );
-  expect(
-    projectLicense({ jurisdiction: "Ohio", licenseType: "other" }).title,
-  ).toBe("Ohio License");
-  expect(projectLicense({ jurisdiction: "Ohio" }).title).toBe("Ohio License");
-  // A type written by a newer client still reads as a type.
-  expect(
-    projectLicense({
-      jurisdiction: "Idaho",
-      licenseType: "falconry_permit",
-    }).title,
-  ).toBe("Idaho Falconry Permit");
-  expect(projectLicense({ licenseNumber: "FOID 1234 5678" }).title).toBe(
-    "License ending 5678",
-  );
-  expect(
-    projectLicense({ customerId: "ALS01234567", licenseType: "other" }).title,
-  ).toBe("License ending 4567");
-  // An identifier of four characters or fewer would be whole in the title.
-  expect(projectLicense({ licenseNumber: "A 12" }).title).toBe(
-    "Untitled license",
-  );
-  expect(
-    projectLicense({ customerId: "ALS01234567", licenseNumber: "4821" }).title,
-  ).toBe("License ending 4567");
+  const cases: ReadonlyArray<
+    readonly [Readonly<Record<string, string>>, string]
+  > = [
+    [
+      { jurisdiction: "Texas", licenseType: "fishing" },
+      "Texas Fishing License",
+    ],
+    [{ licenseType: "concealed_carry" }, "Concealed Carry Permit"],
+    [{ licenseType: "hunter_education" }, "Hunter Education Certificate"],
+    [{ jurisdiction: "Ohio", licenseType: "other" }, "Ohio License"],
+    [{ jurisdiction: "Ohio" }, "Ohio License"],
+    // A type written by a newer client still reads as a type.
+    [
+      { jurisdiction: "Idaho", licenseType: "falconry_permit" },
+      "Idaho Falconry Permit",
+    ],
+    [{ licenseNumber: "FOID 1234 5678" }, "License ending 5678"],
+    [
+      { customerId: "ALS01234567", licenseType: "other" },
+      "License ending 4567",
+    ],
+    // An identifier of four characters or fewer would be whole in the title.
+    [{ licenseNumber: "A 12" }, "Untitled license"],
+    [
+      { customerId: "ALS01234567", licenseNumber: "4821" },
+      "License ending 4567",
+    ],
+  ];
+  for (const [fields, expectedTitle] of cases) {
+    expect(projectLicense(fields).title).toBe(expectedTitle);
+  }
 });
 
 test("partial licenses accept blank values and flag malformed stored fields", () => {

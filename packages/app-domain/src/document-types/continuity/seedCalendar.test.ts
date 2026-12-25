@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { projectStoredDocumentState } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../projectors";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
 import { seedDigest } from "./continuityAssets";
 import {
   resolveSeedCalendarDate,
@@ -119,18 +118,15 @@ test("resolveSeedCalendarDocument produces a valid calendar document in the cale
     title: "Family call",
   });
 
-  const projected = projectStoredDocumentState(
-    {
-      documentKind: document.kind,
-      rows: document.rows?.map((fields, index) => ({
-        fields,
-        id: String(index),
-      })),
-      structuredFields: document.fields ?? {},
-      text: "",
-    },
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
+  const projected = projectDocumentWithRust({
+    documentKind: document.kind,
+    rows: document.rows?.map((fields, index) => ({
+      fields,
+      id: String(index),
+    })),
+    structuredFields: document.fields ?? {},
+    text: "",
+  });
   expect(projected.title).toBe("Family");
   expect(projected.fieldValidationIssues).toEqual([]);
 

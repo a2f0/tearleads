@@ -310,7 +310,6 @@ export {
   DOCUMENT_CALENDAR_CATEGORIES,
   type DocumentCalendarCategory,
   type DocumentCalendarProjection,
-  type DocumentCalendarProjectionInput,
   type DocumentCalendarRecurrence,
   isDocumentCalendarRecurrence,
   isValidCalendarClockTime,
@@ -327,7 +326,6 @@ export {
   deriveStoredDocumentTitle,
   getStoredDocumentTypeLabel,
   getUntitledDocumentTitle,
-  projectStoredDocumentState,
 } from "./data/documents/documentKindRegistry";
 export type {
   DocumentFieldValidationIssue,
@@ -368,7 +366,6 @@ export {
   UnreadablePrincipalMutationError,
 } from "./data/principals/principalMutationJournalRecord";
 export type { AuthoredPrincipalMutation } from "./data/principals/principalMutationJournalShape";
-export { buildInitialGroupPolicyRequest } from "./data/principals/principalPolicyRequest";
 export type { SecurityIncidentRecordingStatus } from "./data/shared/securityIncidents";
 export { isDatabaseUnavailableError } from "./data/sqlite/availability/databaseUnavailable";
 export {

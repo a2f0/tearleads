@@ -3,17 +3,15 @@ import type {
   DocumentProjection,
   DocumentRowSummary,
 } from "@tearleads/client-sdk";
-import {
-  MEDICATION_DOCUMENT_KIND,
-  medicationDocumentProjectorDefinition,
-} from "./medicationDocumentDefinition";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
+import { MEDICATION_DOCUMENT_KIND } from "./medicationDocumentDefinition";
 import { MEDICATION_INTAKE_LOG } from "./medicationIntakeLog";
 
 function project(
   structuredFields: Record<string, string>,
   rows: DocumentRowSummary[] = [],
 ): DocumentProjection {
-  return medicationDocumentProjectorDefinition.project({
+  return projectDocumentWithRust({
     documentKind: MEDICATION_DOCUMENT_KIND,
     rows,
     structuredFields,

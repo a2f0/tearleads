@@ -1,8 +1,5 @@
 import { DocumentValueKind } from "@tearleads/core";
-import {
-  projectDocumentWithRust,
-  validateDocumentValueWithRust,
-} from "../../utils/rustDocumentProjector";
+import { validateDocumentValueWithRust } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const BLOOD_PRESSURE_DOCUMENT_KIND = "blood_pressure";
@@ -30,7 +27,6 @@ export const bloodPressureDocumentProjectorDefinition: AppDocumentProjectorDefin
     createLabel: "Blood Pressure",
     kind: BLOOD_PRESSURE_DOCUMENT_KIND,
     label: "blood pressure tracker",
-    project: projectDocumentWithRust,
     searchAliases: ["trackers"],
     untitledTitle: BLOOD_PRESSURE_DEFAULT_TITLE,
   };

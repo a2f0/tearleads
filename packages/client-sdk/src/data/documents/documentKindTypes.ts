@@ -1,15 +1,5 @@
 import type { DocumentAttachment } from "./documentAttachment";
-import type {
-  DocumentCalendarProjection,
-  DocumentCalendarProjectionInput,
-  NormalizedDocumentCalendarProjection,
-} from "./documentCalendarProjection";
 import type { DocumentRowSummary } from "./documentRowTypes";
-import type {
-  DocumentSearchContentProjection,
-  DocumentSearchProjection,
-  DocumentSearchProjectionInput,
-} from "./documentSearchProjection";
 
 export type StoredDocumentKind = string;
 
@@ -22,15 +12,6 @@ export interface DocumentFieldValidationIssue {
 export interface ValidatedDocumentFields<TFields> {
   fields: TFields;
   issues: DocumentFieldValidationIssue[];
-}
-
-export interface StoredDocumentState {
-  avatarSlotId: string | null | undefined;
-  documentKind: StoredDocumentKind;
-  fieldValidationIssues: DocumentFieldValidationIssue[];
-  structuredFields: Record<string, string>;
-  text: string;
-  title: string;
 }
 
 export interface DocumentProjectorInput {
@@ -54,17 +35,8 @@ export interface DocumentProjectorDefinition {
   searchAliases?: ReadonlyArray<string> | undefined;
   schemaVersion?: number | undefined;
   untitledTitle?: string | undefined;
-  extractCalendarItems?:
-    | ((
-        input: DocumentCalendarProjectionInput,
-      ) => DocumentCalendarProjection | null)
-    | undefined;
-  extractSearchText?:
-    | ((
-        input: DocumentSearchProjectionInput,
-      ) => DocumentSearchContentProjection)
-    | undefined;
-  project?: ((input: DocumentProjectorInput) => DocumentProjection) | undefined;
+  hasCalendarItems?: boolean | undefined;
+  readsAttachments?: boolean | undefined;
 }
 
 export interface DocumentProjectorRegistry {
@@ -74,15 +46,6 @@ export interface DocumentProjectorRegistry {
   getCalendarDocumentKinds: () => ReadonlyArray<StoredDocumentKind>;
   getStoredDocumentTypeLabel: (kind: StoredDocumentKind) => string;
   getUntitledDocumentTitle: (kind: StoredDocumentKind) => string;
-  extractStoredDocumentCalendarProjection: (
-    input: DocumentCalendarProjectionInput,
-  ) => NormalizedDocumentCalendarProjection | null;
-  extractStoredDocumentSearchProjection: (
-    input: DocumentSearchProjectionInput,
-  ) => DocumentSearchProjection;
-  projectStoredDocumentState: (
-    input: DocumentProjectorInput,
-  ) => StoredDocumentState;
 }
 
 export type DocumentProjectorRegistryInput =

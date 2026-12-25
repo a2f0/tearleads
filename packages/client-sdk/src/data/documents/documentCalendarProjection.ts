@@ -1,6 +1,3 @@
-import { getRustPersistenceClient } from "../shared/rustClient";
-import type { DocumentRowSummary } from "./documentRowTypes";
-
 export const DOCUMENT_CALENDAR_CATEGORIES = [
   "event",
   "expiration",
@@ -48,46 +45,9 @@ export interface DocumentCalendarItemInput {
   readonly title: string;
 }
 
-export interface DocumentCalendarProjectionInput {
-  readonly documentKind: string;
-  readonly rows?: ReadonlyArray<DocumentRowSummary> | undefined;
-  readonly structuredFields: Readonly<Record<string, unknown>>;
-  readonly title: string;
-}
-
 export interface DocumentCalendarProjection {
   readonly items: ReadonlyArray<DocumentCalendarItemInput>;
   readonly source?: DocumentCalendarSourceMetadata | null | undefined;
-}
-
-export interface NormalizedDocumentCalendarSourceMetadata {
-  readonly color: string | null;
-  readonly description: string | null;
-  readonly timeZone: string | null;
-}
-
-export interface NormalizedDocumentCalendarItem {
-  readonly allDay: boolean;
-  readonly category: DocumentCalendarCategory;
-  readonly endDate: string;
-  readonly endTime: string | null;
-  readonly exdates: ReadonlyArray<string>;
-  readonly itemKey: string;
-  readonly location: string;
-  readonly notes: string;
-  readonly repeat: DocumentCalendarRecurrence;
-  readonly repeatInterval: number;
-  readonly repeatUntil: string | null;
-  readonly rowId: string | null;
-  readonly startDate: string;
-  readonly startTime: string | null;
-  readonly timeZone: string | null;
-  readonly title: string;
-}
-
-export interface NormalizedDocumentCalendarProjection {
-  readonly items: ReadonlyArray<NormalizedDocumentCalendarItem>;
-  readonly source: NormalizedDocumentCalendarSourceMetadata | null;
 }
 
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -95,24 +55,6 @@ const CLOCK_TIME_PATTERN = /^(\d{2}):(\d{2})$/;
 const RECURRENCE_SET: ReadonlySet<string> = new Set(
   DOCUMENT_CALENDAR_RECURRENCES,
 );
-
-function parseCategory(value: string): DocumentCalendarCategory {
-  for (const category of DOCUMENT_CALENDAR_CATEGORIES) {
-    if (category === value) return category;
-  }
-  throw new Error(
-    `@tearleads/core returned unknown calendar category: ${value}`,
-  );
-}
-
-function parseRecurrence(value: string): DocumentCalendarRecurrence {
-  for (const recurrence of DOCUMENT_CALENDAR_RECURRENCES) {
-    if (recurrence === value) return recurrence;
-  }
-  throw new Error(
-    `@tearleads/core returned unknown calendar recurrence: ${value}`,
-  );
-}
 
 export function isValidIsoCalendarDate(value: string): boolean {
   const match = ISO_DATE_PATTERN.exec(value);
@@ -148,79 +90,4 @@ export function isDocumentCalendarRecurrence(
   value: string,
 ): value is DocumentCalendarRecurrence {
   return RECURRENCE_SET.has(value);
-}
-
-function optString(value: string | null | undefined): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
-function encodeCalendarItem(item: DocumentCalendarItemInput) {
-  return {
-    allDay: item.allDay,
-    category: item.category,
-    endDate: optString(item.endDate),
-    endTime: optString(item.endTime),
-    exdates: [...(item.exdates ?? [])],
-    itemKey: item.itemKey,
-    location: optString(item.location),
-    notes: optString(item.notes),
-    repeat: optString(item.repeat),
-    repeatInterval:
-      typeof item.repeatInterval === "number" ? item.repeatInterval : undefined,
-    repeatUntil: optString(item.repeatUntil),
-    rowId: optString(item.rowId),
-    startDate: item.startDate,
-    startTime: optString(item.startTime),
-    timeZone: optString(item.timeZone),
-    title: item.title,
-  };
-}
-
-function encodeCalendarSource(
-  source: DocumentCalendarSourceMetadata | null | undefined,
-) {
-  if (!source) return undefined;
-  return {
-    color: optString(source.color),
-    description: optString(source.description),
-    timeZone: optString(source.timeZone),
-  };
-}
-
-export function normalizeDocumentCalendarProjection(
-  projection: DocumentCalendarProjection,
-): NormalizedDocumentCalendarProjection {
-  const response =
-    getRustPersistenceClient().normalizeDocumentCalendarProjection({
-      items: projection.items.map(encodeCalendarItem),
-      source: encodeCalendarSource(projection.source),
-    });
-
-  return {
-    items: response.items.map((item) => ({
-      allDay: item.allDay,
-      category: parseCategory(item.category),
-      endDate: item.endDate,
-      endTime: item.endTime ?? null,
-      exdates: [...item.exdates],
-      itemKey: item.itemKey,
-      location: item.location,
-      notes: item.notes,
-      repeat: parseRecurrence(item.repeat),
-      repeatInterval: item.repeatInterval,
-      repeatUntil: item.repeatUntil ?? null,
-      rowId: item.rowId ?? null,
-      startDate: item.startDate,
-      startTime: item.startTime ?? null,
-      timeZone: item.timeZone ?? null,
-      title: item.title,
-    })),
-    source: response.source
-      ? {
-          color: response.source.color ?? null,
-          description: response.source.description ?? null,
-          timeZone: response.source.timeZone ?? null,
-        }
-      : null,
-  };
 }

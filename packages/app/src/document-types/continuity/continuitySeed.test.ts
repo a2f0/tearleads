@@ -9,15 +9,10 @@ import {
   continuityDocuments,
   type SeedDocument,
 } from "@tearleads/app-domain/document-types/continuity/seedDocuments";
-import {
-  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
-} from "@tearleads/app-domain/document-types/projectors";
+import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import { trackerGraphTimestamp } from "@tearleads/app-domain/document-types/shared/timeSeriesGraphData";
-import {
-  projectStoredDocumentState,
-  type StoredDocumentKind,
-} from "@tearleads/client-sdk";
+import { projectDocumentWithRust } from "@tearleads/app-domain/rust-document-projector-test-utils";
+import type { StoredDocumentKind } from "@tearleads/client-sdk";
 
 interface Detail {
   readonly title: string;
@@ -31,18 +26,15 @@ interface Detail {
 }
 
 function project(document: SeedDocument) {
-  return projectStoredDocumentState(
-    {
-      documentKind: document.kind,
-      structuredFields: document.fields ?? {},
-      text: document.text ?? "",
-      rows: document.rows?.map((fields, index) => ({
-        id: String(index),
-        fields,
-      })),
-    },
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
+  return projectDocumentWithRust({
+    documentKind: document.kind,
+    structuredFields: document.fields ?? {},
+    text: document.text ?? "",
+    rows: document.rows?.map((fields, index) => ({
+      id: String(index),
+      fields,
+    })),
+  });
 }
 
 function flattenFolders(

@@ -3,21 +3,17 @@ import type {
   DocumentProjection,
   DocumentRowSummary,
 } from "@tearleads/client-sdk";
+import { projectDocumentWithRust } from "../../utils/rustDocumentProjector.testUtils";
 import {
   isValidWeightMeasurement,
   toWeightUnit,
-  weightDocumentProjectorDefinition,
 } from "./weightDocumentDefinition";
 
 function project(
   structuredFields: Record<string, string>,
   rows: DocumentRowSummary[],
 ): DocumentProjection {
-  const projector = weightDocumentProjectorDefinition.project;
-  if (!projector) {
-    throw new Error("weight projector is not defined");
-  }
-  return projector({
+  return projectDocumentWithRust({
     documentKind: "weight",
     structuredFields,
     text: "",

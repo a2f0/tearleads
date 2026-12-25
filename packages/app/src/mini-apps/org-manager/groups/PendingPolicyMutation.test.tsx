@@ -1,17 +1,11 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import {
   type AuthoredPrincipalMutation,
-  buildInitialGroupPolicyRequest,
   createDomainScope,
   type Organizations,
   PrincipalMutationOutcomeUnknownError,
   UnreadablePrincipalMutationError,
 } from "@tearleads/client-sdk";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
 import {
   act,
   cleanup,
@@ -27,44 +21,52 @@ import { PendingPolicyMutation } from "./PendingPolicyMutation";
 
 afterEach(cleanup);
 
-async function fixture() {
-  const signing = generateSigningSeedAndKeyPair();
-  const creatorEncapsulationKeyPair = generateKemSeedAndKeyPair();
-  const signerUserId = crypto.randomUUID();
-  const group = await buildInitialGroupPolicyRequest({
-    identityTrustDomain: "https://api.example.test",
-    creatorEncapsulationKeyPair,
-    creatorUserEncryptionKey: {
-      userId: signerUserId,
-      userDeviceStateHash: "0".repeat(64),
-      userKeyEpoch: 1,
-      keyFingerprint: await toFingerprint(
-        creatorEncapsulationKeyPair.publicKey,
-      ),
-      publicKey: creatorEncapsulationKeyPair.publicKey,
+function mockPolicyRequest(
+  principalType: "group" | "organization",
+  id: string,
+) {
+  return {
+    encryptedPayload: { ciphertext: "stub-ciphertext" },
+    grants: [],
+    memberEnvelopes: [],
+    projection: [],
+    state: {
+      encapsulationPublicKey: "stub-encap-pk",
+      externalAuthority: null,
+      grantCount: 0,
+      grantRoot: "0".repeat(64),
+      keyEpoch: 1,
+      keyFingerprint: "0".repeat(64),
+      memberCount: 0,
+      memberEnvelopesRoot: "0".repeat(64),
+      membershipMode: "projection" as const,
+      membershipRoot: "0".repeat(64),
+      payloadCiphertextHash: "0".repeat(64),
+      prevStateHash: null,
+      principalId: id,
+      principalType,
+      projectionRoot: "0".repeat(64),
+      signature: "stub-signature",
+      signedAt: "2026-12-01T00:00:00.000Z",
+      signerDeviceId: "root",
+      signerUserId: "actor",
+      signerUserKeyFingerprint: "1".repeat(64),
+      stateHash: "2".repeat(64),
+      version: 1,
     },
-    groupId: crypto.randomUUID(),
-    builtinRole: "admins",
-    name: "Admins",
-    signerUserId,
-    signingFingerprint: await toFingerprint(signing.signingPublicKey),
-    signingKeyPair: signing,
-  });
+  };
+}
+
+async function fixture() {
+  const groupId = crypto.randomUUID();
   // The provider supplies already-authenticated authored work. This fixture tests
   // presentation and exact object forwarding; SDK/HTTP tests verify signatures.
   const mutation: AuthoredPrincipalMutation = {
     kind: "compound",
-    groupId: group.groupId,
+    groupId,
     request: {
-      groupPolicy: group.initialGroupPolicy,
-      organizationPolicy: {
-        ...group.initialGroupPolicy,
-        state: {
-          ...group.initialGroupPolicy.state,
-          principalType: "organization",
-          principalId: "org-a",
-        },
-      },
+      groupPolicy: mockPolicyRequest("group", groupId),
+      organizationPolicy: mockPolicyRequest("organization", "org-a"),
     },
   };
   let pending: AuthoredPrincipalMutation | null = mutation;

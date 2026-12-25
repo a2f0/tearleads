@@ -1,21 +1,15 @@
 import { expect, test } from "bun:test";
-import {
-  ORGANIZATION_PROFILE_DOCUMENT_KIND,
-  projectStoredDocumentState,
-} from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "./appDocumentProjectors";
+import { ORGANIZATION_PROFILE_DOCUMENT_KIND } from "@tearleads/client-sdk";
+import { projectDocumentWithRust } from "../utils/rustDocumentProjector.testUtils";
 
 function projectOrganizationProfile(
   structuredFields: Readonly<Record<string, unknown>>,
 ) {
-  return projectStoredDocumentState(
-    {
-      documentKind: ORGANIZATION_PROFILE_DOCUMENT_KIND,
-      structuredFields,
-      text: "",
-    },
-    APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  );
+  return projectDocumentWithRust({
+    documentKind: ORGANIZATION_PROFILE_DOCUMENT_KIND,
+    structuredFields,
+    text: "",
+  });
 }
 
 test("organization profile title comes from its embedded name", () => {

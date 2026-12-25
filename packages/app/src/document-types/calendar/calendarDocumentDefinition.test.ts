@@ -1,8 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  CALENDAR_DOCUMENT_KIND,
-  calendarDocumentProjectorDefinition,
-} from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
+import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import {
   type CalendarEventRecord,
   calendarEventDraftToRowFields,
@@ -12,6 +9,11 @@ import {
   readCalendarEventFromRow,
   validateCalendarEventDraft,
 } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import {
+  extractDocumentCalendarWithRust,
+  extractDocumentSearchWithRust,
+  projectDocumentWithRust,
+} from "@tearleads/app-domain/rust-document-projector-test-utils";
 import {
   initialCalendarDocumentViewState,
   transitionCalendarDocumentView,
@@ -53,7 +55,7 @@ describe("calendarDocumentProjectorDefinition", () => {
       },
     ];
 
-    const projection = calendarDocumentProjectorDefinition.project({
+    const projection = projectDocumentWithRust({
       documentKind: CALENDAR_DOCUMENT_KIND,
       rows,
       structuredFields: {
@@ -67,7 +69,7 @@ describe("calendarDocumentProjectorDefinition", () => {
     expect(projection.title).toBe("Family");
     expect(projection.fieldValidationIssues).toEqual([]);
 
-    const search = calendarDocumentProjectorDefinition.extractSearchText({
+    const search = extractDocumentSearchWithRust({
       attachments: [],
       documentKind: CALENDAR_DOCUMENT_KIND,
       rows,
@@ -79,7 +81,7 @@ describe("calendarDocumentProjectorDefinition", () => {
     expect(search.structuredText).toContain("Saturday Run");
     expect(search.structuredText).toContain("Park");
 
-    const extracted = calendarDocumentProjectorDefinition.extractCalendarItems({
+    const extracted = extractDocumentCalendarWithRust({
       documentKind: CALENDAR_DOCUMENT_KIND,
       rows,
       structuredFields: projection.structuredFields,
@@ -113,7 +115,7 @@ describe("calendarDocumentProjectorDefinition", () => {
   });
 
   test("reports validation issues for invalid metadata and row fields", () => {
-    const projection = calendarDocumentProjectorDefinition.project({
+    const projection = projectDocumentWithRust({
       documentKind: CALENDAR_DOCUMENT_KIND,
       rows: [
         {
@@ -155,7 +157,7 @@ describe("calendarDocumentProjectorDefinition", () => {
     expect(fields).toContain("rows[1].startDate");
 
     // Invalid IANA time zones project as null so consumers never crash.
-    const extracted = calendarDocumentProjectorDefinition.extractCalendarItems({
+    const extracted = extractDocumentCalendarWithRust({
       documentKind: CALENDAR_DOCUMENT_KIND,
       rows: [
         {

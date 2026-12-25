@@ -2,12 +2,7 @@ import type {
   StoredDocumentKind,
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  extractDocumentSearchWithRust,
-  projectDocumentWithRust,
-  readProjectedFieldsWithRust,
-} from "../../utils/rustDocumentProjector";
+import { readProjectedFieldsWithRust } from "../../utils/rustDocumentProjector";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const CREDIT_CARD_DOCUMENT_KIND =
@@ -40,11 +35,9 @@ export function readCreditCardFieldsFromRecord(
 export const creditCardDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     createLabel: "Credit Card",
-    extractCalendarItems: extractDocumentCalendarWithRust,
-    extractSearchText: extractDocumentSearchWithRust,
+    hasCalendarItems: true,
     kind: CREDIT_CARD_DOCUMENT_KIND,
     label: "credit card",
-    project: projectDocumentWithRust,
     searchAliases: ["cards"],
     untitledTitle: "Untitled credit card",
   };

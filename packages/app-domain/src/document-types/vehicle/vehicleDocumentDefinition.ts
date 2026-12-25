@@ -1,9 +1,5 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
-  readStringFieldValues,
-} from "../../utils/rustDocumentProjector";
+import { readStringFieldValues } from "../../utils/rustDocumentProjector";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import {
   type DocumentPhotoSlotCapability,
@@ -77,11 +73,10 @@ export const VEHICLE_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
 
 export const vehicleDocumentProjectorDefinition = {
   createLabel: "Vehicle",
-  extractCalendarItems: extractDocumentCalendarWithRust,
+  hasCalendarItems: true,
   kind: VEHICLE_DOCUMENT_KIND,
   label: "vehicle",
   photos: VEHICLE_PHOTOS,
-  project: projectDocumentWithRust,
   searchAliases: ["vehicles"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;

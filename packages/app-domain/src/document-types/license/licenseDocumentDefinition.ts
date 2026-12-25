@@ -3,8 +3,6 @@ import type {
   ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
 import {
-  extractDocumentCalendarWithRust,
-  projectDocumentWithRust,
   readProjectedFieldsWithRust,
   readStringFieldValues,
 } from "../../utils/rustDocumentProjector";
@@ -152,10 +150,9 @@ export const LICENSE_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
 
 export const licenseDocumentProjectorDefinition = {
   createLabel: "License or Permit",
-  extractCalendarItems: extractDocumentCalendarWithRust,
+  hasCalendarItems: true,
   kind: LICENSE_DOCUMENT_KIND,
   label: "license",
-  project: projectDocumentWithRust,
   searchAliases: ["licenses", "permit", "permits"],
   untitledTitle,
 } satisfies AppDocumentProjectorDefinition;
