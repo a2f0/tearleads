@@ -49,3 +49,43 @@ fn the_write_queue_is_read_again_after_the_text_of_a_note_failed() {
         device.invalidated
     );
 }
+
+#[cfg(feature = "billing")]
+#[test]
+fn a_move_that_waited_for_a_payment_lands_and_clears_billing_pause_once_paid() {
+    let mut device = Device::new();
+    let move_path = path("containers", CTR_ID, "move");
+    let _ = device.answers.insert(move_path.clone(), 402);
+    device.move_folder(CTR_ID, ARCHIVE);
+    assert_eq!(device.sync(), [move_path.as_str()]);
+    assert_eq!(device.sent_texts, 0);
+    let pending = device.call("listPendingWrites", &json!({}));
+    assert_eq!(
+        pending["localIntents"][0]["failureCode"], "billing_paused",
+        "{pending}"
+    );
+    let held = pending["queuedUpdates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["localId"] == NOTE)
+        .unwrap();
+    assert_eq!(held["syncFailureCode"], "billing_paused", "{pending}");
+
+    let _ = device.answers.insert(move_path.clone(), 200);
+    device.host.advance_ms(2_000);
+    assert_eq!(device.sync(), [move_path.as_str()]);
+    assert!(device.moves().is_empty(), "{:?}", device.moves());
+    let pending_after = device.call("listPendingWrites", &json!({}));
+    let held_after = pending_after["queuedUpdates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["localId"] == NOTE)
+        .unwrap();
+    assert_eq!(
+        held_after["syncFailureCode"],
+        Value::Null,
+        "{pending_after}"
+    );
+}

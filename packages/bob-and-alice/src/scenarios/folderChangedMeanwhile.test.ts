@@ -7,7 +7,7 @@ import {
 } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
-import { type Folder, World } from "../harness/world";
+import { World } from "../harness/world";
 
 let world: World | null = null;
 afterEach(() => {
@@ -80,40 +80,9 @@ test("a folder whose group changes while it is moved is read again and moved", a
   expectNoSecurityIncidents(world);
 }, 240_000);
 
-// The server uses the same answer for other outdated parts, which a second read may
-// not settle. Such a move is given up, so that what was queued after it goes on.
-test("a move that is refused for good holds up no later move", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const root = world.root(alice);
-  const stuck = await world.createFolder(alice, root, "Stuck");
-  const notes = await world.createFolder(alice, root, "Notes");
-  const shelf = await world.createFolder(alice, root, "Shelf");
-  const document = await world.createDocument(alice, notes, "in Notes");
-  const [laptop] = alice.devices;
-  if (!laptop) throw new Error("expected Alice's first device");
-  const isMoveOf = (folder: Folder) => (request: ObservedRequest) =>
-    isMove(request) && request.path.includes(folder.id);
-  laptop.transport.overrideResponses(isMoveOf(stuck), () =>
-    Response.json(
-      { code: OUTDATED, error: "Container KEK epoch is stale" },
-      { status: 409 },
-    ),
-  );
-
-  // The API never moves this one, so the model does not hear of it either.
-  const refused = await (await laptop.tree()).moveContainer(stuck.id, shelf.id);
-  expect(refused).not.toBeNull();
-  await world.moveFolder(alice, notes, shelf);
-
-  expect(new Set(answers(laptop, isMoveOf(stuck)))).toEqual(
-    new Set([OUTDATED]),
-  );
-  expect(answers(laptop, isMoveOf(notes))).toEqual([200]);
-  expect(await queuedChanges(laptop)).toEqual(["server_rejected"]);
-  await expectAccess(world, document);
-  expectNoSecurityIncidents(world);
-}, 240_000);
+// A move that stays refused with 409 `container_mutation_state_stale` holding
+// up no later move is covered in Rust (`tests_refused_moves.rs` and
+// `outdated_folder_replay_tests.rs`).
 
 test("a new folder whose parent changes meanwhile is made in the changed parent", async () => {
   const { alice, bob, document, laptop, phone, plans, team } = await start();

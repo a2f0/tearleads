@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useState,
 } from "react";
 import {
@@ -97,6 +98,53 @@ export function useOpenSearchFocusRequest(): OpenSearchFocusRequest {
   return state.status === "pending"
     ? { onConsumed, openingFocus: state.openingFocus, requested: true }
     : { onConsumed, openingFocus: null, requested: false };
+}
+
+// Arrow keys on a tab strip show each tab's view as they pass it, and must
+// keep moving along the strip. A clicked tab hands focus on: browsers leave
+// `:focus-visible` off it.
+function isArrowingAcrossTabs(doc: Document): boolean {
+  const active = doc.activeElement;
+  return (
+    active?.getAttribute("role") === "tab" && active.matches(":focus-visible")
+  );
+}
+
+/**
+ * Focuses the search box of a view opened inside a running mini-app, as the
+ * view mounts, unless focus sits in another window or a dialog or popup menu,
+ * or is moving along a tab strip. A layout effect, so a closing menu that
+ * opened the view finds focus already moved and does not take it back to its
+ * trigger. A window opening on the view is still hidden, so the box waits a
+ * short while for the focus the window is given once it shows.
+ */
+export function useViewSearchFocus(
+  inputRef: RefObject<HTMLInputElement | null>,
+  requested: boolean,
+): void {
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!requested || !input) {
+      return undefined;
+    }
+    const host = input.closest<HTMLElement>(PANE_HOST_SELECTOR);
+    const opener = input.ownerDocument.activeElement;
+    const move = decideOpenSearchFocus(input, host, opener);
+    if (move === "now" && !isArrowingAcrossTabs(input.ownerDocument)) {
+      focusSearchQueryInput(input);
+    }
+    if (
+      move !== "on-window-focus" ||
+      !host?.hasAttribute("tabindex") ||
+      !isElementHidden(input)
+    ) {
+      return undefined;
+    }
+    return waitForHostFocus(host, {
+      onFocus: () => focusSearchQueryInput(inputRef.current),
+      onSettled: () => undefined,
+    });
+  }, [inputRef, requested]);
 }
 
 /**

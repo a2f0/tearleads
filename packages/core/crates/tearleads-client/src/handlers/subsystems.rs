@@ -12,8 +12,7 @@ use tearleads_proto::client::v1::{
     OwedListingReadEventKind as ProtoOwedEvent, OwedListingReadStatus as ProtoOwedStatus,
     RemovedSlotDetachEventKind as ProtoDetachEvent, RemovedSlotDetachStatus as ProtoDetachStatus,
     RemovedSlotSightingWrite as ProtoSightingWrite, TransitionConnectAttemptWaitRequest,
-    TransitionConnectAttemptWaitResponse, TransitionDeferredEnrollmentRetryRequest,
-    TransitionDeferredEnrollmentRetryResponse, TransitionHeldCopyCheckRequest,
+    TransitionConnectAttemptWaitResponse, TransitionHeldCopyCheckRequest,
     TransitionHeldCopyCheckResponse, TransitionHeldHeadRequest, TransitionHeldHeadResponse,
     TransitionLoroIsolationRequest, TransitionLoroIsolationResponse,
     TransitionLoroRuntimeHealthRequest, TransitionLoroRuntimeHealthResponse,
@@ -413,13 +412,6 @@ impl proto::ClientSubsystemsServiceHandler for ClientSubsystemsHandler {
         req: TransitionOrganizationCreationRequest,
     ) -> Result<TransitionOrganizationCreationResponse, Self::Error> {
         subsystems_identity::handle_organization_creation(&req)
-    }
-
-    fn transition_deferred_enrollment_retry(
-        &self,
-        req: TransitionDeferredEnrollmentRetryRequest,
-    ) -> Result<TransitionDeferredEnrollmentRetryResponse, Self::Error> {
-        subsystems_identity::handle_deferred_enrollment_retry(req)
     }
 
     fn transition_pairing_session(

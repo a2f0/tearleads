@@ -47,9 +47,6 @@ service ClientSubsystemsService {
   // Transitions an organization-creation attempt across HTTP/transport outcomes.
   rpc TransitionOrganizationCreation(TransitionOrganizationCreationRequest) returns (TransitionOrganizationCreationResponse);
 
-  // Transitions the bounded deferred-enrollment retry scheduler.
-  rpc TransitionDeferredEnrollmentRetry(TransitionDeferredEnrollmentRetryRequest) returns (TransitionDeferredEnrollmentRetryResponse);
-
   // Transitions one active device-pairing initiator session.
   rpc TransitionPairingSession(TransitionPairingSessionRequest) returns (TransitionPairingSessionResponse);
 

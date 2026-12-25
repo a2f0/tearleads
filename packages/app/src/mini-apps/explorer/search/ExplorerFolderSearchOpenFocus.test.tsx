@@ -6,6 +6,10 @@ import {
   createDeferredDocumentQueries,
   renderContainerDetail,
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
+import {
+  focusInNewElement,
+  mockTouchFirstDevice,
+} from "../../../../test/helpers/explorer/openFocusFixtures";
 import { OPEN_SEARCH_FOCUS_WAIT_MS } from "../../shared/search/useOpenSearchFocus";
 import {
   type ExplorerAutoFocusEvent,
@@ -86,18 +90,6 @@ function renderOpeningFolder(props: OpeningFolderProps = {}) {
     rerender: (next: OpeningFolderProps) =>
       view.rerender(<OpeningFolder {...next} onConsumed={onConsumed} />),
   };
-}
-
-function focusInNewElement(attributes: Record<string, string> = {}) {
-  const container = document.createElement("div");
-  for (const [name, value] of Object.entries(attributes)) {
-    container.setAttribute(name, value);
-  }
-  const button = document.createElement("button");
-  container.append(button);
-  document.body.append(container);
-  button.focus();
-  return { button, remove: () => container.remove() };
 }
 
 // Holds the hook's bounded wait for its window so a test can end it.
@@ -295,15 +287,7 @@ test("the folder Explorer opens on focuses its search box once", () => {
 });
 
 test("a touch-first device opens without raising the on-screen keyboard", () => {
-  const matchMedia = spyOn(window, "matchMedia").mockImplementation(
-    (query: string) =>
-      ({
-        addEventListener: () => undefined,
-        matches: query === "(pointer: coarse)",
-        media: query,
-        removeEventListener: () => undefined,
-      }) as unknown as MediaQueryList,
-  );
+  const matchMedia = mockTouchFirstDevice();
   try {
     const { consumed, input } = renderOpeningFolder();
 
