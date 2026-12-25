@@ -65,7 +65,6 @@ export interface DocumentProjectorDefinition {
       ) => DocumentSearchContentProjection)
     | undefined;
   project?: ((input: DocumentProjectorInput) => DocumentProjection) | undefined;
-  readsAttachments?: boolean | undefined;
 }
 
 export interface DocumentProjectorRegistry {
