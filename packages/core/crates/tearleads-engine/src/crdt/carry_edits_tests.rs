@@ -233,7 +233,8 @@ fn a_container_that_the_target_does_not_have_is_refused() {
 
 #[test]
 fn kinds_that_documents_do_not_hold_are_refused() {
-    let edits: [(fn(&LoroDoc), &str); 3] = [
+    type Edit = fn(&LoroDoc);
+    let edits: [(Edit, &str); 3] = [
         (
             |doc| {
                 let _ = doc.get_tree("tree").create(None).unwrap();
