@@ -164,6 +164,28 @@ impl WantedGroupNames {
         }
     }
 
+    /// Notes the names that the server refused in `pass`, which goes on in another one.
+    /// Returns whether there were any.
+    pub(crate) fn note_refused(
+        &mut self,
+        organization_id: &str,
+        pass: u64,
+        found: &NamesPass,
+        now_ms: u64,
+    ) -> bool {
+        let names = self.organizations.get_mut(organization_id);
+        let Some(names) = names.filter(|it| it.status.is_reading(pass)) else {
+            return false;
+        };
+        let missed = found.missed.iter();
+        let refused = missed.filter(|(_, miss)| *miss == NameMiss::Refused);
+        let refused: Vec<_> = refused.cloned().collect();
+        let asked: Vec<_> = refused.iter().map(|(name, _)| name.clone()).collect();
+        let schedule = &mut names.schedule;
+        schedule.settle(&found.unread, &asked, &refused, &found.key_states, now_ms);
+        !refused.is_empty()
+    }
+
     /// Ends `pass` with what it `found`, or with nothing if it came to no result.
     pub(crate) fn finish(
         &mut self,

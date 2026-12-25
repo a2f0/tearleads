@@ -15,6 +15,9 @@ const NOTHING: [&str; 0] = [];
 const WANT: &str = "tearleads.engine.v1.EngineSyncService/SyncWantGroupNames";
 const QUERY: &str = "/writer-projections/query";
 
+#[path = "tests_group_names_several.rs"]
+mod several;
+
 /// Alice's organization on the server, and an app that has only listed its groups.
 struct Names {
     server: Groups,
@@ -23,6 +26,8 @@ struct Names {
     device: Groups,
     /// What the server answers instead of a policy.
     refusal: Option<(u16, Value)>,
+    /// Which principals that is for.
+    is_refused: fn(&str) -> bool,
     /// How long the server takes for each answer.
     answers_after_ms: u64,
     /// The slices that the last step told the host to read again.
@@ -34,6 +39,10 @@ impl Names {
     fn of(user_id: &str) -> Self {
         let mut server = Groups::new();
         let _ = server.create();
+        Self::on(server, user_id)
+    }
+
+    fn on(mut server: Groups, user_id: &str) -> Self {
         if user_id == BOB_ID {
             let mut join = add_bob();
             join["groupId"] = json!(MEMBER_GRP);
@@ -48,6 +57,7 @@ impl Names {
             folder,
             device,
             refusal: None,
+            is_refused: |_| true,
             answers_after_ms: 0,
             changed: String::new(),
         };
@@ -151,7 +161,7 @@ impl Names {
             .next()?
             .strip_suffix("/policy")?
             .rsplit_once('/')?;
-        let refusal = self.refusal.clone();
+        let refusal = self.refusal.clone().filter(|_| (self.is_refused)(id));
         Some(refusal.unwrap_or_else(|| (200, served_policy(&self.server.host, id))))
     }
 

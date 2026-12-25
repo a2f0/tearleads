@@ -65,7 +65,8 @@ impl WasmSyncRuntime {
         self.checks.group_names.directories_changed();
     }
 
-    /// Plans a check wherever the directory holds a leave request without one. Returns whether any organization currently has an unchecked request.
+    /// Plans a check wherever the directory holds a leave request without one. Returns whether
+    /// any organization has such a request.
     fn plan_leave_request_checks<H: EngineHostCallbacks>(&mut self, host: &H) -> bool {
         self.checks.leave_trust_epoch = Some(self.trust_epoch());
         let mut storage = HostStoragePort::new(host);
