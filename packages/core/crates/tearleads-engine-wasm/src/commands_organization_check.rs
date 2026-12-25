@@ -79,8 +79,8 @@ impl OrganizationChecks {
 pub(crate) struct CheckReport {
     /// How many results it stored.
     pub(crate) settled: usize,
-    /// The first refusal of what the server sent, and the principal it is about.
-    pub(crate) refusal: Option<(String, SyncError)>,
+    /// The refusals of what the server sent, and the principal that each is about.
+    pub(crate) refusals: Vec<(String, SyncError)>,
     /// The pass over the group names, if that was the check.
     pub(crate) names: Option<NamesPass>,
 }
@@ -199,12 +199,12 @@ impl WasmSyncRuntime {
         mut run: OrganizationCheckRun,
         effects: &mut Vec<HostEffect>,
     ) {
-        let Some(request) = self.run_organization_check(host, &mut run, effects) else {
+        let Some((request, found)) = self.run_organization_check(host, &mut run, effects) else {
             return;
         };
         if run.answers.len() >= MAX_REMOTE_WORKFLOW_STEPS {
             // What has a result is out of the way, so another pass gets further.
-            if run.settled > 0 {
+            if self.note_refused_names(host, &run, found, effects) || run.settled > 0 {
                 self.check_again(run);
             } else {
                 self.finish_names(&run, None, host.now_ms());
@@ -221,13 +221,14 @@ impl WasmSyncRuntime {
         self.schedule_remote_http(op, request, effects);
     }
 
-    /// Runs the check with the answers it has. Returns the request it needs next.
+    /// Runs the check with the answers it has. Returns the request it needs next, and what it
+    /// has found so far.
     fn run_organization_check<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         run: &mut OrganizationCheckRun,
         effects: &mut Vec<HostEffect>,
-    ) -> Option<HttpRequest> {
+    ) -> Option<(HttpRequest, CheckReport)> {
         loop {
             let clock = FixedClock(host.now_ms());
             let mut storage = HostStoragePort::new(host);
@@ -243,7 +244,7 @@ impl WasmSyncRuntime {
                     }
                 })
                 .unwrap_or_else(|err| CheckReport {
-                    refusal: Some((run.organization_id.clone(), err)),
+                    refusals: vec![(run.organization_id.clone(), err)],
                     ..CheckReport::default()
                 });
             let (answers, wanted) = http.into_answers();
@@ -260,24 +261,49 @@ impl WasmSyncRuntime {
                     run.asked_at_epoch = self.trust_epoch();
                 }
             }
-            if wanted.is_some() {
-                return wanted;
+            if let Some(request) = wanted {
+                return Some((request, report));
             }
-            if let Some((object_id, err)) = &report.refusal {
-                if is_rollback_refusal(err)
-                    && is_overtaken
-                    && run.restarts < MAX_VERIFIED_READ_RESTARTS
-                {
-                    run.restarts += 1;
-                    run.answers.clear();
-                    run.asked_at_epoch = self.trust_epoch();
-                    continue;
-                }
+            let mut refusals = report.refusals.iter();
+            if is_overtaken
+                && run.restarts < MAX_VERIFIED_READ_RESTARTS
+                && refusals.any(|(_, err)| is_rollback_refusal(err))
+            {
+                run.restarts += 1;
+                run.answers.clear();
+                run.asked_at_epoch = self.trust_epoch();
+                continue;
+            }
+            for (object_id, err) in &report.refusals {
                 self.record_check_refusal(&mut storage, run, object_id, err, effects);
             }
             self.finish_names(run, report.names.as_ref(), host.now_ms());
             return None;
         }
+    }
+
+    /// Keeps which names are refused in a pass that has to stop. Returns whether there were
+    /// any.
+    fn note_refused_names<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        run: &OrganizationCheckRun,
+        report: CheckReport,
+        effects: &mut Vec<HostEffect>,
+    ) -> bool {
+        let (OrganizationCheck::GroupNames { pass }, Some(found)) = (run.check, report.names)
+        else {
+            return false;
+        };
+        // No later pass comes across the reason, unless it is one to ask again.
+        let storage = &mut HostStoragePort::new(host);
+        for (group_id, err) in &report.refusals {
+            if found.has_refused(group_id) {
+                self.record_check_refusal(storage, run, group_id, err, effects);
+            }
+        }
+        let names = &mut self.checks.group_names;
+        names.note_refused(&run.organization_id, pass, &found, host.now_ms())
     }
 
     /// Ends a pass over the names. What it missed waits from `now_ms` on, as the pass itself
