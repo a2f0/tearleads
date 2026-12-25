@@ -33,7 +33,7 @@ use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 use crate::commands_remote_containers::{
     current_user_targets, merge_caller_keys, merge_group_policies, merge_signer_public_keys,
 };
-use crate::commands_remote_org_group_keys::adopt_committed_groups;
+use crate::commands_remote_org_group_keys::{adopt_committed_groups, keep_new_group_name};
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_remat::{
     RewritePlan, persist_container_rewrite, plan_container_rewrite, submit_with_carried_retries,
@@ -136,6 +136,7 @@ fn finish_commit<H: EngineHostCallbacks>(
         response,
         now_iso,
     );
+    keep_new_group_name(storage, spec, group_head);
     Ok((
         tearleads_engine::json_obj! {
             "outcome": "committed",

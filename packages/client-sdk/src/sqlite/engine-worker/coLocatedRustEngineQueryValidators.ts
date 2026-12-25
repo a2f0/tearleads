@@ -27,6 +27,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "listContactIdentityCandidates",
   "syncRequestDocumentSync",
   "syncRequestAttachmentSync",
+  "syncWantGroupNames",
   "syncPullDocumentPage",
   "syncFetchPurgeProof",
   "syncQueryContainerProjections",
@@ -360,6 +361,10 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     (obj) =>
       isNonEmptyString(prop(obj, "localId")) &&
       isNonEmptyString(prop(obj, "documentId")),
+  ],
+  [
+    "syncWantGroupNames",
+    (obj) => isNonEmptyString(prop(obj, "organizationId")),
   ],
   ["syncPullDocumentPage", (obj) => isValidPullFrontier(prop(obj, "frontier"))],
   [

@@ -226,10 +226,8 @@ impl WasmSyncRuntime {
                             self.pending_org_read_model_syncs
                                 .insert(st.organization_id, None);
                         }
-                        RemoteWorkflowOpState::LeaveRequestCheck(st) => {
-                            let _ = self
-                                .pending_leave_request_checks
-                                .insert(st.into_organization_id());
+                        RemoteWorkflowOpState::OrganizationCheck(st) => {
+                            self.requeue_organization_check(*st);
                         }
                         waiting => {
                             return Some(PendingHttpOp::RemoteWorkflow(Box::new(waiting)));

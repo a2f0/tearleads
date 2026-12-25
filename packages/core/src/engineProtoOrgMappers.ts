@@ -223,6 +223,7 @@ export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
       memberCount: optNum(g.memberCount),
       membersStateHash: g.membersStateHash ?? null,
       name: g.name,
+      nameUnreadable: g.nameUnreadable,
       sortOrder: Number(g.sortOrder),
       stateHash: g.stateHash ?? null,
       stateVersion: optNum(g.stateVersion),

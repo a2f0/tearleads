@@ -167,6 +167,9 @@ message OrgGroupSummary {
   optional int64 member_count = 9;
   optional string members_state_hash = 10;
   string created_at = 11;
+  // Nobody can read the name in the group's current state. A custom group without
+  // a name and without this was not read yet.
+  bool name_unreadable = 12;
 }
 
 message OrgGroupMemberSummary {

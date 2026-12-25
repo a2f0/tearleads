@@ -1,5 +1,5 @@
-//! Protobuf credential decoders for `EngineSyncService` (`SyncInstallCredentials`,
-//! `OpenGroupName`).
+//! `SyncInstallCredentials` of `EngineSyncService`, and the Protobuf decoders for
+//! credentials, which `OpenGroupName` uses too.
 
 use std::collections::HashMap;
 
@@ -12,13 +12,35 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_proto::engine::v1::{
     SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncGroupPrincipalPolicy,
-    SyncInstallCredentialsRequest, SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
+    SyncInstallCredentialsRequest, SyncInstallCredentialsResponse, SyncTrustedSignerPublicKey,
+    SyncUserEncryptionTarget,
 };
 use zeroize::Zeroizing;
 
-use crate::commands_sync_creds::{SyncAuthorInputCore, SyncInstallCredentialsCoreInput};
-use crate::proto_dispatch::{EngineProtoError, require_non_empty};
+use crate::commands_sync_creds::{
+    SyncAuthorInputCore, SyncInstallCredentialsCoreInput, install_credentials_core,
+};
+use crate::host_bridge::EngineHostCallbacks;
+use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, require_non_empty};
 use crate::proto_remote_auth_shared::opt_string;
+use crate::proto_sync_helpers::{SYNC_LIFECYCLE_SLICES, encode_current_status};
+
+pub(crate) fn handle_install_credentials<H: EngineHostCallbacks>(
+    ctx: &mut EngineDispatchCtx<'_, H>,
+    request: &SyncInstallCredentialsRequest,
+) -> Result<SyncInstallCredentialsResponse, EngineProtoError> {
+    let sync = ctx.state.sync.as_ref();
+    if request.only_if_missing && sync.is_some_and(|it| it.executor.is_some()) {
+        let status = encode_current_status(ctx.state, &[], None)?;
+        return Ok(SyncInstallCredentialsResponse { status });
+    }
+    let input = decode_install_credentials_request(request)?;
+    let effects = install_credentials_core(ctx.host, ctx.state, input)
+        .map_err(EngineProtoError::from_cmd_err)?;
+    let status = encode_current_status(ctx.state, &effects, None)?;
+    ctx.state.bump_slices(SYNC_LIFECYCLE_SLICES);
+    Ok(SyncInstallCredentialsResponse { status })
+}
 
 pub(crate) fn decode_caller_keys_proto(keys: Option<&SyncCallerUnwrapKeys>) -> CallerUnwrapKeys {
     let Some(keys) = keys else {
