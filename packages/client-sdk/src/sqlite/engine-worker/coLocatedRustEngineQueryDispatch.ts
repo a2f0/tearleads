@@ -23,8 +23,7 @@ type SyncExtraCommand = Extract<
     readonly method:
       | "syncRequestDocumentSync"
       | "syncRequestAttachmentSync"
-      | "syncWantGroupNames"
-      | "syncQueryContainerProjections";
+      | "syncWantGroupNames";
   }
 >;
 
@@ -337,14 +336,6 @@ function dispatchExtraSyncCommand<M extends DispatchMode>(
         ),
         wrapStatus,
       );
-    case "syncQueryContainerProjections":
-      return finish(
-        engine.syncQueryContainerProjections(
-          request.containerIds,
-          request.includeMetadataDocument,
-        ),
-        wrapStatus,
-      );
   }
 }
 
@@ -359,7 +350,6 @@ function dispatchQueryOrSyncShared<M extends DispatchMode>(
     case "syncRequestDocumentSync":
     case "syncRequestAttachmentSync":
     case "syncWantGroupNames":
-    case "syncQueryContainerProjections":
       return dispatchExtraSyncCommand(
         engine,
         request,

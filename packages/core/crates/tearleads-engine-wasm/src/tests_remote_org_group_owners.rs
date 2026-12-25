@@ -263,28 +263,15 @@ fn record_owner(host: &NativeCallbackHost, organization_id: &str) {
     record(host, sql, [organization_id, GROUP_ID]);
 }
 
-/// Alice signs in on a new device, opens a folder and shares it with Bob. The
-/// answer to the query has nothing about the group that the folder names, so the share
-/// reads that first.
+/// Alice signs in on a new device and shares a folder with Bob. The server's answer about
+/// the folder has nothing about the group that the folder names, so the share reads that
+/// first.
 #[test]
 fn a_new_device_shares_a_folder_of_a_group_that_it_has_not_read() {
     let elsewhere = Shared::new();
     let mut groups = Groups::live();
     pin_identity(&groups.host, USER_ID, &groups.fx.alice);
-    let query = json!({ "containerIds": [CONTAINER_ID] });
-    let asked = call_ok(
-        &groups.host,
-        &mut groups.state,
-        "syncQueryContainerProjections",
-        &query,
-    );
-    let (id, _, url, _) = first_http(&asked);
-    assert!(url.ends_with("/writer-projections/query"), "{url}");
-    let answer = served(&elsewhere.renewed);
-    let found = deliver_json(&groups.host, &mut groups.state, id, 200, &answer);
-    let folder = &found["lastWorkflowResult"]["results"][0]["projection"];
-    assert_eq!(folder["containerId"], CONTAINER_ID, "{found}");
-
+    let folder = &elsewhere.renewed;
     let with_bob = json!({ "subjectId": BOB_ID, "accessLevel": "read" });
     let asked = groups.ask_container("share", folder, &with_bob);
     let (next, read) = groups.serve_policies(&elsewhere.server, asked);

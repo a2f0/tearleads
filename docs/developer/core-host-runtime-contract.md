@@ -363,10 +363,6 @@ fields as opaque JSON without mutating key names or schema structure:
 - **Workflow result payload** (`data_json` on `TakeRemoteWorkflowResultResponse`
   and `RemoteWorkflowResult`, the `remote_workflow` arm of
   `SyncWorkflowResult`): carries `[(zeroize) = true]`.
-- **Server-returned response fields** (`content_key_bundles_json`,
-  `updates_json`, `proof_json`, `ContainerProjectionEntry.projection_json`,
-  `metadata_document_json`, `attachments_json`): carry neither field option
-  (raw `RpcResponse` wire slabs are still zeroized after decoding).
 
 ## 7. Native C ABI vs. WASM runtime trade-offs
 

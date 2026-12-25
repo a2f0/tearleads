@@ -76,6 +76,15 @@ export type EngineRemoteContainerMutationInput =
     })
   | {
       readonly claimToken?: string;
+      /**
+       * Reads who can open a folder. Answers with the `status` "read" and what the engine
+       * has checked, or "unavailable" if the server does not hand out the folder.
+       */
+      readonly operation: "readFolderAccess";
+      readonly containerId: string;
+    }
+  | {
+      readonly claimToken?: string;
       readonly operation: "verifyDocumentHistory";
       readonly localId: string;
       readonly documentId: string;

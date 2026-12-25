@@ -359,6 +359,14 @@ Result: detected and fail closed for clients that require the verifier outputs
 before encrypting. Clients that trust projection rows directly remain outside
 this guarantee.
 
+The app's Get Info shows who can open a folder by the same rule: the engine
+checks the folder and each one above it before the page gets a name. An answer
+that leaves a grant out no longer fits its signature, so Get Info shows an error
+and the app records a security incident. A server can still withhold a newer
+state, as [above](#rollback-and-split-view). Get Info of a document is not
+checked this way yet. What it shows of the document's folders, keys and
+attachments is what the server says, and the app encrypts nothing by it.
+
 ### Substituted First-Contact Signer Key
 
 If the client has never pinned or independently verified a user's signing key,

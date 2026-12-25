@@ -10,20 +10,6 @@ import {
   shouldAttemptRootShareSeed,
 } from "./demoPeerRootShareSeed";
 
-function remoteGrants(
-  grants: ReadonlyArray<{
-    readonly accessLevel: "read" | "write" | "admin";
-    readonly subjectId: string;
-    readonly subjectType: "group" | "user";
-  }>,
-) {
-  return {
-    remoteInfo: {
-      grants,
-    },
-  };
-}
-
 test("shouldAttemptRootShareSeed only permits Peer 1 in its hydrated personal org after roster settlement", () => {
   const readyGate = {
     canWrite: true,
@@ -137,10 +123,9 @@ test("hasDirectUserGrant matches any direct user grant level and ignores groups 
 test("attemptPeerRootShareSeed grants read access when missing and never downgrades existing grants", async () => {
   const shareCalls: Array<readonly [string, string, string]> = [];
   const actions: PeerRootShareSeedActions = {
-    loadContainerInfo: async () =>
-      remoteGrants([
-        { accessLevel: "admin", subjectId: "admins", subjectType: "group" },
-      ]),
+    readDirectGrants: async () => [
+      { subjectId: "admins", subjectType: "group" },
+    ],
     shareWithUser: async (containerId, userId, accessLevel) => {
       shareCalls.push([containerId, userId, accessLevel]);
       return true;
@@ -156,14 +141,16 @@ test("attemptPeerRootShareSeed grants read access when missing and never downgra
   expect(shareCalls).toEqual([["root-1", "peer-2", "read"]]);
 
   for (const accessLevel of ["read", "write", "admin"] as const) {
+    const grant = {
+      accessLevel,
+      subjectId: "peer-2",
+      subjectType: "user",
+    } as const;
     let shares = 0;
     await expect(
       attemptPeerRootShareSeed(
         {
-          loadContainerInfo: async () =>
-            remoteGrants([
-              { accessLevel, subjectId: "peer-2", subjectType: "user" },
-            ]),
+          readDirectGrants: async () => [grant],
           shareWithUser: async () => {
             shares += 1;
             return true;
@@ -190,7 +177,7 @@ test("attemptPeerRootShareSeed retries ordinary and busy failures, preserves int
   await expect(
     attemptPeerRootShareSeed(
       {
-        loadContainerInfo: async () => ({ remoteInfo: null }),
+        readDirectGrants: async () => null,
         shareWithUser: async () => true,
       },
       "root-1",
@@ -202,7 +189,7 @@ test("attemptPeerRootShareSeed retries ordinary and busy failures, preserves int
   await expect(
     attemptPeerRootShareSeed(
       {
-        loadContainerInfo: async () => {
+        readDirectGrants: async () => {
           throw transient;
         },
         shareWithUser: async () => true,
@@ -217,7 +204,7 @@ test("attemptPeerRootShareSeed retries ordinary and busy failures, preserves int
   await expect(
     attemptPeerRootShareSeed(
       {
-        loadContainerInfo: async () => {
+        readDirectGrants: async () => {
           throw integrity;
         },
         shareWithUser: async () => true,
@@ -233,7 +220,7 @@ test("attemptPeerRootShareSeed retries ordinary and busy failures, preserves int
   await expect(
     attemptPeerRootShareSeed(
       {
-        loadContainerInfo: async () => {
+        readDirectGrants: async () => {
           busyLoads += 1;
           throw new Error(DATABASE_TRANSACTION_BUSY_MESSAGE);
         },
@@ -255,9 +242,9 @@ test("attemptPeerRootShareSeed retries ordinary and busy failures, preserves int
   await expect(
     attemptPeerRootShareSeed(
       {
-        loadContainerInfo: async () => {
+        readDirectGrants: async () => {
           current = false;
-          return remoteGrants([]);
+          return [];
         },
         shareWithUser: async () => {
           shareCalls += 1;

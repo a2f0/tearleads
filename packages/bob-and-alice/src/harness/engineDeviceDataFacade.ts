@@ -1,7 +1,6 @@
 import {
   type ContainerContents,
   type ContainerContentsStore,
-  type ContainerInfo,
   DEFAULT_DOCUMENT_ID,
   type DeviceFirst,
   type DocumentHistory,
@@ -72,7 +71,6 @@ async function loadEngineDocumentInfoWithAttribution(
 
 function createContainerContentsFacade(
   deps: EngineAuthFacadeDeps,
-  sdkProxy: () => Tearleads,
   readyOverlay: () => {
     readonly blobStore: Tearleads["blobs"]["store"];
     readonly dbStatus: "ready";
@@ -127,18 +125,6 @@ function createContainerContentsFacade(
         engine,
         shell.containerContents.documentQueries(),
       );
-    },
-    loadContainerInfo(input): Promise<ContainerInfo> {
-      return shell.containerContents.loadContainerInfo({
-        ...input,
-        loadOrganizationGroups:
-          input.loadOrganizationGroups ??
-          (async () => {
-            const dir =
-              await sdkProxy().organizations.loadLocalDirectoryAndGroups();
-            return dir?.groups ?? [];
-          }),
-      });
     },
     loadDocumentInfo(input): Promise<DocumentInfo> {
       return loadEngineDocumentInfoWithAttribution(deps, input);
@@ -357,7 +343,6 @@ export function createEngineDataFacades(
   return {
     containerContents: createContainerContentsFacade(
       deps,
-      sdkProxy,
       readyOverlay,
       buildContainerRuntime,
       openTree,

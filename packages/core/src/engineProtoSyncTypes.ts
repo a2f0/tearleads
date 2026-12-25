@@ -1,8 +1,6 @@
 import { isRecord } from "./engineWasmCodec";
 import type {
-  EngineWasmContainerProjectionItem,
   EngineWasmHostEffect,
-  EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
   EngineWasmRemoteWorkflowKind,
   EngineWasmSessionStanding,
@@ -11,8 +9,6 @@ import type {
   EngineWasmSyncWorkflowResult,
 } from "./engineWasmSyncTypes";
 import {
-  type ContainerProjectionFailure,
-  type ContainerProjectionResultItem,
   type HostEffect,
   RealtimeState,
   RemoteWorkflowKind,
@@ -177,43 +173,6 @@ function mapHostEffect(eff: HostEffect): EngineWasmHostEffect {
   }
 }
 
-function mapProjectionFailure(
-  f: ContainerProjectionFailure,
-): EngineWasmProjectionFailure {
-  return { code: f.code, error: f.error, status: f.status };
-}
-
-function mapProjectionItem(
-  entry: ContainerProjectionResultItem,
-): EngineWasmContainerProjectionItem {
-  if (entry.item.case === "failure") {
-    return {
-      containerId: entry.containerId,
-      failure: mapProjectionFailure(entry.item.value),
-      kind: "failure",
-    };
-  }
-  if (entry.item.case === "projection") {
-    const v = entry.item.value;
-    return {
-      containerId: entry.containerId,
-      kind: "projection",
-      metadataDocument:
-        v.metadataDocumentJson !== undefined
-          ? parseJsonRecord(
-              v.metadataDocumentJson,
-              "projectionItem.metadataDocument",
-            )
-          : null,
-      metadataDocumentFailure: v.metadataDocumentFailure
-        ? mapProjectionFailure(v.metadataDocumentFailure)
-        : null,
-      projection: parseJsonRecord(v.projectionJson, "projectionItem"),
-    };
-  }
-  throw new Error("Missing proto container projection item variant");
-}
-
 function mapRemoteWorkflowResult(
   res: RemoteWorkflowResult,
 ): EngineWasmSyncWorkflowResult {
@@ -254,24 +213,6 @@ function mapSyncWorkflowResult(
   switch (wf.result.case) {
     case "remoteWorkflow":
       return mapRemoteWorkflowResult(wf.result.value);
-    case "containerProjectionsQuery": {
-      const v = wf.result.value;
-      const requestId = Number(v.requestId);
-      if (v.ok) {
-        return {
-          kind: "containerProjectionsQuery",
-          ok: true,
-          requestId,
-          results: v.results.map(mapProjectionItem),
-        };
-      }
-      return {
-        error: v.error ?? "container projections query failed",
-        kind: "containerProjectionsQuery",
-        ok: false,
-        requestId,
-      };
-    }
     default:
       throw new Error("Missing proto sync workflow result variant");
   }

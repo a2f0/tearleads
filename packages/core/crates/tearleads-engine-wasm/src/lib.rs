@@ -78,10 +78,10 @@ mod commands_remote_recover_attachments;
 mod commands_remote_reset;
 mod commands_remote_root;
 mod commands_remote_rotation_marker;
+mod commands_remote_stepped_read;
 mod commands_remote_tape_step;
 #[cfg(test)]
 mod commands_remote_test_json;
-mod commands_remote_verify_history;
 mod commands_search;
 #[cfg(feature = "dev-services")]
 mod commands_seed;
@@ -186,7 +186,6 @@ mod sync_step_lanes;
 mod sync_step_setup;
 mod sync_stored_device;
 mod sync_workflow_codec;
-mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
 

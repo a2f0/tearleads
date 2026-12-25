@@ -298,40 +298,6 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
       serverMayHaveCommitted: true,
       status: 409,
     });
-
-    expect(
-      withWf({
-        result: {
-          case: "containerProjectionsQuery",
-          value: {
-            ok: true,
-            requestId: 46n,
-            results: [
-              {
-                containerId: "c-1",
-                item: {
-                  case: "projection",
-                  value: { projectionJson: '{"id":"c-1"}' },
-                },
-              },
-            ],
-          },
-        },
-      }),
-    ).toEqual({
-      kind: "containerProjectionsQuery",
-      ok: true,
-      requestId: 46,
-      results: [
-        {
-          containerId: "c-1",
-          kind: "projection",
-          metadataDocument: null,
-          metadataDocumentFailure: null,
-          projection: { id: "c-1" },
-        },
-      ],
-    });
   });
 
   test("container mutation request builders always force the host runtimePeerSeed", () => {

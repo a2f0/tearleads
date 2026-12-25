@@ -457,9 +457,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let ids = vec![container_id.to_owned()];
-    let batch = query_container_writer_projections(client, &ids, false, held)?;
-    for item in batch.results {
+    let ids = [container_id.to_owned()];
+    for item in query_container_writer_projections(client, &ids, held)?.results {
         match item {
             DecodedContainerProjectionItem::Projection {
                 container_id: cid,

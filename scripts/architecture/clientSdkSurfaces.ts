@@ -39,7 +39,7 @@ export const containerContentsSurface = [
   `${sdk}/workflows/container-contents/calendar/calendarTypes.ts`,
   `${sdk}/workflows/container-contents/documentQueries/types.ts`,
   `${sdk}/workflows/container-contents/info/blobInfoTypes.ts`,
-  `${sdk}/workflows/container-contents/info/containerInfo.ts`,
+  `${sdk}/workflows/container-contents/info/containerInfoTypes.ts`,
   `${sdk}/workflows/container-contents/info/documentInfoRemote.ts`,
   `${sdk}/workflows/container-contents/info/documentInfoTypes.ts`,
   `${sdk}/workflows/container-contents/pendingWrites/pendingWritesTypes.ts`,

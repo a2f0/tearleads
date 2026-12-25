@@ -28,7 +28,6 @@ pub(crate) struct BlackBoxSyncDriver {
 fn workflow_request_id(wf: &pb::SyncWorkflowResult) -> Option<u64> {
     match &wf.result {
         Some(pb::sync_workflow_result::Result::RemoteWorkflow(r)) => r.request_id,
-        Some(pb::sync_workflow_result::Result::ContainerProjectionsQuery(r)) => Some(r.request_id),
         None => None,
     }
 }

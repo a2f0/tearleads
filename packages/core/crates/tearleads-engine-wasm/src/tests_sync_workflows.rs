@@ -31,38 +31,23 @@ fn call_ok(
     val
 }
 
-fn read_containers(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    container_ids: &[&str],
-) -> Value {
-    call_state(
-        host,
-        state,
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": container_ids }),
-    )
+fn list_sessions(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
+    let read = json!({ "operation": "listSessions" });
+    call_state(host, state, "remoteAuthWorkflow", &read)
 }
 
-/// Answers the read `request_id`: the server has no container `container_id`.
-fn answer_missing(
+fn read_folder(host: &NativeCallbackHost, state: &mut WasmEngineState, id: &str) -> Value {
+    let read = json!({ "operation": "readFolderAccess", "containerId": id });
+    call_state(host, state, "remoteContainerMutation", &read)
+}
+
+/// Answers the read `request_id`: nobody is signed in.
+fn answer_sessions(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     request_id: u64,
-    container_id: &str,
 ) -> Value {
-    let body = serde_json::to_vec(&json!({
-        "bundles": {},
-        "omittedBundles": [],
-        "policyEvidenceByOrganization": {},
-        "results": [
-            {
-                "containerId": container_id,
-                "failure": { "status": 404, "code": "not_found", "error": "missing" }
-            }
-        ]
-    }))
-    .unwrap();
+    let body = serde_json::to_vec(&json!({ "sessions": [] })).unwrap();
     call_state(
         host,
         state,
@@ -123,12 +108,12 @@ fn setup_paused_and_active_orgs() -> (NativeCallbackHost, WasmEngineState) {
 fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     let (host, mut state) = setup_authenticated_sync();
 
-    let started = read_containers(&host, &mut state, &["ctr-1"]);
+    let started = list_sessions(&host, &mut state);
     assert_eq!(started["ok"], true);
     let req_id = started["result"]["pendingHttpRequestId"].as_u64().unwrap();
 
     // A second read starts beside it and settles on its own.
-    let beside = read_containers(&host, &mut state, &["ctr-2"]);
+    let beside = list_sessions(&host, &mut state);
     let beside_req = req_id + 1;
     assert_eq!(
         beside["result"]["activeForegroundWorkflowIds"],
@@ -156,10 +141,10 @@ fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     assert!(mismatched["result"]["lastWorkflowResult"].is_null());
 
     // Valid HTTP delivery returns one-shot workflow result, then clears immediately.
-    let delivered = answer_missing(&host, &mut state, req_id, "ctr-1");
+    let delivered = answer_sessions(&host, &mut state, req_id);
     assert_eq!(
         delivered["result"]["lastWorkflowResult"]["kind"],
-        "containerProjectionsQuery"
+        "remoteAuthWorkflow"
     );
     assert_eq!(delivered["result"]["lastWorkflowResult"]["ok"], true);
     assert!(
@@ -168,7 +153,7 @@ fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     );
 
     // HTTP error delivery completes the workflow with ok=false and clears in-flight state.
-    let failing = read_containers(&host, &mut state, &["ctr-2"]);
+    let failing = list_sessions(&host, &mut state);
     let failing_req = failing["result"]["pendingHttpRequestId"].as_u64().unwrap();
     let failed = call_state(
         &host,
@@ -178,7 +163,7 @@ fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
     );
     assert_eq!(
         failed["result"]["lastWorkflowResult"]["kind"],
-        "containerProjectionsQuery"
+        "remoteAuthWorkflow"
     );
     assert_eq!(failed["result"]["lastWorkflowResult"]["ok"], false);
     assert!(failed["result"]["pendingHttpRequestId"].is_null());
@@ -187,7 +172,7 @@ fn concurrent_reads_stale_request_error_delivery_and_one_shot_result() {
 #[test]
 fn paused_organization_refuses_step_driven_sync_workflows_and_logout_clears() {
     let (host, mut state) = setup_paused_and_active_orgs();
-    let ctr_refused = read_containers(&host, &mut state, &["ctr-paused"]);
+    let ctr_refused = read_folder(&host, &mut state, "ctr-paused");
     assert_eq!(ctr_refused["ok"], false);
     assert_eq!(ctr_refused["code"], "org_sync_paused");
 
@@ -232,18 +217,14 @@ fn pause_gate_blocks_mixed_keys_and_allows_unpaused_org_docs() {
             "text": "in active org"
         }),
     );
-    let active_allowed = read_containers(&host, &mut state, &["ctr-active"]);
-    let active_req = active_allowed["result"]["pendingHttpRequestId"]
-        .as_u64()
-        .unwrap();
-    let _ = call_state(
-        &host,
-        &mut state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": active_req, "message": "done" }),
-    );
-    let mixed_refused = read_containers(&host, &mut state, &["ctr-active", "ctr-paused"]);
-    assert_eq!(mixed_refused["code"], "org_sync_paused", "{mixed_refused}");
+    // Only the keys to check it with are missing here.
+    let active_allowed = read_folder(&host, &mut state, "ctr-active");
+    assert_eq!(active_allowed["code"], "sync_error", "{active_allowed}");
+    // One whose organization is not known may be of the paused one.
+    for refused in ["ctr-paused", "ctr-unknown"] {
+        let refused = read_folder(&host, &mut state, refused);
+        assert_eq!(refused["code"], "org_sync_paused", "{refused}");
+    }
 
     // Mixed-key adversarial case: local_id -> active org, server document_id -> paused org.
     // Must stay blocked (never fail open via &&).
@@ -271,35 +252,6 @@ fn pause_gate_blocks_mixed_keys_and_allows_unpaused_org_docs() {
     }
     let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert_eq!(stepped["result"]["pendingDocumentSyncs"], json!([active]));
-}
-
-#[test]
-fn container_projections_query_success_decoder() {
-    let (host, mut state) = setup_authenticated_sync();
-    let proj_start = call_state(
-        &host,
-        &mut state,
-        "syncQueryContainerProjections",
-        &json!({ "containerIds": ["ctr-query-1"], "includeMetadataDocument": false }),
-    );
-    assert_eq!(proj_start["ok"], true);
-    let proj_req = proj_start["result"]["pendingHttpRequestId"]
-        .as_u64()
-        .unwrap();
-    let proj_done = answer_missing(&host, &mut state, proj_req, "ctr-query-1");
-    assert_eq!(
-        proj_done["result"]["lastWorkflowResult"]["kind"],
-        "containerProjectionsQuery"
-    );
-    assert_eq!(proj_done["result"]["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        proj_done["result"]["lastWorkflowResult"]["results"][0]["kind"],
-        "failure"
-    );
-    assert_eq!(
-        proj_done["result"]["lastWorkflowResult"]["results"][0]["containerId"],
-        "ctr-query-1"
-    );
 }
 
 #[test]

@@ -162,7 +162,6 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   syncInstallCredentials: SYNC_RUNTIME_SLICES,
   syncLogout: SYNC_RUNTIME_SLICES,
   syncNow: SYNC_RUNTIME_SLICES,
-  syncQueryContainerProjections: SYNC_RUNTIME_SLICES,
   syncRefreshRootLane: SYNC_RUNTIME_SLICES,
   syncRequestAttachmentSync: SYNC_RUNTIME_SLICES,
   syncRequestDocumentSync: SYNC_RUNTIME_SLICES,
