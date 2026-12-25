@@ -233,17 +233,27 @@ fn a_container_that_the_target_does_not_have_is_refused() {
 
 #[test]
 fn kinds_that_documents_do_not_hold_are_refused() {
-    let edits: [fn(&LoroDoc); 3] = [
-        |doc| {
-            let _ = doc.get_tree("tree").create(None).unwrap();
-        },
-        |doc| doc.get_movable_list("movable").insert(0, 1).unwrap(),
-        |doc| {
-            let list = loro::LoroMovableList::new();
-            drop(doc.get_map("map").insert_container("list", list).unwrap());
-        },
+    let edits: [(fn(&LoroDoc), &str); 3] = [
+        (
+            |doc| {
+                let _ = doc.get_tree("tree").create(None).unwrap();
+            },
+            "do not hold",
+        ),
+        // Loro reports these as edits of a list, and the target has no list by that ID.
+        (
+            |doc| doc.get_movable_list("movable").insert(0, 1).unwrap(),
+            "no container",
+        ),
+        (
+            |doc| {
+                let list = loro::LoroMovableList::new();
+                drop(doc.get_map("map").insert_container("list", list).unwrap());
+            },
+            "do not hold",
+        ),
     ];
-    for edit in edits {
+    for (edit, reason) in edits {
         let live = create_document_with_peer_id(2).unwrap();
         let from = live.oplog_frontiers();
         edit(&live);
@@ -251,6 +261,6 @@ fn kinds_that_documents_do_not_hold_are_refused() {
         let edits = live.diff(&from, &live.oplog_frontiers()).unwrap();
         let target = create_document_with_peer_id(3).unwrap();
         let refusal = carry_edits(&target, &edits).unwrap_err().to_string();
-        assert!(refusal.contains("do not hold"), "{refusal}");
+        assert!(refusal.contains(reason), "{refusal}");
     }
 }
