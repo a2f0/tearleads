@@ -115,7 +115,7 @@ test("stops auto-retrying once the cap is reached (offline contract)", async () 
     });
   }
 
-  expect(ensureIdentityReady.mock.calls.length).toBeLessThanOrEqual(3);
+  expect(ensureIdentityReady).toHaveBeenCalledTimes(3);
 });
 
 test("resets the retry budget when the fingerprint changes", () => {
