@@ -10,6 +10,7 @@ import "tearleads/engine/v1/sync_types.proto";
 // index-backfill, and blame-inspection commands.
 service EngineDocumentService {
   rpc SaveDocument(SaveDocumentRequest) returns (SaveDocumentResponse);
+  rpc CopyDocument(CopyDocumentRequest) returns (CopyDocumentResponse);
   rpc ReadDocument(ReadDocumentRequest) returns (ReadDocumentResponse);
   rpc DeleteDocument(DeleteDocumentRequest) returns (DeleteDocumentResponse);
   rpc ListDocuments(ListDocumentsRequest) returns (ListDocumentsResponse);
@@ -205,6 +206,23 @@ message SaveDocumentResponse {
   bool calendar_changed = 8;
   bool contact_projected = 9;
   bool contact_changed = 10;
+}
+
+// Saves the content of a document as a new one in another folder.
+message CopyDocumentRequest {
+  string source_local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  string container_id = 2 [(tearleads.core.v1.require_well_formed) = true];
+  string runtime_peer_seed = 3 [
+    (tearleads.core.v1.require_well_formed) = true,
+    (tearleads.core.v1.zeroize) = true
+  ];
+  optional string user_id = 4 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message CopyDocumentResponse {
+  SaveDocumentResponse saved = 1;
+  // The attachments whose file is not on this device. The copy lacks them.
+  repeated string skipped_attachment_names = 2;
 }
 
 message ReadDocumentRequest {

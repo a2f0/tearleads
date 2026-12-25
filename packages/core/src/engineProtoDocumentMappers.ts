@@ -4,6 +4,8 @@ import type {
   EngineLocalCopyCondition,
 } from "./engineCommandTypes";
 import type {
+  EngineCopyDocumentInput,
+  EngineCopyDocumentResult,
   EnginePurgeDocumentResult,
   EngineRelinkDocumentInput,
   EngineRelinkDocumentResult,
@@ -32,6 +34,7 @@ import type {
 } from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import {
+  type CopyDocumentResponse,
   type DeleteDocumentResponse,
   type DocumentHistoryItem,
   type DocumentRawFieldValue,
@@ -104,6 +107,33 @@ export function mapSaveDocumentResponse(
     searchIndexed: res.searchIndexed,
     snapshotEndVersion: res.snapshotEndVersion,
     title: res.title,
+  };
+}
+
+export function buildCopyDocumentRequest(
+  params: EngineCopyDocumentInput,
+  runtimePeerSeed: string,
+) {
+  return {
+    containerId: params.containerId,
+    runtimePeerSeed,
+    sourceLocalId: params.sourceLocalId,
+    ...(params.userId !== undefined ? { userId: params.userId } : {}),
+  };
+}
+
+export function mapCopyDocumentResponse(
+  res: CopyDocumentResponse,
+): EngineCopyDocumentResult {
+  if (!res.saved) {
+    throw new TearleadsCoreError(
+      ErrorCode.INTERNAL,
+      "CopyDocumentResponse.saved missing",
+    );
+  }
+  return {
+    saved: mapSaveDocumentResponse(res.saved),
+    skippedAttachmentNames: [...res.skippedAttachmentNames],
   };
 }
 

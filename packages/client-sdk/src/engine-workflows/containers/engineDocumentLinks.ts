@@ -13,7 +13,6 @@ import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { loadEngineDocumentSummary } from "../documents/engineDocumentQueries";
 import { getOrCreateEngineDocumentStore } from "../documents/engineDocumentStore";
-import { probeEngineAttachmentBlobKey } from "../documents/engineDocumentStoreHelpers";
 import { runEngineContainerDeletePurge } from "../org/engineContainerRemoteWorkflow";
 import {
   type EngineWorkflowInfraOverlay,
@@ -89,123 +88,39 @@ async function cancelEngineDocumentMove(
   client: EngineClient,
   input: CancelDocumentMoveInput,
 ): Promise<CancelDocumentMoveResult> {
-  const summary = await loadEngineDocumentSummary(client, input.localId);
-  const intentsRes = await client.dispatch({ method: "listLocalIntents" });
-  if (intentsRes.kind !== "localIntents") return { cancelled: false };
-  const pendingIntent = intentsRes.intents.find(
-    (intent) =>
-      intent.lane === "document.placement" &&
-      (intent.localId === input.localId ||
-        (summary?.documentId != null &&
-          intent.subjectId === summary.documentId)),
-  );
-  if (!pendingIntent) return { cancelled: false };
-  // Pure cancel (`relinkDocument` without target/add/remove) either deletes a
-  // reconciled parked intent directly or atomically inverts the intent's
-  // `document_intent_link_targets` in Rust (preserving `Keep` targets and
-  // reverting only `Link`/`Unlink` deltas).
-  const cancelled = await applyEngineDocumentRelink(client, {
-    documentId: summary?.documentId ?? pendingIntent.subjectId,
-    localId: input.localId,
-    mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
-    setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
-  });
-  if (!cancelled.linksChanged) return { cancelled: false };
-  const restoredContainerId =
-    cancelled.note?.containerId ?? cancelled.linkedContainerIds[0] ?? null;
+  // Without a folder to link, unlink, or move to, the engine takes back the
+  // move that waits.
+  const { linkedContainerIds, linksChanged, note } =
+    await applyEngineDocumentRelink(client, {
+      localId: input.localId,
+      mergeDocumentSummary: (doc) => input.mergeDocumentSummary?.(doc),
+      setLinkedContainerIdsForDocument: input.setLinkedContainerIdsForDocument,
+    });
+  if (!linksChanged) return { cancelled: false };
   return {
     cancelled: true,
-    linkedContainerIds: cancelled.linkedContainerIds,
-    mode:
-      pendingIntent.holdKind === "placement_reconciled" &&
-      restoredContainerId !== pendingIntent.sourceContainerId
-        ? "reconciled_partial"
-        : "reverted",
-    restoredContainerId,
+    restoredContainerId: note?.containerId ?? linkedContainerIds[0] ?? null,
   };
-}
-
-async function resolveCopyAttachmentStorageKey(
-  client: EngineClient,
-  att: { readonly contentSha256: string; readonly storageKey?: string },
-): Promise<string | null> {
-  if (att.storageKey) {
-    const direct = await client
-      .dispatch({ method: "readBlob", storageKey: att.storageKey })
-      .catch(() => null);
-    if (direct?.kind === "blobRead" && direct.bytes !== null) {
-      return att.storageKey;
-    }
-  }
-  const probe = await probeEngineAttachmentBlobKey(client, att.contentSha256);
-  return probe.status === "found" ? probe.storageKey : null;
 }
 
 async function copyEngineDocumentToContainer(
   client: EngineClient,
   input: CopyDocumentToContainerInput,
-  scope: {
-    readonly organizationId?: string | null | undefined;
-    readonly userId?: string | null | undefined;
-  },
+  userId: string | null | undefined,
 ): Promise<CopyDocumentToContainerResult | null> {
-  const readRes = await client.dispatch({
-    localId: input.sourceLocalId,
-    method: "readDocument",
-  });
-  if (readRes.kind !== "documentRead") return null;
-  const source = readRes.document;
-  const newLocalId = crypto.randomUUID();
-  const fields = Object.fromEntries(
-    Object.entries(source.fields).filter(
-      (entry): entry is [string, string] => typeof entry[1] === "string",
-    ),
-  );
-  const copiedAttachments = [];
-  const skippedAttachmentNames: string[] = [];
-  for (const att of source.attachments) {
-    const storageKey = await resolveCopyAttachmentStorageKey(client, att);
-    if (!storageKey) {
-      skippedAttachmentNames.push(att.name);
-      continue;
-    }
-    copiedAttachments.push({
-      byteLength: att.byteLength,
-      contentSha256: att.contentSha256,
-      ...(att.mimeType ? { mimeType: att.mimeType } : {}),
-      name: att.name,
-      slotId: crypto.randomUUID(),
-      storageKey,
-    });
-  }
-  const targetOrgId = await client
-    .dispatch({ method: "listContainers" })
-    .then((res) =>
-      res.kind === "containers"
-        ? (res.containers.find((c) => c.id === input.targetContainerId)
-            ?.organizationId ?? scope.organizationId)
-        : scope.organizationId,
-    )
-    .catch(() => scope.organizationId);
-  await client.dispatch({
-    method: "saveDocument",
+  const response = await client.dispatch({
+    method: "copyDocument",
     params: {
-      ...(copiedAttachments.length > 0
-        ? { attachments: copiedAttachments }
-        : {}),
       containerId: input.targetContainerId,
-      documentKind: source.documentKind,
-      fields,
-      localId: newLocalId,
-      ...(targetOrgId ? { organizationId: targetOrgId } : {}),
-      ...(source.rows.length > 0 ? { rows: source.rows } : {}),
-      text: source.text,
-      ...(scope.userId ? { userId: scope.userId } : {}),
+      sourceLocalId: input.sourceLocalId,
+      ...(userId ? { userId } : {}),
     },
   });
-  const summary = await loadEngineDocumentSummary(client, newLocalId);
+  if (response.kind !== "documentCopied") return null;
+  const { saved, skippedAttachmentNames } = response.result;
+  const summary = await loadEngineDocumentSummary(client, saved.localId);
   return summary
-    ? { localId: newLocalId, skippedAttachmentNames, summary }
+    ? { localId: saved.localId, skippedAttachmentNames, summary }
     : null;
 }
 
@@ -294,10 +209,7 @@ async function purgeEngineDocument(
 
 function createEngineDocumentLinkMutations(
   client: EngineClient,
-  scope: {
-    readonly organizationId?: string | null | undefined;
-    readonly userId?: string | null | undefined;
-  },
+  userId: string | null | undefined,
 ): Pick<
   ContainerDocumentLinks,
   | "cancelDocumentMove"
@@ -313,7 +225,7 @@ function createEngineDocumentLinkMutations(
   return {
     cancelDocumentMove: (input) => cancelEngineDocumentMove(client, input),
     copyDocumentToContainer: (input) =>
-      copyEngineDocumentToContainer(client, input, scope),
+      copyEngineDocumentToContainer(client, input, userId),
     discardLocalOnlyDocument: (localId) =>
       deleteEngineLocalDocument(client, localId, "never-sent"),
     discardOrphanedDocument: (localId) =>
@@ -377,9 +289,8 @@ function createEngineDocumentLinkMutations(
 
 /**
  * Creates a `ContainerDocumentLinks` facade backed exclusively by the Rust
- * `EngineClient` (`relinkDocument`, `deleteDocument`, `readDocument`,
- * `saveDocument`, `readBlob`, `listLocalIntents`, and `EngineDocumentStore`),
- * without delegating any method to legacy SQLite `execSql`.
+ * `EngineClient` and `EngineDocumentStore`, without delegating any method to
+ * legacy SQLite `execSql`.
  */
 export function createEngineDocumentLinks(
   client: EngineClient,
@@ -405,10 +316,7 @@ export function createEngineDocumentLinks(
   };
 
   return {
-    ...createEngineDocumentLinkMutations(client, {
-      organizationId: workflowRuntime.auth.organizationId,
-      userId: workflowRuntime.auth.userId,
-    }),
+    ...createEngineDocumentLinkMutations(client, workflowRuntime.auth.userId),
     apiClient: workflowRuntime.apiClient,
     auth: workflowRuntime.auth,
     canMutateDocumentLinks: canMutate,

@@ -119,6 +119,18 @@ describe("EngineDocumentService & EngineDocumentSessionService Protobuf parity",
         expect(restored.changed).toBe(true);
         expect(engine.readDocument("doc-1").text).toBe("First revision");
 
+        const copied = engine.copyDocument({
+          containerId: f1.container.id,
+          sourceLocalId: "doc-1",
+          userId: "user-2",
+        });
+        expect(copied.skippedAttachmentNames).toEqual([]);
+        expect(copied.saved.localId).not.toBe("doc-1");
+        expect(engine.readDocument(copied.saved.localId)).toMatchObject({
+          rows: [{ createdBy: "user-2", fields: { k: "v" } }],
+          text: "First revision",
+        });
+
         const blame = engine.inspectDocumentBlame({ localId: "doc-1" });
         expect(blame.stopCount).toBeGreaterThanOrEqual(2);
         expect(blame.blame.documentKind).toBe("note");

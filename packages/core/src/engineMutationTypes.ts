@@ -1,4 +1,5 @@
 import type { EngineWasmSyncStatus } from "./engineWasmSyncTypes";
+import type { EngineWasmSaveDocumentResult } from "./engineWasmTypes";
 import type { EngineProjectionContainerNode } from "./engineWorkflowTypes";
 
 export interface EngineCreateChildContainerInput {
@@ -117,6 +118,20 @@ export type EnginePurgeDocumentResult =
       readonly mode: "remote";
       readonly syncStatus: EngineWasmSyncStatus;
     };
+
+export interface EngineCopyDocumentInput {
+  readonly sourceLocalId: string;
+  /** The folder of the copy. The copy is made in its organization. */
+  readonly containerId: string;
+  readonly userId?: string;
+}
+
+export interface EngineCopyDocumentResult {
+  /** The copy, a new document with an ID of its own. */
+  readonly saved: EngineWasmSaveDocumentResult;
+  /** The attachments whose file is not on this device. The copy lacks them. */
+  readonly skippedAttachmentNames: ReadonlyArray<string>;
+}
 
 export interface EngineRelinkDocumentInput {
   readonly localId?: string;
@@ -296,6 +311,7 @@ export interface EngineMutationMethods {
     localId: string,
     documentId?: string,
   ): EnginePurgeDocumentResult;
+  copyDocument(params: EngineCopyDocumentInput): EngineCopyDocumentResult;
   relinkDocument(params: EngineRelinkDocumentInput): EngineRelinkDocumentResult;
   restoreDocumentContent(
     params: EngineRestoreDocumentContentInput,
