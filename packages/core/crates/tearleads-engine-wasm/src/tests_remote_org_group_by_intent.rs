@@ -213,7 +213,7 @@ fn a_member_with_a_newer_key_is_read_again_after_the_refusal() {
     assert_eq!(*key_of_carol(&first), older);
 
     let epoch_secret = gen_keys(0xC9).epoch_secret[0];
-    let devices = gen_keys(0xC1).renewed_key(CAROL_ID, epoch_secret, 0xCA);
+    let devices = gen_keys(0xC1).renewed_key(CAROL_ID, epoch_secret);
     let newest = key_in(&devices);
     assert_ne!(newest, older);
     let _ = shared.known_of_deleter.insert(path, devices);

@@ -49,8 +49,9 @@ impl TestKeys {
         (listed, first.state_hash)
     }
 
-    /// What follows [`Self::first_device`] in the list once `user_id` keeps `renewed` instead.
-    pub(crate) fn renewed_key(&self, user_id: &str, epoch_secret: u8, renewed: u8) -> Value {
+    /// What follows [`Self::first_device`] in the list once `user_id` has replaced `epoch_secret`.
+    pub(crate) fn renewed_key(&self, user_id: &str, epoch_secret: u8) -> Value {
+        let renewed = epoch_secret.wrapping_add(1);
         let first = self.genesis(user_id, epoch_secret);
         let (keys, head) = (first.device_keys, first.bundle.head_state);
         let listed = &head.devices[0];
