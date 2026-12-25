@@ -300,17 +300,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
         ],
         ...GROUP_CHANGES.map(
           (change) =>
-            [
-              { ...GROUP_COMMIT, ...change },
-              {
-                errorIncludes:
-                  change.operation === "addUserToGroup"
-                    ? "has not verified the devices"
-                    : "organization policy",
-                kind: "local",
-                ok: false,
-              },
-            ] as const,
+            [{ ...GROUP_COMMIT, ...change }, ORGANIZATION_READ] as const,
         ),
         [
           {
