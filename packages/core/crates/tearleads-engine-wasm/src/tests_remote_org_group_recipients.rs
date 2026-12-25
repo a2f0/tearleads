@@ -159,15 +159,20 @@ impl Shared {
         deliver_json(host, state, id, 200, container)
     }
 
-    /// Refuses the request `id`, as it cites the group without Bob, and answers
-    /// the engine's reads of policies. Returns what the engine does next.
-    fn refuse(&mut self, id: u64) -> Value {
+    /// Refuses the request `id`, as it cites the group without Bob. Returns what the
+    /// engine does next.
+    fn refuse_as_stale(&mut self, id: u64) -> Value {
         let refusal = json!({
             "error": "principal policy is stale",
             "code": "principal_policy_stale",
             "principalHeads": [self.newer.to_json()],
         });
-        let mut next = deliver_json(&self.groups.host, &mut self.groups.state, id, 409, &refusal);
+        deliver_json(&self.groups.host, &mut self.groups.state, id, 409, &refusal)
+    }
+
+    /// As [`Self::refuse_as_stale`], and answers the engine's reads of policies.
+    fn refuse(&mut self, id: u64) -> Value {
+        let mut next = self.refuse_as_stale(id);
         // The group, the organization that says who may sign for it, and Admins.
         for asked in [GROUP_ID, ORG_ID, ADMIN_GRP] {
             let (id, method, url, _) = first_http(&next);
