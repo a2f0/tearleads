@@ -124,13 +124,13 @@ export function useViewSearchFocus(
 ): void {
   useLayoutEffect(() => {
     const input = inputRef.current;
-    if (!requested || !input || isArrowingAcrossTabs(input.ownerDocument)) {
+    if (!requested || !input) {
       return undefined;
     }
     const host = input.closest<HTMLElement>(PANE_HOST_SELECTOR);
     const opener = input.ownerDocument.activeElement;
     const move = decideOpenSearchFocus(input, host, opener);
-    if (move === "now") {
+    if (move === "now" && !isArrowingAcrossTabs(input.ownerDocument)) {
       focusSearchQueryInput(input);
     }
     if (

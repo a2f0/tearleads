@@ -243,6 +243,8 @@ test("a deep link to one blob leaves focus alone while its list loads", async ()
 
 test("a window that opens on the blob browser focuses the box once the window shows", async () => {
   const { opener, remove } = focusOpener({ "data-keyboard-pane-host": "true" });
+  // Even a tab of that other window: only the box's own strip keeps focus.
+  opener.setAttribute("role", "tab");
   try {
     const view = render(<ExplorerWindow hidden />);
     await act(async () => undefined);
