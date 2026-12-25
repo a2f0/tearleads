@@ -113,6 +113,14 @@ remove them when the stated checks pass without the pin.
   move from 1.16.4 assumed a [greenfield reset](./developer/operations/greenfield-reset.md):
   1.16.4 kept the first of two contents stored at one operation id, and 1.19.1
   refuses to open a store that already holds such a pair.
+  Skip 1.21.0 to 1.21.2, where forking or snapshotting at an earlier version is
+  broken. 1.21 also refuses more malformed input on import, such as tree move
+  cycles, unknown container types, and wrong change lengths, so the import
+  refusals need cases for those before the pin moves. Take 1.21.3 or later in
+  one step rather than stopping at 1.20, because each version changes the
+  decoder identity. Move the Rust `loro` crate in the same change. A plain
+  `cargo update` moves it and the `loro-*` crates it is built from, so name the
+  crates to update and check that those still read 1.20.0 in `Cargo.lock`.
   The [SDK publish manifest](../packages/client-sdk/scripts/publishManifest.ts)
   publishes the exact version resolved from the declaring catalog; unrelated
   externals retain caret ranges. The
@@ -128,6 +136,9 @@ remove them when the stated checks pass without the pin.
   Keep the paired toolchain and Windows host-transport fix; validate macOS,
   Linux, and Windows when changing the pair, including the
   [Windows port-conflict regression](../packages/app-electrobun/README.md#native-persistence-checks).
+  CI validates only Windows, so moving past Electrobun 2.0.4 needs the macOS
+  and Linux checks by hand. 2.0.8 adds a usage reporter that starts only when
+  the app config has an `insights` section; leave that section out.
 - RevenueCat native SDK pins follow the Capacitor purchase bridge's dependency
   chain, including the direct Xcode package pin. Align those pins before
   rebuilding both native platforms; do not update transitive SDKs independently.

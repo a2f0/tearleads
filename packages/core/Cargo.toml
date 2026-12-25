@@ -47,7 +47,7 @@ log = { version = "0.4", default-features = false }
 loro = { version = "1.20.0", default-features = false }
 prost = "0.14"
 prost-build = "0.14"
-protox = "0.9"
+protox = "0.10"
 rustix = { version = "1.1", default-features = false, features = ["process", "system"] }
 ryu-js = { version = "1.0.4", default-features = false, features = ["small"] }
 secret-service = { version = "6.0.0", features = ["crypto-rust"] }
@@ -63,7 +63,7 @@ tracing = { version = "0.1", default-features = false }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
 unicode-normalization = { version = "0.1.26", default-features = false }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "gzip"] }
-windows-sys = { version = "0.61", default-features = false }
+windows-sys = { version = "0.101", default-features = false }
 zeroize = "1.9"
 
 [workspace.lints.rust]
