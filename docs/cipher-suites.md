@@ -206,7 +206,7 @@ PIN-code wrap suite: `pin-code-pbkdf2-sha256-aes-256-gcm`.
 | Primitive | Use | Location |
 | --- | --- | --- |
 | ChaCha20 (active — browser WASM) | Browser SQLite3MultipleCiphers file encryption; the co-located browser engine worker always boots with `cipher: "chacha20"` | [`packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts`](../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts) |
-| ChaCha20 (active — native Rust) | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 207.1, hardcoded `PRAGMA cipher='chacha20'` + `sqlite3_key_v2`) used by Electrobun, Capacitor iOS/Android, and standalone Rust `tearleads-cli` | [`packages/core/crates/tearleads-sqlite/src/lib.rs`](../packages/core/crates/tearleads-sqlite/src/lib.rs), [`packages/core/crates/tearleads-host/src/account_store.rs`](../packages/core/crates/tearleads-host/src/account_store.rs) |
+| ChaCha20 (active — native Rust) | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 208.0, hardcoded `PRAGMA cipher='chacha20'` + `sqlite3_key_v2`) used by Electrobun, Capacitor iOS/Android, and standalone Rust `tearleads-cli` | [`packages/core/crates/tearleads-sqlite/src/lib.rs`](../packages/core/crates/tearleads-sqlite/src/lib.rs), [`packages/core/crates/tearleads-host/src/account_store.rs`](../packages/core/crates/tearleads-host/src/account_store.rs) |
 | SQLCipher / AES-CBC / Ascon-128 (supported, unused) | Alternate codecs the lower-level browser worker API accepts but the app does not select | [`packages/sqlite-worker/src/types.ts`](../packages/sqlite-worker/src/types.ts), [`packages/sqlite-worker/src/loadSqlite3.ts`](../packages/sqlite-worker/src/loadSqlite3.ts) |
 
 In browser, desktop, and mobile app shells the SQLite cipher key is HKDF-derived

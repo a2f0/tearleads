@@ -15,11 +15,7 @@ type IdentityTransitionPhase =
   | "target-loaded";
 
 type IdentityTransitionRollback =
-  | "failed"
-  | "not-needed"
-  | "succeeded"
-  | "superseded"
-  | "unavailable";
+  "failed" | "not-needed" | "succeeded" | "superseded" | "unavailable";
 
 /**
  * Content-free transition telemetry copied into System Monitor reports.

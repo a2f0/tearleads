@@ -24,8 +24,7 @@ import {
 type GroupPolicyHistoryEntry =
   OrganizationGroupPolicyHistory["entries"][number];
 export type PolicyHistoryEntry =
-  | GroupPolicyHistoryEntry
-  | OrganizationPolicyHistoryEntry;
+  GroupPolicyHistoryEntry | OrganizationPolicyHistoryEntry;
 export type PolicyMemberChange = GroupPolicyHistoryEntry["changes"][number];
 type PolicyGrantChange = NonNullable<
   OrganizationPolicyGroupChange["grantChanges"]

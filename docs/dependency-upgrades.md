@@ -55,11 +55,6 @@ verification and Java/TLA toolchain checks stay in place. Run
 Revisit these constraints when updating their owning package or runtime, and
 remove them when the stated checks pass without the pin.
 
-- Biome stays on 2.5.15. Version 2.6.4 fixes the grid-area regression, but its
-  new Markdown formatter rewrites managed skill frontmatter and tables. Adopt
-  it only with an owning-tool formatting migration that preserves generated
-  skills and passes `bun run lint:biome` without disabling layout rules or
-  excluding existing check inputs.
 - `openapi-typescript` 7.13.0 needs the TypeScript 6 compiler API
   ([openapi-ts/openapi-typescript#2841](https://github.com/openapi-ts/openapi-typescript/issues/2841)),
   so [`packages/openapi-types`](../packages/openapi-types/README.md) holds
@@ -72,6 +67,14 @@ remove them when the stated checks pass without the pin.
   workspace and `hoistPattern`. Keep the dependency-cruiser case in
   [`typescriptVersions.test.ts`](../scripts/checks/staticAnalysis/typescriptVersions.test.ts):
   `@bufbuild/protoplugin` still installs 5.4.5, which must not be hoisted either.
+- `@sentry/cli` stays on 3.x. Version 4 is a rewrite in JavaScript, and the
+  [desktop upload](../packages/app-electrobun/scripts/sentryCliUpload.ts) gives
+  its token only to the pinned native binary, whose environment and
+  configuration handling it has checked. Repeat those isolation checks before
+  moving.
+- PGlite stays on 0.5.x, which runs PostgreSQL 18 like the `postgres` image in
+  [CI](../.github/workflows/ci.yml). Version 0.6 runs PostgreSQL 19; move both
+  together, after checking what the deployed PlanetScale databases run.
 - dependency-cruiser runs in Node because `typescript/sync` does not start in
   Bun ([oven-sh/bun#39747](https://github.com/oven-sh/bun/issues/39747)). Go back
   to calling it from Bun, and drop Node from CI's `Lint` job, when
@@ -110,6 +113,14 @@ remove them when the stated checks pass without the pin.
   move from 1.16.4 assumed a [greenfield reset](./developer/operations/greenfield-reset.md):
   1.16.4 kept the first of two contents stored at one operation id, and 1.19.1
   refuses to open a store that already holds such a pair.
+  Skip 1.21.0 to 1.21.2, where forking or snapshotting at an earlier version is
+  broken. 1.21 also refuses more malformed input on import, such as tree move
+  cycles, unknown container types, and wrong change lengths, so the import
+  refusals need cases for those before the pin moves. Take 1.21.3 or later in
+  one step rather than stopping at 1.20, because each version changes the
+  decoder identity. Move the Rust `loro` crate in the same change. A plain
+  `cargo update` moves it and the `loro-*` crates it is built from, so name the
+  crates to update and check that those still read 1.20.0 in `Cargo.lock`.
   The [SDK publish manifest](../packages/client-sdk/scripts/publishManifest.ts)
   publishes the exact version resolved from the declaring catalog; unrelated
   externals retain caret ranges. The
@@ -125,6 +136,9 @@ remove them when the stated checks pass without the pin.
   Keep the paired toolchain and Windows host-transport fix; validate macOS,
   Linux, and Windows when changing the pair, including the
   [Windows port-conflict regression](../packages/app-electrobun/README.md#native-persistence-checks).
+  CI validates only Windows, so moving past Electrobun 2.0.4 needs the macOS
+  and Linux checks by hand. 2.0.8 adds a usage reporter that starts only when
+  the app config has an `insights` section; leave that section out.
 - RevenueCat native SDK pins follow the Capacitor purchase bridge's dependency
   chain, including the direct Xcode package pin. Align those pins before
   rebuilding both native platforms; do not update transitive SDKs independently.
@@ -153,9 +167,13 @@ remove them when the stated checks pass without the pin.
   must stay constructive. 4.36.0 adds it to 18 sync theorems and to none of
   Gate F4. Rework the affected proofs rather than widen the pinned output, or
   use a release whose library lemmas no longer need the axiom.
+- Cloudflare stays on 5.24.x in the `storage` stacks and on 5.27.x in
+  `postgres`, and PlanetScale on 1.9.x. Newer versions make `soft-reset prod`
+  refuse until the owner applies both production stacks, so move them together
+  with those applies.
 - LocalStack 4.14.0 supports the local workflow without account credentials.
   Preserve that workflow when considering a newer release.
-- CI uses PostgreSQL 18.6; staging and production each use an independent
+- CI uses PostgreSQL 18.7; staging and production each use an independent
   PlanetScale PostgreSQL stack. Validate each affected deployment's supported
   database version when changing this matrix.
 - The Capacitor Swift-manifest patch retains its rationale and removal checks
@@ -199,15 +217,23 @@ Terraform and Wrangler upgrades and record the reason in the PR. Bundle builds
 and mocked Terraform tests validate code only.
 
 Terraform provider updates require reviewed plans and lockfiles for Linux amd64
-and macOS arm64. SQLite archive updates require a verified checksum and a
-rebuilt wasm artifact. Preserve encrypted databases across SQLite runtime
+and macOS arm64. A provider that reads back new fields makes the [soft
+reset](developer/operations/soft-reset-drift.md) refuse until the owner applies
+the stack, even when the plan shows no changes.
+
+SQLite archive updates require a verified checksum and a rebuilt wasm
+artifact. Preserve encrypted databases across SQLite runtime
 updates:
 [`packages/sqlite-worker/tests/cipherUpgrade.test.ts`](../packages/sqlite-worker/tests/cipherUpgrade.test.ts)
 opens historical encrypted bytes through the production loader, checks the
-wrong-key boundary, and verifies reads and writes after reopening. Keep that
-fixture when upgrading. The pinned SQLite3MultipleCiphers 2.6.1 [ChaCha20
+wrong-key boundary, and verifies reads and writes after reopening, as
+[`wasm_compat_tests.rs`](../packages/core/crates/tearleads-sqlite/src/wasm_compat_tests.rs)
+does for the native engine. Keep every fixture when upgrading, and first add one
+written by the version being replaced, as the
+[fixture notes](../packages/sqlite-worker/tests/fixtures/README.md) describe. The
+pinned SQLite3MultipleCiphers 2.8.0 [ChaCha20
 parameter
-table](https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.6.1/src/cipher_chacha20.c#L14-L48)
+table](https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/src/cipher_chacha20.c#L14-L48)
 keeps legacy mode 0 and 64007 key-derivation iterations; check those defaults
 and persisted-file compatibility before changing the [cipher](cipher-suites.md)
 or its version. The memory OPFS shim exercises the real codec; browser OPFS

@@ -19,11 +19,7 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  * - `update`: a newer app version recorded a code this version does not know.
  */
 export type SecurityIncidentRecovery =
-  | "copy"
-  | "disclosed"
-  | "report"
-  | "restore"
-  | "update";
+  "copy" | "disclosed" | "report" | "restore" | "update";
 
 /** What tells incidents apart that need different guidance. */
 type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation"> &

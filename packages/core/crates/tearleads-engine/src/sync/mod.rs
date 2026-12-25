@@ -267,7 +267,7 @@ mod remote_reset_plans;
 mod remote_reset_remap;
 mod remote_reset_scope;
 mod reverted_moves;
-mod root_founders;
+pub(crate) mod root_founders;
 mod served_organization;
 #[cfg(test)]
 mod served_organization_link_tests;

@@ -35,10 +35,7 @@ export function trackEngineLifecycle(
 }
 
 export type EngineClientRef =
-  | EngineClient
-  | (() => EngineClient | null)
-  | null
-  | undefined;
+  EngineClient | (() => EngineClient | null) | null | undefined;
 
 export function resolveEngineClient(ref: EngineClientRef): EngineClient | null {
   return typeof ref === "function" ? ref() : (ref ?? null);

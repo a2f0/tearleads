@@ -21,8 +21,7 @@ import {
 } from "./policyHistoryEntries";
 
 type PolicyHistoryPages =
-  | OrganizationGroupPolicyHistory
-  | OrganizationPolicyHistory;
+  OrganizationGroupPolicyHistory | OrganizationPolicyHistory;
 
 /**
  * The versions, and the one a reader opened. It is held by its hash and read

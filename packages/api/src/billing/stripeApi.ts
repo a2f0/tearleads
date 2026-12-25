@@ -60,8 +60,7 @@ export interface StripeSubscriptionCheckoutInput {
  * another would double-bill it.
  */
 type StripeCheckoutOutcome =
-  | { kind: "ready"; intent: StripeCheckoutIntent }
-  | { kind: "conflict" };
+  { kind: "ready"; intent: StripeCheckoutIntent } | { kind: "conflict" };
 
 /** Subscription statuses that mean the org is (or may become) billed. */
 export const LIVE_SUBSCRIPTION_STATUSES = new Set([

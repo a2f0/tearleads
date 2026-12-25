@@ -20,8 +20,7 @@ import {
  * taken, so the verdict describes a history that is not the one shown.
  */
 export type DocumentHistoryVerificationUnavailableReason =
-  | DocumentHistoryVerificationUnavailable["reason"]
-  | "capture_outdated";
+  DocumentHistoryVerificationUnavailable["reason"] | "capture_outdated";
 
 type PlainUnavailableReason = Exclude<
   DocumentHistoryVerificationUnavailableReason,

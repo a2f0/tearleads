@@ -197,18 +197,20 @@ impl ScheduledLane {
     }
 
     /// What the lane failed with is over, so it need not wait. If a run is still on its way
-    /// and fails, the lane asks again at once.
+    /// and fails, the lane asks again at once, whatever the error: that is one more request.
     pub(super) const fn wake(&mut self) {
-        match self.run {
-            SyncLaneRun::Idle => {}
-            SyncLaneRun::Running { token } | SyncLaneRun::Abandoned { token } => {
-                self.outdated_run = Some(token);
-            }
-            SyncLaneRun::BackingOff { token } => {
-                self.run =
-                    transition_sync_lane_run(self.run, SyncLaneRunEvent::BackoffExpire { token });
-                self.backoff_until_ms = None;
-            }
+        if let SyncLaneRun::Running { token } | SyncLaneRun::Abandoned { token } = self.run {
+            self.outdated_run = Some(token);
+        }
+        self.end_backoff();
+    }
+
+    /// Ends the pause after a failure, if the lane is in one.
+    const fn end_backoff(&mut self) {
+        if let SyncLaneRun::BackingOff { token } = self.run {
+            self.run =
+                transition_sync_lane_run(self.run, SyncLaneRunEvent::BackoffExpire { token });
+            self.backoff_until_ms = None;
         }
     }
 }
@@ -366,25 +368,15 @@ impl SyncLaneScheduler {
     /// Clears any local backoff timer on `key` when an explicit caller trigger
     /// (such as a fresh local edit or manual sync retry) requests an immediate run.
     pub fn clear_backoff(&mut self, key: &str) {
-        if let Some(lane) = self.lanes.get_mut(key)
-            && let SyncLaneRun::BackingOff { token } = lane.run
-        {
-            lane.run =
-                transition_sync_lane_run(lane.run, SyncLaneRunEvent::BackoffExpire { token });
-            lane.backoff_until_ms = None;
+        if let Some(lane) = self.lanes.get_mut(key) {
+            lane.end_backoff();
         }
     }
 
     /// Clears backoff timers on all lanes (e.g. after installing a fresh auth session).
     pub fn clear_all_backoff(&mut self) {
-        let keys: Vec<String> = self
-            .lanes
-            .iter()
-            .filter(|(_, lane)| matches!(lane.run, SyncLaneRun::BackingOff { .. }))
-            .map(|(k, _)| k.clone())
-            .collect();
-        for key in keys {
-            self.clear_backoff(&key);
+        for lane in self.lanes.values_mut_unordered() {
+            lane.end_backoff();
         }
     }
 
@@ -421,15 +413,18 @@ impl SyncLaneScheduler {
 
     /// Settles a running lane as failed, entering lane-local exponential backoff
     /// (`BackoffIsLocal`) and optionally re-queuing a follow-up attempt.
-    pub fn settle_failure(&mut self, key: &str, token: u64, now_ms: u64, requeue: bool) {
+    ///
+    /// Returns whether the failure counts. It does not if the lane was woken after the run
+    /// had asked: then the lane asks again at once.
+    pub fn settle_failure(&mut self, key: &str, token: u64, now_ms: u64, requeue: bool) -> bool {
         let Some(lane) = self.lanes.get_mut(key) else {
-            return;
+            return true;
         };
         lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Settle { token });
         if lane.outdated_run.take_if(|run| *run == token).is_some() {
             lane.request =
                 transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Request);
-            return;
+            return false;
         }
         let shift = lane.consecutive_failures.min(6);
         lane.consecutive_failures = lane.consecutive_failures.saturating_add(1);
@@ -449,6 +444,7 @@ impl SyncLaneScheduler {
             lane.request =
                 transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Request);
         }
+        true
     }
 
     /// Returns `true` when at least one lane is runnable at `now_ms`.

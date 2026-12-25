@@ -29,10 +29,7 @@ export interface BillingOptionsState extends BillingActionScope {
 }
 
 export type BillingOptionsErrorKind =
-  | "identity-pending"
-  | "stalled"
-  | "unavailable"
-  | null;
+  "identity-pending" | "stalled" | "unavailable" | null;
 
 interface UseBillingOptionsInput {
   readonly actionIdle: boolean;

@@ -53,15 +53,15 @@
 /* An inset ring remains visible inside scrolling toolbars and clipped rows.
    currentColor follows both ordinary controls and filled selections. */
 :where(:root[data-navigation-mode])
-:where(
-  a,
-  button,
-  input:not([type="checkbox"], [type="radio"]),
-  select,
-  summary,
-  textarea,
-  [tabindex]:not(input)
-):focus-visible {
+  :where(
+    a,
+    button,
+    input:not([type="checkbox"], [type="radio"]),
+    select,
+    summary,
+    textarea,
+    [tabindex]:not(input)
+  ):focus-visible {
   outline: 2px solid currentColor;
   outline-offset: -3px;
 }

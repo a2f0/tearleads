@@ -102,6 +102,15 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
+/** The latest of some ISO timestamps, which sort as text. */
+export function latestIso(first: string, ...rest: readonly string[]): string {
+  let latest = first;
+  for (const iso of rest) {
+    if (iso > latest) latest = iso;
+  }
+  return latest;
+}
+
 export function formatIsoDate(iso: string): string {
   const dayPart = iso.slice(0, 10);
   const year = dayPart.slice(0, 4);

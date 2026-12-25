@@ -43,9 +43,7 @@ export class DocumentEditAttributionError extends Error {
 
 /** The write header fields a stored attribution row must carry. */
 export type DocumentEditAttributionHeaderField =
-  | "signedAt"
-  | "writerKeyFingerprint"
-  | "writerUserId";
+  "signedAt" | "writerKeyFingerprint" | "writerUserId";
 
 /**
  * A stored attribution row that breaks what every accepted write keeps: a

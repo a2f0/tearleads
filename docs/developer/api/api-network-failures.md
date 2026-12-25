@@ -144,7 +144,8 @@ the API, with its reason:
   SQLite/blob bridges to its local Bun host
   ([`nativeBridgeClient.ts`](../../../packages/app-electrobun/src/renderer/nativeBridgeClient.ts)),
   and that host's own request handlers;
-- app-web's Worker script, which answers requests that match no static asset;
+- the app-web and website Worker scripts, which answer requests that match no
+  static asset;
 - the co-located Rust engine Dedicated Worker sync effect runner
   ([`coLocatedRustSyncRunner.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts)),
   which executes HTTP and WebSocket host effects emitted by

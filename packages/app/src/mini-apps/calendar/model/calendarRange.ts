@@ -21,6 +21,11 @@ export function compareLex(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+/** ISO dates sort as text, so `Math.max` would return `NaN` for them. */
+export function laterIsoDate(a: string, b: string): string {
+  return compareLex(a, b) > 0 ? a : b;
+}
+
 export function clampIsoDate(dateIso: string): string {
   if (dateIso.startsWith("-") || dateIso < MIN_CALENDAR_ISO_DATE) {
     return MIN_CALENDAR_ISO_DATE;

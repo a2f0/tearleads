@@ -12,9 +12,7 @@ import { SHARED_WITH_ME_LABELS } from "../labels";
 
 /** The columns after a row's name, each of which the column menu can hide. */
 export type SharedWithMeDetailColumnId =
-  | "organization"
-  | "permission"
-  | "status";
+  "organization" | "permission" | "status";
 
 const DETAIL_COLUMN_IDS: ReadonlyArray<SharedWithMeDetailColumnId> = [
   "organization",

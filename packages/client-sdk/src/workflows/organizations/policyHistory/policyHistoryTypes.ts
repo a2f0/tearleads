@@ -5,9 +5,7 @@ import type {
 } from "@tearleads/validators/response";
 
 export type OrganizationPrincipalMemberChangeType =
-  | "added"
-  | "removed"
-  | "role_changed";
+  "added" | "removed" | "role_changed";
 export interface OrganizationPrincipalMemberChange {
   readonly changeType: OrganizationPrincipalMemberChangeType;
   readonly userId: string;
