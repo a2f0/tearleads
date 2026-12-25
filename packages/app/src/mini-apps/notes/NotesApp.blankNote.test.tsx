@@ -311,9 +311,15 @@ test.each(["refused", "slow"] as const)(
   async (fate) => {
     const { install, repairDisk, window } = await openUnstoredNote(fate);
     const expectBread = async (root: HTMLElement) =>
-      expect((await findNoteEditor(root)).value).toBe("Bread");
+      await waitFor(
+        async () => expect((await findNoteEditor(root)).value).toBe("Bread"),
+        TIMEOUT,
+      );
     await selectNote(window, "Milk");
-    expect((await findNoteEditor(window)).value).toBe("Milk");
+    await waitFor(
+      async () => expect((await findNoteEditor(window)).value).toBe("Milk"),
+      TIMEOUT,
+    );
     expect(rowTitles(window)).toEqual([BLANK, "Milk"]);
     await selectNote(window, BLANK);
     await expectBread(window);
