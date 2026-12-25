@@ -95,6 +95,9 @@ mod tests {
             ("Andr\u{e9}", "Andre"),
             ("Team A", "TeamA"),
             ("Team", "Teams"),
+            // Known limits: the table for these forms would make the download larger.
+            ("Office", "O\u{fb03}ce"),
+            ("Team IV", "Team \u{2163}"),
         ] {
             assert_ne!(name_key(one), name_key(other), "{one} and {other}");
         }

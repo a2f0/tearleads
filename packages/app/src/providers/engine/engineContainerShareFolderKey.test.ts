@@ -5,7 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import {
   createEngineContainerStoreOperations,
-  isFolderKeyNotRenewedError,
+  shareFailureReason,
 } from "@tearleads/client-sdk/engine-workflows";
 import {
   createAuthorRuntime,
@@ -56,12 +56,19 @@ async function refusedShare(error: string, errorCode?: string) {
   return { attempts: attempts.length, logged, outcome };
 }
 
-test("a share without a new folder key is asked for once, and the app learns why", async () => {
-  const refused = await refusedShare(STALE, "folder_key_not_renewed");
-  expect(isFolderKeyNotRenewedError(refused.outcome)).toBe(true);
-  expect(refused.attempts).toBe(1);
-  expect(refused.logged).toEqual([]);
-});
+test.each([
+  ["folder_key_not_renewed", "folder_key_not_renewed"],
+  ["payment_required", "payment_required"],
+  ["device_removed", "own_device"],
+])(
+  "a share refused with %s is asked for once, and the app learns why",
+  async (errorCode, reason) => {
+    const refused = await refusedShare(STALE, errorCode);
+    expect(shareFailureReason(refused.outcome)).toBe(reason as never);
+    expect(refused.attempts).toBe(1);
+    expect(refused.logged).toEqual([]);
+  },
+);
 
 // The engine's words are pinned by its tests in `tests_remote_org_person_share.rs` and
 // `tests_remote_org_shared_again.rs`.

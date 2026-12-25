@@ -69,7 +69,7 @@ const modalFixtures: ReadonlyArray<{
   },
 ];
 
-test("a share that waits for a new folder key says so", () => {
+test("a share that fails says why, if there is something to do about it", () => {
   const refusal = (errorCode: string) =>
     new EngineRemoteWorkflowError("HTTP 503", {
       errorCode,
@@ -78,6 +78,13 @@ test("a share that waits for a new folder key says so", () => {
   expect(
     getExplorerModalError("share-peer", refusal("folder_key_not_renewed")),
   ).toBe(EXPLORER_LABELS.containerInfoShareToUserNeedsNewFolderKey);
+  expect(
+    getExplorerModalError("share-peer", refusal("payment_required")),
+  ).toContain("needs a subscription");
+  // The reasons are about sharing, so no other dialog shows them.
+  expect(getExplorerModalError("move", refusal("payment_required"))).toBe(
+    "Failed to move container.",
+  );
   expect(getExplorerModalError("share-peer", refusal("anything_else"))).toBe(
     "Failed to share container with peer.",
   );
