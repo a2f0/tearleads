@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::admin::group_change_reads::{
-    GroupNow, read_directory_of, read_directory_with_groups, read_group_now,
+    GroupNow, OrganizationNow, read_directory_of, read_directory_with_groups, read_group_now,
 };
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
@@ -19,6 +19,7 @@ use tearleads_engine::sync::{MutationPorts, SyncError};
 
 use super::access::{answer_without_commit, refuse_unknown_newcomer};
 use crate::commands_remote_containers_rotate::already_so;
+use crate::commands_remote_org::founder::{has_read_policy, not_ready, reads_who_founded};
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
@@ -124,6 +125,49 @@ fn own_key(spec: &GroupCommitSpec) -> Result<PrincipalPolicySignerKey, SyncError
     })
 }
 
+/// What came of reading the policies that a change builds on.
+enum PoliciesRead {
+    /// The organization, and the group unless the change needs only the directory.
+    All(OrganizationNow, Option<Box<GroupNow>>),
+    /// The change ends here, or needs another run.
+    Ended(Settled),
+}
+
+/// Reads and verifies the policies that the change of `spec` builds on. The server refused it
+/// on `refused_on` without saying why, if that is there.
+fn read_policies<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+    spec: &GroupCommitSpec,
+    refused_on: Option<&str>,
+    now_iso: &str,
+) -> Result<PoliciesRead, SyncError> {
+    let organization_id = spec.scope.organization_id.as_str();
+    let wanted = (organization_id, spec.group_id.as_str());
+    let (own, limit) = (own_key(spec)?, REQUESTS_FOR_READS);
+    let unfinished = PoliciesRead::Ended(Settled::Unfinished);
+    Ok(match &spec.change {
+        RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
+            match read_directory_of(storage, client, wanted, &own, now_iso)? {
+                // A deletion builds on nothing else.
+                Some(now) if refused_on == Some(now.state_hash.as_str()) => {
+                    PoliciesRead::Ended(Settled::Refused)
+                }
+                Some(organization) => PoliciesRead::All(organization, None),
+                None => PoliciesRead::Ended(Settled::Answered(already_so())),
+            }
+        }
+        RequestedGroupChange::Create { .. } => {
+            read_directory_with_groups(storage, client, organization_id, &own, limit, now_iso)?
+                .map_or(unfinished, |now| PoliciesRead::All(now, None))
+        }
+        _ => read_group_now(storage, client, wanted, &own, limit, now_iso)?
+            .map_or(unfinished, |group| {
+                PoliciesRead::All(group.organization.clone(), Some(Box::new(group)))
+            }),
+    })
+}
+
 impl ChangeBasis {
     pub(crate) const NOTHING_READ: Self = Self::Unread {
         conflicts: 0,
@@ -196,44 +240,28 @@ impl ChangeBasis {
         };
         let conflicts = *conflicts;
         let organization_id = &spec.scope.organization_id;
-        let group_id = &spec.group_id;
-        let limit = REQUESTS_FOR_READS;
-        let (wanted, own) = (
-            (organization_id.as_str(), group_id.as_str()),
-            own_key(spec)?,
-        );
-        let (organization, group) = match &spec.change {
-            RequestedGroupChange::Edit(GroupCommitChange::Delete) => {
-                match read_directory_of(storage, client, wanted, &own, now_iso)? {
-                    // A deletion builds on nothing else.
-                    Some(now) if refused_on.as_ref() == Some(&now.state_hash) => {
-                        return Ok(Settled::Refused);
-                    }
-                    Some(organization) => (organization, None),
-                    None => return Ok(Settled::Answered(already_so())),
+        let refused_on = refused_on.as_deref();
+        let found = match read_policies(storage, client, spec, refused_on, now_iso) {
+            // Nobody who may sign the policy is known here yet.
+            Err(SyncError::Protocol(_)) if !has_read_policy(storage, organization_id)? => {
+                let mut ports = MutationPorts {
+                    exec: &mut *exec,
+                    storage: &mut *storage,
+                    client: client.as_sync_client_mut(),
+                    crypto: &PureRustBulkCrypto,
+                    rng: &mut *rng,
+                    held: &mut *held,
+                };
+                if !reads_who_founded(&mut ports, organization_id, now_iso)? {
+                    return Ok(Settled::Answered(not_ready()));
                 }
+                read_policies(storage, client, spec, refused_on, now_iso)?
             }
-            RequestedGroupChange::Create { .. } => {
-                let read = read_directory_with_groups(
-                    storage,
-                    client,
-                    organization_id,
-                    &own,
-                    limit,
-                    now_iso,
-                )?;
-                let Some(organization) = read else {
-                    return Ok(Settled::Unfinished);
-                };
-                (organization, None)
-            }
-            _ => {
-                let read = read_group_now(storage, client, wanted, &own, limit, now_iso)?;
-                let Some(group) = read else {
-                    return Ok(Settled::Unfinished);
-                };
-                (group.organization.clone(), Some(group))
-            }
+            found => found?,
+        };
+        let (organization, group) = match found {
+            PoliciesRead::All(organization, group) => (organization, group),
+            PoliciesRead::Ended(settled) => return Ok(settled),
         };
         if let Some(group) = &group
             && let Some(answer) = refuse_unknown_newcomer(storage, client, spec, group, now_iso)?
@@ -253,7 +281,7 @@ impl ChangeBasis {
         {
             return Ok(Settled::Answered(answer));
         }
-        let people = who_gets_a_key(organization.admins, group.as_ref(), &spec.change);
+        let people = who_gets_a_key(organization.admins, group.as_deref(), &spec.change);
         let unread = ports.people_without_key(&people)?;
         for (read, user_id) in unread.iter().enumerate() {
             if !may_read_another(read, ports.client.requests_sent()) {

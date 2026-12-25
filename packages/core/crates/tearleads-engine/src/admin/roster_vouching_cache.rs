@@ -242,7 +242,11 @@ pub(super) fn decode_pin_root_keys(
     Ok((signing_pk, recovery_pk))
 }
 
-pub(super) fn pin_bundle_fingerprint(
+/// The fingerprint of a pinned identity that identity links and signed policies name.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] if the pinned keys are not usable.
+pub fn pin_bundle_fingerprint(
     api_origin: &str,
     pin: &TrustedUserIdentityPin,
 ) -> Result<String, SyncError> {

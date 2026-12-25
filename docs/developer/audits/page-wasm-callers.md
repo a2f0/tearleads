@@ -127,7 +127,6 @@ proposes no change to them.
 
 | File | Reaches the WASM for |
 | --- | --- |
-| `auth/engineIdentityLinks.ts:99`, `:215` | identity bundle fingerprint |
 | `auth/engineSeedRecoveryOrchestrator.ts` | key pairs from a seed phrase, for recovery |
 | `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
 | `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:104`, `:141` | sync refusal class |

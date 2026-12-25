@@ -267,10 +267,12 @@ impl Shared {
     }
 }
 
-/// How many keys of folders the session holds.
-fn known_keys(shared: &Shared) -> usize {
-    let executor = shared.groups.state.sync.as_ref().unwrap().executor.as_ref();
-    executor.unwrap().known_container_keks().len()
+/// Whether the session still goes by the container as it was before the share.
+fn knows_the_old_container(shared: &Shared) -> bool {
+    let sync = shared.groups.state.sync.as_ref().unwrap();
+    let executor = sync.executor.as_ref().unwrap();
+    let known = executor.cached_verified_container_projection(CONTAINER_ID);
+    known.is_some()
 }
 
 /// The step after the server accepted a share of the container.
@@ -280,6 +282,8 @@ fn share_above(shared: &mut Shared) -> Value {
     let (id, sent) = share_in(&asked);
     let ack = build_share_ack(&sent, &folder["path"][0]["state"]);
     let Groups { host, state, .. } = &mut shared.groups;
+    let executor = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
+    executor.prime_verified_container_projection(CONTAINER_ID.to_owned(), folder);
     deliver_json(host, state, id, 200, &ack)
 }
 
@@ -305,15 +309,15 @@ fn a_share_stands_whatever_becomes_of_the_folders_below() {
     for (status, code) in answers {
         let mut shared = Shared::new();
         let id = sign_below_again(&mut shared);
-        // The share is not done yet, so nobody else gets what it has learned.
-        assert_eq!(known_keys(&shared), 0);
+        // The share is not done yet, so nothing in the session changes.
+        assert!(knows_the_old_container(&shared), "{status}");
         let Groups { host, state, .. } = &mut shared.groups;
         let answer = json!({ "error": "refused", "code": code });
         let done = deliver_json(host, state, id, status, &answer);
         let result = &done["lastWorkflowResult"];
         assert_eq!(result["ok"], true, "{status}: {done}");
         assert_eq!(result["data"]["ack"]["containerId"], CONTAINER_ID);
-        assert_eq!(known_keys(&shared), 1, "{status}");
+        assert!(!knows_the_old_container(&shared), "{status}");
     }
 }
 

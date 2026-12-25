@@ -170,8 +170,8 @@ impl WasmSyncRuntime {
                         upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin);
                     return finish_now(
                         raised
-                            .map(|pin| encode_imported_user(&pin))
-                            .map_err(SyncError::from),
+                            .map_err(SyncError::from)
+                            .and_then(|pin| encode_imported_user(&pin)),
                     );
                 }
                 VerifiedRead::UserIdentity(fetch)
@@ -324,7 +324,7 @@ impl WasmSyncRuntime {
                 if matches!(st.read, VerifiedRead::DeviceState(_)) {
                     refresh_live_executor_enrollment_keys(host, self);
                 }
-                Ok(VerifiedReadProgress::Done(output.encode()))
+                Ok(VerifiedReadProgress::Done(output.encode()?))
             }
             Err(err) => {
                 let false_history = match &st.read {
@@ -390,9 +390,9 @@ enum VerifiedReadResult {
 }
 
 impl VerifiedReadResult {
-    fn encode(self) -> ReadOutput {
-        match self {
-            Self::UserIdentity(pin) => encode_imported_user(&pin),
+    fn encode(self) -> Result<ReadOutput, SyncError> {
+        Ok(match self {
+            Self::UserIdentity(pin) => encode_imported_user(&pin)?,
             // Invalidating the view that asked would make it ask again.
             Self::PolicyHistoryPage(page) => (page, Vec::new()),
             Self::DeviceState(snapshot) => (
@@ -400,7 +400,7 @@ impl VerifiedReadResult {
                 vec!["runtime", "system-monitor"],
             ),
             Self::DeviceList(devices) => (encode_device_list(devices), Vec::new()),
-        }
+        })
     }
 }
 

@@ -25,6 +25,8 @@ export interface EngineIdentityAccountBindingResult {
   readonly encapsulationKeyFingerprint: string;
   readonly provenance: "observed" | "link" | "self";
   readonly firstSeenAt: string;
+  /** What an identity link to this user names. */
+  readonly bundleFingerprint: string;
 }
 
 export interface EngineDatabaseTableCharacteristic {

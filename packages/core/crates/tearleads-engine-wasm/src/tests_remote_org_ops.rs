@@ -1,11 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
 
+use crate::tests_http_slot_races::{identity_answer, import_user};
 use crate::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
 
 #[test]
@@ -164,6 +166,25 @@ fn remote_org_import_verified_user_rolls_back_on_fingerprint_mismatch() {
     let (greq, _, _, _) = first_http(&good_imp);
     let good_done = deliver_json(&host, &mut state, greq, 200, &user_id_resp);
     assert_eq!(good_done["lastWorkflowResult"]["ok"], true);
+    // A link to Bob names this fingerprint, and so does the pin on its own.
+    let fingerprint =
+        user_identity_bundle_fingerprint("https://api.example", "u-bob", &bob_pk, &bob_kem);
+    let imported = &good_done["lastWorkflowResult"]["data"];
+    assert_eq!(imported["bundleFingerprint"], fingerprint.as_str());
+    let pinned = call_ok(
+        &host,
+        &mut state,
+        "remoteOrgWorkflow",
+        &json!({
+            "operation": "importVerifiedUser",
+            "userId": "u-bob",
+            "provenance": "link",
+            "pinOnly": true
+        }),
+    );
+    let pinned = &pinned["lastWorkflowResult"]["data"];
+    assert_eq!(pinned["found"], true);
+    assert_eq!(pinned["bundleFingerprint"], fingerprint.as_str());
     let check_pinned = call_ok(
         &host,
         &mut state,
@@ -171,4 +192,59 @@ fn remote_org_import_verified_user_rolls_back_on_fingerprint_mismatch() {
         &json!({ "identityTrustDomain": "https://api.example", "signingKeyFingerprint": bob_fp }),
     );
     assert_eq!(check_pinned["userId"], "u-bob");
+}
+
+/// Nothing but the engine compares a link with the keys that the server sends.
+#[test]
+fn an_identity_link_to_other_keys_is_refused() {
+    let (bob, _) = identity_answer("u-bob", 0x51);
+    let key = |field: &str| decode_canonical_base64(bob[field].as_str().unwrap()).unwrap();
+    let link = user_identity_bundle_fingerprint(
+        "https://api.example",
+        "u-bob",
+        &key("signingPublicKey"),
+        &key("encapsulationPublicKey"),
+    );
+    let with = |field: &str, value: Value| {
+        let mut params = import_user("u-bob");
+        params[field] = value;
+        params
+    };
+    let is_confirmed = with("pinOnly", json!(true));
+    for is_known in [false, true] {
+        let (host, mut state) = setup_sync(true);
+        if is_known {
+            // Only observed: no link has confirmed him yet.
+            let binding = json!({
+                "identityTrustDomain": "https://api.example",
+                "userId": "u-bob",
+                "signingPublicKeyBase64": bob["signingPublicKey"],
+                "encapsulationPublicKeyBase64": bob["encapsulationPublicKey"],
+                "provenance": "observed"
+            });
+            call_ok(&host, &mut state, "setIdentityAccountBinding", &binding);
+        }
+        let mut run = |params: &Value| {
+            let mut answer = call_ok(&host, &mut state, "remoteOrgWorkflow", params);
+            if !answer["lastWorkflowResult"].is_object() {
+                let (request, _, _, _) = first_http(&answer);
+                answer = deliver_json(&host, &mut state, request, 200, &bob);
+            }
+            answer["lastWorkflowResult"].take()
+        };
+
+        let refused = run(&with("expectedBundleFingerprint", json!("f".repeat(64))));
+        assert_eq!(refused["ok"], false, "{refused}");
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("does not match expected fingerprint"));
+        assert_eq!(run(&is_confirmed)["data"]["found"], false);
+
+        let confirmed = run(&with("expectedBundleFingerprint", json!(link)));
+        assert_eq!(confirmed["ok"], true, "{confirmed}");
+        let known = run(&is_confirmed);
+        assert_eq!(known["data"]["found"], true);
+        for answer in [confirmed, known] {
+            assert_eq!(answer["data"]["bundleFingerprint"], link);
+        }
+    }
 }
