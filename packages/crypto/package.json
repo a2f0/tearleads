@@ -4,6 +4,9 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
+  "sideEffects": [
+    "./src/signing/fastSignatures.testFixtures.ts"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./access-event-test-fixtures": "./src/keying/access/accessEvent.testFixtures.ts",

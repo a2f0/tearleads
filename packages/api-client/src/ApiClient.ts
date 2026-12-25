@@ -56,8 +56,6 @@ export class ApiClient extends ApiClientAreas {
   // Principal policies and organization groups.
   getPrincipalMemberEnvelopesResult =
     this.policies.getPrincipalMemberEnvelopesResult;
-  getProjectionPolicyHistoryPages =
-    this.policies.getProjectionPolicyHistoryPages;
   commitOrganizationGroupPolicy = this.policies.commitOrganizationGroupPolicy;
   commitOrganizationGroupPolicyResult =
     this.policies.commitOrganizationGroupPolicyResult;
