@@ -46,9 +46,9 @@ The timings table has them all, as CI measured them on 24 December 2026.
 ## How the verdicts were given
 
 - `keep`: what the file asserts is the API's answer, or the file tests the
-  harness. There are two exceptions. `duplicateQueuedEdit` only lacks a
-  simulator test, and `lostAttachment` a test of the page and the download
-  together.
+  harness. One exception remains: `lostAttachment` lacks a test of the page and
+  the download together (`duplicateQueuedEdit` has since been retired to
+  `tearleads-sim`).
 - `speed up`: the file stays, but a cost specific to it could go without
   losing an assertion.
 - `retire`: named tests assert everything the file does.
@@ -72,7 +72,7 @@ test against the real API, run by `bun run test:rust-live-api` in CI.
 
 | Suite | File | Tests cited |
 | --- | --- | --- |
-| Sim | [`app_scenario_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs) | `an_offline_queue_drains_on_reconnect`, `a_restart_reads_only_what_changed` |
+| Sim | [`app_scenario_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_scenario_tests.rs) | `an_offline_queue_drains_on_reconnect`, `an_edit_whose_answer_was_lost_is_stored_once_after_restart`, `two_quick_edits_and_restart_queue_each_edit_once`, `a_restart_reads_only_what_changed` |
 | Sim | [`app_slice_tests.rs`](../../../packages/core/crates/tearleads-sim/src/app_slice_tests.rs) | `every_slice_shows_what_synced` |
 | Sim | [`convergence_tests.rs`](../../../packages/core/crates/tearleads-sim/src/convergence_tests.rs) | `update_id_conflict_rekey_and_peer_refusal_rebase_converge`, `attachment_upload_stale_stage_reuse_hydration_and_detach` |
 | Sim | [`adversarial_tests.rs`](../../../packages/core/crates/tearleads-sim/src/adversarial_tests.rs) | `rejects_spoofed_auth_user_and_enforces_fail_closed_org_pauses`, `terminal_purge_irreversibility_blocks_dishonest_relist` |

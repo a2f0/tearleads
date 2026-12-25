@@ -100,6 +100,8 @@ pub(crate) fn serving<'a>(
         fail_delete_contains: None,
         gone_delete_contains: None,
         forbidden_contains: None,
+        fail_second_unlink: None,
+        fail_purge: None,
         meanwhile: None,
     }
 }

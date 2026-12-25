@@ -129,12 +129,11 @@ test(
   TIMEOUT_MS,
 );
 
-// Alice takes a note out of Bob's reach and writes on, but the server never
-// accepts the move. Until it does, Bob must not get what she writes.
+// Alice takes a note out of Bob's reach and writes on, waiting for the move.
+// The 402 payment-pause variant is covered in Rust (`tests_refused_then_failed.rs`).
 for (const [moved, refusal] of [
   ["note", 503],
   ["folder of the note", 503],
-  ["folder of the note", 402],
 ] as const) {
   test(
     `what is written after a move of the ${moved} waits for the move (${refusal})`,
