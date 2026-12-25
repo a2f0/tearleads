@@ -100,20 +100,6 @@ export async function resolveEngineOrgSigner(input: {
   };
 }
 
-/** The enrolled device as a signer whose policies this install accepts. */
-export function callerDeviceSignerOf(
-  signer: EngineOrgSigner | null,
-  userId: string,
-) {
-  return signer?.deviceId
-    ? {
-        fingerprint: signer.fingerprint,
-        publicKeyBase64: signer.publicKeyBase64,
-        userId,
-      }
-    : null;
-}
-
 /** Names the signer of a policy commit, and the device that holds its key. */
 export function policyJournalScopeOf(
   signer: Pick<EngineOrgSigner, "deviceId" | "fingerprint">,

@@ -97,8 +97,9 @@ against the actor's public key before claiming its lane, so a mismatched signing
 key pair cannot create unreadable work.
 
 One unresolved request owns each actor/organization lane. A concurrent author
-cannot replace it. Cache resets retain authored work. The runtime resolves it
-before reading the policies for another group change, creation, deletion or
+cannot replace it. Cache resets retain authored work. The engine
+[resolves it](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_unanswered.rs)
+before it reads the policies for another group change, creation, deletion or
 group share, and before a key rotation. It does not do so on its own when the
 app starts: the saved change waits for the next one, or for a retry in Org
 Manager. Read-only policy verification never triggers recovery or submits saved
@@ -150,9 +151,10 @@ One gap remains if no state has that version yet: a first request that is still
 on its way can arrive after the refusal and before the next change. The notice
 was wrong then, and Org Manager shows the change.
 
-Corrupt authored work is retained and rejected before network submission. A
-lifetime change also preserves a definitive refusal whose old scope can no
-longer clear the record; a fresh scope must recover it or explicitly abandon it.
+Corrupt authored work is retained and rejected before network submission. The
+next group change waits until the user discards it. A lifetime change also
+preserves a definitive refusal whose old scope can no longer clear the record; a
+fresh scope must recover it or explicitly abandon it.
 
 Hosts can inspect authenticated work with
 [`read_journaled_principal_mutation`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs).
