@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, expect, jest, mock, spyOn, test } from "bun:test";
 import {
   createDomainScope,
   type DomainScope,
@@ -19,6 +19,7 @@ const spies: Array<{ mockRestore: () => void }> = [];
 afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
   cleanup();
+  jest.useRealTimers();
 });
 
 function membership(organizationId: string): OrganizationMembership {
@@ -134,6 +135,7 @@ test("removing a membership updates accessibleOrganizationIds immediately", asyn
 });
 
 test("offline fallback includes only workspace roots, coalesces sync bursts, and drops stale responses", async () => {
+  jest.useFakeTimers();
   const resolvers: Array<(value: LocalOrganizationSummary[]) => void> = [];
   const ctx = setupScope({
     listLocalOrganizations: () =>
@@ -146,7 +148,7 @@ test("offline fallback includes only workspace roots, coalesces sync bursts, and
   // Fails closed (`undefined`) while neither server memberships nor offline
   // roots have resolved yet, preventing a flash of sibling orgs as detached.
   expect(result.current).toBeUndefined();
-  await waitFor(() => expect(resolvers).toHaveLength(1));
+  expect(resolvers).toHaveLength(1);
 
   // Trigger a rapid burst of engine slice updates; they must coalesce
   // into a single follow-up read.
@@ -155,7 +157,9 @@ test("offline fallback includes only workspace roots, coalesces sync bursts, and
       ctx.mockEngine.emitSlice("org-manager");
     }
   });
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  act(() => {
+    jest.advanceTimersByTime(500);
+  });
   expect(resolvers).toHaveLength(2);
 
   // Newer response arrives first (excluding dangling non-root org), then stale

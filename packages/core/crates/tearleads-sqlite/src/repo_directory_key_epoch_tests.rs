@@ -63,7 +63,7 @@ fn after_the_update_a_stored_directory_names_no_key_until_the_server_does() {
     before[1].user_key_epoch = None;
     for sql in [
         r#"ALTER TABLE "organization_read_model_directory_users" DROP COLUMN "user_key_epoch""#,
-        r#"DELETE FROM "local_schema_migrations" WHERE version = 29"#,
+        r#"DELETE FROM "local_schema_migrations" WHERE version >= 29"#,
     ] {
         let query = SqlQuery {
             sql: sql.to_owned(),

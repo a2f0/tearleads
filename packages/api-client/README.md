@@ -36,9 +36,6 @@ transport
 renews sessions, and explains
 failures.
 
-- [`src/policyHistoryPageChecks.ts`](src/policyHistoryPageChecks.ts) holds
-  the pure checks that decide whether a projection history page continues its
-  cursor chain; the pager calls them per page.
 - [API network failures](../../docs/developer/api/api-network-failures.md)
   describes what a failed request reports and how reachability is probed.
 - [API request cost](../../docs/developer/api/api-request-cost.md) covers the

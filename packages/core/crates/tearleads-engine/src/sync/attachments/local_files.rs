@@ -6,6 +6,10 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections,
     upsert_attachment_blob_projection,
 };
+use tearleads_client::repos::blob_thumbnails::{
+    BlobThumbnailRecord, BlobThumbnailStatus, blob_thumbnail_storage_keys, delete_blob_thumbnail,
+    mark_blob_thumbnail_non_ready, record_blob_thumbnail,
+};
 use tearleads_client::repos::documents::is_storage_key_referenced_by_any_attachment;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
@@ -26,6 +30,61 @@ pub(crate) enum GivenUpFile {
     Undecided,
 }
 
+/// Marks `storage_key`'s thumbnail row non-ready, deletes its derived `@small`
+/// and `@large` blobs, and drops the row only when every thumbnail delete
+/// succeeded. Returns `true` when all thumbnail blobs were deleted.
+pub fn purge_blob_thumbnails<S, B>(storage: &mut S, blob_store: &mut B, storage_key: &str) -> bool
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+{
+    let _ = mark_blob_thumbnail_non_ready(storage, storage_key);
+    let mut all_deleted = true;
+    for thumb_key in blob_thumbnail_storage_keys(storage_key) {
+        if blob_store.delete_blob(&thumb_key).is_err() {
+            all_deleted = false;
+        }
+    }
+    if all_deleted {
+        let _ = delete_blob_thumbnail(storage, storage_key);
+    }
+    all_deleted
+}
+
+/// Removes thumbnail blobs left behind from before a backup restore. Any key
+/// whose thumbnail delete fails is re-tracked as non-ready so a later cache
+/// clear still deletes the remaining file.
+pub(crate) fn cleanup_prior_thumbnails<S, B>(
+    storage: &mut S,
+    blob_store: &mut B,
+    prior_keys: &[String],
+) where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+{
+    for key in prior_keys {
+        let mut all_deleted = true;
+        for thumb_key in blob_thumbnail_storage_keys(key) {
+            if blob_store.delete_blob(&thumb_key).is_err() {
+                all_deleted = false;
+            }
+        }
+        if !all_deleted {
+            let _ = record_blob_thumbnail(
+                storage,
+                &BlobThumbnailRecord {
+                    storage_key: key.clone(),
+                    status: BlobThumbnailStatus::Retryable,
+                    mime_type: None,
+                    renderer_version: 0,
+                    attempt_count: 0,
+                    next_retry_at_ms: None,
+                },
+            );
+        }
+    }
+}
+
 /// Deletes the local file `storage_key` unless an attachment row, settled or
 /// waiting for its upload, still names it. Call it after the row that gave the
 /// file up is written.
@@ -40,7 +99,13 @@ where
 {
     match is_storage_key_referenced_by_any_attachment(storage, storage_key) {
         Ok(true) => GivenUpFile::Named,
-        Ok(false) if blob_store.delete_blob(storage_key).is_ok() => GivenUpFile::Deleted,
+        Ok(false) if blob_store.delete_blob(storage_key).is_ok() => {
+            if purge_blob_thumbnails(storage, blob_store, storage_key) {
+                GivenUpFile::Deleted
+            } else {
+                GivenUpFile::Undecided
+            }
+        }
         Ok(false) | Err(_) => GivenUpFile::Undecided,
     }
 }

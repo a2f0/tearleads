@@ -64,7 +64,8 @@ fn policy_table() -> PolicyTable {
     table
 }
 
-/// `workflow-policies.json` shares the table with other languages. Rewrite it with
+/// `workflow-policies.json` shares the table with other languages, except for the enrollment,
+/// which only the engine itself starts. Rewrite it with
 /// `UPDATE_WORKFLOW_POLICIES=1 cargo test -p tearleads-engine-wasm policy_file`.
 #[cfg(feature = "billing")]
 #[test]
@@ -75,6 +76,7 @@ fn the_policy_file_matches_the_operation_table() {
         .map(|(kind, operations)| {
             let names = operations
                 .into_iter()
+                .filter(|(operation, _)| *operation != AuthOperation::EnrollDevice.wire_name())
                 .map(|(operation, policy)| (operation, policy.wire_name()))
                 .collect();
             (kind, names)

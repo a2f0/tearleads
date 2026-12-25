@@ -65,8 +65,9 @@ The Shared with Me list reads the same shared container store and lists every
 folder the user can reach, grouped by organization, including one shared from
 beneath an unreachable root. Its folders are the containers whose parent is not
 local, the rule Explorer uses for its top-level rows; an organization with no
-such folder gets one row of its own. Names come from `listLocalOrganizations`,
-whose `rootContainerId` is null for an organization reached without its root.
+such folder gets one row of its own. Names come from the engine's
+`listLocalOrganizations`, whose `rootContainerId` is null for an organization
+reached without its root.
 
 ## Why first paint is device-first (trace)
 

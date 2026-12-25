@@ -112,23 +112,6 @@ export function buildRootKeysFromIdentity(
   };
 }
 
-/** The command that adds this install to its user's device chain. */
-export async function buildEnrollDeviceInput(
-  tearleads: Tearleads,
-  rootKeys: EngineRemoteRootKeysInput,
-  userId: string,
-) {
-  const descriptor = mapDeviceDescriptorInput(
-    await tearleads.detectDeviceDescriptor?.(),
-  );
-  return {
-    ...(descriptor ? { descriptor } : {}),
-    operation: "enrollDevice" as const,
-    rootKeys,
-    userId,
-  };
-}
-
 async function isEngineSyncActive(client: EngineClient): Promise<boolean> {
   try {
     const statusRes = await client.dispatch({ method: "syncStatus" });
@@ -147,6 +130,39 @@ async function isEngineSyncActive(client: EngineClient): Promise<boolean> {
   }
 }
 
+/** Sign-ins that were left, and that the engine may not have ended yet. */
+const endingSignIns = new WeakMap<EngineClient, Promise<unknown>>();
+
+/** Ends the engine's sign-in. What needs the engine next waits for that. */
+export function endEngineSignIn(client: EngineClient): void {
+  const prev = endingSignIns.get(client);
+  const ending = prev
+    ? prev
+        .then(() =>
+          client.dispatch({ method: "syncLogout", revokeSession: false }),
+        )
+        .catch(() => undefined)
+    : client
+        .dispatch({ method: "syncLogout", revokeSession: false })
+        .catch(() => undefined);
+  endingSignIns.set(client, ending);
+}
+
+async function waitForEndedSignIns(
+  client: EngineClient,
+  signal?: AbortSignal | undefined,
+): Promise<void> {
+  while (true) {
+    const ending = endingSignIns.get(client);
+    if (!ending) return;
+    await raceWithAbort(ending, signal);
+    if (endingSignIns.get(client) === ending) {
+      endingSignIns.delete(client);
+      return;
+    }
+  }
+}
+
 export async function ensureUnauthenticatedEngineSyncActive(
   client: EngineClient,
   apiBaseUrl: string,
@@ -156,6 +172,7 @@ export async function ensureUnauthenticatedEngineSyncActive(
   if (!apiOrigin) {
     return;
   }
+  await waitForEndedSignIns(client);
   if (await isEngineSyncActive(client)) {
     return;
   }
@@ -218,6 +235,10 @@ export async function ensureAuthenticatedEngineSyncSession(
     !signal?.aborted &&
     sameSignIn() &&
     tearleads.identity.snapshot === identitySnapshot;
+  await waitForEndedSignIns(client, signal);
+  if (!isCurrentAndActive()) {
+    return;
+  }
   if (await raceWithAbort(isEngineSyncAuthenticated(client), signal)) {
     return;
   }

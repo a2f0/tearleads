@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import type {
   ContainerDocumentQueries,
   PendingWriteQueueItem,
@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   engineSpy?.mockRestore();
+  jest.useRealTimers();
 });
 
 function renderPanelLoader(
@@ -101,7 +102,15 @@ test("closing the database hides the rows and their actions until it reopens", a
   expect(view.getByRole("button", row)).toBeTruthy();
 });
 
+async function advanceCoalescing() {
+  await act(async () => {
+    jest.advanceTimersByTime(900);
+    await Promise.resolve();
+  });
+}
+
 test("coalesces a burst of sync signals and keeps stale rows while re-reading", async () => {
+  jest.useFakeTimers();
   let queryCount = 0;
   const resolvers: Array<
     (items: ReadonlyArray<PendingWriteQueueItem>) => void
@@ -139,14 +148,14 @@ test("coalesces a burst of sync signals and keeps stale rows while re-reading", 
   ).toBeTruthy();
   expect(view.queryByText(EXPLORER_LABELS.writeQueueLoading)).toBeNull();
 
-  await waitFor(() => expect(queryCount).toBe(2), { timeout: 2000 });
+  await advanceCoalescing();
+  expect(queryCount).toBe(2);
   await act(async () => {
     resolvers[1]?.([]);
+    await Promise.resolve();
   });
 
-  await waitFor(() =>
-    expect(view.getByText(EXPLORER_LABELS.outgoingEmpty)).toBeTruthy(),
-  );
+  expect(view.getByText(EXPLORER_LABELS.outgoingEmpty)).toBeTruthy();
   expect(queryCount).toBe(2);
 });
 
@@ -156,23 +165,7 @@ test("surfaces a durable-write query failure", async () => {
       throw new Error("database unavailable");
     },
   } as unknown as ContainerDocumentQueries;
-  const view = render(
-    <ExplorerOutgoingPanel
-      billingBlockedOrganizationId={null}
-      dbReady
-      documentQueries={documentQueries}
-      domainScope={createDomainScope()}
-      isAuthenticated={true}
-      nodes={[ARCHIVE_NODE]}
-      online={true}
-      openContainerInfoRoute={() => undefined}
-      openDocument={() => undefined}
-      openWriteQueueEntryRoute={() => undefined}
-      organizationNamesById={new Map()}
-      selectedEntryKey={null}
-      uploadManager={uploadManager()}
-    />,
-  );
+  const view = renderPanelLoader(documentQueries);
 
   expect(
     await view.findByText(EXPLORER_LABELS.writeQueueFailedToLoad),
@@ -182,6 +175,7 @@ test("surfaces a durable-write query failure", async () => {
 });
 
 test("a scope switch never shows the previous scope's late rows", async () => {
+  jest.useFakeTimers();
   const pendingQueries = (
     calls: Array<(items: ReadonlyArray<PendingWriteQueueItem>) => void>,
   ) =>
@@ -207,23 +201,7 @@ test("a scope switch never shows the previous scope's late rows", async () => {
 
   // The domain scope rotates (org switch, logout) while the previous scope's
   // scan is still pending: the new scope is read at once.
-  view.rerender(
-    <ExplorerOutgoingPanel
-      billingBlockedOrganizationId={null}
-      dbReady
-      documentQueries={nextQueries}
-      domainScope={nextScope}
-      isAuthenticated={true}
-      nodes={[ARCHIVE_NODE]}
-      online={true}
-      openContainerInfoRoute={() => undefined}
-      openDocument={() => undefined}
-      openWriteQueueEntryRoute={() => undefined}
-      organizationNamesById={new Map()}
-      selectedEntryKey={null}
-      uploadManager={uploadManager()}
-    />,
-  );
+  view.rerender(panel(nextQueries, nextScope, true));
   expect(nextCalls).toHaveLength(1);
 
   // The previous scope's late rows never reach the panel, and it is not
@@ -238,13 +216,10 @@ test("a scope switch never shows the previous scope's late rows", async () => {
 
   await act(async () => {
     nextCalls[0]?.([]);
+    await Promise.resolve();
   });
-  await waitFor(() =>
-    expect(view.getByText(EXPLORER_LABELS.outgoingEmpty)).toBeTruthy(),
-  );
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 900));
-  });
+  expect(view.getByText(EXPLORER_LABELS.outgoingEmpty)).toBeTruthy();
+  await advanceCoalescing();
   expect(previousCalls).toHaveLength(1);
   expect(nextCalls).toHaveLength(1);
 });

@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/thumbnails.proto.
  */
 export const file_tearleads_engine_v1_thumbnails: GenFile = /*@__PURE__*/
-  fileDesc("CiR0ZWFybGVhZHMvZW5naW5lL3YxL3RodW1ibmFpbHMucHJvdG8SE3RlYXJsZWFkcy5lbmdpbmUudjEiiQEKEkJsb2JUaHVtYm5haWxFbnRyeRITCgtzdG9yYWdlX2tleRgBIAEoCRI4CgZzdGF0dXMYAiABKA4yKC50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JUaHVtYm5haWxTdGF0dXMSFgoJbWltZV90eXBlGAMgASgJSACIAQFCDAoKX21pbWVfdHlwZSI0ChdHZXRCbG9iVGh1bWJuYWlsUmVxdWVzdBIZCgtzdG9yYWdlX2tleRgBIAEoCUIEiLUYASJpChhHZXRCbG9iVGh1bWJuYWlsUmVzcG9uc2USPwoJdGh1bWJuYWlsGAEgASgLMicudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iVGh1bWJuYWlsRW50cnlIAIgBAUIMCgpfdGh1bWJuYWlsIp0BChpSZWNvcmRCbG9iVGh1bWJuYWlsUmVxdWVzdBIZCgtzdG9yYWdlX2tleRgBIAEoCUIEiLUYARI4CgZzdGF0dXMYAiABKA4yKC50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JUaHVtYm5haWxTdGF0dXMSHAoJbWltZV90eXBlGAMgASgJQgSItRgBSACIAQFCDAoKX21pbWVfdHlwZSKSAQobUmVjb3JkQmxvYlRodW1ibmFpbFJlc3BvbnNlEhMKC3N0b3JhZ2Vfa2V5GAEgASgJEjgKBnN0YXR1cxgCIAEoDjIoLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYlRodW1ibmFpbFN0YXR1cxIWCgltaW1lX3R5cGUYAyABKAlIAIgBAUIMCgpfbWltZV90eXBlIjcKGkRlbGV0ZUJsb2JUaHVtYm5haWxSZXF1ZXN0EhkKC3N0b3JhZ2Vfa2V5GAEgASgJQgSItRgBIkMKG0RlbGV0ZUJsb2JUaHVtYm5haWxSZXNwb25zZRITCgtzdG9yYWdlX2tleRgBIAEoCRIPCgdkZWxldGVkGAIgASgIIkAKFkJsb2JUaHVtYm5haWxDYW5kaWRhdGUSEwoLc3RvcmFnZV9rZXkYASABKAkSEQoJbWltZV90eXBlGAIgASgJImUKIUxpc3RCbG9ic05lZWRpbmdUaHVtYm5haWxzUmVxdWVzdBIYCgVhZnRlchgBIAEoCUIEiLUYAUgAiAEBEhIKBWxpbWl0GAIgASgNSAGIAQFCCAoGX2FmdGVyQggKBl9saW1pdCJ6CiJMaXN0QmxvYnNOZWVkaW5nVGh1bWJuYWlsc1Jlc3BvbnNlEj8KCmNhbmRpZGF0ZXMYASADKAsyKy50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JUaHVtYm5haWxDYW5kaWRhdGUSEwoLdG90YWxfY291bnQYAiABKAQqhQEKE0Jsb2JUaHVtYm5haWxTdGF0dXMSJQohQkxPQl9USFVNQk5BSUxfU1RBVFVTX1VOU1BFQ0lGSUVEEAASHwobQkxPQl9USFVNQk5BSUxfU1RBVFVTX1JFQURZEAESJgoiQkxPQl9USFVNQk5BSUxfU1RBVFVTX1VOUkVOREVSQUJMRRACMo0EChZFbmdpbmVUaHVtYm5haWxTZXJ2aWNlEm8KEEdldEJsb2JUaHVtYm5haWwSLC50ZWFybGVhZHMuZW5naW5lLnYxLkdldEJsb2JUaHVtYm5haWxSZXF1ZXN0Gi0udGVhcmxlYWRzLmVuZ2luZS52MS5HZXRCbG9iVGh1bWJuYWlsUmVzcG9uc2USeAoTUmVjb3JkQmxvYlRodW1ibmFpbBIvLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVjb3JkQmxvYlRodW1ibmFpbFJlcXVlc3QaMC50ZWFybGVhZHMuZW5naW5lLnYxLlJlY29yZEJsb2JUaHVtYm5haWxSZXNwb25zZRJ4ChNEZWxldGVCbG9iVGh1bWJuYWlsEi8udGVhcmxlYWRzLmVuZ2luZS52MS5EZWxldGVCbG9iVGh1bWJuYWlsUmVxdWVzdBowLnRlYXJsZWFkcy5lbmdpbmUudjEuRGVsZXRlQmxvYlRodW1ibmFpbFJlc3BvbnNlEo0BChpMaXN0QmxvYnNOZWVkaW5nVGh1bWJuYWlscxI2LnRlYXJsZWFkcy5lbmdpbmUudjEuTGlzdEJsb2JzTmVlZGluZ1RodW1ibmFpbHNSZXF1ZXN0GjcudGVhcmxlYWRzLmVuZ2luZS52MS5MaXN0QmxvYnNOZWVkaW5nVGh1bWJuYWlsc1Jlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_rpc]);
+  fileDesc("CiR0ZWFybGVhZHMvZW5naW5lL3YxL3RodW1ibmFpbHMucHJvdG8SE3RlYXJsZWFkcy5lbmdpbmUudjEi7gEKEkJsb2JUaHVtYm5haWxFbnRyeRITCgtzdG9yYWdlX2tleRgBIAEoCRI4CgZzdGF0dXMYAiABKA4yKC50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JUaHVtYm5haWxTdGF0dXMSFgoJbWltZV90eXBlGAMgASgJSACIAQESGAoQcmVuZGVyZXJfdmVyc2lvbhgEIAEoDRIVCg1hdHRlbXB0X2NvdW50GAUgASgNEh0KEG5leHRfcmV0cnlfYXRfbXMYBiABKANIAYgBAUIMCgpfbWltZV90eXBlQhMKEV9uZXh0X3JldHJ5X2F0X21zIjQKF0dldEJsb2JUaHVtYm5haWxSZXF1ZXN0EhkKC3N0b3JhZ2Vfa2V5GAEgASgJQgSItRgBImkKGEdldEJsb2JUaHVtYm5haWxSZXNwb25zZRI/Cgl0aHVtYm5haWwYASABKAsyJy50ZWFybGVhZHMuZW5naW5lLnYxLkJsb2JUaHVtYm5haWxFbnRyeUgAiAEBQgwKCl90aHVtYm5haWwi0QEKGlJlY29yZEJsb2JUaHVtYm5haWxSZXF1ZXN0EhkKC3N0b3JhZ2Vfa2V5GAEgASgJQgSItRgBEjgKBnN0YXR1cxgCIAEoDjIoLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYlRodW1ibmFpbFN0YXR1cxIcCgltaW1lX3R5cGUYAyABKAlCBIi1GAFIAIgBARIdChByZW5kZXJlcl92ZXJzaW9uGAQgASgNSAGIAQFCDAoKX21pbWVfdHlwZUITChFfcmVuZGVyZXJfdmVyc2lvbiL3AQobUmVjb3JkQmxvYlRodW1ibmFpbFJlc3BvbnNlEhMKC3N0b3JhZ2Vfa2V5GAEgASgJEjgKBnN0YXR1cxgCIAEoDjIoLnRlYXJsZWFkcy5lbmdpbmUudjEuQmxvYlRodW1ibmFpbFN0YXR1cxIWCgltaW1lX3R5cGUYAyABKAlIAIgBARIYChByZW5kZXJlcl92ZXJzaW9uGAQgASgNEhUKDWF0dGVtcHRfY291bnQYBSABKA0SHQoQbmV4dF9yZXRyeV9hdF9tcxgGIAEoA0gBiAEBQgwKCl9taW1lX3R5cGVCEwoRX25leHRfcmV0cnlfYXRfbXMiNwoaRGVsZXRlQmxvYlRodW1ibmFpbFJlcXVlc3QSGQoLc3RvcmFnZV9rZXkYASABKAlCBIi1GAEiQwobRGVsZXRlQmxvYlRodW1ibmFpbFJlc3BvbnNlEhMKC3N0b3JhZ2Vfa2V5GAEgASgJEg8KB2RlbGV0ZWQYAiABKAgiHAoaQ2xlYXJCbG9iVGh1bWJuYWlsc1JlcXVlc3QiNAobQ2xlYXJCbG9iVGh1bWJuYWlsc1Jlc3BvbnNlEhUKDWNsZWFyZWRfY291bnQYASABKAQiVQoWQmxvYlRodW1ibmFpbENhbmRpZGF0ZRITCgtzdG9yYWdlX2tleRgBIAEoCRIRCgltaW1lX3R5cGUYAiABKAkSEwoLYnl0ZV9sZW5ndGgYAyABKAQimQEKIUxpc3RCbG9ic05lZWRpbmdUaHVtYm5haWxzUmVxdWVzdBIYCgVhZnRlchgBIAEoCUIEiLUYAUgAiAEBEhIKBWxpbWl0GAIgASgNSAGIAQESHQoQcmVuZGVyZXJfdmVyc2lvbhgDIAEoDUgCiAEBQggKBl9hZnRlckIICgZfbGltaXRCEwoRX3JlbmRlcmVyX3ZlcnNpb24iegoiTGlzdEJsb2JzTmVlZGluZ1RodW1ibmFpbHNSZXNwb25zZRI/CgpjYW5kaWRhdGVzGAEgAygLMisudGVhcmxlYWRzLmVuZ2luZS52MS5CbG9iVGh1bWJuYWlsQ2FuZGlkYXRlEhMKC3RvdGFsX2NvdW50GAIgASgEKqoBChNCbG9iVGh1bWJuYWlsU3RhdHVzEiUKIUJMT0JfVEhVTUJOQUlMX1NUQVRVU19VTlNQRUNJRklFRBAAEh8KG0JMT0JfVEhVTUJOQUlMX1NUQVRVU19SRUFEWRABEiYKIkJMT0JfVEhVTUJOQUlMX1NUQVRVU19VTlJFTkRFUkFCTEUQAhIjCh9CTE9CX1RIVU1CTkFJTF9TVEFUVVNfUkVUUllBQkxFEAMyhwUKFkVuZ2luZVRodW1ibmFpbFNlcnZpY2USbwoQR2V0QmxvYlRodW1ibmFpbBIsLnRlYXJsZWFkcy5lbmdpbmUudjEuR2V0QmxvYlRodW1ibmFpbFJlcXVlc3QaLS50ZWFybGVhZHMuZW5naW5lLnYxLkdldEJsb2JUaHVtYm5haWxSZXNwb25zZRJ4ChNSZWNvcmRCbG9iVGh1bWJuYWlsEi8udGVhcmxlYWRzLmVuZ2luZS52MS5SZWNvcmRCbG9iVGh1bWJuYWlsUmVxdWVzdBowLnRlYXJsZWFkcy5lbmdpbmUudjEuUmVjb3JkQmxvYlRodW1ibmFpbFJlc3BvbnNlEngKE0RlbGV0ZUJsb2JUaHVtYm5haWwSLy50ZWFybGVhZHMuZW5naW5lLnYxLkRlbGV0ZUJsb2JUaHVtYm5haWxSZXF1ZXN0GjAudGVhcmxlYWRzLmVuZ2luZS52MS5EZWxldGVCbG9iVGh1bWJuYWlsUmVzcG9uc2USeAoTQ2xlYXJCbG9iVGh1bWJuYWlscxIvLnRlYXJsZWFkcy5lbmdpbmUudjEuQ2xlYXJCbG9iVGh1bWJuYWlsc1JlcXVlc3QaMC50ZWFybGVhZHMuZW5naW5lLnYxLkNsZWFyQmxvYlRodW1ibmFpbHNSZXNwb25zZRKNAQoaTGlzdEJsb2JzTmVlZGluZ1RodW1ibmFpbHMSNi50ZWFybGVhZHMuZW5naW5lLnYxLkxpc3RCbG9ic05lZWRpbmdUaHVtYm5haWxzUmVxdWVzdBo3LnRlYXJsZWFkcy5lbmdpbmUudjEuTGlzdEJsb2JzTmVlZGluZ1RodW1ibmFpbHNSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_rpc]);
 
 /**
  * @generated from message tearleads.engine.v1.BlobThumbnailEntry
@@ -31,6 +31,21 @@ export type BlobThumbnailEntry = Message<"tearleads.engine.v1.BlobThumbnailEntry
    * @generated from field: optional string mime_type = 3;
    */
   mimeType?: string | undefined;
+
+  /**
+   * @generated from field: uint32 renderer_version = 4;
+   */
+  rendererVersion: number;
+
+  /**
+   * @generated from field: uint32 attempt_count = 5;
+   */
+  attemptCount: number;
+
+  /**
+   * @generated from field: optional int64 next_retry_at_ms = 6;
+   */
+  nextRetryAtMs?: bigint | undefined;
 };
 
 /**
@@ -92,6 +107,11 @@ export type RecordBlobThumbnailRequest = Message<"tearleads.engine.v1.RecordBlob
    * @generated from field: optional string mime_type = 3;
    */
   mimeType?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 renderer_version = 4;
+   */
+  rendererVersion?: number | undefined;
 };
 
 /**
@@ -119,6 +139,21 @@ export type RecordBlobThumbnailResponse = Message<"tearleads.engine.v1.RecordBlo
    * @generated from field: optional string mime_type = 3;
    */
   mimeType?: string | undefined;
+
+  /**
+   * @generated from field: uint32 renderer_version = 4;
+   */
+  rendererVersion: number;
+
+  /**
+   * @generated from field: uint32 attempt_count = 5;
+   */
+  attemptCount: number;
+
+  /**
+   * @generated from field: optional int64 next_retry_at_ms = 6;
+   */
+  nextRetryAtMs?: bigint | undefined;
 };
 
 /**
@@ -168,6 +203,36 @@ export const DeleteBlobThumbnailResponseSchema: GenMessage<DeleteBlobThumbnailRe
   messageDesc(file_tearleads_engine_v1_thumbnails, 6);
 
 /**
+ * @generated from message tearleads.engine.v1.ClearBlobThumbnailsRequest
+ */
+export type ClearBlobThumbnailsRequest = Message<"tearleads.engine.v1.ClearBlobThumbnailsRequest"> & {
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ClearBlobThumbnailsRequest.
+ * Use `create(ClearBlobThumbnailsRequestSchema)` to create a new message.
+ */
+export const ClearBlobThumbnailsRequestSchema: GenMessage<ClearBlobThumbnailsRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_thumbnails, 7);
+
+/**
+ * @generated from message tearleads.engine.v1.ClearBlobThumbnailsResponse
+ */
+export type ClearBlobThumbnailsResponse = Message<"tearleads.engine.v1.ClearBlobThumbnailsResponse"> & {
+  /**
+   * @generated from field: uint64 cleared_count = 1;
+   */
+  clearedCount: bigint;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.ClearBlobThumbnailsResponse.
+ * Use `create(ClearBlobThumbnailsResponseSchema)` to create a new message.
+ */
+export const ClearBlobThumbnailsResponseSchema: GenMessage<ClearBlobThumbnailsResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_thumbnails, 8);
+
+/**
  * @generated from message tearleads.engine.v1.BlobThumbnailCandidate
  */
 export type BlobThumbnailCandidate = Message<"tearleads.engine.v1.BlobThumbnailCandidate"> & {
@@ -180,6 +245,11 @@ export type BlobThumbnailCandidate = Message<"tearleads.engine.v1.BlobThumbnailC
    * @generated from field: string mime_type = 2;
    */
   mimeType: string;
+
+  /**
+   * @generated from field: uint64 byte_length = 3;
+   */
+  byteLength: bigint;
 };
 
 /**
@@ -187,7 +257,7 @@ export type BlobThumbnailCandidate = Message<"tearleads.engine.v1.BlobThumbnailC
  * Use `create(BlobThumbnailCandidateSchema)` to create a new message.
  */
 export const BlobThumbnailCandidateSchema: GenMessage<BlobThumbnailCandidate> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_thumbnails, 7);
+  messageDesc(file_tearleads_engine_v1_thumbnails, 9);
 
 /**
  * @generated from message tearleads.engine.v1.ListBlobsNeedingThumbnailsRequest
@@ -202,6 +272,11 @@ export type ListBlobsNeedingThumbnailsRequest = Message<"tearleads.engine.v1.Lis
    * @generated from field: optional uint32 limit = 2;
    */
   limit?: number | undefined;
+
+  /**
+   * @generated from field: optional uint32 renderer_version = 3;
+   */
+  rendererVersion?: number | undefined;
 };
 
 /**
@@ -209,7 +284,7 @@ export type ListBlobsNeedingThumbnailsRequest = Message<"tearleads.engine.v1.Lis
  * Use `create(ListBlobsNeedingThumbnailsRequestSchema)` to create a new message.
  */
 export const ListBlobsNeedingThumbnailsRequestSchema: GenMessage<ListBlobsNeedingThumbnailsRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_thumbnails, 8);
+  messageDesc(file_tearleads_engine_v1_thumbnails, 10);
 
 /**
  * @generated from message tearleads.engine.v1.ListBlobsNeedingThumbnailsResponse
@@ -231,7 +306,7 @@ export type ListBlobsNeedingThumbnailsResponse = Message<"tearleads.engine.v1.Li
  * Use `create(ListBlobsNeedingThumbnailsResponseSchema)` to create a new message.
  */
 export const ListBlobsNeedingThumbnailsResponseSchema: GenMessage<ListBlobsNeedingThumbnailsResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_thumbnails, 9);
+  messageDesc(file_tearleads_engine_v1_thumbnails, 11);
 
 /**
  * @generated from enum tearleads.engine.v1.BlobThumbnailStatus
@@ -251,6 +326,11 @@ export enum BlobThumbnailStatus {
    * @generated from enum value: BLOB_THUMBNAIL_STATUS_UNRENDERABLE = 2;
    */
   UNRENDERABLE = 2,
+
+  /**
+   * @generated from enum value: BLOB_THUMBNAIL_STATUS_RETRYABLE = 3;
+   */
+  RETRYABLE = 3,
 }
 
 /**
@@ -288,6 +368,14 @@ export const EngineThumbnailService: GenService<{
     methodKind: "unary";
     input: typeof DeleteBlobThumbnailRequestSchema;
     output: typeof DeleteBlobThumbnailResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.engine.v1.EngineThumbnailService.ClearBlobThumbnails
+   */
+  clearBlobThumbnails: {
+    methodKind: "unary";
+    input: typeof ClearBlobThumbnailsRequestSchema;
+    output: typeof ClearBlobThumbnailsResponseSchema;
   },
   /**
    * @generated from rpc tearleads.engine.v1.EngineThumbnailService.ListBlobsNeedingThumbnails

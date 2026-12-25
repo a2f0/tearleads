@@ -70,9 +70,12 @@ impl Install {
 
     /// What the page sends if it holds the root key.
     fn root_key(&self) -> Value {
+        let (recovery_public, recovery_secret) = ml_kem1024_keygen(&[0x32_u8; 64]).unwrap();
         json!({
             "signingPublicKeyBase64": encode_canonical_base64(&self.root_public),
             "signingSecretKeyBase64": encode_canonical_base64(&self.root_secret),
+            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_public),
+            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_secret),
         })
     }
 

@@ -1,13 +1,13 @@
 import { SeedPhraseStatus } from "@tearleads/core";
-import type { EncapsulationKeyPair } from "../encapsulation/generateKeyPair";
-import type { SigningKeyPair } from "../signing/generateKeyPair";
+import type { EncapsulationKeyPair } from "../encapsulation/constants";
+import type { SigningKeyPair } from "../signing/constants";
 import { identityClient } from "./identityClient";
+import {
+  IDENTITY_SEED_PHRASE_ENTROPY_BYTES,
+  IDENTITY_SEED_PHRASE_WORDS,
+} from "./identitySeedPhraseConstants";
 
-export const IDENTITY_SEED_PHRASE_DERIVATION_SUITE =
-  "bip39-english-256-hkdf-sha256-ml-dsa87-ml-kem1024-v1";
-export const IDENTITY_SEED_PHRASE_ENTROPY_BYTES = 32;
-export const IDENTITY_SEED_PHRASE_STRENGTH_BITS = 256;
-export const IDENTITY_SEED_PHRASE_WORDS = 24;
+export { IDENTITY_SEED_PHRASE_WORDS } from "./identitySeedPhraseConstants";
 
 export interface IdentitySeedPhraseKeyPairs {
   readonly encapsulationKeyPair: EncapsulationKeyPair;

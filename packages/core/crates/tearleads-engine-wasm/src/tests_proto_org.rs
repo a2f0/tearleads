@@ -107,13 +107,10 @@ fn org_service_orgs_pauses_intents_incidents_and_usage() -> TestRes<()> {
 
     let orgs: ListLocalOrganizationsResponse = h.call(
         &org_rpc("ListLocalOrganizations"),
-        &ListLocalOrganizationsRequest {
-            requester_user_id: Some("user-1".to_owned()),
-        },
+        &ListLocalOrganizationsRequest {},
     )?;
     assert_eq!(orgs.organizations.len(), 1);
     assert_eq!(orgs.organizations[0].organization_id, "org-1");
-    assert_eq!(orgs.organizations[0].container_count, 1);
 
     let pause_rev = h.state.slice_revision(SliceId::OrgManager).0;
     let paused_resp: SetOrgSyncPauseResponse = h.call(

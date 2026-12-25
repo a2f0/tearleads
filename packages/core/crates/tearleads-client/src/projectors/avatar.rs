@@ -5,6 +5,9 @@
 
 use tearleads_core::canonical::StringMap;
 
+use super::RawFieldValue;
+use super::helpers::{DocumentFieldValidationIssue, read_string_field};
+
 /// The projected field naming the gallery photo a document chose.
 const AVATAR_PHOTO_FIELD: &str = "avatarPhotoSlotId";
 /// A photo's square avatar crop lives in this slot prefix plus the photo slot.
@@ -34,6 +37,28 @@ pub fn avatar_gallery_slot(document_kind: &str) -> Option<&'static str> {
         "vehicle" => Some("vehicle-photos"),
         "appliance" | "tool" => Some("equipment-photos"),
         _ => None,
+    }
+}
+
+/// Copies `avatarPhotoSlotId` into projected `fields` when present on photo-slot
+/// kinds, preserving field-level issue ordering ahead of any `rows[*]` issues.
+#[inline(never)]
+pub(super) fn passthrough_avatar_photo_slot(
+    raw_fields: &[(String, RawFieldValue)],
+    projected: &mut StringMap<String>,
+    issues: &mut Vec<DocumentFieldValidationIssue>,
+) {
+    if raw_fields.iter().any(|(k, _)| k == AVATAR_PHOTO_FIELD) {
+        let mut avatar_issues = Vec::new();
+        let val = read_string_field(raw_fields, AVATAR_PHOTO_FIELD, &mut avatar_issues);
+        projected.insert(AVATAR_PHOTO_FIELD.to_owned(), val);
+        if let Some(issue) = avatar_issues.pop() {
+            let insert_at = issues
+                .iter()
+                .position(|existing| existing.field.starts_with("rows["))
+                .unwrap_or(issues.len());
+            issues.insert(insert_at, issue);
+        }
     }
 }
 
@@ -199,5 +224,68 @@ mod tests {
                 Some(slot.to_owned())
             );
         }
+    }
+
+    #[test]
+    fn avatar_photo_passthrough_follows_avatar_gallery_slot_for_every_registered_kind() {
+        use super::super::{
+            ALL_REGISTERED_DOCUMENT_KINDS, ORGANIZATION_PROFILE_DOCUMENT_KIND, ProjectorRow,
+            project_document_state_entries,
+        };
+
+        // `organization_profile` passes through arbitrary raw keys; every
+        // fixed-schema app kind preserves `avatarPhotoSlotId` iff it has a gallery.
+        for &kind in ALL_REGISTERED_DOCUMENT_KINDS {
+            if kind == ORGANIZATION_PROFILE_DOCUMENT_KIND {
+                continue;
+            }
+            let has_gallery = avatar_gallery_slot(kind).is_some();
+            let valid_raw = vec![(
+                AVATAR_PHOTO_FIELD.to_owned(),
+                RawFieldValue::String("gallery:1".to_owned()),
+            )];
+            let projected = project_document_state_entries(kind, "", &valid_raw, &[]);
+            assert_eq!(
+                projected
+                    .structured_fields
+                    .get(AVATAR_PHOTO_FIELD)
+                    .map(String::as_str),
+                has_gallery.then_some("gallery:1"),
+                "valid avatarPhotoSlotId mismatch for kind {kind}"
+            );
+
+            let invalid_raw = vec![(AVATAR_PHOTO_FIELD.to_owned(), RawFieldValue::Integer(99))];
+            let invalid = project_document_state_entries(kind, "", &invalid_raw, &[]);
+            let has_avatar_issue = invalid
+                .field_validation_issues
+                .iter()
+                .any(|issue| issue.field == AVATAR_PHOTO_FIELD);
+            assert_eq!(
+                has_avatar_issue, has_gallery,
+                "invalid avatarPhotoSlotId issue mismatch for kind {kind}"
+            );
+        }
+
+        // Field-level avatarPhotoSlotId issues stay ahead of vehicle row issues.
+        let vehicle_raw = vec![(AVATAR_PHOTO_FIELD.to_owned(), RawFieldValue::Integer(99))];
+        let vehicle_rows = [ProjectorRow {
+            id: "row-1".to_owned(),
+            fields: StringMap::from([("work".to_owned(), String::new())]),
+        }];
+        let vehicle = project_document_state_entries("vehicle", "", &vehicle_raw, &vehicle_rows);
+        assert_eq!(
+            vehicle
+                .field_validation_issues
+                .first()
+                .map(|issue| issue.field.as_str()),
+            Some(AVATAR_PHOTO_FIELD)
+        );
+        assert_eq!(
+            vehicle
+                .field_validation_issues
+                .get(1)
+                .map(|issue| issue.field.as_str()),
+            Some("rows[0].work")
+        );
     }
 }

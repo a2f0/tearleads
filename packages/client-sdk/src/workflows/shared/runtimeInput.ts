@@ -6,7 +6,6 @@ import type {
 
 export type { BlobByteSourceInput };
 
-import type { BlobThumbnailRuntime } from "../../data/blobs/blobThumbnails";
 import type { DocumentProjectorRegistry } from "../../data/documents/documentKindTypes";
 import type { DomainScope } from "../../data/shared/domainScope";
 import type { SecurityIncidentReporter } from "../../data/shared/securityIncidents";
@@ -84,11 +83,6 @@ export interface WorkflowRuntimeInfraInput {
   readonly dbStatus: WorkflowRuntimeDatabaseStatus;
   readonly documentProjectors: DocumentProjectorRegistry;
   readonly execSql: ExecSql;
-  /**
-   * The identity's thumbnail cache and the host's renderer. Absent in
-   * harnesses, which then neither draw nor remove thumbnails.
-   */
-  readonly thumbnails?: BlobThumbnailRuntime | undefined;
 }
 
 /**

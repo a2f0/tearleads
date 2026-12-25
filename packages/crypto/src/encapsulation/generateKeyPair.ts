@@ -1,15 +1,18 @@
 import { pqcClient } from "../primitives/pqcClient";
 import { randomBytes } from "../primitives/randomBytes";
+import {
+  type EncapsulationKeyPair,
+  ML_KEM1024_PUBLIC_KEY_BYTES,
+  ML_KEM1024_SEED_BYTES,
+} from "./constants";
 
-export const ML_KEM1024_PUBLIC_KEY_BYTES = 1568;
-export const ML_KEM1024_SECRET_KEY_BYTES = 3168;
-export const ML_KEM1024_CIPHERTEXT_BYTES = 1568;
-export const ML_KEM1024_SEED_BYTES = 64;
-
-export interface EncapsulationKeyPair {
-  readonly publicKey: Uint8Array;
-  readonly secretKey: Uint8Array;
-}
+export {
+  type EncapsulationKeyPair,
+  ML_KEM1024_CIPHERTEXT_BYTES,
+  ML_KEM1024_PUBLIC_KEY_BYTES,
+  ML_KEM1024_SECRET_KEY_BYTES,
+  ML_KEM1024_SEED_BYTES,
+} from "./constants";
 
 // ML-KEM-1024 provides Level 5 security of NIST's Post-Quantum Cryptography standardization (FIPS 203).
 export function generateKemKeyPair(seed: Uint8Array): EncapsulationKeyPair {

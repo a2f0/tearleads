@@ -3,14 +3,15 @@
 use tearleads_client::ports::SqlRow;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::blob_thumbnails::{
-    BlobThumbnailStatus as RepoThumbnailStatus, delete_blob_thumbnail, get_blob_thumbnail,
+    BlobThumbnailStatus as RepoThumbnailStatus, get_blob_thumbnail,
 };
 use tearleads_proto::engine::v1::{
     BlobEncryptionOverride, BlobInfoAttachmentKind, BlobInfoReference, BlobInfoRow,
     BlobInfoSortDirection, BlobInfoSortKey, BlobThumbnailCandidate, BlobThumbnailEntry,
-    BlobThumbnailStatus, DeleteBlobRequest, DeleteBlobResponse, DeleteBlobThumbnailRequest,
-    DeleteBlobThumbnailResponse, EngineBlobServiceHandler, EngineThumbnailServiceHandler,
-    GetBlobThumbnailRequest, GetBlobThumbnailResponse, ListBlobInfoRequest, ListBlobInfoResponse,
+    BlobThumbnailStatus, ClearBlobThumbnailsRequest, ClearBlobThumbnailsResponse,
+    DeleteBlobRequest, DeleteBlobResponse, DeleteBlobThumbnailRequest, DeleteBlobThumbnailResponse,
+    EngineBlobServiceHandler, EngineThumbnailServiceHandler, GetBlobThumbnailRequest,
+    GetBlobThumbnailResponse, ListBlobInfoRequest, ListBlobInfoResponse,
     ListBlobsNeedingThumbnailsRequest, ListBlobsNeedingThumbnailsResponse, ReadBlobRequest,
     ReadBlobResponse, RecordBlobThumbnailRequest, RecordBlobThumbnailResponse, WriteBlobRequest,
     WriteBlobResponse,
@@ -21,7 +22,10 @@ use crate::commands_backup::{
     delete_blob_with_encryption, read_blob_with_encryption, write_blob_with_encryption,
 };
 use crate::commands_blob_info::{BlobInfoQueryInput, col_i64, opt_text, query_blob_info_rows};
-use crate::commands_thumbnails::{list_blobs_needing_thumbnails_core, record_blob_thumbnail_core};
+use crate::commands_thumbnails::{
+    clear_blob_thumbnails_core, delete_blob_thumbnail_core, list_blobs_needing_thumbnails_core,
+    record_blob_thumbnail_core,
+};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
@@ -63,6 +67,7 @@ fn map_repo_thumbnail_status(status: RepoThumbnailStatus) -> BlobThumbnailStatus
     match status {
         RepoThumbnailStatus::Ready => BlobThumbnailStatus::Ready,
         RepoThumbnailStatus::Unrenderable => BlobThumbnailStatus::Unrenderable,
+        RepoThumbnailStatus::Retryable => BlobThumbnailStatus::Retryable,
     }
 }
 
@@ -196,6 +201,9 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
             storage_key: row.storage_key,
             status: map_repo_thumbnail_status(row.status).into(),
             mime_type: row.mime_type,
+            renderer_version: row.renderer_version,
+            attempt_count: row.attempt_count,
+            next_retry_at_ms: row.next_retry_at_ms,
         });
         Ok(GetBlobThumbnailResponse { thumbnail })
     }
@@ -208,6 +216,7 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         let status = match BlobThumbnailStatus::try_from(request.status).ok() {
             Some(BlobThumbnailStatus::Ready) => RepoThumbnailStatus::Ready,
             Some(BlobThumbnailStatus::Unrenderable) => RepoThumbnailStatus::Unrenderable,
+            Some(BlobThumbnailStatus::Retryable) => RepoThumbnailStatus::Retryable,
             _ => {
                 return Err(EngineProtoError::invalid_argument(format!(
                     "unsupported thumbnail status '{}'",
@@ -217,14 +226,19 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         };
         let mime_type =
             validate_opt_non_empty(request.mime_type.as_deref(), "mimeType")?.map(str::to_owned);
-        let record = record_blob_thumbnail_core(self.host, storage_key, status, mime_type)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let renderer_version = request.renderer_version.unwrap_or(0);
+        let record =
+            record_blob_thumbnail_core(self.host, storage_key, status, mime_type, renderer_version)
+                .map_err(EngineProtoError::from_cmd_err)?;
         self.state
             .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
         Ok(RecordBlobThumbnailResponse {
             storage_key: record.storage_key,
             status: map_repo_thumbnail_status(record.status).into(),
             mime_type: record.mime_type,
+            renderer_version: record.renderer_version,
+            attempt_count: record.attempt_count,
+            next_retry_at_ms: record.next_retry_at_ms,
         })
     }
 
@@ -233,14 +247,29 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
         request: DeleteBlobThumbnailRequest,
     ) -> Result<DeleteBlobThumbnailResponse, Self::Error> {
         let storage_key = require_non_empty(&request.storage_key, "storageKey")?;
-        let mut storage = HostStoragePort::new(self.host);
-        let deleted = delete_blob_thumbnail(&mut storage, storage_key).map_err(map_repo_err)?;
-        self.state
-            .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
+        let outcome = delete_blob_thumbnail_core(self.host, storage_key);
+        if outcome.changed {
+            self.state
+                .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
+        }
+        let deleted = outcome.result.map_err(EngineProtoError::from_cmd_err)?;
         Ok(DeleteBlobThumbnailResponse {
             storage_key: storage_key.to_owned(),
             deleted,
         })
+    }
+
+    fn clear_blob_thumbnails(
+        &mut self,
+        _request: ClearBlobThumbnailsRequest,
+    ) -> Result<ClearBlobThumbnailsResponse, Self::Error> {
+        let outcome = clear_blob_thumbnails_core(self.host);
+        if outcome.changed {
+            self.state
+                .bump_slices(&[SliceId::Explorer, SliceId::DocumentSession]);
+        }
+        let cleared_count = outcome.result.map_err(EngineProtoError::from_cmd_err)?;
+        Ok(ClearBlobThumbnailsResponse { cleared_count })
     }
 
     fn list_blobs_needing_thumbnails(
@@ -257,14 +286,17 @@ impl<H: EngineHostCallbacks> EngineThumbnailServiceHandler for EngineDispatchCtx
             }
             Some(n) => usize::try_from(n).unwrap_or(1000).min(1000),
         };
-        let (candidates, total_count) = list_blobs_needing_thumbnails_core(self.host, after, limit)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let renderer_version = request.renderer_version.unwrap_or(0);
+        let (candidates, total_count) =
+            list_blobs_needing_thumbnails_core(self.host, after, limit, renderer_version)
+                .map_err(EngineProtoError::from_cmd_err)?;
         Ok(ListBlobsNeedingThumbnailsResponse {
             candidates: candidates
                 .into_iter()
                 .map(|c| BlobThumbnailCandidate {
                     storage_key: c.storage_key,
                     mime_type: c.mime_type,
+                    byte_length: c.byte_length,
                 })
                 .collect(),
             total_count,

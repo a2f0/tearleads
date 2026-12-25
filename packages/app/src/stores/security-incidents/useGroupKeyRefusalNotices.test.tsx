@@ -81,13 +81,13 @@ function createDevice() {
             membersStateHash: null,
             name: groupName,
             nameUnreadable: false,
-            sortOrder: 0,
             stateHash: "hash",
             stateVersion: 1,
           },
         ],
         organizationId: ORG,
         paused: false,
+        requesterIsAdmin: false,
         state: makeOrgReadModelStateFixture(),
       },
     }))
@@ -95,7 +95,6 @@ function createDevice() {
       kind: "allDocuments",
       result: { documents: contacts, shards: [], totalCount: contacts.length },
     }))
-    .set("listContainers", () => ({ containers: [], kind: "containers" }))
     .set("listLocalOrganizations", () => ({
       kind: "localOrganizations",
       organizations: [],

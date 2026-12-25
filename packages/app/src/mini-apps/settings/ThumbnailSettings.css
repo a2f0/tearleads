@@ -13,6 +13,11 @@
   opacity: var(--opacity-muted);
 }
 
+.thumbnail-settings-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
 :root[data-navigation-mode="routed"] .thumbnail-settings-toggle {
   min-height: var(--control-height);
 }

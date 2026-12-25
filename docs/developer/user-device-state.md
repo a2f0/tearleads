@@ -299,10 +299,10 @@ account's first sign-in here, to finish an enrollment, or if
 [asked](user-device-pairing.md#changing-the-users-devices), never for a record
 that cannot be read. It refuses with `device_removed`, `device_unknown` (no
 device of an account that it knows), or `device_unregistered` (the API, unsigned,
-does not know the key). If an enrollment got no answer before, the SDK signs in
-again with the device key. If the device was removed, it ends the session. After
-any other failure, such as a missing code, it keeps the root session, which ends
-when any device goes. See [renewal](user-device-pairing.md#staying-signed-in).
+does not know the key). If an enrollment got no answer before, it signs in again
+with the device key. If the device was removed, it ends the session. After any
+other failure, such as a missing code, it keeps the root session, which ends when
+any device goes. See [renewal](user-device-pairing.md#staying-signed-in).
 
 ## Device signers
 
@@ -424,7 +424,7 @@ so it erases nothing. Unsent changes are sent after a cold recovery or a
 
 ![Device onboarding and sign-in enrollment paths plus stored enrollment transitions: registration commits genesis atomically, enrolled sign-in keeps what it holds while the head is its checkpoint and verifies and unwraps a chain that moved, pairing or cold recovery adds a new device, and removed installs erase keys until explicit recovery or re-pairing replaces the marker via allowRecoveryReplacement.](../diagrams/device-enrollment.svg)
 
-After a sign-in that is not a renewal, the engine runs the enrollment check
+Each sign-in ends with the enrollment check, in the same engine operation
 ([`device_enrollment.rs`](../../packages/core/crates/tearleads-engine/src/auth/device_enrollment.rs)):
 
 - A user with no chain: refused (`EmptyDeviceChain`) so neither enrollment nor
@@ -451,13 +451,12 @@ same keys again.
 A sign-in waits for enrollment, which costs an enrolled install no request
 while its chain is unchanged (a retry, which has no sign-in response, reads one
 empty page after its checkpoint), since each `enrolled` row is written with the
-key epochs unwrapped at its checkpoint, and is cut off after 15 seconds. An
-install joining a chain asks for the chain and the head's envelopes together,
-judges the envelopes only against the verified chain, and reads both again when
-they name different heads. Enrollment never decides the sign-in: it is skipped
-without a local database or a stable trust domain, an unreachable server or a
-transient local database lock defers it to the next sign-in, and a lost commit
-is read again and retried. The chain read is bounded: each page must continue
+key epochs unwrapped at its checkpoint. An install joining a chain asks for the
+chain and the head's envelopes together, judges the envelopes only against the
+verified chain, and reads both again when they name different heads. A failed
+enrollment does not undo the sign-in: after an unreachable server or a transient
+local database lock, the engine [tries again](client-sdk/runtime-behavior.md)
+while the session lasts. The chain read is bounded: each page must continue
 where the last stopped. A chain that fails verification, or is older than the
 install's checkpoint, is recorded as a security incident and stores nothing.
 

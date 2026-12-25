@@ -11,10 +11,13 @@ import type {
 import { WindowMenuProvider } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createRef, type ReactElement } from "react";
+import { createStubBackgroundAudioPlayer } from "../../../../../test/helpers/backgroundAudioPlayerStub";
+import { createHostConfigForTest } from "../../../../../test/helpers/testHostConfig";
 import { NoteEditorFields } from "../../../../document-types/note/NoteEditorFields";
 import { FileDocument } from "../../../../document-types/shared/FileDocument";
 import type { FilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
 import { useAttachmentImageUrls } from "../../../../document-types/shared/useAttachmentImageUrls";
+import { AppHostConfigProvider } from "../../../../providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../../../providers/logging/LogProvider";
 import * as Sdk from "../../../../providers/sdk/TearleadsProvider";
 import { DocumentContext } from "../../../../stores/documents/DocumentsProvider";
@@ -274,3 +277,22 @@ for (const screen of SCREENS) {
     },
   );
 }
+
+test("Blob Browser defers reading audio bytes when a native background audio player is configured", async () => {
+  const file = openedFile("audio/mpeg", BYTES.byteLength);
+  const hostConfig = createHostConfigForTest({
+    apiBaseUrl: "http://localhost:3001",
+    backgroundAudioPlayer: createStubBackgroundAudioPlayer(),
+    wsUrl: "ws://localhost:3001/events",
+  });
+  const view = render(
+    <AppHostConfigProvider value={hostConfig}>
+      <LogProvider>
+        <WindowMenuProvider>{blobBrowser(file)}</WindowMenuProvider>
+      </LogProvider>
+    </AppHostConfigProvider>,
+  );
+
+  await view.findByRole("button", { name: "Play sample" });
+  expect(reads).toBe(0);
+});

@@ -40,12 +40,6 @@ export class PrincipalPolicyArea {
     return this.policies.memberEnvelopes(principalType, principalId, stateHash);
   }
 
-  getProjectionPolicyHistoryPages(
-    ...args: Parameters<PrincipalPolicyRequests["publicPages"]>
-  ) {
-    return this.policies.publicPages(...args);
-  }
-
   commitOrganizationGroupPolicy(
     organizationId: string,
     groupId: string,

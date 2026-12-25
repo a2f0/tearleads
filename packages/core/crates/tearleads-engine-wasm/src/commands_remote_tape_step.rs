@@ -9,7 +9,11 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
+use crate::commands_container_delete_purge::{
+    ContainerDeletePurgeSpec, on_remote_container_delete_purge_committed,
+};
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
+use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_rotation_marker::{
@@ -33,11 +37,23 @@ use crate::sync_runtime::WasmSyncRuntime;
 
 /// The body of the newest answer that arrived.
 fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
-    let answers = completed.iter().rev();
-    answers
-        .filter_map(|step| step.response.as_ref().ok())
-        .map(|response| Zeroizing::new(response.body.clone()))
-        .next()
+    completed
+        .iter()
+        .rev()
+        .find_map(|s| s.response.as_ref().ok())
+        .map(|r| Zeroizing::new(r.body.clone()))
+}
+
+/// Whether what a run has stored ahead of its requests may have been refused.
+fn has_failed(step: &RemoteStepOutcome, auth: Option<&AuthRuntimeScratch>) -> bool {
+    match step {
+        RemoteStepOutcome::Yield(_) => false,
+        // A sign-in stands without its enrollment.
+        RemoteStepOutcome::Finished { ok: true, .. } => {
+            auth.is_some_and(AuthRuntimeScratch::lacks_enrollment)
+        }
+        RemoteStepOutcome::Finished { .. } | RemoteStepOutcome::Diverged { .. } => true,
+    }
 }
 
 impl WasmSyncRuntime {
@@ -232,10 +248,7 @@ impl WasmSyncRuntime {
         {
             step_result = refuse_unmarked_request(&err, completed);
         }
-        if matches!(
-            step_result,
-            RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
-        ) {
+        if has_failed(&step_result, auth_scratch.as_ref()) {
             let _ = cleanup_refused_precommit(&mut storage, precommit_replay, completed);
         }
         if let Some(SyncError::OwnDevice(OwnDeviceFault::Removed { user_id })) = &kept_err {
@@ -312,7 +325,7 @@ impl WasmSyncRuntime {
     ) {
         let is_logout = matches!(
             input.spec,
-            RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, crate::commands_remote_auth_parse::AuthWorkflowSpec::Logout)
+            RemoteTapeSpec::AuthWorkflow(s) if matches!(**s, AuthWorkflowSpec::Logout)
         );
         if is_logout && matches!(step_result, RemoteStepOutcome::Finished { .. }) {
             crate::sync_runtime_events::forget_names_on_logout(host);
@@ -322,7 +335,8 @@ impl WasmSyncRuntime {
                 ok: true, payload, ..
             } => {
                 if let Some(scratch) = auth_scratch {
-                    scratch.commit_to_runtime(self).apply_to_payload(payload);
+                    let outcome = scratch.commit_to_runtime(self, host.now_ms());
+                    outcome.apply_to_payload(payload);
                 }
                 if !is_logout && let Some(mut executor) = executor_scratch {
                     if let Some(pinned) = input.pinned {
@@ -338,44 +352,35 @@ impl WasmSyncRuntime {
                     );
                 }
                 if let RemoteTapeSpec::ContainerDeletePurge(spec) = input.spec {
-                    let purged_local_id = match &**spec {
-                        crate::commands_container_delete_purge::ContainerDeletePurgeSpec::PurgeDocument {
-                            local_id,
-                            ..
-                        } => Some(local_id.as_str()),
+                    let id = match &**spec {
+                        ContainerDeletePurgeSpec::PurgeDocument { local_id, .. } => {
+                            Some(local_id.as_str())
+                        }
                         _ => None,
                     };
-                    crate::commands_container_delete_purge::on_remote_container_delete_purge_committed(
-                        host,
-                        self,
-                        purged_local_id,
-                        payload,
-                    );
+                    on_remote_container_delete_purge_committed(host, self, id, payload);
                 }
                 if matches!(
                     input.spec,
                     RemoteTapeSpec::AuthWorkflow(spec)
                         if matches!(
                             **spec,
-                            crate::commands_remote_auth_parse::AuthWorkflowSpec::RemoveDevice { .. }
-                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::ApproveDevicePairing { .. }
-                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::FinishDevicePairing { .. }
-                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice { .. }
-                                | crate::commands_remote_auth_parse::AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+                            AuthWorkflowSpec::Login { .. }
+                                | AuthWorkflowSpec::RemoveDevice { .. }
+                                | AuthWorkflowSpec::ApproveDevicePairing { .. }
+                                | AuthWorkflowSpec::FinishDevicePairing { .. }
+                                | AuthWorkflowSpec::EnrollDevice { .. }
+                                | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
                         )
                 ) || matches!(
                     input.spec,
                     RemoteTapeSpec::OrgWorkflow(spec)
-                        if matches!(
-                            **spec,
-                            OrgWorkflowSpec::ProvisionOrganization { .. }
-                        ) || matches!(
+                        if matches!(**spec, OrgWorkflowSpec::ProvisionOrganization { .. }) || matches!(
                             **spec,
                             OrgWorkflowSpec::FlushPersonalOrgRotation(ref flush)
                                 if !flush.include_all_members
                         )
-                ) || payload["usedEnrolledDeviceKey"] == true
-                {
+                ) {
                     crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
                     self.note_trust_commit();
                 } else if matches!(
@@ -396,7 +401,10 @@ impl WasmSyncRuntime {
                 self.finalize_remote_logout();
                 *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
             }
-            _ => {}
+            RemoteStepOutcome::Finished { .. } | RemoteStepOutcome::Diverged { .. } => {
+                self.end_old_session(host, auth_scratch.as_ref());
+            }
+            RemoteStepOutcome::Yield(_) => {}
         }
     }
 }

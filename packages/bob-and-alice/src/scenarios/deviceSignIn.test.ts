@@ -418,7 +418,7 @@ test("a failed initial enrollment retries in the same session, and a permanent r
 
   // Case 2: initial PUT /auth/device-state gets a permanent 403 refusal.
   // A network return does not retry it (bounded timer silence is covered by
-  // `engineEnrollmentRetry.test.ts`).
+  // `tests_enrollment_retry.rs`).
   await withFailedEnrollmentDevice(
     world,
     alice,

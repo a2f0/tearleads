@@ -12,6 +12,7 @@ use tearleads_engine::sync::coordinator::{SyncEngineDeps, SyncEngineLifecycle};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::realtime::{RealtimeEffects, RealtimeOutcomeKind};
 
+use crate::enrollment_retry::{EnrollmentRetry, EnrollmentRetryEvent};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
@@ -234,6 +235,7 @@ impl WasmSyncRuntime {
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
         self.session_renewal = SessionRenewal::default();
+        self.enrollment_retry = EnrollmentRetry::Idle;
         self.launch_move_wake = crate::sync_runtime::LaunchMoveWakeState::Pending;
         self.initiator_pairings.clear();
         self.session_root_binding = None;
@@ -265,8 +267,10 @@ impl WasmSyncRuntime {
             return (Vec::new(), None);
         }
         self.online = online;
+        self.enrollment_retry.apply(EnrollmentRetryEvent::RetryNow);
         let mut effects = Vec::new();
         if !online {
+            self.settle_logins_for_offline(host, &mut effects);
             self.cancel_inflight_http(host, &mut effects);
             self.driver
                 .transition(DriverEvent::SuspendOffline, &mut effects);
@@ -314,10 +318,7 @@ impl WasmSyncRuntime {
         if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
             return (Vec::new(), None);
         }
-        // No caller is waiting for the engine's own renewal.
-        if let Some(workflow_id) = self.session_renewal.in_flight_workflow_id() {
-            self.driver.drop_remote_workflow(workflow_id);
-        }
+        self.drop_own_workflows();
         let mut effects = Vec::new();
         let cancelled = self.driver.take_all_http().into_iter();
         self.cancelled_workflow_results.extend(

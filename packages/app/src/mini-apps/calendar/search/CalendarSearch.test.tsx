@@ -176,9 +176,7 @@ test(
     const today = localTodayIso();
     const futureDate = addMonthsAnchoredIso(today, 3);
     const pastDate = addDaysIso(today, -10);
-    const { view } = renderLifecyclePane(
-      createTestHostConfig({ localIdentityNamespace: "calendar-search-e2e" }),
-    );
+    const { view } = renderLifecyclePane(createTestHostConfig());
     await generateIdentityAndWaitForDb(view);
 
     // Seed a Passport expiration matching "Summit" so we can verify vault
@@ -367,11 +365,7 @@ test(
   "Calendar search ignores stale out-of-order responses from earlier queries",
   async () => {
     const today = localTodayIso();
-    const { view } = renderLifecyclePane(
-      createTestHostConfig({
-        localIdentityNamespace: "calendar-search-stale-responses",
-      }),
-    );
+    const { view } = renderLifecyclePane(createTestHostConfig());
     await generateIdentityAndWaitForDb(view);
 
     const calendarWindow = await openCalendarWindow(view);

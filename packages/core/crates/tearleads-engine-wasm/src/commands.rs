@@ -43,7 +43,7 @@ use crate::{
         cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
         cmd_set_org_sync_pause,
     },
-    commands_org_read_model::{cmd_get_org_read_model, cmd_list_local_organizations},
+    commands_org_read_model::cmd_get_org_read_model,
     commands_pending_writes::json::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes},
     commands_projection::{
         cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
@@ -72,8 +72,8 @@ use crate::{
     },
     commands_sync_creds::cmd_sync_install_credentials,
     commands_thumbnails::{
-        cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail, cmd_list_blobs_needing_thumbnails,
-        cmd_record_blob_thumbnail,
+        cmd_clear_blob_thumbnails, cmd_delete_blob_thumbnail, cmd_get_blob_thumbnail,
+        cmd_list_blobs_needing_thumbnails, cmd_record_blob_thumbnail,
     },
     remote_secrets::cmd_take_remote_workflow_result,
     sync_download_history::{cmd_clear_download_history, cmd_list_download_history},
@@ -169,6 +169,7 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
         "getBlobThumbnail" => cmd_get_blob_thumbnail(host, params),
         "recordBlobThumbnail" => cmd_record_blob_thumbnail(host, params),
         "deleteBlobThumbnail" => cmd_delete_blob_thumbnail(host, params),
+        "clearBlobThumbnails" => cmd_clear_blob_thumbnails(host),
         "listBlobsNeedingThumbnails" => cmd_list_blobs_needing_thumbnails(host, params),
         "listBlobInfo" => cmd_list_blob_info(host, params),
         "listSliceRevisions" => Ok(cmd_list_slice_revisions(state)),
@@ -230,7 +231,6 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
     let handler: HostParamHandler<H> = match method {
         "getBoundUserId" => cmd_get_bound_user_id,
         "setIdentityAccountBinding" => cmd_set_identity_account_binding,
-        "listLocalOrganizations" => cmd_list_local_organizations,
         "listAllDocuments" => cmd_list_all_documents,
         "loadDocumentSummary" => cmd_load_document_summary,
         "searchDocuments" => cmd_search_documents,

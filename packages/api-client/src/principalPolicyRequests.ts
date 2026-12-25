@@ -12,7 +12,6 @@ import type {
 import type { CurrentPrincipalMemberEnvelopesResponse } from "@tearleads/validators/response";
 import type { ApiRequestRuntime } from "./apiRequestRuntime";
 import { principalHistoryRequest } from "./principalHistoryRequest";
-import { readProjectionPolicyHistoryPages } from "./projectionPolicyHistoryPages";
 import { createOrganizationGroup } from "./routes/organizations/createGroup";
 import { deleteOrganizationGroup } from "./routes/organizations/deleteGroup";
 import {
@@ -26,13 +25,6 @@ export class PrincipalPolicyRequests {
     private readonly runtime: ApiRequestRuntime,
     private readonly clearWriterProjectionCaches: () => void,
   ) {}
-
-  publicPages(
-    source: Parameters<typeof readProjectionPolicyHistoryPages>[1],
-    options: Parameters<typeof readProjectionPolicyHistoryPages>[2] = {},
-  ) {
-    return readProjectionPolicyHistoryPages(this.runtime, source, options);
-  }
 
   /**
    * Every member envelope of one named state. A response that fails its

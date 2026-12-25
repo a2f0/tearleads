@@ -26,7 +26,6 @@ function group(groupId: string, name: string, isBuiltin: boolean) {
     membersStateHash: `members-of-${groupId}`,
     name,
     nameUnreadable: false,
-    sortOrder: 0,
     stateHash: `head-of-${groupId}`,
     stateVersion: 1,
   };
@@ -41,7 +40,6 @@ const READ_MODEL: EngineOrgReadModelResult = {
     {
       groupId: "grp-team",
       role: "admin",
-      sortOrder: 0,
       stateHash: "head-of-grp-team",
       userId: "user-1",
     },
@@ -53,6 +51,7 @@ const READ_MODEL: EngineOrgReadModelResult = {
   ],
   organizationId: "org-1",
   paused: false,
+  requesterIsAdmin: false,
   state: makeOrgReadModelStateFixture(),
 };
 

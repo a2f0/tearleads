@@ -56,11 +56,7 @@ export type CoLocatedRustEngineQueryRequest =
       readonly input: EngineSetIdentityAccountBindingInput;
     }
   | { readonly id: number; readonly method: "getDatabaseCharacteristics" }
-  | {
-      readonly id: number;
-      readonly method: "listLocalOrganizations";
-      readonly requesterUserId?: string;
-    }
+  | { readonly id: number; readonly method: "listLocalOrganizations" }
   | {
       readonly id: number;
       readonly method: "listAllDocuments";
@@ -136,6 +132,7 @@ export type CoLocatedRustEngineQueryRequest =
       readonly storageKey: string;
       readonly status: EngineBlobThumbnailStatus;
       readonly mimeType: string | null;
+      readonly rendererVersion?: number;
     }
   | {
       readonly id: number;
@@ -144,9 +141,14 @@ export type CoLocatedRustEngineQueryRequest =
     }
   | {
       readonly id: number;
+      readonly method: "clearBlobThumbnails";
+    }
+  | {
+      readonly id: number;
       readonly method: "listBlobsNeedingThumbnails";
       readonly after?: string | null;
       readonly limit?: number;
+      readonly rendererVersion?: number;
     }
   | {
       readonly id: number;
@@ -260,6 +262,10 @@ export type CoLocatedRustEngineQueryResultPayload =
       readonly kind: "blobThumbnailDeleted";
       readonly storageKey: string;
       readonly deleted: boolean;
+    }
+  | {
+      readonly kind: "blobThumbnailsCleared";
+      readonly clearedCount: number;
     }
   | {
       readonly kind: "blobsNeedingThumbnails";

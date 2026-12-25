@@ -130,6 +130,8 @@ pub(crate) enum AuthWorkflowSpec {
         root_keys: RootKeyMaterial,
         label: Option<String>,
         descriptor: Option<UserDeviceDescriptor>,
+        /// True when launched by background enrollment retry (must never replace a `Removed` row).
+        from_retry: bool,
     },
     ListDevices {
         user_id: String,

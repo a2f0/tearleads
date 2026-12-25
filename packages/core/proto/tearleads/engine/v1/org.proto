@@ -101,23 +101,24 @@ message SetIdentityAccountBindingResponse {
 }
 
 message ListLocalOrganizationsRequest {
-  optional string requester_user_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+  reserved 1;
+  reserved "requester_user_id";
 }
 
 message LocalOrganizationSummary {
+  reserved 2 to 10;
+  reserved "paused", "profile_document_id", "member_group_id", "organization_state_version";
+  reserved "organization_key_epoch", "organization_member_count", "container_count";
+  reserved "applied_cursor", "updated_at";
   string organization_id = 1;
-  bool paused = 2;
-  optional string profile_document_id = 3;
-  optional string member_group_id = 4;
-  optional int64 organization_state_version = 5;
-  optional int64 organization_key_epoch = 6;
-  optional int64 organization_member_count = 7;
-  uint64 container_count = 8;
-  optional string applied_cursor = 9;
-  optional string updated_at = 10;
+  // Absent while nothing on this device names the organization.
+  optional string name = 11;
+  // Absent if the user cannot reach the root folder of the organization.
+  optional string root_container_id = 12;
 }
 
 message ListLocalOrganizationsResponse {
+  // Those with a root folder first, and the oldest of each kind first.
   repeated LocalOrganizationSummary organizations = 1;
 }
 
@@ -141,8 +142,9 @@ message OrgStateSummary {
 }
 
 message OrgDirectoryUserSummary {
+  reserved 2;
+  reserved "sort_order";
   string user_id = 1;
-  int64 sort_order = 2;
   optional string signing_key_fingerprint = 3;
   optional string encapsulation_key_fingerprint = 4;
   bool is_personal_organization_owner = 5;
@@ -158,8 +160,9 @@ message OrgDirectoryUserSummary {
 }
 
 message OrgGroupSummary {
+  reserved 2;
+  reserved "sort_order";
   string group_id = 1;
-  int64 sort_order = 2;
   string name = 3;
   bool is_builtin = 4;
   optional string state_hash = 5;
@@ -175,9 +178,10 @@ message OrgGroupSummary {
 }
 
 message OrgGroupMemberSummary {
+  reserved 3;
+  reserved "sort_order";
   string group_id = 1;
   string user_id = 2;
-  int64 sort_order = 3;
   optional string state_hash = 4;
   string role = 5;
 }
@@ -196,6 +200,10 @@ message OrgContainerGrantSummary {
   int64 metadata_access_epoch = 11;
   string metadata_access_state_hash = 12;
   optional string metadata_document_id = 13;
+  // Absent while this device has not read the name of the folder.
+  optional string container_name = 14;
+  // As in OrgGroupSummary. Absent for a grant to a person or to an unknown group.
+  optional string group_name = 15;
 }
 
 message OrgDataUsageCategoryBreakdown {
@@ -219,6 +227,7 @@ message OrgDataUsageSummary {
   repeated OrgDataUsageCategoryBreakdown category_breakdown = 10;
 }
 
+// The people, groups and grants are in the order in which the server lists them.
 message OrgReadModel {
   string organization_id = 1;
   bool paused = 2;
@@ -229,6 +238,8 @@ message OrgReadModel {
   repeated OrgGroupMemberSummary group_members = 7;
   repeated OrgContainerGrantSummary grants = 8;
   optional OrgDataUsageSummary data_usage = 9;
+  // Whether the requester is one of the Admins, or owns this personal organization.
+  bool requester_is_admin = 10;
 }
 
 message GetOrgReadModelResponse {

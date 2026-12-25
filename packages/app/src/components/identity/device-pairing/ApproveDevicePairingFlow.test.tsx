@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { interact } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
@@ -9,18 +9,34 @@ import {
 import { renderLifecyclePane } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
+  createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  waitForPaneRuntimeToSettle,
 } from "../../../../test/helpers/paneTestUtils";
 import {
   approvePairing,
-  createAccount,
   expectPlatforms,
-  installConfig,
   pairInstall,
+  signedIn,
   TIMEOUT,
 } from "../../../../test/helpers/removedInstallKit";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+function memoryInstallConfig(promptAccountName: boolean) {
+  return createTestHostConfig({
+    autoProvisionIdentity: true,
+    promptAccountName,
+    reopenableEngineVaults: false,
+  });
+}
+
+async function createApprover() {
+  const created = renderLifecyclePane(memoryInstallConfig(false));
+  await waitFor(() => expect(signedIn(created)).toBe(true), TIMEOUT);
+  await waitForPaneRuntimeToSettle();
+  return created;
+}
 
 /** The new device says that it is a web browser, and the user knows better. */
 async function correctPlatform(): Promise<void> {
@@ -39,9 +55,8 @@ test(
   "a platform that the approver corrects is the one in the Devices list",
   async () => {
     useTestApiAppHandlers();
-    const created = renderLifecyclePane(installConfig("created", false));
-    await createAccount(created);
-    const paired = renderLifecyclePane(installConfig("paired", false));
+    const created = await createApprover();
+    const paired = renderLifecyclePane(memoryInstallConfig(true));
     await pairInstall(paired, created, correctPlatform);
     await expectPlatforms(created, ["Android app", "Web browser"]);
     await expectPlatforms(paired, ["Android app", "Web browser"]);
@@ -67,9 +82,8 @@ test(
         return changes === 2 ? new Response(null, { status: 503 }) : response;
       },
     });
-    const created = renderLifecyclePane(installConfig("created", false));
-    await createAccount(created);
-    const paired = renderLifecyclePane(installConfig("paired", false));
+    const created = await createApprover();
+    const paired = renderLifecyclePane(memoryInstallConfig(true));
     const pairing = { name: "Pair this device" };
     fireEvent.click(
       await within(paired.pane).findByRole("button", pairing, TIMEOUT),

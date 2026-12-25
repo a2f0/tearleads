@@ -1,4 +1,4 @@
-import type { BlobByteSource, BlobBytes, BlobStore } from "./blobContracts";
+import type { BlobByteSource, BlobBytes } from "./blobContracts";
 
 /**
  * The sizes every thumbnail comes in, by the length of the image's longest
@@ -249,26 +249,4 @@ export function reportedThumbnailSourceType(mimeType: string | null): string {
   const type = blobThumbnailSourceType(mimeType);
   if (type === null) return "other";
   return REPORTED_SOURCE_TYPES.has(type) ? type : "image/other";
-}
-
-/** What a workflow needs to draw, store, and announce a source's thumbnails. */
-export interface BlobThumbnailRuntime {
-  /** The device setting: nothing is drawn while it is off. */
-  readonly isEnabled: () => boolean;
-  /** Tells readers a source's thumbnails were written or removed. */
-  readonly notifyChanged: (storageKey: string) => void;
-  /** Null when the host draws no thumbnails. */
-  readonly renderer: BlobThumbnailRenderer | null;
-  /**
-   * Aborted when the open database or the setting changes, or the client is
-   * disposed. Work queued before then reads it to stop.
-   */
-  readonly scopeSignal: () => AbortSignal;
-  /**
-   * Starts a run of draws (a backfill pass, or the draws queued by commits
-   * until that queue empties), which logs and announces each one.
-   */
-  readonly startDraws: (trigger: ThumbnailDrawTrigger) => ThumbnailDrawRun;
-  /** The identity's thumbnail namespace, bound to the current session. */
-  readonly store: BlobStore;
 }

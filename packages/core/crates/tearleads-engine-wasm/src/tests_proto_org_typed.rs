@@ -1,6 +1,9 @@
 //! Tests for typed `org.proto` (`category_breakdown`) and typed OSS
 //! `RemoteRootAdminRequest` Protobuf handlers.
 
+#[path = "tests_org_view.rs"]
+mod tests_org_view;
+
 use serde_json::{Value, json};
 use tearleads_client::repos::org_ops::{
     OrganizationDataUsageSnapshot, save_org_data_usage_snapshot,

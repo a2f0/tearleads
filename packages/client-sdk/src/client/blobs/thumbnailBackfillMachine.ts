@@ -4,6 +4,17 @@ export type ThumbnailBackfillPhase =
   | { readonly status: "waiting" }
   | {
       readonly status: "running";
+      readonly done: number;
+      readonly total: number;
+    }
+  | { readonly status: "idle" };
+
+/** Internal phase carrying the active pass id alongside `status: "running"`. */
+export type InternalThumbnailBackfillPhase =
+  | { readonly status: "off" }
+  | { readonly status: "waiting" }
+  | {
+      readonly status: "running";
       readonly run: number;
       readonly done: number;
       readonly total: number;
@@ -16,7 +27,7 @@ export interface ThumbnailBackfillState {
   /** The device setting, and false when the host draws no thumbnails. */
   readonly enabled: boolean;
   readonly nextRun: number;
-  readonly phase: ThumbnailBackfillPhase;
+  readonly phase: InternalThumbnailBackfillPhase;
   /** A pass was requested while one ran; another starts when it finishes. */
   readonly rerunRequested: boolean;
 }
@@ -44,6 +55,15 @@ export interface ThumbnailBackfillTransition {
   readonly state: ThumbnailBackfillState;
 }
 
+/** Strips the internal pass counter from an internal backfill phase. */
+export function publicThumbnailBackfillPhase(
+  phase: InternalThumbnailBackfillPhase,
+): ThumbnailBackfillPhase {
+  return phase.status === "running"
+    ? { done: phase.done, status: "running", total: phase.total }
+    : phase;
+}
+
 export function initialThumbnailBackfillState(
   enabled: boolean,
 ): ThumbnailBackfillState {
@@ -64,7 +84,7 @@ function unchanged(state: ThumbnailBackfillState): ThumbnailBackfillTransition {
 function resting(
   state: ThumbnailBackfillState,
   status: "off" | "waiting",
-): ThumbnailBackfillPhase {
+): InternalThumbnailBackfillPhase {
   return state.phase.status === status ? state.phase : { status };
 }
 

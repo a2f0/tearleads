@@ -10,9 +10,9 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import {
-  createEnrollmentTestEngine,
   createRootShell,
-} from "../../../test/helpers/client/enrollmentTestEngine";
+  createSignInTestEngine,
+} from "../../../test/helpers/client/signInTestEngine";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
@@ -58,7 +58,7 @@ afterEach(() => {
 
 /** A signed-out shell whose engine answers the import of Bob with `bob`. */
 async function openShell(bob: Error | Readonly<Record<string, unknown>> = BOB) {
-  const engine = createEnrollmentTestEngine([]);
+  const engine = createSignInTestEngine();
   const sdk = await createRootShell({ engine: engine.client });
   const imports: unknown[] = [];
   const bindings: unknown[] = [];

@@ -15,7 +15,6 @@ export {
   type ApiNetworkFailureClass,
   type ApiNetworkFailureDetails,
 } from "./networkFailure";
-export type { ProjectionPolicyHistoryReadOptions } from "./projectionPolicyHistoryPages";
 export type {
   BlobBytesResponse,
   BlobDownloadOptions,

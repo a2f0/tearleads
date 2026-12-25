@@ -195,10 +195,7 @@ export function createEngineOrganizationsFacade(
       );
     },
     listLocalOrganizations() {
-      return listEngineLocalOrganizations(
-        engine,
-        shell.session.userId ?? undefined,
-      );
+      return listEngineLocalOrganizations(engine);
     },
     listPendingBlobDeletions(organizationId, query) {
       return listEnginePendingBlobDeletions(

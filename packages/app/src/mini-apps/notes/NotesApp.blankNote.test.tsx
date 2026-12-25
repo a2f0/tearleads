@@ -18,13 +18,12 @@ import {
 } from "../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
+  createTestHostConfig,
+  generateIdentityAndWaitForDb,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  waitForPaneRuntimeToSettle,
 } from "../../../test/helpers/paneTestUtils";
-import {
-  createAccount,
-  installConfig,
-  TIMEOUT,
-} from "../../../test/helpers/removedInstallKit";
+import { signedIn, TIMEOUT } from "../../../test/helpers/removedInstallKit";
 import { forceTabletRoutedTier } from "../../../test/helpers/routedPaneTestUtils";
 import {
   beforeOpening,
@@ -49,16 +48,46 @@ function rowTitles(window: HTMLElement): (string | null)[] {
   );
 }
 
-async function openBlankNote() {
+async function openSignedInBlankNote() {
   useTestApiAppHandlers();
-  const install = renderLifecyclePane(installConfig("notes", false));
-  await createAccount(install);
+  const install = renderLifecyclePane(
+    createTestHostConfig({
+      autoProvisionIdentity: true,
+      reopenableEngineVaults: false,
+    }),
+  );
+  await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+  await waitForLifecycleQuiet();
   const sentBefore = listProxiedApiRequests().length;
   const window = await openMiniApp(install.pane, "Notes");
   const editor = await findNoteEditor(window);
   await waitFor(() => expect(editor.disabled).toBe(false), TIMEOUT);
   await waitFor(() => expect(rowTitles(window)).toEqual([BLANK]), TIMEOUT);
   return { install, sentBefore, window };
+}
+
+async function openBlankNote() {
+  const install = renderLifecyclePane(createTestHostConfig());
+  await generateIdentityAndWaitForDb(install.view);
+  const window = await openMiniApp(install.pane, "Notes");
+  const editor = await findNoteEditor(window);
+  await waitFor(() => expect(editor.disabled).toBe(false), TIMEOUT);
+  await waitFor(() => expect(rowTitles(window)).toEqual([BLANK]), TIMEOUT);
+  return { install, window };
+}
+
+async function openRoutedBlankNote(address: string) {
+  const install = renderLifecyclePane(createTestHostConfig(), { address });
+  const generateButton = await within(install.pane).findByRole(
+    "button",
+    { name: "Generate Key Pair" },
+    TIMEOUT,
+  );
+  await interact(() => {
+    fireEvent.click(generateButton);
+  });
+  await expectBlankPage(install.pane);
+  return install;
 }
 
 async function pressNewNote(window: HTMLElement): Promise<void> {
@@ -104,12 +133,13 @@ async function expectBlankPage(window: HTMLElement): Promise<void> {
 test(
   "Notes that is opened and left again stores and sends nothing",
   async () => {
-    const { install, sentBefore, window } = await openBlankNote();
+    const { install, sentBefore, window } = await openSignedInBlankNote();
     // Pressed twice, New Note stays on the page that is blank already.
     await pressNewNote(window);
     await pressNewNote(window);
     expect(rowTitles(window)).toEqual([BLANK]);
     await closeWindow(window);
+    await waitForLifecycleQuiet();
     expect(await storedNotes(install)).toEqual([]);
     const written = listProxiedApiRequests()
       .slice(sentBefore)
@@ -163,7 +193,10 @@ test(
       fireEvent.change(input, { target: { files: [file] } });
     });
     await within(window).findByText("list.txt", {}, TIMEOUT);
-    await waitForLifecycleQuiet();
+    await waitFor(
+      async () => expect(await storedNotes(install)).toHaveLength(1),
+      TIMEOUT,
+    );
     const [note, ...more] = await storedNotes(install);
     expect(more).toEqual([]);
     const read = await engineOf(install).dispatch({
@@ -195,7 +228,7 @@ test(
     await moveToTrash(window, "Milk");
     await waitFor(() => expect(rowTitles(window)).toEqual([BLANK]), TIMEOUT);
     await expectBlankPage(window);
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     expect(await storedNoteTexts(install)).toEqual(["Milk"]);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -213,22 +246,24 @@ test.each(["slow", "refused"] as const)(
     await typeNote(window, "Bread");
     const both = ["Bread", "Milk"];
     await waitFor(() => expect(rowTitles(window)).toEqual(both), TIMEOUT);
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
 
+    const opened = Promise.withResolvers<void>();
     const answered = Promise.withResolvers<void>();
     beforeOpening(install, milk?.localId ?? "", async () => {
+      opened.resolve();
       if (fate === "refused") throw new Error("disk failure");
       await answered.promise;
     });
     await interact(() => {
       fireEvent.click(within(window).getByRole("button", { name: "Milk" }));
     });
-    await waitForLifecycleQuiet();
-    expect(hasNoteEditor(window)).toBe(false);
+    await opened.promise;
+    await waitFor(() => expect(hasNoteEditor(window)).toBe(false), TIMEOUT);
     await moveToTrash(window, "Milk");
     await waitFor(() => expect(rowTitles(window)).toEqual(["Bread"]), TIMEOUT);
     answered.resolve();
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     expect(rowTitles(window)).toEqual(["Bread"]);
     expect((await findNoteEditor(window)).value).toBe("Bread");
     expect((await storedNoteTexts(install)).sort()).toEqual(both);
@@ -250,6 +285,10 @@ async function openUnstoredNote(fate: "refused" | "slow") {
     if (creates && fate === "slow") await works.promise;
   });
   await typeNote(window, "Bread");
+  await waitFor(
+    () => expect(hasPendingEngineDocumentWrites(engineOf(install))).toBe(true),
+    TIMEOUT,
+  );
   const repairDisk = () => {
     disk.full = false;
     works.resolve();
@@ -262,7 +301,7 @@ async function selectNote(window: HTMLElement, name: string): Promise<void> {
   await interact(() => {
     fireEvent.click(row);
   });
-  await waitForLifecycleQuiet();
+  await waitForPaneRuntimeToSettle();
 }
 
 async function closeWindow(window: HTMLElement): Promise<void> {
@@ -271,7 +310,7 @@ async function closeWindow(window: HTMLElement): Promise<void> {
       within(window).getByRole("button", { name: "Close window" }),
     );
   });
-  await waitForLifecycleQuiet();
+  await waitFor(() => expect(window.isConnected).toBe(false), TIMEOUT);
 }
 
 test.each(["refused", "slow"] as const)(
@@ -279,9 +318,15 @@ test.each(["refused", "slow"] as const)(
   async (fate) => {
     const { install, repairDisk, window } = await openUnstoredNote(fate);
     const expectBread = async (root: HTMLElement) =>
-      expect((await findNoteEditor(root)).value).toBe("Bread");
+      await waitFor(
+        async () => expect((await findNoteEditor(root)).value).toBe("Bread"),
+        TIMEOUT,
+      );
     await selectNote(window, "Milk");
-    expect((await findNoteEditor(window)).value).toBe("Milk");
+    await waitFor(
+      async () => expect((await findNoteEditor(window)).value).toBe("Milk"),
+      TIMEOUT,
+    );
     expect(rowTitles(window)).toEqual([BLANK, "Milk"]);
     await selectNote(window, BLANK);
     await expectBread(window);
@@ -293,7 +338,7 @@ test.each(["refused", "slow"] as const)(
     await interact(() => {
       fireEvent.click(trash);
     });
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     expect(rowTitles(window)).toEqual([BLANK, "Milk"]);
     await expectBread(window);
 
@@ -328,7 +373,7 @@ test.each(["refused", "slow"] as const)(
       () => expect(readEngineUnstoredDocuments(client)).toHaveLength(1),
       TIMEOUT,
     );
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     // It is stored, and the list does not have it yet.
     expect(rowTitles(next)).toEqual([BLANK, "Milk"]);
     expect((await findNoteEditor(next)).value).toBe(text);
@@ -339,7 +384,7 @@ test.each(["refused", "slow"] as const)(
       () => expect(rowTitles(next)).toEqual([longer, "Milk"]),
       TIMEOUT,
     );
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     expect((await findNoteEditor(next)).value).toBe(longer);
     expect((await storedNoteTexts(install)).sort()).toEqual([longer, "Milk"]);
     expect(hasPendingEngineDocumentWrites(engineOf(install))).toBe(false);
@@ -350,15 +395,9 @@ test.each(["refused", "slow"] as const)(
 test(
   "a note deleted while it is open does not come back by typing",
   async () => {
-    useTestApiAppHandlers();
     const restoreMatchMedia = forceTabletRoutedTier();
     onTestFinished(restoreMatchMedia);
-    const install = renderLifecyclePane(installConfig("notes", false), {
-      address: "/app/notes",
-    });
-    await createAccount(install);
-    const editor = await findNoteEditor(install.pane);
-    await waitFor(() => expect(editor.disabled).toBe(false), TIMEOUT);
+    const install = await openRoutedBlankNote("/app/notes");
     await typeNote(install.pane, "Milk");
     await waitFor(
       async () => expect(await storedNoteTexts(install)).toEqual(["Milk"]),
@@ -368,24 +407,27 @@ test(
     const address = window.location.pathname;
     expect(rowTitles(install.pane)).toEqual(["Milk"]);
     expect(address).toEndWith(`/note/${note?.localId}`);
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
 
     await engineOf(install).dispatch({
       force: true,
       localId: note?.localId ?? "",
       method: "deleteDocument",
     });
-    await waitForLifecycleQuiet();
+    await waitFor(
+      () =>
+        expect(rowTitles(install.pane)).toEqual([
+          NOTES_LABELS.sidebarEmptyCreateShort,
+        ]),
+      TIMEOUT,
+    );
     expect(window.location.pathname).toBe(address);
-    expect(rowTitles(install.pane)).toEqual([
-      NOTES_LABELS.sidebarEmptyCreateShort,
-    ]);
     await typeNote(install.pane, "Milk and");
     await typeNote(install.pane, "Milk and bread");
     // The page keeps what was typed, and says that it is not saved.
     await within(install.pane).findByText(/deleted/u, {}, TIMEOUT);
     expect((await findNoteEditor(install.pane)).value).toBe("Milk and bread");
-    await waitForLifecycleQuiet();
+    await waitForPaneRuntimeToSettle();
     expect(await storedNotes(install)).toEqual([]);
   },
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
@@ -394,12 +436,7 @@ test(
 test(
   "New Note stays on the blank note, and leaves one that has text",
   async () => {
-    useTestApiAppHandlers();
-    const install = renderLifecyclePane(installConfig("notes", false), {
-      address: "/app/notes",
-    });
-    await createAccount(install);
-    await expectBlankPage(install.pane);
+    const install = await openRoutedBlankNote("/app/notes");
     const pressButton = () =>
       fireEvent.click(
         within(install.pane).getByRole("button", {
@@ -433,14 +470,9 @@ test(
 test(
   "a blank note that is opened again by its address is still not stored",
   async () => {
-    useTestApiAppHandlers();
     const address = `/app/notes/note/${crypto.randomUUID()}`;
-    const install = renderLifecyclePane(installConfig("notes", false), {
-      address,
-    });
-    await createAccount(install);
-    await expectBlankPage(install.pane);
-    await waitForLifecycleQuiet();
+    const install = await openRoutedBlankNote(address);
+    await waitForPaneRuntimeToSettle();
     expect(await storedNotes(install)).toEqual([]);
     await typeNote(install.pane, "Milk");
     await waitFor(

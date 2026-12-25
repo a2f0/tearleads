@@ -22,9 +22,9 @@ interface AliceProvision {
   readonly keys: {
     readonly encSk: Uint8Array;
     readonly rootRecoveryPk: Uint8Array;
+    readonly rootRecoverySk: Uint8Array;
     readonly rootSigningPk: Uint8Array;
-    readonly signingPk: Uint8Array;
-    readonly signingSk: Uint8Array;
+    readonly rootSigningSk: Uint8Array;
   };
   readonly organizationId: string;
   readonly userId: string;
@@ -72,11 +72,15 @@ function loadAliceProvision(): AliceProvision {
       rootRecoveryPk: decodeBase64(
         readStringField(aliceRaw, "rootRecoveryPublicKeyB64"),
       ),
+      rootRecoverySk: decodeBase64(
+        readStringField(aliceRaw, "rootRecoverySecretKeyB64"),
+      ),
       rootSigningPk: decodeBase64(
         readStringField(aliceRaw, "rootSigningPublicKeyB64"),
       ),
-      signingPk: decodeBase64(readStringField(dev, "signingPublicKeyB64")),
-      signingSk: decodeBase64(readStringField(dev, "signingSecretKeyB64")),
+      rootSigningSk: decodeBase64(
+        readStringField(aliceRaw, "rootSigningSecretKeyB64"),
+      ),
     },
     organizationId: readStringField(aliceRaw, "organizationId"),
     userId: readStringField(aliceRaw, "userId"),
@@ -156,8 +160,13 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               claimToken,
               installSession: true,
               operation: RemoteAuthWorkflowOperation.LOGIN,
-              signingPublicKey: alice.keys.signingPk,
-              signingSecretKey: alice.keys.signingSk,
+              rootKeys: {
+                recoveryPublicKey: alice.keys.rootRecoveryPk,
+                recoverySecretKey: alice.keys.rootRecoverySk,
+                signingPublicKey: alice.keys.rootSigningPk,
+                signingSecretKey: alice.keys.rootSigningSk,
+              },
+              signInOnly: true,
               userId: alice.userId,
             }).status,
           ),

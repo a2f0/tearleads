@@ -8,7 +8,6 @@
   "remoteAuthWorkflow": {
     "approveDevicePairing": "exclusive",
     "cancelDevicePairing": "concurrent",
-    "enrollDevice": "exclusive",
     "exportPairingSession": "local",
     "finishDevicePairing": "exclusive",
     "inspectDevicePairing": "concurrent",

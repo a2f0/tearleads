@@ -45,16 +45,9 @@ export interface EngineDatabaseCharacteristicsResult {
 }
 
 export interface EngineLocalOrganizationSummary {
+  readonly name: string | null;
   readonly organizationId: string;
-  readonly paused: boolean;
-  readonly profileDocumentId: string | null;
-  readonly memberGroupId: string | null;
-  readonly organizationStateVersion: number | null;
-  readonly organizationKeyEpoch: number | null;
-  readonly organizationMemberCount: number | null;
-  readonly containerCount: number;
-  readonly appliedCursor: string | null;
-  readonly updatedAt: string | null;
+  readonly rootContainerId: string | null;
 }
 
 export type EngineListAllDocumentsSort =
@@ -323,17 +316,38 @@ export interface EngineDismissLocalSyncNoticeResult {
   readonly dismissed: boolean;
 }
 
-export type EngineBlobThumbnailStatus = "ready" | "unrenderable";
+export type EngineBlobThumbnailStatus = "ready" | "unrenderable" | "retryable";
+
+export interface EngineRecordBlobThumbnailInput {
+  readonly storageKey: string;
+  readonly status: EngineBlobThumbnailStatus;
+  readonly mimeType: string | null;
+  readonly rendererVersion?: number;
+}
 
 export interface EngineBlobThumbnailRecord {
   readonly storageKey: string;
   readonly status: EngineBlobThumbnailStatus;
   readonly mimeType: string | null;
+  readonly rendererVersion: number;
+  readonly attemptCount: number;
+  readonly nextRetryAtMs: number | null;
+}
+
+export interface EngineClearBlobThumbnailsResult {
+  readonly clearedCount: number;
 }
 
 export interface EngineBlobThumbnailCandidate {
   readonly storageKey: string;
   readonly mimeType: string;
+  readonly byteLength: number;
+}
+
+export interface EngineListBlobsNeedingThumbnailsOptions {
+  readonly after?: string | null;
+  readonly limit?: number;
+  readonly rendererVersion?: number;
 }
 
 export interface EngineBlobsNeedingThumbnailsResult {
@@ -396,9 +410,7 @@ export interface EngineQueryMethods {
     input: EngineSetIdentityAccountBindingInput,
   ): EngineIdentityAccountBindingResult;
   getDatabaseCharacteristics(): EngineDatabaseCharacteristicsResult;
-  listLocalOrganizations(
-    requesterUserId?: string,
-  ): ReadonlyArray<EngineLocalOrganizationSummary>;
+  listLocalOrganizations(): ReadonlyArray<EngineLocalOrganizationSummary>;
   listAllDocuments(
     options?: EngineListAllDocumentsOptions,
   ): EngineListAllDocumentsResult;
@@ -437,16 +449,16 @@ export interface EngineQueryMethods {
   dismissLocalSyncNotice(id: string): EngineDismissLocalSyncNoticeResult;
   getBlobThumbnail(storageKey: string): EngineBlobThumbnailRecord | null;
   recordBlobThumbnail(
-    input: EngineBlobThumbnailRecord,
+    input: EngineRecordBlobThumbnailInput,
   ): EngineBlobThumbnailRecord;
   deleteBlobThumbnail(storageKey: string): {
     readonly storageKey: string;
     readonly deleted: boolean;
   };
-  listBlobsNeedingThumbnails(options?: {
-    readonly after?: string | null;
-    readonly limit?: number;
-  }): EngineBlobsNeedingThumbnailsResult;
+  clearBlobThumbnails(): EngineClearBlobThumbnailsResult;
+  listBlobsNeedingThumbnails(
+    options?: EngineListBlobsNeedingThumbnailsOptions,
+  ): EngineBlobsNeedingThumbnailsResult;
   listContactIdentityCandidates(
     options?: EngineListContactIdentityCandidatesOptions,
   ): ReadonlyArray<EngineContactIdentityCandidate>;
