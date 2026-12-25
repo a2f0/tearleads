@@ -23,12 +23,12 @@ use tearleads_proto::engine::v1::{
     ListLocalIntentsResponse, ListLocalOrganizationsRequest, ListLocalOrganizationsResponse,
     ListLocalSyncNoticesRequest, ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest,
     ListOrgSyncPausesResponse, ListSecurityIncidentsRequest, ListSecurityIncidentsResponse,
-    LocalOrganizationSummary, MeasureOrgDeviceDataUsageRequest, MeasureOrgDeviceDataUsageResponse,
-    OrgDeviceBlobsUsage, OrgDeviceDocumentUsageBreakdown, OrgDeviceDocumentsUsage,
-    PolicyJournalEmpty, PolicyJournalPending, PolicyJournalUnreadable,
-    RecordSecurityIncidentRequest, RecordSecurityIncidentResponse,
-    SetIdentityAccountBindingRequest, SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest,
-    SetOrgSyncPauseResponse, get_policy_journal_status_response,
+    MeasureOrgDeviceDataUsageRequest, MeasureOrgDeviceDataUsageResponse, OrgDeviceBlobsUsage,
+    OrgDeviceDocumentUsageBreakdown, OrgDeviceDocumentsUsage, PolicyJournalEmpty,
+    PolicyJournalPending, PolicyJournalUnreadable, RecordSecurityIncidentRequest,
+    RecordSecurityIncidentResponse, SetIdentityAccountBindingRequest,
+    SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest, SetOrgSyncPauseResponse,
+    get_policy_journal_status_response,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -37,7 +37,7 @@ use crate::commands_org::{
     RecordSecurityIncidentCoreInput, get_device_enrollment_core, list_local_intents_core,
     record_security_incident_core, set_org_sync_pause_core,
 };
-use crate::commands_org_read_model::{get_org_read_model_core, list_local_organizations_core};
+use crate::commands_org_read_model::get_org_read_model_core;
 use crate::commands_session_root::get_organization_root_core;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_containers_recovery::usize_to_u64;
@@ -51,6 +51,11 @@ use crate::proto_org_encode::{
     encode_local_sync_notice_proto, encode_org_read_model_proto, encode_security_incident_proto,
     encode_unreadable_reason_proto, encode_usage_category,
 };
+
+#[path = "commands_local_organizations.rs"]
+mod local_organizations;
+
+use local_organizations::list_local_organizations;
 
 fn require_non_empty_bytes<'a>(bytes: &'a [u8], field: &str) -> Result<&'a [u8], EngineProtoError> {
     if bytes.is_empty() {
@@ -120,27 +125,10 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
 
     fn list_local_organizations(
         &mut self,
-        request: ListLocalOrganizationsRequest,
+        _request: ListLocalOrganizationsRequest,
     ) -> Result<ListLocalOrganizationsResponse, Self::Error> {
-        let requester =
-            validate_opt_non_empty(request.requester_user_id.as_deref(), "requesterUserId")?;
-        let rows = list_local_organizations_core(self.host, requester)
-            .map_err(EngineProtoError::from_cmd_err)?;
-        let organizations = rows
-            .into_iter()
-            .map(|e| LocalOrganizationSummary {
-                organization_id: e.organization_id,
-                paused: e.paused,
-                profile_document_id: e.profile_document_id,
-                member_group_id: e.member_group_id,
-                organization_state_version: e.organization_state_version,
-                organization_key_epoch: e.organization_key_epoch,
-                organization_member_count: e.organization_member_count,
-                container_count: e.container_count,
-                applied_cursor: e.applied_cursor,
-                updated_at: e.updated_at,
-            })
-            .collect();
+        let organizations = list_local_organizations(self.host)
+            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
         Ok(ListLocalOrganizationsResponse { organizations })
     }
 

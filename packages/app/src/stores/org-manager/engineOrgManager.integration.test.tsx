@@ -117,7 +117,7 @@ test("Rust SQLite handles local organizations, org sync pauses, device data usag
         organizationId: "org-wasm-1",
       },
     });
-    const localOrgs = await listEngineLocalOrganizations(client, "user-wasm-1");
+    const localOrgs = await listEngineLocalOrganizations(client);
     expect(localOrgs.some((o) => o.organizationId === "org-wasm-1")).toBe(true);
 
     let pauseEvents = 0;

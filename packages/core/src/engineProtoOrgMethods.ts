@@ -97,11 +97,9 @@ function createOrgReadMethods(
         .listLocalIntents(buildListLocalIntentsRequest(options))
         .intents.map(mapLocalIntent);
     },
-    listLocalOrganizations(requesterUserId) {
+    listLocalOrganizations() {
       return mapLocalOrganizationsResponse(
-        clients.org.listLocalOrganizations(
-          requesterUserId !== undefined ? { requesterUserId } : {},
-        ),
+        clients.org.listLocalOrganizations({}),
       );
     },
     listLocalSyncNotices() {
@@ -224,11 +222,9 @@ function createAsyncOrgReadMethods(
       );
       return res.intents.map(mapLocalIntent);
     },
-    async listLocalOrganizations(requesterUserId) {
+    async listLocalOrganizations() {
       return mapLocalOrganizationsResponse(
-        await clients.org.listLocalOrganizations(
-          requesterUserId !== undefined ? { requesterUserId } : {},
-        ),
+        await clients.org.listLocalOrganizations({}),
       );
     },
     async listLocalSyncNotices() {

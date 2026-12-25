@@ -45,16 +45,9 @@ export interface EngineDatabaseCharacteristicsResult {
 }
 
 export interface EngineLocalOrganizationSummary {
+  readonly name: string | null;
   readonly organizationId: string;
-  readonly paused: boolean;
-  readonly profileDocumentId: string | null;
-  readonly memberGroupId: string | null;
-  readonly organizationStateVersion: number | null;
-  readonly organizationKeyEpoch: number | null;
-  readonly organizationMemberCount: number | null;
-  readonly containerCount: number;
-  readonly appliedCursor: string | null;
-  readonly updatedAt: string | null;
+  readonly rootContainerId: string | null;
 }
 
 export type EngineListAllDocumentsSort =
@@ -417,9 +410,7 @@ export interface EngineQueryMethods {
     input: EngineSetIdentityAccountBindingInput,
   ): EngineIdentityAccountBindingResult;
   getDatabaseCharacteristics(): EngineDatabaseCharacteristicsResult;
-  listLocalOrganizations(
-    requesterUserId?: string,
-  ): ReadonlyArray<EngineLocalOrganizationSummary>;
+  listLocalOrganizations(): ReadonlyArray<EngineLocalOrganizationSummary>;
   listAllDocuments(
     options?: EngineListAllDocumentsOptions,
   ): EngineListAllDocumentsResult;

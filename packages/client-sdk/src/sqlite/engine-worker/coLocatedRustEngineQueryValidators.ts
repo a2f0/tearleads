@@ -212,7 +212,7 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     (obj) => isValidIdentityBindingInput(prop(obj, "input")),
   ],
   ["getDatabaseCharacteristics", () => true],
-  ["listLocalOrganizations", (obj) => isOptStr(prop(obj, "requesterUserId"))],
+  ["listLocalOrganizations", () => true],
   [
     "listAllDocuments",
     (obj) => {

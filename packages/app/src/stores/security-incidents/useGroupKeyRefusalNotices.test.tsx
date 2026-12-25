@@ -95,7 +95,6 @@ function createDevice() {
       kind: "allDocuments",
       result: { documents: contacts, shards: [], totalCount: contacts.length },
     }))
-    .set("listContainers", () => ({ containers: [], kind: "containers" }))
     .set("listLocalOrganizations", () => ({
       kind: "localOrganizations",
       organizations: [],

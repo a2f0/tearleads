@@ -62,7 +62,7 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
         },
         method: "getOrganizationRoot",
       },
-      { id: 5, method: "listLocalOrganizations", requesterUserId: "u-1" },
+      { id: 5, method: "listLocalOrganizations" },
       {
         id: 6,
         method: "listAllDocuments",

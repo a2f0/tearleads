@@ -59,7 +59,7 @@ pub(crate) fn exec_sql(host: &NativeCallbackHost, sql: &str, bindings: Vec<SqlVa
 }
 
 #[test]
-fn bootstrap_local_root_characteristics_and_local_orgs() {
+fn bootstrap_local_root_and_characteristics() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
     let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
@@ -111,16 +111,6 @@ fn bootstrap_local_root_characteristics_and_local_orgs() {
             "shadow table leaked: {name}"
         );
     }
-
-    let orgs = call_ok(&host, &mut state, "listLocalOrganizations", &json!({}));
-    let local_org = orgs["organizations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|o| o["organizationId"] == "org-local")
-        .expect("expected org-local");
-    assert_eq!(local_org["containerCount"], 1);
-    assert_eq!(local_org["paused"], false);
 }
 
 #[test]

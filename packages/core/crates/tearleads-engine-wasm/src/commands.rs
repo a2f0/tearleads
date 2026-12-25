@@ -43,7 +43,7 @@ use crate::{
         cmd_list_org_sync_pauses, cmd_list_security_incidents, cmd_record_security_incident,
         cmd_set_org_sync_pause,
     },
-    commands_org_read_model::{cmd_get_org_read_model, cmd_list_local_organizations},
+    commands_org_read_model::cmd_get_org_read_model,
     commands_pending_writes::json::{cmd_dismiss_local_sync_notice, cmd_list_pending_writes},
     commands_projection::{
         cmd_discard_recovery_folder, cmd_inspect_document_blame, cmd_list_pending_downloads,
@@ -231,7 +231,6 @@ fn dispatch_host_param_method<H: EngineHostCallbacks>(
     let handler: HostParamHandler<H> = match method {
         "getBoundUserId" => cmd_get_bound_user_id,
         "setIdentityAccountBinding" => cmd_set_identity_account_binding,
-        "listLocalOrganizations" => cmd_list_local_organizations,
         "listAllDocuments" => cmd_list_all_documents,
         "loadDocumentSummary" => cmd_load_document_summary,
         "searchDocuments" => cmd_search_documents,

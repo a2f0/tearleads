@@ -135,10 +135,10 @@ function dispatchIdentityOrQuery<M extends DispatchMode>(
         kind: "databaseCharacteristics",
       }));
     case "listLocalOrganizations":
-      return finish(
-        engine.listLocalOrganizations(request.requesterUserId),
-        (organizations) => ({ kind: "localOrganizations", organizations }),
-      );
+      return finish(engine.listLocalOrganizations(), (organizations) => ({
+        kind: "localOrganizations",
+        organizations,
+      }));
     case "loadDocumentSummary":
       return finish(
         engine.loadDocumentSummary(
