@@ -133,6 +133,28 @@ fn blob_thumbnails_late_retryable_does_not_clobber_settled_and_mark_non_ready() 
     assert_eq!(late_unrenderable, settled);
     assert_eq!(get_blob_thumbnail(&mut db, "k-pdf").unwrap(), Some(settled));
 
+    // A newer renderer version (v2) retrying a v1 unrenderable row starts a fresh retry budget.
+    let v2_retry = record_blob_thumbnail_outcome(
+        &mut db,
+        "k-pdf",
+        BlobThumbnailStatus::Retryable,
+        None,
+        2,
+        1_015,
+    )
+    .unwrap();
+    assert_eq!(v2_retry.status, BlobThumbnailStatus::Retryable);
+    assert_eq!(v2_retry.renderer_version, 2);
+    assert_eq!(v2_retry.attempt_count, 1);
+    assert_eq!(
+        v2_retry.next_retry_at_ms,
+        Some(1_015 + THUMBNAIL_RETRY_DELAYS_MS[0])
+    );
+    assert_eq!(
+        count_blobs_needing_thumbnails(&mut db, 2, 1_016).unwrap(),
+        0
+    );
+
     // Late retryable under same or older version does not clobber ready.
     let ready = record_blob_thumbnail_outcome(
         &mut db,
@@ -195,6 +217,17 @@ fn blob_thumbnails_older_renderer_version_never_overwrites_newer_row() {
     )
     .unwrap();
     assert_eq!(v2_retry.attempt_count, 2);
+    // An older renderer (v1) must not see a due v2 retryable row as a candidate.
+    assert_eq!(
+        count_blobs_needing_thumbnails(&mut db, 1, 2_000 + THUMBNAIL_RETRY_DELAYS_MS[1] + 1)
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        count_blobs_needing_thumbnails(&mut db, 2, 2_000 + THUMBNAIL_RETRY_DELAYS_MS[1] + 1)
+            .unwrap(),
+        1
+    );
 
     // Older version 1 outcomes (Retryable, Ready, Unrenderable) are all ignored.
     for (status, mime) in [

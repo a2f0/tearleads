@@ -178,10 +178,9 @@ pub fn record_blob_thumbnail_outcome<S: StoragePort + ?Sized>(
         },
         BlobThumbnailStatus::Retryable => {
             if let Some(prev) = previous.as_ref()
-                && matches!(
-                    prev.status,
-                    BlobThumbnailStatus::Ready | BlobThumbnailStatus::Unrenderable
-                )
+                && (prev.status == BlobThumbnailStatus::Ready
+                    || (prev.status == BlobThumbnailStatus::Unrenderable
+                        && prev.renderer_version == renderer_version))
             {
                 return Ok(prev.clone());
             }
@@ -348,6 +347,7 @@ const CANDIDATES_FROM: &str = r#"
     AND (
       thumbnail.storage_key IS NULL
       OR (thumbnail.status = 'retryable'
+          AND thumbnail.renderer_version <= ?2
           AND (thumbnail.next_retry_at_ms IS NULL
                OR thumbnail.next_retry_at_ms <= ?1
                OR thumbnail.renderer_version < ?2))
