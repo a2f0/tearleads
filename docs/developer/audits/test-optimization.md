@@ -46,7 +46,7 @@ identify leads, not elapsed time. The known expensive files are:
   [`src/mini-apps/notes`](../../../packages/app/src/mini-apps/notes/), and the
   `DualPaneProvider.*.test.tsx` files under
   [`src/shell/pane/tests`](../../../packages/app/src/shell/pane/tests/), the
-  slowest of which takes 38 s.
+  slowest of which took 38 s until it was replaced by cheaper tests.
 
 Some of that cost is deliberate:
 
@@ -216,8 +216,8 @@ Some of that cost is deliberate:
   | --- | --- | --- | --- | --- |
   | `src/shell/pane/tests` (66 files) | 205-211 s | 389-399 s | 165-175 s | 283-300 s |
   | `DualPaneProvider.recoveredNoteBackspace` (since moved to the simulator) | 56-76 s | 66-85 s | 45-46 s | 52-53 s |
-  | `DualPaneProvider.groups` | 27 s | 35-36 s | 21-22 s | 27 s |
-  | `DualPaneProvider.miniAppWrites` | 25 s | 26-27 s | 22-23 s | 22 s |
+  | `DualPaneProvider.groups` (since replaced by cheaper tests) | 27 s | 35-36 s | 21-22 s | 27 s |
+  | `DualPaneProvider.miniAppWrites` (since replaced by cheaper tests) | 25 s | 26-27 s | 22-23 s | 22 s |
   | `DualPaneProvider.sharing` | 16-17 s | 23-25 s | 12 s | 18 s |
 
   `PaneRestartRequestVolume` reads SQL beside its live engine and stays on the
@@ -283,8 +283,10 @@ Two bob-and-alice shards are still enough, although the files sum to 3,272 s, up
 from 1,873 s. In run 51607323069 their jobs took 443 and 343 s, and the longest
 job, the Rust core, 2,153 s.
 
-The 32 `DualPaneProvider` files of the app take 290 s, the slowest 38 s. The cut
-puts 12 of them in the middle shard and 20 in the last one.
+The 32 `DualPaneProvider` files of the app took 290 s, the slowest 38 s. The cut
+put 12 of them in the middle shard and 20 in the last one. Nine of those files,
+the slowest among them, are gone since: cheaper tests of the engine, the SDK, and
+the app check the same rules.
 
 The client SDK suite runs whole. Its 166 files sum to 23 s of cases. When it had
 94 files and 9 s, it was still cut in two, and in two nightly runs each of its
@@ -307,22 +309,22 @@ Widen a suspected race in an untracked probe copy (for example, delay the
 follow-up query) and log the state transitions; the failure may be a product
 bug the test correctly detected.
 
-- [`DualPaneProvider.sameIdentity.test.tsx`](../../../packages/app/src/shell/pane/tests/DualPaneProvider.sameIdentity.test.tsx)
-  exposed one: a recovered pane's Explorer tree reloads from empty, through a
-  root-only list, to the identity's containers.
+- `DualPaneProvider.sameIdentity`, since replaced by cheaper tests, exposed one:
+  a recovered pane's Explorer tree reloads from empty, through a root-only list,
+  to the identity's containers.
   [`useExplorerSelection`](../../../packages/app/src/mini-apps/explorer/hooks/useExplorerSelection.ts)
   therefore remembers the slot of a vanished device-local system container until
   exactly one node has it, stops following on an ambiguous slot, and lets any
-  explicit selection cancel it. Because the reload can still remove the table
-  briefly, `expectSingleYouContact` reads the user-ID button from the snapshot
-  that satisfied its wait instead of querying again.
+  explicit selection cancel it. The reload can still remove the table briefly,
+  so a test reads a row from the snapshot that satisfied its wait instead of
+  querying again.
 - [`SystemMonitorRequests.restore.test.tsx`](../../../packages/app/src/mini-apps/system-monitor/requests/SystemMonitorRequests.restore.test.tsx)
   waits until neither identity has a request in flight and reads the client
   totals and proxied request count from that same snapshot. The runtime settle
   point tracks proxied traffic and quiet time, while the client counts a request
   until its response resolves, so Explorer queries could still be in flight
   right after settling.
-- An unexplained failure mode in the same-identity file,
+- An unexplained failure mode in the same-identity file above,
   `Primary session did not materialize the new organization profile name`,
   failed CI twice, both on `main` on 2026-10-14, and in no failed or retried
   CI attempt among the roughly 370 runs since. Neither log shows
@@ -331,8 +333,10 @@ bug the test correctly detected.
   file's own log section holds only the timeout, React's act-environment
   warnings, and a DOM dump truncated before the organization selector. On
   current `main` the file passed 50 of 50 local runs (20 alone, 30 in six
-  concurrent loops). If it returns, capture the selector's options and the
-  organization runtime state at the timeout.
+  concurrent loops). The end of
+  [`organizationProfileDevices.test.ts`](../../../packages/bob-and-alice/src/scenarios/organizationProfileDevices.test.ts)
+  waits for such a name now. If that fails, capture what the device lists and
+  whether it has the profile document.
 - [`waitForBusyPaint.test.ts`](../../../packages/app/src/components/mini-app/overlays/waitForBusyPaint.test.ts)
   raced real timers against the 100 ms paint fallback: under eight CPU burners
   its 10 ms sleep overran the fallback in 1 of 50 runs, and a 1,000 ms

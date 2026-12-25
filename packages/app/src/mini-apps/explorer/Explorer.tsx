@@ -26,7 +26,6 @@ import {
   BlobPickProvider,
   useBlobPick,
 } from "../shared/blob-pick/BlobPickProvider";
-import { useMiniAppBusActions } from "../shared/bus/bus";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
 import { ExplorerContextMenuLayer } from "./context-menu/ExplorerContextMenuLayer";
 import type { ExplorerAttributionUserLabelResolver } from "./detail/attributionDisplay";
@@ -41,10 +40,14 @@ import type { ExplorerAttributionProfileHydrationRequester } from "./hooks/explo
 import { useExplorerDocumentDownload } from "./hooks/useExplorerDocumentDownload";
 import { useExplorerModel } from "./hooks/useExplorerModel";
 import { useExplorerOrganizationPresentation } from "./hooks/useExplorerOrganizationPresentation";
-import { usePeerShareAdmission } from "./hooks/usePeerShareAdmission";
 import { EXPLORER_LABELS } from "./labels";
 import { ExplorerModalLayer } from "./modal/view";
 import { ExplorerPurgeProgressModal } from "./purge-progress/ExplorerPurgeProgressModal";
+import {
+  type ExplorerGrantOrgManagerTarget,
+  useOpenGrantInOrgManager,
+} from "./shared/useOpenGrantInOrgManager";
+import { usePeerShareAdmission } from "./shared/usePeerShareAdmission";
 import { useExplorerRefreshMenuItems } from "./toolbar/useExplorerRefreshMenuItems";
 import { useExplorerSearchBridge } from "./toolbar/useExplorerSearchBridge";
 import { useExplorerToolbarUpload } from "./toolbar/useExplorerToolbarUpload";
@@ -54,38 +57,6 @@ import "./Explorer.css";
 // Keep root-tree catch-up once per identity/database scope across responsive
 // Explorer remounts; a real scope switch rotates the weakly held marker.
 const catchupCompletedScopes = new WeakSet<DomainScope>();
-
-interface ExplorerGrantOrgManagerTarget {
-  containerId: string;
-  subjectId: string;
-  subjectType: "group" | "user";
-}
-
-function useOpenGrantInOrgManager() {
-  const { openMiniApp } = useMiniAppBusActions();
-
-  return useCallback(
-    (
-      grant: ExplorerGrantOrgManagerTarget,
-      position?: MiniAppWindowPosition,
-    ) => {
-      openMiniApp({
-        appId: "org-manager",
-        message: {
-          appId: "org-manager",
-          containerId: grant.containerId,
-          subjectId: grant.subjectId,
-          subjectType: grant.subjectType,
-          type: "open-grant",
-        },
-        // org-manager derives the grant route from this message, keeping
-        // Explorer free of org-manager's route formatter.
-        ...(position ? { position } : {}),
-      });
-    },
-    [openMiniApp],
-  );
-}
 
 type ExplorerModel = ReturnType<typeof useExplorerModel>;
 

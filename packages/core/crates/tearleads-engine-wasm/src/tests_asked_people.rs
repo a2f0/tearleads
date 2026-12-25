@@ -145,11 +145,15 @@ impl Device {
         };
         device.reconnect();
         seed_synced_note(&device.host, &mut device.state, NOTE, "first");
-        let session =
-            json!({ "appKind": "documents", "localId": NOTE, "runtimePeerSeed": RUNTIME_SEED });
-        let _ = device.call("openDocumentSession", &session);
-        device.run();
+        device.open(NOTE);
         device
+    }
+
+    fn open(&mut self, local_id: &str) {
+        let session =
+            json!({ "appKind": "documents", "localId": local_id, "runtimePeerSeed": RUNTIME_SEED });
+        let _ = self.call("openDocumentSession", &session);
+        self.run();
     }
 
     fn call(&mut self, method: &str, params: &Value) -> Value {
@@ -223,7 +227,7 @@ impl Device {
             path if path.starts_with("/auth/device-states/") => {
                 self.bob.server.handle("GET", path, &Value::Null)
             }
-            path if path.ends_with(&format!("/{DOC_ID}/sync")) => {
+            path if path.ends_with("/sync") => {
                 let updates = body["outgoingUpdates"].as_array().unwrap().iter();
                 let stored = updates.map(|update| update["id"].as_str().unwrap().to_owned());
                 (200, empty_sync_ok_response(&stored.collect::<Vec<_>>()))
@@ -241,20 +245,22 @@ impl Device {
         self.call("syncOnWsFrame", &json!({ "text": frame.to_string() }))
     }
 
+    fn edit(&mut self, local_id: &str, text: &str) {
+        let edit = json!({
+            "localId": local_id, "commitMode": "immediate",
+            "edit": { "kind": "setText", "text": text },
+        });
+        let _ = self.call("applyDocumentSessionEdit", &edit);
+        self.run();
+    }
+
     /// Writes once more, and returns how often the server was asked for Bob's devices.
     fn write(&mut self, write: Write) -> usize {
         let before = self.requests.len();
         self.notes_made += 1;
         let text = format!("text {}", self.notes_made);
         match write {
-            Write::Edit => {
-                let edit = json!({
-                    "localId": NOTE, "commitMode": "immediate",
-                    "edit": { "kind": "setText", "text": text },
-                });
-                let _ = self.call("applyDocumentSessionEdit", &edit);
-                self.run();
-            }
+            Write::Edit => self.edit(NOTE, &text),
             Write::NewNote => {
                 let note = json!({
                     "localId": text, "containerId": CTR_ID, "organizationId": ORG_ID,
@@ -326,4 +332,22 @@ fn a_new_note_goes_out_however_many_people_are_in_the_folder() {
         let made = sent.iter().filter(|path| *path == "/documents");
         assert_eq!(made.count(), 1, "{sent:?}");
     }
+}
+
+/// What is typed after that goes to the document that the server has.
+#[test]
+fn a_new_note_is_made_once_however_often_it_is_edited() {
+    let mut device = Device::new();
+    device.takes_new_notes = true;
+    let before = device.requests.len();
+    let _ = device.write(Write::NewNote);
+    let note = format!("text {}", device.notes_made);
+    device.open(&note);
+    for text in ["more", "and more"] {
+        device.edit(&note, text);
+    }
+    let sent = &device.requests[before..];
+    let made = sent.iter().filter(|path| *path == "/documents").count();
+    let edits = sent.iter().filter(|path| path.ends_with("/sync")).count();
+    assert_eq!((made, edits), (1, 2), "{sent:?}");
 }

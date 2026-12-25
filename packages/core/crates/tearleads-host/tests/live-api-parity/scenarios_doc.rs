@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, get_document_projection,
 };
@@ -197,6 +198,12 @@ pub fn run_multi_device_crdt_and_conflict_scenario(provision: &ProvisionData) {
     let bob_share_fx = bob.poll_ws_until(Duration::from_secs(5), |fx, _| fx.crawl_root_lane);
     assert!(bob_share_fx.crawl_root_lane);
     bob.drain_sync();
+    // It is listed although he never asked for it.
+    assert!(
+        get_container(bob.store.db_mut(), &folder_id)
+            .unwrap()
+            .is_some()
+    );
 
     let (local_id_a1, doc_id) = alice1.create_synced_note(
         &folder_id,
