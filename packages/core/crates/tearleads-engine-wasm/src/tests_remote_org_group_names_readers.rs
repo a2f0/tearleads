@@ -7,7 +7,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use super::names::{cached_group, folder_shared_with, metadata_folder};
 use super::recipients::{PHONE_ID, pin_identity};
 use super::*;
-use crate::tests_child_projection_fixtures::Reader;
+use crate::tests_child_projection_fixtures::{Reader, build_container_with_key};
 
 #[path = "tests_remote_org_group_office.rs"]
 mod office;
@@ -220,8 +220,22 @@ fn nobody_is_looked_up_for_a_state_that_no_admin_signed() {
     BOB_ID.clone_into(&mut stranger.author.signer_user_id);
     stranger.author.signer_device_id = format!("device:{PHONE_ID}:{}", "a".repeat(64));
     // With another key than the folder has now.
-    office.groups.host.start_rng_at(3_000_000);
-    let stray = metadata_folder(&office.groups.host, &stranger, &[]).bundle;
+    let host = &office.groups.host;
+    let [admins, members] = [ADMIN_GRP, MEMBER_GRP].map(|id| cached_group(host, id));
+    let stray = build_container_with_key(
+        &mut HostRng::new(host),
+        [0x7A; 32],
+        ORG_ID,
+        FOLDER_ID,
+        None,
+        Some(&metadata_slot(ORG_ID)),
+        &stranger.author,
+        &[
+            Reader::Group(&admins, "admin"),
+            Reader::Group(&members, "read"),
+        ],
+    );
+    let stray = stray.bundle;
     let mut folder = office.folder();
     assert_ne!(stray["state"]["containerKeyEpochId"], key_of(&folder));
     folder["containerKeks"][0]["containerManifestHistory"] = json!([stray]);
