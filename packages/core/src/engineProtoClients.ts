@@ -15,6 +15,10 @@ import {
   createEngineDocumentServiceClient,
 } from "./generated/tearleads/engine/v1/documents_client";
 import {
+  createAsyncEngineIdentityServiceClient,
+  createEngineIdentityServiceClient,
+} from "./generated/tearleads/engine/v1/identity_client";
+import {
   createAsyncEngineOrgServiceClient,
   createEngineOrgServiceClient,
 } from "./generated/tearleads/engine/v1/org_client";
@@ -99,6 +103,7 @@ export function createEngineProtoClients(transport: CoreWasmTransport) {
     blobs: createEngineBlobServiceClient(transport),
     containers: createEngineContainerServiceClient(transport),
     documents: createEngineDocumentServiceClient(transport),
+    identity: createEngineIdentityServiceClient(transport),
     org: createEngineOrgServiceClient(transport),
     queries: createEngineQueryServiceClient(transport),
     remote: createEngineRemoteWorkflowServiceClient(transport),
@@ -130,6 +135,7 @@ export function createAsyncEngineProtoClients(transport: CoreAsyncTransport) {
     blobs: createAsyncEngineBlobServiceClient(transport),
     containers: createAsyncEngineContainerServiceClient(transport),
     documents: createAsyncEngineDocumentServiceClient(transport),
+    identity: createAsyncEngineIdentityServiceClient(transport),
     org: createAsyncEngineOrgServiceClient(transport),
     queries: createAsyncEngineQueryServiceClient(transport),
     remote: createAsyncEngineRemoteWorkflowServiceClient(transport),
