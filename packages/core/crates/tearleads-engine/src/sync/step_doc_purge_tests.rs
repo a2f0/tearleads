@@ -149,12 +149,14 @@ fn a_restored_device_reads_the_team_again_before_a_new_person_may_delete() {
     assert!(world.reads_of(POLICY) > 0, "{:?}", world.asked);
 }
 
-/// The row of the note comes with the file and names its head. The new device has verified
-/// nothing of it, so it needs the whole history.
+/// The row of the note comes with the file and names its last state. The new device has
+/// verified nothing of it, so it needs the states before that one too, and the server
+/// leaves those out if the device names the last one.
 #[test]
 fn a_note_out_of_a_backup_goes_from_a_new_device() {
     let mut world = World::new();
     world.trust(&CAROL_);
+    world.move_note(&CAROL_, TRASH);
     world.sync_note();
     let head = world.head_of_note();
     let _ = world
@@ -168,7 +170,6 @@ fn a_note_out_of_a_backup_goes_from_a_new_device() {
     forget(&mut world, "access_manifest_checkpoints", "true");
     file.restore_onto(&mut world.db).unwrap();
     world.restart();
-    world.move_note(&CAROL_, TRASH);
     world.delete_note(&CAROL_);
     assert!(world.ask_for_proof().is_err(), "no folder is known yet");
     assert!(world.has_note());

@@ -7,7 +7,9 @@ use tearleads_client::repos::checkpoints::{
     get_principal_policy_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
-use tearleads_client::repos::restored_checkpoints::RESTORED_CHECKPOINT_CONTRADICTED;
+use tearleads_client::repos::restored_checkpoints::{
+    RESTORED_CHECKPOINT_CONTRADICTED, list_restored_checkpoints,
+};
 
 use super::*;
 use crate::tests_remote_mutations_fixtures::build_doc_create_ack;
@@ -38,6 +40,13 @@ fn verified_epoch(host: &NativeCallbackHost) -> Option<i64> {
     let storage = &mut HostStoragePort::new(host);
     let known = get_access_manifest_checkpoint(storage, "container", ORG_ID, ROOT_ID);
     known.unwrap().map(|known| known.epoch)
+}
+
+/// What a restored file says about the root folder, and nothing has settled yet.
+fn open_claims(host: &NativeCallbackHost) -> usize {
+    let storage = &mut HostStoragePort::new(host);
+    let open = list_restored_checkpoints(storage, "container", ROOT_ID);
+    open.unwrap().len()
 }
 
 fn incidents(host: &NativeCallbackHost) -> Vec<SecurityIncidentRecord> {
@@ -87,10 +96,12 @@ fn a_file_that_is_ahead_of_the_server_does_not_stop_the_sync() {
     for (note, known) in [("note-1", None), ("note-2", Some(1))] {
         file.restore_onto(&host);
         assert_eq!(verified_epoch(&host), known, "{note}");
+        assert_eq!(open_claims(&host), 1, "{note}");
 
         let mut state = start_authed_engine(&host, &actor, true);
         assert!(is_note_sent(&host, &mut state, &root, note), "{note}");
         assert_eq!(verified_epoch(&host), Some(1), "{note}");
+        assert_eq!(open_claims(&host), 0, "{note}");
         let [incident] = &incidents(&host)[..] else {
             panic!("{note}: {:?}", incidents(&host));
         };
