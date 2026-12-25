@@ -314,12 +314,19 @@ pub(crate) fn list_item_window<H: EngineHostCallbacks>(
         });
     }
 
+    let doc_ids: Vec<String> = page
+        .iter()
+        .filter(|it| it.folder.is_none())
+        .map(|it| it.id.clone())
+        .collect();
     let mut ids: Vec<String> = page.iter().map(|it| it.id.clone()).collect();
     let mut documents = StringMap::new();
-    let these = "p.local_id IN (SELECT value FROM json_each(?1))";
-    for document in list_summaries(storage, these, &json_array(&ids))? {
-        ids.extend(document.document_id.clone());
-        let _ = documents.insert(document.local_id.clone(), document);
+    if !doc_ids.is_empty() {
+        let these = "p.local_id IN (SELECT value FROM json_each(?1))";
+        for document in list_summaries(storage, these, &json_array(&doc_ids))? {
+            ids.extend(document.document_id.clone());
+            let _ = documents.insert(document.local_id.clone(), document);
+        }
     }
     let folders: Vec<_> = page.iter().filter_map(|it| it.folder.clone()).collect();
     let mut folders = build_container_summaries(storage, &folders, cache)?.into_iter();

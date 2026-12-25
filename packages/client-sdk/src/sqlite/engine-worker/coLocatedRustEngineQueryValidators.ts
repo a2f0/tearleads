@@ -70,12 +70,12 @@ function isOptPosInt(value: unknown): boolean {
   );
 }
 
-function isNonNegInt(value: unknown): boolean {
+function isNonNegInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isUint32(value: unknown): boolean {
-  return isNonNegInt(value) && (value as number) <= 0xffff_ffff;
+  return isNonNegInt(value) && value <= 0xffff_ffff;
 }
 
 function isOptNonNegInt(value: unknown): boolean {

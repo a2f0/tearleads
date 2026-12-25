@@ -28,7 +28,8 @@ export function buildListItemWindowRequest(input: EngineListItemWindowInput) {
   return {
     accessibleOrganizationIds: [...(input.accessibleOrganizationIds ?? [])],
     ...(input.containerId !== null ? { containerId: input.containerId } : {}),
-    ...(input.currentOrganizationId
+    ...(input.currentOrganizationId !== undefined &&
+    input.currentOrganizationId !== null
       ? { currentOrganizationId: input.currentOrganizationId }
       : {}),
     descending: input.sort.direction === "desc",
