@@ -11,7 +11,7 @@ use super::{ContainerPath, EventEvidence};
 use crate::keying::enums::{AccessEventType, AccessObjectKind};
 use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::reader::assert_exact_keys;
-use crate::keying::{Draft, JsValue, KeyingResult, KeyingVerificationCode, refuse};
+use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
 const EVENT: TerminalEvent = TerminalEvent::CONTAINER_DELETE;
 
@@ -35,19 +35,6 @@ impl<'t> ContainerDeleteAccessEventBody<'t> {
         Ok(Self {
             authorizing_container_manifest_hashes: EVENT.read_path(record)?,
         })
-    }
-
-    /// The body as the serializer takes it.
-    #[must_use]
-    pub fn draft(&self) -> Draft<'t> {
-        let hashes = self.authorizing_container_manifest_hashes.clone();
-        Draft::object([
-            (AUTHORIZING_PATH, hashes.into()),
-            (
-                "eventType",
-                AccessEventType::ContainerDelete.as_str().into(),
-            ),
-        ])
     }
 }
 
