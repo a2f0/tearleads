@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { createEngineClient } from "@tearleads/client-sdk";
-import { logoutRemoteViaEngine } from "@tearleads/client-sdk/engine-workflows";
+import {
+  logoutRemoteViaEngine,
+  WorkflowTimeoutError,
+} from "@tearleads/client-sdk/engine-workflows";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
@@ -277,9 +280,13 @@ test("logoutRemoteViaEngine handles revoke failure fallback, serverMayHaveCommit
 test("logoutRemoteViaEngine cancels timed-out revoke via syncLogout(revokeSession: true) and keeps outcome unconfirmed", async () => {
   const { tearleads } = await createPairedTestTearleads();
   try {
-    for (const syncLogoutRejects of [false, true]) {
+    for (const { syncLogoutRejects, workflowTimesOutFirst } of [
+      { syncLogoutRejects: false, workflowTimesOutFirst: false },
+      { syncLogoutRejects: true, workflowTimesOutFirst: false },
+      { syncLogoutRejects: false, workflowTimesOutFirst: true },
+    ]) {
       tearleads.session.setContext({
-        authToken: `tok-timeout-${String(syncLogoutRejects)}`,
+        authToken: `tok-${syncLogoutRejects}-${workflowTimesOutFirst}`,
         isAuthenticated: true,
         userId: "user-paired",
       });
@@ -316,6 +323,9 @@ test("logoutRemoteViaEngine cancels timed-out revoke via syncLogout(revokeSessio
             };
           }
           if (command.method === "remoteAuthWorkflow") {
+            if (workflowTimesOutFirst) {
+              throw new WorkflowTimeoutError(command.input.operation, 39);
+            }
             return {
               kind: "syncStatus",
               status: makeBaseSyncStatus({ pendingHttpRequestId: 901 }),
