@@ -166,7 +166,7 @@ fn a_structural_lane_that_keeps_failing_waits_alone_and_goes_first_when_due() {
         while let Some(lane) = lanes.admit_next(now_ms) {
             if lane.kind == SyncLaneKind::LocalIntents {
                 assert_eq!(started.len(), 0, "{now_ms} ms: it goes first");
-                lanes.settle_failure(&lane.key, lane.token, now_ms, true);
+                let _ = lanes.settle_failure(&lane.key, lane.token, now_ms, true);
                 tries.push(now_ms);
             } else {
                 lanes.settle_success(&lane.key, lane.token);
@@ -458,7 +458,7 @@ fn queued_document_and_attachment_syncs_filter_to_runnable_idle_lanes() {
     sched.request_immediate(admitted.kind.clone(), None);
     assert!(sched.queued_document_syncs().contains(&active_pair));
 
-    sched.settle_failure(&admitted.key, admitted.token, 100, true);
+    let _ = sched.settle_failure(&admitted.key, admitted.token, 100, true);
     assert!(!sched.queued_document_syncs().contains(&active_pair));
     sched.clear_backoff(&admitted.key);
     assert!(sched.queued_document_syncs().contains(&active_pair));

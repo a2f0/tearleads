@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   ITEM_MUTATION_NAMES,
   ITEM_MUTATIONS,
@@ -48,8 +48,8 @@ test("an empty batch is empty and never reaches the core", () => {
   expect(core.counts()).toEqual({ single: 0, batch: 0, batched: [] });
 });
 
-test("every item is decided as verify decides it alone, in any mix and order", () => {
-  fc.assert(
+test("every item is decided as verify decides it alone, in any mix and order", async () => {
+  await fc.assert(
     fc.property(fc.array(itemArb, { maxLength: 40 }), (items) => {
       expect(verifyBatch(items)).toEqual(sequential(items));
     }),

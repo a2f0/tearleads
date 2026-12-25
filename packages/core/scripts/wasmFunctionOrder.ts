@@ -19,14 +19,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { orderBySimilarity } from "./wasmFunctionSimilarity";
 import {
-  BinaryReader,
+  concatBytes,
   encodeVarUint32,
+  nameSubsectionsStart,
   parseCodeBodies,
-  parseFunctionNameSubsection,
   parseImportCounts,
+  readFunctionNames,
   readSections,
   WASM_MAGIC,
   type WasmSection,
+  withLength,
 } from "./wasmSectionReader";
 
 /** Separates a position from the original name. No Rust symbol contains it. */
@@ -38,44 +40,6 @@ const SECTION_CUSTOM = 0;
 const SECTION_IMPORT = 2;
 const SECTION_CODE = 10;
 
-/** Returns where the subsections of a `name` section start, or `null`. */
-function nameSubsectionsStart(
-  bytes: Uint8Array,
-  section: WasmSection,
-): number | null {
-  if (section.id !== SECTION_CUSTOM) return null;
-  const reader = new BinaryReader(bytes, section.payloadStart, section.end);
-  return reader.readString() === "name" ? reader.position : null;
-}
-
-function readFunctionNames(
-  bytes: Uint8Array,
-  sections: readonly WasmSection[],
-): Map<number, string> {
-  for (const section of sections) {
-    const start = nameSubsectionsStart(bytes, section);
-    if (start !== null) {
-      return parseFunctionNameSubsection(bytes, start, section.end);
-    }
-  }
-  return new Map();
-}
-
-function concat(parts: readonly Uint8Array[]): Uint8Array {
-  const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.byteLength;
-  }
-  return out;
-}
-
-function withLength(payload: Uint8Array): Uint8Array {
-  return concat([new Uint8Array(encodeVarUint32(payload.byteLength)), payload]);
-}
-
 /** Encodes a name section that holds function names only. */
 function encodeNameSection(names: ReadonlyMap<number, string>): Uint8Array {
   const encoder = new TextEncoder();
@@ -86,13 +50,13 @@ function encodeNameSection(names: ReadonlyMap<number, string>): Uint8Array {
       withLength(encoder.encode(name)),
     ]);
   const count = new Uint8Array(encodeVarUint32(names.size));
-  return concat([
+  return concatBytes([
     new Uint8Array([SECTION_CUSTOM]),
     withLength(
-      concat([
+      concatBytes([
         withLength(encoder.encode("name")),
         new Uint8Array([NAME_SUBSECTION_FUNCTIONS]),
-        withLength(concat([count, ...entries])),
+        withLength(concatBytes([count, ...entries])),
       ]),
     ),
   ]);
@@ -104,7 +68,7 @@ function replaceNames(
   sections: readonly WasmSection[],
   names: ReadonlyMap<number, string>,
 ): Uint8Array {
-  return concat([
+  return concatBytes([
     bytes.subarray(0, WASM_MAGIC.length),
     ...sections
       .filter((section) => nameSubsectionsStart(bytes, section) === null)

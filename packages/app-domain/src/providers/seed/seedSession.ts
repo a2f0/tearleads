@@ -8,9 +8,7 @@ import {
 const SEED_ABORT_MESSAGE = "Seeding was cancelled.";
 
 export type ExpectedSeedFailure =
-  | "verified purge"
-  | "recovered stale target"
-  | "refused stale bind";
+  "verified purge" | "recovered stale target" | "refused stale bind";
 
 export interface SeedTracer {
   event(message: string): void;

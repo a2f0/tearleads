@@ -45,7 +45,7 @@
     "react-dom": "catalog:react"
   },
   "devDependencies": {
-    "@sentry/cli": "3.8.2",
+    "@sentry/cli": "3.8.4",
     "@types/bun": "catalog:",
     "@types/react-dom": "catalog:react"
   }

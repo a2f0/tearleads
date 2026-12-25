@@ -7,8 +7,7 @@ import { PaymentRequiredErrorResponseSchema } from "../response/organizationBill
 export type HttpOperationMethod = "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
 export type JsonOperationMethod = HttpOperationMethod;
 export type HttpOperationMediaType =
-  | "application/json"
-  | "application/octet-stream";
+  "application/json" | "application/octet-stream";
 
 export interface RuntimeRefinement {
   readonly description: string;

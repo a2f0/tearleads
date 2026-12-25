@@ -7,12 +7,7 @@ import {
 } from "./epochDescriptors";
 
 export type StepVerdict =
-  | "improved"
-  | "regressed"
-  | "changed"
-  | "unchanged"
-  | "baseline"
-  | "missing";
+  "improved" | "regressed" | "changed" | "unchanged" | "baseline" | "missing";
 
 export interface TopApiRoute {
   readonly route: string;

@@ -43,10 +43,7 @@ export type EngineDocumentSessionState =
  * first write is to create it. The others say nothing of it.
  */
 export type EngineDocumentOpenFailure =
-  | "engine-lost"
-  | "missing"
-  | "refused"
-  | "unstored";
+  "engine-lost" | "missing" | "refused" | "unstored";
 
 export type EngineDocumentSessionEvent =
   | { readonly requestId: number; readonly type: "open-requested" }

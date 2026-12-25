@@ -42,7 +42,7 @@
  * already that tall; side by side, an id row grows to it and centres its line.
  */
 :root[data-navigation-mode="routed"]
-.mini-app-key-value-row:has(.mini-app-copy-value) {
+  .mini-app-key-value-row:has(.mini-app-copy-value) {
   position: relative;
   min-height: var(--control-height);
   align-content: center;

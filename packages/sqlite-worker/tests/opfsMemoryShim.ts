@@ -29,11 +29,7 @@ class NotFoundError extends Error {
 // `onCall` fires before every access-handle call, naming it, so a test can
 // count the calls a statement costs.
 export type OpfsAccessHandleCall =
-  | "read"
-  | "write"
-  | "truncate"
-  | "getSize"
-  | "flush";
+  "read" | "write" | "truncate" | "getSize" | "flush";
 
 export const opfsInstrumentation: {
   onFlush: (() => void) | null;

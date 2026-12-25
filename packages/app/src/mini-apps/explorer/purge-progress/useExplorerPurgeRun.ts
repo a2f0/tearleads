@@ -20,11 +20,7 @@ export type ExplorerPurgeRunKind = "container" | "empty-trash";
 // prefix was destroyed), failed (offline, or some items could not be deleted), or
 // unanswered (nobody waits for it any longer, and the engine may still delete).
 export type ExplorerPurgeRunStatus =
-  | "running"
-  | "done"
-  | "cancelled"
-  | "failed"
-  | "unanswered";
+  "running" | "done" | "cancelled" | "failed" | "unanswered";
 
 export interface ExplorerPurgeRunState {
   error: string | null;

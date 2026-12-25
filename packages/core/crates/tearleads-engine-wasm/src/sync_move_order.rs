@@ -29,7 +29,7 @@ use tearleads_client::repos::move_leavers::{
 };
 use tearleads_client::repos::typed_places::has_held_place;
 use tearleads_client::repos::waiting_moves::move_waits_for_target;
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::{StringMap, StringSet, sort_stable_by};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, is_cancelled};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::coordinator::SyncEngine;
@@ -55,7 +55,9 @@ fn list_moves<S: StoragePort + ?Sized>(
         let blocked = list(LocalIntentSyncStatus::Blocked)?;
         // One with a reason was refused.
         moves.extend(blocked.into_iter().filter(|i| i.failure_code.is_none()));
-        moves.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
+        sort_stable_by(&mut moves, |a, b| {
+            (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id))
+        });
     }
     Ok(moves)
 }

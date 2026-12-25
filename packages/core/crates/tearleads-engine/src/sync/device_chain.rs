@@ -8,8 +8,8 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, get_trusted_user_identity_pin,
-    get_user_device_chain_checkpoint,
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, device_chain_scope,
+    get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -303,7 +303,7 @@ pub(crate) fn verify_chain_extends_checkpoint(
     head_ver_i64: i64,
     advance_state_hashes: &[[u8; 32]],
 ) -> Result<(), SyncError> {
-    let scope = format!("user_device_chain:{api_origin}/{user_id}");
+    let scope = device_chain_scope(api_origin, user_id);
     if head_ver_i64 < cp.version {
         return Err(RepoError::RollbackDetected {
             scope,

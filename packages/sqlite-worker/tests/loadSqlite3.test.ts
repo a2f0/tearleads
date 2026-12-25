@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import type { Sqlite3Static } from "@tearleads/sqlite-instance";
+import {
+  SQLITE_VERSION,
+  SQLITE3MC_VERSION,
+  type Sqlite3Static,
+} from "@tearleads/sqlite-instance";
 import {
   execDatabaseStatement,
   initDatabase,
@@ -345,4 +349,20 @@ test("installSahPoolVfsWithRetry does not trip the hang guard on a healthy or th
     }),
   ).resolves.toBe(poolUtil);
   expect(throwing.attempts()).toBe(3);
+});
+
+test("the runtime is the version the package names", async () => {
+  const db = await initDatabase({
+    cipher: "chacha20",
+    dbName: "/runtime-version.db",
+    key: "version-key",
+  });
+  try {
+    expect(db.selectValue("SELECT sqlite_version()")).toBe(SQLITE_VERSION);
+    expect(db.selectValue("SELECT sqlite3mc_version()")).toBe(
+      `SQLite3 Multiple Ciphers ${SQLITE3MC_VERSION}`,
+    );
+  } finally {
+    db.close();
+  }
 });
