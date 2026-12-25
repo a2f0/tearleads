@@ -15,7 +15,8 @@ use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_directory::false_group_held;
 use super::policy_history_persist::{
-    FinalizeHistoryContext, finalize_verified_history, outdated_directory,
+    FinalizeHistoryContext, compare_named_groups, finalize_verified_history, is_outdated,
+    signed_directory,
 };
 use super::policy_history_signers::SignerWarmup;
 use super::policy_history_walk::{
@@ -389,23 +390,33 @@ impl PolicyHistoryReadStep {
                     PolicyHistorySource::Principal { stage_id, .. } => stage_id.as_deref(),
                     PolicyHistorySource::Projection { .. } => None,
                 },
+                is_newest: matches!(
+                    read.source,
+                    PolicyHistorySource::Principal {
+                        pinned_state_hash: None,
+                        ..
+                    }
+                ),
             },
         )?;
         if self.read.principal_type == "organization"
             && walk.requested_head.is_none()
-            && let Some(directory) = outdated_directory(storage, &verified)?
+            && let Some(directory) = signed_directory(&verified)
         {
-            // Another operation may have read the group while this one waited.
-            let again = self.restart(storage, |count| &mut count.group_read);
-            return again.unwrap_or_else(|| {
-                let false_group = false_group_held(storage, &directory)?;
-                Err(false_group.unwrap_or_else(|| {
-                    SyncError::Keying(KeyingRefusal::verification(
-                        KeyingVerificationCode::Rollback,
-                        "Requested principal history predates the local checkpoint: the organization directory names an older group",
-                    ))
-                }))
-            });
+            if is_outdated(storage, &directory)? {
+                // Another operation may have read the group while this one waited.
+                let again = self.restart(storage, |count| &mut count.group_read);
+                return again.unwrap_or_else(|| {
+                    let false_group = false_group_held(storage, &directory)?;
+                    Err(false_group.unwrap_or_else(|| {
+                        SyncError::Keying(KeyingRefusal::verification(
+                            KeyingVerificationCode::Rollback,
+                            "Requested principal history predates the local checkpoint: the organization directory names an older group",
+                        ))
+                    }))
+                });
+            }
+            compare_named_groups(storage, &directory, now_iso)?;
         }
         Ok(VerifiedReadProgress::Done(verified))
     }

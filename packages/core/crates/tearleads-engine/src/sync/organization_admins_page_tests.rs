@@ -41,6 +41,14 @@ impl Install {
         group: &str,
         with_eve: bool,
     ) -> Result<GroupHistory, SyncError> {
+        let listed = group_ref(&self.server, group).state_hash;
+        let mut step = GroupHistoryReadStep::new(self.history_up_to(listed, group, with_eve));
+        let mut client = authed_mock_client(&mut self.server, &CLOCK);
+        run_verified_read(&mut step, &mut self.db, &mut client, NOW_ISO)
+    }
+
+    /// The history of a group up to the state with `state_hash`.
+    fn history_up_to(&self, state_hash: String, group: &str, with_eve: bool) -> PolicyHistoryRead {
         let people = [Some(&self.founder), with_eve.then_some(&self.eve)];
         let signers = people.into_iter().flatten().map(|user| {
             let key = &user.root.signing_public_key;
@@ -50,22 +58,19 @@ impl Install {
                 signing_public_key: key.clone(),
             }
         });
-        let listed = group_ref(&self.server, group).state_hash;
-        let mut step = GroupHistoryReadStep::new(PolicyHistoryRead {
+        PolicyHistoryRead {
             organization_id: ORG_ID.to_owned(),
             principal_type: "group".to_owned(),
             principal_id: group.to_owned(),
             source: PolicyHistorySource::Principal {
-                pinned_state_hash: Some(listed),
+                pinned_state_hash: Some(state_hash),
                 stage_id: None,
             },
             signers: signers.collect(),
             external_authority: None,
             expected_references: Vec::new(),
             now_epoch_ms: 1_775_100_000_000,
-        });
-        let mut client = authed_mock_client(&mut self.server, &CLOCK);
-        run_verified_read(&mut step, &mut self.db, &mut client, NOW_ISO)
+        }
     }
 
     /// Loads a group, and gives it to the sync as the app does.

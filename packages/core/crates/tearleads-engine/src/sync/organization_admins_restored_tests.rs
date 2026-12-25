@@ -7,6 +7,7 @@ use tearleads_client::repos::restored_checkpoints::{
 };
 
 use super::*;
+use crate::admin::policy_history::PolicyHistoryReadStep;
 use crate::backup::pipeline::{export_local_backup, restore_local_backup};
 use crate::backup::{BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions};
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
@@ -124,4 +125,27 @@ fn a_later_state_shows_whether_the_file_was_right() {
         assert_eq!(install.contradictions(MEMBER_GRP), found, "{is_right}");
         assert_eq!(install.open_claims(), 0, "{is_right}");
     }
+}
+
+/// The history of an organization names older states of its groups as well. That says
+/// nothing about how far the server is. Its newest directory does.
+#[test]
+fn a_state_that_is_asked_for_by_name_is_not_behind_a_file() {
+    let mut install = Install::new("group-restored-named", MEMBER_GRP);
+    let second = install.add(&[CAROL]);
+    install.restored_with(9, &"ab".repeat(32));
+
+    let hash = second.head.state_hash.clone();
+    let mut named = PolicyHistoryReadStep::new(install.history_up_to(hash, MEMBER_GRP, false));
+    let mut client = authed_mock_client(&mut install.server, &CLOCK);
+    let read = run_verified_read(&mut named, &mut install.db, &mut client, NOW_ISO);
+    assert_eq!(read.unwrap().head.version, 2);
+    assert_eq!(install.contradictions(MEMBER_GRP), Vec::<String>::new());
+    assert_eq!(install.open_claims(), 1);
+
+    install.name_in_the_directory(&second);
+    let read = install.load_for_the_sync(MEMBER_GRP);
+    assert!(read.is_ok(), "{read:?}");
+    assert_eq!(install.contradictions(MEMBER_GRP), ["rollback"]);
+    assert_eq!(install.open_claims(), 0);
 }

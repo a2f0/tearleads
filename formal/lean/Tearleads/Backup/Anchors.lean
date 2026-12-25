@@ -1,5 +1,5 @@
 /-!
-# Monotonic backup security-anchor restore merges
+# Backup security-anchor restore merges
 
 Models the security-anchor restore merge rules implemented in
 `packages/core/crates/tearleads-client/src/backup/`:

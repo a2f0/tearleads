@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
-    PrincipalPolicyPin, advance_principal_policy_checkpoint,
+    PrincipalPolicyPin, advance_principal_policy_checkpoint_along,
 };
 use tearleads_client::repos::principal_history::{
     PrincipalHistoryEntry, PrincipalHistoryPrefix, PrincipalHistoryProofNode,
@@ -50,6 +50,8 @@ pub(super) struct FinalizeHistoryContext<'a> {
     pub(super) now_iso: &'a str,
     pub(super) now_epoch_ms: i64,
     pub(super) stage_id_opt: Option<&'a str>,
+    /// Whether the read asked for the newest state, and not for one by its hash.
+    pub(super) is_newest: bool,
 }
 
 struct HistoryPersistPayload<'a> {
@@ -200,24 +202,16 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
             save_principal_history_stage(tx, stage_row, None)?;
         }
         let _saved = save_principal_history_prefix(tx, payload.prefix, false)?;
-        let _cp = advance_principal_policy_checkpoint(
-            tx,
-            ctx.principal_type,
-            ctx.principal_id,
-            ctx.organization_id,
-            version_i64,
-            head_state_hash,
-            ctx.now_iso,
-        )?;
         let verified = VerifiedState {
             object_kind: ctx.principal_type,
             object_id: ctx.principal_id,
             organization_id: ctx.organization_id,
             position: version_i64,
             hash: head_state_hash,
+            is_newest: ctx.is_newest,
             now_iso: ctx.now_iso,
         };
-        compare_with_restored_checkpoints(tx, &verified, |version| {
+        let _cp = advance_principal_policy_checkpoint_along(tx, &verified, |version| {
             hash_at_version(payload.entries, version)
         })?;
         if let Some(bundle_row) = payload.stored_bundle {
@@ -396,24 +390,23 @@ pub(super) fn assert_no_checkpoint_rollback(
     Ok(())
 }
 
-/// The directory that `organization` signs, if it names a group by a state older
-/// than its checkpoint. Both change in one commit, so the server has a newer
-/// directory then.
-pub(super) fn outdated_directory<S: StoragePort + ?Sized>(
-    storage: &mut S,
+/// The directory that `organization` signs.
+pub(super) fn signed_directory(
     organization: &VerifiedPrincipalHistorySummary,
-) -> Result<Option<OrganizationAuthorityDescriptor>, SyncError> {
-    let Some(directory) = organization
-        .current_bundle
-        .as_ref()
-        .and_then(|bundle| bundle.pointer("/currentPayload/ciphertext"))
-        .and_then(Value::as_str)
-        .and_then(|payload| directory_in(payload, &organization.head.principal_id).ok())
-    else {
-        return Ok(None);
-    };
+) -> Option<OrganizationAuthorityDescriptor> {
+    let bundle = organization.current_bundle.as_ref()?;
+    let payload = bundle.pointer("/currentPayload/ciphertext")?.as_str()?;
+    directory_in(payload, &organization.head.principal_id).ok()
+}
+
+/// Whether `directory` names a group by a state older than its checkpoint. Both change
+/// in one commit, so the server has a newer directory then.
+pub(super) fn is_outdated<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    directory: &OrganizationAuthorityDescriptor,
+) -> Result<bool, SyncError> {
     let checkpoints = RecipientCheckpoints::load(storage)?;
-    let outdated = directory.group_heads.iter().any(|group| {
+    Ok(directory.group_heads.iter().any(|group| {
         checkpoints
             .check_principal(
                 "group",
@@ -422,6 +415,28 @@ pub(super) fn outdated_directory<S: StoragePort + ?Sized>(
                 &group.state_hash,
             )
             .is_err()
-    });
-    Ok(outdated.then_some(directory))
+    }))
+}
+
+/// Compares the groups that the server's newest directory names with a restored file. For
+/// the same reason, a group is no further than the directory says.
+pub(super) fn compare_named_groups<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    directory: &OrganizationAuthorityDescriptor,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    for group in &directory.group_heads {
+        let named = VerifiedState {
+            object_kind: "group",
+            object_id: &group.principal_id,
+            organization_id: &directory.organization_id,
+            position: i64::try_from(group.version)
+                .map_err(|_| SyncError::protocol("principal head version exceeds i64"))?,
+            hash: &group.state_hash,
+            is_newest: true,
+            now_iso,
+        };
+        compare_with_restored_checkpoints(storage, &named, |_| None)?;
+    }
+    Ok(())
 }

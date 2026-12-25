@@ -5,11 +5,12 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, PrincipalPolicyPin, advance_access_manifest_checkpoint,
     advance_access_manifest_checkpoint_along, advance_principal_policy_checkpoint,
-    get_access_manifest_checkpoint, get_principal_policy_checkpoint,
+    advance_principal_policy_checkpoint_along, get_access_manifest_checkpoint,
+    get_principal_policy_checkpoint,
 };
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_client::repos::restored_checkpoints::{
-    RESTORED_CHECKPOINT_CONTRADICTED, RestoredCheckpoint, list_restored_checkpoints,
+    RESTORED_CHECKPOINT_CONTRADICTED, RestoredCheckpoint, VerifiedState, list_restored_checkpoints,
     replace_restored_checkpoints,
 };
 
@@ -159,6 +160,28 @@ fn a_groups_policy_is_compared_in_the_same_way() {
         known.unwrap().pin,
         PrincipalPolicyPin::Pinned { version: 1, .. }
     ));
+}
+
+/// Only the newest state of the server can be behind a file. One that was asked for by its
+/// hash can still have another hash than the file at the same place.
+#[test]
+fn a_state_that_is_not_the_newest_is_never_behind_a_file() {
+    for (version, expected) in [(1, None), (9, Some("equivocation"))] {
+        let mut conn = after_a_restore(&[restored("group", 9, "a")]);
+        let named = VerifiedState {
+            object_kind: "group",
+            object_id: "object",
+            organization_id: "org",
+            position: version,
+            hash: &hash("b"),
+            is_newest: false,
+            now_iso: NOW,
+        };
+        let _ = advance_principal_policy_checkpoint_along(&mut conn, &named, |_| None).unwrap();
+        let found = incidents(&mut conn);
+        assert_eq!(found.first().map(|it| it.code.as_str()), expected);
+        assert_eq!(is_open(&mut conn, "group"), expected.is_none());
+    }
 }
 
 #[test]

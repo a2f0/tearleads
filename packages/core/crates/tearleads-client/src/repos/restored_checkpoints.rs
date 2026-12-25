@@ -46,6 +46,9 @@ pub struct VerifiedState<'a> {
     pub position: i64,
     /// The hash of the state at `position`.
     pub hash: &'a str,
+    /// Whether the server gave this as its newest state. Only then can it be behind a file:
+    /// a state that was asked for by its hash says nothing about how far the server is.
+    pub is_newest: bool,
     /// Now, as ISO-8601 text.
     pub now_iso: &'a str,
 }
@@ -55,7 +58,7 @@ pub struct VerifiedState<'a> {
 enum Standing {
     /// The server has shown the state that the file names.
     Confirmed,
-    /// The server is further, and has not shown what was at that place.
+    /// The server has not shown what was at that place, and may well have it.
     Open,
     /// Not both can be true.
     Contradicted(KeyingVerificationCode),
@@ -71,7 +74,11 @@ fn standing_of(
         return Standing::Contradicted(KeyingVerificationCode::ObjectMismatch);
     }
     if verified.position < restored.position {
-        return Standing::Contradicted(KeyingVerificationCode::Rollback);
+        return if verified.is_newest {
+            Standing::Contradicted(KeyingVerificationCode::Rollback)
+        } else {
+            Standing::Open
+        };
     }
     let shown = if verified.position == restored.position {
         Some(verified.hash)

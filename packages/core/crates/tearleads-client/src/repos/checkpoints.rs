@@ -11,7 +11,8 @@ pub use super::checkpoint_decisions::{
 };
 pub use super::principal_policy_checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint,
-    get_principal_policy_checkpoint, list_principal_policy_checkpoints, pin_principal_policy_owner,
+    advance_principal_policy_checkpoint_along, get_principal_policy_checkpoint,
+    list_principal_policy_checkpoints, pin_principal_policy_owner,
 };
 use super::restored_checkpoints::{VerifiedState, compare_with_restored_checkpoints};
 use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
@@ -165,6 +166,7 @@ pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
         organization_id: &candidate.organization_id,
         position: candidate.epoch,
         hash: &candidate.manifest_hash,
+        is_newest: true,
         now_iso: &candidate.updated_at,
     };
     if candidate.epoch < 1 {
