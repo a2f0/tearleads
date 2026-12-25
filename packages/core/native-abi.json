@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "abiVersion": 6,
+  "abiVersion": 7,
   "symbols": [
     {
       "name": "tearleads_native_abi_version",
@@ -238,6 +238,47 @@
     },
     {
       "name": "tearleads_native_engine_close",
+      "unsafe": true,
+      "params": [{ "name": "handle", "type": "u64" }],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_enable_native_sync",
+      "unsafe": true,
+      "params": [
+        { "name": "handle", "type": "u64" },
+        { "name": "config_ptr", "type": "const_u8_ptr" },
+        { "name": "config_len", "type": "u64" },
+        { "name": "out_err_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_err_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_poll_events",
+      "unsafe": true,
+      "params": [
+        { "name": "handle", "type": "u64" },
+        { "name": "timeout_ms", "type": "u32" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_run_background_sync",
+      "unsafe": true,
+      "params": [
+        { "name": "handle", "type": "u64" },
+        { "name": "req_ptr", "type": "const_u8_ptr" },
+        { "name": "req_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_engine_cancel_background_sync",
       "unsafe": true,
       "params": [{ "name": "handle", "type": "u64" }],
       "returns": "i32"

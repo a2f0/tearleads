@@ -3,16 +3,13 @@
 //! [`NativeSqliteConnection`] and [`NativeBlobBackend`] with zero per-statement
 //! JSON round-tripping.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort as _};
 use tearleads_engine::blobs::BlobError;
-use tearleads_engine_wasm::{
-    EngineHostCallbacks, WasmEngineState, dispatch_engine_proto_with_state,
-};
+use tearleads_engine_wasm::{EngineHostCallbacks, WasmEngineState};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -20,11 +17,13 @@ use crate::buffer::{
     STATUS_ERROR, STATUS_OK, ffi_guard, read_input_slice, write_error_json, write_output_buffer,
 };
 use crate::engine_blobs::NativeBlobBackend;
+use crate::engine_entry::{NativeEngineInstance, lookup_engine, register_engine, remove_engine};
 use crate::sqlite_abi::decode_guard_fn;
+use crate::sync::proto::decode_rpc_request;
 
 /// Native [`EngineHostCallbacks`] adapter bypassing JSON SQL/blob shims via
 /// direct overrides over `NativeSqliteConnection` and `NativeBlobBackend`.
-struct NativeEngineHost {
+pub(crate) struct NativeEngineHost {
     db: Mutex<NativeSqliteConnection>,
     blobs: Mutex<NativeBlobBackend>,
     /// Whether `db` is a file, whose lock SQLite takes around each statement.
@@ -88,62 +87,6 @@ impl EngineHostCallbacks for NativeEngineHost {
             .map_err(|_| BlobError::Io("native engine blob lock poisoned".to_owned()))?;
         guard.delete(storage_key)
     }
-}
-
-struct NativeEngineInstance {
-    host: NativeEngineHost,
-    state: WasmEngineState,
-}
-
-struct EngineTable {
-    next_id: u64,
-    handles: BTreeMap<u64, Arc<Mutex<NativeEngineInstance>>>,
-}
-
-impl EngineTable {
-    const fn new() -> Self {
-        Self {
-            next_id: 1,
-            handles: BTreeMap::new(),
-        }
-    }
-
-    fn insert(&mut self, inst: NativeEngineInstance) -> u64 {
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        self.handles.insert(id, Arc::new(Mutex::new(inst)));
-        id
-    }
-
-    fn get(&self, handle: u64) -> Option<Arc<Mutex<NativeEngineInstance>>> {
-        self.handles.get(&handle).cloned()
-    }
-
-    fn remove(&mut self, handle: u64) -> Option<Arc<Mutex<NativeEngineInstance>>> {
-        self.handles.remove(&handle)
-    }
-}
-
-static ENGINES: OnceLock<Mutex<EngineTable>> = OnceLock::new();
-
-fn table() -> &'static Mutex<EngineTable> {
-    ENGINES.get_or_init(|| Mutex::new(EngineTable::new()))
-}
-
-fn register_engine(inst: NativeEngineInstance) -> Result<u64, String> {
-    let mut guard = table()
-        .lock()
-        .map_err(|_| "Native engine registry lock poisoned.".to_owned())?;
-    Ok(guard.insert(inst))
-}
-
-fn lookup_engine(handle: u64) -> Result<Arc<Mutex<NativeEngineInstance>>, String> {
-    let guard = table()
-        .lock()
-        .map_err(|_| "Native engine registry lock poisoned.".to_owned())?;
-    guard
-        .get(handle)
-        .ok_or_else(|| "Native engine handle is closed or invalid.".to_owned())
 }
 
 /// Opens an ephemeral in-memory Tearleads native Rust engine handle.
@@ -375,33 +318,47 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 }
             };
-            let arc = match lookup_engine(handle) {
-                Ok(arc) => arc,
+            let entry = match lookup_engine(handle) {
+                Ok(entry) => entry,
                 Err(msg) => {
                     write_error_json("invalid", &msg, None, out_ptr, out_len);
                     return STATUS_ERROR;
                 }
             };
-            let Ok(mut inst) = arc.lock() else {
-                write_error_json(
-                    "invalid",
-                    "Native engine instance lock poisoned.",
-                    None,
-                    out_ptr,
-                    out_len,
-                );
-                return STATUS_ERROR;
+            let active_driver = entry.active_driver();
+            let pre_call = active_driver.as_ref().and_then(|driver| {
+                let decoded = decode_rpc_request(req)?;
+                let driver_gen = driver.before_proto_call(&decoded.method, &decoded.payload);
+                Some((driver_gen, decoded.method.clone()))
+            });
+            let resp = {
+                let Ok(mut inst) = entry.instance.lock() else {
+                    write_error_json(
+                        "invalid",
+                        "Native engine instance lock poisoned.",
+                        None,
+                        out_ptr,
+                        out_len,
+                    );
+                    return STATUS_ERROR;
+                };
+                inst.dispatch_raw(req)
             };
-            let NativeEngineInstance { host, state } = &mut *inst;
-            let resp = dispatch_engine_proto_with_state(host, state, req);
-            write_output_buffer(resp, out_ptr, out_len);
+            let final_resp = match (active_driver.as_ref(), pre_call) {
+                (Some(driver), Some((driver_gen, method))) => driver
+                    .after_proto_call(driver_gen, &method, &resp)
+                    .unwrap_or(resp),
+                _ => resp,
+            };
+            write_output_buffer(final_resp, out_ptr, out_len);
             STATUS_OK
         })
     }
 }
 
-/// Closes a native engine handle, zeroizing installed session secrets and
-/// dropping its SQLite connection and blob backend.
+/// Closes a native engine handle, stopping any active native sync driver or
+/// background sync pass, zeroizing installed session secrets, and dropping its
+/// SQLite connection and blob backend.
 ///
 /// # Safety
 /// Safe to call with any handle value; closing an unknown handle returns an error.
@@ -409,14 +366,16 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(mut guard) = table().lock() else {
+        let Ok(Some(entry)) = remove_engine(handle) else {
             return STATUS_ERROR;
         };
-        let Some(arc) = guard.remove(handle) else {
-            return STATUS_ERROR;
-        };
-        drop(guard);
-        let mut inst = arc
+        entry.bg_sync.request_cancel();
+        if let Ok(Some(driver)) = entry.take_driver() {
+            driver.shutdown();
+        }
+        entry.events.close();
+        let mut inst = entry
+            .instance
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         inst.state.clear();

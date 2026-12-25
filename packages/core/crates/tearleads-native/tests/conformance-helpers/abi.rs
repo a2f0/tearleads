@@ -28,7 +28,7 @@ use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::{ErrorResponse, RpcRequest, RpcResponse, rpc_response};
 
-pub(crate) const EXPECTED_ABI_VERSION: u32 = 6;
+pub(crate) const EXPECTED_ABI_VERSION: u32 = 7;
 pub(crate) const STATUS_OK: i32 = 0;
 pub(crate) const STATUS_ERROR: i32 = 1;
 

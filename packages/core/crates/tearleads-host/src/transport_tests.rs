@@ -351,3 +351,89 @@ fn websocket_port_reports_a_refused_upgrade_as_a_refusal() -> Result<(), Box<dyn
     assert!(server.join().is_ok());
     Ok(())
 }
+
+#[test]
+fn native_http_send_with_max_bytes_supports_delete_body_and_content_length_cap()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let server = thread::spawn(move || -> std::io::Result<String> {
+        let (mut stream, _) = listener.accept()?;
+        let mut raw = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        let mut expected_len: Option<usize> = None;
+        loop {
+            let n = stream.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..n]);
+            if expected_len.is_none()
+                && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+            {
+                let head = String::from_utf8_lossy(&raw[..pos]);
+                let cl = head
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                expected_len = Some(pos + 4 + cl);
+            }
+            if expected_len.is_some_and(|need| raw.len() >= need) {
+                break;
+            }
+        }
+        let req = String::from_utf8_lossy(&raw).into_owned();
+        let body = "{\"ok\":true}";
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(resp.as_bytes())?;
+        stream.flush()?;
+
+        let (mut stream2, _) = listener.accept()?;
+        let mut buf2 = [0_u8; 1024];
+        let _ = stream2.read(&mut buf2)?;
+        let resp2 = "HTTP/1.1 200 OK\r\nContent-Length: 99999\r\nConnection: close\r\n\r\nshort";
+        stream2.write_all(resp2.as_bytes())?;
+        stream2.flush()?;
+        Ok(req)
+    });
+
+    let origin = format!("http://{addr}");
+    let port = NativeHttpPort::new(NativeHttpConfig::new(&origin)?)?;
+    let del_resp = port.send_with_max_bytes(
+        &HttpRequest {
+            method: HttpMethod::Delete,
+            url: "/items/1".to_owned(),
+            headers: vec![HttpHeader {
+                name: "Content-Type".to_owned(),
+                value: "application/json".to_owned(),
+            }],
+            body: br#"{"reason":"cleanup"}"#.to_vec(),
+        },
+        1024,
+    )?;
+    assert_eq!(del_resp.status, 200);
+
+    let capped = port.send_with_max_bytes(
+        &HttpRequest {
+            method: HttpMethod::Get,
+            url: "/big".to_owned(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+        64,
+    );
+    assert!(matches!(capped, Err(PortError::Io(_))), "{capped:?}");
+
+    let raw_req = server.join().map_err(|_| "server thread panicked")??;
+    assert!(raw_req.starts_with("DELETE /items/1 HTTP/1.1"));
+    assert!(raw_req.contains(r#"{"reason":"cleanup"}"#));
+    Ok(())
+}
