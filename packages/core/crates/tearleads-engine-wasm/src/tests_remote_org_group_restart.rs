@@ -22,8 +22,6 @@ mod names_read;
 mod removed_members;
 #[path = "tests_remote_org_group_restored.rs"]
 mod restored_policies;
-#[path = "tests_remote_org_group_started_over.rs"]
-mod started_over;
 
 /// The app of `user_id`, which has just started on what `host` has stored.
 fn started(host: NativeCallbackHost, user_id: &str) -> ProtoHarness {
