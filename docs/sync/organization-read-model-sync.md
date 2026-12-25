@@ -70,7 +70,9 @@ signed principal policy.
 The projection and verified policy tables may share a physical SQLite database,
 but they use separate types, persistence modules, and dependency paths.
 Requester-relative fields such as `currentUser.isOrgAdmin` and `isSelf` are
-session metadata. Clients derive or hold them outside organization-global rows.
+session metadata. Clients derive or hold them outside organization-global rows:
+with each read of the stored model, the engine answers whether the requester is
+in the stored `Admins` group or owns this personal organization.
 Every feed response carries `currentUser` at the top level, even when no lane
 changed, so one identity advancing the shared cursor cannot strand another
 identity's requester state.
@@ -145,7 +147,9 @@ Grant lists and group-container views filter the local grants lane. User details
 are derived locally from the directory, the complete cycle-safe membership
 graph, the visible group catalog, and grants. Hidden groups remain traversal and
 grant inputs even though they are omitted from the displayed group list.
-Container display names are joined from local encrypted metadata. Data usage
+The engine names the folder and the group of each grant. The folder's name comes
+from local encrypted metadata, and only if the page may show the folder. The
+engine also keeps the order in which the server lists the lanes. Data usage
 remains a separately refreshed aggregate: one local row per requester, whose
 category breakdown is re-validated against the response schema on every read and
 purged when it fails. Organization and group policy history may be rendered from

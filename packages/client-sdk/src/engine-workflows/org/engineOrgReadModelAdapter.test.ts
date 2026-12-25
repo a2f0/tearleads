@@ -28,7 +28,6 @@ const readModel: EngineOrgReadModelResult = {
       leaveRequest: null,
       profileDocumentId: null,
       signingKeyFingerprint: "signing-key",
-      sortOrder: 0,
       status: "disabled",
       twoFactorRequired: false,
       updatedAt: "2026-04-03T00:00:00.000Z",
@@ -40,7 +39,9 @@ const readModel: EngineOrgReadModelResult = {
       ...STORED_GRANT,
       accessLevel: "write",
       containerId: "folder",
+      containerName: "Plans",
       depth: 0,
+      groupName: "Engineers",
       isBuiltin: false,
       parentId: null,
       signingKeyFingerprint: null,
@@ -60,13 +61,13 @@ const readModel: EngineOrgReadModelResult = {
       membersStateHash: null,
       name: "Engineers",
       nameUnreadable: false,
-      sortOrder: 0,
       stateHash: null,
       stateVersion: null,
     },
   ],
   organizationId: "org-1",
   paused: false,
+  requesterIsAdmin: false,
   state: {
     cursor: "cursor-1",
     memberGroupId: "members",
@@ -106,48 +107,22 @@ test("a member whose day of joining is missing gets no other day", () => {
   expect(projected?.directory.users[0]?.joinedAt).toBe("");
 });
 
-test("who runs the organization is told by Admins, and by who owns it", () => {
-  const [member] = readModel.directoryUsers;
-  const [custom] = readModel.groups;
-  if (!member || !custom) throw new Error("incomplete fixture");
-  const model: EngineOrgReadModelResult = {
-    ...readModel,
-    directoryUsers: [
-      { ...member, isPersonalOrganizationOwner: true, userId: "owner" },
-      { ...member, sortOrder: 1, userId: "admin" },
-      { ...member, sortOrder: 2, userId: "member" },
-    ],
-    groupMembers: [
-      { groupId: "admins", userId: "admin" },
-      { groupId: "engineers", userId: "member" },
-    ].map((at, sortOrder) => ({
-      ...at,
-      role: "member",
-      sortOrder,
-      stateHash: "state",
-    })),
-    groups: [
-      ...readModel.groups,
-      { ...custom, groupId: "admins", isBuiltin: true, name: "Admins" },
-    ],
-  };
-  const seenBy = (userId: string) =>
-    projectEngineDirectoryAndGroups(model, userId)?.directory;
-  expect(
-    seenBy("member")?.users.map((user) => user.isPersonalOrganizationOwner),
-  ).toEqual([true, false, false]);
-  const runsIt = ["owner", "admin", "member"].map(
-    (userId) => seenBy(userId)?.currentUser.isOrgAdmin,
-  );
-  expect(runsIt).toEqual([true, true, false]);
+test("the engine says who runs the organization", () => {
+  const isAdmin = (requesterIsAdmin: boolean) =>
+    projectEngineDirectoryAndGroups({ ...readModel, requesterIsAdmin }, null)
+      ?.directory.currentUser.isOrgAdmin;
+  expect([isAdmin(true), isAdmin(false)]).toEqual([true, false]);
 });
 
 test("a grant shows its own times and the key state of its folder", () => {
-  const names = new Map([["folder", "Plans"]]);
-  expect(projectEngineContainerGrants(readModel, names)?.grants).toMatchObject([
-    { ...STORED_GRANT, containerDisplayName: "Plans" },
+  expect(projectEngineContainerGrants(readModel)?.grants).toMatchObject([
+    {
+      ...STORED_GRANT,
+      containerDisplayName: "Plans",
+      groupName: "Engineers",
+    },
   ]);
   expect(
-    projectEngineGroupContainers(readModel, "engineers", names)?.containers,
+    projectEngineGroupContainers(readModel, "engineers")?.containers,
   ).toMatchObject([STORED_GRANT]);
 });

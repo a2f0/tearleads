@@ -142,8 +142,9 @@ message OrgStateSummary {
 }
 
 message OrgDirectoryUserSummary {
+  reserved 2;
+  reserved "sort_order";
   string user_id = 1;
-  int64 sort_order = 2;
   optional string signing_key_fingerprint = 3;
   optional string encapsulation_key_fingerprint = 4;
   bool is_personal_organization_owner = 5;
@@ -159,8 +160,9 @@ message OrgDirectoryUserSummary {
 }
 
 message OrgGroupSummary {
+  reserved 2;
+  reserved "sort_order";
   string group_id = 1;
-  int64 sort_order = 2;
   string name = 3;
   bool is_builtin = 4;
   optional string state_hash = 5;
@@ -176,9 +178,10 @@ message OrgGroupSummary {
 }
 
 message OrgGroupMemberSummary {
+  reserved 3;
+  reserved "sort_order";
   string group_id = 1;
   string user_id = 2;
-  int64 sort_order = 3;
   optional string state_hash = 4;
   string role = 5;
 }
@@ -197,6 +200,10 @@ message OrgContainerGrantSummary {
   int64 metadata_access_epoch = 11;
   string metadata_access_state_hash = 12;
   optional string metadata_document_id = 13;
+  // Absent while this device has not read the name of the folder.
+  optional string container_name = 14;
+  // As in OrgGroupSummary. Absent for a grant to a person or to an unknown group.
+  optional string group_name = 15;
 }
 
 message OrgDataUsageCategoryBreakdown {
@@ -220,6 +227,7 @@ message OrgDataUsageSummary {
   repeated OrgDataUsageCategoryBreakdown category_breakdown = 10;
 }
 
+// The people, groups and grants are in the order in which the server lists them.
 message OrgReadModel {
   string organization_id = 1;
   bool paused = 2;
@@ -230,6 +238,8 @@ message OrgReadModel {
   repeated OrgGroupMemberSummary group_members = 7;
   repeated OrgContainerGrantSummary grants = 8;
   optional OrgDataUsageSummary data_usage = 9;
+  // Whether the requester is one of the Admins, or owns this personal organization.
+  bool requester_is_admin = 10;
 }
 
 message GetOrgReadModelResponse {

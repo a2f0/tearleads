@@ -157,7 +157,6 @@ function mapOrgDirectoryUser(
     leaveRequest: u.leaveRequest ?? null,
     profileDocumentId: u.profileDocumentId ?? null,
     signingKeyFingerprint: u.signingKeyFingerprint ?? null,
-    sortOrder: Number(u.sortOrder),
     status: u.status,
     twoFactorRequired: u.twoFactorRequired,
     updatedAt: u.updatedAt,
@@ -189,8 +188,10 @@ export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
     grants: rm.grants.map((g) => ({
       accessLevel: g.accessLevel,
       containerId: g.containerId,
+      containerName: g.containerName ?? null,
       createdAt: g.createdAt,
       depth: Number(g.depth),
+      groupName: g.groupName ?? null,
       isBuiltin: g.isBuiltin,
       metadataAccessEpoch: Number(g.metadataAccessEpoch),
       metadataAccessStateHash: g.metadataAccessStateHash,
@@ -204,7 +205,6 @@ export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
     groupMembers: rm.groupMembers.map((m) => ({
       groupId: m.groupId,
       role: m.role,
-      sortOrder: Number(m.sortOrder),
       stateHash: m.stateHash ?? null,
       userId: m.userId,
     })),
@@ -218,12 +218,12 @@ export function mapOrgReadModel(rm: OrgReadModel): EngineOrgReadModelResult {
       membersStateHash: g.membersStateHash ?? null,
       name: g.name,
       nameUnreadable: g.nameUnreadable,
-      sortOrder: Number(g.sortOrder),
       stateHash: g.stateHash ?? null,
       stateVersion: optNum(g.stateVersion),
     })),
     organizationId: rm.organizationId,
     paused: rm.paused,
+    requesterIsAdmin: rm.requesterIsAdmin,
     state: rm.state ? mapOrgState(rm.state) : null,
   };
 }

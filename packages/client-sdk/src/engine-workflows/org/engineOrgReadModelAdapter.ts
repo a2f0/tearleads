@@ -64,19 +64,9 @@ function toDirectoryUser(
   };
 }
 
-function resolveEngineGroupName(
-  group: EngineOrgGroupSummary,
-  memberGroupId: string | null,
-): string {
-  if (group.name.length > 0) return group.name;
-  if (!group.isBuiltin || !memberGroupId) return "";
-  return group.groupId === memberGroupId ? "Members" : "Admins";
-}
-
 function toGroupSummary(
   group: EngineOrgGroupSummary,
   organizationId: string,
-  memberGroupId: string | null,
 ): OrganizationGroupSummary {
   const hasCurrentState =
     group.stateHash !== null &&
@@ -96,39 +86,10 @@ function toGroupSummary(
       : null,
     groupId: group.groupId,
     isBuiltin: group.isBuiltin,
-    name: resolveEngineGroupName(group, memberGroupId),
+    name: group.name,
     nameUnreadable: group.nameUnreadable,
     organizationId,
   };
-}
-
-function isRequesterOrgAdmin(
-  readModel: EngineOrgReadModelResult,
-  requesterUserId: string | null,
-): boolean {
-  if (!requesterUserId) return false;
-  const memberGroupId = readModel.state?.memberGroupId ?? null;
-  const adminGroupIds = new Set(
-    readModel.groups
-      .filter(
-        (group) =>
-          group.isBuiltin &&
-          resolveEngineGroupName(group, memberGroupId) === "Admins",
-      )
-      .map((group) => group.groupId),
-  );
-  if (
-    readModel.groupMembers.some(
-      (member) =>
-        member.userId === requesterUserId && adminGroupIds.has(member.groupId),
-    )
-  ) {
-    return true;
-  }
-  return readModel.directoryUsers.some(
-    (user) =>
-      user.userId === requesterUserId && user.isPersonalOrganizationOwner,
-  );
 }
 
 export function projectEngineDirectoryAndGroups(
@@ -139,16 +100,16 @@ export function projectEngineDirectoryAndGroups(
     return null;
   }
   const { organizationId, state } = readModel;
-  const users = [...readModel.directoryUsers]
-    .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((user) => toDirectoryUser(user, requesterUserId));
-  const groups = [...readModel.groups]
-    .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((group) => toGroupSummary(group, organizationId, state.memberGroupId));
+  const users = readModel.directoryUsers.map((user) =>
+    toDirectoryUser(user, requesterUserId),
+  );
+  const groups = readModel.groups.map((group) =>
+    toGroupSummary(group, organizationId),
+  );
   return {
     directory: {
       currentUser: {
-        isOrgAdmin: isRequesterOrgAdmin(readModel, requesterUserId),
+        isOrgAdmin: readModel.requesterIsAdmin,
       },
       organizationId,
       profileDocumentId: state.profileDocumentId,
@@ -171,7 +132,6 @@ export function projectEngineGroupMembers(
   if (!groupExists) return null;
   const members = readModel.groupMembers
     .filter((member) => member.groupId === groupId)
-    .sort((left, right) => left.sortOrder - right.sortOrder)
     .map((member) => ({
       role: member.role === "admin" ? ("admin" as const) : ("member" as const),
       userId: member.userId,
@@ -184,15 +144,12 @@ export function projectEngineGroupMembers(
 }
 
 /** What a grant says of its container, whoever has the grant. */
-function toGrantedContainer(
-  grant: EngineOrgContainerGrantSummary,
-  containerNamesById: ReadonlyMap<string, string | null>,
-) {
+function toGrantedContainer(grant: EngineOrgContainerGrantSummary) {
   return {
     containerId: grant.containerId,
     createdAt: grant.createdAt,
     updatedAt: grant.updatedAt,
-    containerDisplayName: containerNamesById.get(grant.containerId) ?? null,
+    containerDisplayName: grant.containerName,
     depth: grant.depth,
     isBuiltin: grant.isBuiltin,
     metadataAccessEpoch: grant.metadataAccessEpoch,
@@ -204,8 +161,6 @@ function toGrantedContainer(
 
 function toContainerGrant(
   grant: EngineOrgContainerGrantSummary,
-  groupNamesById: ReadonlyMap<string, string>,
-  containerNamesById: ReadonlyMap<string, string | null>,
 ): OrganizationContainerGrant | null {
   if (
     !isOrganizationContainerGrantSubjectType(grant.subjectType) ||
@@ -215,10 +170,10 @@ function toContainerGrant(
   }
   const isGroup = grant.subjectType === "group";
   return {
-    ...toGrantedContainer(grant, containerNamesById),
+    ...toGrantedContainer(grant),
     accessLevel: grant.accessLevel,
     groupId: isGroup ? grant.subjectId : null,
-    groupName: isGroup ? (groupNamesById.get(grant.subjectId) ?? null) : null,
+    groupName: grant.groupName,
     signingKeyFingerprint: isGroup ? null : grant.signingKeyFingerprint,
     subjectId: grant.subjectId,
     subjectType: grant.subjectType,
@@ -229,7 +184,6 @@ function toContainerGrant(
 export function projectEngineGroupContainers(
   readModel: EngineOrgReadModelResult,
   groupId: string,
-  containerNamesById: ReadonlyMap<string, string | null>,
 ): OrganizationGroupContainers | null {
   if (!readModel.state) return null;
   const containers: OrganizationGroupContainer[] = [];
@@ -237,7 +191,7 @@ export function projectEngineGroupContainers(
     if (grant.subjectType !== "group" || grant.subjectId !== groupId) continue;
     if (!isOrganizationGroupContainerAccessLevel(grant.accessLevel)) continue;
     containers.push({
-      ...toGrantedContainer(grant, containerNamesById),
+      ...toGrantedContainer(grant),
       accessLevel: grant.accessLevel,
     });
   }
@@ -250,23 +204,10 @@ export function projectEngineGroupContainers(
 
 export function projectEngineContainerGrants(
   readModel: EngineOrgReadModelResult,
-  containerNamesById: ReadonlyMap<string, string | null>,
 ): OrganizationContainerGrants | null {
   if (!readModel.state) return null;
-  const groupNamesById = new Map(
-    readModel.groups.map((group) => [
-      group.groupId,
-      resolveEngineGroupName(group, readModel.state?.memberGroupId ?? null),
-    ]),
-  );
-  if (
-    readModel.state.memberGroupId &&
-    !groupNamesById.has(readModel.state.memberGroupId)
-  ) {
-    groupNamesById.set(readModel.state.memberGroupId, "Members");
-  }
   const grants = readModel.grants
-    .map((grant) => toContainerGrant(grant, groupNamesById, containerNamesById))
+    .map(toContainerGrant)
     .filter((grant): grant is OrganizationContainerGrant => grant !== null);
   return {
     grants,
@@ -278,7 +219,6 @@ export function projectEngineUserDetail(
   readModel: EngineOrgReadModelResult,
   userId: string,
   requesterUserId: string | null,
-  containerNamesById: ReadonlyMap<string, string | null>,
 ): OrganizationUserDetail | null {
   if (!readModel.state) return null;
   const rawUser = readModel.directoryUsers.find(
@@ -290,33 +230,13 @@ export function projectEngineUserDetail(
       .filter((member) => member.userId === userId)
       .map((member) => member.groupId),
   );
-  const groupNamesById = new Map(
-    readModel.groups.map((group) => [
-      group.groupId,
-      resolveEngineGroupName(group, readModel.state?.memberGroupId ?? null),
-    ]),
-  );
-  if (
-    readModel.state.memberGroupId &&
-    !groupNamesById.has(readModel.state.memberGroupId)
-  ) {
-    groupNamesById.set(readModel.state.memberGroupId, "Members");
-  }
-  const memberGroupId = readModel.state?.memberGroupId ?? null;
   const groups = readModel.groups
     .filter((group) => userGroupIds.has(group.groupId))
-    .sort((left, right) => left.sortOrder - right.sortOrder)
-    .map((group) =>
-      toGroupSummary(group, readModel.organizationId, memberGroupId),
-    );
+    .map((group) => toGroupSummary(group, readModel.organizationId));
   const directGrants: OrganizationContainerGrant[] = [];
   const groupGrants: OrganizationContainerGrant[] = [];
   for (const rawGrant of readModel.grants) {
-    const projected = toContainerGrant(
-      rawGrant,
-      groupNamesById,
-      containerNamesById,
-    );
+    const projected = toContainerGrant(rawGrant);
     if (!projected) continue;
     if (projected.subjectType === "user" && projected.subjectId === userId) {
       directGrants.push(projected);

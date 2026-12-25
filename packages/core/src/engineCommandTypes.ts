@@ -80,7 +80,6 @@ export interface EngineOrgStateSummary {
 
 export interface EngineOrgDirectoryUserSummary {
   readonly userId: string;
-  readonly sortOrder: number;
   readonly signingKeyFingerprint: string | null;
   readonly encapsulationKeyFingerprint: string | null;
   readonly isPersonalOrganizationOwner: boolean;
@@ -97,7 +96,6 @@ export interface EngineOrgDirectoryUserSummary {
 
 export interface EngineOrgGroupSummary {
   readonly groupId: string;
-  readonly sortOrder: number;
   /** Empty as long as this device has not read the name. */
   readonly name: string;
   /** Whether nobody can read the name in the group's current state. */
@@ -115,13 +113,16 @@ export interface EngineOrgGroupSummary {
 export interface EngineOrgGroupMemberSummary {
   readonly groupId: string;
   readonly userId: string;
-  readonly sortOrder: number;
   readonly stateHash: string | null;
   readonly role: string;
 }
 
 export interface EngineOrgContainerGrantSummary {
   readonly containerId: string;
+  /** Null while this device has not read the name of the folder. */
+  readonly containerName: string | null;
+  /** The name of the group that has the grant. Null for a person's. */
+  readonly groupName: string | null;
   readonly subjectType: string;
   readonly subjectId: string;
   readonly signingKeyFingerprint: string | null;
@@ -159,8 +160,11 @@ export interface EngineOrgDataUsageSummary {
   readonly refreshedAt: string;
 }
 
+/** The people, groups and grants are in the order to show them. */
 export interface EngineOrgReadModelResult {
   readonly organizationId: string;
+  /** Whether the user who asks is one of the Admins, or owns this personal organization. */
+  readonly requesterIsAdmin: boolean;
   readonly paused: boolean;
   readonly appliedCursor: string | null;
   readonly state: EngineOrgStateSummary | null;
