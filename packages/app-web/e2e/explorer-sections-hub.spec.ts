@@ -100,3 +100,49 @@ test("blob document links fold into the Explorer's two-line row on phones", asyn
   expect(geometry.title).toBeLessThan(30);
   expect(geometry.height).toBeCloseTo(geometry.pitch, 0);
 });
+
+async function expectTabReadyForKeyboard(page: Page): Promise<void> {
+  const search = page.getByRole("textbox", { name: "Search blobs" });
+  const blob = page
+    .getByRole("table", { name: "Blob Browser" })
+    .locator("[data-keyboard-item-key]")
+    .first();
+
+  await page.getByRole("tab", { name: "Blob Browser" }).click();
+  await expect(search).toBeFocused();
+  await expect(blob).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(blob).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Blob Metadata")).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(search).toBeFocused();
+}
+
+async function expectStripArrowsPassBlobBrowser(page: Page): Promise<void> {
+  const tab = (name: string) => page.getByRole("tab", { name });
+  await tab("Sync Lanes").click();
+  await tab("Sync Lanes").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(
+    page.getByRole("textbox", { name: "Search blobs" }),
+  ).toBeVisible();
+  await expect(tab("Blob Browser")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(tab("Outgoing")).toBeFocused();
+}
+
+// A clicked tab hands focus to the search box, from which the arrows and Enter
+// open a blob. Arrow keys on the strip itself move past the Blob Browser: the
+// browser's own `:focus-visible` tells the two apart.
+test("the Blob Browser tab is ready for the keyboard, and the strip's arrows pass it by", async ({
+  page,
+}) => {
+  await createNoteWithAttachment(page);
+  await page.goto("/app/explorer/sync");
+  await expectTabReadyForKeyboard(page);
+  await expectStripArrowsPassBlobBrowser(page);
+});
