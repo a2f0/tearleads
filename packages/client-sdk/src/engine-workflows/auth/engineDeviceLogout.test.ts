@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import {
-  createEnrollmentTestEngine,
   createRootShell,
-  ENROLLMENT_API_BASE_URL,
-} from "../../../test/helpers/client/enrollmentTestEngine";
+  createSignInTestEngine,
+  SIGN_IN_API_BASE_URL,
+} from "../../../test/helpers/client/signInTestEngine";
 import { loginViaEngine, logoutRemoteViaEngine } from "./engineAuthActions";
 
 const cleanups: Array<() => void> = [];
@@ -18,12 +18,12 @@ type LogOut = (
 
 for (const path of ["through the engine", "without an engine"] as const) {
   test(`a log out ${path} that deletes the device keys leaves an install that says so until it signs in`, async () => {
-    const engine = createEnrollmentTestEngine([{ kind: "enrolled" }]);
+    const engine = createSignInTestEngine();
     const tearleads = await createRootShell({ engine: engine.client });
     cleanups.push(() => tearleads.dispose());
     const { session } = tearleads;
     const signIn = () =>
-      loginViaEngine(engine.client, tearleads, ENROLLMENT_API_BASE_URL, {
+      loginViaEngine(engine.client, tearleads, SIGN_IN_API_BASE_URL, {
         addDevice: true,
       });
     expect(await signIn()).toBe(true);

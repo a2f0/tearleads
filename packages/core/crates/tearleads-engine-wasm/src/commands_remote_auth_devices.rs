@@ -2,6 +2,9 @@
 //! `remoteAuthWorkflow`.
 
 use serde_json::Value;
+use tearleads_client::repos::device_enrollments::{
+    DeviceEnrollmentStatus, get_user_device_enrollment,
+};
 use tearleads_engine::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{
@@ -10,6 +13,7 @@ use tearleads_engine::auth::device_management::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::auth::logout_session;
 use tearleads_engine::sync::step_self_keys::install_user_key_epochs_into_executor;
 use zeroize::Zeroizing;
 
@@ -68,7 +72,22 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
             root_keys,
             label,
             descriptor,
+            from_retry,
         } => {
+            if *from_retry
+                && let Some(existing) =
+                    get_user_device_enrollment(ctx.storage, ctx.client.api_origin(), user_id)?
+                && existing.status == DeviceEnrollmentStatus::Removed
+            {
+                let _ = logout_session(ctx.client);
+                return Ok((
+                    json_obj! {
+                        "outcome": "removed",
+                        "deviceId": existing.device_id,
+                    },
+                    vec!["runtime", "system-monitor"],
+                ));
+            }
             let outcome = enroll_user_device(
                 ctx.storage,
                 ctx.client,
@@ -101,10 +120,14 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
                         "keyEpochCount": key_epoch_secrets.len(),
                     }
                 }
-                DeviceEnrollmentOutcome::Removed { enrollment } => json_obj! {
-                    "outcome": "removed",
-                    "deviceId": enrollment.device_id,
-                },
+                DeviceEnrollmentOutcome::Removed { enrollment } => {
+                    // Such an install keeps no session.
+                    let _ = logout_session(ctx.client);
+                    json_obj! {
+                        "outcome": "removed",
+                        "deviceId": enrollment.device_id,
+                    }
+                }
             };
             Ok((data, vec!["runtime", "system-monitor"]))
         }

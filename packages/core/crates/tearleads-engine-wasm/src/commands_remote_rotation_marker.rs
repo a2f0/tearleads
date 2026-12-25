@@ -7,7 +7,7 @@
 //! - An organization provisioning attempt (`ProvisionOrganization`), so an app
 //!   that closes while `POST /organizations` is in flight replays the same
 //!   signed request instead of creating a second organization.
-//! - A pending device enrollment (`EnrollDevice` / `RecoverWithSeedPhrase`),
+//! - A pending device enrollment (`Login` / `EnrollDevice` / `RecoverWithSeedPhrase`),
 //!   so an app that closes while `PUT /auth/device-state` is in flight reuses
 //!   the stored keys instead of enrolling a second device, while a clear `4xx`
 //!   server refusal erases those pending keys.
@@ -244,17 +244,23 @@ pub(crate) fn read_yield_precommit<S: StoragePort + ?Sized>(
                 )?
                 .map(|pre| YieldPrecommit::PendingDeviceEnrollment(Box::new(pre))))
             }
-            AuthWorkflowSpec::RecoverWithSeedPhrase {
-                remove_other_devices,
-                ..
-            } => Ok(enroll_precommit::read_pending_device_enrollment(
-                storage,
-                api_origin,
-                None,
-                *remove_other_devices,
-                request,
-            )?
-            .map(|pre| YieldPrecommit::PendingDeviceEnrollment(Box::new(pre)))),
+            AuthWorkflowSpec::Login { .. } | AuthWorkflowSpec::RecoverWithSeedPhrase { .. } => {
+                let removes_others = matches!(
+                    **auth,
+                    AuthWorkflowSpec::RecoverWithSeedPhrase {
+                        remove_other_devices: true,
+                        ..
+                    }
+                );
+                Ok(enroll_precommit::read_pending_device_enrollment(
+                    storage,
+                    api_origin,
+                    None,
+                    removes_others,
+                    request,
+                )?
+                .map(|pre| YieldPrecommit::PendingDeviceEnrollment(Box::new(pre))))
+            }
             _ => Ok(None),
         },
         RemoteTapeSpec::OrgWorkflow(org) => match &**org {

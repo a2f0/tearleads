@@ -77,23 +77,20 @@ fn decode_code_and_method(
 }
 
 fn decode_login(req: &RemoteAuthWorkflowRequest) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let root_key = if req.signing_public_key.is_some() || req.signing_secret_key.is_some() {
-        let public = require_bytes(req.signing_public_key.as_ref(), "signingPublicKey")?;
-        let secret = require_secret_bytes(req.signing_secret_key.as_ref(), "signingSecretKey")?;
-        Some((public, secret))
-    } else {
-        None
-    };
+    let root_keys = req.root_keys.as_ref();
+    let root_keys = root_keys.map(|keys| decode_root_keys(Some(keys)));
     let (two_factor, two_factor_device_token, install_session) = decode_two_factor_tail(req)?;
     Ok(AuthWorkflowSpec::Login {
         offer: SignInOffer {
             user_id: opt_string(req.user_id.as_deref(), "userId")?,
-            root_key,
+            root_keys: root_keys.transpose()?,
             root_fingerprint: opt_string(
                 req.root_signing_key_fingerprint.as_deref(),
                 "rootSigningKeyFingerprint",
             )?,
             add_device: req.add_device,
+            sign_in_only: req.sign_in_only,
+            descriptor: decode_opt_descriptor(req.descriptor.as_ref())?,
         },
         challenge_hex: opt_string(req.challenge_hex.as_deref(), "challengeHex")?,
         two_factor,
@@ -327,12 +324,6 @@ pub(crate) fn decode_remote_auth_workflow_request(
             })
         }
         RemoteAuthWorkflowOperation::ApproveDevicePairing => decode_approve_device_pairing(req),
-        RemoteAuthWorkflowOperation::EnrollDevice => Ok(AuthWorkflowSpec::EnrollDevice {
-            user_id: require_opt_non_empty(req.user_id.as_deref(), "userId")?.to_owned(),
-            root_keys: decode_root_keys(req.root_keys.as_ref())?,
-            label: opt_string(req.label.as_deref(), "label")?,
-            descriptor: decode_opt_descriptor(req.descriptor.as_ref())?,
-        }),
         RemoteAuthWorkflowOperation::ListDevices => decode_list_devices(req),
         RemoteAuthWorkflowOperation::RenameDevice => {
             let label = opt_string(req.label.as_deref(), "newLabel")?;

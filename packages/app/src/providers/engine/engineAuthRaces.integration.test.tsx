@@ -184,10 +184,12 @@ test("finishEngineDevicePairing and recoverEngineWithSeedPhrase refuse late auth
     expect(tearleads.session.authToken).toBeNull();
     expect(tearleads.session.isAuthenticated).toBe(false);
 
-    const recoverPending = recoverEngineWithSeedPhrase(client, tearleads, {
-      rootIdentity,
-      seedPhrase,
-    });
+    const recoverPending = recoverEngineWithSeedPhrase(
+      client,
+      tearleads,
+      undefined,
+      { rootIdentity, seedPhrase },
+    );
     await new Promise((resolve) => setTimeout(resolve, 10));
     await switchToFreshIdentity(tearleads);
     releaseRef.current?.();

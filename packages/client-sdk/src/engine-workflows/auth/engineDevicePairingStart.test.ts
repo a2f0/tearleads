@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   createRootShell,
-  ENROLLMENT_API_BASE_URL,
-  ENROLLMENT_USER_ID,
-} from "../../../test/helpers/client/enrollmentTestEngine";
+  SIGN_IN_API_BASE_URL,
+  SIGN_IN_USER_ID,
+} from "../../../test/helpers/client/signInTestEngine";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
@@ -32,7 +32,7 @@ const STILL_REGISTERED: Refusal = {
 /** An engine that a sign-out has stopped. It pairs, or refuses as told. */
 function stoppedEngine(
   refusal: Refusal | null = null,
-  readsAccount: () => string | null = () => ENROLLMENT_USER_ID,
+  readsAccount: () => string | null = () => SIGN_IN_USER_ID,
 ) {
   const commands: EngineClientCommand[] = [];
   let lifecycle: "active" | "logged_out" = "logged_out";
@@ -87,7 +87,7 @@ async function shell(): Promise<Tearleads> {
 
 const account = (tearleads: Tearleads, any = false) => ({
   any,
-  apiBaseUrl: ENROLLMENT_API_BASE_URL,
+  apiBaseUrl: SIGN_IN_API_BASE_URL,
   tearleads,
 });
 
@@ -101,13 +101,13 @@ describe("starting a pairing after a sign-out", () => {
     );
     expect(outcome.status).toBe("started");
     expect(askedFor()).toMatchObject([
-      { operation: "startDevicePairing", userId: ENROLLMENT_USER_ID },
+      { operation: "startDevicePairing", userId: SIGN_IN_USER_ID },
     ]);
   });
 
   test("names none for a pairing with any account, or if there is none", async () => {
     for (const [any, userId] of [
-      [true, ENROLLMENT_USER_ID],
+      [true, SIGN_IN_USER_ID],
       [false, null],
     ] as const) {
       const { askedFor, client } = stoppedEngine(null, () => userId);
@@ -166,7 +166,7 @@ test("a pairing that ends at a device in use says so", async () => {
       tearleads.identity.signingFingerprint ?? "",
       undefined,
       null,
-      ENROLLMENT_API_BASE_URL,
+      SIGN_IN_API_BASE_URL,
     ),
   ).toEqual({ reason: DEVICE_STILL_REGISTERED_REASON, status: "unavailable" });
 });

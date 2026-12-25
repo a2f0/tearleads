@@ -79,19 +79,38 @@ async function openEphemeralSeedEngine(
   }
 }
 
+type SeedIdentityKeys = ReturnType<
+  typeof generateIdentityKeyPairsFromSeedPhrase
+>;
+
+function encodeSeedRootKeys(
+  keys: Pick<SeedIdentityKeys, "encapsulationKeyPair" | "signingKeyPair">,
+) {
+  return {
+    recoveryPublicKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.encapsulationKeyPair.publicKey,
+    ),
+    recoverySecretKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.encapsulationKeyPair.secretKey,
+    ),
+    signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.signingKeyPair.signingPublicKey,
+    ),
+    signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
+      keys.signingKeyPair.signingPrivateKey,
+    ),
+  };
+}
+
 async function loginSeedAccountWithEngine(
   options: EngineBrowserSeedAccountsOptions,
   recoveryKey: string,
 ): Promise<{
   readonly authToken: string;
   readonly client: EngineClient;
-  readonly encapsulationKeyPair: ReturnType<
-    typeof generateIdentityKeyPairsFromSeedPhrase
-  >["encapsulationKeyPair"];
+  readonly encapsulationKeyPair: SeedIdentityKeys["encapsulationKeyPair"];
   readonly organizationId: string | null;
-  readonly signingKeyPair: ReturnType<
-    typeof generateIdentityKeyPairsFromSeedPhrase
-  >["signingKeyPair"];
+  readonly signingKeyPair: SeedIdentityKeys["signingKeyPair"];
   readonly userId: string;
 } | null> {
   const opened = await openEphemeralSeedEngine(options, recoveryKey);
@@ -103,12 +122,9 @@ async function loginSeedAccountWithEngine(
         claimToken,
         installSession: true,
         operation: "login",
-        signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-          opened.signingKeyPair.signingPublicKey,
-        ),
-        signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
-          opened.signingKeyPair.signingPrivateKey,
-        ),
+        rootKeys: encodeSeedRootKeys(opened),
+        // This engine lives in memory only, and is gone right after.
+        signInOnly: true,
       },
       { signal: options.signal },
     );
@@ -160,20 +176,7 @@ async function registerSeedAccountWithEngine(
           platform: descriptor.platform,
         },
         operation: "register",
-        rootKeys: {
-          recoveryPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.encapsulationKeyPair.publicKey,
-          ),
-          recoverySecretKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.encapsulationKeyPair.secretKey,
-          ),
-          signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.signingKeyPair.signingPublicKey,
-          ),
-          signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
-            opened.signingKeyPair.signingPrivateKey,
-          ),
-        },
+        rootKeys: encodeSeedRootKeys(opened),
         systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
           ...(spec.icon ? { icon: spec.icon } : {}),
           name: spec.name,

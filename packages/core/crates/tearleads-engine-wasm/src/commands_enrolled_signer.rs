@@ -205,6 +205,7 @@ impl WasmSyncRuntime {
             initial_held: run.initial_held_citations.as_deref(),
             pinned: run.pinned_projections.as_deref(),
             refused: Cell::default(),
+            signed_in: Cell::new(false),
         };
         let outcome = self.run_tape_step(
             host,
@@ -213,6 +214,12 @@ impl WasmSyncRuntime {
             &mut run.rng_tape,
             &mut run.precommit_replay,
         );
+        if matches!(outcome, RemoteStepOutcome::Yield(_)) && input.signed_in.get() {
+            let deadline = host
+                .now_ms()
+                .saturating_add(crate::commands_remote_auth_enroll::LOGIN_ENROLLMENT_TIMEOUT_MS);
+            run.enrollment_deadline_ms.get_or_insert(deadline);
+        }
         // Before the next request is sent, and apart from the step, which a later failure
         // takes back. Each step starts over, and refuses the same again.
         if let Some(refusal) = input.refused.take()

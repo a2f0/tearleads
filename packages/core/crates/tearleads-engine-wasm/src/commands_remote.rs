@@ -307,6 +307,7 @@ impl WasmSyncRuntime {
             precommit_replay: crate::commands_remote_rotation_marker::TapePrecommitReplay::default(
             ),
             has_recorded_refusal: false,
+            enrollment_deadline_ms: None,
         };
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {

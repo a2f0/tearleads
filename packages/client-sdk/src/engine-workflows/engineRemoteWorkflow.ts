@@ -149,6 +149,9 @@ export async function runTypedRemoteWorkflow(
     client,
     command,
     async () => {
+      if (options?.beforeStart) {
+        await options.beforeStart();
+      }
       const result =
         await dispatchAndAwaitWorkflowResult<EngineRemoteWorkflowResult>({
           claimToken,
@@ -160,6 +163,7 @@ export async function runTypedRemoteWorkflow(
             wf.operation === operation &&
             (expectedId === null || wf.requestId === expectedId),
           mayStart: options?.mayStart,
+          onStarted: options?.onStarted,
           operationLabel: `${kind}:${operation}`,
           signal: options?.signal,
           timeoutMs: options?.timeoutMs,

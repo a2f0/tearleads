@@ -31,6 +31,8 @@ pub(crate) struct TapeStepInput<'a> {
     pub(crate) pinned: Option<&'a PinnedProjections>,
     /// What this device refused in a step that went on all the same.
     pub(crate) refused: Cell<Option<SyncError>>,
+    /// Whether an auth workflow step has already signed in before yielding.
+    pub(crate) signed_in: Cell<bool>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -85,7 +87,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::AuthWorkflow(s) => {
             let scratch =
                 auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;
-            execute_auth_workflow(
+            let res = execute_auth_workflow(
                 tx,
                 &mut sync_client,
                 rng,
@@ -93,7 +95,11 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
                 scratch,
                 s,
                 input.now_iso,
-            )
+            );
+            if scratch.has_signed_in {
+                input.signed_in.set(true);
+            }
+            res
         }
         RemoteTapeSpec::OrgWorkflow(s) => {
             let mut admin = AdminHttpClient::from_sync_client(sync_client);

@@ -104,20 +104,6 @@ export type EngineRemoteContainerMutationInput =
       }>;
     };
 
-/**
- * The root key, which an install offers whenever it holds it. The engine decides by the
- * device that it has stored whether to use it.
- */
-type EngineLoginRootKey =
-  | {
-      readonly signingPublicKeyBase64: string;
-      readonly signingSecretKeyBase64: string;
-    }
-  | {
-      readonly signingPublicKeyBase64?: undefined;
-      readonly signingSecretKeyBase64?: undefined;
-    };
-
 export type EngineRemoteAuthWorkflowInput = {
   /**
    * Optional high-entropy initiator nonce (16..=256 characters) required to
@@ -125,7 +111,7 @@ export type EngineRemoteAuthWorkflowInput = {
    */
   readonly claimToken?: string;
 } & (
-  | ({
+  | {
       readonly operation: "login";
       readonly claimToken: string;
       /** Without it, the engine looks the account up by the root key. */
@@ -134,12 +120,22 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly rootSigningKeyFingerprint?: string;
       /** A person asked to use this install with the account. */
       readonly addDevice?: boolean;
+      /** The root key opens a session, and this install does not join the devices. */
+      readonly signInOnly?: boolean;
+      /**
+       * The root keys, which an install offers whenever it holds them. The engine
+       * decides by the device that it has stored whether to use them. A sign-in
+       * with them makes this install a device of the account.
+       */
+      readonly rootKeys?: EngineRemoteRootKeysInput;
+      /** What the list of devices says of this install once it is added. */
+      readonly deviceDescriptor?: EngineRemoteDeviceDescriptorInput;
       readonly challengeHex?: string;
       readonly twoFactor?: EngineRemoteTwoFactorInput;
       readonly twoFactorDeviceToken?: string;
       readonly installSession?: boolean;
       readonly nowIso?: string;
-    } & EngineLoginRootKey)
+    }
   | { readonly operation: "logout"; readonly nowIso?: string }
   | {
       readonly operation: "startDevicePairing";
@@ -223,14 +219,6 @@ export type EngineRemoteAuthWorkflowInput = {
         readonly name: string;
         readonly icon?: string;
       }>;
-      readonly nowIso?: string;
-    }
-  | {
-      readonly operation: "enrollDevice";
-      readonly userId: string;
-      readonly rootKeys: EngineRemoteRootKeysInput;
-      readonly label?: string;
-      readonly descriptor?: EngineRemoteDeviceDescriptorInput;
       readonly nowIso?: string;
     }
   | {

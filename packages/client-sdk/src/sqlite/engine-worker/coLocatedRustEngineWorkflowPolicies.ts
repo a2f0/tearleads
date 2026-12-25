@@ -42,7 +42,6 @@ export const ENGINE_WORKFLOW_POLICIES: {
   remoteAuthWorkflow: {
     approveDevicePairing: "exclusive",
     cancelDevicePairing: "concurrent",
-    enrollDevice: "exclusive",
     exportPairingSession: "local",
     finishDevicePairing: "exclusive",
     inspectDevicePairing: "concurrent",
