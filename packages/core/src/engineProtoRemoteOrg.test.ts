@@ -166,7 +166,7 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       "accessLevel",
       "chosenGroupName",
       "containerId",
-      "chosenGroupName",
+      "identityBundleFingerprint",
       "metadataProjectionJson",
       "name",
       "userId",
@@ -330,7 +330,10 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
             [
               { ...GROUP_COMMIT, ...change },
               {
-                errorIncludes: "organization policy",
+                errorIncludes:
+                  change.operation === "addUserToGroup"
+                    ? "has not verified the devices"
+                    : "organization policy",
                 kind: "local",
                 ok: false,
               },

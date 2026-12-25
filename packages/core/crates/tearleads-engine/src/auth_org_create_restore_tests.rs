@@ -15,6 +15,7 @@ use tearleads_client::repos::org_ops::get_org_provisioning_attempt;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_create::remove_native_restore_provisioning_attempt;
+use crate::auth::derive_registration_organization_id;
 use crate::auth::device_enrollment::DeviceEnrollmentOutcome;
 use crate::auth::register::{ProvisionOrganizationInput, provision_organization};
 use crate::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
@@ -53,19 +54,22 @@ impl HttpPort for RestoreOrgServer {
                 self.fail_next = false;
                 return Ok(json_resp(503, &json!({ "error": "temporary outage" })));
             }
-            return Ok(json_resp(
-                200,
-                &json!({
-                    "organizationId": body["organizationId"],
-                    "organizationMetadataContainerId": "12121212-1212-4121-8121-121212121212",
-                    "rootBundleDigest": "a".repeat(64),
-                    "rootContainerId": body["rootContainerId"],
-                    "rootMetadataAccessEpoch": 1,
-                    "rootMetadataAccessStateHash": "b".repeat(64),
-                    "rootMetadataDocumentId": body["rootContainerId"],
-                    "userId": USER,
-                }),
-            ));
+            let mut answer = json!({
+                "organizationId": body["organizationId"],
+                "organizationMetadataContainerId": "12121212-1212-4121-8121-121212121212",
+                "rootBundleDigest": "a".repeat(64),
+                "rootContainerId": body["rootContainerId"],
+                "rootMetadataAccessEpoch": 1,
+                "rootMetadataAccessStateHash": "b".repeat(64),
+                "rootMetadataDocumentId": body["rootContainerId"],
+                "userId": USER,
+            });
+            if let Some(signed) = body.get("replacementAuthorization") {
+                answer["rootMetadataAccessStateHash"] = signed["rootManifestHash"].clone();
+                answer["rootMetadataDocumentId"] = signed["rootMetadataDocumentId"].clone();
+                answer["replacementAuthorization"] = signed.clone();
+            }
+            return Ok(json_resp(200, &answer));
         }
         self.chain.send(request)
     }
@@ -120,6 +124,11 @@ fn ordinary_provision_omits_restore_flag_and_clears_attempt_on_success() {
     .unwrap();
     let sent = &server.requests[0];
     assert!(sent.get("nativeSubscriptionRestore").is_none());
+    let personal = derive_registration_organization_id(&created.root_container_id);
+    assert_ne!(
+        created.organization_id, personal,
+        "it is not the personal one"
+    );
     assert!(
         get_org_provisioning_attempt(&mut db, &created.organization_id)
             .unwrap()
@@ -247,6 +256,37 @@ fn native_restore_provision_replays_until_removed_then_starts_fresh() {
     .unwrap();
     assert_ne!(next.organization_id, stored.organization_id);
     assert_eq!(server.requests[3]["nativeSubscriptionRestore"], true);
+}
+
+/// Every device of the user can tell the new personal organization by its ids.
+#[test]
+fn a_replacement_of_the_personal_organization_derives_its_id_from_the_root() {
+    let (_dir, mut db, mut server) = setup("org-provision-replacement");
+    let input = ProvisionOrganizationInput {
+        user_id: USER,
+        organization_profile_name: Some("Personal"),
+        roster_profile_nickname: None,
+        system_containers: &[],
+        replaces_organization_id: Some("11111111-1111-4111-8111-111111111111"),
+        native_subscription_restore: false,
+        now_iso: NOW,
+    };
+    let created = provision_organization(
+        &mut db,
+        &mut AdminHttpClient::from_sync_client(authed_mock_client(&mut server, &CLOCK)),
+        &PureRustBulkCrypto,
+        &mut SplitMixRng(606),
+        &input,
+    )
+    .unwrap();
+    assert_eq!(
+        created.organization_id,
+        derive_registration_organization_id(&created.root_container_id)
+    );
+    assert_eq!(
+        server.requests[0]["organizationId"],
+        created.organization_id
+    );
 }
 
 #[test]

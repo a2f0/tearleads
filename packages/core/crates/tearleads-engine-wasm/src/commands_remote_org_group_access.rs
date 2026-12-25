@@ -101,14 +101,18 @@ pub(super) fn answer_without_commit<H: EngineHostCallbacks>(
         }
         RequestedGroupChange::AddUser { user_id } => {
             if !is_the_chosen_one(ports, spec, group)? {
-                let about = (ADD_USER, "group", &spec.group_id);
+                let about = (ADD_USER, "principal", &spec.group_id);
                 return Ok(Some(refuse_other_name(ports, spec, about, now_iso)));
             }
             Ok(is_in(group, user_id).then(already_so))
         }
         RequestedGroupChange::Edit(GroupCommitChange::RemoveUser { user_id }) => {
             if !is_the_chosen_one(ports, spec, group)? {
-                let about = ("organization.group.remove_user", "group", &spec.group_id);
+                let about = (
+                    "organization.group.remove_user",
+                    "principal",
+                    &spec.group_id,
+                );
                 return Ok(Some(refuse_other_name(ports, spec, about, now_iso)));
             }
             Ok((!is_in(group, user_id)).then(already_so))

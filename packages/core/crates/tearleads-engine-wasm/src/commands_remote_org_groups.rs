@@ -282,10 +282,12 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
     let mut refusal = Err(SyncError::protocol("nothing was refused"));
     loop {
         let live = executor.as_deref_mut();
-        match basis.settle(storage, client, rng, held, live, spec, now_iso)? {
-            Settled::Ready => {}
-            Settled::Answered(answer) => return Ok(answer),
-            Settled::Refused => return refusal,
+        match basis.settle(storage, client, rng, held, live, spec, now_iso) {
+            Ok(Settled::Ready) => {}
+            Ok(Settled::Answered(answer)) => return Ok(answer),
+            Ok(Settled::Refused) => return refusal,
+            Err(err) if basis.read_again_after(&err) => continue,
+            Err(err) => return Err(err),
         }
         let live = executor.as_deref_mut();
         let on = basis.state_hash()?;

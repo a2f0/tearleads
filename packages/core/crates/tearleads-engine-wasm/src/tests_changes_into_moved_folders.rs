@@ -442,3 +442,5 @@ fn moving_a_refused_folder_back_by_hand_releases_its_notes() {
 
 #[path = "tests_moves_out_of_moved_folders.rs"]
 mod out_of_moved_folders;
+#[path = "tests_retry_of_changes.rs"]
+mod retry;
