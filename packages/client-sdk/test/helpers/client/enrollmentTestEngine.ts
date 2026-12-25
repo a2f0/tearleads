@@ -155,6 +155,13 @@ export function createEnrollmentTestEngine(
       if (command.method !== "remoteAuthWorkflow") {
         await options?.onCommand?.(command.method);
       }
+      if (command.method === "getBoundUserId") {
+        const known = options?.knowsAccount || enrollmentStatus !== null;
+        return {
+          kind: "boundUserId" as const,
+          userId: known ? ENROLLMENT_USER_ID : null,
+        };
+      }
       if (command.method === "getDeviceEnrollment") {
         return {
           enrollment: enrollmentStatus
