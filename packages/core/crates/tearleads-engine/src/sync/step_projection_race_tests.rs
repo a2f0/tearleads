@@ -4,7 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::HttpRequest;
+use tearleads_client::ports::{HttpRequest, SqlQuery, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
 };
@@ -26,11 +27,13 @@ use super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStep
 use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_repair_sequence};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair_carried::commit_rotation_ack;
-use super::verified_read::is_rollback_refusal;
+use super::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync_container_test_helpers::{UserActor, ack_from_mutation_request, make_root_plan};
-use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
+use crate::sync_device_chain_tests::{
+    DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
+};
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
@@ -77,6 +80,25 @@ impl Fetch {
             warmed_users: StringSet::new(),
             answer: seq.doc_batches[0].clone(),
         }
+    }
+
+    /// The answer names the user of `fx` as its signer, whose two states were verified.
+    fn signed_by_known(fx: &DeviceChainFixture) -> Self {
+        let mut fetch = Self::new();
+        pin_fixture_root_identity(&mut fetch.storage, fx);
+        let devices = json!({
+            "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
+            "links": [fx.link1, fx.link2],
+        });
+        let mut first = PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &StringSet::new());
+        for incoming in [None, Some(Ok(json_resp(200, &devices)))] {
+            let _ = fetch
+                .run(|deps, _, _| first.step(deps, incoming, &mut StringSet::new()))
+                .unwrap();
+        }
+        let signed = fetch.answer.to_string().replace(USER_ID, fx.user_id);
+        fetch.answer = serde_json::from_str(&signed).unwrap();
+        fetch
     }
 
     /// Runs one step, answering the request in flight if there is one.
@@ -259,6 +281,91 @@ fn a_peer_chain_that_moved_meanwhile_is_read_again() {
     assert!(!step(&mut slow, Some(&older)), "asks again");
     assert!(step(&mut slow, Some(&newer)));
     assert_eq!(fetch.exec.trust_commit_epoch(), 2);
+}
+
+/// The folder is signed by somebody whose devices this device has verified further than the
+/// server shows them now. After a restart it reads the whole list again, and otherwise only
+/// what is new.
+#[test]
+fn an_older_history_of_a_signer_is_recorded_once_it_is_not_asked_for_again() {
+    let fx = build_device_chain_fixture();
+    let head = json!({ "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 });
+    for (is_restarted, is_overtaken, head) in [
+        (false, false, &head),
+        (false, false, &json!(null)),
+        (false, true, &head),
+        (true, false, &head),
+        (true, true, &head),
+    ] {
+        let older = json!({
+            "head": head,
+            "links": if is_restarted { vec![&fx.link1] } else { Vec::new() },
+        });
+        let mut fetch = Fetch::signed_by_known(&fx);
+        if is_restarted {
+            fetch.exec = Fetch::new().exec;
+        }
+        let read_signer = |fetch: &mut Fetch| {
+            let request = fetch.step(true).unwrap().expect("reads the signer");
+            assert!(request.url.contains(fx.user_id), "{}", request.url);
+        };
+        let answer_older = |fetch: &mut Fetch| {
+            let incoming = Some(Ok(json_resp(200, &older)));
+            fetch.run(|deps, step, warmed| step.step(deps, incoming, warmed))
+        };
+        assert!(fetch.step(false).unwrap().is_some());
+        read_signer(&mut fetch);
+        if is_overtaken {
+            fetch.exec.note_trust_commit();
+            let again = answer_older(&mut fetch).unwrap();
+            assert!(matches!(again, SyncStepProgress::NeedHttp(_)));
+            assert_eq!(fetch.incidents(), 0);
+            read_signer(&mut fetch);
+        }
+        let refused = answer_older(&mut fetch).unwrap_err();
+        assert!(is_rollback_refusal(&refused), "{refused}");
+        let incidents = list_security_incidents(&mut fetch.storage, 10).unwrap();
+        let [incident] = incidents.as_slice() else {
+            panic!("{incidents:?}");
+        };
+        assert_eq!(incident.code, "rollback");
+        assert_eq!(incident.object_id.as_deref(), Some(fx.user_id));
+    }
+}
+
+/// Another operation reads on before each of the answers is in, so an honest server may have
+/// given all of them before it had more.
+#[test]
+fn an_older_history_has_an_excuse_while_another_operation_reads_on() {
+    let fx = build_device_chain_fixture();
+    let older = json!({
+        "head": { "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 },
+        "links": [fx.link1],
+    });
+    let mut fetch = Fetch::signed_by_known(&fx);
+    fetch.exec = Fetch::new().exec;
+    assert!(fetch.step(false).unwrap().is_some());
+    assert!(fetch.step(true).unwrap().is_some());
+    let read_on = SqlQuery {
+        sql: "UPDATE user_device_chain_checkpoints SET version = version + 1".to_owned(),
+        bindings: Vec::new(),
+    };
+    for attempt in 0..=MAX_VERIFIED_READ_RESTARTS {
+        let _ = fetch.storage.exec(&read_on).unwrap();
+        let incoming = Some(Ok(json_resp(200, &older)));
+        let answered = fetch.run(|deps, step, warmed| step.step(deps, incoming, warmed));
+        if attempt < MAX_VERIFIED_READ_RESTARTS {
+            let is_asked_again = matches!(answered, Ok(SyncStepProgress::NeedHttp(_)));
+            assert!(is_asked_again, "{attempt}");
+        } else {
+            let refused = answered.unwrap_err();
+            // Not the server's fault for certain, so it stays an error of the storage.
+            let is_storage_error =
+                matches!(refused, SyncError::Repo(RepoError::RollbackDetected { .. }));
+            assert!(is_storage_error, "{refused}");
+        }
+    }
+    assert_eq!(fetch.incidents(), 0);
 }
 
 #[test]
