@@ -23,11 +23,11 @@ use crate::tests_remote_pairing_fixtures::{MockAuthServer, RootKeys, TEST_USER_I
 use crate::tests_remote_unanswered_rotation::{Install, pending};
 use crate::tests_wave8b_runtime::acknowledge_ws;
 
-const TEAM_ORG: &str = "org-team";
-const CLUB_ORG: &str = "org-club";
-const CAROL: &str = "carol";
+pub(super) const TEAM_ORG: &str = "org-team";
+pub(super) const CLUB_ORG: &str = "org-club";
+pub(super) const CAROL: &str = "carol";
 
-fn fast_timing() -> SharedKeyRotationTimingMs {
+pub(super) fn fast_timing() -> SharedKeyRotationTimingMs {
     SharedKeyRotationTimingMs {
         after_connect: 50,
         min_interval: 250,
@@ -37,7 +37,7 @@ fn fast_timing() -> SharedKeyRotationTimingMs {
     }
 }
 
-fn read_system_monitor_refusals(
+pub(super) fn read_system_monitor_refusals(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
 ) -> Vec<(String, String, Option<String>, String)> {
@@ -68,7 +68,12 @@ fn read_system_monitor_refusals(
         .collect()
 }
 
-fn pause_org(host: &NativeCallbackHost, state: &mut WasmEngineState, org_id: &str, paused: bool) {
+pub(super) fn pause_org(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    org_id: &str,
+    paused: bool,
+) {
     let req = RpcRequest {
         method: "tearleads.engine.v1.EngineOrgService/SetOrgSyncPause".to_owned(),
         payload: SetOrgSyncPauseRequest {
@@ -86,7 +91,7 @@ fn pause_org(host: &NativeCallbackHost, state: &mut WasmEngineState, org_id: &st
     let _ = SetOrgSyncPauseResponse::decode(payload.as_slice()).unwrap();
 }
 
-fn seed_admin_requester(host: &NativeCallbackHost, org_id: &str) {
+pub(super) fn seed_admin_requester(host: &NativeCallbackHost, org_id: &str) {
     let mut storage = HostStoragePort::new(host);
     storage
         .exec(&SqlQuery {
@@ -102,7 +107,12 @@ fn seed_admin_requester(host: &NativeCallbackHost, org_id: &str) {
         .unwrap();
 }
 
-fn seed_cached_refusals(host: &NativeCallbackHost, org_id: &str, now_ms: u64, refusals: &Value) {
+pub(super) fn seed_cached_refusals(
+    host: &NativeCallbackHost,
+    org_id: &str,
+    now_ms: u64,
+    refusals: &Value,
+) {
     seed_admin_requester(host, org_id);
     let mut storage = HostStoragePort::new(host);
     save_organization_key_look(
@@ -120,7 +130,11 @@ fn seed_cached_refusals(host: &NativeCallbackHost, org_id: &str, now_ms: u64, re
     .unwrap();
 }
 
-fn deliver_memberships(install: &mut Install, req_id: u64, org_ids: &[(&str, bool)]) -> Value {
+pub(super) fn deliver_memberships(
+    install: &mut Install,
+    req_id: u64,
+    org_ids: &[(&str, bool)],
+) -> Value {
     let memberships: Vec<Value> = org_ids
         .iter()
         .map(|(org_id, paused)| {
@@ -141,7 +155,7 @@ fn deliver_memberships(install: &mut Install, req_id: u64, org_ids: &[(&str, boo
     )
 }
 
-fn drain_root_crawl(install: &mut Install, mut status: Value) -> Value {
+pub(super) fn drain_root_crawl(install: &mut Install, mut status: Value) -> Value {
     for _ in 0..8 {
         let Some(req) = pending(&status) else {
             return status;
@@ -161,7 +175,7 @@ fn drain_root_crawl(install: &mut Install, mut status: Value) -> Value {
     status
 }
 
-fn install_enrolled_credentials(install: &mut Install) -> Value {
+pub(super) fn install_enrolled_credentials(install: &mut Install) -> Value {
     call_ok(
         &install.host,
         &mut install.state,
@@ -177,7 +191,39 @@ fn install_enrolled_credentials(install: &mut Install) -> Value {
     )
 }
 
-fn reopen_fresh_sync(install: &mut Install) {
+pub(super) fn seed_due_org(host: &NativeCallbackHost, org_id: &str) {
+    seed_admin_requester(host, org_id);
+    let mut storage = HostStoragePort::new(host);
+    storage
+        .exec(&SqlQuery {
+            sql: r#"INSERT INTO "organization_read_model_directory_users"
+                    (organization_id, user_id, sort_order, signing_key_fingerprint,
+                     encapsulation_key_fingerprint, is_personal_organization_owner,
+                     created_at, status, profile_document_id, joined_at, updated_at,
+                     disabled_at, disabled_by_user_id, leave_request, two_factor_required,
+                     user_key_epoch)
+                    VALUES (?1, ?2, 0, 'fp-sign', 'fp-enc', 0, '2026-01-01T00:00:00Z',
+                            'active', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
+                            NULL, NULL, NULL, 0, 1)"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(org_id.to_owned()),
+                SqlValue::Text(CAROL.to_owned()),
+            ],
+        })
+        .unwrap();
+}
+
+pub(super) fn connect_with_orgs(install: &mut Install, orgs: &[(&str, bool)]) {
+    let acked = acknowledge_ws(&install.host, &mut install.state);
+    let mem_req = pending(&acked).expect("memberships refresh on ack");
+    assert!(mem_req.url.contains("/organization-memberships"));
+    let after_mem = deliver_memberships(install, mem_req.id, orgs);
+    let _ = drain_root_crawl(install, after_mem);
+    let _ = install_enrolled_credentials(install);
+}
+
+pub(super) fn reopen_fresh_sync(install: &mut Install) {
     let device_id = install.row().device_id;
     install.state = WasmEngineState::new();
     start_sync(
@@ -223,16 +269,7 @@ fn idle_look_surfaces_cached_refusals_on_system_monitor_and_clears_on_pause_or_l
         ]),
     );
 
-    let acked = acknowledge_ws(&laptop.host, &mut laptop.state);
-    let memberships_req = pending(&acked).expect("memberships refresh on ack");
-    assert!(memberships_req.url.contains("/organization-memberships"));
-    let after_mem = deliver_memberships(
-        &mut laptop,
-        memberships_req.id,
-        &[(TEAM_ORG, false), (CLUB_ORG, false)],
-    );
-    let _ = drain_root_crawl(&mut laptop, after_mem);
-    let _ = install_enrolled_credentials(&mut laptop);
+    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false), (CLUB_ORG, false)]);
 
     // Before after_connect_ms elapses, refusals are still empty.
     assert_eq!(
@@ -307,34 +344,8 @@ fn due_shared_look_starts_http_and_retries_after_failure() {
     reopen_fresh_sync(&mut laptop);
 
     // Make TEAM_ORG due (no previous look + active other member via directory row).
-    seed_admin_requester(&laptop.host, TEAM_ORG);
-    {
-        let mut storage = HostStoragePort::new(&laptop.host);
-        storage
-            .exec(&SqlQuery {
-                sql: r#"INSERT INTO "organization_read_model_directory_users"
-                        (organization_id, user_id, sort_order, signing_key_fingerprint,
-                         encapsulation_key_fingerprint, is_personal_organization_owner,
-                         created_at, status, profile_document_id, joined_at, updated_at,
-                         disabled_at, disabled_by_user_id, leave_request, two_factor_required,
-                         user_key_epoch)
-                        VALUES (?1, ?2, 0, 'fp-sign', 'fp-enc', 0, '2026-01-01T00:00:00Z',
-                                'active', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
-                                NULL, NULL, NULL, 0, 1)"#
-                    .to_owned(),
-                bindings: vec![
-                    SqlValue::Text(TEAM_ORG.to_owned()),
-                    SqlValue::Text(CAROL.to_owned()),
-                ],
-            })
-            .unwrap();
-    }
-
-    let acked = acknowledge_ws(&laptop.host, &mut laptop.state);
-    let memberships_req = pending(&acked).expect("memberships refresh on ack");
-    let after_mem = deliver_memberships(&mut laptop, memberships_req.id, &[(TEAM_ORG, false)]);
-    let _ = drain_root_crawl(&mut laptop, after_mem);
-    let _ = install_enrolled_credentials(&mut laptop);
+    seed_due_org(&laptop.host, TEAM_ORG);
+    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
 
     // After after_connect_ms, the shared look starts reading device states over HTTP.
     laptop.host.advance_ms(50);
@@ -346,7 +357,7 @@ fn due_shared_look_starts_http_and_retries_after_failure() {
         first_req.url
     );
 
-    // A 503 failure schedules exponential backoff starting at min_interval_ms (250ms).
+    // A 503 failure surfaces a lane failure and schedules exponential backoff (250ms).
     let failed = deliver_json(
         &laptop.host,
         &mut laptop.state,
@@ -357,6 +368,12 @@ fn due_shared_look_starts_http_and_retries_after_failure() {
     assert!(
         pending(&failed).is_none(),
         "must wait min_interval_ms before retry: {failed}"
+    );
+    assert!(
+        failed["lastLaneErrors"]["shared_key_rotation:org-team"]
+            .as_str()
+            .is_some_and(|msg| !msg.is_empty()),
+        "expected lane error for failed shared look: {failed}"
     );
 
     laptop.host.advance_ms(249);

@@ -347,8 +347,10 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Advances a workflow by one answer. Returns its result once it ends, if a caller waits
-    /// for it.
+    /// Advances a workflow by one answer. Returns its result once it ends if a
+    /// caller waits for it, or when an engine-driven shared-org rotation run
+    /// finishes (so `SyncStatus.last_workflow_result` remains observable to
+    /// diagnostics and test harnesses such as `sharedRotationRuns.ts`).
     pub(crate) fn deliver_workflow<H: EngineHostCallbacks>(
         &mut self,
         host: &H,

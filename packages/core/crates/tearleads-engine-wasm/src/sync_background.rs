@@ -16,7 +16,25 @@ use crate::sync_runtime::WasmSyncRuntime;
 mod sync_unused_files;
 pub(crate) use sync_unused_files::UnusedFilesSchedule;
 
+/// Whether an out-of-band workflow drop needs a sync pump on its late response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum DroppedHttpPump {
+    #[default]
+    Idle,
+    Needed,
+}
+
 impl WasmSyncRuntime {
+    pub(crate) fn step<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        sync_deps: &mut SyncHostDeps<'_>,
+    ) -> Vec<HostEffect> {
+        let mut effects = Vec::new();
+        self.pump_effects(host, sync_deps, &mut effects);
+        effects
+    }
+
     pub(crate) fn pump_effects<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -24,6 +42,7 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let now_ms = host.now_ms();
+        self.dropped_http_pump = DroppedHttpPump::Idle;
         self.settle_abandoned_roles(host, now_ms);
         if !self.online
             || self.engine.lifecycle() != SyncEngineLifecycle::Active

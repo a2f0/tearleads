@@ -104,12 +104,16 @@ pub(crate) enum SharedOrgRotationEvent {
 }
 
 /// Side-effect summary of a [`super::transition_shared_org_rotation`] call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct SharedOrgRotationEffects {
     /// Whether the exported list of group key refusals changed.
     pub(crate) refusals_changed: bool,
     /// In-flight workflow ID that must be dropped because its org/session ended.
     pub(crate) drop_workflow_id: Option<u64>,
+    /// Whether a multi-run look hit [`MAX_SHARED_KEY_LOOK_RUNS`] and stopped.
+    pub(crate) cap_reached: bool,
+    /// Organizations removed from tracking whose lane errors should be cleared.
+    pub(crate) cleared_orgs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,12 +131,66 @@ pub(super) struct LastLook {
     pub(super) outcome: LastLookOutcome,
 }
 
+/// Closed per-organization schedule mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum OrgSchedule {
+    #[default]
+    Idle,
+    /// Waiting to start a new look once due (and quiet, or past `max_quiet_wait`).
+    Waiting { due_since_ms: u64 },
+    /// Multi-run look yielded one turn before resuming; `wanted_since_ms`
+    /// preserves any wake-up that arrived mid-look so it is honored after the
+    /// look ends instead of waiting for `repeat`.
+    Continuing {
+        runs: u32,
+        yield_until_ms: u64,
+        wanted_since_ms: Option<u64>,
+    },
+}
+
+impl OrgSchedule {
+    pub(super) fn mark_wanted(&mut self, at_ms: u64) {
+        *self = match *self {
+            Self::Idle => Self::Waiting {
+                due_since_ms: at_ms,
+            },
+            Self::Waiting { due_since_ms } => Self::Waiting {
+                due_since_ms: due_since_ms.min(at_ms),
+            },
+            Self::Continuing {
+                runs,
+                yield_until_ms,
+                wanted_since_ms,
+            } => Self::Continuing {
+                runs,
+                yield_until_ms,
+                wanted_since_ms: Some(min_due(wanted_since_ms, at_ms)),
+            },
+        };
+    }
+
+    pub(super) const fn pending_wanted(self) -> Option<u64> {
+        match self {
+            Self::Idle => None,
+            Self::Waiting { due_since_ms } => Some(due_since_ms),
+            Self::Continuing {
+                wanted_since_ms, ..
+            } => wanted_since_ms,
+        }
+    }
+
+    pub(super) const fn continuing_due_at(self) -> Option<u64> {
+        match self {
+            Self::Continuing { yield_until_ms, .. } => Some(yield_until_ms),
+            Self::Idle | Self::Waiting { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct OrgRotationSlot {
-    pub(super) due_since_ms: Option<u64>,
+    pub(super) schedule: OrgSchedule,
     pub(super) last: Option<LastLook>,
-    pub(super) continuing_runs: u32,
-    pub(super) yield_until_ms: Option<u64>,
     pub(super) refusals: Vec<GroupKeyRefusalRecord>,
 }
 
@@ -162,13 +220,15 @@ pub(super) fn slot_next_due_at(
     quiet: bool,
     timing: SharedKeyRotationTimingMs,
 ) -> Option<u64> {
-    if slot.continuing_runs > 0 {
-        return Some(slot.yield_until_ms.unwrap_or(0));
+    match slot.schedule {
+        OrgSchedule::Idle => None,
+        OrgSchedule::Continuing { yield_until_ms, .. } => Some(yield_until_ms),
+        OrgSchedule::Waiting { due_since_ms } => {
+            let earliest = slot.last.map_or(due_since_ms, |last| {
+                due_since_ms.max(last.at_ms.saturating_add(pause_after(last, timing)))
+            });
+            let wait = if quiet { 0 } else { timing.max_quiet_wait };
+            Some(earliest.saturating_add(wait))
+        }
     }
-    let due_since = slot.due_since_ms?;
-    let earliest = slot.last.map_or(due_since, |last| {
-        due_since.max(last.at_ms.saturating_add(pause_after(last, timing)))
-    });
-    let wait = if quiet { 0 } else { timing.max_quiet_wait };
-    Some(earliest.saturating_add(wait))
 }

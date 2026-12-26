@@ -14,7 +14,10 @@ pub(crate) use types::{
     GroupKeyRefusalRecord, MAX_SHARED_KEY_LOOK_RUNS, SharedKeyRotationTimingMs,
     SharedOrgRotationEffects, SharedOrgRotationEvent, SharedOrgRotationOutcome,
 };
-use types::{LastLook, LastLookOutcome, OrgRotationSlot, min_due, slot_next_due_at, sort_refusals};
+use types::{
+    LastLook, LastLookOutcome, OrgRotationSlot, OrgSchedule, min_due, slot_next_due_at,
+    sort_refusals,
+};
 
 #[derive(Debug, Default)]
 enum SharedRotationPhase {
@@ -35,6 +38,9 @@ pub(crate) struct SharedOrgRotationRetry {
     connected: bool,
     phase: SharedRotationPhase,
     orgs: BTreeMap<String, OrgRotationSlot>,
+    /// Per-org `CheckWanted` timestamps received before `MembershipsUpdated`
+    /// populates `orgs` (e.g. initial read-model sync beating memberships).
+    pending_wanted: BTreeMap<String, u64>,
     timing: SharedKeyRotationTimingMs,
 }
 
@@ -48,13 +54,17 @@ fn reset_for_owner(
 ) -> SharedOrgRotationEffects {
     let refusals_changed = has_any_refusals(&state.orgs);
     let drop_workflow_id = state.in_flight_workflow_id();
+    let cleared_orgs = state.orgs.keys().cloned().collect();
     state.owner_user_id = next_owner;
     state.connected = false;
     state.phase = SharedRotationPhase::Idle;
     state.orgs.clear();
+    state.pending_wanted.clear();
     SharedOrgRotationEffects {
         refusals_changed,
         drop_workflow_id,
+        cap_reached: false,
+        cleared_orgs,
     }
 }
 
@@ -65,17 +75,19 @@ fn apply_checked_or_skipped(
     now_ms: u64,
     timing: SharedKeyRotationTimingMs,
 ) -> bool {
-    slot.continuing_runs = 0;
-    slot.yield_until_ms = None;
+    let pending_wanted = slot.schedule.pending_wanted();
+    let next_due = match timing.repeat {
+        Some(repeat) => Some(min_due(pending_wanted, now_ms.saturating_add(repeat))),
+        None => pending_wanted,
+    };
+    slot.schedule = next_due.map_or(OrgSchedule::Idle, |due_since_ms| OrgSchedule::Waiting {
+        due_since_ms,
+    });
     slot.last = Some(LastLook {
         at_ms: now_ms,
         failures: 0,
         outcome,
     });
-    slot.due_since_ms = match timing.repeat {
-        Some(repeat) => Some(min_due(slot.due_since_ms, now_ms.saturating_add(repeat))),
-        None => slot.due_since_ms,
-    };
     let Some(mut refusals) = next_refusals else {
         return false;
     };
@@ -108,15 +120,19 @@ fn apply_finished(
         return (state, SharedOrgRotationEffects::default());
     };
     let timing = state.timing;
+    let mut cap_reached = false;
     let refusals_changed = match outcome {
         SharedOrgRotationOutcome::Continue => {
             let next_runs = run_count.saturating_add(1);
             if next_runs < MAX_SHARED_KEY_LOOK_RUNS {
-                slot.continuing_runs = next_runs;
-                slot.due_since_ms = Some(now_ms);
-                slot.yield_until_ms = Some(now_ms.saturating_add(1));
+                slot.schedule = OrgSchedule::Continuing {
+                    runs: next_runs,
+                    yield_until_ms: now_ms.saturating_add(1),
+                    wanted_since_ms: slot.schedule.pending_wanted(),
+                };
                 false
             } else {
+                cap_reached = true;
                 apply_checked_or_skipped(slot, LastLookOutcome::Skipped, None, now_ms, timing)
             }
         }
@@ -131,15 +147,15 @@ fn apply_finished(
             apply_checked_or_skipped(slot, LastLookOutcome::Skipped, None, now_ms, timing)
         }
         SharedOrgRotationOutcome::Failed => {
-            slot.continuing_runs = 0;
-            slot.yield_until_ms = None;
             let failures = slot.last.map_or(0, |last| last.failures).saturating_add(1);
             slot.last = Some(LastLook {
                 at_ms: now_ms,
                 failures,
                 outcome: LastLookOutcome::Failed,
             });
-            slot.due_since_ms = Some(slot.due_since_ms.unwrap_or(now_ms));
+            slot.schedule = OrgSchedule::Waiting {
+                due_since_ms: slot.schedule.pending_wanted().unwrap_or(now_ms),
+            };
             false
         }
     };
@@ -148,6 +164,8 @@ fn apply_finished(
         SharedOrgRotationEffects {
             refusals_changed,
             drop_workflow_id: None,
+            cap_reached,
+            cleared_orgs: Vec::new(),
         },
     )
 }
@@ -182,15 +200,25 @@ fn apply_memberships_updated(
             fx.drop_workflow_id = state.in_flight_workflow_id();
             state.phase = SharedRotationPhase::Idle;
         }
+        fx.cleared_orgs.push(org_id);
     }
-    let initial_due = state
-        .connected
-        .then(|| now_ms.saturating_add(state.timing.after_connect));
+    let pending_wanted = std::mem::take(&mut state.pending_wanted);
+    let initial_schedule = if state.connected {
+        OrgSchedule::Waiting {
+            due_since_ms: now_ms.saturating_add(state.timing.after_connect),
+        }
+    } else {
+        OrgSchedule::Idle
+    };
     for org_id in active {
-        state.orgs.entry(org_id).or_insert_with(|| OrgRotationSlot {
-            due_since_ms: initial_due,
+        let wanted_at = pending_wanted.get(&org_id).copied();
+        let slot = state.orgs.entry(org_id).or_insert_with(|| OrgRotationSlot {
+            schedule: initial_schedule,
             ..OrgRotationSlot::default()
         });
+        if let Some(at_ms) = wanted_at {
+            slot.schedule.mark_wanted(at_ms);
+        }
     }
     (state, fx)
 }
@@ -209,10 +237,20 @@ fn apply_started(
     let Some(slot) = state.orgs.get_mut(&organization_id) else {
         return state;
     };
-    let run_count = slot.continuing_runs;
-    slot.continuing_runs = 0;
-    slot.yield_until_ms = None;
-    slot.due_since_ms = None;
+    let (run_count, next_schedule) = match slot.schedule {
+        OrgSchedule::Continuing {
+            runs,
+            wanted_since_ms,
+            ..
+        } => (
+            runs,
+            wanted_since_ms.map_or(OrgSchedule::Idle, |due_since_ms| OrgSchedule::Waiting {
+                due_since_ms,
+            }),
+        ),
+        OrgSchedule::Idle | OrgSchedule::Waiting { .. } => (0, OrgSchedule::Idle),
+    };
+    slot.schedule = next_schedule;
     state.phase = SharedRotationPhase::Running {
         user_id,
         organization_id,
@@ -241,7 +279,7 @@ pub(crate) fn transition_shared_org_rotation(
                 state.connected = true;
                 let at_ms = now_ms.saturating_add(state.timing.after_connect);
                 for slot in state.orgs.values_mut() {
-                    slot.due_since_ms = Some(min_due(slot.due_since_ms, at_ms));
+                    slot.schedule.mark_wanted(at_ms);
                 }
             }
             (state, fx)
@@ -262,12 +300,18 @@ pub(crate) fn transition_shared_org_rotation(
             match organization_id {
                 Some(org_id) => {
                     if let Some(slot) = state.orgs.get_mut(&org_id) {
-                        slot.due_since_ms = Some(min_due(slot.due_since_ms, now_ms));
+                        slot.schedule.mark_wanted(now_ms);
+                    } else if state.orgs.is_empty() {
+                        state
+                            .pending_wanted
+                            .entry(org_id)
+                            .and_modify(|at| *at = (*at).min(now_ms))
+                            .or_insert(now_ms);
                     }
                 }
                 None => {
                     for slot in state.orgs.values_mut() {
-                        slot.due_since_ms = Some(min_due(slot.due_since_ms, now_ms));
+                        slot.schedule.mark_wanted(now_ms);
                     }
                 }
             }
@@ -293,14 +337,14 @@ pub(crate) fn transition_shared_org_rotation(
             } = std::mem::take(&mut state.phase)
                 && let Some(slot) = state.orgs.get_mut(&organization_id)
             {
-                slot.continuing_runs = 0;
-                slot.yield_until_ms = None;
                 slot.last = Some(LastLook {
                     at_ms: now_ms,
                     failures: 0,
                     outcome: LastLookOutcome::Interrupted,
                 });
-                slot.due_since_ms = Some(slot.due_since_ms.unwrap_or(now_ms));
+                slot.schedule = OrgSchedule::Waiting {
+                    due_since_ms: slot.schedule.pending_wanted().unwrap_or(now_ms),
+                };
             }
             (state, SharedOrgRotationEffects::default())
         }
@@ -364,7 +408,9 @@ impl SharedOrgRotationRetry {
             return None;
         }
         if let Some((org_id, _)) = self.orgs.iter().find(|(_, slot)| {
-            slot.continuing_runs > 0 && slot.yield_until_ms.unwrap_or(0) <= now_ms
+            slot.schedule
+                .continuing_due_at()
+                .is_some_and(|due_at| due_at <= now_ms)
         }) {
             return Some(org_id.clone());
         }
@@ -423,15 +469,16 @@ impl SharedOrgRotationRetry {
         } = std::mem::take(&mut self.phase)
             && let Some(slot) = self.orgs.get_mut(&organization_id)
         {
-            slot.continuing_runs = 0;
-            slot.yield_until_ms = None;
-            slot.due_since_ms = Some(slot.due_since_ms.unwrap_or(0));
+            slot.schedule = OrgSchedule::Waiting {
+                due_since_ms: slot.schedule.pending_wanted().unwrap_or(0),
+            };
         }
         Self {
             owner_user_id: self.owner_user_id.take(),
             connected: false,
             phase: SharedRotationPhase::Idle,
             orgs: std::mem::take(&mut self.orgs),
+            pending_wanted: std::mem::take(&mut self.pending_wanted),
             timing,
         }
     }

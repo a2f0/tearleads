@@ -20,7 +20,7 @@ use crate::personal_org_rotation_retry::{PersonalOrgRotationEvent, PersonalOrgRo
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
-use crate::sync_background::UnusedFilesSchedule;
+use crate::sync_background::{DroppedHttpPump, UnusedFilesSchedule};
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
@@ -122,8 +122,10 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) enrollment_retry: EnrollmentRetry,
     /// Engine-driven personal-organization key rotation retries and stale-key checks.
     pub(crate) personal_org_rotation: PersonalOrgRotationRetry,
-    /// Engine-driven shared-organization key looks and retained group key refusals.
+    /// Shared-org key looks and retained group key refusals.
     pub(crate) shared_org_rotation: SharedOrgRotationRetry,
+    /// Late HTTP response of a dropped workflow still pumps waiting lanes.
+    pub(crate) dropped_http_pump: DroppedHttpPump,
     /// Reset on logout, so that a fresh sign-in wakes once.
     pub(crate) launch_move_wake: LaunchMoveWakeState,
     /// When unused attachment files are deleted next.
@@ -174,6 +176,7 @@ impl WasmSyncRuntime {
             enrollment_retry: EnrollmentRetry::Idle,
             personal_org_rotation: PersonalOrgRotationRetry::default(),
             shared_org_rotation: SharedOrgRotationRetry::default(),
+            dropped_http_pump: DroppedHttpPump::Idle,
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
@@ -277,16 +280,6 @@ impl WasmSyncRuntime {
         effects.extend(ws_effects);
     }
 
-    pub(crate) fn step<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        sync_deps: &mut SyncHostDeps<'_>,
-    ) -> Vec<HostEffect> {
-        let mut effects = Vec::new();
-        self.pump_effects(host, sync_deps, &mut effects);
-        effects
-    }
-
     pub(crate) fn on_timer<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -325,7 +318,13 @@ impl WasmSyncRuntime {
             return (Vec::new(), None);
         };
         let Some(op) = self.driver.take_matching_http(request_id) else {
-            return (Vec::new(), None);
+            let mut effects = Vec::new();
+            if self.dropped_http_pump == DroppedHttpPump::Needed
+                && self.engine.lifecycle() == SyncEngineLifecycle::Active
+            {
+                self.pump_effects(host, sync_deps, &mut effects);
+            }
+            return (effects, None);
         };
         let mut effects = Vec::new();
         let first_id = self.driver.next_request_id();

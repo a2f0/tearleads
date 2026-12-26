@@ -255,6 +255,7 @@ impl WasmSyncRuntime {
         self.enrollment_retry = EnrollmentRetry::Idle;
         self.personal_org_rotation = PersonalOrgRotationRetry::default();
         let _ = self.end_shared_org_rotation();
+        self.dropped_http_pump = crate::sync_background::DroppedHttpPump::Idle;
         self.launch_move_wake = crate::sync_runtime::LaunchMoveWakeState::Pending;
         self.initiator_pairings.clear();
         self.session_root_binding = None;

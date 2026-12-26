@@ -13,8 +13,8 @@ use tearleads_engine::auth::pinned_root_keys;
 use tearleads_engine::sync::SyncError;
 
 use super::{
-    GroupKeyRefusalRecord, SharedOrgRotationEffects, SharedOrgRotationEvent,
-    SharedOrgRotationOutcome,
+    GroupKeyRefusalRecord, MAX_SHARED_KEY_LOOK_RUNS, SharedOrgRotationEffects,
+    SharedOrgRotationEvent, SharedOrgRotationOutcome,
 };
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
@@ -76,12 +76,27 @@ fn classify_shared_outcome(organization_id: &str, result: &Value) -> SharedOrgRo
     }
 }
 
-fn push_refusal_invalidation(effects: &mut Vec<HostEffect>, fx: SharedOrgRotationEffects) {
+fn push_refusal_invalidation(effects: &mut Vec<HostEffect>, fx: &SharedOrgRotationEffects) {
     if fx.refusals_changed {
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["system-monitor".to_owned()],
         });
     }
+}
+
+fn shared_rotation_lane_key(organization_id: &str) -> String {
+    format!("shared_key_rotation:{organization_id}")
+}
+
+fn shared_failure_message(result: &Value) -> String {
+    result
+        .get("error")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || "shared organization key look failed".to_owned(),
+            str::to_owned,
+        )
 }
 
 enum SharedSignerLookup {
@@ -110,15 +125,21 @@ impl WasmSyncRuntime {
         &mut self,
         event: SharedOrgRotationEvent,
         effects: Option<&mut Vec<HostEffect>>,
-    ) -> bool {
+    ) -> SharedOrgRotationEffects {
         let fx = self.shared_org_rotation.apply(event);
-        if let Some(workflow_id) = fx.drop_workflow_id {
-            self.driver.drop_remote_workflow(workflow_id);
+        for org_id in &fx.cleared_orgs {
+            self.engine
+                .clear_lane_failure(&shared_rotation_lane_key(org_id));
+        }
+        if let Some(workflow_id) = fx.drop_workflow_id
+            && self.driver.drop_remote_workflow(workflow_id)
+        {
+            self.dropped_http_pump = crate::sync_background::DroppedHttpPump::Needed;
         }
         if let Some(effects) = effects {
-            push_refusal_invalidation(effects, fx);
+            push_refusal_invalidation(effects, &fx);
         }
-        fx.refusals_changed
+        fx
     }
 
     /// Reconciles followed non-paused organizations for shared-org key rotation.
@@ -146,6 +167,7 @@ impl WasmSyncRuntime {
             },
             None,
         )
+        .refusals_changed
     }
 
     pub(crate) fn note_shared_org_rotation_wanted(
@@ -268,8 +290,9 @@ impl WasmSyncRuntime {
                 SharedSignerLookup::Unavailable => {
                     self.record_synchronous_shared_outcome(
                         user_id,
-                        organization_id,
+                        &organization_id,
                         SharedOrgRotationOutcome::Skipped,
+                        None,
                         now_ms,
                         effects,
                     );
@@ -313,40 +336,92 @@ impl WasmSyncRuntime {
             );
             return false;
         }
-        let outcome = finished
-            .as_ref()
-            .map_or(SharedOrgRotationOutcome::Failed, |res| {
-                classify_shared_outcome(&organization_id, res)
-            });
-        self.record_synchronous_shared_outcome(user_id, organization_id, outcome, now_ms, effects);
+        let (outcome, error_msg) = match finished.as_ref() {
+            Some(res) => {
+                let outcome = classify_shared_outcome(&organization_id, res);
+                let msg = matches!(outcome, SharedOrgRotationOutcome::Failed)
+                    .then(|| shared_failure_message(res));
+                (outcome, msg)
+            }
+            None => (
+                SharedOrgRotationOutcome::Failed,
+                Some("shared organization key look failed".to_owned()),
+            ),
+        };
+        self.record_synchronous_shared_outcome(
+            user_id,
+            &organization_id,
+            outcome,
+            error_msg.as_deref(),
+            now_ms,
+            effects,
+        );
         true
     }
 
     fn record_synchronous_shared_outcome(
         &mut self,
         user_id: &str,
-        organization_id: String,
+        organization_id: &str,
         outcome: SharedOrgRotationOutcome,
+        error_msg: Option<&str>,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
         let _ = self.apply_shared_org_rotation_event(
             SharedOrgRotationEvent::Started {
                 user_id: user_id.to_owned(),
-                organization_id: organization_id.clone(),
+                organization_id: organization_id.to_owned(),
                 workflow_id: 0,
             },
             Some(effects),
         );
-        let _ = self.apply_shared_org_rotation_event(
+        self.record_shared_rotation_completion(
+            user_id.to_owned(),
+            organization_id,
+            outcome,
+            error_msg,
+            now_ms,
+            effects,
+        );
+    }
+
+    fn record_shared_rotation_completion(
+        &mut self,
+        user_id: String,
+        organization_id: &str,
+        outcome: SharedOrgRotationOutcome,
+        error_msg: Option<&str>,
+        now_ms: u64,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        let is_checked = matches!(outcome, SharedOrgRotationOutcome::Checked { .. });
+        let is_failed = matches!(outcome, SharedOrgRotationOutcome::Failed);
+        let fx = self.apply_shared_org_rotation_event(
             SharedOrgRotationEvent::Finished {
-                user_id: user_id.to_owned(),
-                organization_id,
+                user_id,
+                organization_id: organization_id.to_owned(),
                 outcome,
                 now_ms,
             },
             Some(effects),
         );
+        let lane_key = shared_rotation_lane_key(organization_id);
+        if is_checked {
+            self.engine.clear_lane_failure(&lane_key);
+        } else if is_failed {
+            let err = SyncError::Protocol(
+                error_msg
+                    .unwrap_or("shared organization key look failed")
+                    .to_owned(),
+            );
+            self.engine.record_lane_failure(&lane_key, &err);
+        } else if fx.cap_reached {
+            let err = SyncError::Protocol(format!(
+                "shared organization {organization_id} key look exceeded {MAX_SHARED_KEY_LOOK_RUNS} runs"
+            ));
+            self.engine.record_lane_failure(&lane_key, &err);
+        }
     }
 
     pub(crate) fn deliver_shared_org_rotation<H: EngineHostCallbacks>(
@@ -376,23 +451,29 @@ impl WasmSyncRuntime {
             return;
         };
         let outcome = classify_shared_outcome(&organization_id, result);
-        let _ = self.apply_shared_org_rotation_event(
-            SharedOrgRotationEvent::Finished {
-                user_id,
-                organization_id,
-                outcome,
-                now_ms,
-            },
-            Some(effects),
+        let error_msg = matches!(outcome, SharedOrgRotationOutcome::Failed)
+            .then(|| shared_failure_message(result));
+        self.record_shared_rotation_completion(
+            user_id,
+            &organization_id,
+            outcome,
+            error_msg.as_deref(),
+            now_ms,
+            effects,
         );
     }
 
     /// Drops any in-flight shared-org rotation workflow and clears followed orgs and refusals.
     pub(crate) fn end_shared_org_rotation(&mut self) -> bool {
         self.apply_shared_org_rotation_event(SharedOrgRotationEvent::Ended, None)
+            .refusals_changed
     }
 }
 
 #[cfg(test)]
 #[path = "tests_shared_org_rotation_runtime.rs"]
 mod runtime_tests;
+
+#[cfg(test)]
+#[path = "tests_shared_org_rotation_triggers.rs"]
+mod trigger_tests;

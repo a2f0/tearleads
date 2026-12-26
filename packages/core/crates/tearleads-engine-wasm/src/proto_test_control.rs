@@ -189,57 +189,31 @@ mod tests {
         .concat()
     }
 
-    #[test]
-    fn set_lane_backoff_requires_local_seeding_and_valid_bounds() -> Result<(), String> {
-        let mut uninit = WasmEngineState::new();
+    fn assert_control_ok(
+        state: &mut WasmEngineState,
+        method: &str,
+        payload: Vec<u8>,
+    ) -> Result<(), String> {
         assert!(matches!(
-            call_control(
-                &mut uninit,
-                TEST_SET_LANE_BACKOFF_METHOD,
-                encode_bounds(100, 1_000)
-            )?
-            .result,
-            Some(rpc_response::Result::Error(_))
+            call_control(state, method, payload)?.result,
+            Some(rpc_response::Result::Payload(_))
         ));
-        let mut latched_false = WasmEngineState::new();
-        latched_false
-            .latch_local_seeding_policy(false)
-            .map_err(|(_, m)| m)?;
-        assert!(matches!(
-            call_control(
-                &mut latched_false,
-                TEST_SET_LANE_BACKOFF_METHOD,
-                encode_bounds(100, 1_000)
-            )?
-            .result,
-            Some(rpc_response::Result::Error(_))
-        ));
-
-        let mut state = WasmEngineState::new();
-        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
-        for bad in [vec![0; 8], encode_bounds(0, 500), encode_bounds(500, 100)] {
-            assert!(matches!(
-                call_control(&mut state, TEST_SET_LANE_BACKOFF_METHOD, bad)?.result,
-                Some(rpc_response::Result::Error(_))
-            ));
-        }
         Ok(())
     }
 
-    #[test]
-    fn set_lane_backoff_applies_across_sync_init_and_refused_moves() -> Result<(), String> {
-        let mut state = WasmEngineState::new();
-        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
+    fn assert_control_err(
+        state: &mut WasmEngineState,
+        method: &str,
+        payload: Vec<u8>,
+    ) -> Result<(), String> {
         assert!(matches!(
-            call_control(
-                &mut state,
-                TEST_SET_LANE_BACKOFF_METHOD,
-                encode_bounds(100, 1_000)
-            )?
-            .result,
-            Some(rpc_response::Result::Payload(_))
+            call_control(state, method, payload)?.result,
+            Some(rpc_response::Result::Error(_))
         ));
+        Ok(())
+    }
 
+    fn init_test_sync(state: &mut WasmEngineState) {
         let init_req = RpcRequest {
             method: "tearleads.engine.v1.EngineSyncService/SyncInit".to_owned(),
             payload: SyncInitRequest {
@@ -250,7 +224,46 @@ mod tests {
             }
             .encode_to_vec(),
         };
-        let _ = dispatch_engine_proto_with_state(&DummyHost, &mut state, &init_req.encode_to_vec());
+        let _ = dispatch_engine_proto_with_state(&DummyHost, state, &init_req.encode_to_vec());
+    }
+
+    #[test]
+    fn set_lane_backoff_requires_local_seeding_and_valid_bounds() -> Result<(), String> {
+        let mut uninit = WasmEngineState::new();
+        assert_control_err(
+            &mut uninit,
+            TEST_SET_LANE_BACKOFF_METHOD,
+            encode_bounds(100, 1_000),
+        )?;
+        let mut latched_false = WasmEngineState::new();
+        latched_false
+            .latch_local_seeding_policy(false)
+            .map_err(|(_, m)| m)?;
+        assert_control_err(
+            &mut latched_false,
+            TEST_SET_LANE_BACKOFF_METHOD,
+            encode_bounds(100, 1_000),
+        )?;
+
+        let mut state = WasmEngineState::new();
+        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
+        for bad in [vec![0; 8], encode_bounds(0, 500), encode_bounds(500, 100)] {
+            assert_control_err(&mut state, TEST_SET_LANE_BACKOFF_METHOD, bad)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn set_lane_backoff_applies_across_sync_init_and_refused_moves() -> Result<(), String> {
+        let mut state = WasmEngineState::new();
+        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
+        assert_control_ok(
+            &mut state,
+            TEST_SET_LANE_BACKOFF_METHOD,
+            encode_bounds(100, 1_000),
+        )?;
+
+        init_test_sync(&mut state);
         let rt = state.sync.as_mut().ok_or("sync initialized")?;
         assert_eq!(rt.engine.scheduler().backoff_bounds(), (100, 1_000));
         assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_000), 10_100);
@@ -278,15 +291,11 @@ mod tests {
         assert_eq!(rt.record_refused_move_retry(&move_intent, 20_000), 20_100);
         assert_eq!(rt.record_refused_move_retry(&move_intent, 20_100), 20_300);
 
-        assert!(matches!(
-            call_control(
-                &mut state,
-                TEST_SET_LANE_BACKOFF_METHOD,
-                encode_bounds(50, 250)
-            )?
-            .result,
-            Some(rpc_response::Result::Payload(_))
-        ));
+        assert_control_ok(
+            &mut state,
+            TEST_SET_LANE_BACKOFF_METHOD,
+            encode_bounds(50, 250),
+        )?;
         let rt_after = state.sync.as_ref().ok_or("sync present")?;
         assert_eq!(rt_after.engine.scheduler().backoff_bounds(), (50, 250));
         let default_rt = crate::sync_runtime::WasmSyncRuntime::new(SyncEngineConfig {
@@ -312,15 +321,11 @@ mod tests {
             repeat: Some(600_000),
         };
         let mut denied = WasmEngineState::new();
-        assert!(matches!(
-            call_control(
-                &mut denied,
-                TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD,
-                encode_shared_timing(fast),
-            )?
-            .result,
-            Some(rpc_response::Result::Error(_))
-        ));
+        assert_control_err(
+            &mut denied,
+            TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD,
+            encode_shared_timing(fast),
+        )?;
 
         let mut state = WasmEngineState::new();
         state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
@@ -336,32 +341,15 @@ mod tests {
                 ..fast
             }),
         ] {
-            assert!(matches!(
-                call_control(&mut state, TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD, bad)?.result,
-                Some(rpc_response::Result::Error(_))
-            ));
+            assert_control_err(&mut state, TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD, bad)?;
         }
 
-        assert!(matches!(
-            call_control(
-                &mut state,
-                TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD,
-                encode_shared_timing(fast),
-            )?
-            .result,
-            Some(rpc_response::Result::Payload(_))
-        ));
-        let init_req = RpcRequest {
-            method: "tearleads.engine.v1.EngineSyncService/SyncInit".to_owned(),
-            payload: SyncInitRequest {
-                api_origin: "https://api.tearleads.test".to_owned(),
-                app_kind: Some("documents".to_owned()),
-                user_id: "u1".to_owned(),
-                device_id: "d1".to_owned(),
-            }
-            .encode_to_vec(),
-        };
-        let _ = dispatch_engine_proto_with_state(&DummyHost, &mut state, &init_req.encode_to_vec());
+        assert_control_ok(
+            &mut state,
+            TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD,
+            encode_shared_timing(fast),
+        )?;
+        init_test_sync(&mut state);
         assert_eq!(
             state
                 .sync
@@ -376,15 +364,11 @@ mod tests {
             repeat: None,
             ..fast
         };
-        assert!(matches!(
-            call_control(
-                &mut state,
-                TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD,
-                encode_shared_timing(no_repeat),
-            )?
-            .result,
-            Some(rpc_response::Result::Payload(_))
-        ));
+        assert_control_ok(
+            &mut state,
+            TEST_SET_SHARED_KEY_ROTATION_TIMING_METHOD,
+            encode_shared_timing(no_repeat),
+        )?;
         assert_eq!(
             state
                 .sync

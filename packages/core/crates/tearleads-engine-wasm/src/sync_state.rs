@@ -377,10 +377,13 @@ impl WasmSyncDriverState {
     }
 
     /// Drops an in-flight remote workflow so its late response is ignored.
-    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) {
+    /// Returns `true` if a matching in-flight operation was removed.
+    pub(crate) fn drop_remote_workflow(&mut self, workflow_id: u64) -> bool {
+        let before = self.http_ops.len();
         self.http_ops.retain(|flight| {
             !matches!(&flight.op, PendingHttpOp::RemoteWorkflow(wf) if wf.workflow_id() == workflow_id)
         });
+        self.http_ops.len() < before
     }
 
     /// Consumes the matching in-flight HTTP operation.
