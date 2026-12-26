@@ -159,6 +159,7 @@ test("disabled org with prior Play PRODUCT_CHANGE accepts a fresh Play INITIAL_P
     laterRevenueCatEvent(initial, now + 2_000, {
       expiration_at_ms: undefined,
       purchased_at_ms: undefined,
+      subscriber_attributes: undefined,
       type: "EXPIRATION",
     }),
   );
@@ -374,6 +375,7 @@ test("rotated-price Stripe org recovers after revoke preserving period bounds, a
   const rotatedStripeDeps = {
     stripe: { env: { STRIPE_SYNC_TEAM_5_PRICE_ID: "price_rotated_new" } },
   };
+  // Revoke resets seatCount to 0 without wiping an in-flight re-subscription attempt.
   const revoked = await runRevenueCatWebhookWorkflow(
     db,
     {
