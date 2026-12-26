@@ -56,17 +56,28 @@ function resolveObjectSyncStatus(input: {
   return input.localOnly ? "local-only" : "pending";
 }
 
-export function createContainerDocumentObjectSyncState(input: {
-  blocked?: boolean | undefined;
-  category?: SyncAttentionCategory | null | undefined;
-  hasPendingIntent?: boolean | undefined;
-  lastError?: string | null | undefined;
-  localOnly?: boolean | undefined;
-  pendingAttachmentBytes?: number | null | undefined;
-  pendingAttachmentCount?: number | null | undefined;
-  pendingUpdateCount?: number | null | undefined;
-  refusalCode?: SyncRefusalCode | null | undefined;
-}): ContainerDocumentObjectSyncState {
+type SyncStateRefusalInput =
+  | {
+      category?: SyncAttentionCategory | null | undefined;
+      refusalCode?: null | undefined;
+    }
+  | {
+      /** Required when supplying a `refusalCode`; engine RPCs return both together. */
+      category: SyncAttentionCategory | null;
+      refusalCode: SyncRefusalCode | null;
+    };
+
+export function createContainerDocumentObjectSyncState(
+  input: {
+    blocked?: boolean | undefined;
+    hasPendingIntent?: boolean | undefined;
+    lastError?: string | null | undefined;
+    localOnly?: boolean | undefined;
+    pendingAttachmentBytes?: number | null | undefined;
+    pendingAttachmentCount?: number | null | undefined;
+    pendingUpdateCount?: number | null | undefined;
+  } & SyncStateRefusalInput,
+): ContainerDocumentObjectSyncState {
   const blocked = input.blocked === true;
   const hasPendingIntent = input.hasPendingIntent === true;
   const localOnly = input.localOnly === true;

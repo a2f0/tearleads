@@ -17,6 +17,7 @@ import { useEngineFavorites } from "./useEngineFavorites";
 afterEach(cleanup);
 
 const REFUSED = item({
+  category: "access-lost",
   primaryRefusalCode: "write_access_denied",
   status: "error",
 });
