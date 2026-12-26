@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerInfo } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createDeferred } from "../../../../../test/helpers/deferred";
+import {
+  createTestContainerGroup,
+  createTestContainerInfo,
+} from "../../../../../test/helpers/explorer/containerInfoFixtures";
 import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
 import {
   type ExplorerContainerInfoGrant,
@@ -11,73 +16,28 @@ import {
   upsertContainerInfoGrant,
 } from "./explorerContainerInfoStateHelpers";
 
-function createDeferred<T>() {
-  let resolve: (value: T) => void = () => undefined;
-  let reject: (reason?: unknown) => void = () => undefined;
-  const promise = new Promise<T>((nextResolve, nextReject) => {
-    resolve = nextResolve;
-    reject = nextReject;
-  });
-
-  return { promise, reject, resolve };
-}
-
-function createGroup(input: {
-  current: boolean;
-  groupId: string;
-  name: string;
-}) {
-  return {
-    createdAt: "2026-05-18T00:00:00.000Z",
-    currentState: input.current
-      ? {
-          keyEpoch: 1,
-          keyFingerprint: `${input.groupId}-key-fingerprint`,
-          memberCount: 1,
-          stateHash: `${input.groupId}-state`,
-          version: 1,
-        }
-      : null,
-    groupId: input.groupId,
-    isBuiltin: input.name === "Admins",
-    name: input.name,
-    nameUnreadable: false,
-    organizationId: "org-1",
-  };
-}
-
 function createContainerInfo(
   overrides: Partial<ContainerInfo> = {},
 ): ContainerInfo {
+  const base = createTestContainerInfo();
+  const baseRemote = base.remoteInfo;
   return {
-    local: {
-      createdAt: "2026-05-18T10:00:00.000Z",
-      updatedAt: "2026-05-18T11:00:00.000Z",
-    },
-    remoteInfo: {
-      grantRows: [
-        {
-          accessLevel: "read",
-          inherited: false,
-          sourceContainerId: "container-1",
-          subjectId: "group-1",
-          subjectType: "group",
-        },
-      ],
-      grants: [
-        {
-          accessLevel: "read",
-          subjectId: "group-1",
-          subjectType: "group",
-        },
-      ],
-      groups: [
-        createGroup({ current: false, groupId: "stale-group", name: "Stale" }),
-        createGroup({ current: true, groupId: "group-1", name: "Admins" }),
-        createGroup({ current: true, groupId: "group-2", name: "Writers" }),
-      ],
-      syncCursors: [],
-    },
+    ...base,
+    remoteInfo: baseRemote
+      ? {
+          grantRows: baseRemote.grantRows,
+          grants: baseRemote.grants,
+          groups: [
+            createTestContainerGroup({
+              current: false,
+              groupId: "stale-group",
+              name: "Stale",
+            }),
+            ...baseRemote.groups,
+          ],
+          syncCursors: [],
+        }
+      : null,
     ...overrides,
   };
 }
@@ -159,10 +119,14 @@ test("getContainerInfoShareableGroups excludes groups without a readable name", 
   // A share binds to the signed name the user chose, so a group whose name
   // does not open, or is not hydrated yet, cannot be chosen by name.
   const unreadable = {
-    ...createGroup({ current: true, groupId: "group-3", name: "" }),
+    ...createTestContainerGroup({
+      current: true,
+      groupId: "group-3",
+      name: "",
+    }),
     nameUnreadable: true,
   };
-  const unhydrated = createGroup({
+  const unhydrated = createTestContainerGroup({
     current: true,
     groupId: "group-4",
     name: "",
@@ -384,7 +348,7 @@ test("useExplorerContainerInfo preserves optimistic grants when reload fails", a
   });
 });
 
-test("useExplorerContainerInfo keeps loading false during background reloadToken refreshes", async () => {
+function renderTwoPhaseReloadHook() {
   const firstLoad = createDeferred<ContainerInfo>();
   const secondLoad = createDeferred<ContainerInfo>();
   let callCount = 0;
@@ -401,6 +365,12 @@ test("useExplorerContainerInfo keeps loading false during background reloadToken
       }),
     { initialProps: { reloadToken: "rev-1" } },
   );
+  return { firstLoad, getCallCount: () => callCount, secondLoad, view };
+}
+
+test("useExplorerContainerInfo keeps loading false during background reloadToken refreshes", async () => {
+  const { firstLoad, getCallCount, secondLoad, view } =
+    renderTwoPhaseReloadHook();
 
   expect(view.result.current.isLoadingContainerInfo).toBe(true);
   await act(async () => {
@@ -412,7 +382,7 @@ test("useExplorerContainerInfo keeps loading false during background reloadToken
   // Trigger a background reloadToken refresh while the panel is already loaded.
   view.rerender({ reloadToken: "rev-2" });
   await waitFor(() => {
-    expect(callCount).toBe(2);
+    expect(getCallCount()).toBe(2);
   });
   // Loading must stay false while the background reload is in flight.
   expect(view.result.current.isLoadingContainerInfo).toBe(false);
@@ -436,27 +406,13 @@ test("useExplorerContainerInfo keeps loading false during background reloadToken
 });
 
 test("useExplorerContainerInfo clears loading when a reloadToken refresh supersedes an in-flight initial load", async () => {
-  const firstLoad = createDeferred<ContainerInfo>();
-  const secondLoad = createDeferred<ContainerInfo>();
-  let callCount = 0;
-  const loadContainerInfo = () => {
-    callCount += 1;
-    return callCount === 1 ? firstLoad.promise : secondLoad.promise;
-  };
-  const view = renderHook(
-    ({ reloadToken }: { reloadToken: string }) =>
-      useExplorerContainerInfo({
-        containerId: "container-1",
-        loadContainerInfo,
-        reloadToken,
-      }),
-    { initialProps: { reloadToken: "rev-1" } },
-  );
+  const { firstLoad, getCallCount, secondLoad, view } =
+    renderTwoPhaseReloadHook();
 
   expect(view.result.current.isLoadingContainerInfo).toBe(true);
   view.rerender({ reloadToken: "rev-2" });
   await waitFor(() => {
-    expect(callCount).toBe(2);
+    expect(getCallCount()).toBe(2);
   });
   expect(view.result.current.isLoadingContainerInfo).toBe(true);
 

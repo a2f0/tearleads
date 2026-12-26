@@ -9,11 +9,17 @@ import {
   renderHook,
   within,
 } from "@testing-library/react";
-import { createElement, type FormEvent } from "react";
+import { createElement } from "react";
 import {
   getFoldedSecondaryTexts,
   mockPhoneRoutedLayout,
 } from "../../../../../test/helpers/compactTableFold";
+import {
+  buildGroupShareHookInput,
+  createFormSubmitEvent,
+  createTestContainerGroup,
+  TEST_CONTAINER_SHARE_SCOPE,
+} from "../../../../../test/helpers/explorer/containerInfoFixtures";
 import {
   EXPLORER_LABELS,
   getExplorerContainerInfoInheritedGrantSource,
@@ -23,48 +29,49 @@ import { ExplorerContainerInfoPrincipalGrantsSection } from "./ExplorerContainer
 import { useExplorerContainerInfoGroupShare } from "./ExplorerContainerInfoState";
 import type { ReloadExplorerContainerInfo } from "./explorerContainerInfoStateHelpers";
 
-const TEST_SHARE_SCOPE = {
-  domainScope: {},
-  organizationId: "org-1",
-  signingFingerprint: "fingerprint-1",
-  userId: "user-1",
-};
-
-function createSubmitEvent(): FormEvent<HTMLFormElement> {
-  return { preventDefault: () => undefined } as FormEvent<HTMLFormElement>;
-}
-
 afterEach(() => {
   cleanup();
 });
 
-test("useExplorerContainerInfoGroupShare requires a draft group", async () => {
+function captureAnimationFrames(onRequested?: () => void) {
+  const frames: FrameRequestCallback[] = [];
+  const original = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => {
+    onRequested?.();
+    frames.push(callback);
+    return frames.length;
+  };
+  return {
+    flushNext: () => frames.shift()?.(performance.now()),
+    restore: () => {
+      globalThis.requestAnimationFrame = original;
+    },
+  };
+}
+
+async function submitGroupShareValidation(draftShareGroupId: string) {
   const panelErrors: Array<string | null> = [];
   const shareCalls: string[] = [];
   const view = renderHook(() =>
-    useExplorerContainerInfoGroupShare({
-      canShareContainer: true,
-      shareScope: TEST_SHARE_SCOPE,
-      containerId: "container-1",
-      draftShareAccessLevel: "write",
-      draftShareGroupId: "",
-      isSubmitting: false,
-      logError: () => undefined,
-      reloadContainerInfo: async () => undefined,
-      setIsSubmitting: () => undefined,
-      setPanelError: (error) => {
-        panelErrors.push(error);
-      },
-      shareWithGroup: async (_containerId, groupId) => {
-        shareCalls.push(groupId);
-        return true;
-      },
-    }),
+    useExplorerContainerInfoGroupShare(
+      buildGroupShareHookInput({
+        draftShareGroupId,
+        setPanelError: (error) => panelErrors.push(error),
+        shareWithGroup: async (_containerId, groupId) => {
+          shareCalls.push(groupId);
+          return true;
+        },
+      }),
+    ),
   );
-
   await act(async () => {
-    await view.result.current(createSubmitEvent());
+    await view.result.current(createFormSubmitEvent());
   });
+  return { panelErrors, shareCalls };
+}
+
+test("useExplorerContainerInfoGroupShare requires a draft group", async () => {
+  const { panelErrors, shareCalls } = await submitGroupShareValidation("");
 
   expect(panelErrors).toEqual(["Choose a group."]);
   expect(shareCalls).toEqual([]);
@@ -73,32 +80,8 @@ test("useExplorerContainerInfoGroupShare requires a draft group", async () => {
 // The chosen label is what the SDK checks against the signed group name; a
 // picker entry that has gone stale must not submit with the id alone.
 test("useExplorerContainerInfoGroupShare requires the chosen group's name", async () => {
-  const panelErrors: Array<string | null> = [];
-  const shareCalls: string[] = [];
-  const view = renderHook(() =>
-    useExplorerContainerInfoGroupShare({
-      canShareContainer: true,
-      shareScope: TEST_SHARE_SCOPE,
-      containerId: "container-1",
-      draftShareAccessLevel: "write",
-      draftShareGroupId: "group-1",
-      isSubmitting: false,
-      logError: () => undefined,
-      reloadContainerInfo: async () => undefined,
-      setIsSubmitting: () => undefined,
-      setPanelError: (error) => {
-        panelErrors.push(error);
-      },
-      shareWithGroup: async (_containerId, groupId) => {
-        shareCalls.push(groupId);
-        return true;
-      },
-    }),
-  );
-
-  await act(async () => {
-    await view.result.current(createSubmitEvent());
-  });
+  const { panelErrors, shareCalls } =
+    await submitGroupShareValidation("group-1");
 
   // The picker still shows the selection, so the message names the stale
   // group rather than asking for one as if none were chosen.
@@ -115,34 +98,27 @@ test("useExplorerContainerInfoGroupShare names a signed-name mismatch", async ()
   const logged: Array<[string | Error, unknown]> = [];
   let reloads = 0;
   const view = renderHook(() =>
-    useExplorerContainerInfoGroupShare({
-      canShareContainer: true,
-      shareScope: TEST_SHARE_SCOPE,
-      containerId: "container-1",
-      draftShareAccessLevel: "write",
-      draftShareGroupId: "group-1",
-      draftShareGroupName: "Executives",
-      isSubmitting: false,
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-      reloadContainerInfo: async () => {
-        reloads += 1;
-      },
-      setIsSubmitting: () => undefined,
-      setPanelError: (error) => {
-        panelErrors.push(error);
-      },
-      shareWithGroup: async () => {
-        throw new GroupShareNameMismatchError(
-          "Container share group name does not match the signed group policy",
-        );
-      },
-    }),
+    useExplorerContainerInfoGroupShare(
+      buildGroupShareHookInput({
+        draftShareGroupName: "Executives",
+        logError: (message, cause) => {
+          logged.push([message, cause]);
+        },
+        reloadContainerInfo: async () => {
+          reloads += 1;
+        },
+        setPanelError: (error) => panelErrors.push(error),
+        shareWithGroup: async () => {
+          throw new GroupShareNameMismatchError(
+            "Container share group name does not match the signed group policy",
+          );
+        },
+      }),
+    ),
   );
 
   await act(async () => {
-    await view.result.current(createSubmitEvent());
+    await view.result.current(createFormSubmitEvent());
   });
 
   expect(panelErrors.at(-1)).toBe(
@@ -164,33 +140,25 @@ test("useExplorerContainerInfoGroupShare reloads with an optimistic grant", asyn
     groupId: string;
   }> = [];
   const view = renderHook(() =>
-    useExplorerContainerInfoGroupShare({
-      canShareContainer: true,
-      shareScope: TEST_SHARE_SCOPE,
-      containerId: "container-1",
-      draftShareAccessLevel: "admin",
-      draftShareGroupId: "group-1",
-      draftShareGroupName: "Group One",
-      isSubmitting: false,
-      logError: () => undefined,
-      reloadContainerInfo: async (options) => {
-        reloadOptions = options;
-      },
-      setIsSubmitting: (value) => {
-        submittingStates.push(value);
-      },
-      setPanelError: (error) => {
-        panelErrors.push(error);
-      },
-      shareWithGroup: async (containerId, groupId, accessLevel) => {
-        shareCalls.push({ accessLevel, containerId, groupId });
-        return true;
-      },
-    }),
+    useExplorerContainerInfoGroupShare(
+      buildGroupShareHookInput({
+        draftShareAccessLevel: "admin",
+        draftShareGroupName: "Group One",
+        reloadContainerInfo: async (options) => {
+          reloadOptions = options;
+        },
+        setIsSubmitting: (value) => submittingStates.push(value),
+        setPanelError: (error) => panelErrors.push(error),
+        shareWithGroup: async (containerId, groupId, accessLevel) => {
+          shareCalls.push({ accessLevel, containerId, groupId });
+          return true;
+        },
+      }),
+    ),
   );
 
   await act(async () => {
-    await view.result.current(createSubmitEvent());
+    await view.result.current(createFormSubmitEvent());
   });
 
   expect(shareCalls).toEqual([
@@ -215,45 +183,31 @@ test("useExplorerContainerInfoGroupShare reloads with an optimistic grant", asyn
 // the share starts or its spinner never turns.
 test("useExplorerContainerInfoGroupShare paints the busy state before sharing", async () => {
   const events: string[] = [];
-  const frames: FrameRequestCallback[] = [];
-  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = (callback) => {
-    events.push("frame-requested");
-    frames.push(callback);
-    return frames.length;
-  };
+  const raf = captureAnimationFrames(() => events.push("frame-requested"));
   try {
     const view = renderHook(() =>
-      useExplorerContainerInfoGroupShare({
-        canShareContainer: true,
-        shareScope: TEST_SHARE_SCOPE,
-        containerId: "container-1",
-        draftShareAccessLevel: "read",
-        draftShareGroupId: "group-1",
-        draftShareGroupName: "Group One",
-        isSubmitting: false,
-        logError: () => undefined,
-        reloadContainerInfo: async () => undefined,
-        setIsSubmitting: (value) => {
-          events.push(`submitting:${value}`);
-        },
-        setPanelError: () => undefined,
-        shareWithGroup: async () => {
-          events.push("share");
-          return true;
-        },
-      }),
+      useExplorerContainerInfoGroupShare(
+        buildGroupShareHookInput({
+          draftShareAccessLevel: "read",
+          draftShareGroupName: "Group One",
+          setIsSubmitting: (value) => events.push(`submitting:${value}`),
+          shareWithGroup: async () => {
+            events.push("share");
+            return true;
+          },
+        }),
+      ),
     );
 
     let pending: Promise<void> | undefined;
     act(() => {
-      pending = view.result.current(createSubmitEvent());
+      pending = view.result.current(createFormSubmitEvent());
     });
     await Promise.resolve();
     expect(events).toEqual(["submitting:true", "frame-requested"]);
 
     await act(async () => {
-      frames.shift()?.(performance.now());
+      raf.flushNext();
       await pending;
     });
     expect(events).toEqual([
@@ -263,7 +217,7 @@ test("useExplorerContainerInfoGroupShare paints the busy state before sharing", 
       "submitting:false",
     ]);
   } finally {
-    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+    raf.restore();
   }
 });
 
@@ -271,12 +225,7 @@ test("useExplorerContainerInfoGroupShare paints the busy state before sharing", 
 // session, not the callback, decides: a switch while the busy panel paints
 // must stop the share rather than run it against the replacement runtime.
 test("useExplorerContainerInfoGroupShare drops a share whose scope changed during the paint wait", async () => {
-  const frames: FrameRequestCallback[] = [];
-  const originalRequestAnimationFrame = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = (callback) => {
-    frames.push(callback);
-    return frames.length;
-  };
+  const raf = captureAnimationFrames();
   try {
     const shareCalls: string[] = [];
     const submittingStates: boolean[] = [];
@@ -286,42 +235,35 @@ test("useExplorerContainerInfoGroupShare drops a share whose scope changed durin
     };
     const view = renderHook(
       (props: { organizationId: string }) =>
-        useExplorerContainerInfoGroupShare({
-          canShareContainer: true,
-          shareScope: {
-            ...TEST_SHARE_SCOPE,
-            organizationId: props.organizationId,
-          },
-          containerId: "container-1",
-          draftShareAccessLevel: "read",
-          draftShareGroupId: "group-1",
-          draftShareGroupName: "Group One",
-          isSubmitting: false,
-          logError: () => undefined,
-          reloadContainerInfo: async () => undefined,
-          setIsSubmitting: (value) => {
-            submittingStates.push(value);
-          },
-          setPanelError: () => undefined,
-          shareWithGroup,
-        }),
+        useExplorerContainerInfoGroupShare(
+          buildGroupShareHookInput({
+            draftShareAccessLevel: "read",
+            draftShareGroupName: "Group One",
+            setIsSubmitting: (value) => submittingStates.push(value),
+            shareScope: {
+              ...TEST_CONTAINER_SHARE_SCOPE,
+              organizationId: props.organizationId,
+            },
+            shareWithGroup,
+          }),
+        ),
       { initialProps: { organizationId: "org-1" } },
     );
 
     let pending: Promise<void> | undefined;
     act(() => {
-      pending = view.result.current(createSubmitEvent());
+      pending = view.result.current(createFormSubmitEvent());
     });
     view.rerender({ organizationId: "org-2" });
 
     await act(async () => {
-      frames.shift()?.(performance.now());
+      raf.flushNext();
       await pending;
     });
     expect(shareCalls).toEqual([]);
     expect(submittingStates).toEqual([true, false]);
   } finally {
-    globalThis.requestAnimationFrame = originalRequestAnimationFrame;
+    raf.restore();
   }
 });
 
@@ -337,23 +279,7 @@ function createGrantRemoteInfo(): NonNullable<ContainerInfo["remoteInfo"]> {
       },
     ],
     grants: [],
-    groups: [
-      {
-        createdAt: "2026-05-18T00:00:00.000Z",
-        currentState: {
-          keyEpoch: 1,
-          keyFingerprint: "group-1-key-fingerprint",
-          memberCount: 1,
-          stateHash: "group-1-state",
-          version: 1,
-        },
-        groupId: "group-1",
-        isBuiltin: false,
-        name: "Writers",
-        nameUnreadable: false,
-        organizationId: "org-1",
-      },
-    ],
+    groups: [createTestContainerGroup({ groupId: "group-1", name: "Writers" })],
     syncCursors: [],
   };
 }

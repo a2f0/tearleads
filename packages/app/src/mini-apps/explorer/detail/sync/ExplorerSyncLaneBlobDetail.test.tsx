@@ -1,62 +1,50 @@
 import { afterEach, expect, test } from "bun:test";
-import type {
-  DocumentSummary,
-  DomainSyncSnapshot,
-  SyncLaneSnapshot,
-} from "@tearleads/client-sdk";
+import type { DocumentSummary, SyncLaneSnapshot } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  CREATED_AT,
+  createSnapshot,
+  lane as createSyncLane,
+} from "../../../../../test/helpers/explorer/syncPanelFixtures";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerSyncLanesPanelView } from "./ExplorerSyncLanesPanel";
 
 afterEach(cleanup);
 
-const updatedAt = "2026-07-16T12:00:00.000Z";
-
 function createLane(blobStorageKey: string | null): SyncLaneSnapshot {
-  return {
+  return createSyncLane({
     blobStorageKey,
-    errorCount: 0,
     key: blobStorageKey ? "blob-upload:blob-1" : "documents:local-1",
     label: blobStorageKey ? "Upload report.pdf" : "Document local-1",
     lastAction: "completed",
-    lastActionAt: updatedAt,
-    lastCompletedAt: updatedAt,
-    lastError: null,
-    lastFailedAt: null,
-    lastRequestedAt: updatedAt,
-    lastStartedAt: updatedAt,
+    lastActionAt: CREATED_AT,
+    lastCompletedAt: CREATED_AT,
+    lastRequestedAt: CREATED_AT,
+    lastStartedAt: CREATED_AT,
     phase: blobStorageKey ? "blob" : "document",
-    progress: null,
-    registrationIndex: 0,
     requestCount: 1,
-    requested: false,
-    runAbandoned: false,
     runCount: 1,
-    runDurations: null,
-    running: false,
     status: "complete",
-  };
+  });
 }
 
-function createSnapshot(lane: SyncLaneSnapshot): DomainSyncSnapshot {
-  return {
-    hasPendingWork: false,
-    lanes: [lane],
-    pumpActive: false,
-    updatedAt,
-  };
-}
-
-test("blob lane detail opens the matching Blob Browser storage key", () => {
+function renderBlobLane(blobStorageKey: string | null) {
   const openedStorageKeys: string[] = [];
-  const lane = createLane("documents/local-1/report.pdf");
+  const target = createLane(blobStorageKey);
   const view = render(
     <ExplorerSyncLanesPanelView
       onOpenBlobDetail={(storageKey) => openedStorageKeys.push(storageKey)}
       onOpenLaneDetail={() => undefined}
-      selectedLaneKey={lane.key}
-      snapshot={createSnapshot(lane)}
+      selectedLaneKey={target.key}
+      snapshot={createSnapshot([target])}
     />,
+  );
+  return { openedStorageKeys, view };
+}
+
+test("blob lane detail opens the matching Blob Browser storage key", () => {
+  const { openedStorageKeys, view } = renderBlobLane(
+    "documents/local-1/report.pdf",
   );
 
   fireEvent.click(
@@ -69,15 +57,7 @@ test("blob lane detail opens the matching Blob Browser storage key", () => {
 });
 
 test("non-blob lane detail omits the Blob Browser action", () => {
-  const lane = createLane(null);
-  const view = render(
-    <ExplorerSyncLanesPanelView
-      onOpenBlobDetail={() => undefined}
-      onOpenLaneDetail={() => undefined}
-      selectedLaneKey={lane.key}
-      snapshot={createSnapshot(lane)}
-    />,
-  );
+  const { view } = renderBlobLane(null);
 
   expect(
     view.queryByRole("button", {
@@ -87,15 +67,8 @@ test("non-blob lane detail omits the Blob Browser action", () => {
 });
 
 test("blob lane Label and Key open the blob being uploaded", () => {
-  const openedStorageKeys: string[] = [];
-  const lane = createLane("documents/local-1/report.pdf");
-  const view = render(
-    <ExplorerSyncLanesPanelView
-      onOpenBlobDetail={(storageKey) => openedStorageKeys.push(storageKey)}
-      onOpenLaneDetail={() => undefined}
-      selectedLaneKey={lane.key}
-      snapshot={createSnapshot(lane)}
-    />,
+  const { openedStorageKeys, view } = renderBlobLane(
+    "documents/local-1/report.pdf",
   );
 
   fireEvent.click(
@@ -118,7 +91,7 @@ test("blob lane Label and Key open the blob being uploaded", () => {
 function renderDocumentLane(summary: DocumentSummary | null) {
   const opened: Array<{ containerId: string; localId: string }> = [];
   const loaded: string[] = [];
-  const lane = createLane(null);
+  const target = createLane(null);
   const view = render(
     <ExplorerSyncLanesPanelView
       documentLinks={{
@@ -130,8 +103,8 @@ function renderDocumentLane(summary: DocumentSummary | null) {
           opened.push({ containerId, localId }),
       }}
       onOpenLaneDetail={() => undefined}
-      selectedLaneKey={lane.key}
-      snapshot={createSnapshot(lane)}
+      selectedLaneKey={target.key}
+      snapshot={createSnapshot([target])}
     />,
   );
   return { loaded, opened, view };

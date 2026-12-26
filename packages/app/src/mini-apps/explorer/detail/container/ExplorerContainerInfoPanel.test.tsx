@@ -1,10 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
-import type { ContainerInfo, ContainerNode } from "@tearleads/client-sdk";
+import type { ContainerNode } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { type ComponentProps, createElement } from "react";
+import {
+  cleanup,
+  fireEvent,
+  type RenderResult,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import type { ComponentProps } from "react";
+import {
+  createContainerInfoPanelElement,
+  createTestContainerGroup,
+  createTestContainerInfo,
+  renderContainerInfoPanel,
+} from "../../../../../test/helpers/explorer/containerInfoFixtures";
 import type { MiniAppWindowPosition } from "../../types";
-import { ExplorerContainerInfoPanel } from "./ExplorerContainerInfoPanel";
+import type { ExplorerContainerInfoPanel } from "./ExplorerContainerInfoPanel";
 
 const ICON_RESULT_NODE: ContainerNode = {
   id: "container-1",
@@ -17,153 +29,12 @@ const ICON_RESULT_NODE: ContainerNode = {
 
 afterEach(() => cleanup());
 
-function createGroup(input: { groupId: string; name: string }) {
-  return {
-    createdAt: "2026-05-18T00:00:00.000Z",
-    currentState: {
-      keyEpoch: 1,
-      keyFingerprint: `${input.groupId}-key-fingerprint`,
-      memberCount: 1,
-      stateHash: `${input.groupId}-state`,
-      version: 1,
-    },
-    groupId: input.groupId,
-    isBuiltin: input.name === "Admins",
-    name: input.name,
-    nameUnreadable: false,
-    organizationId: "org-1",
-  };
-}
-
-function createContainerInfo(
-  overrides: Partial<ContainerInfo> = {},
-): ContainerInfo {
-  return {
-    local: {
-      createdAt: "2026-05-18T10:00:00.000Z",
-      updatedAt: "2026-05-18T11:00:00.000Z",
-    },
-    remoteInfo: {
-      grantRows: [
-        {
-          accessLevel: "read",
-          inherited: false,
-          sourceContainerId: "container-1",
-          subjectId: "group-1",
-          subjectType: "group",
-        },
-      ],
-      grants: [
-        {
-          accessLevel: "read",
-          subjectId: "group-1",
-          subjectType: "group",
-        },
-      ],
-      groups: [
-        createGroup({ groupId: "group-1", name: "Admins" }),
-        createGroup({ groupId: "group-2", name: "Writers" }),
-      ],
-      security: {
-        currentContainerKeyEpoch: 1,
-        currentContainerKeyEpochId: "container-key-epoch-1",
-        currentManifestHash: "container-manifest-hash",
-        currentManifestHistoryCount: 2,
-        currentParentContainerKeyEpochId: null,
-        currentReferencedPrincipalCount: 1,
-        path: [
-          {
-            containerId: "container-1",
-            containerKeyEpoch: 1,
-            containerKeyEpochId: "container-key-epoch-1",
-            directGrantCount: 1,
-            eventHash: "event-hash-1",
-            keyEpochHash: "key-epoch-hash-1",
-            keyTargetHash: "key-target-hash-1",
-            manifestHash: "container-manifest-hash",
-            manifestHistoryCount: 2,
-            parentContainerId: null,
-            parentManifestHash: null,
-            recipientTargetCount: 1,
-            referencedPrincipalCount: 1,
-            wrapCount: 1,
-          },
-        ],
-        pathLength: 1,
-      },
-      syncCursors: [
-        {
-          label: "Container contents",
-          laneId: "container-1",
-          laneKind: "container-contents",
-          savedAt: "2026-05-18T12:00:00.000Z",
-          watermarkId: "watermark-1",
-          watermarkUpdatedAt: "2026-05-18T12:01:00.000Z",
-        },
-      ],
-    },
-    ...overrides,
-  };
-}
-
-type ContainerInfoPanelInput = {
-  canManageIcon?: boolean;
-  containerIcon?: string | null;
-  containerSyncStatus?: string | null;
-  loadContainerInfo?: (containerId: string) => Promise<ContainerInfo>;
-  onOpenGrant?: ComponentProps<
-    typeof ExplorerContainerInfoPanel
-  >["onOpenGrant"];
-  setContainerIcon?: (
-    containerId: string,
-    icon: string | null,
-  ) => Promise<ContainerNode | null>;
-  shareWithGroup?: ComponentProps<
-    typeof ExplorerContainerInfoPanel
-  >["shareWithGroup"];
-};
-
-const TEST_SHARE_SCOPE = {
-  domainScope: {},
-  organizationId: "org-1",
-  signingFingerprint: "fingerprint-1",
-  userId: "user-1",
-};
-
-function containerInfoPanelElement(input: ContainerInfoPanelInput = {}) {
-  return createElement(ExplorerContainerInfoPanel, {
-    canManageIcon: input.canManageIcon ?? false,
-    containerIcon: input.containerIcon ?? null,
-    containerId: "container-1",
-    containerName: "Documents",
-    containerNamesById: new Map([["container-1", "Documents"]]),
-    containerSyncStatus: input.containerSyncStatus ?? "synced",
-    canShareContainer: true,
-    canShareWithPeer: true,
-    loadContainerInfo:
-      input.loadContainerInfo ?? (async () => createContainerInfo()),
-    logError: () => undefined,
-    onOpenGrant: input.onOpenGrant ?? (() => undefined),
-    online: true,
-    peerUserId: "peer-user-1",
-    primaryDocumentSettings: null,
-    setContainerIcon: input.setContainerIcon ?? (async () => null),
-    shareWithGroup: input.shareWithGroup ?? (async () => true),
-    shareScope: TEST_SHARE_SCOPE,
-    shareWithUser: async () => true,
-  });
-}
-
-function renderContainerInfoPanel(input: ContainerInfoPanelInput = {}) {
-  return render(containerInfoPanelElement(input));
-}
-
-function openIconTab(view: ReturnType<typeof render>) {
+function openIconTab(view: RenderResult) {
   fireEvent.click(view.getByRole("tab", { name: "Icon" }));
 }
 
 async function pickBundledIcon(
-  view: ReturnType<typeof render>,
+  view: RenderResult,
   query: string,
   label: string,
 ) {
@@ -173,7 +44,7 @@ async function pickBundledIcon(
   fireEvent.click(tile);
 }
 
-function getCurrentPickerIconName(view: ReturnType<typeof render>) {
+function getCurrentPickerIconName(view: RenderResult) {
   return view.container.querySelector(".bundled-icon-picker-current-name")
     ?.textContent;
 }
@@ -226,14 +97,14 @@ test("a group share binds the label displayed at submit", async () => {
   const shareCalls: Array<{ groupId: string; expectedGroupName: string }> = [];
   // The user picks Editors (group-3), which the server later relabels.
   const groupsByName = (name: string) => [
-    createGroup({ groupId: "group-1", name: "Admins" }),
-    createGroup({ groupId: "group-2", name: "Writers" }),
-    createGroup({ groupId: "group-3", name }),
+    createTestContainerGroup({ groupId: "group-1", name: "Admins" }),
+    createTestContainerGroup({ groupId: "group-2", name: "Writers" }),
+    createTestContainerGroup({ groupId: "group-3", name }),
   ];
   const panelInput = (name: string, syncStatus: string) => ({
     containerSyncStatus: syncStatus,
     loadContainerInfo: async () => {
-      const info = createContainerInfo();
+      const info = createTestContainerInfo();
       if (!info.remoteInfo) throw new Error("Expected remote info.");
       return {
         ...info,
@@ -250,7 +121,9 @@ test("a group share binds the label displayed at submit", async () => {
       return true;
     },
   });
-  const view = render(containerInfoPanelElement(panelInput("Editors", "a")));
+  const view = render(
+    createContainerInfoPanelElement(panelInput("Editors", "a")),
+  );
 
   await waitFor(() => {
     expect(view.getByText("Local Details")).toBeTruthy();
@@ -266,7 +139,7 @@ test("a group share binds the label displayed at submit", async () => {
   fireEvent.click(option);
 
   // The server relabels group-3 before the user submits.
-  view.rerender(containerInfoPanelElement(panelInput("Auditors", "b")));
+  view.rerender(createContainerInfoPanelElement(panelInput("Auditors", "b")));
   await waitFor(() => {
     expect(view.queryByText("Auditors")).toBeTruthy();
   });
@@ -428,13 +301,13 @@ test("the icon picker follows the stored icon after the optimistic pick settles"
   // The write lands: the stored icon prop catches up, clearing the settled
   // state so a later change from another device is no longer masked by it.
   view.rerender(
-    containerInfoPanelElement({
+    createContainerInfoPanelElement({
       canManageIcon: true,
       containerIcon: "phosphor:playlist",
     }),
   );
   view.rerender(
-    containerInfoPanelElement({
+    createContainerInfoPanelElement({
       canManageIcon: true,
       containerIcon: "phosphor:images",
     }),
@@ -458,7 +331,8 @@ test("non-admins see a read-only icon tab without icon editing controls", async 
 
 test("container info remote tabs show an unavailable state for local-only containers", async () => {
   const view = renderContainerInfoPanel({
-    loadContainerInfo: async () => createContainerInfo({ remoteInfo: null }),
+    loadContainerInfo: async () =>
+      createTestContainerInfo({ remoteInfo: null }),
   });
 
   await waitFor(() => {

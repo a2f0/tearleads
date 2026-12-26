@@ -6,7 +6,9 @@ import {
   COPY,
   confirmCopy,
   copyButton,
+  expectNoticeClearedOnStopChange,
   mount,
+  openCopyDialog,
   versionCopy,
 } from "./DocumentHistoryCopy.testFixtures";
 
@@ -47,21 +49,17 @@ test("a copy in flight still reports after History reloads", async () => {
 
   await view.findByText(EXPLORER_LABELS.documentHistoryCopySaved);
   // It is that stop's notice from then on, and goes with the next stop.
-  view.update({ index: 4 });
-  await waitFor(() =>
-    expect(
-      view.queryByText(EXPLORER_LABELS.documentHistoryCopySaved),
-    ).toBeNull(),
-  );
+  await expectNoticeClearedOnStopChange({
+    index: 4,
+    noticeText: EXPLORER_LABELS.documentHistoryCopySaved,
+    view,
+  });
 });
 
 test("a confirmation left open across a reload is dropped, not refused", async () => {
   const capability = versionCopy();
   const view = mount(capability);
-  fireEvent.click(copyButton(view));
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryCopyTitle,
-  });
+  await openCopyDialog(view);
 
   // A restore finishes underneath and History reloads onto its new stop,
   // which is still replaying when the timeline comes back.
@@ -81,10 +79,7 @@ test("a confirmation left open across a reload is dropped, not refused", async (
 test("a stop that is only replaying withdraws nothing", async () => {
   const capability = versionCopy();
   const view = mount(capability);
-  fireEvent.click(copyButton(view));
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryCopyTitle,
-  });
+  await openCopyDialog(view);
 
   // The same stop replays again; its version is briefly not on screen.
   view.update({ replaying: true });
