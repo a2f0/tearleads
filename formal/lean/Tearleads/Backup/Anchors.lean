@@ -142,10 +142,12 @@ structure IdentityPinRow where
   deriving DecidableEq, Repr
 
 /-- What a restore makes of a row of the file, given this device's own row for the
-same user and trust domain, if it has one. Mirrors `merge_trusted_identity_pins`:
-a verified (`link`/`self`) local pin keeps its own keys and skips a conflicting
-unverified `observed` row from an older backup, while all other key conflicts are
-refused. -/
+same user and trust domain, if it has one. Mirrors the per-`(trust_domain, user_id)`
+branch of `merge_trusted_identity_pins`: a verified (`link`/`self`) local pin keeps
+its own keys and skips a conflicting unverified `observed` row from an older backup,
+while all other key conflicts for that user are refused. Table-level cross-user
+signing-key uniqueness and cross-user verified-over-observed supersession are
+outside this single-row model. -/
 def mergeIdentityPin
     (current : Option IdentityPinRow) (restored : IdentityPinRow) :
     Except AnchorError IdentityPinRow :=

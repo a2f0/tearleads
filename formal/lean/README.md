@@ -112,8 +112,9 @@ identity pins and checkpoints, where this device's own row decides),
 idempotence, and that a file cannot raise provenance or override a verified
 (`link`/`self`) local pin (which supersedes conflicting `observed` backup rows),
 over the modeled columns of the `.tbu` v19 security-anchor restore merges in
-`tearleads-client` (timestamp columns such as `updated_at` and `first_seen_at`
-retain the live local row on equal-epoch/pin ties and are outside the symbolic
+`tearleads-client` (timestamp columns such as `updated_at` and `first_seen_at`,
+as well as table-level cross-user signing-key uniqueness and cross-user
+verified-over-observed supersession, are outside the single-row symbolic
 model). Every theorem pins its axiom footprint with `#guard_msgs` on `#print
 axioms` (using Lean's standard `[propext, Quot.sound]` plus `Classical.choice`
 via `omega` on the arithmetic/order theorems; zero `sorryAx`), passes
@@ -397,7 +398,7 @@ and
   production code on bounded inputs: sizes through 32 leaves plus mutations
   through 16 leaves for transparency (Rust and TypeScript), 11 path-access, 11
   checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
-  TypeScript), 26 canonical-ordering and `.tbu` v19 backup security-anchor
+  TypeScript), 35 canonical-ordering and `.tbu` v19 backup security-anchor
   cases (Rust only), 61 sync create-adoption, reconciliation-target, and
   system-slot fold cases (Rust only), and 988 HTTP slot and workflow admission
   cases (Rust only). A production divergence that shows only outside those
