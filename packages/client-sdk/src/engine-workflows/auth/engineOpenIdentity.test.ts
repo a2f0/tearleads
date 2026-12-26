@@ -438,6 +438,40 @@ describe("engineOpenIdentity", () => {
       );
       expect(attempts).toBe(2);
       expect(loginRes.kind).toBe("syncStatus");
+      if (loginRes.kind === "syncStatus") {
+        const httpEff = loginRes.status.effects.find(
+          (e) => e.type === "sendHttp",
+        );
+        if (httpEff?.type === "sendHttp") {
+          engine.syncDeliverHttpError(httpEff.requestId, "test_abort", false);
+        }
+      }
+
+      // Also recovers when another client replaces the engine's open identity
+      // with a different fingerprint ("does not match").
+      const idOther = await makeRootIdentity(18);
+      expect(await ensureEngineRootIdentity(clientB, idOther)).toBe(
+        idOther.signingFingerprint,
+      );
+      let mismatchAttempts = 0;
+      const loginAfterSwap = await retryOnceOnStaleEngineRootIdentity(
+        clientA,
+        async () => {
+          mismatchAttempts += 1;
+          await ensureEngineRootIdentity(clientA, id);
+          return clientA.dispatch({
+            input: {
+              claimToken: "c".repeat(32),
+              operation: "login",
+              rootSigningKeyFingerprint: id.signingFingerprint,
+              useOpenRootIdentity: true,
+            },
+            method: "remoteAuthWorkflow",
+          });
+        },
+      );
+      expect(mismatchAttempts).toBe(2);
+      expect(loginAfterSwap.kind).toBe("syncStatus");
     } finally {
       await clientB.close();
       await clientA.close();

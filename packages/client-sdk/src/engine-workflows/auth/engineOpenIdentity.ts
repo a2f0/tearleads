@@ -197,6 +197,30 @@ export async function closeEngineRootIdentity(
   });
 }
 
+/**
+ * Best-effort close of any potentially open root identity on `client` (skips
+ * dispatching when the tracker is already idle in `"closed"`). Never throws;
+ * a failed close leaves the tracker in `"unknown"` so the next
+ * `ensureEngineRootIdentity` call retries closing it.
+ */
+export async function closeEngineRootIdentityIfOpen(
+  client: EngineClient,
+  onError?: (error: unknown) => void,
+): Promise<void> {
+  const tracker = trackers.get(client);
+  if (!tracker) return;
+  if (tracker.pendingOps === 0 && tracker.state.status === "closed") {
+    return;
+  }
+  try {
+    await closeEngineRootIdentity(client);
+  } catch (error: unknown) {
+    onError?.(error);
+  }
+}
+
+// Keep in sync with `decode_register` and `decode_login` errors in
+// `packages/core/crates/tearleads-engine-wasm/src/proto_remote_auth.rs`.
 const STALE_OPEN_ROOT_IDENTITY_PATTERN =
   /open root identity (?:is required|does not match)/i;
 

@@ -9,7 +9,10 @@ import {
 import type { SessionContext } from "../../client";
 import { DETECTION_LIMIT_MS } from "../../client/runtime/deviceDescriptorDetection";
 import { loginViaEngine } from "./engineAuthActions";
-import { recoverEngineWithSeedPhrase } from "./enginePairingAndDevices";
+import {
+  finishEngineDevicePairing,
+  recoverEngineWithSeedPhrase,
+} from "./enginePairingAndDevices";
 
 const cleanups: Array<() => void> = [];
 
@@ -250,6 +253,56 @@ describe("a sign-in that the user leaves", () => {
     expect(outcome.status).toBe("recovered");
     expect(tearleads.session.authToken).toBe("tok-recovered");
     expect(methods()).toContain("closeIdentity");
+  });
+
+  test("recovery and pairing still succeed if closeIdentity rejects and respect logout while close is pending", async () => {
+    const closeGate = Promise.withResolvers<void>();
+    let mode: "reject" | "block" = "reject";
+    let logoutOnClose: (() => void) | null = null;
+    const { engine, methods, signIn, tearleads } = await install({
+      onCommand: async (method) => {
+        if (method !== "closeIdentity") return;
+        if (mode === "reject") throw new Error("close timed out");
+        logoutOnClose?.();
+        await closeGate.promise;
+      },
+    });
+    const seedPhrase = createIdentitySeedPhrase();
+    await tearleads.identity.importSeedPhrase(seedPhrase);
+    const rootIdentity = tearleads.identity.rootIdentity;
+    if (!rootIdentity) throw new Error("expected imported rootIdentity");
+    expect(await signIn()).toBe(true);
+
+    // 1. Rejection on closeIdentity must not roll back a committed recovery.
+    const recovered = await recoverEngineWithSeedPhrase(
+      engine.client,
+      tearleads,
+      SIGN_IN_API_BASE_URL,
+      { rootIdentity, seedPhrase },
+    );
+    expect(recovered.status).toBe("recovered");
+    expect(tearleads.session.authToken).toBe("tok-recovered");
+    expect(methods().filter((m) => m === "closeIdentity")).toHaveLength(1);
+
+    // 2. Logout while closeIdentity is pending must not be overwritten on pairing.
+    mode = "block";
+    logoutOnClose = () => tearleads.session.logout();
+    const pendingPair = finishEngineDevicePairing(
+      engine.client,
+      tearleads,
+      "pair-1",
+      rootIdentity.signingFingerprint,
+      undefined,
+      null,
+      SIGN_IN_API_BASE_URL,
+    );
+    closeGate.resolve();
+    const paired = await pendingPair;
+    expect(paired.status).toBe("paired");
+    expect(tearleads.session.isAuthenticated).toBe(false);
+    expect(tearleads.session.authToken).toBeNull();
+    // Tracker was unknown after the rejected close, so pairing retried closeIdentity.
+    expect(methods().filter((m) => m === "closeIdentity")).toHaveLength(2);
   });
 
   test("lets a recovery queued behind a left sign-in restart sync first", async () => {

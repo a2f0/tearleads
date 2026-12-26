@@ -132,7 +132,8 @@ class CoLocatedRustEngineCoordinatorImpl
       this.options.createBroadcastChannel ?? resolveDefaultRustChannel,
       {
         onDatabaseDeleted: (_leaderId, epoch) => {
-          if (!this.ignoresLeader(epoch)) this.handleDatabaseDeleted(epoch);
+          if (!this.ignoresLeader(epoch))
+            this.handleDatabaseDeleted(epoch, true);
         },
         onDeleteDatabaseRequest: (requestId, senderId, scopeKey, epoch) =>
           this.leaderDelete.handleForwardedRequest({
@@ -381,11 +382,11 @@ class CoLocatedRustEngineCoordinatorImpl
     );
   }
 
-  private handleDatabaseDeleted(epoch: number): void {
+  private handleDatabaseDeleted(epoch: number, emitRestart = false): void {
     const hadEngine = this.lastKnownLeader !== null;
     this.lastKnownLeader = null;
     this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
-    if (hadEngine) this.resetForReplacedEngine();
+    if (emitRestart && hadEngine) this.resetForReplacedEngine();
   }
 
   private runEffect(effect: EngineWorkerLeaderEffect): void {

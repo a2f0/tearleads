@@ -92,7 +92,11 @@ export function createSignInTestEngine(
     lifecycle,
   });
   const finish = (
-    operation: "login" | "logout" | "recoverWithSeedPhrase",
+    operation:
+      | "finishDevicePairing"
+      | "login"
+      | "logout"
+      | "recoverWithSeedPhrase",
     result:
       | (WorkflowError & { readonly ok: false })
       | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true },
@@ -158,6 +162,17 @@ export function createSignInTestEngine(
               rootSigningKeyFingerprint: input.expectedRootFingerprint,
               status: "recovered",
               token: "tok-recovered",
+              userId: SIGN_IN_USER_ID,
+            },
+            ok: true,
+          });
+        }
+        if (input.operation === "finishDevicePairing") {
+          lifecycle = "active";
+          return finish("finishDevicePairing", {
+            data: {
+              deviceId: "device-paired",
+              token: "tok-paired",
               userId: SIGN_IN_USER_ID,
             },
             ok: true,
