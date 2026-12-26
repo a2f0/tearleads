@@ -5,11 +5,10 @@
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::auth::PrimedBootstrapProjections;
 use tearleads_engine::auth::device_pairing::{DevicePairingCandidate, InitiatorPairingSession};
-use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineLifecycle};
+use tearleads_engine::sync::coordinator::{SyncEngine, SyncEngineConfig};
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
@@ -21,12 +20,12 @@ use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
 use crate::sync_background::{DroppedHttpPump, UnusedFilesSchedule};
-use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_download_history::CompletedDownloadHistory;
-use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
+use crate::sync_effects::EffectWebSocketPort;
 use crate::sync_failed_tries::FailedTries;
 use crate::sync_memberships::OrganizationMembershipsState;
 use crate::sync_requeue::HeldWrites;
+use crate::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
 use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
@@ -34,6 +33,8 @@ use crate::sync_state::{
 
 #[path = "sync_after_restore.rs"]
 mod after_restore;
+#[path = "sync_runtime_http.rs"]
+mod http;
 #[path = "shared_org_rotation_retry.rs"]
 pub(crate) mod shared_org_rotation_retry;
 
@@ -69,6 +70,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) intent_replay_wait: IntentReplayWaitState,
     pub(crate) root_refresh_epoch: u64,
     pub(crate) root_listing_refresh: RootListingRefreshState,
+    pub(crate) pending_policy_cache_clear: PendingPolicyCacheClear,
     pub(crate) primary_doc_cache_dirty: bool,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
     pub(crate) initiator_pairings: StringMap<InitiatorPairingSession>,
@@ -150,6 +152,7 @@ impl WasmSyncRuntime {
             intent_replay_wait: IntentReplayWaitState::Idle,
             root_refresh_epoch: 0,
             root_listing_refresh: RootListingRefreshState::Idle,
+            pending_policy_cache_clear: PendingPolicyCacheClear::Idle,
             primary_doc_cache_dirty: false,
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
             initiator_pairings: StringMap::new(),
@@ -227,6 +230,7 @@ impl WasmSyncRuntime {
             let _ = self.end_shared_org_rotation();
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
+            self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;
             self.rejected_reconcile_targets.clear();
             self.attempted_root_proof_backfills.get_mut().clear();
             self.unsettled_deletion_orgs.clear();
@@ -305,126 +309,5 @@ impl WasmSyncRuntime {
 
     pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {
         std::mem::take(&mut self.primary_doc_cache_dirty)
-    }
-
-    pub(crate) fn deliver_http<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        sync_deps: &mut SyncHostDeps<'_>,
-        request_id: u64,
-        response: Result<HttpResponse, PortError>,
-    ) -> (Vec<HostEffect>, Option<Value>) {
-        let Some(response) = self.driver.hold_response(request_id, response) else {
-            return (Vec::new(), None);
-        };
-        let Some(op) = self.driver.take_matching_http(request_id) else {
-            let mut effects = Vec::new();
-            if self.dropped_http_pump == DroppedHttpPump::Needed
-                && self.engine.lifecycle() == SyncEngineLifecycle::Active
-            {
-                self.pump_effects(host, sync_deps, &mut effects);
-            }
-            return (effects, None);
-        };
-        let mut effects = Vec::new();
-        let first_id = self.driver.next_request_id();
-        let mut workflow_result = self
-            .finish_http_op(host, sync_deps, op, response, &mut effects)
-            .or_else(|| self.stop_refused_follow_up(host, first_id, &mut effects));
-        if workflow_result.is_none() {
-            workflow_result = self.finish_released_reads(host, sync_deps, &mut effects);
-        }
-        if self.engine.lifecycle() == SyncEngineLifecycle::Active {
-            self.pump_effects(host, sync_deps, &mut effects);
-        }
-        (effects, workflow_result)
-    }
-
-    /// Finishes reads held back by a local-intent replay that has ended, up to
-    /// the first one a caller waits for. A status carries one result, so a timer
-    /// brings the runtime back for the rest.
-    fn finish_released_reads<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        sync_deps: &mut SyncHostDeps<'_>,
-        effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
-        while let Some((op, response)) = self.driver.take_released_response() {
-            let first_id = self.driver.next_request_id();
-            let result = self
-                .finish_http_op(host, sync_deps, op, response, effects)
-                .or_else(|| self.stop_refused_follow_up(host, first_id, effects));
-            if result.is_some() {
-                return result;
-            }
-        }
-        None
-    }
-
-    fn finish_http_op<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        sync_deps: &mut SyncHostDeps<'_>,
-        op: PendingHttpOp,
-        response: Result<HttpResponse, PortError>,
-        effects: &mut Vec<HostEffect>,
-    ) -> Option<Value> {
-        let session_refused = self.note_session_refusal(op.request_id(), &response, host.now_ms());
-        let renews_session = matches!(&op, PendingHttpOp::RemoteWorkflow(wf)
-            if self.session_renewal.in_flight_workflow_id() == Some(wf.workflow_id()));
-        if !renews_session && self.is_outdated_by_restore(&op) {
-            let op = self.requeue_interrupted_op(host, op, effects)?;
-            return cancel_workflow(host, op, CancelReason::Restored, effects);
-        }
-        let op = if session_refused && !renews_session && !op.is_cancelled() {
-            self.requeue_interrupted_op(host, op, effects)?
-        } else {
-            op
-        };
-        match op {
-            PendingHttpOp::MintWsTicket { .. } => {
-                self.finish_mint_ws_ticket(host, response, effects);
-                None
-            }
-            PendingHttpOp::ParentLanePage(page) => {
-                self.finish_parent_lane_page(host, *page, response, effects);
-                None
-            }
-            PendingHttpOp::DocumentLanePage(page) => {
-                self.finish_document_lane_page(host, *page, response, effects);
-                None
-            }
-            PendingHttpOp::IntentReplay(op) => {
-                self.finish_intent_replay(host, *op, response, effects);
-                None
-            }
-            PendingHttpOp::DocumentSync(doc_op) => {
-                self.finish_live_document_sync(host, sync_deps, *doc_op, response, effects);
-                None
-            }
-            PendingHttpOp::AttachmentSync(att_op) => {
-                self.finish_live_attachment_sync(host, sync_deps, *att_op, response, effects);
-                None
-            }
-            PendingHttpOp::SignedRead(op) => {
-                self.finish_signed_read(host, *op, response, effects);
-                None
-            }
-            PendingHttpOp::RemoteWorkflow(op) => {
-                self.deliver_workflow(host, sync_deps.blob_encryption, *op, response, effects)
-            }
-            PendingHttpOp::RefreshOrganizationMemberships {
-                session_user_id, ..
-            } => {
-                self.finish_background_memberships_refresh(
-                    host,
-                    session_user_id.as_deref(),
-                    response,
-                    effects,
-                );
-                None
-            }
-            PendingHttpOp::Logout { .. } => None,
-        }
     }
 }

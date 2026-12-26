@@ -49,7 +49,7 @@ compose the shared Rust lane admission primitives from
 
 ## Step-driven Sans-I/O `WasmSyncRuntime`
 
-Inside the opt-in browser Dedicated Worker
+Inside the browser Dedicated Worker
 ([co-located browser Rust engine worker](../developer/client-sdk/co-located-engine-worker.md)),
 [`sync_runtime.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_runtime.rs)
 and

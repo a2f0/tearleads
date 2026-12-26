@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import type { TestUser } from "@tearleads/test-utils";
+import {
+  createEnvIsolator,
+  registerBillingOrg,
+  requestBillingRoute,
+} from "../../../test/helpers/billing/billingRouteFixtures";
 import {
   readPlanState,
   subscribedOrganization,
@@ -15,40 +19,22 @@ import { createRouteApp } from "../../routeApp";
  */
 
 const routeApp = createRouteApp({}, {});
-const STRIPE_ENV_KEYS = Object.keys(STRIPE_ENV);
-const savedEnv = new Map<string, string | undefined>();
+const envIsolator = createEnvIsolator(Object.keys(STRIPE_ENV));
 
 // A developer shell exporting real Stripe credentials must not reach Stripe.
-beforeEach(() => {
-  for (const key of STRIPE_ENV_KEYS) {
-    savedEnv.set(key, process.env[key]);
-    delete process.env[key];
-  }
-});
+beforeEach(() => envIsolator.clear());
+afterEach(() => envIsolator.restore());
 
-afterEach(() => {
-  for (const key of STRIPE_ENV_KEYS) {
-    const value = savedEnv.get(key);
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-});
-
-function changeRequest(
-  user: TestUser,
+function postPlanChange(
+  organizationId: string,
   body: { readonly currentSeatCount: number; readonly priceId: string },
-): RequestInit {
-  return {
-    body: JSON.stringify(body),
-    headers: {
-      Authorization: `Bearer ${user.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  };
+  user?: TestUser,
+) {
+  return requestBillingRoute(
+    routeApp,
+    `/organizations/${organizationId}/billing/stripe/plan`,
+    { body, method: "POST", ...(user ? { user } : {}) },
+  );
 }
 
 /** Answers Stripe with `fetchImpl` while the request runs. */
@@ -66,37 +52,32 @@ async function withStripe(
 }
 
 test("changing the plan requires authentication", async () => {
-  const response = await routeApp.request(
-    "/organizations/11111111-1111-4111-8111-111111111111/billing/stripe/plan",
-    {
-      body: JSON.stringify({ currentSeatCount: 1, priceId: "price_team_5" }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    },
+  const response = await postPlanChange(
+    "11111111-1111-4111-8111-111111111111",
+    { currentSeatCount: 1, priceId: "price_team_5" },
   );
   expect(response.status).toBe(401);
 });
 
 test("only an admin of the organization can change its plan", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const outsider = createTestUser();
-  await registerAndAuthenticateWithOrganization(outsider);
+  const { organizationId } = await registerBillingOrg();
+  const { user: outsider } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/plan`,
-    changeRequest(outsider, { currentSeatCount: 1, priceId: "price_team_5" }),
+  const response = await postPlanChange(
+    organizationId,
+    { currentSeatCount: 1, priceId: "price_team_5" },
+    outsider,
   );
   expect([403, 404]).toContain(response.status);
 });
 
 test("an unconfigured plan change answers 503 for an admin", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/plan`,
-    changeRequest(admin, { currentSeatCount: 1, priceId: "price_team_5" }),
+  const response = await postPlanChange(
+    organizationId,
+    { currentSeatCount: 1, priceId: "price_team_5" },
+    admin,
   );
   expect(response.status).toBe(503);
 });
@@ -107,9 +88,10 @@ test("a declined upgrade answers 409 billing_plan_change_payment_failed", async 
   });
 
   const response = await withStripe(stripe(true).fetchImpl, () =>
-    routeApp.request(
-      `/organizations/${organizationId}/billing/stripe/plan`,
-      changeRequest(admin, { currentSeatCount: 5, priceId: "price_team_10" }),
+    postPlanChange(
+      organizationId,
+      { currentSeatCount: 5, priceId: "price_team_10" },
+      admin,
     ),
   );
 
@@ -128,9 +110,10 @@ test("a plan that changed since it was shown answers 409 billing_plan_change_una
   });
 
   const response = await withStripe(stripe().fetchImpl, () =>
-    routeApp.request(
-      `/organizations/${organizationId}/billing/stripe/plan`,
-      changeRequest(admin, { currentSeatCount: 10, priceId: "price_sync" }),
+    postPlanChange(
+      organizationId,
+      { currentSeatCount: 10, priceId: "price_sync" },
+      admin,
     ),
   );
 

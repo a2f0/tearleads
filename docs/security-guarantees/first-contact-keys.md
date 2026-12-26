@@ -55,24 +55,59 @@ This is what it checks before it uses such keys, and what stays open.
   works again as soon as the server answers truthfully. Somebody whom only a
   shared folder names is checked by what the folder says, see below.
 - **No group key for an invented identity:** An `observed` pin can still be
-  wrong: it may be older than that check, or belong to a signer whom the client
-  accepted on first sight. The function that wraps a group's or an organization's
-  key for its members therefore compares the identity behind each member's
-  devices with the bundle that the member's signed entry commits to
+  wrong: it may be older than that check, belong to a signer whom the client
+  accepted on first sight, or come from a restored backup. The function that
+  wraps a group's or an organization's key for its members therefore compares
+  the identity behind each member's devices with the bundle that the member's
+  signed entry commits to, loading global pins from `trusted_user_identity_pins`
+  plus that organization's observed pins
   ([`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs)).
-  If they differ, nothing is signed or sent, the error names the user, and the app
-  records a security incident. A wrong pin is never replaced: until the local data
-  is reset, the client gives that group no new key while the user is a member.
-- **One pin for all organizations:** A pin holds for the whole service. The server
-  and an admin of an organization that the user belongs to can together get a
-  false identity pinned for somebody whom the client has not met. The admin names
-  it in a signed policy. The client pins it when its user changes a group there
-  that the person is in, or only reads a policy there that the false identity
-  signed. Groups of other organizations give it no key, because their policies
-  name the real one. But the client then refuses the real one too, so it cannot
-  change those groups until the local data is reset. An [identity
-  link](../developer/client-sdk/trusted-user-identity.md#identity-links) that the
-  user has checked before prevents this.
+  If they differ, nothing is signed or sent, the error names the user, and the
+  app records a security incident. An `observed` pin is never replaced by
+  another `observed` answer, so while it stands the client gives that group no
+  new key while the user is a member; verifying the user's real [identity
+  link](../developer/client-sdk/trusted-user-identity.md#identity-links)
+  supersedes a conflicting `observed` pin without resetting local data, whereas
+  a verified `link` or `self` pin is never replaced.
+- **Per-organization observed pins (and global observed exceptions):**
+  Independently verified pins (`self` and `link`) live globally in
+  `trusted_user_identity_pins` (keyed by `(identity_trust_domain, user_id)` with
+  a unique signing-key index per trust domain) and take precedence across all
+  organizations. Unverified `observed` pins established online through an
+  organization's signed policies, folder shares, roster vouching, or purge
+  proofs are stored separately in `organization_observed_identity_pins`, scoped
+  strictly to `(identity_trust_domain, organization_id, user_id)` with a
+  per-organization unique signing-key index
+  ([`org_identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs),
+  [`executor_org_trust.rs`](../../packages/core/crates/tearleads-engine/src/sync/executor_org_trust.rs)).
+  A server and an admin of one organization that the user belongs to can still
+  get a false identity pinned as `observed` inside that organization — and
+  within that organization an existing `observed` pin stays immutable against
+  later `observed` answers. That false org-scoped pin does not leak into or
+  block other organizations: groups, shares, and sync in every other
+  organization resolve, verify, and wrap keys for the user's real identity
+  independently, and refuse cross-organization forgeries signed by the false
+  key. Global `observed` rows in `trusted_user_identity_pins` remain an
+  exception: restoring a backup writes backup-only global rows as `observed`
+  ([`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs)),
+  an install upgraded from before `organization_observed_identity_pins` retains
+  any global `observed` rows it learned earlier (no migration moves or clears
+  them;
+  [`migrations_registry.rs`](../../packages/core/crates/tearleads-client/src/schema/migrations_registry.rs)),
+  and observed-pin storage falls back to the global table when no organization
+  ID is available
+  ([`executor_peer_warmup_pins.rs`](../../packages/core/crates/tearleads-engine/src/sync/executor_peer_warmup_pins.rs)).
+  Because `get_effective_user_identity_pin` and `RecipientCheckpoints` give
+  global rows precedence across every organization, a false global `observed`
+  pin from any of those sources can still block the real identity in every
+  organization until superseded. Checking the user's real [identity
+  link](../developer/client-sdk/trusted-user-identity.md#identity-links) writes
+  a global `link` pin in `trusted_user_identity_pins`, supersedes any
+  conflicting unverified global `observed` row, deletes all superseded
+  `organization_observed_identity_pins` rows for that user or signing key
+  ([`identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)),
+  and evicts live org-scoped observed trust so the false identity is refused
+  even in the rogue organization without a local data reset.
 - **Folders shared with a user directly:** The signed folder state cites a state
   of the user's devices. Before the sync renews a folder's key, it compares that
   state with the devices it has read for the user, also if the identity is pinned
@@ -85,9 +120,9 @@ This is what it checks before it uses such keys, and what stays open.
 - **Explicit trust boundaries:** Roster vouching trusts every vouching
   administrator — a careless or malicious authenticated admin can introduce a
   false binding that later admissions trust. Chain admission neither upgrades
-  pin provenance nor enables `resolveVerified` or `createLinkFor`, and adds no
-  anchor-exchange protocol, cold-start rollback protection, or fork
-  consistency. Deliver links through an authenticated channel; neither
-  mechanism proves revocation, freshness, or global consistency. A backup can
-  bring identities that this device has not seen, but only as `observed` ones,
-  which admit nobody.
+  pin provenance nor enables `resolveEngineVerifiedIdentity` or
+  `createEngineIdentityLinkForUser`, and adds no anchor-exchange protocol,
+  cold-start rollback protection, or fork consistency. Deliver links through an
+  authenticated channel; neither mechanism proves revocation, freshness, or
+  global consistency. A backup can bring identities that this device has not
+  seen, but only as `observed` ones, which admit nobody.

@@ -34,8 +34,9 @@ the mobile native library is built and linked (`packages/core`'s
 - **Fail-closed native boot & recovery:**
   [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts) and
   [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) require
-  `nativeEngine && nativeKeystore` and pin
-  `localStorage["tearleads:capacitor:storage-backend"]` to `"native"`.
+  `nativeEngine && nativeKeystore` on native iOS and Android without falling
+  back to WebView OPFS or `raw-bytes` keys (only the non-native browser dev
+  shell uses `/engine-worker.js`).
   [`capacitorStorageHostOptions.ts`](src/native/capacitorStorageHostOptions.ts)
   wires [`src/index.tsx`](src/index.tsx) directly to
   [`capacitorNativeEngineClient.ts`](src/native/capacitorNativeEngineClient.ts)
@@ -47,9 +48,9 @@ the mobile native library is built and linked (`packages/core`'s
   rules for the JNI bridge classes and iOS linker roots + `STRIP_STYLE =
   non-global` so `tearleads_native_*` symbols survive dead-stripping and
   stripping), and fail closed if the produced IPA, AAB, or APK is missing the
-  native libraries or symbols. Boot failures on a pinned `"native"` vault
-  surface [`StorageBootRecovery`](src/native/capacitorStorageBoot.tsx) rather
-  than silently switching backends (see
+  native libraries or symbols. Native boot failures surface
+  [`StorageBootRecovery`](src/native/capacitorStorageBoot.tsx) rather than
+  silently switching backends (see
   [storage layout](../../docs/storage-layout.md#native-desktop-and-mobile-storage)).
 
 ## Supported OS versions

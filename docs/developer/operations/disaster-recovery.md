@@ -68,13 +68,15 @@ refusal.
 
 ### A device that remembers wrong keys
 
-A device never replaces the keys that it remembers for a person
+A device never replaces a verified (`link` or `self`) pin, and never replaces
+an unverified `observed` pin with another `observed` answer
 ([trusted user identity](../client-sdk/trusted-user-identity.md)). If it has
-remembered wrong ones, no repair of the server, update, restart, or identity
-link changes that. It then refuses the person's real keys, and with them every
-change to a group that the person is in. Neither the engine nor the app can tell
-this from a server that sends wrong keys now, so the advice in the app begins
-with how to recognize it:
+remembered wrong keys for a person, no repair of the server, update, or restart
+changes that on its own. It then refuses the person's real keys, and with them
+every change to a group that the person is in (in that organization for an
+org-scoped `observed` pin, or across all organizations for a global pin).
+Neither the engine nor the app can tell this from a server that sends wrong
+keys now, so the advice in the app begins with how to recognize it:
 
 - The server is in order again, and changes to a group still fail with "user
   device state does not belong to the pinned root identity". Another admin, or
@@ -83,7 +85,19 @@ with how to recognize it:
   "Person's keys refused", with the operation `principal.group.rotate`, and with
   `container.recipient.verify` for a change that the user made.
 
-The way out, on that device
+First, try the non-destructive path: ask the person for their real
+[identity link](../client-sdk/trusted-user-identity.md#identity-links) through
+a trusted channel and verify it on this device. If the wrong pin was an
+unverified `observed` pin (global or organization-scoped), verifying the real
+identity link supersedes it with a global `link` pin and clears superseded
+organization-scoped rows without deleting local data. (The in-app
+[`WRONG_KEYS_GUIDANCE`](../../../packages/app/src/components/security-incidents/securityIncidentGuidance.ts)
+banner currently jumps straight to the destructive steps below, so operators
+should verify the identity link first before following that prompt.)
+
+If verifying the link fails because the wrong keys are already pinned as `link`
+or `self` — or if no verified identity link is available — use the destructive
+recovery path on that device
 ([`PaneWrongIdentity.test.tsx`](../../../packages/app/src/shell/pane/tests/PaneWrongIdentity.test.tsx)
 follows it):
 
@@ -93,8 +107,14 @@ follows it):
 3. In Identity Manager, choose "Destroy Key Pair", and restore the identity
    from the recovery key. That deletes its local database, and the wrong keys
    with it.
-4. Do not restore a backup that was made on this device. It contains the wrong
-   keys. A device that knows the right ones by then refuses it.
+4. Do not restore a backup that was made on this device while it held the wrong
+   keys. It still contains them: restoring it onto a fresh device seeds them
+   again as `observed` pins; a device holding a conflicting global `observed`
+   pin or same-organization `observed` pin refuses it (conflicting `observed`
+   rows in different organizations are both kept); and a device that already
+   holds the real `link`/`self` pin skips only conflicting backup `observed`
+   rows, while a conflicting backup `link` or `self` row aborts the restore
+   ([`anchors_pins.rs`](../../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs)).
 5. Under Devices, remove the old entry of this device. The restore adds a new
    one and leaves the old one there.
 

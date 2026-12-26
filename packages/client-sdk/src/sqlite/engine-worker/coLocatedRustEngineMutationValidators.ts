@@ -302,8 +302,11 @@ const MUTATION_METHOD_VALIDATORS: ReadonlyMap<
       if (opts === undefined) return true;
       return (
         isPlainRecord(opts) &&
-        isOptBool(prop(opts, "confirmRootChildListing")) &&
-        isOptBool(prop(opts, "includeActiveRootChildLane")) &&
+        [
+          "clearPrincipalPolicyCaches",
+          "confirmRootChildListing",
+          "includeActiveRootChildLane",
+        ].every((field) => isOptBool(prop(opts, field))) &&
         isOptStr(prop(opts, "organizationId"))
       );
     },

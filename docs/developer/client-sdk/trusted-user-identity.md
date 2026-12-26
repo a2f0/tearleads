@@ -102,16 +102,22 @@ the column when it advances a checkpoint
 
 ## Pinning
 
-The first valid bundle for `(identityTrustDomain, userId)` is inserted into
-SQLite in an immediate transaction. Later exact observations pass: a repeat
-whose stored pin matches every key field, holds the candidate's signing key
-alone, and ranks at or above its provenance is answered by one read in a
-deferred transaction, without the write lock. Pins are never deleted, keys
-never change, and provenance only rises, so that read returns what the
-transaction would; every other case takes the transaction. Any change to
-either key, either fingerprint, suite, or format produces a typed hard failure
-before key use or a mutation request. The current user's local keypairs are
-authoritative and seed the same pin during registration or login.
+Verified pins (`self`/`link`) live globally in `trusted_user_identity_pins` by
+`(identity_trust_domain, user_id)`, while online unverified `observed` pins
+with an organization context live in `organization_observed_identity_pins` by
+`(identity_trust_domain, organization_id, user_id)`
+([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs),
+[`org_identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs)).
+Global `observed` rows in `trusted_user_identity_pins` (restored from backups,
+retained on installs upgraded from before `organization_observed_identity_pins`,
+or written when no organization ID is available) take precedence across all
+organizations via `get_effective_user_identity_pin`. Exact repeats leave the row
+unchanged; verified keys never change and provenance only rises (`observed` <
+`link` < `self`). Conflicting `observed` answers or conflicts against a verified
+pin hard-fail before key use or mutations, whereas a verified `link`/`self` pin
+supersedes any conflicting `observed` row and clears superseded org-observed
+rows for that user or signing key. The user's local keypairs seed the global
+`self` pin on registration/login.
 
 ### Provenance
 
@@ -132,20 +138,19 @@ Each pin records how it was established:
 
 Only `self` and `link` admit a user, apart from
 [roster vouching](#roster-vouching), which never changes a pin. Verifying a
-link whose keys match an `observed` pin raises that pin to `link`; provenance
-never falls back, and an `observed` sight of a linked user leaves it `link`. A
-link whose keys differ from the pin fails exactly as before, and neither the
-keys nor the provenance change. A local database whose pin table lacks the
-provenance column is obsolete: the SDK refuses it with "reset the local
-database", and there is no migration.
+link raises a matching `observed` pin — or supersedes a conflicting unverified
+`observed` pin — with a global `link` pin and clears superseded org-observed
+rows; provenance never falls back, while a link conflicting with a verified
+`link`/`self` pin fails hard unchanged. A database lacking `provenance` is
+obsolete and requires a local reset.
 
 The binding also holds in reverse: within a
-[trust domain](../../glossary/principals.md#identity-trust-domain), a signing key
-is pinned to at most one user. The same immediate transaction refuses a pin that
-would bind a known signing key to a different user, and a unique index on
-`(identityTrustDomain, signingKeyFingerprint)` backs it. This is what stops a
-server from answering a login on a device with no restored session by rebinding
-the device's own key to another account.
+[trust domain](../../glossary/principals.md#identity-trust-domain) (and per
+organization for org-observed rows), a signing key binds at most one user,
+backed by unique indexes in
+[`identities_and_devices.rs`](../../../packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs),
+blocking a server from rebinding this device's key to another account (a
+verified `link`/`self` pin may still evict an unverified `observed` holder).
 
 Registration therefore pins only once the server has confirmed the new user,
 and before anything is persisted under it. Pinning the requested id first would
@@ -202,69 +207,59 @@ independently exchanged identity links authenticate the supplied bundle before
 it admits a user. A roster chain extends that trust, not the first-sight pin
 alone, and relies on every vouching administrator's identity assertions.
 
-Pins survive SDK recreation, ordinary logout, remote-state reset, and
-current-format local backup restore. Restore merges identity pins, and compares
-principal policy [checkpoints](../../glossary/sync.md#checkpoint) and [access
-manifest](../../glossary/access.md#access-manifest) checkpoints with those of
-the device, which [stay as they
-are](../../backup-and-restore.md#how-far-the-server-had-got). It aborts on
-overlapping conflicts, including a backup that binds a pinned signing key to a
-different user. Pin keys never change on restore, and neither does the
-provenance of an overlapping pin. A pin that only the backup has comes in as
-`observed`, whatever the file says, because a file proves no check. So on a new
-device the user verifies identity links again, and the sign-in marks their own
-pin as `self`. Older backup formats, including those without pin provenance, are
-rejected. Deliberately purging or recreating the local database resets this
-security history and should be presented to users as a security reset.
+Pins survive SDK recreation, ordinary logout, remote-state reset, and backup
+restore. Restore merges `trusted_user_identity_pins` and
+`organization_observed_identity_pins`, keeping device policy
+[checkpoints](../../glossary/sync.md#checkpoint) and [access
+manifest](../../glossary/access.md#access-manifest) checkpoints
+([stay as they are](../../backup-and-restore.md#how-far-the-server-had-got)).
+A verified local `link`/`self` pin keeps its row, skips conflicting backup
+`observed` rows, and drops superseded org-observed rows; other overlapping or
+cross-user signing-key conflicts abort restore. Backup-only global rows enter as
+global `observed` pins (org-observed rows stay scoped to their org), so a new
+device still verifies identity links again and marks its own pin `self` on
+sign-in. Older backup formats without provenance are rejected; deliberately
+purging or recreating the local database resets this security history and
+should be presented to users as a security reset.
 
-Local content backup restore does not establish a remote login. After restoring
-data, the user signs in with the matching identity to resume sync. Restored
-trust pins still constrain that login and subsequent projections. Restored
-checkpoints do not: a contradiction is recorded, and sync goes on. Restoring
-content must not silently select an account or resume a remote session. Identity
-recovery and data restoration are separate user actions.
-
-Backup and restore require an initialized destination local identity and open
-that identity's database before capturing the database and blob store. An
-identity change while opening the database rejects the operation. This keeps
-restored attachments out of the startup memory store, which is discarded when
-identity initialization completes. The backup does not select its author's
-identity as the destination.
-
-Password-protected backups authenticate their contents with AES-GCM. Opting out
-of a password removes both encryption and integrity protection: anyone with the
-file can read or modify it. Restore enforces the device's existing pin and
-checkpoint conflict rules, but a modified unencrypted backup can seed new
-`observed` pins, especially on a fresh device. It admits nobody. Such a restore
-relies on the user trusting the file's origin, as no check authenticates it.
-
-Encryption authenticates the file against the supplied password, not the
-identity of its author. Users must trust the source of a backup in either
-format. The restore UI highlights unencrypted files and labels their action
-"Restore Unencrypted Backup" so the user explicitly chooses that restore.
+Backup restore does not sign in or select the backup author's identity: it opens
+the active destination identity's database before reading or writing (keeping
+attachments out of the startup memory store), and the user signs in afterward to
+resume sync under the restored pins (checkpoint contradictions are recorded and
+sync continues). Password-protected backups authenticate with AES-GCM against
+the password (not the author's identity); unencrypted restores ("Restore
+Unencrypted Backup") lack encryption and integrity protection — anyone with the
+file can read or modify it, and a modified file can seed new `observed` pins on
+a fresh device (which admit nobody) — so users must trust the backup source in
+either format.
 
 ## Identity Links
 
 `await tearleads.userIdentities.createLink(appUrl)` creates a public permalink
-from the current user's local keys and registered user ID. It performs no
-remote identity lookup. Give the link to peers through an authenticated channel.
-It is reusable for anyone verifying this exact identity; it grants no access.
-`createLinkFor(userId, appUrl)` re-shares another user's link only from a
-`link` or `self` pin (`null` otherwise), so an `observed` key never becomes a
-link that a recipient would pin as `link`.
+from the current user's local keys and registered user ID without a remote
+lookup; give it to peers through an authenticated channel (it is reusable and
+grants no access).
+[`createEngineIdentityLinkForUser`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
+re-shares another user's link only from a `link` or `self` pin (`null`
+otherwise), so an `observed` key never becomes a link that a recipient would
+pin as `link`.
 
-`await tearleads.userIdentities.verifyLink(link)` fetches through the identity
-endpoint, validates both keys, checks the independently supplied bundle
-fingerprint, and only then compares or inserts the durable pin with `link`
-provenance (raising a matching `observed` pin). A foreign service is refused
-before fetching. A mismatch, unavailable identity, or changed active identity
-fails without inserting a pin. Existing conflicting pins remain unchanged.
-Links do not override pin conflicts.
+[`verifyEngineIdentityLink`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
+answers locally from a matching cached `link`/`self` pin or fetches through the
+identity endpoint, checks both keys and the bundle fingerprint, and then inserts
+or raises the global `link` pin (superseding any conflicting unverified
+`observed` pin). Foreign services fail before fetching; mismatches against the
+link or against an existing verified (`link`/`self`) pin fail without changing
+pins.
 
-`userIdentities.resolveVerified(userId)` returns an existing pin only when its
-provenance is `link` or `self`, without a network lookup; it returns `null` for
-an `observed` pin, exactly as for an unknown user. The admission paths build on
-it:
+[`resolveEngineVerifiedIdentity`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
+returns the signed-in user's own keys or an existing peer pin only when its
+provenance is `link` or `self`, without an identity-endpoint lookup (`null` for
+`observed` or unknown users). In rust-engine mode, these workflows from
+`@tearleads/client-sdk/engine-workflows` are the active peer-link surface:
+`tearleads.userIdentities.verifyLink` is retired, and
+`tearleads.userIdentities.{createLinkFor,resolveVerified}` return `null` for
+anyone other than the signed-in user. The admission paths build on them:
 
 - Contacts: Add by Identity Link verifies the link first. Import Into Contacts
   (a roster user's ID sent to Contacts) imports only a link-verified user and
@@ -338,7 +333,9 @@ production or staging web app; custom deployments may configure
 with another API. Opening a received link works without it.
 
 A link authenticates the exact identity bundle provided by its owner. It cannot
-rotate an existing pin; conflicting keys remain a hard failure. This format
+rotate an existing verified (`link` or `self`) pin; conflicting keys against a
+verified pin remain a hard failure (while a verified link supersedes a
+conflicting unverified `observed` pin). This format
 does not prove currentness, revocation, or the freshness of signed policies;
 [transparency](../../keying-design/verification.md#transparency-and-checkpointing)
 and currentness remain open in
@@ -378,7 +375,8 @@ device chain that the key goes to must be one that this install has verified fro
 a pinned root, and that root must hash to the entry's `identityBundleFingerprint`.
 The comparison is inside the function that wraps the key, so it covers group
 changes, directory successors, and automatic rotations alike. Signers load the
-pins with `RecipientCheckpoints::load_with_identities`; a signer that loaded only
+pins with `RecipientCheckpoints::load_with_identities_for_org` (or
+`load_with_identities` for global pins only); a signer that loaded only
 the checkpoints is refused rather than left unchecked.
 
 Structural verification can use the gateway's scoped
@@ -476,7 +474,7 @@ checks:
 4. Require the chain to reach an independent anchor. Cycles, self-admission,
    missing evidence, and exhausted bounds cannot authorize a recipient.
    Conflicting bundle commitments or signer fingerprints fail verification;
-   pins are never replaced to trust another bundle.
+   roster vouching never replaces a stored pin to trust another bundle.
 
 The [history reader](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs)
 shares one backward page scan across the chain: at most 64 pages, each with at
@@ -488,8 +486,9 @@ evidence calls for a direct identity link, never an override of conflicting pins
 The result permits group adds and read, write, and admin shares for existing
 Members. New or disabled Members enrollment still requires the adding device's
 direct `self`/`link` pin. Vouching does not persist chain provenance or raise an
-`observed` pin: `resolveVerified` and `createLinkFor` remain direct-pin-only and
-return `null` for a chain-admitted user without such a pin.
+`observed` pin: `resolveEngineVerifiedIdentity` and
+`createEngineIdentityLinkForUser` remain direct-pin-only and return `null` for
+a chain-admitted user without such a pin.
 
 This is transitive trust in administrators, including their mistakes or
 malice. An authenticated admin can vouch for a false identity, and later

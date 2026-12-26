@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="740" height="592" viewBox="0 0 740 592" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title>Tearleads formal verification stack</title>
-  <desc>Four assurance layers in Tearleads: bounded TLA+ and TLC state-space models with negative controls, abstraction maps, and implementation trace bridges; unbounded Lean 4 proofs re-checked by leanchecker-paranoid and bound to Rust and TypeScript via committed vector fixtures; Kani bounded Rust CBMC proof harnesses compiled and sampled via Bolero in path-filtered core CI; and runtime fast-check, Bolero, bob-and-alice, and chaos-monkey test suites.</desc>
+  <desc>Four assurance layers in Tearleads: bounded TLA+ and TLC state-space models with negative controls, abstraction maps, and implementation trace bridges; unbounded Lean 4 proofs re-checked by leanchecker-paranoid and bound to Rust and TypeScript via committed vector fixtures; 23 Kani bounded Rust CBMC proof harnesses verified under CBMC in CI (kani-and-fuzz.yml) and sampled via Bolero in path-filtered core CI; and runtime fast-check, Bolero, bob-and-alice, and chaos-monkey test suites.</desc>
   <defs>
     <marker id="formal-verification-stack-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
@@ -56,11 +56,11 @@
   <path d="M370 298 V314" class="edge" marker-end="url(#formal-verification-stack-arrow)"/>
 
   <rect x="16" y="316" width="708" height="116" rx="4" class="kbox"/>
-  <text x="28" y="338" class="name">3 · Direct Rust CBMC proof harnesses — Kani (tearleads-fuzz/src/kani_proofs.rs)</text>
-  <text x="28" y="357" class="meta">6 #[kani::proof] harnesses on production Rust: Merkle split, UTF-16 order,</text>
-  <text x="28" y="373" class="meta">.tbu headers &amp; IV injectivity, Gregorian dates, and sync catch-up guards</text>
-  <text x="28" y="393" class="mono">Local: cargo kani -p tearleads-fuzz --tests (not run in CI)</text>
-  <text x="28" y="415" class="klabel">CI: compiled, Clippy-checked &amp; Bolero-sampled in Rust and WASM core (path-filtered)</text>
+  <text x="28" y="338" class="name">3 · Direct Rust CBMC proof harnesses — Kani (tearleads-fuzz/src/kani_proofs*.rs)</text>
+  <text x="28" y="357" class="meta">23 #[kani::proof] harnesses on production Rust: Merkle split, UTF-16 order,</text>
+  <text x="28" y="373" class="meta">.tbu headers &amp; IV injectivity, dates, checkpoints, sync &amp; HTTP slot machines</text>
+  <text x="28" y="393" class="mono">Local: bun run --cwd packages/core check:kani</text>
+  <text x="28" y="415" class="klabel">CI: Kani proofs (CBMC) in kani-and-fuzz.yml + Bolero in Rust and WASM core</text>
 
   <path d="M370 432 V448" class="edge" marker-end="url(#formal-verification-stack-arrow)"/>
 
