@@ -348,7 +348,7 @@ and
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
   kernel re-check + Rust/TypeScript vector replay architecture for unbounded
-  algebraic theorems, and complement it with 22 Kani proof harnesses
+  algebraic theorems, and complement it with 23 Kani proof harnesses
   (`#[cfg(kani)] #[kani::proof]`) across
   [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
   [`kani_proofs_checkpoints.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
@@ -366,7 +366,7 @@ and
   library target depends only on the pure Sans-I/O crates (`tearleads-core`,
   `tearleads-client`, and `tearleads-viewmodels`), so
   [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
-  packages/core check:kani`) verifies all 22 bounded harnesses directly under
+  packages/core check:kani`) verifies all 23 bounded harnesses directly under
   CBMC (with full assertion-reachability checks enabled; for CBMC tractability,
   `unix_days_to_ymd` checks both `i64` clamping tails plus a 10,900+ year civil
   span while Bolero samples arbitrary `i64`) in CI via

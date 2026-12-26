@@ -1,8 +1,8 @@
 import { legalDetails } from "./legal";
 import { siteName, siteOrigin } from "./seo";
 
-/** The platforms the home page lists; the native apps are not yet public. */
-export const availablePlatforms = ["macOS", "Linux", "Web"] as const;
+/** The platforms the home page lists; the mobile store apps are not yet public. */
+export const availablePlatforms = ["macOS", "Linux", "Windows", "Web"] as const;
 
 const organizationId = `${siteOrigin}/#organization`;
 
