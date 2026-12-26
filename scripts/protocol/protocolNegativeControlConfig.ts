@@ -154,3 +154,56 @@ export function violationPattern(expect: ExpectedViolation): RegExp {
       return /^Error: Temporal properties were violated\.$/m;
   }
 }
+
+function parseOverrides(overrides: string): Readonly<Record<string, string>> {
+  const entries = overrides.split(",").map((part) => {
+    const [key, value] = part.split("=");
+    if (!key || !value) {
+      throw new Error(`invalid negative-control override: ${part}`);
+    }
+    return [key.trim(), value.trim()] as const;
+  });
+  return Object.fromEntries(entries);
+}
+
+function parseExpected(expect: string): ExpectedViolation {
+  const [prefix, rest] = expect.split(":");
+  if (rest === undefined) {
+    return { kind: "invariant", name: expect };
+  }
+  if (prefix === "invariant" || prefix === "action" || prefix === "liveness") {
+    return { kind: prefix, name: rest };
+  }
+  throw new Error(`invalid negative-control expectation: ${expect}`);
+}
+
+/**
+ * Builds negative controls sharing one registered `<stem>.{tla,cfg}` pair from
+ * `id | Key=Val,... | [kind:]Check | why` rows.
+ */
+export function modelNegativeControls(
+  stem: string,
+  table: string,
+): readonly NegativeControl[] {
+  const module = `${stem}.tla`;
+  const config = `${stem}.cfg`;
+  return table
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .map((line) => {
+      const parts = line.split("|").map((part) => part.trim());
+      const [id, overrides, expect, why] = parts;
+      if (parts.length !== 4 || !id || !overrides || !expect || !why) {
+        throw new Error(`malformed negative-control row: ${line}`);
+      }
+      return {
+        id,
+        module,
+        config,
+        constants: parseOverrides(overrides),
+        expect: parseExpected(expect),
+        why,
+      };
+    });
+}

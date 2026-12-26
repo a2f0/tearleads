@@ -36,14 +36,19 @@ RemoteInMenuTrash(links, folder, isSubInTrash) ==
   /\ links = {folder}
   /\ MenuTrash \in PathOf(folder, isSubInTrash)
 
+RemoteInsideMenuTrash(links, isSubInTrash) ==
+  \A f \in links : MenuTrash \in PathOf(f, isSubInTrash)
+
 VARIABLES menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
           localLinks, localSubInTrash, hiddenOrLocallyMoved, phase,
           expectedFolders, expectedTrash, fetchedLinks, fetchedSubInTrash,
-          fetchedVer, reqVer, purgedOutsideMenuTrash, purgedWhileHiddenOrMoved
+          fetchedVer, reqVer, purgedOutsideMenuTrash, purgedOutsideTrash,
+          purgedWhileHiddenOrMoved
 vars == <<menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
           localLinks, localSubInTrash, hiddenOrLocallyMoved, phase,
           expectedFolders, expectedTrash, fetchedLinks, fetchedSubInTrash,
-          fetchedVer, reqVer, purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+          fetchedVer, reqVer, purgedOutsideMenuTrash, purgedOutsideTrash,
+          purgedWhileHiddenOrMoved>>
 
 Init ==
   /\ menuFolder \in MenuStartFolders
@@ -62,6 +67,7 @@ Init ==
   /\ fetchedVer = 0
   /\ reqVer = 0
   /\ purgedOutsideMenuTrash = FALSE
+  /\ purgedOutsideTrash = FALSE
   /\ purgedWhileHiddenOrMoved = FALSE
 
 PeerRestoreTargets ==
@@ -81,7 +87,7 @@ PeerRestoreNote ==
   /\ UNCHANGED <<menuFolder, subInTrash, localLinks, localSubInTrash,
                   hiddenOrLocallyMoved, phase, expectedFolders, expectedTrash,
                   fetchedLinks, fetchedSubInTrash, fetchedVer, reqVer,
-                  purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+                  purgedOutsideMenuTrash, purgedOutsideTrash, purgedWhileHiddenOrMoved>>
 
 (* Another device moves the enclosing subfolder `sub` out of Trash. *)
 PeerMoveSubOutOfTrash ==
@@ -94,7 +100,7 @@ PeerMoveSubOutOfTrash ==
   /\ UNCHANGED <<menuFolder, remoteLinks, localLinks, localSubInTrash,
                   hiddenOrLocallyMoved, phase, expectedFolders, expectedTrash,
                   fetchedLinks, fetchedSubInTrash, fetchedVer, reqVer,
-                  purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+                  purgedOutsideMenuTrash, purgedOutsideTrash, purgedWhileHiddenOrMoved>>
 
 (* Background sync hydrates the peer's remote change into SQLite while the
    Explorer context menu is still open on the stale folder. *)
@@ -107,7 +113,7 @@ SyncHydrate ==
   /\ UNCHANGED <<menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
                   hiddenOrLocallyMoved, phase, expectedFolders, expectedTrash,
                   fetchedLinks, fetchedSubInTrash, fetchedVer, reqVer,
-                  purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+                  purgedOutsideMenuTrash, purgedOutsideTrash, purgedWhileHiddenOrMoved>>
 
 (* Before submission, a listing tombstone hides the note or a local user move
    takes it out of its expected Trash folder. *)
@@ -119,7 +125,7 @@ ListingHideOrLocalMove ==
   /\ UNCHANGED <<menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
                   localSubInTrash, phase, expectedFolders, expectedTrash,
                   fetchedLinks, fetchedSubInTrash, fetchedVer, reqVer,
-                  purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+                  purgedOutsideMenuTrash, purgedOutsideTrash, purgedWhileHiddenOrMoved>>
 
 (* Clicking "Delete forever" captures ExpectedPurgePlacement. Without
    BindMenuFolder / BindMenuTrash (#4105), SQLite's hydrated placement is read
@@ -134,7 +140,7 @@ ClickDeleteForever ==
   /\ UNCHANGED <<menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
                   localLinks, localSubInTrash, hiddenOrLocallyMoved,
                   fetchedLinks, fetchedSubInTrash, fetchedVer, reqVer,
-                  purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+                  purgedOutsideMenuTrash, purgedOutsideTrash, purgedWhileHiddenOrMoved>>
 
 FetchHead ==
   /\ phase = "clicked"
@@ -145,7 +151,7 @@ FetchHead ==
   /\ UNCHANGED <<menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
                   localLinks, localSubInTrash, hiddenOrLocallyMoved,
                   expectedFolders, expectedTrash, reqVer,
-                  purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+                  purgedOutsideMenuTrash, purgedOutsideTrash, purgedWhileHiddenOrMoved>>
 
 ShownRecheckPasses ==
   ~RecheckShownBeforeSubmit \/ (localLinks # {} /\ localLinks \subseteq expectedFolders)
@@ -169,7 +175,7 @@ SignAndSubmit ==
   /\ UNCHANGED <<menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
                   localLinks, localSubInTrash, hiddenOrLocallyMoved,
                   expectedFolders, expectedTrash, fetchedLinks, fetchedSubInTrash,
-                  fetchedVer, purgedOutsideMenuTrash, purgedWhileHiddenOrMoved>>
+                  fetchedVer, purgedOutsideMenuTrash, purgedOutsideTrash, purgedWhileHiddenOrMoved>>
 
 ServerAccepts ==
   /\ (~ServerChecksExactHead \/ reqVer = headVer)
@@ -180,9 +186,11 @@ ServerCommit ==
   /\ IF ServerAccepts
      THEN /\ phase' = "purged"
           /\ purgedOutsideMenuTrash' = ~RemoteInMenuTrash(remoteLinks, menuFolder, subInTrash)
+          /\ purgedOutsideTrash' = ~RemoteInsideMenuTrash(remoteLinks, subInTrash)
           /\ purgedWhileHiddenOrMoved' = hiddenOrLocallyMoved
      ELSE /\ phase' = "kept"
           /\ purgedOutsideMenuTrash' = FALSE
+          /\ purgedOutsideTrash' = FALSE
           /\ purgedWhileHiddenOrMoved' = FALSE
   /\ UNCHANGED <<menuFolder, remoteLinks, subInTrash, headVer, remoteChanged,
                   localLinks, localSubInTrash, hiddenOrLocallyMoved,
@@ -212,7 +220,8 @@ TypeOK ==
   /\ menuFolder \in MenuStartFolders
   /\ remoteLinks \in (SUBSET Folders) \ {{}}
   /\ {subInTrash, remoteChanged, localSubInTrash, hiddenOrLocallyMoved,
-      fetchedSubInTrash, purgedOutsideMenuTrash, purgedWhileHiddenOrMoved} \subseteq BOOLEAN
+      fetchedSubInTrash, purgedOutsideMenuTrash, purgedOutsideTrash,
+      purgedWhileHiddenOrMoved} \subseteq BOOLEAN
   /\ headVer \in 0..1
   /\ fetchedVer \in 0..1
   /\ reqVer \in 0..1
@@ -223,6 +232,7 @@ TypeOK ==
   /\ phase \in {"menuOpen", "clicked", "fetched", "submitted", "purged", "kept"}
 
 PurgeOnlyFromMenuTrash == ~purgedOutsideMenuTrash
+NeverPurgeOutsideMenuTrash == ~purgedOutsideTrash
 HiddenOrMovedKept == ~purgedWhileHiddenOrMoved
 HonestQuiescentPurgeSucceeds ==
   (phase \in {"purged", "kept"} /\ ~remoteChanged /\ ~hiddenOrLocallyMoved)

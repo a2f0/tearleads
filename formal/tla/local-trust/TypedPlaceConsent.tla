@@ -4,12 +4,12 @@
    signed folder moves, backup restores, hold prompts, listing rechecks, and
    explicit user confirmations or folder choices. *)
 
-CONSTANTS RecordRecoveryPlace, PreserveFirstTypedPlace, CheckSignedPlace,
-          KeepRecoverySentinelOnRecheck, ConfirmMatchesHeldPath,
-          ResetRestoredPlace, AlwaysHold
-ASSUME {RecordRecoveryPlace, PreserveFirstTypedPlace, CheckSignedPlace,
-        KeepRecoverySentinelOnRecheck, ConfirmMatchesHeldPath,
-        ResetRestoredPlace, AlwaysHold} \subseteq BOOLEAN
+CONSTANTS RecordRecoveryPlace, PreserveFirstTypedPlace, NarrowOnLaterEdit,
+          CheckSignedPlace, KeepRecoverySentinelOnRecheck,
+          ConfirmMatchesHeldPath, ResetRestoredPlace, AlwaysHold
+ASSUME {RecordRecoveryPlace, PreserveFirstTypedPlace, NarrowOnLaterEdit,
+        CheckSignedPlace, KeepRecoverySentinelOnRecheck,
+        ConfirmMatchesHeldPath, ResetRestoredPlace, AlwaysHold} \subseteq BOOLEAN
 
 Folders == {"private", "sharedA", "sharedB"}
 SharedFolders == {"sharedA", "sharedB"}
@@ -43,14 +43,21 @@ RecordedForShown ==
   THEN (IF RecordRecoveryPlace THEN "recovery" ELSE "none")
   ELSE shown
 
-(* Preserving the first typed place must never widen allowed readers; if a
-   later edit is typed while shown in a narrower or disjoint place, consent
-   narrows to the intersection (author-only sentinel when disjoint). *)
+(* Preserving the first typed place prevents a later wider listing from
+   expanding consent; NarrowOnLaterEdit additionally intersects consent when a
+   later edit is typed while shown in a narrower or disjoint place. *)
 NarrowPlace(existing, current) ==
   IF AllowedReaders(existing) \subseteq Readers(current)
   THEN existing
   ELSE IF current = "private" THEN "private"
   ELSE IF RecordRecoveryPlace THEN "recovery" ELSE "none"
+
+NextTypedPlace(existing, current) ==
+  IF ~PreserveFirstTypedPlace \/ existing = "none"
+  THEN RecordedForShown
+  ELSE IF NarrowOnLaterEdit
+       THEN NarrowPlace(existing, current)
+       ELSE existing
 
 TypeEdit ==
   /\ typed # Edits
@@ -59,9 +66,7 @@ TypeEdit ==
      IN /\ typed' = typed \cup {e}
         /\ unsent' = unsent \cup {e}
         /\ consentedFor' = [consentedFor EXCEPT ![e] = Readers(shown)]
-        /\ typedPlace' = IF PreserveFirstTypedPlace /\ effectivePlace # "none"
-                         THEN NarrowPlace(effectivePlace, shown)
-                         ELSE RecordedForShown
+        /\ typedPlace' = NextTypedPlace(effectivePlace, shown)
         /\ heldPath' = IF unsent = {} THEN "none" ELSE heldPath
         /\ promptPath' = IF unsent = {} THEN "none" ELSE promptPath
   /\ UNCHANGED <<shown, signedPlace, sentTo, restored>>
