@@ -2,8 +2,10 @@
  * Canonical marketing video cut definitions, beat metadata, and pure subtitle
  * (.srt / .vtt) and timeline manifest builders.
  *
- * Beat copy stays aligned with docs/marketing/video-scripts.md so automated
- * Playwright captures emit synced captions alongside raw video recordings.
+ * Beat copy and hold durations stay aligned with
+ * docs/marketing/video-scripts.md (enforced by scripts/videoStoryboard.test.ts)
+ * so automated Playwright captures emit synced captions alongside raw video
+ * recordings.
  */
 
 export type VideoCutId = "hero-45s" | "walkthrough-90s";
@@ -13,13 +15,14 @@ export interface VideoBeat {
   readonly lowerThirdTitle: string;
   readonly lowerThirdSubtitle: string;
   readonly voiceover: string;
-  /** Minimum visible dwell time (ms) after the scene settles on screen. */
+  /** Target dwell time (ms) derived directly from the script timecodes. */
   readonly holdMs: number;
 }
 
 export interface VideoCutDefinition {
   readonly id: VideoCutId;
   readonly title: string;
+  readonly targetDurationMs: number;
   readonly width: number;
   readonly height: number;
   readonly fps: number;
@@ -76,12 +79,14 @@ type BeatRow = readonly [
 function createCut(
   id: VideoCutId,
   title: string,
+  targetDurationMs: number,
   posterBeatId: string,
   rows: readonly BeatRow[],
 ): VideoCutDefinition {
   return {
     id,
     title,
+    targetDurationMs,
     width: 1440,
     height: 900,
     fps: 30,
@@ -102,6 +107,7 @@ export const VIDEO_CUTS: Readonly<Record<VideoCutId, VideoCutDefinition>> = {
   "hero-45s": createCut(
     "hero-45s",
     "Tearleads — Hero Overview (45s)",
+    45_000,
     "hero-authorship",
     [
       [
@@ -109,48 +115,49 @@ export const VIDEO_CUTS: Readonly<Record<VideoCutId, VideoCutDefinition>> = {
         "Tearleads",
         "Encrypted on your device",
         "Notes, contacts, files, and household records—encrypted on your device from the moment you open the app.",
-        4_500,
+        6_000,
       ],
       [
         "hero-record",
         "Structured Records",
         "Licenses, passports, insurance, and trackers",
-        "No email or password to set up. Keep structured records with tailored fields, images, and attachments alongside your plain-text notes.",
-        5_000,
+        "No email or password needed. Keep structured records with tailored fields and images beside your notes.",
+        7_000,
       ],
       [
         "hero-calendar",
         "Calendar",
         "Shared schedules and vault date overlays",
-        "Track shared family schedules and upcoming document dates in one offline-first workspace that stays usable without a connection.",
-        5_000,
+        "Track shared schedules and upcoming document dates in one offline-first workspace that works without a connection.",
+        8_000,
       ],
       [
         "hero-authorship",
         "Verified Authorship",
         "See who wrote every line",
-        "When you share a folder with family or teammates, Tearleads shows exactly who wrote every line and who updated every field.",
-        5_500,
+        "When you share a folder with family or teammates, Tearleads shows who wrote every line and set every field.",
+        9_000,
       ],
       [
         "hero-backup",
         "Yours to Keep",
         "Password-protected local backups",
-        "Export a password-protected backup of your database and files anytime, and keep your recovery phrase in your own hands.",
-        4_500,
+        "Export a password-protected backup of your database and files anytime, with your recovery phrase in your hands.",
+        8_000,
       ],
       [
         "hero-cta",
         "Free on your device",
         "Sync from $5/mo · 7-day free trial · tearleads.com",
-        "Free on your device on macOS, Linux, and the web. Add end-to-end encrypted sync from five dollars a month at tearleads.com.",
-        4_500,
+        "Free on your device on macOS, Linux, and the web. Add encrypted sync from five dollars a month at tearleads.com.",
+        7_000,
       ],
     ],
   ),
   "walkthrough-90s": createCut(
     "walkthrough-90s",
     "Tearleads — Shared Workspace and Authorship Walkthrough (90s)",
+    90_000,
     "walk-note-blame",
     [
       [
@@ -158,56 +165,56 @@ export const VIDEO_CUTS: Readonly<Record<VideoCutId, VideoCutDefinition>> = {
         "One Encrypted Tree",
         "Folders, notes, files, and records",
         "Tearleads organizes everything in one encrypted folder tree on your device—from daily notes to passports, vehicles, and medical trackers.",
-        5_000,
+        10_000,
       ],
       [
         "walk-nested",
         "Nested Sharing",
         "Grants compose down the folder tree",
         "Share a folder with a group like Family, and access composes cleanly down nested subfolders without managing individual file links.",
-        5_500,
+        12_000,
       ],
       [
         "walk-note-blame",
         "Character-Level Blame",
         "Every edit tied to a verified contributor",
         "Open Document Info on any shared note to inspect verified authorship: every character is highlighted by who wrote it, alongside each contributor's edit count.",
-        6_500,
+        14_000,
       ],
       [
         "walk-note-history",
         "Replayable History",
         "Step through every contributor's changes",
         "Step backward through History to see how a note evolved over time, with an activity lane for every contributor who added to it.",
-        6_000,
+        12_000,
       ],
       [
         "walk-record-blame",
         "Record Attribution",
         "Field-by-field accountability",
         "Attribution extends beyond prose. On structured records like an insurance policy, Tearleads tracks who set each individual field.",
-        6_000,
+        12_000,
       ],
       [
         "walk-calendar",
         "Shared Calendar",
         "Offline month, week, day, and agenda views",
         "Shared calendars live inside the same encrypted folders, bringing recurring events and document expiration dates into one local view.",
-        5_500,
+        12_000,
       ],
       [
         "walk-org-grants",
         "Org Manager",
         "Roster, groups, and folder grants",
         "In Org Manager, manage your roster, groups, and read, write, or admin grants—backed by signed policies your devices verify locally.",
-        5_500,
+        10_000,
       ],
       [
         "walk-closing",
         "Try the Live Demo",
         "demo.tearleads.com · tearleads.com",
         "Explore the two-pane live demo without signing up at demo.tearleads.com, or start free on your device at tearleads.com.",
-        5_000,
+        8_000,
       ],
     ],
   ),

@@ -1,7 +1,8 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  type BrowserContext,
   expect,
   type Locator,
   type Page,
@@ -100,17 +101,16 @@ async function saveRawRecording(
   }
   await mkdir(outputDir, { recursive: true });
   await page.close();
-  const recordedPath = await video.path();
-  await copyFile(recordedPath, path.join(outputDir, "raw.webm"));
+  // saveAs waits for Playwright to flush and finalize the WebM stream.
+  await video.saveAs(path.join(outputDir, "raw.webm"));
 }
 
 async function runVideoCut(
-  page: Page,
+  context: BrowserContext,
   testInfo: TestInfo,
   cutId: VideoCutId,
   scenes: readonly SceneStep[],
 ): Promise<void> {
-  const recordingOriginMs = Date.now();
   const apiBaseUrl: unknown = Reflect.get(
     testInfo.project.metadata,
     "screenshotApiBaseUrl",
@@ -122,6 +122,11 @@ async function runVideoCut(
   }
   const cut = VIDEO_CUTS[cutId];
   const outputDir = path.join(REPO_ROOT, ".videos", cut.id);
+
+  // Create the page explicitly so recordingOriginMs aligns tightly with the
+  // start of Playwright's video stream.
+  const page = await context.newPage();
+  const recordingOriginMs = Date.now();
 
   await prepareSeededDesktop(page, apiBaseUrl);
   const recorder = new BeatRecorder(page, cut, recordingOriginMs);
@@ -201,17 +206,28 @@ const WALKTHROUGH_SCENES: readonly SceneStep[] = [
     beatId: "walk-org-grants",
     menuLabel: "Org Manager",
     prepare: async (window) => {
+      await window.getByRole("button", { name: "Groups", exact: true }).click();
+      await assertOrgManagerCaptureReady(window, "groups");
+      await window.page().waitForTimeout(1_500);
       await window.getByRole("button", { name: "Grants", exact: true }).click();
       await assertOrgManagerCaptureReady(window, "grants");
     },
   },
-  { beatId: "walk-closing", menuLabel: "Identity Manager" },
+  {
+    beatId: "walk-closing",
+    menuLabel: "Identity Manager",
+    prepare: async (window) => {
+      await expect(
+        window.getByRole("button", { name: "Copy identity link", exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
+    },
+  },
 ];
 
-test("capture hero-45s marketing cut", async ({ page }, testInfo) => {
-  await runVideoCut(page, testInfo, "hero-45s", HERO_SCENES);
+test("capture hero-45s marketing cut", async ({ context }, testInfo) => {
+  await runVideoCut(context, testInfo, "hero-45s", HERO_SCENES);
 });
 
-test("capture walkthrough-90s marketing cut", async ({ page }, testInfo) => {
-  await runVideoCut(page, testInfo, "walkthrough-90s", WALKTHROUGH_SCENES);
+test("capture walkthrough-90s marketing cut", async ({ context }, testInfo) => {
+  await runVideoCut(context, testInfo, "walkthrough-90s", WALKTHROUGH_SCENES);
 });

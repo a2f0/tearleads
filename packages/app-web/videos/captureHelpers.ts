@@ -176,7 +176,8 @@ function resolveSharedFamilyNote(): {
 
 /**
  * Opens Document Info > Attribution for the seeded shared Family note. Verifies
- * every contributor line and legend badge without assuming CRDT tie-break order.
+ * every contributor line and per-writer legend badge without assuming CRDT
+ * tie-break order.
  */
 export async function openVideoNoteBlame(scope: Locator): Promise<void> {
   const shared = resolveSharedFamilyNote();
@@ -188,6 +189,12 @@ export async function openVideoNoteBlame(scope: Locator): Promise<void> {
     await expect(prose).toContainText(line, { timeout: 60_000 });
   }
   const legend = scope.locator(".explorer-blame-legend-item");
+  for (const writer of shared.writers) {
+    const label = writer.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    await expect(
+      legend.filter({ hasText: new RegExp(`^${label}$`, "u") }),
+    ).toHaveCount(1, { timeout: 60_000 });
+  }
   await expect(legend).toHaveCount(shared.writers.length, { timeout: 60_000 });
   await expect(scope.locator(".explorer-blame-run--unattributed")).toHaveCount(
     0,
@@ -207,13 +214,20 @@ export async function openVideoNoteHistory(scope: Locator): Promise<void> {
   const timeline = scope.getByRole("region", { name: "History", exact: true });
   await expect(timeline).toBeVisible({ timeout: 30_000 });
   await expectHistoryLanes(timeline, shared.writers);
+  const position = timeline.locator(".explorer-document-history-position");
+  await expect(position).toHaveText(/^(\d+) \/ \1$/u, { timeout: 30_000 });
+  const total = Number((await position.textContent())?.split(" / ")[1]);
+  expect(total).toBeGreaterThanOrEqual(3);
   const prevButton = timeline.getByRole("button", {
     name: "Previous change",
     exact: true,
   });
-  for (let step = 0; step < 2; step += 1) {
-    if (await prevButton.isDisabled()) break;
+  for (let step = 1; step <= 2; step += 1) {
+    await expect(prevButton).toBeEnabled({ timeout: 10_000 });
     await prevButton.click();
+    await expect(position).toHaveText(`${total - step} / ${total}`, {
+      timeout: 30_000,
+    });
     await expect(
       scope.locator(".explorer-document-history-view[aria-busy='false']"),
     ).toHaveCount(1, { timeout: 30_000 });
@@ -250,9 +264,10 @@ export class BeatRecorder {
   }
 
   /**
-   * Executes `prepare` (while the previous beat or pre-roll is off-screen),
-   * reveals the beat's lower-third caption, holds for `beat.holdMs`, and
-   * records exact start/end offsets.
+   * Executes `prepare` (the pre-roll before Beat 1 is trimmed via
+   * `clipStartMs`; later transitions remain visible in the continuous desktop
+   * recording), reveals the beat's lower-third caption, holds for
+   * `beat.holdMs`, and records exact start/end offsets.
    */
   async recordBeat(
     beatId: string,

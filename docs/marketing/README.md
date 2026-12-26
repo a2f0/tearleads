@@ -48,8 +48,10 @@ bun run --cwd packages/app-web videos
 bun run --cwd packages/app-web videos:assemble -- --cut hero-45s
 ```
 
-`videos:assemble` requires `ffmpeg` on `PATH` and trims the setup pre-roll using
-the `clipStartMs` recorded in `timeline.json`. Pass `--dry-run` to inspect the
-exact `ffmpeg` arguments without encoding. Do not commit rendered video binaries
-to this repository (`.videos/` is gitignored and `binaries.allow` is empty in
+`videos:assemble` requires `ffmpeg` on `PATH` and trims the setup pre-roll
+before Beat 1 using `clipStartMs` from `timeline.json`. Transitions between
+subsequent beats stay visible in the continuous desktop capture, while the
+caption tracks align to each settled beat. Pass `--dry-run` to inspect the exact
+`ffmpeg` arguments without encoding. Do not commit rendered video binaries to
+this repository (`.videos/` is gitignored and `binaries.allow` is empty in
 [`agent-tool.json`](../../agent-tool.json)).

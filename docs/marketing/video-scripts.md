@@ -4,8 +4,9 @@ Three timecoded cuts grounded in implemented behavior and the pinned Continuity
 family workspace seeded by
 [`seed.setup.ts`](../../packages/app-web/screenshots/seed.setup.ts). Each cut
 maps directly to the storyboard definitions in
-[`storyboard.ts`](../../packages/app-web/videos/storyboard.ts) (for live
-captures) and the architecture specifications in
+[`storyboard.ts`](../../packages/app-web/videos/storyboard.ts) (verified by
+[`videoStoryboard.test.ts`](../../packages/app-web/scripts/videoStoryboard.test.ts))
+and the architecture specifications in
 [the documentation index](../README.md).
 
 ## Cut 1: Hero Overview (45s)
@@ -15,17 +16,16 @@ captures) and the architecture specifications in
 - **Goal:** Establish immediate value in 10 seconds (no sign-up friction,
   encrypted on device) and show real breadth (notes, structured records,
   calendar, backups, optional sync and sharing).
-- **Voiceover pace:** ~105 words (~140 wpm, leaving breathing room for UI
-  transitions).
+- **Voiceover pace:** 105 words (~140 wpm across the 45s beat holds).
 
 | Time | Beat ID | Visual Action | Lower-Third | Voiceover |
 | --- | --- | --- | --- | --- |
 | `0:00–0:06` | `hero-vault` | Desktop windowed shell opens to Explorer root showing Contacts, Family, notes, driver's license, passport, credit card, and records. | **Tearleads** — Encrypted on your device | "Notes, contacts, files, and household records—encrypted on your device from the moment you open the app." |
-| `0:06–0:13` | `hero-record` | Click into the seeded Driver's License record; show structured fields, expiration date, and decoded front card image. | **Structured Records** — Licenses, passports, insurance, and trackers | "No email or password to set up. Keep structured records with tailored fields, images, and attachments alongside your plain-text notes." |
-| `0:13–0:21` | `hero-calendar` | Open Calendar mini-app showing the populated Family month grid with recurring events and upcoming dates. | **Calendar** — Shared schedules and vault date overlays | "Track shared family schedules and upcoming document dates in one offline-first workspace that stays usable without a connection." |
-| `0:21–0:30` | `hero-authorship` | Open Family folder -> Family note -> Get Info -> Attribution tab showing 5 contributors highlighted by color. | **Verified Authorship** — See who wrote every line | "When you share a folder with family or teammates, Tearleads shows exactly who wrote every line and who updated every field." |
-| `0:30–0:38` | `hero-backup` | Open Backup / Restore window showing password-protected local export and restore options. | **Yours to Keep** — Password-protected local backups | "Export a password-protected backup of your database and files anytime, and keep your recovery phrase in your own hands." |
-| `0:38–0:45` | `hero-cta` | Return to Explorer with dark-theme toggle or clean desktop framing. End card: `tearleads.com`. | **Free on your device** — Sync from $5/mo · 7-day free trial | "Free on your device on macOS, Linux, and the web. Add end-to-end encrypted sync from five dollars a month—try it free at tearleads.com." |
+| `0:06–0:13` | `hero-record` | Click into the seeded Driver's License record; show structured fields, expiration date, and decoded front card image. | **Structured Records** — Licenses, passports, insurance, and trackers | "No email or password needed. Keep structured records with tailored fields and images beside your notes." |
+| `0:13–0:21` | `hero-calendar` | Open Calendar mini-app showing the populated Family month grid with recurring events and upcoming dates. | **Calendar** — Shared schedules and vault date overlays | "Track shared schedules and upcoming document dates in one offline-first workspace that works without a connection." |
+| `0:21–0:30` | `hero-authorship` | Open Family folder -> Family note -> Get Info -> Attribution tab showing 5 contributors highlighted by color. | **Verified Authorship** — See who wrote every line | "When you share a folder with family or teammates, Tearleads shows who wrote every line and set every field." |
+| `0:30–0:38` | `hero-backup` | Open Backup / Restore window showing password-protected local export and restore options. | **Yours to Keep** — Password-protected local backups | "Export a password-protected backup of your database and files anytime, with your recovery phrase in your hands." |
+| `0:38–0:45` | `hero-cta` | Return to Explorer cleanly framed. End card: `tearleads.com`. | **Free on your device** — Sync from $5/mo · 7-day free trial · tearleads.com | "Free on your device on macOS, Linux, and the web. Add encrypted sync from five dollars a month at tearleads.com." |
 
 ## Cut 2: Shared Workspace and Authorship Walkthrough (90s)
 
@@ -34,7 +34,8 @@ captures) and the architecture specifications in
   cloud folders and note apps.
 - **Goal:** Prove that end-to-end encryption does not sacrifice collaboration,
   organization, or auditability.
-- **Voiceover pace:** ~210 words (~140 wpm).
+- **Voiceover pace:** 163 words (~109 wpm across the 90s beat holds, leaving
+  space for live UI transitions and history stepping).
 
 | Time | Beat ID | Visual Action | Lower-Third | Voiceover |
 | --- | --- | --- | --- | --- |
@@ -45,7 +46,7 @@ captures) and the architecture specifications in
 | `0:48–1:00` | `walk-record-blame` | Open shared Home Insurance Policy -> Get Info -> Attribution tab showing per-field writer attribution. | **Record Attribution** — Field-by-field accountability | "Attribution extends beyond prose. On structured records like an insurance policy, Tearleads tracks who set each individual field." |
 | `1:00–1:12` | `walk-calendar` | Open Calendar mini-app showing the Family calendar month view with recurring dinners, check-ins, and trip dates. | **Shared Calendar** — Offline month, week, day, and agenda views | "Shared calendars live inside the same encrypted folders, bringing recurring events and document expiration dates into one local view." |
 | `1:12–1:22` | `walk-org-grants` | Open Org Manager -> Groups, then Grants table showing `Admins` and `Family` folder grants with read/write/admin levels. | **Org Manager** — Roster, groups, and folder grants | "In Org Manager, manage your roster, groups, and read, write, or admin grants—backed by signed policies your devices verify locally." |
-| `1:22–1:30` | `walk-closing` | Open Identity Manager briefly showing recovery phrase and active sessions, then hold on closing card. | **Try the Live Demo** — demo.tearleads.com · tearleads.com | "Explore the two-pane live demo without signing up at demo.tearleads.com, or start free on your device at tearleads.com." |
+| `1:22–1:30` | `walk-closing` | Open Identity Manager showing the registered device identity and navigation for Recovery Key, PIN Lock, Two-Factor, Devices, and Active Sessions. | **Try the Live Demo** — demo.tearleads.com · tearleads.com | "Explore the two-pane live demo without signing up at demo.tearleads.com, or start free on your device at tearleads.com." |
 
 ## Cut 3: Security and Verification Technical Cut (75s)
 
@@ -59,7 +60,7 @@ captures) and the architecture specifications in
   [`infrastructure.svg`](../diagrams/infrastructure.svg), and
   [`formal-verification-stack.svg`](../diagrams/formal-verification-stack.svg),
   intercut with live System Monitor and Org Manager Policy History clips.
-- **Voiceover pace:** ~175 words (~140 wpm).
+- **Voiceover pace:** 173 words (~138 wpm across 75s).
 
 | Time | Beat ID | Visual Action | Lower-Third | Voiceover |
 | --- | --- | --- | --- | --- |
