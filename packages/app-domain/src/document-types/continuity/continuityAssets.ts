@@ -1,8 +1,10 @@
 import type { BlobBytes } from "@tearleads/client-sdk";
-import { sha256Hex } from "@tearleads/crypto";
+import { toFingerprint } from "@tearleads/crypto";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import type { SeedSpec } from "./seedTypes";
 import { validateSeedSpec } from "./validateSeedSpec";
+
+const utf8Encoder = new TextEncoder();
 
 export type ContinuityAssetReader = (
   relativePath: string,
@@ -16,8 +18,10 @@ export interface ContinuityAssets {
   readonly spec: SeedSpec;
 }
 
-export function seedDigest(bytes: string | Uint8Array): string {
-  return sha256Hex(bytes);
+export function seedDigest(bytes: string | Uint8Array): Promise<string> {
+  return toFingerprint(
+    typeof bytes === "string" ? utf8Encoder.encode(bytes) : bytes,
+  );
 }
 
 /**
@@ -44,7 +48,7 @@ export async function loadContinuityAssetsFromReader(
     if (
       entries.length !== 1 ||
       expectedBytes !== bytes.length ||
-      sha256 !== seedDigest(bytes)
+      sha256 !== (await seedDigest(bytes))
     ) {
       throw new Error(`Continuity manifest mismatch: ${name}`);
     }
@@ -66,17 +70,17 @@ export async function loadContinuityAssetsFromReader(
       ),
     ),
   ]);
-  const seedSha256 = seedDigest(seedBytes);
+  const seedSha256 = await seedDigest(seedBytes);
   const digests = [seedSha256];
   for (const name of attachmentNames) {
-    digests.push(seedDigest(await read(name)));
+    digests.push(await seedDigest(await read(name)));
   }
   const expectations = await read("expectations.json");
   return {
     spec,
     readAttachment: read,
     seedSha256,
-    datasetSha256: seedDigest(JSON.stringify(digests)),
-    expectationsSha256: seedDigest(expectations),
+    datasetSha256: await seedDigest(JSON.stringify(digests)),
+    expectationsSha256: await seedDigest(expectations),
   };
 }

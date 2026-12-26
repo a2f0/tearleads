@@ -46,7 +46,7 @@ test("resolveSeedCalendarDate resolves offset, monthDay, and firstWeekdayOfMonth
   ).toBe("2026-12-05");
 });
 
-test("resolveSeedCalendarDocument produces a valid calendar document in the calendar time zone", () => {
+test("resolveSeedCalendarDocument produces a valid calendar document in the calendar time zone", async () => {
   const calendar: SeedCalendar = {
     color: "teal",
     description: "Reyes and Okafor family schedule",
@@ -138,5 +138,7 @@ test("resolveSeedCalendarDocument produces a valid calendar document in the cale
   );
   const { startDate: laterStart } = laterDay.rows?.[2] ?? {};
   expect(laterStart).toBe("2027-02-14");
-  expect(continuitySeedTag(laterDay)).toBe(continuitySeedTag(document));
+  expect(await continuitySeedTag(laterDay)).toBe(
+    await continuitySeedTag(document),
+  );
 });
