@@ -23,8 +23,8 @@ import {
   buildDetach,
   detachForTest,
 } from "../../../test/helpers/blobAttachmentKit";
-import { postAuthedRouteJson } from "../../../test/helpers/blobs/bindTestFixtures";
 import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 
@@ -177,11 +177,11 @@ test("the detach route names a refused version's code for the client to pull", a
     root: fixture.root,
   });
 
-  const response = await postAuthedRouteJson(
-    fixture.owner.token,
-    `/blobs/${blobId}/attachment-bindings/${binding.bindingId}/detach`,
-    { ...request, documentVersionVector: readRemoved },
-  );
+  const response = await postJson({
+    path: `/blobs/${blobId}/attachment-bindings/${binding.bindingId}/detach`,
+    request: { ...request, documentVersionVector: readRemoved },
+    token: fixture.owner.token,
+  });
   expect(response.status).toBe(409);
   expect(await response.json()).toMatchObject({
     code: BLOB_MUTATION_ERROR_CODES.attachmentDocumentChanged,

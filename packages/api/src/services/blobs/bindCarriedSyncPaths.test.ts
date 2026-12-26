@@ -4,8 +4,8 @@ import {
   bindAttachmentForSession,
   createStagedBindScenario,
   loadDocumentBindingsAndUpdates,
-  postAuthedRouteJson,
 } from "../../../test/helpers/blobs/bindTestFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createFirstUpdateSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import { asVerifiedContainerManifest } from "../../../test/helpers/keyingWriterProjectionKit";
@@ -105,11 +105,11 @@ test("a carried sync citing a container outside the bind's path refuses cleanly 
     root: fixture.root,
     updateId: carried.id,
   });
-  const response = await postAuthedRouteJson(
-    fixture.owner.token,
-    `/documents/${fixture.document.id}/sync`,
-    alone.request,
-  );
+  const response = await postJson({
+    path: `/documents/${fixture.document.id}/sync`,
+    request: alone.request,
+    token: fixture.owner.token,
+  });
   expect(response.status).toBe(200);
   const synced: unknown = await response.json();
   expect(isDocumentSyncResponse(synced)).toBe(true);

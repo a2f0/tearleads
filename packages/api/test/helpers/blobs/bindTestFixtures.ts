@@ -9,7 +9,6 @@ import { type BlobEnvelopeV2Header, signWriteHeader } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type { BlobAttachmentBindRequest } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
-import { routeApp } from "../../../src/routeApp";
 import { bindBlobAttachment } from "../../../src/services/blobs/blobMutations";
 import { initiateMultipartBlobStage } from "../../../src/services/blobs/multipartStage";
 import { sha256Hex } from "../../../src/utils/sha256";
@@ -30,28 +29,11 @@ import { firstPartOf } from "../blobStageParts";
 import { createFirstUpdateSyncRequest } from "../documentUpdateRequests";
 import { getDefaultOrganizationId } from "../organizationMembership";
 
-export function postAuthedRouteJson(
-  token: string,
-  path: string,
-  body: unknown,
-): Promise<Response> {
-  return Promise.resolve(
-    routeApp.request(path, {
-      body: JSON.stringify(body),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    }),
-  );
-}
-
 export function bindAttachmentForSession(
   owner: TestUser,
   blobId: string,
   request: BlobAttachmentBindRequest,
-  sessionId = "blob-service-test-session",
+  sessionId: string,
 ) {
   return bindBlobAttachment(blobAttachmentTestRuntime, {
     blobId,

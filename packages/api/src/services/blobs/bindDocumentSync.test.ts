@@ -23,8 +23,8 @@ import {
   bindAttachmentForSession,
   createStagedBindWithSync,
   loadDocumentBindingsAndUpdates,
-  postAuthedRouteJson,
 } from "../../../test/helpers/blobs/bindTestFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { planAttachmentDocumentHeadLockRuns } from "../../workflows/blobs/mutations/authorizationLocks";
 import { lockSyncDocumentWriteFrontier } from "../../workflows/documents/mutations/syncWriteFrontier";
 import { BlobMutationError } from "./blobMutations";
@@ -201,17 +201,17 @@ test("the bind route admits only a single-update document sync", async () => {
   const [update] = sync.outgoingUpdates;
   if (!update) throw new Error("Expected one update");
 
-  const response = await postAuthedRouteJson(
-    fixture.owner.token,
-    `/blobs/${blobId}/attachment-bindings`,
-    {
+  const response = await postJson({
+    path: `/blobs/${blobId}/attachment-bindings`,
+    request: {
       ...request,
       documentSync: {
         ...sync,
         outgoingUpdates: [update, { ...update, id: crypto.randomUUID() }],
       },
     },
-  );
+    token: fixture.owner.token,
+  });
 
   expect(response.status).toBe(400);
 }, 20_000);

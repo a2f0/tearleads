@@ -6,13 +6,13 @@ import {
   readKeyingCanonicalJson,
   type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
-import { postAuthedRouteJson } from "../../../test/helpers/blobs/bindTestFixtures";
 import {
   bootstrapOrganizationUsers,
   expectDownloadedBlobSha256,
   loadProjectionAndFirstAttachment,
   withRouteApiClients,
 } from "../../../test/helpers/blobs/integrationFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import {
   buildReciteRequest,
   postRecite,
@@ -208,10 +208,9 @@ test("non-member relink reuses inaccessible recited sibling wrap and serves publ
       (t) => t.containerId === c2Id,
     );
     if (!bobC2DocWrap) throw new Error("Expected C2 doc wrap");
-    const linkRes = await postAuthedRouteJson(
-      bob.token,
-      `/documents/${doc.documentId}/link`,
-      {
+    const linkRes = await postJson({
+      path: `/documents/${doc.documentId}/link`,
+      request: {
         authorizingContainerPathRefs: [
           c2Proj.path.map((b) => ({
             containerId: asVerifiedContainerManifest(b).state.containerId,
@@ -247,7 +246,8 @@ test("non-member relink reuses inaccessible recited sibling wrap and serves publ
           manifestHash: b.manifestHash,
         })),
       },
-    );
+      token: bob.token,
+    });
     expect(linkRes.status, await linkRes.clone().text()).toBe(200);
 
     // 5. Bob fetches fresh projection + attachments; C1 stays outside Bob's

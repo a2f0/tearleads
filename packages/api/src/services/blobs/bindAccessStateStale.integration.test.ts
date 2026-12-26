@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { postAuthedRouteJson } from "../../../test/helpers/blobs/bindTestFixtures";
 import {
   bootstrapOrganizationUsers,
   expectDownloadedBlobSha256,
   withRouteApiClients,
 } from "../../../test/helpers/blobs/integrationFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import {
   buildReciteRequest,
   postRecite,
@@ -64,11 +64,11 @@ test("blob bind and detach return 409 attachment_access_state_stale after recite
       slotId: "photo-1",
       stagedBlob: staged,
     });
-    const staleBindRes = await postAuthedRouteJson(
-      alice.token,
-      `/blobs/${staged.blobId}/attachment-bindings`,
-      staleBind.request,
-    );
+    const staleBindRes = await postJson({
+      path: `/blobs/${staged.blobId}/attachment-bindings`,
+      request: staleBind.request,
+      token: alice.token,
+    });
     expect(staleBindRes.status).toBe(409);
     expect(await staleBindRes.json()).toMatchObject({
       code: "attachment_access_state_stale",
@@ -122,11 +122,11 @@ test("blob bind and detach return 409 attachment_access_state_stale after recite
       owner: alice,
       projection: recitedProjection,
     });
-    const staleDetachRes = await postAuthedRouteJson(
-      alice.token,
-      `/blobs/${staged.blobId}/attachment-bindings/${freshBind.binding.bindingId}/detach`,
-      staleDetachReq,
-    );
+    const staleDetachRes = await postJson({
+      path: `/blobs/${staged.blobId}/attachment-bindings/${freshBind.binding.bindingId}/detach`,
+      request: staleDetachReq,
+      token: alice.token,
+    });
     expect(staleDetachRes.status).toBe(409);
     expect(await staleDetachRes.json()).toMatchObject({
       code: "attachment_access_state_stale",

@@ -11,9 +11,9 @@ import { bindForTest } from "../../../test/helpers/blobAttachmentKit";
 import {
   bindAttachmentForSession,
   loadDocumentBindingsAndUpdates,
-  postAuthedRouteJson,
 } from "../../../test/helpers/blobs/bindTestFixtures";
 import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import {
   createFirstUpdateSyncRequest,
   createSignedDocumentSyncRequest,
@@ -140,11 +140,11 @@ test("a bind without a document version is refused", async () => {
   const { blobId, request } = await stagedBind(fixture);
   const { documentVersionVector: _omitted, ...withoutVersion } = request;
 
-  const response = await postAuthedRouteJson(
-    fixture.owner.token,
-    `/blobs/${blobId}/attachment-bindings`,
-    withoutVersion,
-  );
+  const response = await postJson({
+    path: `/blobs/${blobId}/attachment-bindings`,
+    request: withoutVersion,
+    token: fixture.owner.token,
+  });
   expect(response.status).toBe(400);
   expect(await boundBlobIds(fixture.document.id)).toEqual([]);
 }, 20_000);

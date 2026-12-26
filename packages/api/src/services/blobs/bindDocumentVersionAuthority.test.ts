@@ -10,13 +10,11 @@ import {
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { buildBind, stageBlob } from "../../../test/helpers/blobAttachmentKit";
-import {
-  bindAttachmentForSession,
-  postAuthedRouteJson,
-} from "../../../test/helpers/blobs/bindTestFixtures";
+import { bindAttachmentForSession } from "../../../test/helpers/blobs/bindTestFixtures";
 import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   accessManifestFromContainerResponse,
@@ -39,15 +37,15 @@ async function organizationWithSharedChild() {
     await authenticate(user);
   }
   const root = await bootstrapRoot(owner);
-  const created = await postAuthedRouteJson(
-    owner.token,
-    "/containers/with-metadata-document",
-    await withMetadataDocumentForCreate({
+  const created = await postJson({
+    path: "/containers/with-metadata-document",
+    request: await withMetadataDocumentForCreate({
       container: await buildChildCreateRequest({ root, signer: owner }),
       parent: root.bundle,
       signer: owner,
     }),
-  );
+    token: owner.token,
+  });
   expect(created.status).toBe(200);
   const createdBody = await created.json();
   invariant(
@@ -56,10 +54,9 @@ async function organizationWithSharedChild() {
   );
   const child = createdBody.container;
   const childManifest = await accessManifestFromContainerResponse(child);
-  const granted = await postAuthedRouteJson(
-    owner.token,
-    `/containers/${child.containerId}/share`,
-    await buildContainerGrantRequest({
+  const granted = await postJson({
+    path: `/containers/${child.containerId}/share`,
+    request: await buildContainerGrantRequest({
       previous: childManifest,
       previousKekState: await kekStateFromContainerResponse(child),
       previousContainerPath: [root.bundle, childManifest],
@@ -68,7 +65,8 @@ async function organizationWithSharedChild() {
       signer: owner,
       accessLevel: "write",
     }),
-  );
+    token: owner.token,
+  });
   expect(granted.status).toBe(200);
   const shared = await granted.json();
   invariant(isContainerMutationResponse(shared), "expected shared child");

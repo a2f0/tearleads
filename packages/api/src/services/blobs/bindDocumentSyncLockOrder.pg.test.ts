@@ -16,8 +16,8 @@ import {
 import {
   createStagedBindWithSync,
   loadDocumentBindingsAndUpdates,
-  postAuthedRouteJson,
 } from "../../../test/helpers/blobs/bindTestFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
@@ -191,18 +191,18 @@ test.skipIf(!isPostgres)(
     try {
       pending.push(carried.run([carried.localVersionVector]));
       pending.push(
-        postAuthedRouteJson(
-          fixture.owner.token,
-          `/documents/${fixture.document.id}/sync`,
-          standalone,
-        ).then((response) => response.status),
+        postJson({
+          path: `/documents/${fixture.document.id}/sync`,
+          request: standalone,
+          token: fixture.owner.token,
+        }).then((response) => response.status),
       );
       pending.push(
-        postAuthedRouteJson(
-          fixture.owner.token,
-          `/documents/${fixture.document.id}/link`,
-          link,
-        ).then((response) => response.status),
+        postJson({
+          path: `/documents/${fixture.document.id}/link`,
+          request: link,
+          token: fixture.owner.token,
+        }).then((response) => response.status),
       );
       await waitForPostgresLockWait({
         blockerPid: head.backendPid,
