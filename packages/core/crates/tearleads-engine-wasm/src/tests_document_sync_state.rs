@@ -295,3 +295,76 @@ fn load_document_sync_state_binds_attempted_at_to_leading_refusal() -> TestRes<(
     );
     Ok(())
 }
+
+#[test]
+fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestRes<()> {
+    let (mut h, _folder) = seed_folder_and_note("note-1")?;
+    exec_sql(
+        &h,
+        r#"UPDATE "documents" SET document_id = 'srv-1' WHERE local_id = 'note-1'"#,
+    )?;
+    exec_sql(
+        &h,
+        r#"UPDATE "document_projection" SET document_id = 'srv-1' WHERE local_id = 'note-1'"#,
+    )?;
+    exec_sql(
+        &h,
+        r#"DELETE FROM "document_history_updates" WHERE local_id = 'note-1'"#,
+    )?;
+    exec_sql(
+        &h,
+        r#"INSERT INTO "document_pending_attachments"
+             (local_id, slot_id, name, storage_key, byte_length, content_sha256, created_at)
+           VALUES
+             ('note-1', 'slot-a', 'a.txt', 'k-a', 11, 'sha-a', '2026-04-08T00:00:00.000Z'),
+             ('note-1', 'slot-b', 'b.txt', 'k-b', 29, 'sha-b', '2026-04-08T00:01:00.000Z')"#,
+    )?;
+
+    // Two pending attachments with no refusal -> pending with summed bytes.
+    let two_files = doc_state(&mut h, "note-1")?;
+    assert_eq!(two_files.status(), DocumentSyncStatus::Pending);
+    assert_eq!(two_files.pending_attachment_count, 2);
+    assert_eq!(two_files.pending_attachment_bytes, 40);
+    assert_eq!(two_files.refusal_code, None);
+
+    // Refused folder move above the note marks the waiting files with `folder_move_refused`.
+    exec_sql(
+        &h,
+        r#"INSERT INTO "local_intents"
+             (id, lane, intent_type, subject_id, target_container_id, source_container_id,
+              sync_status, failure_code, last_error, created_at, updated_at)
+           VALUES
+             ('ctr-mv', 'container.move', 'container.move', 'folder-s', 'root-s', 'root-s',
+              'denied', 'move_access_denied', 'no',
+              '2026-04-08T00:00:00.000Z', '2026-04-08T00:00:00.000Z')"#,
+    )?;
+    let behind_folder = doc_state(&mut h, "note-1")?;
+    assert_eq!(behind_folder.status(), DocumentSyncStatus::Blocked);
+    assert_eq!(
+        behind_folder.refusal_code.as_deref(),
+        Some("folder_move_refused")
+    );
+    assert_eq!(behind_folder.category.as_deref(), Some("waiting"));
+
+    // Placement move intent with NULL local_id still matches via subject_id == document_id
+    // and leads over `folder_move_refused`.
+    exec_sql(
+        &h,
+        r#"INSERT INTO "local_intents"
+             (id, lane, intent_type, subject_id, local_id, target_container_id,
+              source_container_id, sync_status, failure_code, last_error, created_at, updated_at)
+           VALUES
+             ('mv-null', 'document.placement', 'document.move', 'srv-1', NULL, 'folder-s',
+              'root-s', 'denied', 'move_access_denied', 'The move was refused.',
+              '2026-04-08T00:00:00.000Z', '2026-04-08T00:00:00.000Z')"#,
+    )?;
+    let null_local = doc_state(&mut h, "note-1")?;
+    assert_eq!(null_local.status(), DocumentSyncStatus::Blocked);
+    assert_eq!(
+        null_local.refusal_code.as_deref(),
+        Some("move_access_denied")
+    );
+    assert_eq!(null_local.last_error.as_deref(), Some(MOVE_ERROR));
+    assert!(null_local.refused_move.is_some());
+    Ok(())
+}

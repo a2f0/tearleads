@@ -152,9 +152,7 @@ function mapPendingWriteOperation(
     kind,
     lastAttemptedAt: op.lastAttemptedAt ?? null,
     lastError: op.lastError ?? null,
-    ...(op.lastTryError !== undefined
-      ? { lastTryError: op.lastTryError }
-      : { lastTryError: null }),
+    lastTryError: op.lastTryError ?? null,
     ...(kind === "move"
       ? {
           leaver: mapPendingLeaver(op.leaver),

@@ -1,5 +1,4 @@
-//! Tests for finished pending-write queue assembly (`ListPendingWrites`) and
-//! per-document sync-state resolution (`LoadDocumentSyncState`).
+//! Tests for finished pending-write queue assembly (`ListPendingWrites`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 

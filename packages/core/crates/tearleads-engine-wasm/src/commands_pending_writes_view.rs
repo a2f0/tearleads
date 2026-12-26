@@ -1,5 +1,4 @@
-//! Finished pending-write queue assembly (`ListPendingWrites`) and per-document
-//! sync-state calculation (`LoadDocumentSyncState`).
+//! Finished pending-write queue assembly (`ListPendingWrites`).
 
 use std::collections::HashMap;
 
@@ -442,6 +441,9 @@ pub(crate) fn list_pending_writes_proto<H: EngineHostCallbacks>(
     if let Some(sync) = state.sync.as_ref() {
         sync.name_failed_tries(&mut res);
         let mut storage = HostStoragePort::new(host);
+        // Keep the list usable if computing folder-move leavers fails, and return the
+        // error so the caller logs it (sync never reads leaver names and skips leaver
+        // resolution when every folder move is waiting for a new folder).
         if request.with_leavers
             && let Err(err) = name_leavers(&sync.engine, &mut storage, &mut res)
         {
