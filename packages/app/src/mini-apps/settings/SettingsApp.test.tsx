@@ -1,13 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { legalContactDetails } from "@tearleads/ui/legal";
-import {
-  LEGAL_DOCUMENT_URLS,
-  LEGAL_TERMS_VERSION,
-} from "@tearleads/validators/legalTerms";
+import { LEGAL_DOCUMENT_URLS } from "@tearleads/validators/legalTerms";
 import { MiniAppRouteSegmentsProvider } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { TELEMETRY_CONSENT_STORAGE_KEY } from "../../host/telemetryConsent";
+import { LEGAL_TERMS_EFFECTIVE_DATE } from "../../identity/accountBootstrapPhase";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { SettingsApp } from "./SettingsApp";
 
@@ -114,5 +112,7 @@ test("General settings exposes persistent Legal & Support links", () => {
   expect(supportLink.hasAttribute("target")).toBe(false);
 
   expect(group.textContent).toContain(legalContactDetails.operator);
-  expect(group.textContent).toContain(`Terms effective ${LEGAL_TERMS_VERSION}`);
+  expect(group.textContent).toContain(
+    `Terms effective ${LEGAL_TERMS_EFFECTIVE_DATE}`,
+  );
 });

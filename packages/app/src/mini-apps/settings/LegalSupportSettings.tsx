@@ -1,8 +1,6 @@
 import { legalContactDetails } from "@tearleads/ui/legal";
-import {
-  LEGAL_DOCUMENT_URLS,
-  LEGAL_TERMS_VERSION,
-} from "@tearleads/validators/legalTerms";
+import { LEGAL_DOCUMENT_URLS } from "@tearleads/validators/legalTerms";
+import { LEGAL_TERMS_EFFECTIVE_DATE } from "../../identity/accountBootstrapPhase";
 
 const DOCUMENTATION_URL = new URL(
   "/docs/",
@@ -58,7 +56,8 @@ export function LegalSupportSettings() {
         </li>
       </ul>
       <p className="app-settings-hint">
-        {legalContactDetails.operator} · Terms effective {LEGAL_TERMS_VERSION}
+        {legalContactDetails.operator} · Terms effective{" "}
+        {LEGAL_TERMS_EFFECTIVE_DATE}
       </p>
     </fieldset>
   );

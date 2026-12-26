@@ -70,7 +70,7 @@ test("built manifest.webmanifest is valid and references configured app-web icon
     expect(manifest.scope).toBe("/");
     expect(manifest.display).toBe("standalone");
     expect(manifest.background_color).toBe("#f7f8f5");
-    expect(manifest.theme_color).toBe("#333333");
+    expect(manifest.theme_color).toBe("#eeeeee");
     expect(manifest.icons.length).toBeGreaterThanOrEqual(2);
 
     const builtIcons = await readAppWebImageOutputs();
@@ -98,10 +98,10 @@ test("index.html includes theme-color metadata and injected manifest and icon li
     '<meta name="color-scheme" content="light dark" />',
   );
   expect(sourceHtml).toMatch(
-    /<meta\s+name="theme-color"\s+content="#333333"\s+media="\(prefers-color-scheme: light\)"\s*\/>/u,
+    /<meta\s+name="theme-color"\s+content="#eeeeee"\s+media="\(prefers-color-scheme: light\)"\s*\/>/u,
   );
   expect(sourceHtml).toMatch(
-    /<meta\s+name="theme-color"\s+content="#161616"\s+media="\(prefers-color-scheme: dark\)"\s*\/>/u,
+    /<meta\s+name="theme-color"\s+content="#2e2e2e"\s+media="\(prefers-color-scheme: dark\)"\s*\/>/u,
   );
 
   const builtHtml = injectFaviconLinks(sourceHtml);

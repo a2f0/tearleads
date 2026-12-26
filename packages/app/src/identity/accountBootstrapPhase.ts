@@ -190,7 +190,7 @@ export interface AccountBootstrapCopy {
   readonly title: string;
 }
 
-const LEGAL_TERMS_EFFECTIVE_DATE = new Intl.DateTimeFormat("en-US", {
+export const LEGAL_TERMS_EFFECTIVE_DATE = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   month: "long",
   timeZone: "UTC",
