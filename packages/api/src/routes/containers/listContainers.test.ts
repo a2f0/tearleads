@@ -1,152 +1,21 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  accessManifestHeads,
-  containerSyncTombstones,
-  containers,
-} from "@tearleads/api-shared/schema";
-import {
-  type AccessEvent,
-  type ContainerAccessManifestState,
-  type ContainerCreateAccessEventBody,
-  computeAccessEventBodyHash,
-  computeAccessEventHash,
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
-  type KeyingCanonicalJson,
-  signAccessEvent,
-  type UnsignedAccessEvent,
-  type VerifiedContainerAccessManifest,
-} from "@tearleads/crypto";
-import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { containerSyncTombstones } from "@tearleads/api-shared/schema";
+import { organizationIdForContainer } from "../../../test/helpers/containerManifests";
+import { TEST_CONTACTS_SYSTEM_SLOT } from "../../../test/helpers/containerMutationRoutes";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
 } from "../../../test/helpers/containerParentLaneQuery";
+import { seedRootChildManifest } from "../../../test/helpers/containers/laneFixtures";
 import {
   loadRegisteredContainerRoots,
   rootWatermark,
 } from "../../../test/helpers/listContainerRoots";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { storeVerifiedAccessManifest } from "../../access/write/accessManifestStore";
-
-const AT = "2026-05-05T00:00:00.000Z";
-const CONTACTS_SLOT = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-async function signContainerEvent(input: {
-  body: ContainerCreateAccessEventBody;
-  containerId: string;
-  organizationId: string;
-  signerKeyFingerprint: string;
-  signerPrivateKey: Uint8Array;
-  signerUserId: string;
-}): Promise<{ event: AccessEvent; eventHash: string }> {
-  const unsigned: UnsignedAccessEvent = {
-    version: 1,
-    eventId: crypto.randomUUID(),
-    eventType: "container.create",
-    objectKind: "container",
-    objectId: input.containerId,
-    organizationId: input.organizationId,
-    previousManifestHash: null,
-    dependencyManifestHashes: [input.body.parentManifestHash as string],
-    bodyHash: await computeAccessEventBodyHash(
-      input.body as unknown as KeyingCanonicalJson,
-    ),
-    signerUserId: input.signerUserId,
-    signerDeviceId: `signing-key:${input.signerKeyFingerprint}`,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signedAt: AT,
-  };
-  const event = await signAccessEvent(unsigned, input.signerPrivateKey);
-
-  return {
-    event,
-    eventHash: await computeAccessEventHash(event),
-  };
-}
-
-async function storeChildContainerAccessManifest(input: {
-  childContainerId: string;
-  directGrants?: ContainerCreateAccessEventBody["directGrants"];
-  metadataDocumentId: string;
-  organizationId: string;
-  owner: ReturnType<typeof createTestUser>;
-  parentContainerId: string;
-  parentManifestHash: string;
-}) {
-  const containerKeyEpochId = crypto.randomUUID();
-  const directGrants = input.directGrants ?? [];
-  const referencedUserDeviceHeads = directGrants
-    .filter((grant) => grant.subjectType === "user")
-    .map((grant) => ({
-      userId: grant.subjectId,
-      userDeviceStateHash: "0".repeat(64),
-      userKeyEpoch: 1,
-      keyFingerprint: "1".repeat(64),
-    }));
-  const body: ContainerCreateAccessEventBody = {
-    containerKeyPublicKey:
-      containerWrappingPublicKeyForTest(containerKeyEpochId),
-    systemSlot: null,
-    eventType: "container.create",
-    parentContainerId: input.parentContainerId,
-    parentManifestHash: input.parentManifestHash,
-    metadataDocumentId: input.metadataDocumentId,
-    containerKeyEpochId,
-    directGrants,
-    referencedPrincipalHeads: [],
-    referencedUserDeviceHeads,
-  };
-  const { event, eventHash } = await signContainerEvent({
-    body,
-    containerId: input.childContainerId,
-    organizationId: input.organizationId,
-    signerKeyFingerprint: input.owner.fingerprint,
-    signerPrivateKey: input.owner.signing.signingPrivateKey,
-    signerUserId: input.owner.userId,
-  });
-  const state: ContainerAccessManifestState = {
-    containerKeyPublicKey:
-      containerWrappingPublicKeyForTest(containerKeyEpochId),
-    systemSlot: null,
-    version: 1,
-    containerId: input.childContainerId,
-    organizationId: input.organizationId,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash,
-    parentContainerId: input.parentContainerId,
-    parentManifestHash: input.parentManifestHash,
-    metadataDocumentId: input.metadataDocumentId,
-    containerKeyEpochId,
-    directGrants: body.directGrants,
-    referencedPrincipalHeads: body.referencedPrincipalHeads,
-    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
-  };
-  const manifest = await deriveContainerAccessManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const verifiedManifest: VerifiedContainerAccessManifest = {
-    event: {
-      event,
-      body: body as unknown as KeyingCanonicalJson,
-      eventHash,
-    },
-    manifest,
-    manifestHash,
-    state,
-  } as VerifiedContainerAccessManifest;
-
-  await storeVerifiedAccessManifest({ verifiedManifest }, db);
-}
+import { registeredUser } from "../../../test/helpers/registerUser";
 
 test("POST parent-lanes/query returns the manifest-backed root lane", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const roots = await loadRegisteredContainerRoots(owner);
 
   const response = await requestContainerParentLanes(owner.token, [
@@ -180,13 +49,8 @@ test("POST parent-lanes/query returns the manifest-backed root lane", async () =
 });
 
 test("parent-lanes/query only returns containers readable through current manifests", async () => {
-  const owner = createTestUser();
-  const otherUser = createTestUser();
-
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(otherUser);
-  await authenticate(otherUser);
+  const owner = await registeredUser();
+  const otherUser = await registeredUser();
   const otherRoots = await loadRegisteredContainerRoots(otherUser);
 
   const response = await requestContainerParentLanes(otherUser.token, [
@@ -204,41 +68,11 @@ test("parent-lanes/query only returns containers readable through current manife
 });
 
 test("parent-lanes/query keeps root and child lane pages independent", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  const owner = await registeredUser();
   const roots = await loadRegisteredContainerRoots(owner);
-
-  const [rootContainer] = await db
-    .select({ organizationId: containers.organizationId })
-    .from(containers)
-    .where(eq(containers.id, owner.rootContainerId))
-    .limit(1);
-  const [rootHead] = await db
-    .select({ manifestHash: accessManifestHeads.manifestHash })
-    .from(accessManifestHeads)
-    .where(eq(accessManifestHeads.objectId, owner.rootContainerId))
-    .limit(1);
-  if (!rootContainer || !rootHead) {
-    throw new Error("Expected registered root container");
-  }
-
-  const childContainerId = crypto.randomUUID();
-  const childMetadataDocumentId = crypto.randomUUID();
-  await db.insert(containers).values({
-    systemSlot: CONTACTS_SLOT,
-    depth: 1,
-    id: childContainerId,
-    organizationId: rootContainer.organizationId,
-    parentId: owner.rootContainerId,
-  });
-  await storeChildContainerAccessManifest({
-    childContainerId,
-    metadataDocumentId: childMetadataDocumentId,
-    organizationId: rootContainer.organizationId,
+  const { childContainerId, metadataDocumentId } = await seedRootChildManifest({
     owner,
-    parentContainerId: owner.rootContainerId,
-    parentManifestHash: rootHead.manifestHash,
+    systemSlot: TEST_CONTACTS_SYSTEM_SLOT,
   });
 
   const response = await requestContainerParentLanes(owner.token, [
@@ -260,9 +94,9 @@ test("parent-lanes/query keeps root and child lane pages independent", async () 
       items: [
         expect.objectContaining({
           depth: 1,
-          systemSlot: CONTACTS_SLOT,
+          systemSlot: TEST_CONTACTS_SYSTEM_SLOT,
           id: childContainerId,
-          metadataDocumentId: childMetadataDocumentId,
+          metadataDocumentId,
           parentId: owner.rootContainerId,
         }),
       ],
@@ -271,37 +105,9 @@ test("parent-lanes/query keeps root and child lane pages independent", async () 
 });
 
 test("root parent lane includes directly granted non-root containers", async () => {
-  const owner = createTestUser();
-  const recipient = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  await registerUser(recipient);
-  await authenticate(recipient);
-
-  const [rootContainer] = await db
-    .select({ organizationId: containers.organizationId })
-    .from(containers)
-    .where(eq(containers.id, owner.rootContainerId))
-    .limit(1);
-  const [rootHead] = await db
-    .select({ manifestHash: accessManifestHeads.manifestHash })
-    .from(accessManifestHeads)
-    .where(eq(accessManifestHeads.objectId, owner.rootContainerId))
-    .limit(1);
-  if (!rootContainer || !rootHead) {
-    throw new Error("Expected registered root container");
-  }
-
-  const childContainerId = crypto.randomUUID();
-  const childMetadataDocumentId = crypto.randomUUID();
-  await db.insert(containers).values({
-    depth: 1,
-    id: childContainerId,
-    organizationId: rootContainer.organizationId,
-    parentId: owner.rootContainerId,
-  });
-  await storeChildContainerAccessManifest({
-    childContainerId,
+  const owner = await registeredUser();
+  const recipient = await registeredUser();
+  const { childContainerId, metadataDocumentId } = await seedRootChildManifest({
     directGrants: [
       {
         accessLevel: "read",
@@ -309,11 +115,7 @@ test("root parent lane includes directly granted non-root containers", async () 
         subjectType: "user",
       },
     ],
-    metadataDocumentId: childMetadataDocumentId,
-    organizationId: rootContainer.organizationId,
     owner,
-    parentContainerId: owner.rootContainerId,
-    parentManifestHash: rootHead.manifestHash,
   });
 
   const response = await requestContainerParentLanes(recipient.token, [
@@ -330,7 +132,7 @@ test("root parent lane includes directly granted non-root containers", async () 
         expect.objectContaining({
           depth: 1,
           id: childContainerId,
-          metadataDocumentId: childMetadataDocumentId,
+          metadataDocumentId,
           parentId: owner.rootContainerId,
         }),
       ]),
@@ -339,18 +141,10 @@ test("root parent lane includes directly granted non-root containers", async () 
 });
 
 test("parent-lanes/query keeps root and child tombstones scoped per result", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-
-  const [rootContainer] = await db
-    .select({ organizationId: containers.organizationId })
-    .from(containers)
-    .where(eq(containers.id, owner.rootContainerId))
-    .limit(1);
-  if (!rootContainer) {
-    throw new Error("Expected registered root container");
-  }
+  const owner = await registeredUser();
+  const organizationId = await organizationIdForContainer(
+    owner.rootContainerId,
+  );
 
   const tombstoneContainerId = crypto.randomUUID();
   const parentOnlyTombstoneContainerId = crypto.randomUUID();
@@ -358,7 +152,7 @@ test("parent-lanes/query keeps root and child tombstones scoped per result", asy
     {
       containerId: tombstoneContainerId,
       depth: 1,
-      organizationId: rootContainer.organizationId,
+      organizationId,
       parentId: owner.rootContainerId,
       reason: "access_revoked",
       rootDiscoveryVisible: true,
@@ -368,7 +162,7 @@ test("parent-lanes/query keeps root and child tombstones scoped per result", asy
     {
       containerId: parentOnlyTombstoneContainerId,
       depth: 1,
-      organizationId: rootContainer.organizationId,
+      organizationId,
       parentId: owner.rootContainerId,
       reason: "access_revoked",
       rootDiscoveryVisible: false,
@@ -386,35 +180,26 @@ test("parent-lanes/query keeps root and child tombstones scoped per result", asy
   expect(
     body.results.map((result: { laneId: string }) => result.laneId),
   ).toEqual(["root", "root-children"]);
-  const rootLaneBody = body.results[0]?.page;
-  expect(rootLaneBody.tombstones).toContainEqual({
+  const rootOnlyTombstone = {
     containerId: tombstoneContainerId,
     depth: 1,
     parentId: owner.rootContainerId,
     reason: "access_revoked",
     updatedAt: "2026-05-05T00:00:01.000Z",
-  });
-  expect(rootLaneBody.tombstones).not.toContainEqual({
+  };
+  const parentOnlyTombstone = {
     containerId: parentOnlyTombstoneContainerId,
     depth: 1,
     parentId: owner.rootContainerId,
     reason: "access_revoked",
     updatedAt: "2026-05-05T00:00:02.000Z",
-  });
+  };
+
+  const rootLaneBody = body.results[0]?.page;
+  expect(rootLaneBody.tombstones).toContainEqual(rootOnlyTombstone);
+  expect(rootLaneBody.tombstones).not.toContainEqual(parentOnlyTombstone);
 
   const parentLaneBody = body.results[1]?.page;
-  expect(parentLaneBody.tombstones).toContainEqual({
-    containerId: tombstoneContainerId,
-    depth: 1,
-    parentId: owner.rootContainerId,
-    reason: "access_revoked",
-    updatedAt: "2026-05-05T00:00:01.000Z",
-  });
-  expect(parentLaneBody.tombstones).toContainEqual({
-    containerId: parentOnlyTombstoneContainerId,
-    depth: 1,
-    parentId: owner.rootContainerId,
-    reason: "access_revoked",
-    updatedAt: "2026-05-05T00:00:02.000Z",
-  });
+  expect(parentLaneBody.tombstones).toContainEqual(rootOnlyTombstone);
+  expect(parentLaneBody.tombstones).toContainEqual(parentOnlyTombstone);
 });
