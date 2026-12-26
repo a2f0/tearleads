@@ -400,7 +400,7 @@ message LoadDocumentSyncStateResponse {
   uint64 pending_attachment_bytes = 7;
   optional PendingHeldPlace held_place = 8;
   optional RefusedDocumentMove refused_move = 9;
-  // When the document's queued text edit last failed, if recorded.
+  // When the leading refusal last failed, if recorded.
   optional string sync_failure_attempted_at = 10;
 }
 

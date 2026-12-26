@@ -136,7 +136,7 @@ proposes no change to them.
 | File | Reaches the WASM for |
 | --- | --- |
 | `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
-| `documents/engineDocumentQueries.ts:187`, `:202`, `documents/engineDocumentQueryMappers.ts:226`, `:364`, `documents/engineContainerItemWindow.ts:34`, `:36` | sync refusal class |
+| `documents/engineContainerItemWindow.ts:34`, `:36` | sync refusal class |
 | `org/engineOrgMutationEnv.ts:94`, `org/engineOrgPolicyWorkflows.ts:52` | artifact signer name |
 
 The app also calls `createContainerDocumentObjectSyncState`, which can reach the

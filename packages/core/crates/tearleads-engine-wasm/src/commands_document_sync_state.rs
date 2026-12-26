@@ -33,22 +33,33 @@ pub(crate) fn leading_refusal_code(
     waiting_fallback
 }
 
+fn leading_refusal_with_time(
+    refusals: &[(Option<&str>, Option<&str>, Option<&str>)],
+) -> (Option<SyncRefusalCode>, Option<String>, Option<String>) {
+    let parsed: Vec<_> = refusals
+        .iter()
+        .map(|&(code, err, at)| (code.and_then(SyncRefusalCode::parse), err, at))
+        .collect();
+    let code = leading_refusal_code(parsed.iter().map(|it| it.0));
+    let last_error = parsed
+        .iter()
+        .find_map(|&(c, err, _)| (c == code).then_some(err).flatten())
+        .map(str::to_owned);
+    let attempted_at = parsed
+        .iter()
+        .find_map(|&(c, _, at)| (c == code).then_some(at).flatten())
+        .map(str::to_owned);
+    (code, last_error, attempted_at)
+}
+
 /// The reason that is shown, with the error of that same reason. An error that
 /// belongs to another reason is left out.
 pub(crate) fn leading_refusal(
     refusals: &[(Option<&str>, Option<&str>)],
 ) -> (Option<SyncRefusalCode>, Option<String>) {
-    let parsed: Vec<(Option<SyncRefusalCode>, Option<&str>)> = refusals
-        .iter()
-        .map(|&(code, error)| (code.and_then(SyncRefusalCode::parse), error))
-        .collect();
-    let code = leading_refusal_code(parsed.iter().map(|it| it.0));
-    let last_error = parsed
-        .iter()
-        .find(|it| it.0 == code && it.1.is_some())
-        .and_then(|it| it.1)
-        .map(str::to_owned);
-    (code, last_error)
+    let with_time: Vec<_> = refusals.iter().map(|&(c, e)| (c, e, None)).collect();
+    let (code, err, _) = leading_refusal_with_time(&with_time);
+    (code, err)
 }
 
 fn query_document_sync_ref<H: EngineHostCallbacks>(
@@ -222,21 +233,24 @@ fn load_document_sync_state<H: EngineHostCallbacks>(
             is_local_only,
         );
     }
-    let (code, last_error) = leading_refusal(&[
+    let (code, last_error, sync_failure_attempted_at) = leading_refusal_with_time(&[
         (
             held_place
                 .as_ref()
                 .map(|_| SyncRefusalCode::FolderPlaceChanged.as_str()),
             None,
+            None,
         ),
         (
             update.and_then(|u| u.sync_failure_code.as_deref()),
             update.and_then(|u| u.sync_failure_message.as_deref()),
+            update.and_then(|u| u.sync_failure_attempted_at.as_deref()),
         ),
-        (first_att_code, None),
+        (first_att_code, None, None),
         (
             refused.map(|(c, _)| c.as_str()),
             refused.and_then(|(_, i)| i.last_error.as_deref()),
+            refused.and_then(|(_, i)| i.last_attempted_at.as_deref()),
         ),
     ]);
     let refused_move = refused.map(|(_, intent)| RefusedDocumentMove {
@@ -260,7 +274,7 @@ fn load_document_sync_state<H: EngineHostCallbacks>(
         pending_attachment_bytes: att_bytes,
         held_place,
         refused_move,
-        sync_failure_attempted_at: update.and_then(|u| u.sync_failure_attempted_at.clone()),
+        sync_failure_attempted_at,
     })
 }
 

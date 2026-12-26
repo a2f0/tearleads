@@ -1,15 +1,15 @@
 import type { EngineDocumentSyncState } from "@tearleads/core/engine-wasm";
 import type { ContainerDocumentQueries } from "../../client";
-import type { SyncRefusalCode } from "../../data/sync/syncAttention";
+import {
+  parseSyncAttentionCategory,
+  type SyncRefusalCode,
+} from "../../data/sync/syncAttention";
 import type { EngineClient } from "../../engine";
 import {
   type ContainerDocumentObjectSyncState,
   syncedContainerDocumentObjectSyncState,
 } from "../../workflows/container-contents/syncState";
-import {
-  parseSyncAttentionCategory,
-  parseSyncRefusalCode,
-} from "./engineDocumentQueryMappers";
+import { parseSyncRefusalCode } from "./engineDocumentQueryMappers";
 
 interface StoredRefusal {
   readonly lastError: string | null;

@@ -107,12 +107,6 @@ fn moved_note_intent() -> LocalIntentRecord {
         intent_type: "document.move".to_owned(),
         subject_id: "server-note".to_owned(),
         local_id: Some("note".to_owned()),
-        target_container_id: "folder".to_owned(),
-        source_container_id: Some("drafts".to_owned()),
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
         sync_status: LocalIntentSyncStatus::Denied,
         hold: LocalIntentHold::Held {
             kind: "placement_reconciled".to_owned(),
@@ -120,9 +114,7 @@ fn moved_note_intent() -> LocalIntentRecord {
         },
         failure_code: Some("write_access_denied".to_owned()),
         last_error: Some(MOVE_ERROR.to_owned()),
-        created_at: AT.to_owned(),
-        updated_at: AT.to_owned(),
-        last_attempted_at: None,
+        ..moved_folder_intent()
     }
 }
 
@@ -268,6 +260,83 @@ fn move_fields_include_leaver_and_certain_return_container_only() {
     assert_eq!(created.kind(), PendingWriteOperationKind::Create);
     assert_eq!(created.leaver, None);
     assert_eq!(created.return_container_id, None);
+
+    // Document move without placement_reconciled hold must not guess a return folder.
+    let mut open_core = empty_core();
+    open_core.queued_updates.push(text_row());
+    let mut open_move = moved_note_intent();
+    open_move.hold = LocalIntentHold::None;
+    open_core.local_intents.push(open_move);
+    let open_items = build_pending_write_items(open_core);
+    let open_op = open_items[0]
+        .operations
+        .iter()
+        .find(|op| op.kind() == PendingWriteOperationKind::Move)
+        .unwrap();
+    assert_eq!(open_op.return_container_id, None);
+
+    // Document move with placement_reconciled but no waiting text has no shown_in folder.
+    let mut intent_only = empty_core();
+    intent_only.local_intents.push(moved_note_intent());
+    let intent_only_items = build_pending_write_items(intent_only);
+    assert_eq!(intent_only_items[0].operations[0].return_container_id, None);
+}
+
+#[test]
+fn folder_move_refused_keeps_waiting_and_pending_own_failure_blocks_moves() {
+    // Text, a file alone, and a folder move behind `folder_move_refused` stay Pending/waiting.
+    let mut text_only = empty_core();
+    text_only.queued_updates.push(text_row());
+    let mut file_only = empty_core();
+    file_only.pending_attachments.push(file_row());
+    let mut folder_only = empty_core();
+    folder_only.local_intents.push(moved_folder_intent());
+    for core in [text_only, file_only, folder_only] {
+        let items = build_pending_write_items(core);
+        assert_eq!(items.len(), 1);
+        let op = &items[0].operations[0];
+        assert_eq!(
+            (
+                items[0].status(),
+                items[0].category.as_deref(),
+                items[0].primary_refusal_code.as_deref(),
+                op.status(),
+                op.refusal_code.as_deref(),
+            ),
+            (
+                PendingWriteStatus::Pending,
+                Some("waiting"),
+                Some(REASON),
+                PendingWriteStatus::Pending,
+                Some(REASON),
+            )
+        );
+    }
+
+    // A Pending move with its own failure code becomes Blocked.
+    let own_code = "ancestor_repair_inaccessible";
+    for mut intent in [moved_folder_intent(), moved_note_intent()] {
+        intent.sync_status = LocalIntentSyncStatus::Pending;
+        intent.failure_code = Some(own_code.to_owned());
+        let mut core = empty_core();
+        core.local_intents.push(intent);
+        let items = build_pending_write_items(core);
+        let op = &items[0].operations[0];
+        assert_eq!(
+            (
+                items[0].status(),
+                items[0].primary_refusal_code.as_deref(),
+                op.status(),
+                op.refusal_code.as_deref(),
+            ),
+            (
+                PendingWriteStatus::Blocked,
+                Some(own_code),
+                PendingWriteStatus::Blocked,
+                Some(own_code),
+            )
+        );
+    }
 }
 
 #[test]

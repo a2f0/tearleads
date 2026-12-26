@@ -53,6 +53,34 @@ fn seed_folder_and_note(local_id: &str) -> TestRes<(ProtoHarness, String)> {
     Ok((h, folder))
 }
 
+fn insert_move_intent(
+    h: &ProtoHarness,
+    failure_code: &str,
+    hold_kind: Option<&str>,
+    last_attempted_at: Option<&str>,
+) -> TestRes<()> {
+    let hold_since = hold_kind.map(|_| "2026-04-08T00:00:00.000Z");
+    let _ = HostStoragePort::new(&h.host).exec(&SqlQuery {
+        sql: r#"INSERT INTO "local_intents"
+                 (id, lane, intent_type, subject_id, local_id, target_container_id,
+                  source_container_id, sync_status, hold_kind, hold_since, failure_code,
+                  last_error, last_attempted_at, created_at, updated_at)
+               VALUES
+                 ('mv-1', 'document.placement', 'document.move', 'srv-1', 'note-1', 'folder-s',
+                  'root-s', 'denied', ?1, ?2, ?3, ?4, ?5,
+                  '2026-04-08T00:00:00.000Z', '2026-04-08T00:00:00.000Z')"#
+            .to_owned(),
+        bindings: vec![
+            hold_kind.map_or(SqlValue::Null, |v| SqlValue::Text(v.to_owned())),
+            hold_since.map_or(SqlValue::Null, |v| SqlValue::Text(v.to_owned())),
+            SqlValue::Text(failure_code.to_owned()),
+            SqlValue::Text(MOVE_ERROR.to_owned()),
+            last_attempted_at.map_or(SqlValue::Null, |v| SqlValue::Text(v.to_owned())),
+        ],
+    })?;
+    Ok(())
+}
+
 #[test]
 fn load_document_sync_state_covers_refusals_moves_and_held_place() -> TestRes<()> {
     let (mut h, _folder) = seed_folder_and_note("note-1")?;
@@ -88,17 +116,11 @@ fn load_document_sync_state_covers_refusals_moves_and_held_place() -> TestRes<()
         &h,
         r#"DELETE FROM "document_history_updates" WHERE local_id = 'note-1'"#,
     )?;
-    exec_sql(
+    insert_move_intent(
         &h,
-        r#"INSERT INTO "local_intents"
-             (id, lane, intent_type, subject_id, local_id, target_container_id,
-              source_container_id, sync_status, hold_kind, hold_since, failure_code,
-              last_error, created_at, updated_at)
-           VALUES
-             ('mv-1', 'document.placement', 'document.move', 'srv-1', 'note-1', 'folder-s',
-              'root-s', 'denied', 'placement_reconciled', '2026-04-08T00:00:00.000Z',
-              'write_access_denied', 'The move was refused.',
-              '2026-04-08T00:00:00.000Z', '2026-04-08T00:00:00.000Z')"#,
+        "write_access_denied",
+        Some("placement_reconciled"),
+        None,
     )?;
     let refused_move = doc_state(&mut h, "note-1")?;
     assert_eq!(refused_move.status(), DocumentSyncStatus::Blocked);
@@ -203,5 +225,73 @@ fn load_document_sync_state_covers_remotely_purged_and_local_only() -> TestRes<(
     let local_only = doc_state(&mut h, "note-local")?;
     assert_eq!(local_only.status(), DocumentSyncStatus::LocalOnly);
     assert_eq!(local_only.refusal_code, None);
+    Ok(())
+}
+
+#[test]
+fn load_document_sync_state_binds_attempted_at_to_leading_refusal() -> TestRes<()> {
+    let (mut h, _folder) = seed_folder_and_note("note-1")?;
+    exec_sql(
+        &h,
+        r#"UPDATE "documents" SET document_id = 'srv-1',
+             sync_failure_code = 'request_too_large',
+             sync_failure_message = 'The edit was refused.',
+             sync_failure_attempted_at = '2026-12-21T01:00:00.000Z'
+           WHERE local_id = 'note-1'"#,
+    )?;
+    exec_sql(
+        &h,
+        r#"UPDATE "document_projection" SET document_id = 'srv-1' WHERE local_id = 'note-1'"#,
+    )?;
+    insert_move_intent(
+        &h,
+        "move_access_denied",
+        None,
+        Some("2026-12-22T02:00:00.000Z"),
+    )?;
+
+    // Edit refusal leads over refused move -> edit's error and timestamp win.
+    let edit_leads = doc_state(&mut h, "note-1")?;
+    assert_eq!(
+        edit_leads.refusal_code.as_deref(),
+        Some("request_too_large")
+    );
+    assert_eq!(edit_leads.last_error.as_deref(), Some(EDIT_ERROR));
+    assert_eq!(
+        edit_leads.sync_failure_attempted_at.as_deref(),
+        Some("2026-12-21T01:00:00.000Z")
+    );
+
+    // Held place leads over failed edit -> neither edit's error nor timestamp leaks.
+    exec_sql(
+        &h,
+        r#"INSERT OR REPLACE INTO "document_typed_places"
+             (app_kind, local_id, container_id, path, held_path)
+           VALUES ('documents', 'note-1', 'folder-s', 'root-s/', 'folder-s/root-s//')"#,
+    )?;
+    let held_leads = doc_state(&mut h, "note-1")?;
+    assert_eq!(
+        held_leads.refusal_code.as_deref(),
+        Some("folder_place_changed")
+    );
+    assert_eq!(held_leads.last_error, None);
+    assert_eq!(held_leads.sync_failure_attempted_at, None);
+
+    // Without held place or edit code, refused move leads with move's own timestamp.
+    exec_sql(&h, r#"DELETE FROM "document_typed_places""#)?;
+    exec_sql(
+        &h,
+        r#"UPDATE "documents" SET sync_failure_code = NULL WHERE local_id = 'note-1'"#,
+    )?;
+    let move_leads = doc_state(&mut h, "note-1")?;
+    assert_eq!(
+        move_leads.refusal_code.as_deref(),
+        Some("move_access_denied")
+    );
+    assert_eq!(move_leads.last_error.as_deref(), Some(MOVE_ERROR));
+    assert_eq!(
+        move_leads.sync_failure_attempted_at.as_deref(),
+        Some("2026-12-22T02:00:00.000Z")
+    );
     Ok(())
 }

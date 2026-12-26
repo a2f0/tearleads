@@ -1387,7 +1387,7 @@ export type LoadDocumentSyncStateResponse = Message<"tearleads.engine.v1.LoadDoc
   refusedMove?: RefusedDocumentMove | undefined;
 
   /**
-   * When the document's queued text edit last failed, if recorded.
+   * When the leading refusal last failed, if recorded.
    *
    * @generated from field: optional string sync_failure_attempted_at = 10;
    */

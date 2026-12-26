@@ -17,9 +17,8 @@ import type { DocumentSummary } from "../../data/documents/documentSummary";
 import {
   isLocalSyncNoticeKind,
   type LocalSyncNotice,
-  SYNC_ATTENTION_CATEGORIES,
+  parseSyncAttentionCategory,
   SYNC_REFUSAL_CODES,
-  type SyncAttentionCategory,
   type SyncRefusalCode,
 } from "../../data/sync/syncAttention";
 import type {
@@ -31,14 +30,6 @@ export function parseSyncRefusalCode(
   value: string | null | undefined,
 ): SyncRefusalCode | null {
   return value ? (SYNC_REFUSAL_CODES.find((c) => c === value) ?? null) : null;
-}
-
-export function parseSyncAttentionCategory(
-  value: string | null | undefined,
-): SyncAttentionCategory | null {
-  return value
-    ? (SYNC_ATTENTION_CATEGORIES.find((c) => c === value) ?? null)
-    : null;
 }
 
 export function parseEngineAccessLevel(
