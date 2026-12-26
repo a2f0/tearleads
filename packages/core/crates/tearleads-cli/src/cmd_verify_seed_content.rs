@@ -32,7 +32,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
     projection: &Value,
     doc_auth: &DocumentWriteAuthorizationEvidence,
     fixture: &ExpectedFixture,
-) -> Result<u64, CliError> {
+) -> Result<(usize, u64), CliError> {
     let crypto = PureRustBulkCrypto;
     let stored_doc = get_document(run.store.db_mut(), DOCUMENTS_APP_KIND, stored_local_id)?;
     let doc = stored_doc.as_ref();
@@ -84,7 +84,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         prepared
     };
     if attachments_to_verify.is_empty() {
-        return Ok(0);
+        return Ok((0, 0));
     }
     let container_ids_and_projs: Vec<(String, Value)> = run
         .account
@@ -126,7 +126,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         &keks_flat,
         run.now_iso,
     )?;
-    Ok(verified_bytes)
+    Ok((attachments_to_verify.len(), verified_bytes))
 }
 
 pub(crate) fn check_projection_placement(

@@ -17,7 +17,7 @@ use crate::sync::projections_logs::recover_document_dek_epochs;
 use crate::sync::{SyncError, build_document_write_authorizations_for_updates, draw_new_row_salt};
 
 use super::SeedError;
-use super::container_metadata::{CONTAINER_METADATA_APP_KIND, read_container_map_display};
+use super::container_metadata::{CONTAINER_METADATA_APP_KIND, read_display_from_storage};
 pub(super) use super::container_metadata_pull_keys::reconstruct_loro_from_history;
 use super::container_metadata_pull_keys::{
     UnwrappedDocDek, extract_frontier_hashes, fetch_and_recover_dek_log, unwrap_doc_projection_dek,
@@ -296,17 +296,4 @@ where
         known_keks,
     )?;
     read_display_from_storage(storage, container_id)
-}
-
-fn read_display_from_storage<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-) -> Result<(Option<String>, Option<String>), SeedError> {
-    let doc = reconstruct_loro_from_history(
-        storage,
-        CONTAINER_METADATA_APP_KIND,
-        container_id,
-        b"container-metadata-read",
-    )?;
-    Ok(read_container_map_display(&doc))
 }

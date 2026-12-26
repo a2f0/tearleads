@@ -267,6 +267,80 @@ fn local_seed_skips_undownloaded_remote_owner_self_contact() {
             .snapshot_end_version,
         ""
     );
+    // Immediate post-seed verification must tolerate the deliberately skipped
+    // undownloaded remote self-contact instead of failing before hydration finishes.
+    let _ = verify_seed_local(
+        &mut db,
+        &mut blobs,
+        &mut source,
+        &VerifySeedLocalInput {
+            root_id: "root-1",
+            writer_user_id: "user-maya",
+            signing_private_key: &key,
+            epoch1_user_encryption_secret_key: None,
+            verify_folders_reference_date: Some("2026-04-01"),
+            expect_member_additions: false,
+            owner_self_contact_local_id: Some(self_local),
+            owner_encapsulation_public_key_b64: None,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
+    let dir = TempTestDir::new("seed-v9-uuid-org-profile");
+    let mut db = open_chacha_db(&dir, "uuid-org-profile.db", 94);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [54_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+
+    let org_preferred = "org-profile:org-1";
+    let org_doc_id = derive_stable_document_id(org_preferred);
+    let doc = create_document_with_peer_id(22).unwrap();
+    initialize_document_kind(&doc, "organization_profile").unwrap();
+    let mut initial = StringMap::new();
+    initial.insert("name".to_owned(), Some("Personal Org".to_owned()));
+    write_structured_fields(&doc, &initial).unwrap();
+    doc.commit();
+    let vv = encode_version_vector(&doc);
+    let snap = encode_base64(&export_full_history_snapshot(&doc).unwrap());
+    upsert_document(
+        &mut db,
+        &remote_doc_record("documents", &org_doc_id, &org_doc_id, vv.clone()),
+    )
+    .unwrap();
+    let _ = save_history_checkpoint_cas(
+        &mut db,
+        &DocumentHistoryCheckpoint {
+            app_kind: "documents".to_owned(),
+            local_id: org_doc_id.clone(),
+            snapshot: snap,
+            end_version_vector: vv,
+            revision: "remote-org-v1".to_owned(),
+            updated_at: "2026-03-01T00:00:00.000Z".to_owned(),
+        },
+        None,
+    )
+    .unwrap();
+
+    let mut source = build_v9_showcase_source();
+    let input = seed_input(&key, None, "device-2-uuid-org");
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+
+    assert!(
+        get_document(&mut db, "documents", org_preferred)
+            .unwrap()
+            .is_none()
+    );
+    let recon = reconstruct_document_from_storage(&mut db, "documents", &org_doc_id, 1).unwrap();
+    assert_eq!(
+        read_raw_structured_fields(&recon.doc).get("name"),
+        Some(&RawFieldValue::String("Reyes-Okafor Household".to_owned()))
+    );
 }
 
 #[test]

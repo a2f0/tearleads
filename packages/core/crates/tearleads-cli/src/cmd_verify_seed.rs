@@ -195,11 +195,12 @@ fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort +
             let Some(fixture) = expected.remove(&doc_id) else {
                 continue;
             };
-            let bytes = tracer.span(&format!("read {}", fixture.document.key), || {
-                verify_one_online_fixture(run, client, rng, &doc_id, container_id, &fixture)
-            })?;
+            let (att_count, bytes) = tracer
+                .span(&format!("read {}", fixture.document.key), || {
+                    verify_one_online_fixture(run, client, rng, &doc_id, container_id, &fixture)
+                })?;
             verified_bytes += bytes;
-            verified_attachments += fixture.document.attachments.len();
+            verified_attachments += att_count;
             if expected.is_empty() {
                 break;
             }
@@ -417,7 +418,7 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
     document_id: &str,
     discovered_in: &str,
     fixture: &ExpectedFixture,
-) -> Result<u64, CliError> {
+) -> Result<(usize, u64), CliError> {
     let crypto = PureRustBulkCrypto;
     let stored_local_id =
         find_document_by_server_id(run.store.db_mut(), DOCUMENTS_APP_KIND, document_id)?

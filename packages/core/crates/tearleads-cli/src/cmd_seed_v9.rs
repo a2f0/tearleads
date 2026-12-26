@@ -152,8 +152,10 @@ where
         return Ok(false);
     }
     let crypto = PureRustBulkCrypto;
-    let local_id = format!("org-profile:{}", account.author.organization_id);
-    let document_id = derive_stable_document_id(&local_id);
+    let preferred_local_id = format!("org-profile:{}", account.author.organization_id);
+    let document_id = derive_stable_document_id(&preferred_local_id);
+    let local_id = find_document_by_server_id(store.db_mut(), DOCUMENTS_APP_KIND, &document_id)?
+        .map_or(preferred_local_id, |d| d.local_id);
     if matches!(
         account.sync.pull_single_document(
             store.db_mut(),

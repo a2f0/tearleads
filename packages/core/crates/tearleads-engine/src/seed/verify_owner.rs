@@ -7,6 +7,9 @@ use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_client::repos::documents::{
+    DocumentRecord, find_document_by_server_id, get_document,
+};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::blobs::BlobStorePort;
@@ -178,7 +181,8 @@ fn check_owner_attachments(
 }
 
 /// Verifies local active attachment blob projections and plaintext bytes for a
-/// seeded document, skipping owner photo slots the user removed from `doc`.
+/// seeded document, skipping owner photo slots the user removed from `doc` and
+/// unhydrated remote owner blobs pending normal hydration.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_local_document_attachments<S, B>(
     storage: &mut S,
@@ -186,6 +190,7 @@ pub(super) fn verify_local_document_attachments<S, B>(
     local_id: &str,
     fixture_key: &str,
     is_owner: bool,
+    allow_unhydrated_remote_blobs: bool,
     prepared: &[PreparedAttachment],
     doc: &LoroDoc,
     report: &mut VerifySeedReport,
@@ -214,6 +219,9 @@ where
         }
         let label = format!("{fixture_key} / {}", att.intent.name);
         let Some(&rec) = by_slot.get(att.intent.slot_id.as_str()) else {
+            if allow_unhydrated_remote_blobs {
+                continue;
+            }
             return Err(SeedError::VerificationFailed(format!(
                 "Missing attachment projection: {label}"
             )));
@@ -228,4 +236,32 @@ where
         report.plaintext_bytes_verified += att.intent.byte_length;
     }
     Ok(())
+}
+
+/// Resolves a locally seeded fixture row, preferring server-ID lookup for owner
+/// contacts (which second devices list under UUID `local_id`).
+pub(super) fn resolve_local_fixture_row<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    is_owner: bool,
+    preferred_local_id: &str,
+    expected_doc_id: &str,
+    fixture_key: &str,
+) -> Result<DocumentRecord, SeedError> {
+    let doc_row = if is_owner {
+        match find_document_by_server_id(storage, "documents", expected_doc_id)? {
+            Some(doc) => Some(doc),
+            None => get_document(storage, "documents", preferred_local_id)?,
+        }
+    } else {
+        get_document(storage, "documents", preferred_local_id)?
+    }
+    .ok_or_else(|| SeedError::VerificationFailed(format!("Missing fixture: {fixture_key}")))?;
+    let valid_doc_id = doc_row.document_id.as_deref() == Some(expected_doc_id)
+        || (is_owner && doc_row.document_id.is_none());
+    if !valid_doc_id {
+        return Err(SeedError::VerificationFailed(format!(
+            "Document ID mismatch: {fixture_key}"
+        )));
+    }
+    Ok(doc_row)
 }

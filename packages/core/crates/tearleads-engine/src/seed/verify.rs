@@ -6,10 +6,7 @@
 
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{get_container, list_child_containers};
-use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document, get_document_projection,
-    list_document_container_links,
-};
+use tearleads_client::repos::documents::{get_document_projection, list_document_container_links};
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{BlobByteSource, BlobStorePort};
@@ -405,25 +402,25 @@ where
         )?
     };
     let is_owner = founding_spec.key == OWNER_SEED_DOCUMENT_KEY;
-    let doc_row = if is_owner {
-        match find_document_by_server_id(storage, "documents", &expected_doc_id)? {
-            Some(doc) => Some(doc),
-            None => get_document(storage, "documents", &preferred_local_id)?,
-        }
-    } else {
-        get_document(storage, "documents", &preferred_local_id)?
-    }
-    .ok_or_else(|| {
-        SeedError::VerificationFailed(format!("Missing fixture: {}", founding_spec.key))
-    })?;
+    let doc_row = super::verify_owner::resolve_local_fixture_row(
+        storage,
+        is_owner,
+        &preferred_local_id,
+        &expected_doc_id,
+        &founding_spec.key,
+    )?;
     let local_id = doc_row.local_id.clone();
-    let valid_doc_id = doc_row.document_id.as_deref() == Some(expected_doc_id.as_str())
-        || (is_owner && doc_row.document_id.is_none());
-    if !valid_doc_id {
-        return Err(SeedError::VerificationFailed(format!(
-            "Document ID mismatch: {}",
-            founding_spec.key
-        )));
+    // A save leaves the checkpoint as it is and adds an update to it.
+    let stored = reconstruct_document_from_storage(storage, "documents", &local_id, 1)?;
+    // A listed remote owner self-contact whose content has not downloaded yet is
+    // deliberately skipped by `seed_continuity_local`; tolerate it here so the
+    // immediate post-seed verification does not fail before hydration finishes.
+    if is_owner
+        && doc_row.document_id.is_some()
+        && stored.checkpoint.is_none()
+        && stored.tail_rows.is_empty()
+    {
+        return Ok(expected_doc_id);
     }
     let proj = get_document_projection(storage, &local_id)?.ok_or_else(|| {
         SeedError::VerificationFailed(format!("Missing projection: {}", founding_spec.key))
@@ -441,8 +438,6 @@ where
             founding_spec.key
         )));
     }
-    // A save leaves the checkpoint as it is and adds an update to it.
-    let stored = reconstruct_document_from_storage(storage, "documents", &local_id, 1)?;
     if stored.checkpoint.is_none() {
         return Err(SeedError::VerificationFailed(format!(
             "Missing stored content: {}",
@@ -472,6 +467,7 @@ where
         &local_id,
         &founding_spec.key,
         is_owner,
+        is_owner && doc_row.document_id.is_some(),
         &prepared,
         &stored.doc,
         report,

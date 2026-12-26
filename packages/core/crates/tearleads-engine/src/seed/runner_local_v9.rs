@@ -37,6 +37,7 @@ use crate::sync::{hex_lower, resolve_record_writer};
 use super::SeedError;
 use super::deterministic::{
     TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME, derive_organization_trash_system_slot,
+    derive_stable_document_id,
 };
 use super::document_local_helpers::is_container_metadata_ready_for_seed_backfill;
 use super::documents::ContinuityFolder;
@@ -200,10 +201,18 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     if trimmed.is_empty() {
         return Ok(());
     }
-    let local_id = format!("org-profile:{organization_id}");
-    let Some(existing) = get_document(storage, "documents", &local_id)? else {
-        return Ok(());
-    };
+    let preferred_local_id = format!("org-profile:{organization_id}");
+    let profile_doc_id = derive_stable_document_id(&preferred_local_id);
+    let existing =
+        if let Some(doc) = find_document_by_server_id(storage, "documents", &profile_doc_id)? {
+            doc
+        } else {
+            let Some(doc) = get_document(storage, "documents", &preferred_local_id)? else {
+                return Ok(());
+            };
+            doc
+        };
+    let local_id = existing.local_id.clone();
     if matches!(
         existing.sync_failure,
         DocumentSyncFailure::RemotelyPurged { .. }
