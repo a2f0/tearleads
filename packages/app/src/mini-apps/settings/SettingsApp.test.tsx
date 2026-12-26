@@ -1,4 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { legalContactDetails } from "@tearleads/ui/legal";
+import {
+  LEGAL_DOCUMENT_URLS,
+  LEGAL_TERMS_VERSION,
+} from "@tearleads/validators/legalTerms";
 import { MiniAppRouteSegmentsProvider } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
@@ -71,4 +76,43 @@ test("the switch opts the device in and out, and follows changes made elsewhere"
 
   act(() => consent.setEnabled(false));
   expect(telemetry()).toHaveProperty("checked", false);
+});
+
+test("General settings exposes persistent Legal & Support links", () => {
+  const { view } = renderSettings();
+  const group = view.getByRole("group", { name: "Legal & Support" });
+
+  const privacyLink = view.getByRole("link", { name: "Privacy Policy" });
+  expect(group.contains(privacyLink)).toBe(true);
+  expect(privacyLink.getAttribute("href")).toBe(
+    LEGAL_DOCUMENT_URLS.privacyPolicy,
+  );
+  expect(privacyLink.getAttribute("target")).toBe("_blank");
+  expect(privacyLink.getAttribute("rel")).toBe("noopener noreferrer");
+
+  const termsLink = view.getByRole("link", { name: "Terms of Service" });
+  expect(group.contains(termsLink)).toBe(true);
+  expect(termsLink.getAttribute("href")).toBe(
+    LEGAL_DOCUMENT_URLS.termsOfService,
+  );
+  expect(termsLink.getAttribute("target")).toBe("_blank");
+  expect(termsLink.getAttribute("rel")).toBe("noopener noreferrer");
+
+  const docsLink = view.getByRole("link", { name: "Documentation" });
+  expect(group.contains(docsLink)).toBe(true);
+  expect(docsLink.getAttribute("href")).toBe("https://tearleads.com/docs/");
+  expect(docsLink.getAttribute("target")).toBe("_blank");
+  expect(docsLink.getAttribute("rel")).toBe("noopener noreferrer");
+
+  const supportLink = view.getByRole("link", {
+    name: `Support (${legalContactDetails.email})`,
+  });
+  expect(group.contains(supportLink)).toBe(true);
+  expect(supportLink.getAttribute("href")).toBe(
+    `mailto:${legalContactDetails.email}`,
+  );
+  expect(supportLink.hasAttribute("target")).toBe(false);
+
+  expect(group.textContent).toContain(legalContactDetails.operator);
+  expect(group.textContent).toContain(`Terms effective ${LEGAL_TERMS_VERSION}`);
 });

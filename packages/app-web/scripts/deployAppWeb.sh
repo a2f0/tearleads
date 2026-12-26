@@ -119,6 +119,9 @@ stage_assets() {
   Cache-Control: no-cache
 /boot-recovery.js
   Cache-Control: no-cache
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /pdfjs/*

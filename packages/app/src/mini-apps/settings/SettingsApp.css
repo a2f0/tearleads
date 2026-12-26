@@ -86,3 +86,28 @@
 :root[data-navigation-mode="routed"] .app-settings-toggle {
   min-height: var(--control-height);
 }
+
+.app-settings-links {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-settings-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.app-settings-link:focus-visible {
+  outline: 2px solid var(--color-dark);
+  outline-offset: 2px;
+}
+
+:root[data-navigation-mode="routed"] .app-settings-link {
+  min-height: var(--control-height);
+}

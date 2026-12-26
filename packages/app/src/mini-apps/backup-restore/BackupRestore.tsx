@@ -281,7 +281,7 @@ export function BackupRestore() {
         hidden
         onChange={model.handleRestoreFileChange}
       />
-      <main className="backup-restore-main">
+      <section aria-label="Backup and restore" className="backup-restore-main">
         <BackupRestoreStatus model={model} />
         <MiniAppTabList
           activeTab={activeTab}
@@ -297,7 +297,7 @@ export function BackupRestore() {
             <BackupRestorePanel busy={busy} model={model} />
           )}
         </MiniAppTabPanel>
-      </main>
+      </section>
     </MiniAppRoot>
   );
 }

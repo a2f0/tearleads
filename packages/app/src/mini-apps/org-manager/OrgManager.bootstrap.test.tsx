@@ -82,9 +82,13 @@ test(
 
     const previousView = view.container.querySelector(".org-manager-main");
     expect(previousView).not.toBeNull();
+    expect(previousView?.tagName).toBe("SECTION");
+    expect(view.container.querySelectorAll("main")).toHaveLength(0);
+    expect(view.queryByRole("main")).toBeNull();
     act(() => sdk().session.setContext(sdk().session.snapshot));
     expect(previousView?.isConnected).toBe(false);
     expect(view.container.querySelector(".org-manager-main")).not.toBeNull();
+    expect(view.container.querySelectorAll("main")).toHaveLength(0);
 
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
     view.unmount();
@@ -109,6 +113,8 @@ test(
     const root = panel.closest<HTMLElement>(".mini-app-state-panel");
     expect(root).not.toBeNull();
     expect(within(root as HTMLElement).queryByRole("status")).toBeNull();
+    expect(view.container.querySelectorAll("main")).toHaveLength(0);
+    expect(view.queryByRole("main")).toBeNull();
 
     view.unmount();
   },

@@ -25,6 +25,7 @@
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
+        "$TURBO_ROOT$/agent-tool.json",
         "$TURBO_ROOT$/docs/marketing/video-scripts.md",
         "$TURBO_ROOT$/packages/app/package.json",
         "$TURBO_ROOT$/scripts/lib/withBuildInfoEnv.sh",

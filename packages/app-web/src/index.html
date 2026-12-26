@@ -16,6 +16,19 @@
       name="format-detection"
       content="telephone=no, date=no, address=no, email=no"
     />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Matches the header chrome (--tearleads-header-background in
+         @tearleads/ui styles.css; same pair as packages/website Layout.astro). -->
+    <meta
+      name="theme-color"
+      content="#333333"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#161616"
+      media="(prefers-color-scheme: dark)"
+    />
     <title>Tearleads – Encrypted notes, contacts, and files</title>
     <meta
       name="description"
@@ -40,9 +53,10 @@
     <meta property="og:image:alt" content="The Tearleads logo" />
     <meta name="twitter:card" content="summary_large_image" />
     <!--
-      Favicon <link> tags are injected into dist/index.html at build time by
-      scripts/injectFaviconLinks.ts. They are intentionally not here: Bun's HTML
-      bundler tries to resolve root-absolute asset paths and fails the build.
+      Favicon and web app manifest <link> tags are injected into dist/index.html
+      at build time by scripts/injectFaviconLinks.ts. They are intentionally not
+      here: Bun's HTML bundler tries to resolve root-absolute asset paths and
+      fails the build.
     -->
   </head>
   <body>

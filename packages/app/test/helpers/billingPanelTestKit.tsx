@@ -1,5 +1,6 @@
 import { spyOn } from "bun:test";
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
+import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import type { PropsWithChildren } from "react";
 import type { OpenSubscriptionManagementFn } from "../../src/host/AppHostConfig";
 import * as BillingProvider from "../../src/providers/billing/BillingProvider";
@@ -117,10 +118,13 @@ export function stubEnvironment(
  * uses in production. `createPurchases` is deliberately UNAVAILABLE: the card
  * checkout must not depend on the RevenueCat capability being configured.
  */
-function purchases(isAvailable: boolean) {
+function purchases(
+  isAvailable: boolean,
+  nativeStore: NativeSubscriptionStore | null,
+) {
   return {
     isAvailable,
-    nativeStore: isAvailable ? "test_store" : null,
+    nativeStore,
     identify: () => Promise.resolve(),
     reset: () => Promise.resolve(),
     // A RevenueCat option whose row is indistinguishable from the direct
@@ -146,9 +150,11 @@ export function wrapperWith(
   revenueCatAvailable: boolean,
   {
     directCheckoutAvailable = true,
+    nativeStore = revenueCatAvailable ? "test_store" : null,
     openSubscriptionManagement,
   }: {
     directCheckoutAvailable?: boolean;
+    nativeStore?: NativeSubscriptionStore | null;
     openSubscriptionManagement?: OpenSubscriptionManagementFn;
   } = {},
 ) {
@@ -162,7 +168,7 @@ export function wrapperWith(
           // screen in `starting`; nothing reaches the server before Pay.
           mount: () => new Promise(() => undefined),
         }) as never,
-      createPurchases: () => purchases(revenueCatAvailable),
+      createPurchases: () => purchases(revenueCatAvailable, nativeStore),
       openSubscriptionManagement,
       wsUrl: "ws://localhost",
     });

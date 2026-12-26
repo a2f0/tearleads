@@ -161,7 +161,7 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
   return (
     <MiniAppRoot className="identity-manager">
       <IdentitySwitcher switcher={identitySwitcher} />
-      <main className="identity-manager-main">
+      <section aria-label="Identity Manager" className="identity-manager-main">
         {model.logoutNotice && (
           <MiniAppStatus role="alert" tone="error">
             {model.logoutNotice}
@@ -183,7 +183,7 @@ function IdentityManagerLayout(model: IdentityManagerModel) {
             view={view}
           />
         )}
-      </main>
+      </section>
       {isDestroyKeyPackageDialogOpen && (
         <DestroyKeyPackageConfirmationDialog
           busy={identityMutations.destroying}
