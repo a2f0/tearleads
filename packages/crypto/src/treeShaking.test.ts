@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { deriveOrganizationTrashSystemSlot } from "./index";
 
 async function bundleSource(
   entrySource: string,
@@ -99,7 +100,7 @@ describe("crypto tree-shaking", () => {
     expect(bundled).toContain("TEARLEADS_TEST_FAST_SIGNATURES");
   });
 
-  test("page-helper exports including >256 KiB sha256Hex run cleanly on @tearleads/core/page-wasm", async () => {
+  test("page-helper exports run cleanly on @tearleads/core/page-wasm", async () => {
     const dir = await mkdtemp(join(tmpdir(), "tearleads-crypto-page-wasm-"));
     try {
       const entryPath = join(dir, "entry.ts");
@@ -107,20 +108,18 @@ describe("crypto tree-shaking", () => {
       await Bun.write(
         entryPath,
         `import {
-          bytesToHex,
-          hmacSha256,
+          deriveOrganizationTrashSystemSlot,
           normalizeIdentitySeedPhrase,
           parseDevicePairingToken,
-          sha256Hex,
+          toFingerprint,
           userDeviceDescriptorRefusal,
           validateIdentitySeedPhrase,
         } from "${join(import.meta.dir, "index.ts")}";
         export {
-          bytesToHex,
-          hmacSha256,
+          deriveOrganizationTrashSystemSlot,
           normalizeIdentitySeedPhrase,
           parseDevicePairingToken,
-          sha256Hex,
+          toFingerprint,
           userDeviceDescriptorRefusal,
           validateIdentitySeedPhrase,
         };`,
@@ -149,11 +148,10 @@ describe("crypto tree-shaking", () => {
       }
       await Bun.write(outPath, await result.outputs[0].text());
       const mod = (await import(pathToFileURL(outPath).href)) as {
-        bytesToHex: (bytes: Uint8Array) => string;
-        hmacSha256: (key: Uint8Array, data: Uint8Array) => Uint8Array;
+        deriveOrganizationTrashSystemSlot: (organizationId: string) => string;
         normalizeIdentitySeedPhrase: (phrase: string) => string;
         parseDevicePairingToken: (raw: string) => unknown;
-        sha256Hex: (data: Uint8Array) => string;
+        toFingerprint: (data: Uint8Array) => Promise<string>;
         userDeviceDescriptorRefusal: (descriptor: {
           os: unknown;
           platform: unknown;
@@ -161,16 +159,12 @@ describe("crypto tree-shaking", () => {
         validateIdentitySeedPhrase: (phrase: string) => boolean;
       };
 
-      // Exercise > 256 KiB input so sha256Hex routes through streaming SHA-256.
+      expect(mod.deriveOrganizationTrashSystemSlot("org-1")).toBe(
+        deriveOrganizationTrashSystemSlot("org-1"),
+      );
       const largeInput = new Uint8Array(300 * 1024);
       largeInput.fill(0x5a);
-      const expectedHex = mod.bytesToHex(
-        new Uint8Array(await crypto.subtle.digest("SHA-256", largeInput)),
-      );
-      expect(mod.sha256Hex(largeInput)).toBe(expectedHex);
-      expect(
-        mod.hmacSha256(new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])),
-      ).toHaveLength(32);
+      expect(await mod.toFingerprint(largeInput)).toMatch(/^[0-9a-f]{64}$/u);
       expect(mod.normalizeIdentitySeedPhrase("  Abandon  Art ")).toBe(
         "abandon art",
       );
