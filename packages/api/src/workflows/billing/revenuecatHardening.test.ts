@@ -112,7 +112,11 @@ test("PROMOTIONAL and RC_BILLING revokes cannot disable an unbound or victim org
       at: now,
       organizationId: promoOrg.organizationId,
     },
-    { product_id: "sync_solo_monthly", store: "PROMOTIONAL" },
+    {
+      product_id: "sync_solo_monthly",
+      purchased_at_ms: undefined,
+      store: "PROMOTIONAL",
+    },
   );
   await runRevenueCatWebhookWorkflow(db, promoInitial);
   const promoExpire = await runRevenueCatWebhookWorkflow(

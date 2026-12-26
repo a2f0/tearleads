@@ -182,7 +182,7 @@ export async function seedSyntheticGroupState(input: {
     principalType: "group",
     principalId: input.groupId,
     version,
-    // Synthetic hash-chain link for seat reconciliation fixtures.
+    // Placeholder prevStateHash (not read by seat reconciliation).
     prevStateHash: version === 1 ? null : `state-${version - 1}`,
     keyEpoch: 1,
     encapsulationPublicKey: "encapsulation-public-key",
