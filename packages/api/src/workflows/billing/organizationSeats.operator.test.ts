@@ -2,30 +2,20 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
-  organizationBillingSeatAssignments,
   organizationBillingStripeSeats,
   organizations,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { getLargestSyncBillingTier } from "@tearleads/validators/billing";
-import { and, eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import {
+  readOpenSeatAssignmentUserIds,
+  readOrganizationSeatCount,
+} from "../../../test/helpers/billingWorkflowFixtures";
 import { joinOrg } from "../../../test/helpers/organizationMembership";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { testOperatorOrganization } from "../../../test/helpers/rootOperator";
 import { listUsersReachableFromCurrentGroup } from "../organizations/principalReachability";
-
-async function openSeatUserIds(organizationId: string): Promise<string[]> {
-  const rows = await db
-    .select({ userId: organizationBillingSeatAssignments.userId })
-    .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(organizationBillingSeatAssignments.organizationId, organizationId),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    );
-  return rows.map((row) => row.userId).sort();
-}
 
 /** The Stripe seat outbox row, which the trial before designation wrote. */
 function stripeSeatRows(organizationId: string) {
@@ -33,15 +23,6 @@ function stripeSeatRows(organizationId: string) {
     .select()
     .from(organizationBillingStripeSeats)
     .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-}
-
-async function licensedSeatCount(organizationId: string): Promise<number> {
-  const [row] = await db
-    .select({ seatCount: organizationBilling.seatCount })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  if (!row) throw new Error("expected the operator organization's billing");
-  return row.seatCount;
 }
 
 test("the operator organization licenses a sync seat for each member it gains, past the largest plan", async () => {
@@ -58,7 +39,7 @@ test("the operator organization licenses a sync seat for each member it gains, p
     });
   // Exactly full: a paid organization would keep this capacity, so one more
   // member would have no seat to sync with.
-  const seated = await openSeatUserIds(organizationId);
+  const seated = await readOpenSeatAssignmentUserIds(organizationId);
   await db
     .update(organizationBilling)
     .set({ seatCount: seated.length })
@@ -84,8 +65,10 @@ test("the operator organization licenses a sync seat for each member it gains, p
   expect(members).toEqual(
     expect.arrayContaining(newcomers.map((user) => user.userId)),
   );
-  expect(await openSeatUserIds(organizationId)).toEqual([...members].sort());
-  expect(await licensedSeatCount(organizationId)).toBe(members.length);
+  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual(
+    [...members].sort(),
+  );
+  expect(await readOrganizationSeatCount(organizationId)).toBe(members.length);
   // No Stripe plan to size: the seat outbox is never asked to.
   expect(await stripeSeatRows(organizationId)).toEqual(stripeSeatsBefore);
 }, 60_000);
