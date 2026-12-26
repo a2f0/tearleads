@@ -128,7 +128,7 @@ export async function loseCommittedCreate(
  * loses the committed response.
  */
 export async function lostCreateInDrafts(world: World, seedOnly = false) {
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const root = world.root(alice);
   const drafts = await world.createFolder(alice, root, "Drafts");
   const archive = await world.createFolder(alice, root, "Archive");

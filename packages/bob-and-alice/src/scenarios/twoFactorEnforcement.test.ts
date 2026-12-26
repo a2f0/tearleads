@@ -23,7 +23,7 @@ afterEach(() => {
 test("organization two-factor enforcement holds queued edits until TOTP enrollment and gates fresh logins", async () => {
   world = await World.create();
   const alice = await world.register("alice");
-  const bob = await world.register("bob");
+  const bob = await world.register("bob", { persistent: true });
   await world.addToOrganization(alice, bob);
   const folder = await world.createFolder(alice, world.root(alice), "Shared");
   const document = await world.createDocument(alice, folder, "v1\n");

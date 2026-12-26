@@ -227,6 +227,18 @@ Some of that cost is deliberate:
 
   `PaneRestartRequestVolume` reads SQL beside its live engine and stays on the
   WASM engine.
+- **Default `bob-and-alice` native vaults to in-memory SQLite.**
+  [`engineDeviceStorage.ts`](../../../packages/bob-and-alice/src/harness/engineDeviceStorage.ts)
+  opens each native device on `openNativeMemoryEngine` unless the device, world,
+  or file opts into ChaCha20 file-backed vaults via `{ persistent: true }` or
+  `keepPersistentDeviceBacking(reason)`. In-memory devices run the same Rust
+  engine command bus and report security incidents via
+  `listSecurityIncidents()`, while refusing `restart`/`reload` and raw
+  `DeviceSql` loudly so scenarios cannot silently drop persistence coverage.
+  Across 7 non-restarting baseline scenarios measured sequentially locally on
+  macOS, wall time dropped from 190.6 s to 160.3 s (-15.9%; `manyRotations`
+  31.2 s to 18.8 s, `rosterVouchedShare` 25.4 s to 19.1 s,
+  `writeAccessRecovery` 28.7 s to 23.9 s) and system CPU dropped 41%.
 
 ## Balance shards by measured time
 

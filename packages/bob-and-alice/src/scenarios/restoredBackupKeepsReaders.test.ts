@@ -8,11 +8,16 @@ import {
 } from "../harness/attachments";
 import type { Device } from "../harness/device";
 import { hasUnsentEdit, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { type Folder, type SharedDocument, World } from "../harness/world";
 import { openPrivateAndSharedFolder } from "./privateAndSharedFolder.testUtils";
 import { everythingThatReads, shownPlaces } from "./restoredBackup.testUtils";
+
+keepPersistentDeviceBacking(
+  "reloads and restarts devices over restored backups",
+);
 
 // Somebody can change a backup without a password before it is restored. What waits in it
 // then goes out with the user's signature. So nothing in the file may give the people of a

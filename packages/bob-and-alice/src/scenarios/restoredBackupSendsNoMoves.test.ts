@@ -1,10 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import { readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { heldSummary, World } from "../harness/world";
 import { queueDocumentMove } from "./createRetryAfterPeerChange.testUtils";
 import { openPrivateAndSharedFolder } from "./privateAndSharedFolder.testUtils";
 import { everythingThatReads, shownPlaces } from "./restoredBackup.testUtils";
+
+keepPersistentDeviceBacking(
+  "reloads and restarts devices over restored backups",
+);
 
 // A move that waits in a backup would be signed by the device that restores it, and
 // anybody can have written it into the file. It would give the people of another folder

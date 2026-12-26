@@ -56,7 +56,7 @@ export async function renewMemberKey(
   if (!laptop) throw new Error(`${member.name} has no device`);
   const phone = await world.restartDevice(
     member,
-    await world.newDevice(member),
+    await world.newDevice(member, { persistent: true }),
   );
   const phoneId = (await phone.sdk.session.listSessions()).find(
     (session) => session.isCurrent,

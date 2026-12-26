@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { openAsHeld, readFolderName, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { type SharedDocument, World } from "../harness/world";
+
+keepPersistentDeviceBacking("restarts devices over restored backups");
 
 // A backup is a file that anybody can have written, so a restore takes over no
 // group, member or key that the file calls verified. The device asks the server for

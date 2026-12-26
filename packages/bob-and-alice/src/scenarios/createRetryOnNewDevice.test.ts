@@ -37,7 +37,7 @@ async function newDeviceInSharedFolder(current: World) {
     "Shared",
   );
   await current.shareWithGroup(alice, shared, team, "write");
-  const device = await current.newDevice(bob);
+  const device = await current.newDevice(bob, { persistent: true });
   await device.holdFolder(shared.id);
   return { bob, device, shared };
 }

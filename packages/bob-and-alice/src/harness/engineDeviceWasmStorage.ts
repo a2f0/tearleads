@@ -140,6 +140,7 @@ export function createWasmDeviceBacking(
     close,
     destroy: close,
     engineHost: "wasm",
+    persistent: true,
     async openEngineHost() {
       const wasmModule = await loadEngineWasmModule();
       return createEngineWasmHost({

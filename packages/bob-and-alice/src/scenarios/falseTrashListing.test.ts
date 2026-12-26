@@ -160,7 +160,9 @@ async function phoneWithFalseTrash(source: "listed" | "stored") {
   const { systemSlot } =
     laptopTree.getSnapshot().nodes.find(({ id }) => id === trash.id) ?? {};
   if (!systemSlot) throw new Error("Expected the Trash to have a slot");
-  const phone = await world.newDevice(alice);
+  const phone = await world.newDevice(alice, {
+    persistent: source === "stored",
+  });
   const listedRoles =
     source === "listed" ? listSlotOn(phone, systemSlot, home.id) : () => 0;
   await phone.holdFolder(home.id);

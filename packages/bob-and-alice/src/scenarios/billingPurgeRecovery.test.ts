@@ -26,7 +26,7 @@ afterEach(() => {
 // document and merge their full histories with zero peer conflicts.
 test("owner multi-device billing-purge recovery converges stale and fresh devices without peer conflicts", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
 
@@ -37,7 +37,7 @@ test("owner multi-device billing-purge recovery converges stale and fresh device
   let staleAlice = alice.devices[0];
   const bobDevice = bob.devices[0];
   if (!staleAlice || !bobDevice) throw new Error("Expected original devices");
-  let freshAlice = await world.newDevice(alice);
+  let freshAlice = await world.newDevice(alice, { persistent: true });
   const oldRef = world.documentRef(document);
   expect(await readText(staleAlice, oldRef)).toBe("seed\n");
   expect(await readText(freshAlice, oldRef)).toBe("seed\n");
@@ -147,7 +147,7 @@ test("owner multi-device billing-purge recovery converges stale and fresh device
 // and writes immediately with 200 OK.
 test("re-invited member receives recreated folder as a fresh share without SQLite collision or CRDT rebind", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
 
@@ -264,7 +264,7 @@ test("re-invited member receives recreated folder as a fresh share without SQLit
 // immediately in both directions, and all devices converge cleanly.
 test("re-invited member holding an offline member's lost pre-purge edit is never parked", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   const carol = await world.register("carol");
   await world.addToOrganization(alice, bob);

@@ -13,8 +13,10 @@ import {
   type NativeSqliteDatabase,
   NativeSqliteError,
   openNativeMemoryDatabase,
+  openNativeMemoryEngine,
   openNativePersistentEngine,
 } from "@tearleads/core/native";
+import { normalizeSecurityIncident } from "./engineDeviceDb";
 import {
   type DeviceBacking,
   type DeviceSql,
@@ -109,6 +111,38 @@ function applyTestLaneBackoff(
   }
 }
 
+function buildNativeEngineOptions(
+  identity: DeviceStorageIdentity,
+  fastLaneBackoff: boolean,
+) {
+  return {
+    allowLocalSeeding: fastLaneBackoff,
+    blobEncryption: {
+      key: identity.blobKey,
+      namespace: identity.databaseId,
+    },
+    runtimePeerSeed: identity.runtimePeerSeed,
+  };
+}
+
+function configureOptionalTestLaneBackoff(
+  host: NativeEngineHost,
+  fastLaneBackoff: boolean,
+): NativeEngineHost {
+  if (!fastLaneBackoff) return host;
+  try {
+    applyTestLaneBackoff(
+      host,
+      TEST_LANE_BACKOFF_BASE_MS,
+      TEST_LANE_BACKOFF_MAX_MS,
+    );
+  } catch (error) {
+    host.close();
+    throw error;
+  }
+  return host;
+}
+
 function openNativeVaultEngine(
   databaseFile: string,
   databaseKey: Uint8Array,
@@ -116,32 +150,15 @@ function openNativeVaultEngine(
   identity: DeviceStorageIdentity,
   fastLaneBackoff: boolean,
 ): NativeEngineHost {
-  const host = openNativePersistentEngine(
-    databaseFile,
-    databaseKey,
-    blobDirectory,
-    {
-      allowLocalSeeding: fastLaneBackoff,
-      blobEncryption: {
-        key: identity.blobKey,
-        namespace: identity.databaseId,
-      },
-      runtimePeerSeed: identity.runtimePeerSeed,
-    },
+  return configureOptionalTestLaneBackoff(
+    openNativePersistentEngine(
+      databaseFile,
+      databaseKey,
+      blobDirectory,
+      buildNativeEngineOptions(identity, fastLaneBackoff),
+    ),
+    fastLaneBackoff,
   );
-  if (fastLaneBackoff) {
-    try {
-      applyTestLaneBackoff(
-        host,
-        TEST_LANE_BACKOFF_BASE_MS,
-        TEST_LANE_BACKOFF_MAX_MS,
-      );
-    } catch (error) {
-      host.close();
-      throw error;
-    }
-  }
-  return host;
 }
 
 /**
@@ -250,6 +267,7 @@ export function createNativeDeviceBacking(
       }
     },
     engineHost: "native",
+    persistent: true,
     async openEngineHost() {
       assertOpen();
       return openNativeVaultEngine(
@@ -261,5 +279,88 @@ export function createNativeDeviceBacking(
       );
     },
     sql,
+  };
+}
+
+const MAX_MEMORY_INCIDENTS = 1_000;
+
+type MemoryBackingState =
+  | { readonly status: "idle" }
+  | { readonly status: "open"; readonly host: NativeEngineHost }
+  | { readonly status: "engine_closed" }
+  | { readonly status: "closed" };
+
+/**
+ * One install on `tearleads-native` backed by an in-memory SQLite database and
+ * memory blob store, skipping ChaCha20 key derivation and disk journal fsyncs.
+ * Refuses reopen (`restart`/`reload`) and raw `DeviceSql` inspection loudly so
+ * scenarios that need persisted files or direct SQL opt in explicitly.
+ */
+export function createNativeMemoryDeviceBacking(
+  identity: DeviceStorageIdentity,
+  options?: { readonly fastLaneBackoff?: boolean | undefined },
+): DeviceBacking {
+  let state: MemoryBackingState = { status: "idle" };
+  const refuseSql = (): never => {
+    if (state.status === "closed") {
+      throw new DeviceStorageClosedError(`${identity.databaseId} is closed`);
+    }
+    throw new Error(
+      `Direct SQL inspection is unavailable on in-memory device "${identity.databaseId}"; pass \`persistent: true\` or call \`keepPersistentDeviceBacking\`.`,
+    );
+  };
+  const close = (): void => {
+    state = { status: "closed" };
+  };
+  return {
+    close,
+    destroy: close,
+    engineHost: "native",
+    listSecurityIncidents() {
+      if (state.status !== "open") return [];
+      return state.host
+        .listSecurityIncidents(MAX_MEMORY_INCIDENTS)
+        .map(normalizeSecurityIncident)
+        .reverse()
+        .sort((left, right) =>
+          left.detectedAt < right.detectedAt
+            ? -1
+            : left.detectedAt > right.detectedAt
+              ? 1
+              : 0,
+        );
+    },
+    async openEngineHost() {
+      if (state.status === "closed") {
+        throw new DeviceStorageClosedError(`${identity.databaseId} is closed`);
+      }
+      if (state.status === "open" || state.status === "engine_closed") {
+        throw new Error(
+          `Cannot reopen in-memory device "${identity.databaseId}"; pass \`persistent: true\` or call \`keepPersistentDeviceBacking\`.`,
+        );
+      }
+      const fastLaneBackoff = options?.fastLaneBackoff === true;
+      const host = configureOptionalTestLaneBackoff(
+        openNativeMemoryEngine(
+          buildNativeEngineOptions(identity, fastLaneBackoff),
+        ),
+        fastLaneBackoff,
+      );
+      state = { host, status: "open" };
+      return {
+        ...host,
+        close() {
+          if (state.status === "open" && state.host === host) {
+            state = { status: "engine_closed" };
+          }
+          host.close();
+        },
+      };
+    },
+    persistent: false,
+    sql: {
+      all: refuseSql,
+      run: refuseSql,
+    },
   };
 }

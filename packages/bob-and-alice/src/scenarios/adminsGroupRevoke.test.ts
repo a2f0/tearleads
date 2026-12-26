@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { type Group, type User, World } from "../harness/world";
+
+keepPersistentDeviceBacking("inspects retiredGroupGrants through harness SQL");
 
 let world: World | null = null;
 afterEach(() => {
