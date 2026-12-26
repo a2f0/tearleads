@@ -396,3 +396,46 @@ fn live_reconfigure_while_polling_wakes_poller_with_closed_true() {
     assert_eq!(batch["closed"], Value::Bool(true));
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
 }
+
+pub(super) fn open_enabled_session(
+    mode: MockServerMode,
+    tag: &str,
+) -> (u64, String, Arc<AtomicBool>) {
+    let (origin, stop) = spawn_mock_api_server(mode);
+    let handle = open_seeded_handle();
+    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
+    assert_eq!(enable_native_sync(handle, &cfg), 0);
+    let _ = sync_init(handle, &origin, &format!("u-{tag}"), &format!("d-{tag}"));
+    let _ = sync_set_session(
+        handle,
+        &format!("u-{tag}"),
+        &format!("tok-{tag}-0123456789"),
+    );
+    (handle, origin, stop)
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn sync_logout_with_revoke_session_executes_logout_http() {
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "revoke");
+    let _: pb::SyncLogoutResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncLogout",
+        &pb::SyncLogoutRequest {
+            revoke_session: Some(true),
+        },
+    );
+    assert!(
+        poll_until(handle, Duration::from_secs(4), |ev| {
+            ev["type"] == "httpMetric"
+                && ev["event"]["phase"] == "finish"
+                && ev["event"]["outcome"] == "succeeded"
+                && ev["event"]["url"]
+                    .as_str()
+                    .is_some_and(|u| u.ends_with("/auth/logout"))
+        }),
+        "expected POST /auth/logout to succeed after SyncLogout(revoke_session=true)"
+    );
+    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
+    stop.store(true, Ordering::Release);
+}

@@ -72,6 +72,22 @@ impl HandleSyncState {
         }
     }
 
+    /// Waits for any in-progress `enable_native_sync` reconfigure to settle
+    /// before a caller acquires `entry.instance.lock()`, ensuring concurrent
+    /// `proto_call` dispatches never observe an absent driver mid-swap.
+    pub(crate) fn wait_while_transitioning(&self) {
+        let Ok(mut guard) = self.mode.lock() else {
+            return;
+        };
+        while matches!(&*guard, HandleSyncMode::Transitioning { .. }) {
+            if let Ok(g) = self.wake.wait(guard) {
+                guard = g;
+            } else {
+                return;
+            }
+        }
+    }
+
     pub(crate) fn active_driver(&self) -> Option<Arc<NativeSyncDriver>> {
         let guard = self.mode.lock().ok()?;
         match &*guard {

@@ -16,7 +16,7 @@ use tearleads_host::http_port::{DEFAULT_HTTP_TIMEOUT_SECS, NativeHttpConfig, Nat
 use tearleads_host::ws_port::{DEFAULT_WS_CONNECT_TIMEOUT_SECS, NativeWebSocketPort};
 use tearleads_proto::engine::v1 as pb;
 
-use super::events::{NativePushEvent, PushEventQueue};
+use super::events::{EpochEventSink, NativePushEvent, PushEventQueue};
 use super::http::emit_cancelled_metric;
 use super::proto::{
     decode_rpc_request, extract_and_strip_sync_status, is_rpc_response_ok, parse_sync_init_origin,
@@ -143,7 +143,7 @@ impl DriverShared {
         self.ws_generation
     }
 
-    pub(crate) fn bump_generation_and_reset(&mut self, events: &PushEventQueue) -> u64 {
+    pub(crate) fn bump_generation_and_reset(&mut self, events: &EpochEventSink) -> u64 {
         self.generation = self.generation.saturating_add(1);
         self.ws_generation = self.ws_generation.saturating_add(1);
         self.cancel_in_flight_http();
@@ -177,22 +177,23 @@ pub(crate) fn build_http_port(
 pub(crate) struct NativeSyncDriver {
     shared: Arc<Mutex<DriverShared>>,
     wake: Arc<Condvar>,
-    events: Arc<PushEventQueue>,
+    events: EpochEventSink,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl NativeSyncDriver {
     pub(crate) fn start(
         entry: Weak<NativeEngineEntry>,
-        events: Arc<PushEventQueue>,
+        queue: Arc<PushEventQueue>,
         initial_shared: DriverShared,
     ) -> Result<Self, String> {
         let shared = Arc::new(Mutex::new(initial_shared));
         let wake = Arc::new(Condvar::new());
+        let epoch = queue.reopen();
+        let sink = EpochEventSink::new(queue, epoch);
         let worker_shared = Arc::clone(&shared);
         let worker_wake = Arc::clone(&wake);
-        let worker_events = Arc::clone(&events);
-        events.reopen();
+        let worker_events = sink.clone();
         let handle = match thread::Builder::new()
             .name("tearleads-native-sync".to_owned())
             .spawn(move || {
@@ -200,14 +201,14 @@ impl NativeSyncDriver {
             }) {
             Ok(h) => h,
             Err(err) => {
-                events.close();
+                sink.close();
                 return Err(format!("Failed to spawn native sync driver thread: {err}"));
             }
         };
         Ok(Self {
             shared,
             wake,
-            events,
+            events: sink,
             worker: Mutex::new(Some(handle)),
         })
     }
@@ -265,7 +266,9 @@ impl NativeSyncDriver {
                     should_wake = true;
                 }
                 "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
-                    if parse_sync_set_online(&decoded.payload) == Some(false) {
+                    if parse_sync_set_online(&decoded.payload) == Some(false)
+                        && status.lifecycle != i32::from(pb::SyncLifecycle::LoggedOut)
+                    {
                         let _ = guard.bump_generation_and_reset(&self.events);
                         should_wake = true;
                     }

@@ -378,6 +378,15 @@ pub(crate) fn run_cold_start_mode(
         latest_status: pb::SyncStatus::default(),
     };
 
+    if run_guard.cancel.load(Ordering::Acquire) {
+        return Ok(encode_result_json(
+            BackgroundSyncOutcome::Cancelled,
+            &BTreeSet::new(),
+            0,
+            None,
+            None,
+        ));
+    }
     if let Err(err) = bootstrap_cold_start(&mut runner, params) {
         runner.cleanup();
         return Err(err);

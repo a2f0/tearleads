@@ -336,6 +336,7 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 }
             };
+            entry.sync_state.wait_while_transitioning();
             let final_resp = {
                 let Ok(mut inst) = entry.instance.lock() else {
                     write_error_json(

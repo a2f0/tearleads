@@ -183,26 +183,17 @@ pub(crate) fn list_revisions(entry: &Arc<NativeEngineEntry>) -> BTreeMap<String,
 }
 
 pub(crate) fn has_pending_local_intents(entry: &Arc<NativeEngineEntry>) -> bool {
-    let req = pb::GetSliceSnapshotRequest {
-        params: Some(pb::get_slice_snapshot_request::Params::SyncQueues(
-            pb::SyncQueuesSliceParams {
-                lane: None,
-                status: Some("pending".to_owned()),
-                limit: Some(1),
-            },
-        )),
+    let req = pb::ListLocalIntentsRequest {
+        lane: None,
+        status: Some("pending".to_owned()),
+        limit: Some(1),
     };
-    match call_proto::<_, pb::GetSliceSnapshotResponse>(
+    call_proto::<_, pb::ListLocalIntentsResponse>(
         entry,
-        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
+        "tearleads.engine.v1.EngineOrgService/ListLocalIntents",
         &req,
-    ) {
-        Ok(resp) => matches!(
-            resp.state,
-            Some(pb::get_slice_snapshot_response::State::SyncQueues(sq)) if !sq.intents.is_empty()
-        ),
-        Err(_) => false,
-    }
+    )
+    .is_ok_and(|resp| !resp.intents.is_empty())
 }
 
 pub(crate) fn status_is_idle(status: &pb::SyncStatus) -> bool {

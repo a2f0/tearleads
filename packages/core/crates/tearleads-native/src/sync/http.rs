@@ -9,7 +9,7 @@ use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_host::http_port::NativeHttpPort;
 use tearleads_proto::engine::v1 as pb;
 
-use super::events::{HttpMetricOutcome, NativePushEvent, PushEventQueue};
+use super::events::{EpochEventSink, HttpMetricOutcome, NativePushEvent};
 use super::proto::{build_http_request, extract_server_timing, organizations_refused_for_payment};
 use super::runtime::{CompletedHttp, DriverShared};
 use super::worker::{apply_callback_status, dispatch_engine_callback_checked};
@@ -48,7 +48,7 @@ pub(crate) fn spawn_http_effect(
     state: &DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     generation: u64,
     effect: &pb::SendHttpEffect,
 ) {
@@ -142,7 +142,7 @@ fn launch_http_worker_thread(
     active_counter: &Arc<std::sync::atomic::AtomicUsize>,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     http_port: Arc<NativeHttpPort>,
     request: tearleads_client::ports::HttpRequest,
     max_bytes: usize,
@@ -155,7 +155,7 @@ fn launch_http_worker_thread(
     let method_fallback = request.method;
     let worker_shared = Arc::clone(shared);
     let worker_wake = Arc::clone(wake);
-    let worker_events = Arc::clone(events);
+    let worker_events = events.clone();
     let counter_clone = Arc::clone(active_counter);
     let spawn_res = thread::Builder::new()
         .name(format!("tearleads-http-{req_id}"))
@@ -203,7 +203,7 @@ fn launch_http_worker_thread(
 }
 
 pub(crate) fn emit_cancelled_metric(
-    events: &PushEventQueue,
+    events: &EpochEventSink,
     request_id: u64,
     method_label: &str,
     url: String,
@@ -222,7 +222,7 @@ pub(crate) fn emit_cancelled_metric(
 fn enqueue_immediate_http_error(
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &PushEventQueue,
+    events: &EpochEventSink,
     generation: u64,
     request_id: u64,
     method: HttpMethod,
@@ -270,7 +270,7 @@ pub(crate) fn handle_completed_http(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     completed: CompletedHttp,
 ) {
     let CompletedHttp {
@@ -327,7 +327,7 @@ fn deliver_http_ok(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     generation: u64,
     request_id: u64,
     method: HttpMethod,
@@ -394,7 +394,7 @@ fn deliver_http_err(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     generation: u64,
     request_id: u64,
     method_label: &'static str,

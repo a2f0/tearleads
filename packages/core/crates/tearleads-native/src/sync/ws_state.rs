@@ -11,7 +11,7 @@ use tearleads_client::ports::{PortError, WebSocketPort as _, WebSocketState};
 use tearleads_host::ws_port::NativeWebSocketPort;
 use tearleads_proto::engine::v1 as pb;
 
-use super::events::{NativePushEvent, PushEventQueue};
+use super::events::{EpochEventSink, NativePushEvent};
 use super::proto::validate_ws_url_for_origin;
 use super::runtime::{CompletedWsDial, DriverShared};
 use super::worker::{apply_callback_status, disconnect_ws_and_bump, dispatch_engine_callback};
@@ -190,7 +190,7 @@ pub(crate) fn handle_ws_dial_result(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     dial: CompletedWsDial,
 ) {
     let is_live = shared.lock().is_ok_and(|g| {

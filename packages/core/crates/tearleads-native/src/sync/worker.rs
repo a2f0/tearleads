@@ -12,7 +12,7 @@ use tearleads_client::ports::{WebSocketFrame, WebSocketPort as _};
 use tearleads_host::ws_port::WebSocketPoll;
 use tearleads_proto::engine::v1 as pb;
 
-use super::events::{NativePushEvent, PushEventQueue};
+use super::events::{EpochEventSink, NativePushEvent};
 use super::http::{handle_completed_http, spawn_http_effect};
 use super::proto::{
     decode_rpc_payload, diff_slice_revisions, encode_rpc_request, extract_and_strip_sync_status,
@@ -94,7 +94,7 @@ pub(crate) fn apply_callback_status(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     generation: u64,
     status: &pb::SyncStatus,
     rev_dirty_slices: Vec<String>,
@@ -139,7 +139,7 @@ fn execute_effects(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     generation: u64,
     effects: Vec<pb::HostEffect>,
 ) {
@@ -242,7 +242,7 @@ fn poll_active_websocket(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
     generation: u64,
 ) {
     let mut expected_ws_gen = shared.lock().map_or(0, |g| g.ws_generation);
@@ -358,7 +358,7 @@ pub(crate) fn run_driver_loop(
     weak_entry: &Weak<NativeEngineEntry>,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
+    events: &EpochEventSink,
 ) {
     let mut state = DriverLoopState::new();
     while let Some(batch) = wait_for_driver_batch(&state, shared, wake) {

@@ -267,3 +267,31 @@ fn push_event_queue_reports_closed_across_close_and_immediate_reopen_aba() {
     assert!(!next_closed);
     assert_eq!(next_events.len(), 1);
 }
+
+#[test]
+fn push_for_epoch_ignores_stale_epoch_after_reopen() {
+    let queue = PushEventQueue::new_closed();
+    let old_epoch = queue.reopen();
+    queue.close();
+    let new_epoch = queue.reopen();
+    assert_ne!(old_epoch, new_epoch);
+    queue.push_for_epoch(
+        old_epoch,
+        NativePushEvent::SyncTrace {
+            message: "stale-worker".to_owned(),
+        },
+    );
+    queue.push_for_epoch(
+        new_epoch,
+        NativePushEvent::SyncTrace {
+            message: "live-worker".to_owned(),
+        },
+    );
+    let (events, closed) = queue.poll(Duration::ZERO);
+    assert!(!closed);
+    assert_eq!(events.len(), 1);
+    assert!(matches!(
+        &events[0],
+        NativePushEvent::SyncTrace { message } if message == "live-worker"
+    ));
+}

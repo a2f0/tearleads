@@ -22,8 +22,8 @@ use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
 
 use super::tests::mock_server::{MockServerMode, spawn_mock_api_server};
 use super::tests::{
-    cold_start_request, enable_native_sync, open_seeded_handle, poll_events, poll_until,
-    run_bg_sync, spawn_stalling_tcp_server, sync_init, sync_set_session, sync_step,
+    cold_start_request, enable_native_sync, open_enabled_session, open_seeded_handle, poll_events,
+    poll_until, run_bg_sync, spawn_stalling_tcp_server, sync_init, sync_set_session, sync_step,
 };
 use crate::engine_entry::lookup_engine;
 use crate::engine_tests::{call_proto, take_bytes};
@@ -411,12 +411,7 @@ fn close_racing_with_enable_native_sync_joins_cleanly() {
 #[test]
 #[allow(unsafe_code)]
 fn sync_set_online_false_drops_queued_pre_offline_effects() {
-    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
-    let handle = open_seeded_handle();
-    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
-    assert_eq!(enable_native_sync(handle, &cfg), 0);
-    let _ = sync_init(handle, &origin, "u-offline-q", "d-offline-q");
-    let _ = sync_set_session(handle, "u-offline-q", "tok-offline-q-0123456789");
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "offline-q");
     let _ = sync_step(handle);
     // Immediately mark offline so any queued pre-offline ApplyEffects are dropped.
     let _: pb::SyncSetOnlineResponse = call_proto(
@@ -442,12 +437,7 @@ fn sync_set_online_false_drops_queued_pre_offline_effects() {
 #[test]
 #[allow(unsafe_code)]
 fn remote_logout_workflow_transitions_to_logged_out_and_tears_down_transport() {
-    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
-    let handle = open_seeded_handle();
-    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
-    assert_eq!(enable_native_sync(handle, &cfg), 0);
-    let _ = sync_init(handle, &origin, "u-logout-wf", "d-logout-wf");
-    let _ = sync_set_session(handle, "u-logout-wf", "tok-logout-wf-0123456789");
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "logout-wf");
     let _: pb::SyncRequestCrawlResponse = call_proto(
         handle,
         "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",

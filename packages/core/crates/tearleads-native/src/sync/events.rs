@@ -2,7 +2,7 @@
 //! Rust sync driver callbacks to host pollers (`tearleads_native_engine_poll_events`).
 
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -281,6 +281,7 @@ impl PushEventQueue {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn push(&self, event: NativePushEvent) {
         let Ok(mut guard) = self.inner.lock() else {
             return;
@@ -289,11 +290,35 @@ impl PushEventQueue {
         self.ready.notify_all();
     }
 
-    pub(crate) fn reopen(&self) {
+    pub(crate) fn push_for_epoch(&self, expected_epoch: u64, event: NativePushEvent) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return;
+        };
+        if guard.closed || guard.epoch != expected_epoch {
+            return;
+        }
+        guard.push_bounded(event);
+        self.ready.notify_all();
+    }
+
+    pub(crate) fn reopen(&self) -> u64 {
         if let Ok(mut guard) = self.inner.lock() {
             guard.closed = false;
             guard.epoch = guard.epoch.saturating_add(1);
             guard.events.clear();
+            self.ready.notify_all();
+            guard.epoch
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn close_for_epoch(&self, expected_epoch: u64) {
+        if let Ok(mut guard) = self.inner.lock()
+            && guard.epoch == expected_epoch
+        {
+            guard.closed = true;
+            guard.epoch = guard.epoch.saturating_add(1);
             self.ready.notify_all();
         }
     }
@@ -334,6 +359,29 @@ impl PushEventQueue {
         let drained = guard.events.drain(..).collect();
         let closed = guard.closed;
         (drained, closed)
+    }
+}
+
+/// Epoch-scoped handle to a [`PushEventQueue`] owned by one [`super::runtime::NativeSyncDriver`]
+/// instance. Pushes and closes are ignored once the queue advances past `epoch`,
+/// preventing detached worker threads from leaking stale events into a newer driver.
+#[derive(Debug, Clone)]
+pub(crate) struct EpochEventSink {
+    queue: Arc<PushEventQueue>,
+    epoch: u64,
+}
+
+impl EpochEventSink {
+    pub(crate) const fn new(queue: Arc<PushEventQueue>, epoch: u64) -> Self {
+        Self { queue, epoch }
+    }
+
+    pub(crate) fn push(&self, event: NativePushEvent) {
+        self.queue.push_for_epoch(self.epoch, event);
+    }
+
+    pub(crate) fn close(&self) {
+        self.queue.close_for_epoch(self.epoch);
     }
 }
 
