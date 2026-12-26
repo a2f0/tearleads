@@ -67,12 +67,7 @@ function doesModalCoverActiveElement(
   return modalHost === null || modalHost.contains(active);
 }
 
-function findActiveModalDialog(): HTMLElement | null {
-  const focusedDialog = findFocusedModalEntry()?.getDialog() ?? null;
-  if (isUsableModalDialog(focusedDialog)) {
-    return focusedDialog;
-  }
-  const active = document.activeElement;
+function findCoveredModalDialog(active: Element | null): HTMLElement | null {
   if (active instanceof Element && active.closest(MODAL_DIALOG_SELECTOR)) {
     return null;
   }
@@ -88,8 +83,38 @@ function findActiveModalDialog(): HTMLElement | null {
   return null;
 }
 
+function findActiveModalDialog(): HTMLElement | null {
+  const focusedDialog = findFocusedModalEntry()?.getDialog() ?? null;
+  if (isUsableModalDialog(focusedDialog)) {
+    return focusedDialog;
+  }
+  return findCoveredModalDialog(document.activeElement);
+}
+
 export function hasRegisteredModalDialog(): boolean {
   return findActiveModalDialog() !== null;
+}
+
+function handleDocumentTabCapture(event: KeyboardEvent): void {
+  if (!isPlainTabKey(event)) {
+    return;
+  }
+  // Intercept out-of-dialog Tab in capture phase so ancestor window/pane
+  // key handlers cannot move focus onto covered background controls before the
+  // bubble listener runs. In-dialog Tab stays in bubble phase so modal-local
+  // controls keep first refusal.
+  const focusedDialog = findFocusedModalEntry()?.getDialog() ?? null;
+  if (isUsableModalDialog(focusedDialog)) {
+    return;
+  }
+  const dialog = findCoveredModalDialog(document.activeElement);
+  if (!dialog) {
+    return;
+  }
+  trapTabInDialog(dialog, event);
+  if (event.defaultPrevented) {
+    event.stopPropagation();
+  }
 }
 
 function handleDocumentKeyDown(event: KeyboardEvent): void {
@@ -157,6 +182,7 @@ export function useModalEscapeAndFocusRestore(
       onClose: close,
     };
     if (modalEscapeStack.length === 0) {
+      document.addEventListener("keydown", handleDocumentTabCapture, true);
       document.addEventListener("keydown", handleDocumentKeyDown);
     }
     modalEscapeStack.push(entry);
@@ -166,6 +192,7 @@ export function useModalEscapeAndFocusRestore(
         modalEscapeStack.splice(index, 1);
       }
       if (modalEscapeStack.length === 0) {
+        document.removeEventListener("keydown", handleDocumentTabCapture, true);
         document.removeEventListener("keydown", handleDocumentKeyDown);
       }
     };

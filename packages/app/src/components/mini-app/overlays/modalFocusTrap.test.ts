@@ -124,3 +124,18 @@ test("trapTabInDialog lets Tab advance inside native media controls and recovers
   outside.focus();
   expect(document.activeElement).toBe(close);
 });
+
+test("trapTabInDialog makes an empty dialog container focusable with tabIndex=-1", () => {
+  const dialog = createDialog("<p>Working...</p>");
+  expect(dialog.hasAttribute("tabindex")).toBe(false);
+
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  trapTabInDialog(dialog, event);
+  expect(event.defaultPrevented).toBe(true);
+  expect(dialog.getAttribute("tabindex")).toBe("-1");
+  expect(document.activeElement).toBe(dialog);
+});

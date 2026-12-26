@@ -160,6 +160,23 @@ function useImageViewerDismissal(params: {
   const { closeButtonRef, host, onClose, viewerRef } = params;
 
   useEffect(() => {
+    function handleTabCapture(event: KeyboardEvent) {
+      const viewer = viewerRef.current;
+      if (
+        !viewer ||
+        host.kind !== "screen" ||
+        !isPlainTabKey(event) ||
+        viewer.contains(document.activeElement)
+      ) {
+        return;
+      }
+      if (shouldTrapImageViewerTab(viewer, host.kind)) {
+        trapTabInDialog(viewer, event);
+        if (event.defaultPrevented) {
+          event.stopPropagation();
+        }
+      }
+    }
     function handleKeyDown(event: KeyboardEvent) {
       const viewer = viewerRef.current;
       if (!viewer || event.defaultPrevented) {
@@ -174,8 +191,12 @@ function useImageViewerDismissal(params: {
         trapTabInDialog(viewer, event);
       }
     }
+    document.addEventListener("keydown", handleTabCapture, true);
     document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleTabCapture, true);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, [host.kind, onClose, viewerRef]);
 
   // A layout effect, and declared before the toolbar suppression below so it runs
