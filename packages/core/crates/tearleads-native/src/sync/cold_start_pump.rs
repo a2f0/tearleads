@@ -10,7 +10,7 @@ use tearleads_proto::engine::v1 as pb;
 
 use super::background::call_proto;
 use super::cold_start::{ColdStartParams, ColdStartRunner};
-use super::ws_state::WsTransportState;
+use super::ws_state::{MAX_WS_FRAMES_PER_POLL, WsTransportState};
 
 pub(crate) fn bootstrap_cold_start(
     runner: &mut ColdStartRunner,
@@ -209,7 +209,7 @@ fn pump_cold_start_ws_frames(runner: &mut ColdStartRunner) -> bool {
     if let Some(port) = runner.ws.open_port_mut()
         && port.state() == WebSocketState::Open
     {
-        loop {
+        while incoming_text.len() < MAX_WS_FRAMES_PER_POLL {
             match port.try_recv_frame() {
                 Ok(WebSocketPoll::Frame(WebSocketFrame::Text(text))) => incoming_text.push(text),
                 Ok(WebSocketPoll::Frame(WebSocketFrame::Binary(_))) => {

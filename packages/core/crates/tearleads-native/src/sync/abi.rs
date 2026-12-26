@@ -57,6 +57,10 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
 /// `config_ptr`/`config_len` must be a UTF-8 JSON object:
 /// `{ "enabled": true|false, "apiOrigin"?: string, "httpTimeoutMs"?: number, "wsConnectTimeoutMs"?: number }`.
 ///
+/// Disabling or reconfiguring an active driver shuts down the prior driver and
+/// closes its push-event queue (`poll_events` returns `closed: true`); callers
+/// that re-enable the driver must restart their `poll_events` loop.
+///
 /// # Safety
 /// `config_ptr`/`config_len` must reference readable memory; `out_err_ptr` and
 /// `out_err_len` must be valid writable pointers (or null).

@@ -19,12 +19,18 @@ use super::proto::{
     index_slice_revisions,
 };
 use super::runtime::{CompletedHttp, CompletedWsDial, DriverCommand, DriverShared};
-use super::ws_state::{DriverLoopState, WsTransportState, spawn_ws_dial};
+use super::ws_state::{
+    DriverLoopState, MAX_WS_FRAMES_PER_POLL, WsTransportState, compute_loop_wait, spawn_ws_dial,
+};
 use crate::engine_entry::NativeEngineEntry;
 
-const WS_POLL_INTERVAL_MS: u64 = 15;
-const MAX_IDLE_TIMER_WAIT_MS: u64 = 500;
 const MAX_TIMER_DELAY_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
+
+fn is_generation_current(shared: &Arc<Mutex<DriverShared>>, generation: u64) -> bool {
+    shared
+        .lock()
+        .is_ok_and(|g| !g.shutdown && g.generation == generation)
+}
 
 /// Dispatches one engine sync callback while checking under `entry.instance`
 /// that `shared` is neither shut down nor moved to a newer generation (and, if
@@ -92,6 +98,20 @@ pub(crate) fn apply_callback_status(
     status: &pb::SyncStatus,
     rev_dirty_slices: Vec<String>,
 ) {
+    if !is_generation_current(shared, generation) {
+        return;
+    }
+    let logged_out = status.lifecycle == i32::from(pb::SyncLifecycle::LoggedOut);
+    if logged_out {
+        state.reset_transport();
+        if let Ok(mut guard) = shared.lock()
+            && !guard.shutdown
+            && guard.generation == generation
+        {
+            guard.cancel_in_flight_http();
+            let _ = guard.bump_ws_generation();
+        }
+    }
     let mut dirty: BTreeSet<String> = rev_dirty_slices.into_iter().collect();
     let mut follow_up = Vec::new();
     for effect in &status.effects {
@@ -99,8 +119,8 @@ pub(crate) fn apply_callback_status(
             Some(pb::host_effect::Effect::InvalidateSlices(inv)) => {
                 dirty.extend(inv.slice_keys.iter().cloned());
             }
-            Some(_) => follow_up.push(effect.clone()),
-            None => {}
+            Some(_) if !logged_out => follow_up.push(effect.clone()),
+            _ => {}
         }
     }
     if !dirty.is_empty() {
@@ -125,6 +145,9 @@ fn execute_effects(
 ) {
     let mut ws_send_failed = false;
     for effect in effects {
+        if !is_generation_current(shared, generation) {
+            return;
+        }
         let Some(inner) = effect.effect else {
             continue;
         };
@@ -228,7 +251,7 @@ fn poll_active_websocket(
     let mut close_trace: Option<String> = None;
 
     if let Some(ws) = state.ws.open_port_mut() {
-        loop {
+        while incoming_text.len() < MAX_WS_FRAMES_PER_POLL {
             match ws.try_recv_frame() {
                 Ok(WebSocketPoll::Frame(WebSocketFrame::Text(text))) => incoming_text.push(text),
                 Ok(WebSocketPoll::Frame(WebSocketFrame::Binary(_))) => {
@@ -473,20 +496,5 @@ pub(crate) fn run_driver_loop(
         if state.ws.is_open() {
             poll_active_websocket(&entry, &mut state, shared, wake, events, batch.generation);
         }
-    }
-}
-
-fn compute_loop_wait(has_ws: bool, next_timer: Option<Instant>) -> Option<Duration> {
-    let now = Instant::now();
-    let timer_wait = next_timer.map(|at| {
-        at.checked_duration_since(now)
-            .unwrap_or(Duration::ZERO)
-            .min(Duration::from_millis(MAX_IDLE_TIMER_WAIT_MS))
-    });
-    match (has_ws, timer_wait) {
-        (true, Some(t)) => Some(t.min(Duration::from_millis(WS_POLL_INTERVAL_MS))),
-        (true, None) => Some(Duration::from_millis(WS_POLL_INTERVAL_MS)),
-        (false, Some(t)) => Some(t),
-        (false, None) => None,
     }
 }

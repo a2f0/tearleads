@@ -187,14 +187,10 @@ fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &A
             write_json_response(stream, "200 OK", &body);
             return;
         }
-        if path.starts_with("/auth/logout") {
-            write_json_response(stream, "200 OK", r#"{"revoked":true}"#);
-            return;
-        }
         let has_old_bearer = head_str.lines().any(|line| {
             line.to_ascii_lowercase().starts_with("authorization:") && line.contains(old_token)
         });
-        if has_old_bearer {
+        if has_old_bearer && !path.starts_with("/auth/logout") {
             write_json_response(
                 stream,
                 "401 Unauthorized",
@@ -202,6 +198,11 @@ fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &A
             );
             return;
         }
+    }
+
+    if path.starts_with("/auth/logout") {
+        write_json_response(stream, "200 OK", r#"{"revoked":true}"#);
+        return;
     }
 
     if matches!(mode, MockServerMode::SessionRefreshRequired) {

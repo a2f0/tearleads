@@ -5,13 +5,32 @@ use std::collections::BTreeMap;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tearleads_client::ports::{PortError, WebSocketPort as _, WebSocketState};
 use tearleads_host::ws_port::NativeWebSocketPort;
 
 use super::proto::validate_ws_url_for_origin;
 use super::runtime::{CompletedWsDial, DriverShared};
+
+pub(crate) const MAX_WS_FRAMES_PER_POLL: usize = 64;
+const WS_POLL_INTERVAL_MS: u64 = 15;
+const MAX_IDLE_TIMER_WAIT_MS: u64 = 500;
+
+pub(crate) fn compute_loop_wait(has_ws: bool, next_timer: Option<Instant>) -> Option<Duration> {
+    let now = Instant::now();
+    let timer_wait = next_timer.map(|at| {
+        at.checked_duration_since(now)
+            .unwrap_or(Duration::ZERO)
+            .min(Duration::from_millis(MAX_IDLE_TIMER_WAIT_MS))
+    });
+    match (has_ws, timer_wait) {
+        (true, Some(t)) => Some(t.min(Duration::from_millis(WS_POLL_INTERVAL_MS))),
+        (true, None) => Some(Duration::from_millis(WS_POLL_INTERVAL_MS)),
+        (false, Some(t)) => Some(t),
+        (false, None) => None,
+    }
+}
 
 /// Closed transport state for a native sync WebSocket connection.
 pub(crate) enum WsTransportState {

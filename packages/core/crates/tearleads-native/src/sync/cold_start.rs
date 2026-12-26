@@ -144,13 +144,21 @@ impl ColdStartRunner {
 
     pub(crate) fn apply_status(&mut self, mut status: pb::SyncStatus) {
         self.maybe_claim_renewal(&status);
+        let logged_out = status.lifecycle == i32::from(pb::SyncLifecycle::LoggedOut);
         let effects = std::mem::take(&mut status.effects);
         self.latest_status = status;
+        if logged_out {
+            self.timers.clear();
+            self.close_ws_and_bump(Some(1000), Some("logged_out"));
+        }
         let mut ws_send_failed = false;
         for effect in effects {
             let Some(inner) = effect.effect else {
                 continue;
             };
+            if logged_out && !matches!(inner, pb::host_effect::Effect::InvalidateSlices(_)) {
+                continue;
+            }
             match inner {
                 pb::host_effect::Effect::SendHttp(http_eff) => self.spawn_http(&http_eff),
                 pb::host_effect::Effect::ConnectWebSocket(ws_eff) => {

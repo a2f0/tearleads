@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
@@ -436,5 +436,49 @@ fn sync_set_online_false_drops_queued_pre_offline_effects() {
         i32::from(pb::RealtimeState::Disconnected)
     );
     assert!(!st.tree_ready);
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn remote_logout_workflow_transitions_to_logged_out_and_tears_down_transport() {
+    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
+    let handle = open_seeded_handle();
+    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
+    assert_eq!(enable_native_sync(handle, &cfg), 0);
+    let _ = sync_init(handle, &origin, "u-logout-wf", "d-logout-wf");
+    let _ = sync_set_session(handle, "u-logout-wf", "tok-logout-wf-0123456789");
+    let _: pb::SyncRequestCrawlResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",
+        &pb::SyncRequestCrawlRequest::default(),
+    );
+    let _ = sync_step(handle);
+    assert!(poll_until(handle, Duration::from_secs(5), |ev| {
+        ev["type"] == "syncStatus"
+            && decode_canonical_base64(ev["statusProtoBase64"].as_str().unwrap())
+                .and_then(|raw| pb::SyncStatus::decode(raw.as_slice()).ok())
+                .is_some_and(|s| s.realtime_state == i32::from(pb::RealtimeState::Acknowledged))
+    }));
+    let mut req = pb::RemoteAuthWorkflowRequest::default();
+    req.operation = i32::from(pb::RemoteAuthWorkflowOperation::Logout);
+    let _: pb::RemoteAuthWorkflowResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
+        &req,
+    );
+    assert!(poll_until(handle, Duration::from_secs(5), |ev| {
+        ev["type"] == "syncStatus"
+            && decode_canonical_base64(ev["statusProtoBase64"].as_str().unwrap())
+                .and_then(|raw| pb::SyncStatus::decode(raw.as_slice()).ok())
+                .is_some_and(|s| {
+                    s.lifecycle == i32::from(pb::SyncLifecycle::LoggedOut)
+                        && !s.authenticated
+                        && s.realtime_state == i32::from(pb::RealtimeState::Closed)
+                })
+    }));
+    let (rc_drain, drain_res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":2000}"#);
+    assert_eq!(rc_drain, 0);
+    assert_eq!(drain_res["outcome"], "settled");
     close_and_stop(handle, &stop);
 }

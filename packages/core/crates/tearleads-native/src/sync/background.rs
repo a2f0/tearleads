@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_proto::engine::v1 as pb;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 use super::cold_start::{ColdStartParams, run_cold_start_mode};
 use super::handle_mode::BackgroundRunGuard;
@@ -59,10 +59,38 @@ fn req_str<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Result<&'a
         .ok_or_else(|| format!("Background sync request missing non-empty '{key}'."))
 }
 
+struct ZeroizingJsonValue(Value);
+
+impl ZeroizingJsonValue {
+    fn wipe_secret_keys(&mut self, keys: &[&str]) {
+        if let Some(map) = self.0.as_object_mut() {
+            for key in keys {
+                if let Some(Value::String(secret)) = map.get_mut(*key) {
+                    secret.zeroize();
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ZeroizingJsonValue {
+    fn drop(&mut self) {
+        self.wipe_secret_keys(&[
+            "authToken",
+            "credentialsProtoBase64",
+            "renewedAuthToken",
+            "renewedTwoFactorDeviceToken",
+        ]);
+    }
+}
+
 fn parse_request(raw: &[u8]) -> Result<BackgroundSyncRequest, String> {
-    let val: Value = serde_json::from_slice(raw)
-        .map_err(|err| format!("Invalid background sync request JSON: {err}"))?;
+    let val = ZeroizingJsonValue(
+        serde_json::from_slice(raw)
+            .map_err(|err| format!("Invalid background sync request JSON: {err}"))?,
+    );
     let obj = val
+        .0
         .as_object()
         .ok_or_else(|| "Background sync request must be a JSON object.".to_owned())?;
     let budget_ms = obj
@@ -211,7 +239,8 @@ pub(crate) fn encode_result_json(
             Value::String(tf.to_owned()),
         );
     }
-    serde_json::to_vec(&Value::Object(map))
+    let wrapped = ZeroizingJsonValue(Value::Object(map));
+    serde_json::to_vec(&wrapped.0)
         .unwrap_or_else(|_| b"{\"ok\":true,\"outcome\":\"offline_or_error\"}".to_vec())
 }
 
