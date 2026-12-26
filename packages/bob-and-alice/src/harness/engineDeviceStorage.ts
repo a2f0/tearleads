@@ -80,6 +80,7 @@ export function createDeviceStorage(
   runtimePeerSeed: string = crypto.randomUUID(),
   fastLaneBackoff = false,
   persistent = false,
+  fastKeyRotation = false,
 ): EngineDeviceStorage {
   const identity = {
     blobKey: crypto.getRandomValues(new Uint8Array(32)),
@@ -92,12 +93,23 @@ export function createDeviceStorage(
       "fastLaneBackoff requires the native engine host and cannot be combined with keepWasmEngineHost",
     );
   }
+  if (fastKeyRotation && host !== "native") {
+    throw new Error(
+      "fastKeyRotation requires the native engine host and cannot be combined with keepWasmEngineHost",
+    );
+  }
   const usePersistent = persistent || persistentBackingReasons.length > 0;
   const backing =
     host === "native"
       ? usePersistent
-        ? createNativeDeviceBacking(identity, { fastLaneBackoff })
-        : createNativeMemoryDeviceBacking(identity, { fastLaneBackoff })
+        ? createNativeDeviceBacking(identity, {
+            fastKeyRotation,
+            fastLaneBackoff,
+          })
+        : createNativeMemoryDeviceBacking(identity, {
+            fastKeyRotation,
+            fastLaneBackoff,
+          })
       : createWasmDeviceBacking(identity);
   try {
     return {

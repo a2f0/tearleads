@@ -352,20 +352,34 @@ describe("a scenario file that keeps the WASM engine host", () => {
       ),
     ).toThrow("fastLaneBackoff requires the native engine host");
   });
+
+  test("rejects fastKeyRotation on the WASM host", () => {
+    expect(() =>
+      createDeviceStorage(
+        "http://127.0.0.1:1",
+        "wasm-key-rotation",
+        (origin) => new DeviceTransport(origin, "wasm-key-rotation"),
+        undefined,
+        false,
+        false,
+        true,
+      ),
+    ).toThrow("fastKeyRotation requires the native engine host");
+  });
 });
 
 test("the next file's devices are back on native", () => {
   expect(engineHostForNewDevices()).toBe("native");
 });
 
-test("in-memory native backing opens and closes with fastLaneBackoff", async () => {
+test("in-memory native backing opens and closes with fastLaneBackoff and fastKeyRotation", async () => {
   const backing = createNativeMemoryDeviceBacking(
     {
       blobKey: new Uint8Array(32),
       databaseId: "fast-backoff-memory",
       runtimePeerSeed: "seed",
     },
-    { fastLaneBackoff: true },
+    { fastKeyRotation: true, fastLaneBackoff: true },
   );
   let host: DirectEngineHost | null = null;
   try {

@@ -131,44 +131,33 @@ function createDevice() {
   };
 }
 
-function createSource(initial: ReadonlyArray<GroupKeyRefusal>) {
-  const listeners = new Set<() => void>();
-  let snapshot = initial;
-  return {
-    getSnapshot: () => snapshot,
-    set: (next: ReadonlyArray<GroupKeyRefusal>) => {
-      snapshot = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
 function follow(
   device: ReturnType<typeof createDevice>,
-  source: ReturnType<typeof createSource>,
+  initial: ReadonlyArray<GroupKeyRefusal>,
 ) {
   const errors: string[] = [];
   const logError = (message: string) => void errors.push(message);
-  const view = renderHook(() =>
-    useNamedGroupKeyRefusals({
-      client: device.client,
-      logError,
-      source,
-      userId: "alice",
-    }),
+  const view = renderHook(
+    ({ refusals }: { readonly refusals: ReadonlyArray<GroupKeyRefusal> }) =>
+      useNamedGroupKeyRefusals({
+        client: device.client,
+        logError,
+        refusals,
+        userId: "alice",
+      }),
+    { initialProps: { refusals: initial } },
   );
-  return { current: () => view.result.current, errors };
+  return {
+    current: () => view.result.current,
+    errors,
+    setRefusals: (refusals: ReadonlyArray<GroupKeyRefusal>) =>
+      view.rerender({ refusals }),
+  };
 }
 
 test("a refused group is told by the names that this device holds", async () => {
   const device = createDevice();
-  const { current } = follow(device, createSource([carolInDesign]));
+  const { current } = follow(device, [carolInDesign]);
   await waitFor(() => expect(current()).toHaveLength(1));
   expect(current()[0]).toMatchObject({ group: "Design", member: "carol" });
 
@@ -179,11 +168,21 @@ test("a refused group is told by the names that this device holds", async () => 
   await waitFor(() => expect(current()[0]?.group).toBe("Brand"));
 });
 
-test("a group that got its new key is not told any more", async () => {
-  const source = createSource([carolInDesign]);
-  const { current } = follow(createDevice(), source);
+test("identical refusal snapshots with a new array reference do not re-fetch", async () => {
+  const device = createDevice();
+  const { current, setRefusals } = follow(device, [carolInDesign]);
   await waitFor(() => expect(current()).toHaveLength(1));
-  act(() => source.set([]));
+  const readsAfterFirst = device.asked.length;
+
+  setRefusals([{ ...carolInDesign }]);
+  expect(device.asked.length).toBe(readsAfterFirst);
+  expect(current()).toHaveLength(1);
+});
+
+test("a group that got its new key is not told any more", async () => {
+  const { current, setRefusals } = follow(createDevice(), [carolInDesign]);
+  await waitFor(() => expect(current()).toHaveLength(1));
+  setRefusals([]);
   expect(current()).toEqual([]);
 });
 
@@ -192,7 +191,7 @@ test("a device that cannot read its names tells the ids", async () => {
   device.answers.set("getOrgReadModel", () => {
     throw new Error("closed");
   });
-  const { current, errors } = follow(device, createSource([carolInDesign]));
+  const { current, errors } = follow(device, [carolInDesign]);
   await waitFor(() => expect(current()).toHaveLength(1));
   expect(current()[0]).toMatchObject({
     group: "grp-design",
@@ -204,7 +203,7 @@ test("a device that cannot read its names tells the ids", async () => {
 
 test("without a refusal, nothing is read", () => {
   const device = createDevice();
-  const { current } = follow(device, createSource([]));
+  const { current } = follow(device, []);
   expect(current()).toEqual([]);
   expect(device.asked).toEqual([]);
 });
@@ -228,12 +227,15 @@ test("dismissed refusal stays hidden while an added refusal is loading names", a
       return origDispatch(command);
     },
   };
-  const source = createSource([carolInDesign]);
-  function Harness() {
+  function Harness({
+    refusals,
+  }: {
+    readonly refusals: ReadonlyArray<GroupKeyRefusal>;
+  }) {
     const notices = useNamedGroupKeyRefusals({
       client: gatedClient,
       logError: () => undefined,
-      source,
+      refusals,
       userId: "alice",
     });
     return (
@@ -244,13 +246,13 @@ test("dismissed refusal stays hidden while an added refusal is loading names", a
       />
     );
   }
-  const view = render(<Harness />);
+  const view = render(<Harness refusals={[carolInDesign]} />);
   await waitFor(() => expect(view.container.textContent).toContain("Design"));
   fireEvent.click(view.getByRole("button", { name: "Dismiss" }));
   expect(view.container.textContent).toBe("");
 
   blockSecondLoad = Promise.withResolvers<void>();
-  act(() => source.set([carolInDesign, secondRefusal]));
+  view.rerender(<Harness refusals={[carolInDesign, secondRefusal]} />);
   // While the updated list is loading names, the dismissed refusal must not resurrect.
   expect(view.container.textContent).toBe("");
 
@@ -273,13 +275,13 @@ test("changing userId or client clears stale notices even for the same refusals 
       return origB(command);
     },
   };
-  const source = createSource([carolInDesign]);
+  const refusals = [carolInDesign];
   const hook = renderHook(
     ({ client, userId }: { client: EngineClient; userId: string | null }) =>
       useNamedGroupKeyRefusals({
         client,
         logError: () => undefined,
-        source,
+        refusals,
         userId,
       }),
     {

@@ -116,6 +116,7 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
     if let Some(ref mut sync) = state.sync {
         sync.engine
             .load_organization_pauses(current.paused.clone(), current.resume_resets.clone());
+        let _ = sync.sync_shared_org_rotation_memberships(host.now_ms(), &current.paused);
         if !paused {
             let _ = sync.clear_adoption_retry_backoff();
             let mut rng = crate::host_bridge::HostRng::new(host);

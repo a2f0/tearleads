@@ -154,6 +154,13 @@ message ContactsSliceState {
   repeated ContactSummary contacts = 1;
 }
 
+message GroupKeyRefusalSummary {
+  string organization_id = 1;
+  string group_id = 2;
+  optional string user_id = 3;
+  string reason = 4;
+}
+
 message SystemMonitorSliceState {
   string version = 1;
   uint32 schema_version = 2;
@@ -163,6 +170,7 @@ message SystemMonitorSliceState {
   repeated SecurityIncidentSummary recent_incidents = 6;
   repeated LocalIntentSummary recent_intents = 7;
   repeated LocalSyncNoticeSummary recent_notices = 8;
+  repeated GroupKeyRefusalSummary group_key_refusals = 9;
 }
 
 message GetSliceSnapshotResponse {
