@@ -7,7 +7,11 @@ import {
   confirmCopy,
   copyButton,
   DOCUMENT,
+  expectConfirmationCancelClosesDialog,
+  expectConfirmationEscapeRestoresFocus,
+  expectNoticeClearedOnStopChange,
   mount,
+  openCopyDialog,
   VIEW,
   versionCopy,
 } from "./DocumentHistoryCopy.testFixtures";
@@ -53,10 +57,7 @@ test("asking to copy tells the host to hold the timeline before confirming", asy
   const order: string[] = [];
   const view = mount(capability, { onRequested: () => order.push("held") });
 
-  fireEvent.click(copyButton(view));
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryCopyTitle,
-  });
+  await openCopyDialog(view);
 
   // During playback the next tick would otherwise move to another stop and
   // dismiss this confirmation.
@@ -68,28 +69,18 @@ test("nothing is created until the copy is confirmed, and cancelling abandons it
   const capability = versionCopy();
   const view = mount(capability);
 
-  fireEvent.click(copyButton(view));
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryCopyTitle,
+  await openCopyDialog(view);
+  await expectConfirmationCancelClosesDialog({
+    cancelLabel: EXPLORER_LABELS.documentHistoryCopyCancel,
+    view,
   });
-  fireEvent.click(
-    view.getByRole("button", {
-      name: EXPLORER_LABELS.documentHistoryCopyCancel,
-    }),
-  );
-
-  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
   expect(capability.saves).toHaveLength(0);
 });
 
 test("the confirmation says what is and is not copied", async () => {
   const capability = versionCopy();
   const view = mount(capability);
-
-  fireEvent.click(copyButton(view));
-  const dialog = await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryCopyTitle,
-  });
+  const dialog = await openCopyDialog(view);
 
   expect(dialog.textContent).toContain("Jan 1, 2030, 12:00:00 PM");
   expect(dialog.textContent).toContain("Attachments are not copied");
@@ -98,19 +89,12 @@ test("the confirmation says what is and is not copied", async () => {
 test("the confirmation takes focus, closes on Escape, and gives focus back", async () => {
   const capability = versionCopy();
   const view = mount(capability);
-  const trigger = copyButton(view);
-  trigger.focus();
-  fireEvent.click(trigger);
-
-  const cancel = await view.findByRole("button", {
-    name: EXPLORER_LABELS.documentHistoryCopyCancel,
-  });
   // Focus starts on the safe choice, not on Save copy.
-  expect(document.activeElement).toBe(cancel);
-
-  fireEvent.keyDown(document, { key: "Escape" });
-  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
-  expect(document.activeElement).toBe(trigger);
+  await expectConfirmationEscapeRestoresFocus({
+    cancelLabel: EXPLORER_LABELS.documentHistoryCopyCancel,
+    trigger: copyButton(view),
+    view,
+  });
   expect(capability.saves).toHaveLength(0);
 });
 
@@ -125,12 +109,7 @@ test("the copy is not offered where the folder does not take it", () => {
 test("confirming twice creates one document", async () => {
   const capability = versionCopy();
   const view = mount(capability);
-  fireEvent.click(copyButton(view));
-  const form = (
-    await view.findByRole("dialog", {
-      name: EXPLORER_LABELS.documentHistoryCopyTitle,
-    })
-  ).querySelector("form");
+  const form = (await openCopyDialog(view)).querySelector("form");
   if (!form) throw new Error("the confirmation has no form");
 
   // Two submits before React renders the dialog away.
@@ -159,16 +138,11 @@ test("a copy that was not created is reported, and moving on clears it", async (
   await confirmCopy(view);
 
   await act(async () => capability.saves[0]?.settle(null));
-  expect(
-    view.getByText(EXPLORER_LABELS.documentHistoryCopyRefused),
-  ).toBeTruthy();
-
-  view.update({ index: 1 });
-  await waitFor(() =>
-    expect(
-      view.queryByText(EXPLORER_LABELS.documentHistoryCopyRefused),
-    ).toBeNull(),
-  );
+  await expectNoticeClearedOnStopChange({
+    index: 1,
+    noticeText: EXPLORER_LABELS.documentHistoryCopyRefused,
+    view,
+  });
 });
 
 test("a copy that failed is reported as not created", async () => {
@@ -186,10 +160,7 @@ test("a copy that failed is reported as not created", async () => {
 test("a confirmation is refused in sight when the copy stops being offered", async () => {
   const capability = versionCopy();
   const view = mount(capability);
-  fireEvent.click(copyButton(view));
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryCopyTitle,
-  });
+  await openCopyDialog(view);
 
   // The folder is trashed while the confirmation is open.
   capability.state.offered = false;
@@ -222,8 +193,5 @@ test("a copy that throws before it starts is reported as not created", async () 
     ).toBeTruthy(),
   );
   // Nothing is left latched: the copy can be asked for again.
-  fireEvent.click(copyButton(view));
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryCopyTitle,
-  });
+  await openCopyDialog(view);
 });

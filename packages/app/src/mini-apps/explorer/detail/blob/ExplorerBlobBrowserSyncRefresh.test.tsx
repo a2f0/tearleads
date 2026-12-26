@@ -3,12 +3,7 @@ import type {
   BlobBytes,
   BlobInfo,
   BlobInfoDocumentReference,
-  BlobStore,
 } from "@tearleads/client-sdk";
-import {
-  useWindowTitleBarActions,
-  WindowMenuProvider,
-} from "@tearleads/windowing";
 import {
   act,
   cleanup,
@@ -17,83 +12,44 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  createBlobBrowserElement,
+  createTestBlobReference,
+  createTestBlobRow,
+  createTestBlobStore,
+  createWindowedBlobBrowserTree,
+} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import { recordObjectUrlRevokes } from "../../../../../test/helpers/objectUrlRecorder";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 
 afterEach(cleanup);
 
-function createReference(
+function createPhotoReference(
   overrides: Partial<BlobInfoDocumentReference> = {},
 ): BlobInfoDocumentReference {
-  return {
-    attachmentKind: "local",
+  return createTestBlobReference({
     blobId: "blob-image",
     byteLength: 3,
-    containerId: "container-1",
-    createdAt: null,
-    documentId: "document-1",
-    documentKind: "note",
     documentTitle: "Initial Note",
-    localId: "local-document-1",
     mimeType: "image/png",
     name: "photo.png",
-    slotId: "slot-1",
     storageKey: "storage-image",
     updatedAt: "2026-05-17T00:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
-function createBlobRow(overrides: Partial<BlobInfo> = {}): BlobInfo {
-  return {
+function createPhotoBlobRow(overrides: Partial<BlobInfo> = {}): BlobInfo {
+  return createTestBlobRow({
     blobId: "blob-image",
     byteLength: 3,
-    createdAt: null,
-    documentCount: 1,
-    key: "blob:blob-image",
     mimeType: "image/png",
     name: "photo.png",
-    organizationId: null,
     referenceCount: 1,
-    references: [createReference()],
+    references: [createPhotoReference()],
     storageKey: "storage-image",
     updatedAt: "2026-05-17T00:00:00.000Z",
     ...overrides,
-  };
-}
-
-function createBlobStore(overrides: Partial<BlobStore> = {}): BlobStore {
-  return {
-    deleteBytes: async () => undefined,
-    openByteSource: async () => null,
-    readBytes: async () => new Uint8Array([1, 2, 3]) as BlobBytes,
-    writeByteSource: async () => undefined,
-    writeBytes: async () => undefined,
-    ...overrides,
-  };
-}
-
-function ToolbarActionObserver(params: {
-  onActions: (
-    actions: ReadonlyArray<{ disabled?: boolean | undefined; id: string }>,
-  ) => void;
-}) {
-  const actions = useWindowTitleBarActions();
-  params.onActions(actions);
-
-  return (
-    <div aria-label="Toolbar" role="toolbar">
-      {actions.map((action) => (
-        <button
-          aria-label={action.label}
-          disabled={action.disabled}
-          key={action.id}
-          type="button"
-          onClick={action.onClick}
-        />
-      ))}
-    </div>
-  );
+  });
 }
 
 test("sync refreshes do not reload or flicker an active blob detail preview or close its viewer", async () => {
@@ -101,7 +57,7 @@ test("sync refreshes do not reload or flicker an active blob detail preview or c
   const { restore, revokedUrls } = recordObjectUrlRevokes();
 
   try {
-    const blobStore = createBlobStore({
+    const blobStore = createTestBlobStore({
       readBytes: async (storageKey) => {
         readKeys.push(storageKey);
         return new Uint8Array([1, 2, 3]) as BlobBytes;
@@ -111,30 +67,19 @@ test("sync refreshes do not reload or flicker an active blob detail preview or c
       disabled?: boolean | undefined;
       id: string;
     }> = [];
-    const onActions = (
-      actions: ReadonlyArray<{ disabled?: boolean | undefined; id: string }>,
-    ) => {
-      latestActions = actions;
-    };
 
-    const initialRow = createBlobRow();
+    const initialRow = createPhotoBlobRow();
     const renderTree = (
       loadBlobInfo: () => Promise<{ rows: BlobInfo[]; totalCount: number }>,
-    ) => (
-      <WindowMenuProvider>
-        <ExplorerBlobBrowserPanel
-          blobStore={blobStore}
-          loadBlobInfo={loadBlobInfo}
-          nodes={[]}
-          online={true}
-          onCancelBlobPick={() => undefined}
-          openDocumentInfoRoute={() => undefined}
-          route={{ blobId: null, storageKey: null }}
-          selectDocumentProjection={() => undefined}
-        />
-        <ToolbarActionObserver onActions={onActions} />
-      </WindowMenuProvider>
-    );
+    ) =>
+      createWindowedBlobBrowserTree({
+        blobStore,
+        loadBlobInfo,
+        onToolbarActions: (actions) => {
+          latestActions = actions;
+        },
+        withToolbarObserver: true,
+      });
 
     const view = render(
       renderTree(async () => ({ rows: [initialRow], totalCount: 1 })),
@@ -165,7 +110,7 @@ test("sync refreshes do not reload or flicker an active blob detail preview or c
     revokedUrls.length = 0;
 
     // Simulate a sync refresh returning a freshly allocated identical BlobInfo.
-    const unchangedRefresh = createBlobRow();
+    const unchangedRefresh = createPhotoBlobRow();
     let resolveUnchanged:
       | ((value: { rows: BlobInfo[]; totalCount: number }) => void)
       | undefined;
@@ -194,12 +139,12 @@ test("sync refreshes do not reload or flicker an active blob detail preview or c
     expect(latestActions).toBe(actionsBeforeSync);
 
     // Simulate a sync refresh where another document references the same blob.
-    const updatedRow = createBlobRow({
+    const updatedRow = createPhotoBlobRow({
       documentCount: 2,
       referenceCount: 2,
       references: [
-        createReference(),
-        createReference({
+        createPhotoReference(),
+        createPhotoReference({
           documentId: "document-2",
           documentTitle: "Synced Note",
           localId: "local-document-2",
@@ -232,14 +177,14 @@ test("route-selected blob detail stays stable across sync refreshes and reloads 
   const { restore, revokedUrls } = recordObjectUrlRevokes();
 
   try {
-    const blobStore = createBlobStore({
+    const blobStore = createTestBlobStore({
       readBytes: async (storageKey) => {
         readKeys.push(storageKey);
         return new Uint8Array([4, 5, 6]) as BlobBytes;
       },
     });
-    const firstBlob = createBlobRow();
-    const secondBlob = createBlobRow({
+    const firstBlob = createPhotoBlobRow();
+    const secondBlob = createPhotoBlobRow({
       blobId: "blob-other",
       key: "blob:blob-other",
       name: "other.png",
@@ -248,18 +193,7 @@ test("route-selected blob detail stays stable across sync refreshes and reloads 
     const renderTree = (
       route: { blobId: string | null; storageKey: string | null },
       rows: BlobInfo[],
-    ) => (
-      <ExplorerBlobBrowserPanel
-        blobStore={blobStore}
-        loadBlobInfo={async () => ({ rows, totalCount: rows.length })}
-        nodes={[]}
-        online={true}
-        onCancelBlobPick={() => undefined}
-        openDocumentInfoRoute={() => undefined}
-        route={route}
-        selectDocumentProjection={() => undefined}
-      />
-    );
+    ) => createBlobBrowserElement({ blobStore, route, rows });
 
     const view = render(
       renderTree({ blobId: "blob-image", storageKey: null }, [firstBlob]),
@@ -272,7 +206,7 @@ test("route-selected blob detail stays stable across sync refreshes and reloads 
     // Rerender with a fresh loader & fresh BlobInfo for the same deep-linked blob.
     view.rerender(
       renderTree({ blobId: "blob-image", storageKey: null }, [
-        createBlobRow({ updatedAt: "2026-05-17T00:10:00.000Z" }),
+        createPhotoBlobRow({ updatedAt: "2026-05-17T00:10:00.000Z" }),
       ]),
     );
     await act(async () => Promise.resolve());
@@ -299,7 +233,7 @@ test("route-selected blob detail stays stable across sync refreshes and reloads 
 test("sync refreshes do not cancel an in-flight download or clear its message on blob detail", async () => {
   let resolveDownloadRead: ((value: BlobBytes | null) => void) | null = null;
   let readCount = 0;
-  const blobStore = createBlobStore({
+  const blobStore = createTestBlobStore({
     readBytes: () => {
       readCount += 1;
       // First read is the preview; second read is the explicit Download click.
@@ -312,30 +246,22 @@ test("sync refreshes do not cancel an in-flight download or clear its message on
     },
   });
 
-  const renderTree = (rows: BlobInfo[]) => (
-    <WindowMenuProvider>
-      <ExplorerBlobBrowserPanel
-        blobStore={blobStore}
-        loadBlobInfo={async () => ({ rows, totalCount: rows.length })}
-        nodes={[]}
-        online={true}
-        onCancelBlobPick={() => undefined}
-        openDocumentInfoRoute={() => undefined}
-        route={{ blobId: "blob-image", storageKey: null }}
-        selectDocumentProjection={() => undefined}
-      />
-      <ToolbarActionObserver onActions={() => undefined} />
-    </WindowMenuProvider>
-  );
+  const renderTree = (rows: BlobInfo[]) =>
+    createWindowedBlobBrowserTree({
+      blobStore,
+      route: { blobId: "blob-image", storageKey: null },
+      rows,
+      withToolbarObserver: true,
+    });
 
-  const view = render(renderTree([createBlobRow()]));
+  const view = render(renderTree([createPhotoBlobRow()]));
   await view.findByAltText("photo.png");
 
   fireEvent.click(view.getByRole("button", { name: "Download" }));
 
   // Trigger a sync refresh with updated metadata while the download read is pending.
   view.rerender(
-    renderTree([createBlobRow({ updatedAt: "2026-05-17T00:20:00.000Z" })]),
+    renderTree([createPhotoBlobRow({ updatedAt: "2026-05-17T00:20:00.000Z" })]),
   );
   await act(async () => Promise.resolve());
 
@@ -348,7 +274,7 @@ test("sync refreshes do not cancel an in-flight download or clear its message on
 
   // Another sync refresh must not clear the message while on the same blob.
   view.rerender(
-    renderTree([createBlobRow({ updatedAt: "2026-05-17T00:25:00.000Z" })]),
+    renderTree([createPhotoBlobRow({ updatedAt: "2026-05-17T00:25:00.000Z" })]),
   );
   await act(async () => Promise.resolve());
   expect(view.getByText("Local bytes are unavailable.")).toBeTruthy();
@@ -360,30 +286,19 @@ test("missing blob detail preview recovers when sync hydrates bytes under the sa
   try {
     let availableBytes: BlobBytes | null = null;
     let readCount = 0;
-    const blobStore = createBlobStore({
+    const blobStore = createTestBlobStore({
       readBytes: async () => {
         readCount += 1;
         return availableBytes;
       },
     });
-    const renderTree = () => (
-      <WindowMenuProvider>
-        <ExplorerBlobBrowserPanel
-          blobStore={blobStore}
-          loadBlobInfo={async () => ({
-            rows: [createBlobRow()],
-            totalCount: 1,
-          })}
-          nodes={[]}
-          online={true}
-          onCancelBlobPick={() => undefined}
-          openDocumentInfoRoute={() => undefined}
-          route={{ blobId: "blob-image", storageKey: null }}
-          selectDocumentProjection={() => undefined}
-        />
-        <ToolbarActionObserver onActions={() => undefined} />
-      </WindowMenuProvider>
-    );
+    const renderTree = () =>
+      createWindowedBlobBrowserTree({
+        blobStore,
+        route: { blobId: "blob-image", storageKey: null },
+        rows: [createPhotoBlobRow()],
+        withToolbarObserver: true,
+      });
 
     const view = render(renderTree());
     await view.findByText("Local bytes are unavailable.");

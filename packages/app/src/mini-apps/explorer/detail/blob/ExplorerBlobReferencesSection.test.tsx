@@ -1,10 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
-import type {
-  BlobInfo,
-  BlobInfoDocumentReference,
-} from "@tearleads/client-sdk";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
-import { cleanup, render, within } from "@testing-library/react";
+import {
+  cleanup,
+  type RenderResult,
+  render,
+  within,
+} from "@testing-library/react";
+import {
+  createTestBlobReference,
+  createTestBlobRow,
+} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
+import {
+  mockExplorerFrameWidth,
+  mockExplorerLayout,
+  restoreAllLifo,
+} from "../../../../../test/helpers/explorer/layoutMockFixtures";
 import { EXPLORER_LABELS } from "../../labels";
 import { compactId } from "../compactId";
 import { BlobReferencesSection } from "./ExplorerBlobReferencesSection";
@@ -19,97 +28,34 @@ import { BlobReferencesSection } from "./ExplorerBlobReferencesSection";
  * document survives it.
  */
 
-const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.window ?? {},
-  "matchMedia",
-);
-const originalClientWidthDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.HTMLElement?.prototype ?? {},
-  "clientWidth",
-);
+const restorers: Array<() => void> = [];
 
 afterEach(() => {
   cleanup();
-  document.documentElement.removeAttribute("data-navigation-mode");
-
-  if (originalClientWidthDescriptor) {
-    Object.defineProperty(
-      HTMLElement.prototype,
-      "clientWidth",
-      originalClientWidthDescriptor,
-    );
-  }
-
-  if (originalMatchMediaDescriptor) {
-    Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
-  } else {
-    Reflect.deleteProperty(window, "matchMedia");
-  }
+  restoreAllLifo(restorers);
 });
-
-// happy-dom has no layout engine, so every clientWidth is 0 — which the fold
-// predicate reads as "not measured" and ignores. Stand in for the layout the
-// browser would do, which is the only way to exercise the width-driven fold
-// outside Playwright.
-function mockFrameWidth(width: number) {
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-    configurable: true,
-    get: () => width,
-  });
-}
-
-function mockRoutedLayout(tablet = false) {
-  document.documentElement.setAttribute("data-navigation-mode", "routed");
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: (query: string) => ({
-      addEventListener: () => undefined,
-      addListener: () => undefined,
-      dispatchEvent: () => false,
-      matches: query === ROUTED_TABLET_QUERY && tablet,
-      media: query,
-      onchange: null,
-      removeEventListener: () => undefined,
-      removeListener: () => undefined,
-    }),
-  });
-}
 
 const CONTAINER_ID = "550e8400-e29b-41d4-a716-446655440020";
 const LOCAL_ID = "550e8400-e29b-41d4-a716-446655440021";
 const SLOT_ID = "550e8400-e29b-41d4-a716-446655440022";
 
-const REFERENCE: BlobInfoDocumentReference = {
-  attachmentKind: "local",
-  blobId: "blob-1",
+const REFERENCE = createTestBlobReference({
   byteLength: 12,
   containerId: CONTAINER_ID,
-  createdAt: null,
-  documentId: "document-1",
-  documentKind: "note",
   documentTitle: "Roadmap notes",
   localId: LOCAL_ID,
-  mimeType: "text/plain",
   name: "example.txt",
   slotId: SLOT_ID,
-  storageKey: "storage-1",
   updatedAt: "2026-05-17T00:00:00.000Z",
-};
+});
 
-const BLOB: BlobInfo = {
-  blobId: "blob-1",
+const BLOB = createTestBlobRow({
   byteLength: 12,
-  createdAt: null,
-  documentCount: 1,
-  key: "blob:blob-1",
-  mimeType: "text/plain",
   name: "example.txt",
-  organizationId: null,
   referenceCount: 1,
   references: [REFERENCE],
-  storageKey: "storage-1",
   updatedAt: "2026-05-17T00:00:00.000Z",
-};
+});
 
 function renderReferences() {
   return render(
@@ -122,7 +68,7 @@ function renderReferences() {
   );
 }
 
-function getReferenceTable(view: ReturnType<typeof render>): HTMLElement {
+function getReferenceTable(view: RenderResult): HTMLElement {
   return view.getByRole("table", {
     name: EXPLORER_LABELS.blobBrowserReferencesHeading,
   });
@@ -144,7 +90,7 @@ const SECONDARY_LABEL = [
 ].join(" · ");
 
 test("document links fold onto two lines on phones", () => {
-  mockRoutedLayout();
+  restorers.push(mockExplorerLayout());
   const view = renderReferences();
   const table = getReferenceTable(view);
   const headerLines = table.querySelectorAll<HTMLElement>(
@@ -199,8 +145,10 @@ test("document links fold onto two lines on phones", () => {
 test("document links fold when their own frame is narrow", () => {
   // A desktop window squeezed narrow, or the panel beside a dragged-open
   // sidebar: the viewport is wide and windowed, but the frame is not.
-  document.documentElement.setAttribute("data-navigation-mode", "windowed");
-  mockFrameWidth(320);
+  restorers.push(
+    mockExplorerLayout({ navigationMode: "windowed" }),
+    mockExplorerFrameWidth(320),
+  );
   const table = getReferenceTable(renderReferences());
 
   expect(table.querySelector(".mini-app-compact-table-lines")).not.toBeNull();
@@ -210,8 +158,10 @@ test("document links fold when their own frame is narrow", () => {
 });
 
 test("document links show each document’s filename in a wide frame", () => {
-  document.documentElement.setAttribute("data-navigation-mode", "windowed");
-  mockFrameWidth(900);
+  restorers.push(
+    mockExplorerLayout({ navigationMode: "windowed" }),
+    mockExplorerFrameWidth(900),
+  );
   const view = renderReferences();
   const table = getReferenceTable(view);
   const frame = getFrame(table);
@@ -228,7 +178,7 @@ test("document links show each document’s filename in a wide frame", () => {
 });
 
 test("document links stay single-line on routed tablets", () => {
-  mockRoutedLayout(true);
+  restorers.push(mockExplorerLayout({ tablet: true }));
   const table = getReferenceTable(renderReferences());
 
   expect(table.querySelectorAll("thead th")).toHaveLength(5);

@@ -1,91 +1,37 @@
 import { afterEach, expect, test } from "bun:test";
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
-import {
-  useWindowBackActionValue,
-  WindowMenuProvider,
-} from "@tearleads/windowing";
+import type { BlobInfo } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  createSequentialBlobRows,
+  createWindowedBlobBrowserTree,
+  DEFAULT_BLOB_PICK_TARGET,
+} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import type { BlobPickTarget } from "../../../shared/blob-pick/BlobPickProvider";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
 
 afterEach(cleanup);
 
-// rowNumber % 2 === 0 → image/png, so blob-2 is an image and blob-1 is text.
-function createBlobRows(): BlobInfo[] {
-  return Array.from({ length: 2 }, (_, index) => {
-    const rowNumber = index + 1;
-    return {
-      blobId: `blob-${rowNumber}`,
-      byteLength: rowNumber,
-      createdAt: null,
-      documentCount: 1,
-      key: `blob:blob-${rowNumber}`,
-      mimeType: rowNumber % 2 === 0 ? "image/png" : "text/plain",
-      name: null,
-      organizationId: null,
-      referenceCount: 0,
-      references: [],
-      storageKey: `storage-${rowNumber}`,
-      updatedAt: `2026-05-17T00:0${index}:00.000Z`,
-    };
-  });
-}
-
-function createBlobStore(): BlobStore {
-  return {
-    deleteBytes: async () => undefined,
-    openByteSource: async () => null,
-    readBytes: async () => null,
-    writeByteSource: async () => undefined,
-    writeBytes: async () => undefined,
-  };
-}
-
-const PICK_TARGET: BlobPickTarget = {
-  containerId: "container-1",
-  localId: "local-document-1",
-  slotAccept: "image",
-  slotId: "front-image",
-  slotLabel: "Front Image",
-};
-
-function BackActionProbe() {
-  const backAction = useWindowBackActionValue();
-  return backAction ? (
-    <button
-      aria-label={backAction.label}
-      type="button"
-      onClick={backAction.onClick}
-    />
-  ) : null;
-}
-
-function renderPickPanel(overrides: {
-  loadBlobInfo?: () => Promise<{ rows: BlobInfo[]; totalCount: number }>;
-  onCancelBlobPick?: () => void;
-  onPickBlob?: (blob: BlobInfo) => void;
-  pickTarget?: BlobPickTarget;
-  rows?: BlobInfo[];
-}) {
-  const rows = overrides.rows ?? createBlobRows();
-  const loadBlobInfo =
-    overrides.loadBlobInfo ?? (async () => ({ rows, totalCount: rows.length }));
+function renderPickPanel(
+  overrides: {
+    loadBlobInfo?: () => Promise<{ rows: BlobInfo[]; totalCount: number }>;
+    onCancelBlobPick?: () => void;
+    onPickBlob?: (blob: BlobInfo) => void;
+    pickTarget?: BlobPickTarget;
+    rows?: BlobInfo[];
+  } = {},
+) {
   return render(
-    <WindowMenuProvider>
-      <ExplorerBlobBrowserPanel
-        blobStore={createBlobStore()}
-        loadBlobInfo={loadBlobInfo}
-        nodes={[]}
-        online={true}
-        onCancelBlobPick={overrides.onCancelBlobPick ?? (() => undefined)}
-        onPickBlob={overrides.onPickBlob ?? (() => undefined)}
-        openDocumentInfoRoute={() => undefined}
-        pickTarget={overrides.pickTarget ?? PICK_TARGET}
-        route={{ blobId: null, storageKey: null }}
-        selectDocumentProjection={() => undefined}
-      />
-      <BackActionProbe />
-    </WindowMenuProvider>,
+    createWindowedBlobBrowserTree({
+      ...(overrides.loadBlobInfo !== undefined
+        ? { loadBlobInfo: overrides.loadBlobInfo }
+        : {}),
+      ...(overrides.onCancelBlobPick !== undefined
+        ? { onCancelBlobPick: overrides.onCancelBlobPick }
+        : {}),
+      onPickBlob: overrides.onPickBlob ?? (() => undefined),
+      pickTarget: overrides.pickTarget ?? DEFAULT_BLOB_PICK_TARGET,
+      rows: overrides.rows ?? createSequentialBlobRows(2),
+      withBackProbe: true,
+    }),
   );
 }
 
@@ -129,7 +75,7 @@ test("pick mode disables non-image rows", async () => {
 
 test("a file slot picks PDFs as well as images and disables other files", async () => {
   const picked: BlobInfo[] = [];
-  const [textBlob, imageBlob] = createBlobRows();
+  const [textBlob, imageBlob] = createSequentialBlobRows(2);
   if (!textBlob || !imageBlob) throw new Error("missing blob rows");
   const pdfBlob: BlobInfo = {
     ...textBlob,
@@ -143,7 +89,7 @@ test("a file slot picks PDFs as well as images and disables other files", async 
       picked.push(blob);
     },
     pickTarget: {
-      ...PICK_TARGET,
+      ...DEFAULT_BLOB_PICK_TARGET,
       slotAccept: "image-or-pdf",
       slotLabel: "Policy Documents",
     },
@@ -187,7 +133,7 @@ test("pick mode toolbar Back abandons the pick", async () => {
 });
 
 test("pick mode loads blob info once instead of running a duplicate browse-mode loader", async () => {
-  const rows = createBlobRows();
+  const rows = createSequentialBlobRows(2);
   let calls = 0;
   const view = renderPickPanel({
     loadBlobInfo: async () => {
