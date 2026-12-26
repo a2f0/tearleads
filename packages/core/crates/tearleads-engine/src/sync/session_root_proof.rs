@@ -430,3 +430,7 @@ pub fn backfill_personal_root_proof_from_stored_manifests<S: StoragePort + ?Size
     upsert_personal_root_proof(storage, &proof)?;
     Ok(PersonalRootProofBackfill::Stored)
 }
+
+#[cfg(test)]
+#[path = "session_root_proof_tests.rs"]
+mod tests;

@@ -29,6 +29,7 @@ use super::{
 use crate::commands_session_root::get_organization_root_core;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
+use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
 use crate::tests_live_sync_fixtures::LiveActor;
 
 const ORIGIN: &str = "https://api.example";
@@ -180,15 +181,12 @@ fn a_forged_or_invalid_personal_root_proof_in_a_backup_is_refused() {
         None
     );
 
-    // 6. Proof signed by an enrolled device signer id (`device:<uuid>:<hash>`).
-    let device_actor = LiveActor::new(
-        77,
-        ORG_ID,
-        USER_ID,
-        &format!(
-            "device:11111111-1111-4111-8111-111111111111:{}",
-            "a".repeat(64)
-        ),
+    // 6. Proof signed by an enrolled device signer id (`device:<uuid>:<hash>`)
+    // using the exact same root keypair as `actor`, so only signerDeviceId fails.
+    let mut device_actor = actor.clone();
+    device_actor.author.signer_device_id = format!(
+        "device:11111111-1111-4111-8111-111111111111:{}",
+        "a".repeat(64)
     );
     assert_eq!(
         restore_and_ask(&|src| {
@@ -429,4 +427,62 @@ fn an_upgraded_install_backfills_its_personal_root_proof_and_restores_offline() 
             .as_deref(),
         Some(ROOT_ID)
     );
+}
+
+/// Covers transient backfill HTTP 500 backoff, device-key-signed personal root
+/// non-looping, and unavailable backfill not poisoning `rejected_reconcile_targets`.
+#[test]
+fn backfill_handles_http_500_cooldown_device_signed_root_and_unavailable() {
+    // 1. HTTP 500 backs off without failing the lane, then retries after cooldown.
+    let (host, _, actor) = device_with_root(Some(ROOT_ID));
+    let mut state = start_authed_engine(&host, &actor, true);
+    let res = replay_answer(&host, &mut state, 500, &json!({ "error": "down" }));
+    assert_eq!(res["lastLaneErrors"], json!({}), "500 must not fail lane");
+    assert_eq!(selected_root(&host, &state), None, "in retry cooldown");
+    host.advance_ms(60_000);
+    assert_eq!(
+        selected_root(&host, &state),
+        Some((ROOT_ID.to_owned(), true)),
+        "retries once cooldown ends"
+    );
+
+    // 2. Device-key-signed personal root verifies cleanly, writes no proof, and does not loop.
+    let (dev_host, mut state2, actor2) = device_with_root(Some(ROOT_ID));
+    let mut dev_signer = LiveActor::new(77, ORG_ID, USER_ID, "device-other");
+    dev_signer.target = actor2.target.clone();
+    install_credentials_with_extra_signer(&dev_host, &mut state2, &actor2, &dev_signer);
+    let dev_root =
+        build_container_fixture(&mut HostRng::new(&dev_host), ORG_ID, ROOT_ID, &dev_signer);
+    let reply = replay_answer(
+        &dev_host,
+        &mut state2,
+        200,
+        &projection_batch(ORG_ID, &[&dev_root]),
+    );
+    assert_eq!(reply["lastLaneErrors"], json!({}));
+    assert_eq!(
+        get_personal_root_proof(&mut HostStoragePort::new(&dev_host), ORG_ID, ROOT_ID).unwrap(),
+        None
+    );
+    assert_eq!(selected_root(&dev_host, &state2), None, "must not loop");
+
+    // 3. Unavailable backfill (404) settles backfill without blocking select_fold.
+    let (unavail_host, _, actor3) = device_with_root(Some(ROOT_ID));
+    let mut state3 = start_authed_engine(&unavail_host, &actor3, true);
+    let _ = replay_answer(
+        &unavail_host,
+        &mut state3,
+        404,
+        &json!({ "error": "missing" }),
+    );
+    assert!(
+        state3
+            .sync
+            .as_ref()
+            .unwrap()
+            .rejected_reconcile_targets
+            .is_empty(),
+        "unavailable backfill must not poison rejected_reconcile_targets"
+    );
+    assert_eq!(selected_root(&unavail_host, &state3), None);
 }

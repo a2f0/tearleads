@@ -7,15 +7,19 @@ use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intents::LocalIntentRecord;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::local_root_reconcile::is_personal_root;
 use tearleads_engine::sync::session_root::{
-    PersonalRootProofBackfill, RootAuthority, backfill_personal_root_proof_from_stored_manifests,
-    keep_known_organization_root, own_identity_is_pinned, record_refused_root,
+    RootAuthority, keep_known_organization_root, own_identity_is_pinned, record_refused_root,
 };
 
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_intent_reconcile::listed_group_names_roots;
 use crate::sync_runtime::WasmSyncRuntime;
+
+#[path = "sync_root_proof_backfill.rs"]
+mod proof_backfill;
+
+pub(crate) use self::proof_backfill::root_proof_backfill_key;
+use self::proof_backfill::select_personal_root_proof_backfill;
 
 /// Work item executed on the structural `LocalIntents` replay lane.
 #[derive(Debug)]
@@ -61,7 +65,7 @@ pub(crate) fn is_local_only_root(ctr: &ContainerRecord) -> bool {
         && ctr.organization_id.is_empty()
 }
 
-fn is_remote_root(ctr: &ContainerRecord) -> bool {
+pub(super) fn is_remote_root(ctr: &ContainerRecord) -> bool {
     ctr.parent_id.is_none()
         && has_no_slot(ctr)
         && ctr.server_created_at.is_some()
@@ -161,13 +165,10 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         else {
             continue;
         };
-        let waits_until = runtime
-            .adoption_retry_until_ms(&root.id)
-            .filter(|until| now_ms < *until);
-        let Some(until) = waits_until else {
-            return Ok(Some(work));
-        };
-        *retry_at_ms = Some(retry_at_ms.map_or(until, |earlier| earlier.min(until)));
+        if waits_retry_cooldown(runtime, &root.id, now_ms, retry_at_ms) {
+            continue;
+        }
+        return Ok(Some(work));
     }
     select_personal_root_proof_backfill(
         runtime,
@@ -180,78 +181,20 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
     )
 }
 
-pub(crate) fn root_proof_backfill_key(organization_id: &str, root_id: &str) -> String {
-    format!("{organization_id}\0{root_id}")
-}
-
-/// Backfills `personal_root_proofs` for an already-verified personal root on an
-/// upgraded install, first locally from stored manifests (zero network) and
-/// otherwise via one low-priority `VerifyOrganizationRoot` read.
-fn select_personal_root_proof_backfill<S: StoragePort + ?Sized>(
+pub(super) fn waits_retry_cooldown(
     runtime: &WasmSyncRuntime,
-    storage: &mut S,
-    all: &[ContainerRecord],
-    names_roots: &StringSet,
-    user_id: &str,
+    root_id: &str,
     now_ms: u64,
     retry_at_ms: &mut Option<u64>,
-) -> Result<Option<ReplayWorkItem>, SyncError> {
-    let api_origin = &runtime.engine.config().api_origin;
-    let now_iso = format_epoch_ms_iso(now_ms);
-    for c in all {
-        let key = root_proof_backfill_key(&c.organization_id, &c.id);
-        if !is_remote_root(c)
-            || names_roots.contains(&c.id)
-            || !is_personal_root(&c.organization_id, &c.id)
-            || runtime
-                .engine
-                .is_organization_sync_blocked(&c.organization_id)
-            || runtime.is_refused_target(&c.organization_id, &c.id, true)
-            || runtime
-                .attempted_root_proof_backfills
-                .borrow()
-                .contains(&key)
-        {
-            continue;
-        }
-        let known = keep_known_organization_root(
-            storage,
-            api_origin,
-            &c.organization_id,
-            RootAuthority::Owner(user_id),
-        )?;
-        if known.as_deref() != Some(c.id.as_str()) {
-            continue;
-        }
-        if backfill_personal_root_proof_from_stored_manifests(
-            storage,
-            api_origin,
-            &c.organization_id,
-            &c.id,
-            user_id,
-            &now_iso,
-        )? != PersonalRootProofBackfill::BirthEventMissing
-        {
-            let _ = runtime
-                .attempted_root_proof_backfills
-                .borrow_mut()
-                .insert(key);
-            continue;
-        }
-        let waits_until = runtime
-            .adoption_retry_until_ms(&c.id)
-            .filter(|until| now_ms < *until);
-        let Some(until) = waits_until else {
-            return Ok(Some(ReplayWorkItem::VerifyOrganizationRoot {
-                root_id: c.id.clone(),
-                organization_id: c.organization_id.clone(),
-                own: true,
-                backfill: true,
-            }));
-        };
-        *retry_at_ms = Some(retry_at_ms.map_or(until, |earlier| earlier.min(until)));
-    }
-    Ok(None)
+) -> bool {
+    let Some(until) = runtime
+        .adoption_retry_until_ms(root_id)
+        .filter(|t| now_ms < *t)
+    else {
+        return false;
+    };
+    *retry_at_ms = Some(retry_at_ms.map_or(until, |earlier| earlier.min(until)));
+    true
 }
 
 fn only_remote_root<'a>(
@@ -395,7 +338,12 @@ impl WasmSyncRuntime {
 
     /// A folder refused as the user's own can still be the root of an organization
     /// that somebody else founded, so each rule has refusals of its own.
-    fn is_refused_target(&self, organization_id: &str, container_id: &str, own: bool) -> bool {
+    pub(super) fn is_refused_target(
+        &self,
+        organization_id: &str,
+        container_id: &str,
+        own: bool,
+    ) -> bool {
         self.rejected_reconcile_targets
             .iter()
             .any(|(organization, target, as_own)| {
@@ -469,11 +417,21 @@ impl WasmSyncRuntime {
             }
             _ => return Ok(()),
         };
+        if matches!(
+            work,
+            ReplayWorkItem::VerifyOrganizationRoot { backfill: true, .. }
+        ) && text("refusalCode").is_none()
+        {
+            let _ = self
+                .attempted_root_proof_backfills
+                .get_mut()
+                .insert(root_proof_backfill_key(organization_id, refused_id));
+            return Ok(());
+        }
         let own = !matches!(
             work,
             ReplayWorkItem::VerifyOrganizationRoot { own: false, .. }
         );
-        // The same folder may well be the root of another organization.
         let entry = (organization_id.to_owned(), refused_id.to_owned(), own);
         if !self.rejected_reconcile_targets.contains(&entry) {
             self.rejected_reconcile_targets.push(entry);
@@ -481,7 +439,6 @@ impl WasmSyncRuntime {
         if !is_served_root {
             return Ok(());
         }
-        // Without a code the folder was only out of reach, which proves nothing.
         let Some(code) = text("refusalCode") else {
             return Ok(());
         };
