@@ -419,3 +419,65 @@ test("a double-tap zooms the point it lands on", () => {
   tap(stage, { pointerId: 1, timeStamp: 120 });
   expect(image.style.transform).toBe("translate(0px, 0px) scale(3)");
 });
+
+function dispatchTab(shiftKey = false): boolean {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+    shiftKey,
+  });
+  document.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test("screen image viewer traps Tab inside enabled toolbar buttons and recovers from body", () => {
+  const { view } = renderViewer({ onDownload: () => undefined });
+  const zoomIn = view.getByRole("button", { name: "Zoom in" });
+  const close = view.getByRole("button", { name: "Close" });
+  expect(document.activeElement).toBe(close);
+  expect(dispatchTab()).toBe(true);
+  expect(document.activeElement).toBe(zoomIn);
+  expect(dispatchTab(true)).toBe(true);
+  expect(document.activeElement).toBe(close);
+  close.blur();
+  expect(dispatchTab()).toBe(true);
+  expect(document.activeElement).toBe(zoomIn);
+});
+
+test("pane image viewer recovers body and covered-pane Tab while leaving nav rail native", () => {
+  const navRail = document.createElement("button");
+  document.body.append(navRail);
+  const { pane, view } = renderRoutedViewer("tablet");
+  const covered = document.createElement("button");
+  pane.prepend(covered);
+  const zoomIn = view.getByRole("button", { name: "Zoom in" });
+  const close = view.getByRole("button", { name: "Close" });
+  try {
+    expect(dispatchTab()).toBe(true);
+    expect(document.activeElement).toBe(zoomIn);
+    // Focus dropped to body (e.g. after Zoom out disables) or inside covered pane recovers into viewer.
+    zoomIn.blur();
+    expect(dispatchTab(true)).toBe(true);
+    expect(document.activeElement).toBe(close);
+    covered.focus();
+    expect(dispatchTab()).toBe(true);
+    expect(document.activeElement).toBe(zoomIn);
+    // Nav rail outside the pane stays operable.
+    navRail.focus();
+    expect(dispatchTab()).toBe(false);
+    expect(document.activeElement).toBe(navRail);
+  } finally {
+    pane.remove();
+    navRail.remove();
+  }
+});
+
+test("windowed image viewer is non-modal and leaves Tab native", () => {
+  const { overlayHost } = renderWindowedViewer();
+  try {
+    expect(dispatchTab()).toBe(false);
+  } finally {
+    overlayHost.remove();
+  }
+});
