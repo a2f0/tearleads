@@ -22,6 +22,7 @@ const PRECACHE_EXTENSIONS = new Set([
   ".woff2",
 ]);
 const REQUIRED_PRECACHE_URLS = [
+  "/boot-recovery.js",
   `/pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `/pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `/pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,

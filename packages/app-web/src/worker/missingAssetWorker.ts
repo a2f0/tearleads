@@ -36,6 +36,17 @@ export default {
     if (request.headers.get("accept")?.includes("text/html")) {
       return env.ASSETS.fetch(request);
     }
+    const { pathname } = new URL(request.url);
+    console.warn(
+      JSON.stringify({
+        event: "missing_asset",
+        method: request.method,
+        pathname,
+        secFetchDest: request.headers.get("sec-fetch-dest"),
+        secFetchMode: request.headers.get("sec-fetch-mode"),
+        status: 404,
+      }),
+    );
     return new Response(null, {
       status: 404,
       headers: { "cache-control": "no-store" },

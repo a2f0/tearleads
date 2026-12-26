@@ -10,17 +10,25 @@ test("production build resolves React packages in production mode", () => {
 
 test("production build renders and links brand images before precaching", () => {
   const steps = packageJson.scripts.build.split(" && ");
+  const buildApp = steps.findIndex((step) =>
+    step.includes("bun scripts/buildApp.ts"),
+  );
   const images = steps.indexOf("agent-tool --repo ../.. images build app-web");
   const links = steps.indexOf("bun scripts/injectFaviconLinks.ts");
   const tierTags = steps.indexOf("bun scripts/injectTierMeta.ts");
+  const bootRecovery = steps.indexOf("bun scripts/injectBootRecovery.ts");
   const precache = steps.indexOf("bun scripts/buildServiceWorker.ts");
+  expect(buildApp).toBeGreaterThan(-1);
   expect(images).toBeGreaterThan(
     steps.indexOf("bun scripts/buildStaticAssets.ts"),
   );
   expect(links).toBeGreaterThan(0);
-  // The precached shell must be the tier's final document.
+  // The precached shell must be the tier's final document with boot recovery.
   expect(tierTags).toBeGreaterThan(0);
-  expect(precache).toBeGreaterThan(Math.max(images, links, tierTags));
+  expect(bootRecovery).toBeGreaterThan(buildApp);
+  expect(precache).toBeGreaterThan(
+    Math.max(images, links, tierTags, bootRecovery),
+  );
 });
 
 test("app-web deploy builds against the websocket events endpoint", async () => {

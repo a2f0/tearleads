@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import missingAssetWorker from "../src/worker/missingAssetWorker";
 
 const shell = "<!doctype html><title>Tearleads</title>";
@@ -22,45 +23,118 @@ async function serve(path: string, headers: Record<string, string>) {
 }
 
 test("a missing asset is a non-cacheable 404, never the app shell", async () => {
-  for (const [path, headers] of [
-    // The entry module script after a deploy.
-    [
-      "/chunk-vvvh3yfx.js",
-      { accept: "*/*", "sec-fetch-dest": "script", "sec-fetch-mode": "cors" },
-    ],
-    // The service worker precaching the chunk.
-    [
-      "/chunk-vvvh3yfx.js",
-      { accept: "*/*", "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" },
-    ],
-    // A stylesheet, which accepts anything but does not ask for HTML.
-    [
-      "/chunk-p0hgvq9g.css",
-      { accept: "text/css,*/*;q=0.1", "sec-fetch-dest": "style" },
-    ],
-  ] as const) {
-    const { assetRequests, response } = await serve(path, headers);
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    for (const [path, headers, expectedDest, expectedMode] of [
+      // The entry module script after a deploy.
+      [
+        "/chunk-vvvh3yfx.js",
+        { accept: "*/*", "sec-fetch-dest": "script", "sec-fetch-mode": "cors" },
+        "script",
+        "cors",
+      ],
+      // The service worker precaching the chunk.
+      [
+        "/chunk-vvvh3yfx.js",
+        { accept: "*/*", "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" },
+        "empty",
+        "cors",
+      ],
+      // A stylesheet, which accepts anything but does not ask for HTML.
+      [
+        "/chunk-p0hgvq9g.css",
+        { accept: "text/css,*/*;q=0.1", "sec-fetch-dest": "style" },
+        "style",
+        null,
+      ],
+    ] as const) {
+      warn.mockClear();
+      const { assetRequests, response } = await serve(path, headers);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.text()).toBe("");
+      expect(assetRequests).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(warn.mock.calls[0]?.[0]))).toEqual({
+        event: "missing_asset",
+        method: "GET",
+        pathname: path,
+        secFetchDest: expectedDest,
+        secFetchMode: expectedMode,
+        status: 404,
+      });
+    }
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("missing asset 404 logs strip query parameters and contain no PII", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { response } = await serve(
+      "/chunk-vvvh3yfx.js?token=secret-token&user=alice@example.com",
+      {
+        accept: "*/*",
+        cookie: "session=top-secret",
+        "sec-fetch-dest": "script",
+        "sec-fetch-mode": "cors",
+      },
+    );
     expect(response.status).toBe(404);
-    expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.text()).toBe("");
-    expect(assetRequests).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const raw = String(warn.mock.calls[0]?.[0]);
+    expect(raw).not.toContain("secret-token");
+    expect(raw).not.toContain("alice@example.com");
+    expect(raw).not.toContain("top-secret");
+    expect(raw).not.toContain("?");
+    expect(JSON.parse(raw)).toEqual({
+      event: "missing_asset",
+      method: "GET",
+      pathname: "/chunk-vvvh3yfx.js",
+      secFetchDest: "script",
+      secFetchMode: "cors",
+      status: 404,
+    });
+  } finally {
+    warn.mockRestore();
   }
 });
 
 test("a client route opens even when its request is not marked as a navigation", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
   const accept = "text/html,application/xhtml+xml,*/*;q=0.8";
-  for (const headers of [
-    // Firefox forwarding a service worker's fetch(event.request).
-    { accept, "sec-fetch-dest": "empty", "sec-fetch-mode": "same-origin" },
-    // A browser without Fetch Metadata.
-    { accept },
-  ]) {
-    const { assetRequests, response } = await serve(
-      "/app/org-manager/billing",
-      headers,
-    );
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe(shell);
-    expect(assetRequests).toEqual(["/app/org-manager/billing"]);
+  try {
+    for (const headers of [
+      // Firefox forwarding a service worker's fetch(event.request).
+      { accept, "sec-fetch-dest": "empty", "sec-fetch-mode": "same-origin" },
+      // A browser without Fetch Metadata.
+      { accept },
+    ]) {
+      const { assetRequests, response } = await serve(
+        "/app/org-manager/billing",
+        headers,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(shell);
+      expect(assetRequests).toEqual(["/app/org-manager/billing"]);
+    }
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
   }
 });
+
+test.each(["wrangler.app.jsonc", "wrangler.demo.jsonc"] as const)(
+  "%s enables Workers Observability",
+  async (filename) => {
+    const raw = await readFile(
+      new URL(`../${filename}`, import.meta.url),
+      "utf8",
+    );
+    const config = Bun.JSONC.parse(raw) as {
+      observability?: { enabled?: boolean };
+    };
+    expect(config.observability).toEqual({ enabled: true });
+  },
+);

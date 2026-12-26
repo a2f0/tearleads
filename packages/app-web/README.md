@@ -93,14 +93,52 @@ bun run --cwd packages/app-web build
 packages/app-web/scripts/deployAppWeb.sh staging   # or prod
 ```
 
-`build` writes `dist/`, its static assets, brand images, tier metadata, and the
-service worker. [`deployAppWeb.sh`](scripts/deployAppWeb.sh) builds the app and
-demo variants for the tier and publishes `tearleads-app-<tier>` and
-`tearleads-demo-<tier>`; the tier's edge Terraform stack attaches the hostnames.
-It also downloads the [page core](#the-page-core) and the [engine](#the-engine)
-that the live site names and publishes them again beside the new ones, for pages
-that loaded just before the deploy. If a download fails, the script warns and
-goes on. To roll back, deploy an earlier commit.
+`build` writes `dist/`, its static assets, brand images, tier metadata,
+`/boot-recovery.js`, and the service worker.
+[`deployAppWeb.sh`](scripts/deployAppWeb.sh) builds the app and demo variants
+for the tier and publishes `tearleads-app-<tier>` and `tearleads-demo-<tier>`;
+the tier's edge Terraform stack attaches the hostnames.
+
+To prevent asset version skew during rollouts, `deployAppWeb.sh` uses a
+two-step publish with full hashed-asset retention:
+
+1. **Retain live assets**: Before publishing, it fetches the live release's
+   `sw.js` and `/` into a temporary directory, checks that live HTML and
+   `PRECACHE_URLS` name the same entry chunk, and downloads every live
+   versioned asset (`chunk-*.{js,css}`, `bundled-icons-*.json`,
+   `tearleads-core-*.wasm`, `engine/*/*`, and `pdfjs/*`) not already in the new
+   build, rejecting empty, non-WASM, or HTML-spoofed responses.
+2. **Pre-warm (Step 1)**: When the live snapshot is consistent and the new
+   build introduces a new hashed asset, it publishes the new and retained live
+   hashed assets under the live `index.html` and `sw.js`, polls the new entry
+   chunk until HTTP `200`, and waits a settle period
+   (`APP_WEB_SETTLE_SECONDS`, default 5s). If polling times out, it exits
+   non-zero before Step 2 so the live release stays intact. Fresh tiers or
+   inconsistent live snapshots warn and fall back to Step 2.
+3. **Flip (Step 2)**: It restores the new `index.html` and `sw.js` beside the
+   retained live hashed assets, publishes both variants, and purges the
+   Cloudflare cache for the tier's hostnames.
+
+As a client-side safety net, [`injectBootRecovery.ts`](scripts/injectBootRecovery.ts)
+emits `/boot-recovery.js` (`Cache-Control: no-cache`, precached by `sw.js`) and
+links it with `<script defer src="/boot-recovery.js"></script>`. If the entry
+module fails to execute (so [`processEnvShim.ts`](src/processEnvShim.ts) never
+sets `__tearleadsEntryLoaded`), `/boot-recovery.js` waits 2 seconds and reloads
+once via `sessionStorage`; on a second failure or restricted storage, it renders
+an inline-styled `role="alert"` fallback with a **Try again** button instead of
+looping.
+
+Both [`wrangler.app.jsonc`](wrangler.app.jsonc) and
+[`wrangler.demo.jsonc`](wrangler.demo.jsonc) enable Workers Observability, and
+[`missingAssetWorker.ts`](src/worker/missingAssetWorker.ts) logs one non-PII
+JSON warning per missing-asset 404 (query string stripped). Alert on deploy
+skew in Cloudflare Workers Observability with:
+
+```text
+event = "missing_asset" AND status = 404 AND pathname STARTS_WITH "/chunk-"
+```
+
+To roll back, deploy an earlier commit.
 The full tier deployments
 ([`scripts/deploy/deployStaging.sh`](../../scripts/deploy/deployStaging.sh),
 [`scripts/deploy/deployProduction.sh`][file-1]) include it, after preparing

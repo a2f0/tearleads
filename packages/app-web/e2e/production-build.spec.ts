@@ -229,7 +229,9 @@ for (const variant of ["app", "demo"]) {
     test("starts and reloads offline", async ({ context, page }) => {
       test.setTimeout(90_000);
       const html = await readFile(join(site.distDir, "index.html"), "utf8");
-      const script = html.match(/<script[^>]+src="([^"]+\.js)"/)?.[1];
+      const script = html.match(
+        /<script\b(?=[^>]*\btype="module")[^>]*\bsrc="([^"]+\.js)"/,
+      )?.[1];
       expect(script).toBeDefined();
       const bundle = await readFile(join(site.distDir, script ?? ""), "utf8");
       // A missing production gate tree-shakes CT out of the emitted entry.
