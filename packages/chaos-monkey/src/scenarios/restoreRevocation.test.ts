@@ -31,14 +31,15 @@ async function undoByRestore(action: () => Promise<void>): Promise<void> {
   await restoreDatabase(backup);
 }
 
-async function reapplyFromFreshInstall(
-  current: World,
-  alice: User,
-  bobDevice: Device,
-  document: SharedDocument,
-  reapply: (fresh: Device) => Promise<void>,
-  writtenText: string,
-): Promise<void> {
+async function reapplyFromFreshInstall(input: {
+  readonly alice: User;
+  readonly bobDevice: Device;
+  readonly current: World;
+  readonly document: SharedDocument;
+  readonly reapply: (fresh: Device) => Promise<void>;
+  readonly writtenText: string;
+}): Promise<void> {
+  const { alice, bobDevice, current, document, reapply, writtenText } = input;
   const laptop = await current.newDevice(alice);
   await reapply(laptop);
   await current.editDocument(alice, document, writtenText, laptop);
@@ -59,9 +60,9 @@ test("gap (#3625): a restore that undoes a revocation strands the revoking devic
   await undoByRestore(() => current.revoke(alice, folder, bob));
 
   await expect(
-    world.editDocument(alice, document, "seed\nafter restore\n"),
+    current.editDocument(alice, document, "seed\nafter restore\n"),
   ).rejects.toThrow(STALE_MANIFEST);
-  await expect(world.revoke(alice, folder, bob)).rejects.toThrow(
+  await expect(current.revoke(alice, folder, bob)).rejects.toThrow(
     STALE_MANIFEST,
   );
   expect(incidentCodes(aliceDevice)).toEqual(
@@ -82,9 +83,9 @@ test("gap (#3625): a restore that undoes a revocation discloses new writes to th
     await sharedFolder(current);
   await undoByRestore(() => current.revoke(alice, folder, bob));
 
-  const laptop = await world.newDevice(alice);
-  await world.editDocument(alice, document, "seed\nafter restore\n", laptop);
-  expect(await readText(bobDevice, world.documentRef(document))).toBe(
+  const laptop = await current.newDevice(alice);
+  await current.editDocument(alice, document, "seed\nafter restore\n", laptop);
+  expect(await readText(bobDevice, current.documentRef(document))).toBe(
     "seed\nafter restore\n",
   );
   expect(incidentCodes(laptop)).toEqual([]);
@@ -105,7 +106,7 @@ test("gap (#3625): a restore that undoes a group removal strands the removing de
   await expect(
     aliceDevice.sdk.organizations.loadDirectoryAndGroups(),
   ).rejects.toThrow(STALE_PRINCIPAL);
-  await expect(world.removeFromGroup(alice, group, bob)).rejects.toThrow(
+  await expect(current.removeFromGroup(alice, group, bob)).rejects.toThrow(
     STALE_PRINCIPAL,
   );
   expect(incidentCodes(aliceDevice)).toContain(
@@ -126,14 +127,14 @@ test("gap (#3625): a fresh install re-applies an undone revocation and the origi
     await sharedFolder(current);
   await undoByRestore(() => current.revoke(alice, folder, bob));
 
-  await reapplyFromFreshInstall(
-    current,
+  await reapplyFromFreshInstall({
     alice,
     bobDevice,
+    current,
     document,
-    (laptop) => current.revoke(alice, folder, bob, laptop),
-    "seed\nre-revoked\n",
-  );
+    reapply: (laptop) => current.revoke(alice, folder, bob, laptop),
+    writtenText: "seed\nre-revoked\n",
+  });
   await expect(
     current.editDocument(alice, document, "seed\nfrom the old device\n"),
   ).rejects.toThrow(CONFLICTING_MANIFEST);
@@ -165,14 +166,14 @@ test("gap (#3625): a fresh install re-applies an undone group removal and the or
 
   await undoByRestore(() => current.removeFromGroup(alice, group, bob));
 
-  await reapplyFromFreshInstall(
-    current,
+  await reapplyFromFreshInstall({
     alice,
     bobDevice,
-    groupDoc,
-    (laptop) => current.removeFromGroup(alice, group, bob, laptop),
-    "seed\nre-removed\n",
-  );
+    current,
+    document: groupDoc,
+    reapply: (laptop) => current.removeFromGroup(alice, group, bob, laptop),
+    writtenText: "seed\nre-removed\n",
+  });
 
   // Re-applying the removal forks the group's policy history at the version
   // the original device checkpointed, stranding both folder writes and group

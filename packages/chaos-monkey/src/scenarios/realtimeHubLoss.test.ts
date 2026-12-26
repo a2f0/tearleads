@@ -54,6 +54,7 @@ async function waitForRealtimeAcknowledged(
     label,
     timeoutMs,
   );
+  await device.idle();
 }
 
 async function localDocumentText(
@@ -87,15 +88,34 @@ async function withObservedSyncTraces(
   device: Device,
   run: (traces: readonly string[]) => Promise<void>,
 ): Promise<void> {
+  if (!device.engine.onSyncTrace) {
+    throw device.failure("engine does not expose onSyncTrace");
+  }
   const traces: string[] = [];
-  const unsubscribe = device.engine.onSyncTrace?.((message) => {
+  const unsubscribe = device.engine.onSyncTrace((message) => {
     traces.push(message);
   });
   try {
     await run(traces);
   } finally {
-    unsubscribe?.();
+    unsubscribe();
   }
+}
+
+async function dropHubAndWaitForClose(
+  traces: readonly string[],
+  label: string,
+): Promise<void> {
+  expect(dropRealtimeHub()).toBeGreaterThanOrEqual(1);
+  await until(
+    () => traces.some((message) => message.includes("code=1012")),
+    label,
+  );
+}
+
+function documentSyncRequests(device: Device, documentId: string) {
+  const path = `/documents/${documentId}/sync`;
+  return device.transport.history.filter((entry) => entry.path === path);
 }
 
 async function editAndWaitForUpdateHint(
@@ -291,9 +311,9 @@ test("after a key-value store wipe and realtime hub restart, devices renew sessi
 // Automatic engine reconnect & backoff loop: without any manual socket
 // management, the live sync engine (`CoLocatedRustSyncEffectRunner` +
 // `WasmSyncRuntime`) observes the `1012` close on a `RealtimeHub` wipe, backs
-// off across a transient ticket failure, mints a fresh `/events/ticket`,
-// reconnects, re-declares interest (dropping folders revoked during the
-// outage), and resumes live-hint-driven pulls automatically.
+// off across transient `POST /auth/ws-ticket` `503` failures, mints a fresh
+// ticket, reconnects, re-declares interest (dropping folders revoked during
+// the outage), and resumes live-hint-driven pulls automatically.
 test("the live sync engine automatically reconnects with backoff and resumes hints after a realtime hub restart", async () => {
   const current = await World.create();
   world = current;
@@ -330,13 +350,17 @@ test("the live sync engine automatically reconnects with backoff and resumes hin
       "Bob's engine to pull pre-wipe live edit via automatic WebSocket hint",
     );
 
+    // Keep rejecting `/auth/ws-ticket` with `503` until both the revocation
+    // completes and at least one backoff failure has been served, guaranteeing
+    // the revocation lands before interest re-declaration.
     const ticketsBefore = ticketRequests(bobDevice).length;
-    let transientTicketFailures = 1;
+    let ticketOutageActive = true;
+    let outageResponses = 0;
     bobDevice.transport.overrideResponses(
       ({ method, path }) => method === "POST" && path === "/auth/ws-ticket",
       () => {
-        if (transientTicketFailures > 0) {
-          transientTicketFailures -= 1;
+        if (ticketOutageActive) {
+          outageResponses += 1;
           return Response.json(
             { error: "Temporary ticket outage" },
             { status: 503 },
@@ -346,15 +370,18 @@ test("the live sync engine automatically reconnects with backoff and resumes hin
       },
     );
 
-    expect(dropRealtimeHub()).toBeGreaterThanOrEqual(1);
-    await until(
-      () => traces.some((message) => message.includes("code=1012")),
+    await dropHubAndWaitForClose(
+      traces,
       "Bob's engine to observe WebSocket close code 1012",
     );
 
-    // Revoke `revokedFolder` and write during the reconnect window.
     await current.revoke(alice, revokedFolder, bob);
     await current.editDocument(alice, revokedDoc, "revoked v2\n");
+    await until(
+      () => outageResponses >= 1,
+      "Bob's engine to hit at least one 503 ticket failure during backoff",
+    );
+    ticketOutageActive = false;
 
     // Backoff retries past the 503 ticket failure, mints a fresh 200 ticket,
     // and returns to `acknowledged` automatically.
@@ -374,23 +401,32 @@ test("the live sync engine automatically reconnects with backoff and resumes hin
       "Bob's engine to back off past 503, mint a fresh ticket, and reconnect",
       20_000,
     );
+    // Let reconnect catch-up settle so the next edit is delivered only by hint.
+    await bobDevice.idle();
 
+    const revokedSyncsBefore = documentSyncRequests(
+      bobDevice,
+      revokedDoc.documentId,
+    ).length;
+    await current.editDocument(alice, revokedDoc, "revoked v3\n");
     await current.editDocument(
       alice,
       document,
       "seed\nlive before hub wipe\nlive after engine reconnect\n",
     );
-    await current.editDocument(alice, revokedDoc, "revoked v3\n");
     await waitForLocalText(
       bobDevice,
       document.documentId,
       "seed\nlive before hub wipe\nlive after engine reconnect\n",
       "Bob's engine to pull post-reconnect edit via automatic live hint",
     );
-    expect(await localDocumentText(bobDevice, revokedDoc.documentId)).toBe(
-      "revoked v1\n",
+    await bobDevice.idle();
+    // Fresh hub dropped interest for `revokedFolder` on reconnect, so Alice's
+    // post-reconnect edit triggers no hint-driven sync for `revokedDoc`.
+    expect(documentSyncRequests(bobDevice, revokedDoc.documentId).length).toBe(
+      revokedSyncsBefore,
     );
-    expect(await readText(bobDevice, current.documentRef(revokedDoc))).toBe(
+    expect(await localDocumentText(bobDevice, revokedDoc.documentId)).toBe(
       "revoked v1\n",
     );
     expectNoSecurityIncidents(current);
@@ -417,10 +453,8 @@ test("the live sync engine renews its session and automatically reconnects after
     const ticketsBefore = ticketRequests(bobDevice).length;
     const loginsBefore = authVerifyRequests(bobDevice).length;
     wipeKeyValueStore();
-    expect(dropRealtimeHub()).toBeGreaterThanOrEqual(1);
-
-    await until(
-      () => traces.some((message) => message.includes("code=1012")),
+    await dropHubAndWaitForClose(
+      traces,
       "Bob's engine to observe WebSocket close code 1012 after combined wipe",
     );
     await until(
@@ -437,6 +471,7 @@ test("the live sync engine renews its session and automatically reconnects after
       "Bob's engine to renew its session and reconnect",
       20_000,
     );
+    await bobDevice.idle();
 
     await current.editDocument(
       alice,
