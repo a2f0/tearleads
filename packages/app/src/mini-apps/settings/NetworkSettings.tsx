@@ -1,9 +1,10 @@
 import { useSuppressWindowToolbar } from "@tearleads/windowing";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { MiniAppCheckbox } from "../../components/mini-app/MiniAppLayout";
 import { networkModeOptions } from "../../components/shared/networkModeOptions";
 import { useNetworkState } from "../../providers/api/useNetworkState";
 import { useBackgroundSync } from "../../providers/host/useBackgroundSync";
+import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 
 function backgroundSyncDescription(
   status: "disabled" | "enabled" | "blocked-by-pin",
@@ -23,9 +24,24 @@ export function NetworkSettings() {
   const name = useId();
   const backgroundSyncSwitchId = useId();
   const backgroundSyncNoteId = useId();
+  const [toggleError, setToggleError] = useState<string | null>(null);
   const { mode, setNetworkMode } = useNetworkState();
   const backgroundSync = useBackgroundSync();
   const backgroundSyncChecked = backgroundSync.state.status === "enabled";
+
+  const handleBackgroundSyncToggle = async (nextEnabled: boolean) => {
+    setToggleError(null);
+    try {
+      await backgroundSync.setEnabled(nextEnabled);
+    } catch (error: unknown) {
+      const message = unknownErrorMessage(error).trim();
+      setToggleError(
+        message.length > 0
+          ? message
+          : "Could not update background sync setting.",
+      );
+    }
+  };
 
   return (
     <>
@@ -57,9 +73,9 @@ export function NetworkSettings() {
               checked={backgroundSyncChecked}
               disabled={backgroundSync.pinCodeEnabled}
               id={backgroundSyncSwitchId}
-              onChange={(event) =>
-                void backgroundSync.setEnabled(event.currentTarget.checked)
-              }
+              onChange={(event) => {
+                void handleBackgroundSyncToggle(event.currentTarget.checked);
+              }}
               role="switch"
             />
             Sync in background
@@ -70,6 +86,11 @@ export function NetworkSettings() {
               backgroundSync.pinCodeEnabled,
             )}
           </p>
+          {toggleError && (
+            <p className="app-settings-error" role="alert">
+              {toggleError}
+            </p>
+          )}
         </fieldset>
       )}
     </>

@@ -9,15 +9,28 @@
  *   weakened.
  */
 export type BackgroundSyncState =
-  | { readonly status: "disabled"; readonly userEnabled: false }
-  | { readonly status: "enabled"; readonly userEnabled: true }
-  | { readonly status: "blocked-by-pin"; readonly userEnabled: true };
+  | {
+      readonly pinCodeEnabled: boolean;
+      readonly status: "disabled";
+      readonly userEnabled: false;
+    }
+  | {
+      readonly pinCodeEnabled: false;
+      readonly status: "enabled";
+      readonly userEnabled: true;
+    }
+  | {
+      readonly pinCodeEnabled: true;
+      readonly status: "blocked-by-pin";
+      readonly userEnabled: true;
+    };
 
 export type BackgroundSyncEvent =
   | { readonly enabled: boolean; readonly type: "set-preference" }
   | { readonly pinCodeEnabled: boolean; readonly type: "pin-changed" };
 
 export const INITIAL_BACKGROUND_SYNC_STATE: BackgroundSyncState = {
+  pinCodeEnabled: false,
   status: "disabled",
   userEnabled: false,
 };
@@ -28,12 +41,24 @@ export function deriveBackgroundSyncState(input: {
   readonly userEnabled: boolean;
 }): BackgroundSyncState {
   if (!input.userEnabled) {
-    return INITIAL_BACKGROUND_SYNC_STATE;
+    return {
+      pinCodeEnabled: input.pinCodeEnabled,
+      status: "disabled",
+      userEnabled: false,
+    };
   }
   if (input.pinCodeEnabled) {
-    return { status: "blocked-by-pin", userEnabled: true };
+    return {
+      pinCodeEnabled: true,
+      status: "blocked-by-pin",
+      userEnabled: true,
+    };
   }
-  return { status: "enabled", userEnabled: true };
+  return {
+    pinCodeEnabled: false,
+    status: "enabled",
+    userEnabled: true,
+  };
 }
 
 /** Pure transition function for {@link BackgroundSyncState}. */
@@ -44,7 +69,7 @@ export function transitionBackgroundSyncState(
   switch (event.type) {
     case "set-preference":
       return deriveBackgroundSyncState({
-        pinCodeEnabled: state.status === "blocked-by-pin",
+        pinCodeEnabled: state.pinCodeEnabled,
         userEnabled: event.enabled,
       });
     case "pin-changed":

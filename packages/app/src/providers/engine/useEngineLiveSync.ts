@@ -51,7 +51,7 @@ export interface UseEngineLiveSyncInput {
   readonly userId: string | null;
 }
 
-function useLiveSyncCredentialsMeta(
+export function useLiveSyncCredentialsMeta(
   input: Pick<
     UseEngineLiveSyncInput,
     "crypto" | "organizationId" | "signingFingerprint" | "userId"
@@ -97,7 +97,10 @@ function useLiveSyncCredentialsMeta(
       userId,
     ],
   );
-  return { credentialsFingerprint, deviceId, signer };
+  return useMemo(
+    () => ({ credentialsFingerprint, deviceId, encryptionKeys, signer }),
+    [credentialsFingerprint, deviceId, encryptionKeys, signer],
+  );
 }
 
 function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {

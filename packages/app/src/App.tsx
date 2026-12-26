@@ -14,7 +14,10 @@ export function App({ hostConfig }: AppProps) {
       <AppErrorBoundary area="app" diagnostics={hostConfig.diagnostics}>
         <DeviceResetGate
           clearNativeCache={hostConfig.clearNativeCache}
-          onWiped={hostConfig.telemetryConsent.refresh}
+          onWiped={() => {
+            hostConfig.telemetryConsent.refresh();
+            hostConfig.backgroundSyncController?.refresh();
+          }}
         >
           <Layout hostConfig={hostConfig} />
         </DeviceResetGate>

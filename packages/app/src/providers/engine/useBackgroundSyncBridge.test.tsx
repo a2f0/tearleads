@@ -28,6 +28,7 @@ afterEach(() => {
 });
 
 function createFakeEngineClient(options?: {
+  readonly enrolled?: boolean;
   readonly pendingWriteCount?: number;
 }) {
   let pendingCount = options?.pendingWriteCount ?? 0;
@@ -40,19 +41,22 @@ function createFakeEngineClient(options?: {
     ): Promise<EngineClientCommandResult> {
       if (command.method === "getDeviceEnrollment") {
         return {
-          enrollment: {
-            chainStateHash: "a".repeat(64),
-            chainVersion: 1,
-            contactsSystemSlotV2: "slot-v2-1",
-            deviceId: "dev-enrolled-1",
-            encapsulationPublicKey: "enc-pk",
-            identityTrustDomain: command.identityTrustDomain,
-            keyEpochCount: 1,
-            signingPublicKey: "sig-pk",
-            status: "enrolled",
-            updatedAt: "2026-04-01T00:00:00.000Z",
-            userId: command.userId,
-          },
+          enrollment:
+            options?.enrolled === false
+              ? null
+              : {
+                  chainStateHash: "a".repeat(64),
+                  chainVersion: 1,
+                  contactsSystemSlotV2: "slot-v2-1",
+                  deviceId: "dev-enrolled-1",
+                  encapsulationPublicKey: "enc-pk",
+                  identityTrustDomain: command.identityTrustDomain,
+                  keyEpochCount: 1,
+                  signingPublicKey: "sig-pk",
+                  status: "enrolled",
+                  updatedAt: "2026-04-01T00:00:00.000Z",
+                  userId: command.userId,
+                },
           kind: "deviceEnrollment",
         };
       }
@@ -113,43 +117,70 @@ function createFakeCrypto(): RuntimeSnapshot["crypto"] {
   } as unknown as RuntimeSnapshot["crypto"];
 }
 
+function makeBridgeInput(
+  overrides: Partial<UseBackgroundSyncBridgeInput> &
+    Pick<UseBackgroundSyncBridgeInput, "controller">,
+): UseBackgroundSyncBridgeInput {
+  return {
+    apiBaseUrl: "https://api.example.test",
+    authToken: "jwt-token-v1",
+    createLocalKeyring: undefined,
+    crypto: null,
+    engineClient: null,
+    isAuthenticated: true,
+    isLocked: false,
+    localIdentityNamespace: null,
+    logError: () => undefined,
+    organizationId: "org-1",
+    persistence: "opfs-sahpool",
+    pinCodeEnabled: false,
+    runtimeReady: true,
+    sessionRestoreSettled: true,
+    signingFingerprint: "fp-alice",
+    syncEnabled: true,
+    userId: "user-alice",
+    ...overrides,
+  };
+}
+
 function BridgeHarness(props: {
   readonly input: UseBackgroundSyncBridgeInput;
+  readonly tick?: number;
 }) {
+  void props.tick;
   useBackgroundSyncBridge(props.input);
   return null;
 }
 
 describe("useBackgroundSyncBridge", () => {
-  test("never publishes while disabled by default, publishes valid profile when enabled, tracks pending writes, and clears on PIN/sign-out/identity-switch", async () => {
+  test("never publishes while disabled, does not close shared keyring, tracks pending writes, and clears on PIN/identity-switch", async () => {
     const controller = createStubBackgroundSyncController();
-    const manifestStore = createMemoryLocalKeyringManifestStore();
-    const keystore = createMemoryWrappingKeyKeystore();
-    const createLocalKeyringFactory = () =>
-      createLocalKeyring({ keystore, manifestStore });
+    const sharedKeyring = createLocalKeyring({
+      keystore: createMemoryWrappingKeyKeystore(),
+      manifestStore: createMemoryLocalKeyringManifestStore(),
+    });
+    let sharedKeyringCloseCalls = 0;
+    const createSharedKeyringFactory = () => ({
+      close: () => {
+        sharedKeyringCloseCalls += 1;
+      },
+      deleteSession: (s: Parameters<typeof sharedKeyring.deleteSession>[0]) =>
+        sharedKeyring.deleteSession(s),
+      getOrCreateSession: (
+        s: Parameters<typeof sharedKeyring.getOrCreateSession>[0],
+      ) => sharedKeyring.getOrCreateSession(s),
+      loadSession: (s: Parameters<typeof sharedKeyring.loadSession>[0]) =>
+        sharedKeyring.loadSession(s),
+    });
     const fakeEngine = createFakeEngineClient({ pendingWriteCount: 2 });
     const crypto = createFakeCrypto();
 
-    const baseInput: UseBackgroundSyncBridgeInput = {
-      apiBaseUrl: "https://api.example.test",
-      authToken: "jwt-token-v1",
+    const baseInput = makeBridgeInput({
       controller,
-      createLocalKeyring: createLocalKeyringFactory,
+      createLocalKeyring: createSharedKeyringFactory,
       crypto,
       engineClient: fakeEngine.client,
-      isAuthenticated: true,
-      isLocked: false,
-      localIdentityNamespace: null,
-      logError: () => undefined,
-      organizationId: "org-1",
-      persistence: "opfs-sahpool",
-      pinCodeEnabled: false,
-      runtimeReady: true,
-      sessionRestoreSettled: true,
-      signingFingerprint: "fp-alice",
-      syncEnabled: true,
-      userId: "user-alice",
-    };
+    });
 
     const view = render(<BridgeHarness input={baseInput} />);
 
@@ -159,13 +190,15 @@ describe("useBackgroundSyncBridge", () => {
     });
     expect(controller.publishedProfiles).toHaveLength(0);
 
-    // Enable background sync: profile is derived and published with valid protobuf credentials.
+    // Enable background sync: profile is derived and published without closing the shared keyring.
     await act(async () => {
       await controller.setEnabled(true);
     });
     await waitFor(() => {
       expect(controller.publishedProfiles).toHaveLength(1);
     });
+    expect(sharedKeyringCloseCalls).toBe(0);
+
     const profile = controller.publishedProfiles[0];
     expect(profile?.apiOrigin).toBe("https://api.example.test");
     expect(profile?.authToken).toBe("jwt-token-v1");
@@ -178,7 +211,6 @@ describe("useBackgroundSyncBridge", () => {
       base64ToBytes(profile?.credentialsProtoBase64 ?? "").byteLength > 0,
     ).toBe(true);
 
-    // Pending writes count updates on initial load and slice invalidation.
     await waitFor(() => {
       expect(controller.pendingWriteCounts.at(-1)).toBe(2);
     });
@@ -223,46 +255,117 @@ describe("useBackgroundSyncBridge", () => {
       expect(controller.clearCalls).toBeGreaterThan(clearsBeforeSwitch);
     });
     expect(controller.publishedProfiles).toHaveLength(2);
+    expect(sharedKeyringCloseCalls).toBe(0);
   });
 
-  test("preserves sealed profile before sessionRestoreSettled and drops stale in-flight profile publishes after lock", async () => {
+  test("re-rendering mid-publish does not duplicate publish, clear wins after pending publish, and failed clear retries automatically", async () => {
+    const baseController = createStubBackgroundSyncController({
+      initialEnabled: true,
+    });
+    const order: string[] = [];
+    let releasePublish!: () => void;
+    let notifyPublishStarted!: () => void;
+    const publishStarted = new Promise<void>((resolve) => {
+      notifyPublishStarted = resolve;
+    });
+    let publishCalls = 0;
+    let clearAttempts = 0;
+
+    const controller = {
+      ...baseController,
+      async clearProfile() {
+        clearAttempts += 1;
+        order.push(`clear-${clearAttempts}`);
+        if (clearAttempts === 1) {
+          throw new Error("transient keystore busy");
+        }
+      },
+      async publishProfile() {
+        publishCalls += 1;
+        order.push("publish-start");
+        notifyPublishStarted();
+        await new Promise<void>((resolve) => {
+          releasePublish = resolve;
+        });
+        order.push("publish-end");
+      },
+    };
+
+    const sharedKeyring = createLocalKeyring({
+      keystore: createMemoryWrappingKeyKeystore(),
+      manifestStore: createMemoryLocalKeyringManifestStore(),
+    });
+    const fakeEngine = createFakeEngineClient();
+    const crypto = createFakeCrypto();
+
+    const readyInput = makeBridgeInput({
+      authToken: "jwt-serial",
+      clearRetryBaseDelayMs: 15,
+      controller,
+      createLocalKeyring: () => sharedKeyring,
+      crypto,
+      engineClient: fakeEngine.client,
+    });
+
+    const view = render(<BridgeHarness input={readyInput} tick={1} />);
+    await publishStarted;
+
+    // Re-rendering with unchanged publishKey mid-publish must NOT cancel or duplicate publish.
+    view.rerender(<BridgeHarness input={{ ...readyInput }} tick={2} />);
+    view.rerender(<BridgeHarness input={{ ...readyInput }} tick={3} />);
+
+    // Now enable PIN lock while publishProfile is still pending: clearProfile MUST wait for
+    // publishProfile to finish and then run (and retry after its first transient failure).
+    view.rerender(
+      <BridgeHarness
+        input={{ ...readyInput, pinCodeEnabled: true }}
+        tick={4}
+      />,
+    );
+    expect(clearAttempts).toBe(0);
+
+    releasePublish();
+    await waitFor(() => {
+      expect(clearAttempts).toBe(2);
+    });
+    expect(publishCalls).toBe(1);
+    expect(order).toEqual([
+      "publish-start",
+      "publish-end",
+      "clear-1",
+      "clear-2",
+    ]);
+  });
+
+  test("preserves sealed profile before sessionRestoreSettled and drops stale in-flight derivation after lock", async () => {
     const controller = createStubBackgroundSyncController({
       initialEnabled: true,
     });
     const fakeEngine = createFakeEngineClient();
     const crypto = createFakeCrypto();
 
-    // 1. Before sessionRestoreSettled on cold launch, must NOT clear existing sealed profile.
-    const bootInput: UseBackgroundSyncBridgeInput = {
-      apiBaseUrl: "https://api.example.test",
+    const bootInput = makeBridgeInput({
       authToken: null,
       controller,
-      createLocalKeyring: undefined,
-      crypto: null,
-      engineClient: null,
       isAuthenticated: false,
-      isLocked: false,
-      localIdentityNamespace: null,
-      logError: () => undefined,
       organizationId: null,
-      persistence: "opfs-sahpool",
-      pinCodeEnabled: false,
       runtimeReady: false,
       sessionRestoreSettled: false,
       signingFingerprint: null,
-      syncEnabled: true,
       userId: null,
-    };
+    });
     const view = render(<BridgeHarness input={bootInput} />);
     await Promise.resolve();
     expect(controller.clearCalls).toBe(0);
 
-    // 2. If PIN lock activates while keyring derivation is still pending, stale publish must be dropped.
     const backingKeyring = createLocalKeyring({
       keystore: createMemoryWrappingKeyKeystore(),
       manifestStore: createMemoryLocalKeyringManifestStore(),
     });
     let releaseKeyring!: () => void;
+    const keyringGate = new Promise<void>((resolve) => {
+      releaseKeyring = resolve;
+    });
     let notifyDeriveStarted!: () => void;
     const deriveStarted = new Promise<void>((resolve) => {
       notifyDeriveStarted = resolve;
@@ -275,9 +378,7 @@ describe("useBackgroundSyncBridge", () => {
         s: Parameters<typeof backingKeyring.getOrCreateSession>[0],
       ) {
         notifyDeriveStarted();
-        await new Promise<void>((resolve) => {
-          releaseKeyring = resolve;
-        });
+        await keyringGate;
         return backingKeyring.getOrCreateSession(s);
       },
       loadSession: (s: Parameters<typeof backingKeyring.loadSession>[0]) =>
@@ -294,14 +395,14 @@ describe("useBackgroundSyncBridge", () => {
       organizationId: "org-1",
       runtimeReady: true,
       sessionRestoreSettled: true,
-      signingFingerprint: "fp-race",
-      userId: "user-race",
+      signingFingerprint: "fp-alice",
+      userId: "user-alice",
     };
 
     view.rerender(<BridgeHarness input={readyInput} />);
     await deriveStarted;
 
-    // Lock the vault while derivation is still in flight.
+    // Locking the vault must clear immediately without waiting on slow keyring derivation.
     view.rerender(
       <BridgeHarness
         input={{ ...readyInput, isLocked: true, pinCodeEnabled: true }}
@@ -311,6 +412,7 @@ describe("useBackgroundSyncBridge", () => {
       expect(controller.clearCalls).toBe(1);
     });
 
+    // Once the stale derivation eventually resolves, it must NOT publish.
     releaseKeyring();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(controller.publishedProfiles).toHaveLength(0);

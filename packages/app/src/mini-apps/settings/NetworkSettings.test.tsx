@@ -159,4 +159,29 @@ describe("NetworkSettings background sync switch", () => {
       expect(toggle().checked).toBe(true);
     });
   });
+
+  test("surfaces an alert when updating the background sync preference fails", async () => {
+    const controller = createStubBackgroundSyncController();
+    const failingController = {
+      ...controller,
+      async setEnabled() {
+        throw new Error("OS scheduler rejected request");
+      },
+    };
+    const view = renderNetworkSettings(
+      createHostConfigForTest({
+        apiBaseUrl: "http://localhost:3001",
+        backgroundSyncController: failingController,
+        wsUrl: "ws://localhost:3001/events",
+      }),
+    );
+
+    const toggle = view.getByRole("switch", { name: "Sync in background" });
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(view.getByRole("alert").textContent).toContain(
+        "OS scheduler rejected request",
+      );
+    });
+  });
 });

@@ -14,37 +14,75 @@ afterEach(() => {
 });
 
 describe("BackgroundSyncState", () => {
-  test("starts disabled by default and enforces PIN-lock mutual exclusion", () => {
+  test("starts disabled by default and preserves PIN state across all transitions", () => {
     expect(INITIAL_BACKGROUND_SYNC_STATE).toEqual({
+      pinCodeEnabled: false,
       status: "disabled",
       userEnabled: false,
     });
     expect(
       deriveBackgroundSyncState({ pinCodeEnabled: false, userEnabled: false }),
-    ).toEqual({ status: "disabled", userEnabled: false });
+    ).toEqual({
+      pinCodeEnabled: false,
+      status: "disabled",
+      userEnabled: false,
+    });
     expect(
       deriveBackgroundSyncState({ pinCodeEnabled: true, userEnabled: false }),
-    ).toEqual({ status: "disabled", userEnabled: false });
+    ).toEqual({ pinCodeEnabled: true, status: "disabled", userEnabled: false });
+
+    // Enabling PIN while disabled and then opting in MUST land in blocked-by-pin.
+    const disabledWithPin = transitionBackgroundSyncState(
+      INITIAL_BACKGROUND_SYNC_STATE,
+      { pinCodeEnabled: true, type: "pin-changed" },
+    );
+    expect(disabledWithPin).toEqual({
+      pinCodeEnabled: true,
+      status: "disabled",
+      userEnabled: false,
+    });
+    expect(
+      transitionBackgroundSyncState(disabledWithPin, {
+        enabled: true,
+        type: "set-preference",
+      }),
+    ).toEqual({
+      pinCodeEnabled: true,
+      status: "blocked-by-pin",
+      userEnabled: true,
+    });
 
     const enabled = transitionBackgroundSyncState(
       INITIAL_BACKGROUND_SYNC_STATE,
       { enabled: true, type: "set-preference" },
     );
-    expect(enabled).toEqual({ status: "enabled", userEnabled: true });
+    expect(enabled).toEqual({
+      pinCodeEnabled: false,
+      status: "enabled",
+      userEnabled: true,
+    });
 
     const blocked = transitionBackgroundSyncState(enabled, {
       pinCodeEnabled: true,
       type: "pin-changed",
     });
-    expect(blocked).toEqual({ status: "blocked-by-pin", userEnabled: true });
+    expect(blocked).toEqual({
+      pinCodeEnabled: true,
+      status: "blocked-by-pin",
+      userEnabled: true,
+    });
 
-    // Turning user preference off while blocked moves cleanly to disabled.
+    // Turning user preference off while blocked moves cleanly to disabled while retaining pinCodeEnabled.
     expect(
       transitionBackgroundSyncState(blocked, {
         enabled: false,
         type: "set-preference",
       }),
-    ).toEqual({ status: "disabled", userEnabled: false });
+    ).toEqual({
+      pinCodeEnabled: true,
+      status: "disabled",
+      userEnabled: false,
+    });
 
     // Removing PIN while opted in resumes enabled state.
     expect(
@@ -52,7 +90,11 @@ describe("BackgroundSyncState", () => {
         pinCodeEnabled: false,
         type: "pin-changed",
       }),
-    ).toEqual({ status: "enabled", userEnabled: true });
+    ).toEqual({
+      pinCodeEnabled: false,
+      status: "enabled",
+      userEnabled: true,
+    });
   });
 
   test("preference store defaults to disabled, persists changes, and resets on storage clear", () => {
