@@ -135,10 +135,9 @@ proposes no change to them.
 
 | File | Reaches the WASM for |
 | --- | --- |
-| [`engineContainerItemWindow.ts:31-38`](../../../packages/client-sdk/src/engine-workflows/documents/engineContainerItemWindow.ts#L31-L38) | sync refusal class (`createContainerDocumentObjectSyncState` -> `classifySyncRefusalCode`) |
 | [`engineSessionRoot.ts:183,209,216`](../../../packages/client-sdk/src/engine-workflows/auth/engineSessionRoot.ts#L183) | database error class (`classifyDatabaseFailure` / `retryWhileDatabaseBusy`, already listed under Small UI helpers with a TS fallback) |
 
-Two earlier Phase 4 rows are now gone:
+Three earlier Phase 4 rows are now gone:
 
 - Attachment SHA-256 hashing moved into the Rust engine in `#4420`, and the
   remaining engine-loss recovery check in
@@ -146,13 +145,14 @@ Two earlier Phase 4 rows are now gone:
   now uses WebCrypto (`toFingerprint`).
 - Artifact signer naming (`parseArtifactSigner` / `deviceSignerName`) no longer
   has any production page callers.
-
-`LoadDocumentSyncState` (`#4463`) returns the refusal category from Rust; the
-folder window RPC still omits it, so
-[`engineContainerItemWindow.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineContainerItemWindow.ts)
-still reaches `ClassifySyncRefusal` for refused rows. The app also calls
-`createContainerDocumentObjectSyncState`, though never with a refusal code or
-error, so only `engine-workflows` reaches `ClassifySyncRefusal`.
+- Both `LoadDocumentSyncState` (`#4463`) and `ListItemWindow` now return the
+  refusal `category` directly from Rust, and
+  [`favoriteSyncState.ts`](../../../packages/app/src/mini-apps/favorites/hooks/favoriteSyncState.ts)
+  forwards `PendingWriteQueueItem.category`, so
+  [`createContainerDocumentObjectSyncState`](../../../packages/client-sdk/src/workflows/container-contents/syncState.ts)
+  and [`engineContainerItemWindow.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineContainerItemWindow.ts)
+  no longer call `ClientSyncService/ClassifySyncRefusal` (which is now excluded
+  from the slim `page-only` WASM router).
 
 ## In the bundle but not called
 
@@ -270,7 +270,6 @@ These RPCs are routed by `page-only`:
   `TransitionSystemBootstrap`, `TransitionAppRuntime`.
 - `ClientPersistenceService`: `ClassifyDatabaseErrorChain`.
 - `ClientBackupService`: `ParseBackupFileHeader`.
-- `ClientSyncService`: `ClassifySyncRefusal`.
 - `HashService`: `Sha256`, `Sha256StreamUpdate`, `Sha256StreamFinalize`,
   `HmacSha256`.
 - `CanonicalService`: `CanonicalizeJson`, `KeyingDomainFrame`,
@@ -284,5 +283,5 @@ These RPCs are routed by `page-only`:
 `DocumentKeyingService`, `PrincipalKeyingService`, `TransparencyService`,
 `IdentityService/DeriveIdentityKeyPairs`, `IdentityService/CreateSeedPhrase`,
 `ClientEngineService`, `ClientStorageSessionService`,
-`ClientSubsystemsService`, and `ViewModelService` are excluded and return
-`UNIMPLEMENTED` in the slim page build.
+`ClientSubsystemsService`, `ClientSyncService`, and `ViewModelService` are
+excluded and return `UNIMPLEMENTED` in the slim page build.

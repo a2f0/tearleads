@@ -12,6 +12,6 @@ to hosts and diagnostics:
 - [`downloadHistory.ts`](downloadHistory.ts): per-scope completed download
   history snapshot types.
 - [`syncAttention.ts`](syncAttention.ts): closed user-facing sync attention
-  categories, refusal codes, and local sync notice types backed by
-  `@tearleads/core`.
+  categories, refusal codes, and local sync notice types and parsers matching
+  `tearleads-client::sync::attention`.
 - [`syncTelemetry.ts`](syncTelemetry.ts): lane telemetry snapshot types.

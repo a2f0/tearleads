@@ -216,7 +216,7 @@ mod tests {
     fn page_dispatch_allows_page_helpers_and_refuses_excluded_services() {
         use tearleads_proto::client::v1::{
             ClassifyDatabaseErrorChainRequest, ClassifyDatabaseErrorChainResponse,
-            ClassifySyncRefusalRequest, ClassifySyncRefusalResponse, DatabaseFailureKind,
+            DatabaseFailureKind,
         };
         use tearleads_proto::v1::{
             ErrorCode, Sha256Request, Sha256Response, ValidateSeedPhraseRequest,
@@ -249,14 +249,6 @@ mod tests {
         );
         assert_eq!(db.kind, i32::from(DatabaseFailureKind::Busy));
 
-        let sync: ClassifySyncRefusalResponse = call_page(
-            "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal",
-            &ClassifySyncRefusalRequest {
-                refusal_code: "remotely_purged".to_owned(),
-            },
-        );
-        assert!(sync.valid);
-
         let rt: TransitionAppRuntimeResponse = call_page(
             "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime",
             &sample_runtime_request(),
@@ -269,6 +261,7 @@ mod tests {
             "tearleads.core.v1.IdentityService/DeriveIdentityKeyPairs",
             "tearleads.core.v1.ContainerKeyingService/VerifyAccessManifest",
             "tearleads.client.v1.ClientEngineService/GetEngineInfo",
+            "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal",
             "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
         ] {
             let envelope = RpcRequest {

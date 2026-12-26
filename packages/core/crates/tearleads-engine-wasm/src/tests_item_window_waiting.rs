@@ -71,6 +71,7 @@ fn each_item_tells_what_of_it_waits() -> TestRes {
     edited.pending_update_count = 2;
     edited.refusal_code = Some("request_too_large".to_owned());
     edited.last_error = Some("big".to_owned());
+    edited.category = Some("limit-exceeded".to_owned());
     let mut filed = quiet();
     filed.pending_attachment_count = 2;
     filed.pending_attachment_bytes = 7;
@@ -80,6 +81,7 @@ fn each_item_tells_what_of_it_waits() -> TestRes {
     let mut moved = linked.clone();
     moved.refusal_code = Some("move_access_denied".to_owned());
     moved.last_error = Some("no".to_owned());
+    moved.category = Some("access-lost".to_owned());
     let mut new_folder = quiet();
     new_folder.local_only = true;
     // The row of this note does not name its server ID yet, so only its local ID finds the move.
@@ -89,6 +91,7 @@ fn each_item_tells_what_of_it_waits() -> TestRes {
     offline.blocked = true;
     offline.pending_update_count = 1;
     offline.last_error = Some("offline".to_owned());
+    offline.category = Some("sync-problem".to_owned());
     // Nothing of its name waits any more, so only the summary of the folder knows.
     let mut refused_folder = quiet();
     refused_folder.blocked = true;
@@ -140,14 +143,20 @@ fn a_note_waits_behind_the_refused_move_of_a_folder_that_is_not_listed() -> Test
          VALUES ('1', 'container.move', 'container.move', 'moved', 'top',
                  'denied', 'move_access_denied', 'no', '1', '1')",
     ])?;
-    for (folder, code) in [
-        ("top", "move_access_denied"),
-        ("below", "folder_move_refused"),
+    for (folder, code, category) in [
+        ("top", "move_access_denied", "access-lost"),
+        ("below", "folder_move_refused", "waiting"),
     ] {
         let window = list(&mut h, &in_folder(folder))?;
         let state = window.items.first().and_then(|it| it.sync_state.as_ref());
-        let shown = state.map(|it| (it.blocked, it.refusal_code.as_deref()));
-        assert_eq!(shown, Some((true, Some(code))), "{folder}");
+        let shown = state.map(|it| {
+            (
+                it.blocked,
+                it.refusal_code.as_deref(),
+                it.category.as_deref(),
+            )
+        });
+        assert_eq!(shown, Some((true, Some(code), Some(category))), "{folder}");
     }
     Ok(())
 }
@@ -171,8 +180,12 @@ fn a_note_waiting_on_a_changed_folder_place_is_marked() -> TestRes {
     let window = list(&mut h, &in_folder("folder"))?;
     let state = window.items.first().and_then(|it| it.sync_state.as_ref());
     assert_eq!(
-        state.map(|it| (it.blocked, it.refusal_code.as_deref())),
-        Some((true, Some("folder_place_changed"))),
+        state.map(|it| (
+            it.blocked,
+            it.refusal_code.as_deref(),
+            it.category.as_deref()
+        )),
+        Some((true, Some("folder_place_changed"), Some("sync-problem"))),
     );
     Ok(())
 }

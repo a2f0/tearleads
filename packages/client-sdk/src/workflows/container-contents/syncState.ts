@@ -1,7 +1,6 @@
-import {
-  classifySyncRefusalCode,
-  type SyncAttentionCategory,
-  type SyncRefusalCode,
+import type {
+  SyncAttentionCategory,
+  SyncRefusalCode,
 } from "../../data/sync/syncAttention";
 import type { PendingHeldPlace } from "./pendingWrites/pendingWritesTypes";
 
@@ -59,6 +58,7 @@ function resolveObjectSyncStatus(input: {
 
 export function createContainerDocumentObjectSyncState(input: {
   blocked?: boolean | undefined;
+  category?: SyncAttentionCategory | null | undefined;
   hasPendingIntent?: boolean | undefined;
   lastError?: string | null | undefined;
   localOnly?: boolean | undefined;
@@ -90,7 +90,9 @@ export function createContainerDocumentObjectSyncState(input: {
     return syncedContainerDocumentObjectSyncState;
   }
 
-  const category = refusalCode ? classifySyncRefusalCode(refusalCode) : null;
+  const category =
+    input.category ??
+    (refusalCode === "server_rejected" ? "sync-problem" : null);
 
   return {
     category,
