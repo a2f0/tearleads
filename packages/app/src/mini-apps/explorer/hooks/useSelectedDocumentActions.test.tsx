@@ -4,13 +4,17 @@ import type {
   ContainerDocumentLinks,
   ContainerNode,
   DocumentSummary,
-  MoveDocumentToContainerInput,
 } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { createCanonicalSelfContactIdentity } from "../model/canonicalSelfContact.testUtils";
-import { createExplorerContainerRulesContext } from "../model/containerRules";
+import {
+  createDestroyedWorkerLoader,
+  createExplorerContainerNode,
+  createExplorerDocumentSummary,
+  createExplorerRulesContextFixture,
+  expectDestroyedWorkerTeardownStaysLocal,
+  renderSelectedDocumentActionsHarness,
+} from "../../../../test/helpers/explorer-hooks/documentActionTestFixtures";
 import { getSelectedDocumentMutationState } from "./selectedDocumentMutationState";
 import { useExplorerDocumentDownload } from "./useExplorerDocumentDownload";
 import { useSelectedDocumentActions } from "./useSelectedDocumentActions";
@@ -22,106 +26,58 @@ const TRASH_SLOT = deriveOrganizationTrashSystemSlot("org-1");
 const CONTACTS_CONTAINER_ID = "contacts-container";
 const TRASH_CONTAINER_ID = "trash-container";
 
-const rulesContext = createExplorerContainerRulesContext({
+const { rulesContext } = await createExplorerRulesContextFixture({
   contactsContainerId: CONTACTS_CONTAINER_ID,
   contactsSystemSlot: CONTACTS_SLOT,
   currentOrganizationId: null,
-  selfContactIdentity: await createCanonicalSelfContactIdentity("fingerprint"),
   trashSystemSlot: TRASH_SLOT,
 });
 
-function containerNode(
-  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id">,
-): ContainerNode {
-  return {
-    kind: "container",
-    name: overrides.name ?? overrides.id,
-    organizationId: "org-1",
-    parentId: "root-container",
-    syncState: syncedContainerDocumentObjectSyncState,
-    ...overrides,
-  };
-}
-
 const nodes: ReadonlyArray<ContainerNode> = [
-  containerNode({ id: "root-container", name: "/", parentId: null }),
-  containerNode({ id: CONTACTS_CONTAINER_ID, systemSlot: CONTACTS_SLOT }),
-  containerNode({ id: TRASH_CONTAINER_ID, systemSlot: TRASH_SLOT }),
-  containerNode({ id: "user-container", name: "Documents" }),
-  containerNode({ id: "read-only-folder", effectiveAccessLevel: "read" }),
+  createExplorerContainerNode("root-container", { name: "/", parentId: null }),
+  createExplorerContainerNode(CONTACTS_CONTAINER_ID, {
+    systemSlot: CONTACTS_SLOT,
+  }),
+  createExplorerContainerNode(TRASH_CONTAINER_ID, { systemSlot: TRASH_SLOT }),
+  createExplorerContainerNode("user-container", { name: "Documents" }),
+  createExplorerContainerNode("read-only-folder", {
+    effectiveAccessLevel: "read",
+  }),
 ];
 
-function renderActions(params: {
-  documentSummaries: ReadonlyArray<DocumentSummary>;
-  linkedContainerIdsByDocumentId?: ReadonlyMap<string, ReadonlyArray<string>>;
-  loadDocumentSummary?: (
-    id: string,
-    containerId?: string,
-  ) => Promise<DocumentSummary | null>;
-  loadOrphanedDocumentSummary?: (
-    localId: string,
-  ) => Promise<DocumentSummary | null>;
-  moves: Array<MoveDocumentToContainerInput>;
-}) {
-  const { documentSummaries, moves } = params;
-  const linkedContainerIdsByDocumentId =
-    params.linkedContainerIdsByDocumentId ??
-    new Map(
-      documentSummaries.flatMap((document) =>
-        document.documentId === null ? [] : [[document.documentId, []]],
-      ),
-    );
-  const appData = {
-    canMutateDocumentLinks: true,
-    canMutateUnsyncedDocumentLinks: true,
-    infra: { dbStatus: "ready" },
-    moveDocumentToContainer: async (input: MoveDocumentToContainerInput) => {
-      moves.push(input);
-      return {
-        linksChanged: false,
-        note: { ...input.note, containerId: input.targetContainerId },
-      };
-    },
-  } as unknown as ContainerDocumentLinks;
+function renderActions(
+  params: Omit<
+    Parameters<typeof renderSelectedDocumentActionsHarness>[0],
+    "nodes" | "rulesContext"
+  >,
+) {
+  return renderSelectedDocumentActionsHarness({
+    ...params,
+    nodes,
+    rulesContext,
+  });
+}
 
-  return renderHook(() =>
-    useSelectedDocumentActions({
-      appData,
-      documentSummaries,
-      expandNode: () => undefined,
-      linkedContainerIdsByDocumentId,
-      loadDocumentSummary:
-        params.loadDocumentSummary ??
-        (async (localId) =>
-          documentSummaries.find((document) => document.id === localId) ??
-          null),
-      loadOrphanedDocumentSummary:
-        params.loadOrphanedDocumentSummary ??
-        (async (localId) =>
-          documentSummaries.find((document) => document.id === localId) ??
-          null),
-      mergeDocumentSummary: () => undefined,
-      nodes,
-      onDocumentLinksChanged: () => undefined,
-      rulesContext,
-      setLinkedContainerIdsForDocument: () => undefined,
-    }),
-  );
+function orphanNote(overrides: Partial<DocumentSummary>): DocumentSummary {
+  return createExplorerDocumentSummary({
+    containerId: null,
+    documentKind: "note",
+    updatedAt: "2026-06-01T00:00:00.000Z",
+    ...overrides,
+  });
 }
 
 test("move action allows custom contacts from contacts to trash only", async () => {
-  const contactDocument: DocumentSummary = {
+  const contactDocument = createExplorerDocumentSummary({
     containerId: CONTACTS_CONTAINER_ID,
     documentId: "contact-document",
     documentKind: "contact",
     id: "local-contact-2",
     title: "Ada Lovelace",
     updatedAt: "2026-06-01T00:00:00.000Z",
-  };
-  const moves: Array<MoveDocumentToContainerInput> = [];
-  const view = renderActions({
+  });
+  const { moves, view } = renderActions({
     documentSummaries: [contactDocument],
-    moves,
   });
 
   await expect(
@@ -146,27 +102,25 @@ test("move action allows custom contacts from contacts to trash only", async () 
 });
 
 test("a move from a secondary link rechecks that placement before moving the document", async () => {
-  const document: DocumentSummary = {
+  const document = createExplorerDocumentSummary({
     containerId: "read-only-folder",
     documentId: "linked-note",
-    id: "local-note",
     documentKind: "note",
+    id: "local-note",
     title: "Linked note",
     updatedAt: "2026-11-19T00:00:00Z",
-  };
-  const moves: MoveDocumentToContainerInput[] = [];
+  });
   let linked = true;
-  const view = renderActions({
+  const { moves, view } = renderActions({
     documentSummaries: [document],
-    moves,
     loadDocumentSummary: async (id, source) =>
       linked && id === document.id && source === "user-container"
         ? { ...document, containerId: source }
         : null,
   });
   const options = {
-    sourceContainerId: "user-container",
     replaceLinkedContainers: true,
+    sourceContainerId: "user-container",
   };
   await view.result.current.moveDocument(
     document.id,
@@ -186,19 +140,12 @@ test("a move from a secondary link rechecks that placement before moving the doc
 });
 
 test("move action allows documents without a source container", async () => {
-  const document: DocumentSummary = {
-    containerId: null,
+  const document = orphanNote({
     documentId: "orphan-document",
-    documentKind: "note",
     id: "orphan-local-document",
     title: "Detached document",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-  };
-  const moves: Array<MoveDocumentToContainerInput> = [];
-  const view = renderActions({
-    documentSummaries: [document],
-    moves,
   });
+  const { moves, view } = renderActions({ documentSummaries: [document] });
 
   await expect(
     view.result.current.moveDocument(document.id, "user-container"),
@@ -207,28 +154,21 @@ test("move action allows documents without a source container", async () => {
   );
 
   expect(moves).toEqual([
-    expect.objectContaining({
-      targetContainerId: "user-container",
-    }),
+    expect.objectContaining({ targetContainerId: "user-container" }),
   ]);
 });
 
 test("move action rejects a null-container document with surviving links", async () => {
-  const document: DocumentSummary = {
-    containerId: null,
+  const document = orphanNote({
     documentId: "linked-document",
-    documentKind: "note",
     id: "linked-local-document",
     title: "Linked document",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-  };
-  const moves: Array<MoveDocumentToContainerInput> = [];
-  const view = renderActions({
+  });
+  const { moves, view } = renderActions({
     documentSummaries: [document],
     linkedContainerIdsByDocumentId: new Map([
       ["linked-document", ["surviving-container"]],
     ]),
-    moves,
   });
 
   await expect(
@@ -238,19 +178,14 @@ test("move action rejects a null-container document with surviving links", async
 });
 
 test("move action rejects an orphan outside the active organization scope", async () => {
-  const document: DocumentSummary = {
-    containerId: null,
+  const document = orphanNote({
     documentId: "foreign-document",
-    documentKind: "note",
     id: "foreign-local-document",
     title: "Foreign document",
-    updatedAt: "2026-06-01T00:00:00.000Z",
-  };
-  const moves: Array<MoveDocumentToContainerInput> = [];
-  const view = renderActions({
+  });
+  const { moves, view } = renderActions({
     documentSummaries: [document],
     loadOrphanedDocumentSummary: async () => null,
-    moves,
   });
 
   await expect(
@@ -288,70 +223,55 @@ test("a failed document download reports the original error", async () => {
 });
 
 test("a document download lost to database teardown stays local", async () => {
-  const logged: unknown[] = [];
-  let loads = 0;
+  const worker = createDestroyedWorkerLoader();
   const { result } = renderHook(() =>
     useExplorerDocumentDownload({
       blobStore: {} as BlobStore,
-      loadDocumentInfo: async () => {
-        loads += 1;
-        throw new Error("Database worker client has been destroyed.");
-      },
-      logError: (_message, cause) => {
-        logged.push(cause);
-      },
+      loadDocumentInfo: worker.load,
+      logError: worker.logError,
     }),
   );
 
-  act(() => {
-    result.current("local-document-1");
+  await expectDestroyedWorkerTeardownStaysLocal({
+    getLoadCount: worker.getLoadCount,
+    logged: worker.logged,
+    trigger: () => result.current("local-document-1"),
   });
-
-  await waitFor(() => {
-    expect(loads).toBe(1);
-  });
-  await act(async () => {
-    await Promise.resolve();
-  });
-  expect(logged).toEqual([]);
 });
 
 test("Explorer offers and creates a link while offline, then invalidates the destination", async () => {
-  const note: DocumentSummary = {
-    id: "local",
-    documentId: "remote",
+  const note = createExplorerDocumentSummary({
     containerId: "source",
+    documentId: "remote",
+    id: "local",
     title: "Note",
     updatedAt: "2026-09-18T00:00:00.000Z",
-  };
-  const nodes: ContainerNode[] = ["source", "destination"].map((id) => ({
-    id,
-    name: id,
-    kind: "container",
-    parentId: null,
-    organizationId: "org",
-    syncState: syncedContainerDocumentObjectSyncState,
-  }));
-  const rulesContext = createExplorerContainerRulesContext({
-    contactsContainerId: null,
-    contactsSystemSlot: null,
-    currentOrganizationId: "org",
-    selfContactIdentity:
-      await createCanonicalSelfContactIdentity("fingerprint"),
-    trashSystemSlot: null,
   });
+  const offlineNodes: ContainerNode[] = ["source", "destination"].map((id) =>
+    createExplorerContainerNode(id, {
+      organizationId: "org",
+      parentId: null,
+    }),
+  );
+  const { rulesContext: offlineRulesContext } =
+    await createExplorerRulesContextFixture({
+      contactsContainerId: null,
+      contactsSystemSlot: null,
+      currentOrganizationId: "org",
+      trashSystemSlot: null,
+    });
   const linkedTargets: string[] = [];
   const refreshedTargets: string[] = [];
   const appData = {
     auth: { isAuthenticated: false },
-    state: { online: false },
-    infra: { dbStatus: "ready" },
     canMutateDocumentLinks: false,
     canMutateUnsyncedDocumentLinks: true,
+    infra: { dbStatus: "ready" },
     linkDocumentToContainer: async (input) => {
       linkedTargets.push(input.targetContainerId);
       return input.note;
     },
+    state: { online: false },
   } satisfies Parameters<
     typeof getSelectedDocumentMutationState
   >[0]["appData"] &
@@ -364,11 +284,11 @@ test("Explorer offers and creates a link while offline, then invalidates the des
   const gates = getSelectedDocumentMutationState({
     appData,
     canResolveTrashContainer: false,
-    nodes,
-    rulesContext,
+    nodes: offlineNodes,
+    rulesContext: offlineRulesContext,
     selectedDocument: note,
     selectedDocumentLinkTargetOptions: [
-      { id: "destination", icon: null, label: "destination" },
+      { icon: null, id: "destination", label: "destination" },
     ],
     selectedDocumentLinkedContainerIds: ["source"],
     selectedDocumentMoveTargetOptions: [],
@@ -386,9 +306,9 @@ test("Explorer offers and creates a link while offline, then invalidates the des
       loadDocumentSummary: async () => note,
       loadOrphanedDocumentSummary: async () => null,
       mergeDocumentSummary: () => {},
-      nodes,
+      nodes: offlineNodes,
       onDocumentLinksChanged: (ids) => refreshedTargets.push(...ids),
-      rulesContext,
+      rulesContext: offlineRulesContext,
       setLinkedContainerIdsForDocument: () => {},
     }),
   );

@@ -1,10 +1,13 @@
 import { expect, mock, test } from "bun:test";
-import type {
-  Documents,
-  OrganizationDirectoryAndGroups,
-  OrganizationDirectoryUser,
-} from "@tearleads/client-sdk";
+import type { Documents } from "@tearleads/client-sdk";
 import { getRosterProfileDocumentLocalId } from "@tearleads/client-sdk";
+import {
+  ATTRIBUTION_ORG_ID,
+  createAttributionProfileDocument,
+  createAttributionProfileDocumentList,
+  createAttributionProjection,
+  createAttributionRosterUser,
+} from "../../../../test/helpers/explorer-hooks/attributionTestFixtures";
 import { getRosterProfileHydrationLocalId } from "../../../stores/org-manager/rosterProfileHydration";
 import {
   getExplorerAttributionHydrationDocumentSelection,
@@ -19,7 +22,29 @@ import {
   selectExplorerAttributionProfileHydrationTargets,
 } from "./explorerAttributionReadModel";
 
-const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
+const HYDRATION_TIMESTAMP = "2026-08-25T12:00:00.000Z";
+const HYDRATION_UPDATED_AT = "2026-08-25T13:00:00.000Z";
+
+function rosterUser(input: {
+  profileDocumentId: string | null;
+  status?: "active" | "disabled" | undefined;
+  userId: string;
+}) {
+  return createAttributionRosterUser({
+    ...input,
+    timestamp: HYDRATION_TIMESTAMP,
+    updatedAt: HYDRATION_UPDATED_AT,
+  });
+}
+
+function readModel(cursor: string) {
+  return createAttributionProjection({
+    cursor,
+    memberGroupId: "member-group-id",
+    organizationId: "organization-id",
+    users: [],
+  });
+}
 
 test("roster profile container resolution follows a moved system container", () => {
   expect(
@@ -33,71 +58,16 @@ test("roster profile container resolution follows a moved system container", () 
         },
         {
           id: "moved-container",
-          organizationId: ORGANIZATION_ID,
+          organizationId: ATTRIBUTION_ORG_ID,
           parentId: "nested-container-id",
           systemSlot: "roster-profile-slot",
         },
       ],
-      organizationId: ORGANIZATION_ID,
+      organizationId: ATTRIBUTION_ORG_ID,
       systemSlot: "roster-profile-slot",
     }),
   ).toBe("moved-container");
 });
-
-function rosterUser(input: {
-  profileDocumentId: string | null;
-  status?: "active" | "disabled" | undefined;
-  userId: string;
-}): OrganizationDirectoryUser {
-  const disabled = input.status === "disabled";
-  return {
-    createdAt: "2026-08-25T12:00:00.000Z",
-    disabledAt: disabled ? "2026-08-25T13:00:00.000Z" : null,
-    disabledByUserId: disabled ? "admin-user-id" : null,
-    twoFactorRequired: false,
-    encapsulationKeyFingerprint: `encapsulation-${input.userId}`,
-    isPersonalOrganizationOwner: false,
-    isSelf: false,
-    joinedAt: "2026-08-25T12:00:00.000Z",
-    leaveRequest: null,
-    profileDocumentId: input.profileDocumentId,
-    signingKeyFingerprint: `signing-${input.userId}`,
-    status: input.status ?? "active",
-    updatedAt: "2026-08-25T13:00:00.000Z",
-    userId: input.userId,
-  };
-}
-
-function projection(input: {
-  isOrgAdmin?: boolean | undefined;
-  users: ReadonlyArray<OrganizationDirectoryUser>;
-}): OrganizationDirectoryAndGroups {
-  return {
-    directory: {
-      currentUser: { isOrgAdmin: input.isOrgAdmin ?? true },
-      organizationId: ORGANIZATION_ID,
-      profileDocumentId: null,
-      users: [...input.users],
-    },
-    groups: [],
-    memberGroupId: "members-group-id",
-    readModelCursor: "cursor-1",
-  };
-}
-
-function readModel(cursor: string): OrganizationDirectoryAndGroups {
-  return {
-    directory: {
-      currentUser: { isOrgAdmin: true },
-      organizationId: "organization-id",
-      profileDocumentId: null,
-      users: [],
-    },
-    groups: [],
-    memberGroupId: "member-group-id",
-    readModelCursor: cursor,
-  };
-}
 
 test("Explorer attribution uses the local organization projection without reconciling", async () => {
   const local = readModel("local-cursor");
@@ -155,7 +125,9 @@ test("disabled contributors are retained and prioritized within the bound", () =
         disabled.userId,
         "unknown-user-id",
       ],
-      directoryAndGroups: projection({ users: [active, disabled] }),
+      directoryAndGroups: createAttributionProjection({
+        users: [active, disabled],
+      }),
       limit: 1,
     }),
   ).toEqual([
@@ -176,25 +148,32 @@ test("profile hydration is unavailable to non-admin viewers", () => {
   expect(
     selectExplorerAttributionProfileHydrationTargets({
       contributorUserIds: [user.userId],
-      directoryAndGroups: projection({ isOrgAdmin: false, users: [user] }),
+      directoryAndGroups: createAttributionProjection({
+        isOrgAdmin: false,
+        users: [user],
+      }),
     }),
   ).toEqual([]);
 });
 
+function createDisabledRosterUsers(count: number) {
+  return Array.from({ length: count }, (_, index) =>
+    rosterUser({
+      profileDocumentId: `profile-${index}`,
+      status: "disabled",
+      userId: `user-${index}`,
+    }),
+  );
+}
+
 test("profile hydration never exceeds the per-document cap", () => {
-  const users = Array.from(
-    { length: MAX_EXPLORER_ATTRIBUTION_PROFILE_HYDRATIONS + 8 },
-    (_, index) =>
-      rosterUser({
-        profileDocumentId: `profile-${index}`,
-        status: "disabled",
-        userId: `user-${index}`,
-      }),
+  const users = createDisabledRosterUsers(
+    MAX_EXPLORER_ATTRIBUTION_PROFILE_HYDRATIONS + 8,
   );
 
   const targets = selectExplorerAttributionProfileHydrationTargets({
     contributorUserIds: users.map((user) => user.userId),
-    directoryAndGroups: projection({ users }),
+    directoryAndGroups: createAttributionProjection({ users }),
     limit: Number.MAX_SAFE_INTEGER,
   });
 
@@ -223,14 +202,8 @@ test("profile hydration evicts the least recently viewed document", () => {
 });
 
 test("profiles reserved by another document do not consume the hydration cap", () => {
-  const users = Array.from(
-    { length: MAX_EXPLORER_ATTRIBUTION_PROFILE_HYDRATIONS + 1 },
-    (_, index) =>
-      rosterUser({
-        profileDocumentId: `profile-${index}`,
-        status: "disabled",
-        userId: `user-${index}`,
-      }),
+  const users = createDisabledRosterUsers(
+    MAX_EXPLORER_ATTRIBUTION_PROFILE_HYDRATIONS + 1,
   );
   const reservedBindingKeys = new Set(
     users
@@ -241,7 +214,7 @@ test("profiles reserved by another document do not consume the hydration cap", (
   expect(
     selectExplorerAttributionProfileHydrationTargets({
       contributorUserIds: users.map((user) => user.userId),
-      directoryAndGroups: projection({ users }),
+      directoryAndGroups: createAttributionProjection({ users }),
       excludedBindingKeys: reservedBindingKeys,
     }),
   ).toEqual([
@@ -267,9 +240,10 @@ test("later contributors cannot exceed a document's cumulative hydration cap", (
       }),
   );
   const selection = { contributorUserIds: new Set<string>() };
+  const directoryAndGroups = createAttributionProjection({ users });
   const firstTargets = selectExplorerAttributionHydrationTargetsForDocument({
     contributorUserIds: users.slice(0, -1).map((user) => user.userId),
-    directoryAndGroups: projection({ users }),
+    directoryAndGroups,
     excludedBindingKeys: new Set(),
     selection,
   });
@@ -280,7 +254,7 @@ test("later contributors cannot exceed a document's cumulative hydration cap", (
   expect(
     selectExplorerAttributionHydrationTargetsForDocument({
       contributorUserIds: [users.at(-1)?.userId ?? ""],
-      directoryAndGroups: projection({ users }),
+      directoryAndGroups,
       excludedBindingKeys: requestedBindingKeys,
       selection,
     }),
@@ -299,7 +273,7 @@ test("cold and cached profiles open by retained identity and remote-probe", asyn
   const input = {
     containerId: "roster-profile-container-id",
     documents: { findLocalIdByDocumentId, open } as unknown as Documents,
-    organizationId: ORGANIZATION_ID,
+    organizationId: ATTRIBUTION_ORG_ID,
     target: {
       bindingKey: "disabled-user-id\0disabled-profile-id",
       profileDocumentId: "disabled-profile-id",
@@ -314,7 +288,7 @@ test("cold and cached profiles open by retained identity and remote-probe", asyn
       containerId: "roster-profile-container-id",
       documentId: "disabled-profile-id",
       localId: getRosterProfileHydrationLocalId({
-        organizationId: ORGANIZATION_ID,
+        organizationId: ATTRIBUTION_ORG_ID,
         profileDocumentId: "disabled-profile-id",
         userId: "disabled-user-id",
       }),
@@ -325,12 +299,9 @@ test("cold and cached profiles open by retained identity and remote-probe", asyn
   expect(findLocalIdByDocumentId).toHaveBeenCalledTimes(2);
   expect(requestRemoteSyncAndWait).toHaveBeenCalledTimes(2);
 
-  let releaseLookup: () => void = () => undefined;
-  const lookupGate = new Promise<void>((resolve) => {
-    releaseLookup = resolve;
-  });
+  const lookupGate = Promise.withResolvers<void>();
   findLocalIdByDocumentId.mockImplementation(async () => {
-    await lookupGate;
+    await lookupGate.promise;
     return null;
   });
   const abortController = new AbortController();
@@ -339,7 +310,7 @@ test("cold and cached profiles open by retained identity and remote-probe", asyn
     signal: abortController.signal,
   });
   abortController.abort();
-  releaseLookup();
+  lookupGate.resolve();
   expect(await cancelled).toBe(false);
   expect(open).toHaveBeenCalledTimes(2);
 });
@@ -382,13 +353,13 @@ test("profile pointer replacements hydrate through distinct local identities", a
   await hydrateExplorerAttributionProfileDocument({
     containerId: "roster-profile-container-id",
     documents,
-    organizationId: ORGANIZATION_ID,
+    organizationId: ATTRIBUTION_ORG_ID,
     target: target("old-profile-id"),
   });
   await hydrateExplorerAttributionProfileDocument({
     containerId: "roster-profile-container-id",
     documents,
-    organizationId: ORGANIZATION_ID,
+    organizationId: ATTRIBUTION_ORG_ID,
     target: target("new-profile-id"),
   });
 
@@ -401,40 +372,39 @@ test("profile pointer replacements hydrate through distinct local identities", a
     userId: "disabled-user-id",
   });
   const currentBindings = getExplorerAttributionProfileBindingsByLocalId({
-    directoryAndGroups: projection({ users: [currentUser] }),
-    organizationId: ORGANIZATION_ID,
+    directoryAndGroups: createAttributionProjection({ users: [currentUser] }),
+    organizationId: ATTRIBUTION_ORG_ID,
   });
+  const hydratedProfileRow = (
+    profileDocumentId: string,
+    title: string,
+    updatedAt: string,
+  ) =>
+    createAttributionProfileDocument({
+      containerId: "roster-profile-container-id",
+      id: getRosterProfileHydrationLocalId({
+        organizationId: ATTRIBUTION_ORG_ID,
+        profileDocumentId,
+        userId: "disabled-user-id",
+      }),
+      profileDocumentId,
+      title,
+      updatedAt,
+    });
   expect(
     getExplorerAttributionProfileDisplayNames({
-      documents: {
-        rows: [
-          {
-            containerId: "roster-profile-container-id",
-            documentId: "old-profile-id",
-            documentKind: "contact",
-            id: getRosterProfileHydrationLocalId({
-              organizationId: ORGANIZATION_ID,
-              profileDocumentId: "old-profile-id",
-              userId: "disabled-user-id",
-            }),
-            title: "Stale Name",
-            updatedAt: "2026-08-25T13:00:00.000Z",
-          },
-          {
-            containerId: "roster-profile-container-id",
-            documentId: "new-profile-id",
-            documentKind: "contact",
-            id: getRosterProfileHydrationLocalId({
-              organizationId: ORGANIZATION_ID,
-              profileDocumentId: "new-profile-id",
-              userId: "disabled-user-id",
-            }),
-            title: "Current Name",
-            updatedAt: "2026-08-25T14:00:00.000Z",
-          },
-        ],
-        totalCount: 2,
-      },
+      documents: createAttributionProfileDocumentList([
+        hydratedProfileRow(
+          "old-profile-id",
+          "Stale Name",
+          HYDRATION_UPDATED_AT,
+        ),
+        hydratedProfileRow(
+          "new-profile-id",
+          "Current Name",
+          "2026-08-25T14:00:00.000Z",
+        ),
+      ]),
       profileBindingsByLocalId: currentBindings,
     }),
   ).toEqual(new Map([["disabled-user-id", "Current Name"]]));
@@ -447,42 +417,37 @@ test("the deterministic profile row outranks a newer Explorer hydration shell", 
     userId: "disabled-user-id",
   });
   const bindings = getExplorerAttributionProfileBindingsByLocalId({
-    directoryAndGroups: projection({ users: [user] }),
-    organizationId: ORGANIZATION_ID,
+    directoryAndGroups: createAttributionProjection({ users: [user] }),
+    organizationId: ATTRIBUTION_ORG_ID,
   });
   const remoteLocalId = getRosterProfileHydrationLocalId({
-    organizationId: ORGANIZATION_ID,
+    organizationId: ATTRIBUTION_ORG_ID,
     profileDocumentId: "current-profile-id",
     userId: "disabled-user-id",
   });
   const canonicalLocalId = getRosterProfileDocumentLocalId({
-    organizationId: ORGANIZATION_ID,
+    organizationId: ATTRIBUTION_ORG_ID,
     userId: "disabled-user-id",
   });
 
   expect(
     getExplorerAttributionProfileDisplayNames({
-      documents: {
-        rows: [
-          {
-            containerId: "roster-profile-container-id",
-            documentId: "current-profile-id",
-            documentKind: "contact",
-            id: remoteLocalId,
-            title: "Current Name",
-            updatedAt: "2026-08-25T14:00:00.000Z",
-          },
-          {
-            containerId: "roster-profile-container-id",
-            documentId: "current-profile-id",
-            documentKind: "contact",
-            id: canonicalLocalId,
-            title: "Older Name",
-            updatedAt: "2026-08-25T13:00:00.000Z",
-          },
-        ],
-        totalCount: 2,
-      },
+      documents: createAttributionProfileDocumentList([
+        createAttributionProfileDocument({
+          containerId: "roster-profile-container-id",
+          id: remoteLocalId,
+          profileDocumentId: "current-profile-id",
+          title: "Current Name",
+          updatedAt: "2026-08-25T14:00:00.000Z",
+        }),
+        createAttributionProfileDocument({
+          containerId: "roster-profile-container-id",
+          id: canonicalLocalId,
+          profileDocumentId: "current-profile-id",
+          title: "Older Name",
+          updatedAt: HYDRATION_UPDATED_AT,
+        }),
+      ]),
       profileBindingsByLocalId: bindings,
     }),
   ).toEqual(new Map([["disabled-user-id", "Older Name"]]));

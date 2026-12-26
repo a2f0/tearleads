@@ -91,7 +91,7 @@
     "packages/app/src/mini-apps/explorer/detail/document": 465,
     "packages/app/src/mini-apps/explorer/detail/history": 184,
     "packages/app/src/mini-apps/explorer/detail/sync": 297,
-    "packages/app/src/mini-apps/explorer/hooks": 1076,
+    "packages/app/src/mini-apps/explorer/hooks": 172,
     "packages/app/src/mini-apps/explorer/modal": 231,
     "packages/app/src/mini-apps/explorer/model": 352,
     "packages/app/src/mini-apps/explorer/shared": 311,
