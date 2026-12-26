@@ -7,6 +7,7 @@ import {
   summarizeHttpCalls,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { expectSeedSupersedesInFlightRead } from "../test/helpers/client/laneAndProjectionTestHelpers";
 import {
   holdProjectionQuery,
   seedWriterProjectionCache,
@@ -141,23 +142,32 @@ testApiClient(
   },
 );
 
+async function openPairedResultRead(tag: string) {
+  const initialProjection = createContainerWriterProjectionResponse();
+  const nextProjection = taggedProjection(tag);
+  const opened = await openResultRead(initialProjection, nextProjection);
+  return { ...opened, initialProjection, nextProjection };
+}
+
 testApiClient(
   "container result callers do not adopt an in-flight fetch after eviction",
   async () => {
-    const staleProjection = createContainerWriterProjectionResponse();
-    const freshProjection = taggedProjection("fresh");
     const {
       client,
+      initialProjection: staleProjection,
+      nextProjection: freshProjection,
       query,
       result: first,
-    } = await openResultRead(staleProjection, freshProjection);
+    } = await openPairedResultRead("fresh");
 
     client.evictContainerWriterProjection("container-1");
 
     // A result caller arriving after the eviction must not coalesce onto the
     // pre-eviction fetch: its answer comes from a fresh request.
-    const second = readResult(client);
-    await expect(second).resolves.toEqual({ data: freshProjection, ok: true });
+    await expect(readResult(client)).resolves.toEqual({
+      data: freshProjection,
+      ok: true,
+    });
 
     query.release();
     await expect(first).resolves.toEqual({ data: staleProjection, ok: true });
@@ -168,13 +178,13 @@ testApiClient(
 testApiClient(
   "result callers prefer a newly cached plain GET over an older in-flight fetch",
   async () => {
-    const oldProjection = createContainerWriterProjectionResponse();
-    const newProjection = taggedProjection("new");
     const {
       client,
+      initialProjection: oldProjection,
+      nextProjection: newProjection,
       query,
       result: first,
-    } = await openResultRead(oldProjection, newProjection);
+    } = await openPairedResultRead("new");
 
     // A plain caller runs its own GET, which completes first and populates
     // the cache with newer material than the still-running result fetch.
@@ -207,15 +217,16 @@ testApiClient(
 
     client.primeContainerWriterProjection("container-1", primedProjection);
 
-    // The just-authored seed supersedes the in-flight GET for new callers.
-    const second = readResult(client);
-    await expect(second).resolves.toEqual({ data: primedProjection, ok: true });
-
-    query.release();
-    await expect(first).resolves.toEqual({ data: staleProjection, ok: true });
-
-    // The seed survives the older fetch's settle, and no extra GET fired.
-    await expect(readPlain(client)).resolves.toEqual(primedProjection);
-    expect(query.calls).toHaveLength(1);
+    // The just-authored seed supersedes the in-flight GET for new callers,
+    // survives the older fetch's settle, and fires no extra GET.
+    await expectSeedSupersedesInFlightRead({
+      client,
+      first,
+      primedProjection,
+      query,
+      readPlain,
+      readResult,
+      staleProjection,
+    });
   },
 );

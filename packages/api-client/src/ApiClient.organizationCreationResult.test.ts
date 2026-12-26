@@ -10,6 +10,19 @@ import { ApiClient } from "./ApiClient";
 
 const terminal = { code: "organization_creation_purged", error: "Purged" };
 
+async function runCreateOrganizationFailure(reply: () => Response) {
+  server.use(http.post(`${apiBaseUrl}/organizations`, reply));
+  const client = new ApiClient(apiBaseUrl);
+  client.setAuthToken("session-token");
+  client.setOnError(() => {});
+  const result = await client.createOrganizationResult(
+    createOrganizationRequestFixture(),
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("expected failure");
+  return { client, result };
+}
+
 for (const [label, status, body, expectedCode] of [
   ["certified purge", 410, terminal, terminal.code],
   ["generic conflict", 409, { error: "Unavailable" }, undefined],
@@ -24,19 +37,9 @@ for (const [label, status, body, expectedCode] of [
   testApiClient(
     `create result accepts only a registered terminal response: ${label}`,
     async () => {
-      server.use(
-        http.post(`${apiBaseUrl}/organizations`, () =>
-          HttpResponse.json(body, { status }),
-        ),
+      const { client, result } = await runCreateOrganizationFailure(() =>
+        HttpResponse.json(body, { status }),
       );
-      const client = new ApiClient(apiBaseUrl);
-      client.setAuthToken("session-token");
-      client.setOnError(() => {});
-      const result = await client.createOrganizationResult(
-        createOrganizationRequestFixture(),
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("expected refusal");
       expect(result.status).toBe(status);
       expect(result.code).toBe(expectedCode);
       expect(
@@ -50,21 +53,11 @@ for (const failure of ["json", "network"] as const) {
   testApiClient(
     `create result preserves ambiguous ${failure} failure`,
     async () => {
-      server.use(
-        http.post(`${apiBaseUrl}/organizations`, () =>
-          failure === "json"
-            ? new HttpResponse("not-json", { status: 410 })
-            : HttpResponse.error(),
-        ),
+      const { result } = await runCreateOrganizationFailure(() =>
+        failure === "json"
+          ? new HttpResponse("not-json", { status: 410 })
+          : HttpResponse.error(),
       );
-      const client = new ApiClient(apiBaseUrl);
-      client.setAuthToken("session-token");
-      client.setOnError(() => {});
-      const result = await client.createOrganizationResult(
-        createOrganizationRequestFixture(),
-      );
-      expect(result.ok).toBe(false);
-      if (result.ok) throw new Error("expected failure");
       expect(result.code).toBeUndefined();
       expect(result.kind).toBe(failure === "network" ? "network" : "http");
     },

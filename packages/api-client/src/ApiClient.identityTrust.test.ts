@@ -1,12 +1,16 @@
 import { expect } from "bun:test";
 import { KeyingVerificationError } from "@tearleads/crypto";
-import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
-import { HttpResponse, http } from "msw";
+import { http } from "msw";
 import {
   apiBaseUrl,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  createErrorTrackingClient,
+  droppedJsonStreamResponse,
+  expiredSessionResponse,
+} from "../test/helpers/client/httpTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
@@ -18,13 +22,7 @@ testApiClient(
     );
     server.use(
       http.get(`${apiBaseUrl}/auth/user-identity/:userId`, () =>
-        HttpResponse.json(
-          {
-            code: SESSION_ERROR_CODES.refreshRequired,
-            error: "Session expired",
-          },
-          { status: 401, statusText: "Unauthorized" },
-        ),
+        expiredSessionResponse("Session expired", "Unauthorized"),
       ),
     );
 
@@ -42,33 +40,17 @@ testApiClient(
   "a user identity body dropped mid-stream is unavailable, not malformed",
   async () => {
     server.use(
-      http.get(
-        `${apiBaseUrl}/auth/user-identity/:userId`,
-        () =>
-          new HttpResponse(
-            new ReadableStream<Uint8Array>({
-              start(controller) {
-                controller.enqueue(new TextEncoder().encode('{"userId":'));
-                controller.error(
-                  new TypeError("The network connection was lost."),
-                );
-              },
-            }),
-            { headers: { "Content-Type": "application/json" } },
-          ),
+      http.get(`${apiBaseUrl}/auth/user-identity/:userId`, () =>
+        droppedJsonStreamResponse('{"userId":'),
       ),
     );
 
-    const client = new ApiClient(apiBaseUrl);
-    let networkErrors = 0;
-    client.setOnNetworkError(() => {
-      networkErrors += 1;
-    });
+    const { client, networkErrors } = createErrorTrackingClient();
     expect(await client.getUserIdentity("user-1")).toBeNull();
     expect(client.getUserIdentityRequestFailure("user-1")).toMatchObject({
       kind: "network",
     });
-    expect(networkErrors).toBe(1);
+    expect(networkErrors.count).toBe(1);
   },
 );
 
@@ -76,29 +58,11 @@ testApiClient(
   "a typed-operation body dropped mid-stream signals a network error",
   async () => {
     server.use(
-      http.get(
-        `${apiBaseUrl}/`,
-        () =>
-          new HttpResponse(
-            new ReadableStream<Uint8Array>({
-              start(controller) {
-                controller.enqueue(new TextEncoder().encode('{"status":'));
-                controller.error(
-                  new TypeError("The network connection was lost."),
-                );
-              },
-            }),
-            { headers: { "Content-Type": "application/json" } },
-          ),
-      ),
+      http.get(`${apiBaseUrl}/`, () => droppedJsonStreamResponse('{"status":')),
     );
 
-    const client = new ApiClient(apiBaseUrl);
-    let networkErrors = 0;
-    client.setOnNetworkError(() => {
-      networkErrors += 1;
-    });
+    const { client, networkErrors } = createErrorTrackingClient();
     await expect(client.getHealth()).resolves.toBeNull();
-    expect(networkErrors).toBe(1);
+    expect(networkErrors.count).toBe(1);
   },
 );

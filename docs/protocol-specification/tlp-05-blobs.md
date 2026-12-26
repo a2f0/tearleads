@@ -273,6 +273,10 @@ Blob reads use:
   `/download` returns `blobId`, `byteLength`, `sha256`, and `source` (five-minute
   signed object-store URL or `kind: "api"` when signing is unavailable);
   `/bytes` streams committed `application/octet-stream` with digest headers.
+  When a committed `blobs` row exists in Postgres but its encrypted bytes are
+  absent from object storage, `/bytes` (and recoverable attachment `/bytes`)
+  returns `409 Conflict` with
+  `{ "code": "blob_bytes_missing", "error": "Blob bytes not found" }`.
   Container rotation does not rotate immutable blob ciphertext: cold readers
   **MAY** use retained KEKs from the verified current keyring to open older
   envelopes, resolving each envelope's container manifest and KEK identity
@@ -285,9 +289,15 @@ Blob reads use:
   ([tlp-04-document-sync.md](./tlp-04-document-sync.md#atomic-link-set-blob-rewraps)).
 - **`TLP-05-R14` (Hydration failure isolation):** Attachment hydration **MUST**
   isolate individual download and verification failures so one invalid or
-  unavailable binding cannot suppress unrelated attachments. Typed verification
-  failures report to the security reporter; database closure and
-  projection-generation cancellation still abort the hydration pass.
+  unavailable binding cannot suppress unrelated attachments. On `409
+  blob_bytes_missing` (or object-store `404` on a signed-URL download exceeding
+  the unranged API fallback cap), clients **MUST** skip that `(slotId,
+  bindingId, contentSha256)` tuple for the remainder of the session, continue
+  hydrating healthy sibling attachments, record `blob_bytes_missing` without
+  blocking outbound document edits, and retry automatically if a replacement
+  `bindingId` is bound or in a new session. Typed verification failures report
+  to the security reporter; database closure and projection-generation
+  cancellation still abort the hydration pass.
 
 ## Security Considerations And Conformance
 

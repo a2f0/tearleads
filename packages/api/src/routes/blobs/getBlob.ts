@@ -3,7 +3,7 @@ import {
   getBlobBytesOperation,
   operationRoutePath,
 } from "@tearleads/validators/operation";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import { GetBlobError, getBlobBytes } from "../../services/blobs/getBlob";
@@ -37,6 +37,17 @@ export function buildBlobBytesHeaders(blob: {
   };
 }
 
+export function respondToGetBlobError(c: Context, error: unknown): Response {
+  return respondToStatusError(
+    c,
+    error,
+    GetBlobError,
+    error instanceof GetBlobError && error.code
+      ? { code: error.code, status: error.status }
+      : undefined,
+  );
+}
+
 export function createGetBlobRoute({ requireAuth, runtime }: GetBlobRouteDeps) {
   const getBlobRoute = new Hono();
 
@@ -59,7 +70,7 @@ export function createGetBlobRoute({ requireAuth, runtime }: GetBlobRouteDeps) {
           headers: buildBlobBytesHeaders(blob),
         });
       } catch (error) {
-        return respondToStatusError(c, error, GetBlobError);
+        return respondToGetBlobError(c, error);
       }
     },
   );

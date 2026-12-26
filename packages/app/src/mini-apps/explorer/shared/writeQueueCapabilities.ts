@@ -18,6 +18,7 @@ export interface WriteQueueEntryCapabilities {
 
 export function isNonRetryableRefusal(code: SyncRefusalCode): boolean {
   switch (code) {
+    case "blob_bytes_missing":
     case "carried_rekey_limit_reached":
     case "folder_place_changed":
     case "folder_role_refuted":

@@ -9,14 +9,15 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  preparationFailureKinds,
+  preparationFailureResponse,
+  preparationPendingBody,
+} from "../test/helpers/client/principalHistoryTestHelpers";
 import { ApiClient } from "./ApiClient";
 import type { RequestResultOptions } from "./types";
 
-const pending = {
-  code: "principal_history_preparation_pending",
-  committed: false,
-  progressToken: "a".repeat(64),
-};
+const pending = preparationPendingBody();
 
 for (const method of ["GET", "POST"] as const) {
   testApiClient(`${method} purge completes validated preparation`, async () => {
@@ -49,14 +50,7 @@ for (const method of ["GET", "POST"] as const) {
     );
   });
 
-  for (const failure of [
-    "network",
-    "malformed",
-    "busy",
-    "uncertain503",
-    "abort",
-    "identity",
-  ] as const) {
+  for (const failure of preparationFailureKinds) {
     testApiClient(
       `${method} purge classifies ${failure} without replay`,
       async () => {
@@ -68,22 +62,9 @@ for (const method of ["GET", "POST"] as const) {
         server.use(
           handle(`${apiBaseUrl}/documents/document-1/purge`, () => {
             calls++;
-            if (failure === "network") return HttpResponse.error();
-            if (failure === "busy" || failure === "uncertain503")
-              return HttpResponse.json(
-                {
-                  error: "Busy",
-                  code: "principal_history_preparation_unavailable",
-                  ...(failure === "busy" ? { committed: false } : {}),
-                },
-                { status: 503 },
-              );
-            if (failure === "abort") controller.abort();
-            if (failure === "identity") client.setAuthToken("replacement");
-            return HttpResponse.json(
-              { ...pending, committed: failure === "malformed" },
-              { status: 202 },
-            );
+            return preparationFailureResponse(failure, controller, () => {
+              client.setAuthToken("replacement");
+            });
           }),
         );
         const options: RequestResultOptions = {

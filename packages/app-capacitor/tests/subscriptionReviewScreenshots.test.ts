@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import {
+  createRealTempDir,
+  removeDir,
+  writeExecutable,
+  writeLoggingShims,
+} from "./support/shellScriptTestKit";
 
 const screenshotScript = resolve(
   import.meta.dir,
@@ -59,24 +65,16 @@ function environmentValue(name: string) {
 }
 
 beforeAll(async () => {
-  shimDirectory = await mkdtemp(
-    resolve(tmpdir(), "tearleads-subscription-review-shims-"),
+  shimDirectory = await createRealTempDir(
+    "tearleads-subscription-review-shims-",
   );
-  for (const command of ["bun", "bunx", "open", "sleep", "xcodebuild"]) {
-    const path = resolve(shimDirectory, command);
-    await Bun.write(
-      path,
-      [
-        "#!/bin/sh",
-        `printf '${command}:%s\\n' "$*" >> "$SUBSCRIPTION_REVIEW_TEST_LOG"`,
-      ].join("\n"),
-    );
-    await chmod(path, 0o755);
-  }
-
-  const maestroPath = resolve(shimDirectory, "maestro");
-  await Bun.write(
-    maestroPath,
+  await writeLoggingShims(
+    shimDirectory,
+    ["bun", "bunx", "open", "sleep", "xcodebuild"],
+    "SUBSCRIPTION_REVIEW_TEST_LOG",
+  );
+  await writeExecutable(
+    resolve(shimDirectory, "maestro"),
     [
       "#!/bin/sh",
       'printf \'maestro:%s\\n\' "$*" >> "$SUBSCRIPTION_REVIEW_TEST_LOG"',
@@ -87,11 +85,8 @@ beforeAll(async () => {
       '[ -z "$SHIM_MAESTRO_FAIL_CALL" ] || [ "$invocation" != "$SHIM_MAESTRO_FAIL_CALL" ] || exit 1',
     ].join("\n"),
   );
-  await chmod(maestroPath, 0o755);
-
-  const xcrunPath = resolve(shimDirectory, "xcrun");
-  await Bun.write(
-    xcrunPath,
+  await writeExecutable(
+    resolve(shimDirectory, "xcrun"),
     [
       "#!/bin/sh",
       'printf \'xcrun:%s\\n\' "$*" >> "$SUBSCRIPTION_REVIEW_TEST_LOG"',
@@ -111,18 +106,14 @@ beforeAll(async () => {
       "fi",
     ].join("\n"),
   );
-  await chmod(xcrunPath, 0o755);
-
-  const sipsPath = resolve(shimDirectory, "sips");
-  await Bun.write(
-    sipsPath,
+  await writeExecutable(
+    resolve(shimDirectory, "sips"),
     ["#!/bin/sh", "printf '%s\\n' \"$SHIM_SIPS_OUTPUT\""].join("\n"),
   );
-  await chmod(sipsPath, 0o755);
 });
 
 afterAll(async () => {
-  await rm(shimDirectory, { force: true, recursive: true });
+  await removeDir(shimDirectory);
 });
 
 async function runScript(options: {
@@ -264,87 +255,84 @@ test("skips a same-version runtime that cannot run an iPhone 16", async () => {
   expect(result.log).not.toContain(deviceSpecificRuntimeIdentifier);
 });
 
-test("rejects a requested runtime that is not installed", async () => {
-  const result = await runScript({ runtimeVersion: "18.0" });
-
+async function expectScreenshotRejection(
+  options: Parameters<typeof runScript>[0],
+  expectedStderr: string,
+  forbiddenLogMarkers: ReadonlyArray<string> = [],
+) {
+  const result = await runScript(options);
   expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain(
+  expect(result.stderr).toContain(expectedStderr);
+  for (const marker of forbiddenLogMarkers) {
+    expect(result.log).not.toContain(marker);
+  }
+}
+
+test("rejects a requested runtime that is not installed", async () => {
+  await expectScreenshotRejection(
+    { runtimeVersion: "18.0" },
     "No iOS 18.0 runtime supporting iPhone 16 is installed.",
+    ["xcrun:simctl create", "bun:"],
   );
-  expect(result.log).not.toContain("xcrun:simctl create");
-  expect(result.log).not.toContain("bun:");
 });
 
 test("rejects a RevenueCat Test Store key before simulator mutation", async () => {
-  const result = await runScript({ apiKey: "test_example" });
-
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain(
+  await expectScreenshotRejection(
+    { apiKey: "test_example" },
     "VITE_REVENUECAT_IOS_API_KEY is not a RevenueCat platform public SDK key",
+    ["xcrun:", "bun:"],
   );
-  expect(result.log).not.toContain("xcrun:");
-  expect(result.log).not.toContain("bun:");
 });
 
 test("rejects a missing RevenueCat key before simulator mutation", async () => {
-  const result = await runScript({ apiKey: null });
-
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain(
+  await expectScreenshotRejection(
+    { apiKey: null },
     "VITE_REVENUECAT_IOS_API_KEY is required for native billing screenshots",
+    ["xcrun:", "bun:"],
   );
-  expect(result.log).not.toContain("xcrun:");
-  expect(result.log).not.toContain("bun:");
 });
 
 test("rejects a dev API URL before simulator mutation", async () => {
-  const result = await runScript({ apiBaseUrl: "http://localhost:3001" });
-
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain(
+  await expectScreenshotRejection(
+    { apiBaseUrl: "http://localhost:3001" },
     "VITE_API_BASE_URL=http://localhost:3001 points at a dev-only host",
+    ["xcrun:", "bun:"],
   );
-  expect(result.log).not.toContain("xcrun:");
-  expect(result.log).not.toContain("bun:");
 });
 
 test("rejects an unrelated simulator override", async () => {
-  const result = await runScript({
-    initialDevices: [
-      {
-        ...dedicatedDevice,
-        name: "iPhone 16",
-        udid: unrelatedUdid,
-      },
-    ],
-    selectedUdid: unrelatedUdid,
-  });
-
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain(
+  await expectScreenshotRejection(
+    {
+      initialDevices: [
+        {
+          ...dedicatedDevice,
+          name: "iPhone 16",
+          udid: unrelatedUdid,
+        },
+      ],
+      selectedUdid: unrelatedUdid,
+    },
     "The selected simulator must be the dedicated iPhone 16",
+    ["bun:"],
   );
-  expect(result.log).not.toContain("bun:");
 });
 
 test("rejects a screenshot with the wrong dimensions", async () => {
-  const result = await runScript({
-    initialDevices: [dedicatedDevice],
-    sipsOutput: "pixelWidth: 1179\npixelHeight: 2400\nhasAlpha: no",
-  });
-
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain("is 1179x2400; expected iPhone 16 portrait");
+  await expectScreenshotRejection(
+    {
+      initialDevices: [dedicatedDevice],
+      sipsOutput: "pixelWidth: 1179\npixelHeight: 2400\nhasAlpha: no",
+    },
+    "is 1179x2400; expected iPhone 16 portrait",
+  );
 });
 
 test("rejects a screenshot with an alpha channel", async () => {
-  const result = await runScript({
-    initialDevices: [dedicatedDevice],
-    sipsOutput: "pixelWidth: 1179\npixelHeight: 2556\nhasAlpha: yes",
-  });
-
-  expect(result.exitCode).toBe(1);
-  expect(result.stderr).toContain(
+  await expectScreenshotRejection(
+    {
+      initialDevices: [dedicatedDevice],
+      sipsOutput: "pixelWidth: 1179\npixelHeight: 2556\nhasAlpha: yes",
+    },
     "has an alpha channel; App Store review screenshots cannot",
   );
 });

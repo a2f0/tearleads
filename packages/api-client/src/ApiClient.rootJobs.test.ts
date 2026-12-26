@@ -8,17 +8,25 @@ import {
 import { ApiClient } from "./ApiClient";
 
 const RUN_ID = "11111111-1111-4111-8111-111111111111";
-const summary = {
-  durationMs: 1200,
-  error: "Steps failed: trialExpiry",
-  failedSteps: ["trialExpiry"],
-  finishedAt: "2026-12-04T12:00:01.200Z",
-  id: RUN_ID,
-  jobId: "billing-maintenance",
-  scheduledAt: "2026-12-04T12:00:00.000Z",
-  startedAt: "2026-12-04T12:00:00.000Z",
-  status: "failed" as const,
-};
+const runStart = "2026-12-04T12:00:00.000Z";
+
+function createJobRunSummary<S extends string = "failed">(
+  status = "failed" as S,
+) {
+  return {
+    durationMs: 1200,
+    error: "Steps failed: trialExpiry",
+    failedSteps: ["trialExpiry"],
+    finishedAt: "2026-12-04T12:00:01.200Z",
+    id: RUN_ID,
+    jobId: "billing-maintenance",
+    scheduledAt: runStart,
+    startedAt: runStart,
+    status,
+  };
+}
+
+const summary = createJobRunSummary();
 
 testApiClient("root job transports decode jobs, pages, and runs", async () => {
   const seen: string[] = [];

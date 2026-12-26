@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
   type CapturedHttpCall,
-  captureHttpCall,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
@@ -17,10 +17,11 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.get(
-        `${apiBaseUrl}/organizations/:organizationId/read-model`,
-        async ({ params, request }) => {
-          calls.push(await captureHttpCall(request));
+      recordedRoute(
+        "get",
+        "/organizations/:organizationId/read-model",
+        calls,
+        (params) => {
           const { organizationId } = params as { organizationId: string };
           return HttpResponse.json({
             version: 6,

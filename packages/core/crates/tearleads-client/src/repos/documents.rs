@@ -32,6 +32,10 @@ pub const WRITE_ACCESS_DENIED_REFUSAL_CODE: &str = "write_access_denied";
 /// head refutes; cleared only when the document moves to another folder.
 pub const REFUTED_FOLDER_ROLE_REFUSAL_CODE: &str = "folder_role_refuted";
 
+/// `sync_failure_code` recorded when a document attachment's committed object
+/// bytes are missing from server storage (`409 blob_bytes_missing`).
+pub const BLOB_BYTES_MISSING_REFUSAL_CODE: &str = "blob_bytes_missing";
+
 /// Sync-failure state stored in `documents.sync_failure_*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentSyncFailure {
@@ -72,6 +76,15 @@ impl DocumentSyncFailure {
             return false;
         };
         code.as_deref() == Some(WRITE_ACCESS_DENIED_REFUSAL_CODE)
+    }
+
+    /// Whether this failure records missing server-side attachment bytes.
+    #[must_use]
+    pub fn is_blob_bytes_missing(&self) -> bool {
+        let Self::Failed { code, .. } = self else {
+            return false;
+        };
+        code.as_deref() == Some(BLOB_BYTES_MISSING_REFUSAL_CODE)
     }
 
     pub(super) fn encode(&self) -> Result<EncodedSyncFailure<'_>, RepoError> {

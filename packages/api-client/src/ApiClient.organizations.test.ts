@@ -15,6 +15,7 @@ import {
   summarizeHttpCalls,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { expectSingleAnonymousGet } from "../test/helpers/client/httpTestHelpers";
 import {
   billingInactivePaymentRequiredResponse,
   createPaymentRequiredTrackingClient,
@@ -158,15 +159,10 @@ testApiClient("reads native purchase eligibility before checkout", async () => {
     apiBaseUrl,
   ).getOrganizationNativePurchaseEligibility("org-1", "play_store");
   expect(result).toEqual({ eligible: true, reason: null });
-  expect(calls).toEqual([
-    {
-      authorization: null,
-      body: null,
-      contentType: null,
-      method: "GET",
-      url: `${apiBaseUrl}/organizations/org-1/billing/native/eligibility?store=play_store`,
-    },
-  ]);
+  expectSingleAnonymousGet(
+    calls,
+    "/organizations/org-1/billing/native/eligibility?store=play_store",
+  );
 });
 
 testApiClient(

@@ -13,64 +13,52 @@ const capacitorReleaseConfigPath = resolve(
 const androidLanesPath = resolve(packageRoot, "fastlane/lanes/android.rb");
 const iosLanesPath = resolve(packageRoot, "fastlane/lanes/ios.rb");
 
-async function readFastlaneKeyProblem(
+async function runRubyGuard(
+  requirePath: string,
+  expression: string,
+  args: ReadonlyArray<string>,
+  failureLabel: string,
+): Promise<string> {
+  const child = Bun.spawn(
+    ["ruby", "-r", requirePath, "-e", expression, ...args],
+    { stderr: "pipe", stdout: "pipe" },
+  );
+  const [exitCode, stderr, stdout] = await Promise.all([
+    child.exited,
+    new Response(child.stderr).text(),
+    new Response(child.stdout).text(),
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(`${failureLabel}: ${stderr}`);
+  }
+  return stdout;
+}
+
+function readFastlaneKeyProblem(
   key: string,
   expectedPrefix: string,
   productionValue = "",
   releaseTier = "staging",
 ) {
-  const process = Bun.spawn(
-    [
-      "ruby",
-      "-r",
-      fastlaneGuardPath,
-      "-e",
-      "print(revenuecat_store_key_problem(ARGV.fetch(0), ARGV.fetch(1), production_value: ARGV.fetch(2), release_tier: ARGV.fetch(3)) || 'ok')",
-      key,
-      expectedPrefix,
-      productionValue,
-      releaseTier,
-    ],
-    { stderr: "pipe", stdout: "pipe" },
+  return runRubyGuard(
+    fastlaneGuardPath,
+    "print(revenuecat_store_key_problem(ARGV.fetch(0), ARGV.fetch(1), production_value: ARGV.fetch(2), release_tier: ARGV.fetch(3)) || 'ok')",
+    [key, expectedPrefix, productionValue, releaseTier],
+    "Ruby key validation failed",
   );
-  const [exitCode, stderr, stdout] = await Promise.all([
-    process.exited,
-    new Response(process.stderr).text(),
-    new Response(process.stdout).text(),
-  ]);
-  if (exitCode !== 0) {
-    throw new Error(`Ruby key validation failed: ${stderr}`);
-  }
-  return stdout;
 }
 
-async function readCapacitorReleaseProblem(
+function readCapacitorReleaseProblem(
   appId: string,
   expectedAppId: string,
   serverUrl = "",
 ) {
-  const process = Bun.spawn(
-    [
-      "ruby",
-      "-r",
-      capacitorReleaseConfigPath,
-      "-e",
-      "print(capacitor_release_problem({'appId' => ARGV.fetch(0), 'server' => {'url' => ARGV.fetch(2)}}, ARGV.fetch(1)) || 'ok')",
-      appId,
-      expectedAppId,
-      serverUrl,
-    ],
-    { stderr: "pipe", stdout: "pipe" },
+  return runRubyGuard(
+    capacitorReleaseConfigPath,
+    "print(capacitor_release_problem({'appId' => ARGV.fetch(0), 'server' => {'url' => ARGV.fetch(2)}}, ARGV.fetch(1)) || 'ok')",
+    [appId, expectedAppId, serverUrl],
+    "Ruby Capacitor release validation failed",
   );
-  const [exitCode, stderr, stdout] = await Promise.all([
-    process.exited,
-    new Response(process.stderr).text(),
-    new Response(process.stdout).text(),
-  ]);
-  if (exitCode !== 0) {
-    throw new Error(`Ruby Capacitor release validation failed: ${stderr}`);
-  }
-  return stdout;
 }
 
 describe("Fastlane store-release safety", () => {

@@ -1,10 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import {
-  NavigationModeOverrideProvider,
-  useNavigationModeOverride,
-} from "./NavigationModeOverrideProvider";
+  OverrideReadout,
+  renderWithNavigationModeOverride,
+  withWindowInnerWidth,
+} from "./launcher.testUtils";
 import { NavigationModeSwitch } from "./NavigationModeSwitch";
+import type { NavigationMode } from "./navigationMode";
 
 const STORAGE_KEY = "test.navigationMode";
 
@@ -13,11 +15,21 @@ afterEach(() => {
   globalThis.localStorage.removeItem(STORAGE_KEY);
 });
 
-// Surfaces the current override alongside the switch so a test can read what the
-// click set on the shared override.
-function OverrideReadout() {
-  const { override } = useNavigationModeOverride();
-  return <output>{override ?? "auto"}</output>;
+function expectSwitchSelectsMode(
+  mode: NavigationMode,
+  buttonName: string,
+  expectedOverride: NavigationMode,
+) {
+  const view = renderWithNavigationModeOverride(
+    <>
+      <NavigationModeSwitch mode={mode} />
+      <OverrideReadout />
+    </>,
+    STORAGE_KEY,
+  );
+  fireEvent.click(view.getByRole("button", { name: buttonName }));
+  expect(view.getByText(expectedOverride)).toBeTruthy();
+  view.unmount();
 }
 
 test("renders nothing without a provider", () => {
@@ -27,28 +39,20 @@ test("renders nothing without a provider", () => {
 });
 
 test("the windowed switch offers (and selects) the iPad/mobile layout", () => {
-  const view = render(
-    <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
-      <NavigationModeSwitch mode="windowed" />
-      <OverrideReadout />
-    </NavigationModeOverrideProvider>,
+  expectSwitchSelectsMode(
+    "windowed",
+    "Switch to iPad / mobile layout",
+    "routed",
   );
-
-  const button = view.getByRole("button", {
-    name: "Switch to iPad / mobile layout",
-  });
-  fireEvent.click(button);
-
-  expect(view.getByText("routed")).toBeTruthy();
-  view.unmount();
 });
 
 test("a host's classes replace the default styling", () => {
-  const view = render(
-    <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
+  const view = renderWithNavigationModeOverride(
+    <>
       <NavigationModeSwitch mode="windowed" />
       <NavigationModeSwitch className="host-button" mode="windowed" />
-    </NavigationModeOverrideProvider>,
+    </>,
+    STORAGE_KEY,
   );
 
   expect(view.getAllByRole("button").map((button) => button.className)).toEqual(
@@ -58,53 +62,28 @@ test("a host's classes replace the default styling", () => {
 });
 
 test("the routed switch offers (and selects) the windowed layout", () => {
-  const view = render(
-    <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
-      <NavigationModeSwitch mode="routed" />
-      <OverrideReadout />
-    </NavigationModeOverrideProvider>,
-  );
+  expectSwitchSelectsMode("routed", "Switch to windowed layout", "windowed");
 
-  const button = view.getByRole("button", {
-    name: "Switch to windowed layout",
-  });
-  fireEvent.click(button);
-
-  expect(view.getByText("windowed")).toBeTruthy();
-  view.unmount();
-
-  const reloaded = render(
-    <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
-      <OverrideReadout />
-    </NavigationModeOverrideProvider>,
+  const reloaded = renderWithNavigationModeOverride(
+    <OverrideReadout />,
+    STORAGE_KEY,
   );
   expect(reloaded.getByText("windowed")).toBeTruthy();
   reloaded.unmount();
 });
 
 test("narrow screens hide the windowed switch unless the host forces windows", () => {
-  const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
-  Object.defineProperty(window, "innerWidth", {
-    configurable: true,
-    value: 900,
-  });
-
-  try {
-    const view = render(
-      <NavigationModeOverrideProvider storageKey={STORAGE_KEY}>
+  withWindowInnerWidth(900, () => {
+    const view = renderWithNavigationModeOverride(
+      <>
         <NavigationModeSwitch mode="routed" />
         <NavigationModeSwitch allowWindowed mode="routed" />
-      </NavigationModeOverrideProvider>,
+      </>,
+      STORAGE_KEY,
     );
     expect(
       view.getAllByRole("button", { name: "Switch to windowed layout" }),
     ).toHaveLength(1);
     view.unmount();
-  } finally {
-    if (originalWidth) {
-      Object.defineProperty(window, "innerWidth", originalWidth);
-    } else {
-      Reflect.deleteProperty(window, "innerWidth");
-    }
-  }
+  });
 });

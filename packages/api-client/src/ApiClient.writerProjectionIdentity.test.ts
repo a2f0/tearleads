@@ -1,4 +1,5 @@
 import { expect } from "bun:test";
+import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
   createContainerWriterProjectionResponse,
@@ -10,10 +11,26 @@ import {
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
 import {
+  expectRejectedContainerProjection,
+  expectRejectedDocumentProjection,
+} from "../test/helpers/client/laneAndProjectionTestHelpers";
+import {
   encodeSingleContainerProjectionBatch,
   encodeSingleDocumentProjectionBatch,
 } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
+
+function relabelDocumentProjection(
+  projection: DocumentWriterProjectionResponse,
+  documentId: string,
+): DocumentWriterProjectionResponse {
+  return {
+    ...projection,
+    contentKeyBundle: { ...projection.contentKeyBundle, documentId },
+    documentId,
+    documentKekTargets: { ...projection.documentKekTargets, documentId },
+  };
+}
 
 // A compromised server answering `POST /containers/writer-projections/query` for
 // P with the genuine projection of another container M would otherwise make the
@@ -60,21 +77,10 @@ testApiClient(
   async () => {
     const substituted = createContainerWriterProjectionResponse();
     const requestedContainerId = `${substituted.containerId}-requested`;
-    server.use(
-      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () =>
-        HttpResponse.json(
-          encodeSingleContainerProjectionBatch({
-            ...substituted,
-            containerId: requestedContainerId,
-          }),
-        ),
-      ),
+    await expectRejectedContainerProjection(
+      { ...substituted, containerId: requestedContainerId },
+      requestedContainerId,
     );
-
-    const client = new ApiClient(apiBaseUrl);
-    expect(
-      await client.getContainerWriterProjection(requestedContainerId),
-    ).toBeNull();
   },
 );
 
@@ -83,29 +89,10 @@ testApiClient(
   async () => {
     const substituted = createDocumentWriterProjectionResponse();
     const requestedDocumentId = `${substituted.documentId}-requested`;
-    server.use(
-      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
-        HttpResponse.json(
-          encodeSingleDocumentProjectionBatch({
-            ...substituted,
-            contentKeyBundle: {
-              ...substituted.contentKeyBundle,
-              documentId: requestedDocumentId,
-            },
-            documentId: requestedDocumentId,
-            documentKekTargets: {
-              ...substituted.documentKekTargets,
-              documentId: requestedDocumentId,
-            },
-          }),
-        ),
-      ),
+    await expectRejectedDocumentProjection(
+      relabelDocumentProjection(substituted, requestedDocumentId),
+      requestedDocumentId,
     );
-
-    const client = new ApiClient(apiBaseUrl);
-    expect(
-      await client.getDocumentWriterProjection(requestedDocumentId),
-    ).toBeNull();
   },
 );
 
@@ -117,23 +104,15 @@ testApiClient(
     if (!authorizingPath) {
       throw new Error("Expected an authorizing container path");
     }
-    server.use(
-      http.post(`${apiBaseUrl}/documents/writer-projections/query`, () =>
-        HttpResponse.json(
-          encodeSingleDocumentProjectionBatch({
-            ...projection,
-            authorizingContainerPaths: [
-              { ...authorizingPath, containerId: "relabeled-container" },
-            ],
-          }),
-        ),
-      ),
+    await expectRejectedDocumentProjection(
+      {
+        ...projection,
+        authorizingContainerPaths: [
+          { ...authorizingPath, containerId: "relabeled-container" },
+        ],
+      },
+      projection.documentId,
     );
-
-    const client = new ApiClient(apiBaseUrl);
-    expect(
-      await client.getDocumentWriterProjection(projection.documentId),
-    ).toBeNull();
   },
 );
 
@@ -149,7 +128,6 @@ testApiClient(
     );
 
     const client = new ApiClient(apiBaseUrl);
-
     expect(
       await client.getDocumentWriterProjection(requestedDocumentId),
     ).toBeNull();
@@ -158,7 +136,6 @@ testApiClient(
         reportErrors: false,
       }),
     ).toMatchObject({ kind: "shape", ok: false, status: 200 });
-
     expect(
       await client.getDocumentWriterProjection(substituted.documentId),
     ).toEqual(substituted);
@@ -185,18 +162,10 @@ testApiClient("writer projection primes must describe the primed id", () => {
     }),
   ).toThrow("does not describe other");
   expect(() =>
-    client.primeDocumentWriterProjection("other", {
-      ...documentProjection,
-      contentKeyBundle: {
-        ...documentProjection.contentKeyBundle,
-        documentId: "other",
-      },
-      documentId: "other",
-      documentKekTargets: {
-        ...documentProjection.documentKekTargets,
-        documentId: "other",
-      },
-    }),
+    client.primeDocumentWriterProjection(
+      "other",
+      relabelDocumentProjection(documentProjection, "other"),
+    ),
   ).toThrow("does not describe other");
 
   client.primeContainerWriterProjection(

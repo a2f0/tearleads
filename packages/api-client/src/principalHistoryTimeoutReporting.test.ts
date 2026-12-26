@@ -1,21 +1,18 @@
 import { expect } from "bun:test";
-import { getPrincipalPolicyOperation } from "@tearleads/validators/operation";
-import { http, passthrough } from "msw";
+import { testApiClient } from "../test/helpers/apiClientTestHarness";
 import {
-  server as mockServer,
-  testApiClient,
-} from "../test/helpers/apiClientTestHarness";
+  allowLoopback,
+  createSlowJsonBodyResponse,
+  runPrincipalHistoryObjectRequest,
+} from "../test/helpers/client/principalHistoryTestHelpers";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
-import { principalHistoryRequest } from "./principalHistoryRequest";
 
 for (const phase of ["headers", "body"] as const) {
   for (const outcome of ["timeout", "silent-timeout", "cancelled"] as const) {
     testApiClient(
       `principal GET ${outcome} during ${phase} reports its final classification once`,
       async () => {
-        mockServer.use(
-          http.all(/^http:\/\/127\.0\.0\.1:\d+\//, () => passthrough()),
-        );
+        allowLoopback();
         const controller = new AbortController();
         let bodyTimer: ReturnType<typeof setTimeout> | undefined;
         let cancelTimer: ReturnType<typeof setTimeout> | undefined;
@@ -26,18 +23,9 @@ for (const phase of ["headers", "body"] as const) {
             if (outcome === "cancelled")
               cancelTimer = setTimeout(() => controller.abort(), 10);
             if (phase === "body")
-              return new Response(
-                new ReadableStream({
-                  start(body) {
-                    body.enqueue(new TextEncoder().encode("{"));
-                    bodyTimer = setTimeout(() => body.close(), 200);
-                  },
-                  cancel() {
-                    clearTimeout(bodyTimer);
-                  },
-                }),
-                { headers: { "Content-Type": "application/json" } },
-              );
+              return createSlowJsonBodyResponse(200, (handle) => {
+                bodyTimer = handle;
+              });
             await Bun.sleep(200);
             return Response.json({});
           },
@@ -50,18 +38,17 @@ for (const phase of ["headers", "body"] as const) {
           networkErrors += 1;
         });
         try {
-          const result = await principalHistoryRequest(runtime, {
-            method: "GET",
-            path: "/principal",
-            requestTimeoutMs: 75,
-            operation: getPrincipalPolicyOperation,
-            validator: (value): value is object =>
-              typeof value === "object" && value !== null,
-            options: {
-              signal: controller.signal,
-              reportErrors: outcome !== "silent-timeout",
+          const result = await runPrincipalHistoryObjectRequest(
+            runtime,
+            "GET",
+            {
+              options: {
+                reportErrors: outcome !== "silent-timeout",
+                signal: controller.signal,
+              },
+              requestTimeoutMs: 75,
             },
-          });
+          );
           expect(result).toMatchObject({
             ok: false,
             kind: outcome === "cancelled" ? "cancelled" : "network",

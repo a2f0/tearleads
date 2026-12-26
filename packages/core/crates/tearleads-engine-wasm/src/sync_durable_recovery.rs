@@ -27,7 +27,9 @@ const RECOVERY_SCAN_LIMIT: i64 = 256;
 
 /// Whether the last sync read the document, also if it could not send anything.
 fn may_be_read(failure: &DocumentSyncFailure) -> bool {
-    matches!(failure, DocumentSyncFailure::None) || failure.is_write_access_denied()
+    matches!(failure, DocumentSyncFailure::None)
+        || failure.is_write_access_denied()
+        || failure.is_blob_bytes_missing()
 }
 
 impl WasmSyncRuntime {
@@ -177,6 +179,18 @@ impl WasmSyncRuntime {
         local_id: &str,
         document_id: &str,
     ) {
+        if get_document(storage, app_kind, local_id)
+            .ok()
+            .flatten()
+            .is_some_and(|doc| {
+                doc.document_id.as_deref() == Some(document_id)
+                    && doc.sync_failure.is_blob_bytes_missing()
+            })
+        {
+            self.engine
+                .request_attachment_sync(local_id.to_owned(), document_id.to_owned());
+            return;
+        }
         let Ok(res) = storage.exec(&SqlQuery {
             sql: r#"SELECT 1
                     FROM "document_recorded_attachment_slots" s
@@ -186,7 +200,7 @@ impl WasmSyncRuntime {
                       AND s.local_id = ?2
                       AND s.document_id = ?3
                       AND d.document_id = ?3
-                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied')
+                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied', 'blob_bytes_missing')
                       AND NOT EXISTS (
                         SELECT 1 FROM "document_attachment_blob_projection" p
                         WHERE p.local_id = s.local_id
@@ -230,7 +244,7 @@ impl WasmSyncRuntime {
                     WHERE s.app_kind = ?1
                       AND s.document_id <> ''
                       AND d.document_id = s.document_id
-                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied')
+                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied', 'blob_bytes_missing')
                       AND NOT EXISTS (
                         SELECT 1 FROM "document_attachment_blob_projection" p
                         WHERE p.local_id = s.local_id
@@ -243,7 +257,14 @@ impl WasmSyncRuntime {
                         WHERE a.local_id = s.local_id
                           AND a.slot_id = s.slot_id
                       )
-                    ORDER BY s.local_id ASC
+                    UNION
+                    SELECT d.local_id, d.document_id
+                    FROM "documents" d
+                    WHERE d.app_kind = ?1
+                      AND d.document_id IS NOT NULL
+                      AND d.document_id <> ''
+                      AND d.sync_failure_code = 'blob_bytes_missing'
+                    ORDER BY 1 ASC
                     LIMIT ?2"#
                 .to_owned(),
             bindings: vec![

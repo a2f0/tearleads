@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  copyRepoFiles,
+  createRealTempDir,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutable,
+} from "./support/shellScriptTestKit";
 
-const repoRoot = resolve(import.meta.dir, "../../..");
 const domain = "fixture.test";
 
 type Tier = "staging" | "prod";
@@ -36,39 +42,23 @@ function stepCalls(tier: Tier, authorization: string) {
   );
 }
 
-async function writeExecutable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, source);
-  await chmod(path, 0o755);
-}
-
-async function readCalls(log: string) {
-  return (await readFile(log, "utf8").catch(() => ""))
-    .trim()
-    .split("\n")
-    .filter(Boolean);
-}
-
 async function runTeardown(
   script: string,
   args: string[],
   input = "",
   failingStep = "",
 ) {
-  const root = await mkdtemp(resolve(tmpdir(), "tearleads-destroy-tier-"));
+  const root = await createRealTempDir("tearleads-destroy-tier-");
   const log = resolve(root, "calls.log");
   try {
-    for (const path of [
+    await copyRepoFiles(root, [
       script,
       "scripts/deploy/destroyTier.sh",
       "scripts/lib/stepTimings.sh",
-    ]) {
-      await mkdir(dirname(resolve(root, path)), { recursive: true });
-      await cp(resolve(repoRoot, path), resolve(root, path));
-    }
+    ]);
     await writeExecutable(
       resolve(root, "bin/git"),
-      '#!/bin/sh\nprintf "%s\\n" "$DESTROY_TEST_ROOT"\n',
+      '#!/bin/sh\nprintf "%s\\n" "$DESTROY_TEST_ROOT"',
     );
     await writeExecutable(
       resolve(root, "terraform/scripts/common.sh"),
@@ -87,26 +77,22 @@ async function runTeardown(
         ].join("\n"),
       );
     }
-    const child = Bun.spawn(["bash", resolve(root, script), ...args], {
-      cwd: root,
-      env: {
-        PATH: `${root}/bin:/usr/bin:/bin`,
-        DESTROY_TEST_ROOT: root,
-        DESTROY_TEST_LOG: log,
-        DESTROY_TEST_FAILURE: failingStep,
+    const { exitCode, stdout, stderr } = await runCapturedProcess(
+      ["bash", resolve(root, script), ...args],
+      {
+        cwd: root,
+        env: {
+          PATH: `${root}/bin:/usr/bin:/bin`,
+          DESTROY_TEST_ROOT: root,
+          DESTROY_TEST_LOG: log,
+          DESTROY_TEST_FAILURE: failingStep,
+        },
+        stdin: input === "" ? "ignore" : new TextEncoder().encode(input),
       },
-      stdin: input === "" ? "ignore" : new TextEncoder().encode(input),
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    return { exitCode, stdout, stderr, calls: await readCalls(log) };
+    );
+    return { exitCode, stdout, stderr, calls: await readCallLog(log) };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeDir(root);
   }
 }
 
@@ -224,23 +210,20 @@ async function runGuardedStep(
   // Printed by every `bun` and `bunx` call, which then fails.
   commandError = "",
 ) {
-  const root = await mkdtemp(resolve(tmpdir(), "tearleads-teardown-guard-"));
+  const root = await createRealTempDir("tearleads-teardown-guard-");
   const log = resolve(root, "calls.log");
   const record = '"$(basename "$0")|$*" >> "$GUARD_TEST_LOG"';
   const fail =
     '[ -z "$GUARD_TEST_COMMAND_ERROR" ] || { echo "$GUARD_TEST_COMMAND_ERROR" >&2; exit 1; }';
   try {
-    for (const path of [
+    await copyRepoFiles(root, [
       script,
       "terraform/scripts/teardownGuard.sh",
       "terraform/scripts/workerTeardown.sh",
-    ]) {
-      await mkdir(dirname(resolve(root, path)), { recursive: true });
-      await cp(resolve(repoRoot, path), resolve(root, path));
-    }
+    ]);
     await writeExecutable(
       resolve(root, "bin/git"),
-      '#!/bin/sh\nprintf "%s\\n" "$GUARD_TEST_ROOT"\n',
+      '#!/bin/sh\nprintf "%s\\n" "$GUARD_TEST_ROOT"',
     );
     for (const command of ["bun", "bunx", "terraform", "aws"])
       await writeExecutable(
@@ -250,12 +233,12 @@ async function runGuardedStep(
     for (const stack of ["edge", "postgres", "storage", "website", "metrics"])
       await writeExecutable(
         resolve(root, `terraform/scripts/run-${stack}-stack.sh`),
-        `#!/bin/sh\nprintf '%s\\n' ${record}\necho '{}'\n`,
+        `#!/bin/sh\nprintf '%s\\n' ${record}\necho '{}'`,
       );
     if (script !== "terraform/scripts/destroy-stack.sh")
       await writeExecutable(
         resolve(root, "terraform/scripts/destroy-stack.sh"),
-        `#!/bin/sh\nprintf '%s\\n' ${record}\n`,
+        `#!/bin/sh\nprintf '%s\\n' ${record}`,
       );
     await mkdir(resolve(root, "terraform/stacks/prod/edge"), {
       recursive: true,
@@ -281,26 +264,22 @@ async function runGuardedStep(
         "validate_cloudflare_env() { :; }",
       ].join("\n"),
     );
-    const child = Bun.spawn(["bash", resolve(root, script), "prod", ...args], {
-      cwd: root,
-      env: {
-        PATH: `${root}/bin:/usr/bin:/bin`,
-        GUARD_TEST_ROOT: root,
-        GUARD_TEST_LOG: log,
-        GUARD_TEST_COMMAND_ERROR: commandError,
-        ...(authorization ? { TEARLEADS_TEARDOWN_TIER: authorization } : {}),
+    const { exitCode, stdout, stderr } = await runCapturedProcess(
+      ["bash", resolve(root, script), "prod", ...args],
+      {
+        cwd: root,
+        env: {
+          PATH: `${root}/bin:/usr/bin:/bin`,
+          GUARD_TEST_ROOT: root,
+          GUARD_TEST_LOG: log,
+          GUARD_TEST_COMMAND_ERROR: commandError,
+          ...(authorization ? { TEARLEADS_TEARDOWN_TIER: authorization } : {}),
+        },
       },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    return { exitCode, stdout, stderr, calls: await readCalls(log) };
+    );
+    return { exitCode, stdout, stderr, calls: await readCallLog(log) };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeDir(root);
   }
 }
 

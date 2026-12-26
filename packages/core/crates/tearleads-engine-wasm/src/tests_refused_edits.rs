@@ -8,8 +8,8 @@ use tearleads_client::repos::document_discovery::{
 };
 use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document,
-    replace_document_container_links, upsert_document,
+    BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE,
+    get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
@@ -98,10 +98,26 @@ fn is_asked_for(work: Work, level: &str, code: Option<&str>) -> bool {
     }
 
     let runtime = state.sync.as_mut().unwrap();
-    runtime.enqueue_durable_outbound_syncs(&mut storage, &mut HostRng::new(&host), false);
-    runtime.enqueue_durable_discovery_syncs(&mut storage);
+    let expected_lane = match work {
+        Work::SendEdit => {
+            runtime.enqueue_durable_outbound_syncs(&mut storage, &mut HostRng::new(&host), false);
+            format!("DocumentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+        Work::SendFile => {
+            runtime.enqueue_durable_outbound_syncs(&mut storage, &mut HostRng::new(&host), false);
+            format!("AttachmentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+        Work::ReadText => {
+            runtime.enqueue_durable_discovery_syncs(&mut storage);
+            format!("DocumentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+        Work::FetchFile => {
+            runtime.enqueue_durable_discovery_syncs(&mut storage);
+            format!("AttachmentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+    };
     let queued = format!("{:?}", runtime.engine.scheduler());
-    queued.contains(&format!("document_id: \"{DOCUMENT}\""))
+    queued.contains(&expected_lane)
 }
 
 const REFUSED: Option<&str> = Some(WRITE_ACCESS_DENIED_REFUSAL_CODE);
@@ -121,6 +137,23 @@ fn a_refused_edit_or_file_waits_until_a_listing_gives_write_again() {
 fn new_text_and_files_reach_a_reader_whose_edit_was_refused() {
     for work in [Work::ReadText, Work::FetchFile] {
         assert!(is_asked_for(work, "read", REFUSED), "{work:?}");
+    }
+}
+
+const MISSING_BLOB: Option<&str> = Some(BLOB_BYTES_MISSING_REFUSAL_CODE);
+
+#[test]
+fn blob_bytes_missing_keeps_edits_files_reads_and_hydration_eligible_on_launch() {
+    for work in [
+        Work::SendEdit,
+        Work::SendFile,
+        Work::ReadText,
+        Work::FetchFile,
+    ] {
+        assert!(is_asked_for(work, "write", MISSING_BLOB), "{work:?}");
+    }
+    for work in [Work::ReadText, Work::FetchFile] {
+        assert!(is_asked_for(work, "read", MISSING_BLOB), "{work:?}");
     }
 }
 

@@ -10,6 +10,11 @@ import {
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
 import {
+  preparationFailureKinds,
+  preparationFailureResponse,
+  preparationPendingBody,
+} from "../test/helpers/client/principalHistoryTestHelpers";
+import {
   principalPolicyAcknowledgementFor,
   principalPolicyBundleResponseFor,
 } from "../test/helpers/principalPolicyPage";
@@ -17,11 +22,7 @@ import { ApiClient } from "./ApiClient";
 import type { RequestResultOptions } from "./types";
 
 const organizationId = "11111111-1111-4111-8111-111111111111";
-const pending = {
-  code: "principal_history_preparation_pending",
-  committed: false,
-  progressToken: "a".repeat(64),
-};
+const pending = preparationPendingBody();
 
 function fixture(operation: "create" | "delete") {
   const client = new ApiClient(apiBaseUrl);
@@ -105,14 +106,7 @@ for (const operation of ["create", "delete"] as const) {
     },
   );
 
-  for (const failure of [
-    "network",
-    "malformed",
-    "busy",
-    "uncertain503",
-    "abort",
-    "identity",
-  ] as const) {
+  for (const failure of preparationFailureKinds) {
     testApiClient(
       `group ${operation} classifies ${failure} without replay`,
       async () => {
@@ -122,23 +116,9 @@ for (const operation of ["create", "delete"] as const) {
         server.use(
           f.handler(f.path, () => {
             calls++;
-            if (failure === "network") return HttpResponse.error();
-            if (failure === "busy" || failure === "uncertain503")
-              return HttpResponse.json(
-                {
-                  error: "Busy",
-                  code: "principal_history_preparation_unavailable",
-                  ...(failure === "busy" ? { committed: false } : {}),
-                },
-                { status: 503 },
-              );
-            if (failure === "abort") controller.abort();
-            if (failure === "identity")
+            return preparationFailureResponse(failure, controller, () => {
               f.client.setAuthToken("replacement-session");
-            return HttpResponse.json(
-              { ...pending, committed: failure === "malformed" },
-              { status: 202 },
-            );
+            });
           }),
         );
         expect(

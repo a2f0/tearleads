@@ -2,6 +2,10 @@ import { expect, test } from "bun:test";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import {
+  BLOB_BYTES_ERROR_CODES,
+  BlobBytesConflictErrorResponseSchema,
+} from "../response";
+import {
   BinaryBodySchema,
   BlobBytesResponseHeadersSchema,
   blobWireHeaderKeys,
@@ -35,7 +39,20 @@ test("blob byte operation owns its HTTP contract", () => {
     "GET",
     blobFailureStatuses,
     { responseMediaTypes: { 200: "application/octet-stream" } },
+    { 409: BlobBytesConflictErrorResponseSchema },
   );
+  expect(
+    BlobBytesConflictErrorResponseSchema.parse({
+      code: BLOB_BYTES_ERROR_CODES.blobBytesMissing,
+      error: "Blob bytes not found",
+    }).code,
+  ).toBe("blob_bytes_missing");
+  expect(
+    BlobBytesConflictErrorResponseSchema.safeParse({
+      code: "unknown_code",
+      error: "Blob bytes not found",
+    }).success,
+  ).toBe(false);
 });
 
 test("binary body validation accepts transport-native sources", () => {

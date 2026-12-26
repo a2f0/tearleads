@@ -38,33 +38,31 @@ test("mini-app route state updates its local fallback outside a routed host", ()
 });
 
 test("mini-app route state parses hosted segments and forwards replace", () => {
-  const updates: Array<{
-    options: MiniAppRouteSetOptions | undefined;
-    segments: ReadonlyArray<string>;
-  }> = [];
-  const setPathSegments = (
-    segments: ReadonlyArray<string>,
-    options?: MiniAppRouteSetOptions,
-  ) => updates.push({ options, segments });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <MiniAppRouteSegmentsProvider
-      appId="identity-manager"
-      canGoBack={false}
-      goBack={() => {}}
-      pathSegments={["detail"]}
-      setPathSegments={setPathSegments}
-      windowId="window-1"
-    >
-      {children}
-    </MiniAppRouteSegmentsProvider>
-  );
-  const view = renderHook(useLocalTestRoute, { wrapper });
+  const updates: Array<
+    [ReadonlyArray<string>, MiniAppRouteSetOptions | undefined]
+  > = [];
+  const view = renderHook(useLocalTestRoute, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <MiniAppRouteSegmentsProvider
+        appId="identity-manager"
+        canGoBack={false}
+        goBack={() => {}}
+        pathSegments={["detail"]}
+        setPathSegments={(segments, options) => {
+          updates.push([segments, options]);
+        }}
+        windowId="window-1"
+      >
+        {children}
+      </MiniAppRouteSegmentsProvider>
+    ),
+  });
 
   act(() => view.result.current.setRoute("menu", { replace: true }));
 
   expect(view.result.current.isRouted).toBe(true);
   expect(view.result.current.route).toBe("detail");
-  expect(updates).toEqual([{ options: { replace: true }, segments: [] }]);
+  expect(updates).toEqual([[[], { replace: true }]]);
 });
 
 test("mini-app route state can expose a read-only local fallback", () => {

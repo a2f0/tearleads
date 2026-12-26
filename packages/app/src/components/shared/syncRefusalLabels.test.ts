@@ -10,6 +10,7 @@ const ALL_REFUSAL_CODES: Readonly<Record<SyncRefusalCode, true>> = {
   attachment_upload_failed: true,
   awaiting_parent_listing: true,
   billing_paused: true,
+  blob_bytes_missing: true,
   carried_rekey_limit_reached: true,
   container_cycle: true,
   destination_deleted: true,

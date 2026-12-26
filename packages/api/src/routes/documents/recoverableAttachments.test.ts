@@ -184,6 +184,19 @@ test("recoverable detached attachment routes require write access and serve only
     encryptedBytes,
   );
 
+  // When the object bytes vanish while the blobs row still exists, `/bytes`
+  // returns coded `409 blob_bytes_missing`.
+  objectBytesByKey.clear();
+  const missingBytesResponse = await route.request(
+    `${base}/${detachedNewer.blobId}/bytes`,
+    { headers: ownerHeaders },
+  );
+  expect(missingBytesResponse.status).toBe(409);
+  expect(await missingBytesResponse.json()).toEqual({
+    code: "blob_bytes_missing",
+    error: "Blob bytes not found",
+  });
+
   // Once GC prunes the `blobs` row, it disappears from list and returns 404.
   await db.delete(blobs).where(eq(blobs.id, detachedNewer.blobId));
   const afterPruneList = ListRecoverableDocumentAttachmentsResponseSchema.parse(

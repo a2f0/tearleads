@@ -3,7 +3,7 @@ import {
   committedReadModelDelta,
   type OrganizationReadModelDeltaResponse,
 } from "@tearleads/validators/response";
-import { HttpResponse, http } from "msw";
+import { HttpResponse } from "msw";
 import {
   createContainerMutationRequest,
   createContainerMutationResponse,
@@ -11,7 +11,7 @@ import {
 import {
   apiBaseUrl,
   type CapturedHttpCall,
-  captureHttpCall,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
@@ -30,22 +30,23 @@ const readModel: OrganizationReadModelDeltaResponse = {
   lanes: { grants: { organizationId, grants: [] } },
 };
 
+function stubShareReadModel(delta: OrganizationReadModelDeltaResponse) {
+  const calls: CapturedHttpCall[] = [];
+  server.use(
+    recordedRoute("post", "/containers/:containerId/share", calls, () =>
+      HttpResponse.json({
+        ...createContainerMutationResponse(),
+        readModel: delta,
+      }),
+    ),
+  );
+  return calls;
+}
+
 testApiClient(
   "a share sends the held read-model cursor and returns the delta it carries",
   async () => {
-    const calls: CapturedHttpCall[] = [];
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/:containerId/share`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json({
-            ...createContainerMutationResponse(),
-            readModel,
-          });
-        },
-      ),
-    );
+    const calls = stubShareReadModel(readModel);
 
     const client = new ApiClient(apiBaseUrl);
     const held = await client.shareContainerResult(
@@ -71,14 +72,7 @@ testApiClient(
 testApiClient(
   "a share acknowledgement stands without the delta it carries",
   async () => {
-    server.use(
-      http.post(`${apiBaseUrl}/containers/:containerId/share`, () =>
-        HttpResponse.json({
-          ...createContainerMutationResponse(),
-          readModel: { ...readModel, organizationId: containerId },
-        }),
-      ),
-    );
+    stubShareReadModel({ ...readModel, organizationId: containerId });
 
     const result = await new ApiClient(apiBaseUrl).shareContainerResult(
       containerId,

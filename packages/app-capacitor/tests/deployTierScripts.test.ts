@@ -7,6 +7,7 @@ import {
   reviewsFixtureSummary,
   seedMetricsFeedsPreflight,
 } from "./metricsFeeds.testUtils";
+import { writeExecutable } from "./support/shellScriptTestKit";
 
 interface TierFixture {
   readonly name: "staging" | "production";
@@ -15,6 +16,17 @@ interface TierFixture {
   readonly sourceScript: string;
   readonly commands: ReadonlyArray<readonly [name: string, path: string]>;
 }
+
+const SHARED_DEPLOY_COMMANDS: ReadonlyArray<
+  readonly [name: string, path: string]
+> = [
+  ["workspace", "scripts/lib/prepareWorkspace.sh"],
+  ["storage", "terraform/scripts/prepare-storage.sh"],
+  ["postgres", "terraform/scripts/prepare-postgres.sh"],
+  ["api", "packages/api/scripts/deployApi.sh"],
+  ["edge", "terraform/scripts/run-edge-stack.sh"],
+  ["api-verify", "packages/api/scripts/verifyApi.sh"],
+];
 
 const fixtures: readonly TierFixture[] = [
   {
@@ -25,12 +37,7 @@ const fixtures: readonly TierFixture[] = [
       "../../../scripts/deploy/deployStaging.sh",
     ),
     commands: [
-      ["workspace", "scripts/lib/prepareWorkspace.sh"],
-      ["storage", "terraform/scripts/prepare-storage.sh"],
-      ["postgres", "terraform/scripts/prepare-postgres.sh"],
-      ["api", "packages/api/scripts/deployApi.sh"],
-      ["edge", "terraform/scripts/run-edge-stack.sh"],
-      ["api-verify", "packages/api/scripts/verifyApi.sh"],
+      ...SHARED_DEPLOY_COMMANDS,
       ["website", "scripts/deploy/deployStagingWebsite.sh"],
       ["metrics", "scripts/deploy/deployStagingMetrics.sh"],
       ["app-web", "packages/app-web/scripts/deployStagingAppWeb.sh"],
@@ -44,12 +51,7 @@ const fixtures: readonly TierFixture[] = [
       "../../../scripts/deploy/deployProduction.sh",
     ),
     commands: [
-      ["workspace", "scripts/lib/prepareWorkspace.sh"],
-      ["storage", "terraform/scripts/prepare-storage.sh"],
-      ["postgres", "terraform/scripts/prepare-postgres.sh"],
-      ["api", "packages/api/scripts/deployApi.sh"],
-      ["edge", "terraform/scripts/run-edge-stack.sh"],
-      ["api-verify", "packages/api/scripts/verifyApi.sh"],
+      ...SHARED_DEPLOY_COMMANDS,
       ["website", "scripts/deploy/deployProductionWebsite.sh"],
       ["metrics", "scripts/deploy/deployProductionMetrics.sh"],
       ["app-web", "packages/app-web/scripts/deployProductionAppWeb.sh"],
@@ -59,12 +61,6 @@ const fixtures: readonly TierFixture[] = [
 
 function environmentValue(name: string): string | undefined {
   return process.env[name];
-}
-
-async function writeExecutable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, source);
-  await chmod(path, 0o755);
 }
 
 for (const fixture of fixtures) {

@@ -1,23 +1,16 @@
-import {
-  appendFile,
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { appendFile, chmod, mkdir, readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { commitDeploymentFixture } from "./deploymentGit.testUtils";
+import {
+  copyRepoFiles,
+  createRealTempDir,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutable,
+} from "./support/shellScriptTestKit";
 
 const homeKey = "HOME";
-
-async function executable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, source);
-  await chmod(path, 0o755);
-}
 
 /**
  * Drives packages/api/scripts/deployApi.sh with stubbed Terraform outputs,
@@ -35,34 +28,24 @@ export async function deployFixture(
     readonly generateCursorKey?: boolean;
   } = {},
 ) {
-  const matrix = await mkdtemp(resolve(tmpdir(), "tearleads-api-deploy-"));
+  const matrix = await createRealTempDir("tearleads-api-deploy-");
   commitDeploymentFixture(matrix, "matrix");
   const root = resolve(matrix, "checkouts/tearleads");
   const log = resolve(root, "calls.log");
   const bin = resolve(root, "bin");
   const script = resolve(root, "packages/api/scripts/deployApi.sh");
-  await mkdir(dirname(script), { recursive: true });
-  await cp(resolve(import.meta.dir, "../../api/scripts/deployApi.sh"), script);
-  await cp(
-    resolve(import.meta.dir, "../../api/scripts/sentryBuild.sh"),
-    resolve(dirname(script), "sentryBuild.sh"),
-  );
+  await copyRepoFiles(root, [
+    "packages/api/scripts/deployApi.sh",
+    "packages/api/scripts/sentryBuild.sh",
+    "packages/api/wrangler.jsonc",
+    "packages/api/src/billing/returnOrigins.ts",
+  ]);
   await chmod(script, 0o755);
-  await cp(
-    resolve(import.meta.dir, "../../api/wrangler.jsonc"),
-    resolve(root, "packages/api/wrangler.jsonc"),
-  );
-  const billingReader = "packages/api/src/billing/returnOrigins.ts";
-  await mkdir(dirname(resolve(root, billingReader)), { recursive: true });
-  await cp(
-    resolve(import.meta.dir, "../../api/src/billing/returnOrigins.ts"),
-    resolve(root, billingReader),
-  );
   await mkdir(resolve(root, "packages/api-cli"), { recursive: true });
   await mkdir(resolve(root, ".secrets", options.tier ?? "staging"), {
     recursive: true,
   });
-  await executable(
+  await writeExecutable(
     resolve(root, "terraform/scripts/common.sh"),
     [
       // The real loader suspends tracing while it reads secret files.
@@ -97,7 +80,7 @@ export async function deployFixture(
       'tier_demo_hostname() { echo "demo-$1.example.test"; }',
     ].join("\n"),
   );
-  await executable(
+  await writeExecutable(
     resolve(root, "terraform/scripts/run-postgres-stack.sh"),
     [
       "#!/bin/sh",
@@ -118,11 +101,11 @@ export async function deployFixture(
       ...options.storage,
     }),
   );
-  await executable(
+  await writeExecutable(
     resolve(root, "terraform/scripts/run-storage-stack.sh"),
     '#!/bin/sh\ncat "$API_DEPLOY_TEST_ROOT/storage-output.json"\n',
   );
-  await executable(
+  await writeExecutable(
     resolve(bin, "bun"),
     [
       "#!/bin/bash",
@@ -144,7 +127,7 @@ export async function deployFixture(
       "esac",
     ].join("\n"),
   );
-  await executable(
+  await writeExecutable(
     resolve(bin, "bunx"),
     [
       "#!/bin/bash",
@@ -200,7 +183,7 @@ export async function deployFixture(
   const command = options.trace
     ? ["bash", "-x", script, options.tier ?? "staging"]
     : [script, options.tier ?? "staging"];
-  const child = Bun.spawn(command, {
+  const { exitCode, stdout, stderr } = await runCapturedProcess(command, {
     cwd: matrix,
     env: {
       GIT_DIR: resolve(matrix, ".git"),
@@ -215,18 +198,8 @@ export async function deployFixture(
       API_DEPLOY_TEST_LOG: log,
       ...extraEnv,
     },
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  const calls = (await readFile(log, "utf8").catch(() => ""))
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const calls = await readCallLog(log);
   const secrets = JSON.parse(
     await readFile(resolve(root, "secrets.json"), "utf8").catch(() => "null"),
   ) as Record<string, string> | null;
@@ -238,7 +211,7 @@ export async function deployFixture(
     resolve(root, ".secrets", options.tier ?? "staging", "worker.env"),
     "utf8",
   ).catch(() => null);
-  await rm(matrix, { recursive: true, force: true });
+  await removeDir(matrix);
   return {
     head,
     exitCode,

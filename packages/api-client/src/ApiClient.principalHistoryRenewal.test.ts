@@ -1,15 +1,17 @@
 import { expect } from "bun:test";
-import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { HttpResponse, http, type PathParams } from "msw";
-import {
-  createPrincipalPolicyBundleResponse,
-  createPrincipalPolicyRequest,
-} from "../test/helpers/apiClientTestFactories";
+import { createPrincipalPolicyBundleResponse } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  createAuthenticatedClient,
+  createRenewingSessionClient,
+  expiredSessionResponse,
+} from "../test/helpers/client/httpTestHelpers";
+import { commitGroupPolicyPayload } from "../test/helpers/client/principalHistoryTestHelpers";
 import {
   organizationPolicyHistoryResponseFor,
   principalPolicyAcknowledgementFor,
@@ -26,28 +28,13 @@ const secondId = "22222222-2222-4222-8222-222222222222";
 const path = `${apiBaseUrl}/organizations/:organizationId/policy-history`;
 const organizationIdOf = ({ organizationId }: PathParams) =>
   String(organizationId);
-const expired = () =>
-  HttpResponse.json(
-    { code: SESSION_ERROR_CODES.refreshRequired, error: "Expired session" },
-    { status: 401 },
-  );
+const expired = () => expiredSessionResponse("Expired session");
 
 testApiClient(
   "policy reads reuse a concurrent verified session renewal",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("expired-session");
-    let renewals = 0;
+    const { client, errors, renewals } = createRenewingSessionClient();
     let calls = 0;
-    let errors = 0;
-    client.setOnError(() => {
-      errors += 1;
-    });
-    client.setOnSessionExpired(() => {
-      renewals += 1;
-      client.setAuthToken("renewed-session");
-      return true;
-    });
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     server.use(
@@ -84,27 +71,28 @@ testApiClient(
       ok: true,
       data: organizationPolicyHistoryResponseFor(firstId),
     });
-    expect([calls, renewals, errors]).toEqual([4, 1, 0]);
+    expect([calls, renewals.count, errors.length]).toEqual([4, 1, 0]);
   },
 );
 
 testApiClient(
   "an unrelated token replacement cannot restart an expired policy read",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("original-session");
-    let calls = 0;
+    const client = createAuthenticatedClient("original-session");
+    let readCalls = 0;
     server.use(
       http.get(path, () => {
-        calls += 1;
+        readCalls += 1;
         client.setAuthToken("different-identity-session");
         return expired();
       }),
     );
-    expect(
-      await client.getOrganizationPolicyHistoryResult(firstId, "state-hash"),
-    ).toMatchObject({ ok: false, kind: "http", status: 401 });
-    expect(calls).toBe(1);
+    const result = await client.getOrganizationPolicyHistoryResult(
+      firstId,
+      "state-hash",
+    );
+    expect(result).toMatchObject({ ok: false, kind: "http", status: 401 });
+    expect(readCalls).toBe(1);
   },
 );
 
@@ -147,19 +135,13 @@ testApiClient(
       onSessionWrite(() => {
         if (!rejectNext) return sessionWriteAnswer();
         rejectNext = false;
-        return HttpResponse.json(
-          { code: SESSION_ERROR_CODES.refreshRequired, error: "Expired" },
-          { status: 401 },
-        );
+        return expiredSessionResponse("Expired");
       }),
     );
     const write = client.commitOrganizationGroupPolicyResult(
       firstId,
       secondId,
-      {
-        groupPolicy: createPrincipalPolicyRequest(),
-        organizationPolicy: createPrincipalPolicyRequest(),
-      },
+      commitGroupPolicyPayload(),
     );
     try {
       await started.promise;
@@ -199,10 +181,11 @@ testApiClient(
     };
     let write: Promise<unknown> | undefined;
     client.setOnSessionExpired(async () => {
-      write = client.commitOrganizationGroupPolicyResult(firstId, secondId, {
-        groupPolicy: createPrincipalPolicyRequest(),
-        organizationPolicy: createPrincipalPolicyRequest(),
-      });
+      write = client.commitOrganizationGroupPolicyResult(
+        firstId,
+        secondId,
+        commitGroupPolicyPayload(),
+      );
       client.setAuthToken("provisional");
       await answer.promise;
       return true;
@@ -242,10 +225,11 @@ testApiClient(
     let writeCalls = 0;
     client.setOnSessionExpired(() => {
       client.setAuthToken("candidate");
-      write = client.commitOrganizationGroupPolicyResult(firstId, secondId, {
-        groupPolicy: createPrincipalPolicyRequest(),
-        organizationPolicy: createPrincipalPolicyRequest(),
-      });
+      write = client.commitOrganizationGroupPolicyResult(
+        firstId,
+        secondId,
+        commitGroupPolicyPayload(),
+      );
       return false;
     });
     server.use(

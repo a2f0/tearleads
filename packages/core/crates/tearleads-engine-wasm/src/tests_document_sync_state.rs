@@ -9,6 +9,7 @@ use tearleads_proto::engine::v1::{
     DocumentSyncStatus, LoadDocumentSyncStateRequest, LoadDocumentSyncStateResponse,
 };
 
+use crate::commands_pending_writes::list_waiting_writes;
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_containers::{TestRes, boot_root, create_child};
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -322,6 +323,19 @@ fn load_document_sync_state_binds_attempted_at_to_leading_refusal() -> TestRes<(
     Ok(())
 }
 
+fn insert_refused_folder_move(h: &ProtoHarness) -> TestRes<()> {
+    exec_sql(
+        h,
+        r#"INSERT INTO "local_intents"
+             (id, lane, intent_type, subject_id, target_container_id, source_container_id,
+              sync_status, failure_code, last_error, created_at, updated_at)
+           VALUES
+             ('ctr-mv', 'container.move', 'container.move', 'folder-s', 'root-s', 'root-s',
+              'denied', 'move_access_denied', 'no',
+              '2026-04-08T00:00:00.000Z', '2026-04-08T00:00:00.000Z')"#,
+    )
+}
+
 #[test]
 fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestRes<()> {
     let (mut h, _folder) = seed_folder_and_note("note-1")?;
@@ -351,16 +365,7 @@ fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestR
     );
 
     // Refused folder move above the note marks the waiting files with `folder_move_refused`.
-    exec_sql(
-        &h,
-        r#"INSERT INTO "local_intents"
-             (id, lane, intent_type, subject_id, target_container_id, source_container_id,
-              sync_status, failure_code, last_error, created_at, updated_at)
-           VALUES
-             ('ctr-mv', 'container.move', 'container.move', 'folder-s', 'root-s', 'root-s',
-              'denied', 'move_access_denied', 'no',
-              '2026-04-08T00:00:00.000Z', '2026-04-08T00:00:00.000Z')"#,
-    )?;
+    insert_refused_folder_move(&h)?;
     let behind_folder = doc_state(&mut h, "note-1")?;
     assert_eq!(
         summary(&behind_folder),
@@ -387,5 +392,73 @@ fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestR
         )
     );
     assert!(null_local.refused_move.is_some());
+    Ok(())
+}
+
+#[test]
+fn load_document_sync_state_surfaces_blob_bytes_missing_with_empty_write_queue() -> TestRes<()> {
+    let (mut h, _folder) = seed_folder_and_note("note-1")?;
+    let ts = Some("2026-04-08T01:02:03.000Z");
+    set_doc_sync_fields(
+        &h,
+        Some("blob_bytes_missing"),
+        Some("HTTP 409 (blob_bytes_missing): Blob bytes not found"),
+        ts,
+    )?;
+
+    // Outbound queued edits and pending attachments stay sendable and are not
+    // misclassified with `blob_bytes_missing` in the write queue, so folder-move
+    // holds still surface on them.
+    exec_sql(
+        &h,
+        r#"INSERT INTO "document_pending_attachments"
+             (local_id, slot_id, name, storage_key, byte_length, content_sha256, created_at)
+           VALUES
+             ('note-1', 'slot-a', 'a.txt', 'k-a', 11, 'sha-a', '2026-04-08T00:00:00.000Z')"#,
+    )?;
+    let only_note = Some(r#"["note-1"]"#);
+    let waiting = list_waiting_writes(&mut HostStoragePort::new(&h.host), 10, only_note).unwrap();
+    assert_eq!(waiting.queued_updates[0].sync_failure_code, None);
+    assert!(!waiting.pending_attachments[0].document_has_sync_failure);
+
+    insert_refused_folder_move(&h)?;
+    let held = list_waiting_writes(&mut HostStoragePort::new(&h.host), 10, only_note).unwrap();
+    assert_eq!(
+        held.queued_updates[0].sync_failure_code.as_deref(),
+        Some("folder_move_refused")
+    );
+    assert_eq!(
+        held.pending_attachments[0].sync_failure_code.as_deref(),
+        Some("folder_move_refused")
+    );
+
+    // Even with a queued edit present, a refused document move leads over blob_bytes_missing.
+    insert_move_intent(&h, "mv-1", Some("note-1"), "move_access_denied", None, None)?;
+    let move_leads = doc_state(&mut h, "note-1")?;
+    assert_eq!(
+        summary(&move_leads),
+        (
+            DocumentSyncStatus::Blocked,
+            Some("move_access_denied"),
+            Some(MOVE_ERROR),
+            None,
+        )
+    );
+
+    // With an empty write queue, blob_bytes_missing still surfaces on the document.
+    exec_sql(&h, r#"DELETE FROM "local_intents""#)?;
+    exec_sql(&h, r#"DELETE FROM "document_pending_attachments""#)?;
+    clear_queued_updates(&h, "note-1")?;
+    let missing = doc_state(&mut h, "note-1")?;
+    assert_eq!(
+        summary(&missing),
+        (
+            DocumentSyncStatus::Blocked,
+            Some("blob_bytes_missing"),
+            Some("HTTP 409 (blob_bytes_missing): Blob bytes not found"),
+            ts,
+        )
+    );
+    assert_eq!(missing.category.as_deref(), Some("sync-problem"));
     Ok(())
 }

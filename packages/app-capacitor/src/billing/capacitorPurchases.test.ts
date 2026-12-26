@@ -4,18 +4,19 @@ import {
   PurchaseAbortedError,
   PurchaseAlreadyOwnedError,
   PurchaseCancelledError,
-  PurchaseProviderStalledError,
-  PurchasesUnavailableError,
 } from "@tearleads/client-sdk";
 import {
   clearEnv,
   createCapacitorPurchases,
+  expectBridgeInvalidRejection,
+  expectTimedOutPurchase,
   fixture,
   nativePackage,
   purchaseSync,
   resetCachedPurchases,
   resetFixture,
   setEnv,
+  setupPlatformPurchases,
 } from "../../tests/billing/capacitorPurchasesTestKit";
 
 afterEach(resetFixture);
@@ -170,101 +171,58 @@ test("binds the purchase to the organization before presenting the sheet", async
 });
 
 test("bounds a stalled Android offerings read before opening Play", async () => {
-  setEnv("VITE_REVENUECAT_ANDROID_API_KEY", "android-key");
-  fixture.platform = "android";
+  setupPlatformPurchases("android", []);
   fixture.offeringsPromise = new Promise(() => {});
 
-  await expect(
-    createCapacitorPurchases({ operationTimeoutMs: 5 }).purchaseSync({
-      organizationId: "org-1",
-      packageId: "monthly",
-    }),
-  ).rejects.toBeInstanceOf(PurchaseProviderStalledError);
+  await expectTimedOutPurchase();
   expect(fixture.purchaseCalls).toEqual([]);
   expect(fixture.nativePurchaseCalls).toEqual([]);
 });
 
-test("an Android tier upgrade charges the prorated price difference", async () => {
-  setEnv("VITE_REVENUECAT_ANDROID_API_KEY", "android-key");
-  fixture.platform = "android";
-  fixture.packages = [nativePackage("team_5", "sync_team_5_monthly:monthly")];
-  fixture.customerInfo = {
-    entitlements: {
-      active: {
-        sync: {
-          productIdentifier: "sync_solo_monthly:monthly",
-          store: "PLAY_STORE",
-        },
+test.each([
+  [
+    "an Android tier upgrade charges the prorated price difference",
+    "sync_solo_monthly:monthly",
+    "sync_solo_monthly",
+    "CHARGE_PRORATED_PRICE",
+  ],
+  [
+    "an Android tier downgrade waits for the next renewal",
+    "sync_team_10_monthly:monthly",
+    "sync_team_10_monthly",
+    "DEFERRED",
+  ],
+] as const)(
+  "%s",
+  async (_name, activeProductId, oldProductIdentifier, replacementMode) => {
+    setupPlatformPurchases(
+      "android",
+      [nativePackage("team_5", "sync_team_5_monthly:monthly")],
+      { productIdentifier: activeProductId, store: "PLAY_STORE" },
+    );
+
+    await purchaseSync("team_5");
+
+    expect(fixture.nativePurchaseCalls).toEqual([
+      {
+        identifier: "team_5",
+        oldProductIdentifier,
+        productId: "sync_team_5_monthly:monthly",
+        replacementMode,
       },
-    },
-  };
-
-  await createCapacitorPurchases().purchaseSync({
-    organizationId: "org-1",
-    packageId: "team_5",
-  });
-
-  expect(fixture.nativePurchaseCalls).toEqual([
-    {
-      identifier: "team_5",
-      oldProductIdentifier: "sync_solo_monthly",
-      productId: "sync_team_5_monthly:monthly",
-      replacementMode: "CHARGE_PRORATED_PRICE",
-    },
-  ]);
-  expect(fixture.purchaseCalls).toEqual([]);
-});
-
-test("an Android tier downgrade waits for the next renewal", async () => {
-  setEnv("VITE_REVENUECAT_ANDROID_API_KEY", "android-key");
-  fixture.platform = "android";
-  fixture.packages = [nativePackage("team_5", "sync_team_5_monthly:monthly")];
-  fixture.customerInfo = {
-    entitlements: {
-      active: {
-        sync: {
-          productIdentifier: "sync_team_10_monthly:monthly",
-          store: "PLAY_STORE",
-        },
-      },
-    },
-  };
-
-  await createCapacitorPurchases().purchaseSync({
-    organizationId: "org-1",
-    packageId: "team_5",
-  });
-
-  expect(fixture.nativePurchaseCalls).toEqual([
-    {
-      identifier: "team_5",
-      oldProductIdentifier: "sync_team_10_monthly",
-      productId: "sync_team_5_monthly:monthly",
-      replacementMode: "DEFERRED",
-    },
-  ]);
-  expect(fixture.purchaseCalls).toEqual([]);
-});
+    ]);
+    expect(fixture.purchaseCalls).toEqual([]);
+  },
+);
 
 test("an iOS tier change lets the subscription group determine timing", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.platform = "ios";
-  fixture.packages = [nativePackage("team_5", "sync_team_5_monthly")];
-  fixture.customerInfo = {
-    entitlements: {
-      active: {
-        sync: {
-          productIdentifier: "sync_solo_monthly",
-          store: "APP_STORE",
-        },
-      },
-    },
-  };
+  setupPlatformPurchases(
+    "ios",
+    [nativePackage("team_5", "sync_team_5_monthly")],
+    { productIdentifier: "sync_solo_monthly", store: "APP_STORE" },
+  );
 
-  await createCapacitorPurchases().purchaseSync({
-    organizationId: "org-1",
-    packageId: "team_5",
-  });
+  await purchaseSync("team_5");
 
   // StoreKit derives upgrade/downgrade behavior from the products' shared
   // subscription group and service levels; unlike Play it accepts no old
@@ -335,8 +293,9 @@ test("rejects a stale package whose product is not a configured tier", async () 
 });
 
 test("fails closed when the native bridge cannot validate", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("ios", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
   const bridgeError = {
     code: "bridge-invalid",
     message: "RevenueCat purchase failed",
@@ -344,12 +303,7 @@ test("fails closed when the native bridge cannot validate", async () => {
   };
   fixture.nativePurchaseRejection = bridgeError;
 
-  const error = await purchaseSync().catch((reason: unknown) => reason);
-  expect(error).toBeInstanceOf(PurchasesUnavailableError);
-  expect(error).toMatchObject({
-    cause: bridgeError,
-    code: "bridge-invalid",
-  });
+  await expectBridgeInvalidRejection(bridgeError);
 
   expect(fixture.nativePurchaseCalls).toEqual([
     { identifier: "monthly", productId: "sync_solo_monthly" },
@@ -358,8 +312,9 @@ test("fails closed when the native bridge cannot validate", async () => {
 });
 
 test("rejects a package the current offering does not contain", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("ios", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
 
   await expect(purchaseSync("annual")).rejects.toThrow(
     "Unknown purchase package: annual",
@@ -369,8 +324,9 @@ test("rejects a package the current offering does not contain", async () => {
 });
 
 test("treats a dismissed store sheet as a cancellation, not a failure", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("ios", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
   // Match the first-party Swift plugin's CAPPluginCall.reject payload rather
   // than the official bridge's PurchasesError serialization.
   fixture.nativePurchaseRejection = {
@@ -387,9 +343,9 @@ test("treats a dismissed store sheet as a cancellation, not a failure", async ()
 });
 
 test("normalizes cancellation from the Android RevenueCat bridge", async () => {
-  setEnv("VITE_REVENUECAT_ANDROID_API_KEY", "android-key");
-  fixture.platform = "android";
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("android", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
   fixture.nativePurchaseRejection = { code: "1" };
 
   await expect(purchaseSync()).rejects.toBeInstanceOf(PurchaseCancelledError);
@@ -400,9 +356,9 @@ test("normalizes cancellation from the Android RevenueCat bridge", async () => {
 });
 
 test("normalizes an already-owned Android product into subscription recovery", async () => {
-  setEnv("VITE_REVENUECAT_ANDROID_API_KEY", "android-key");
-  fixture.platform = "android";
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly:monthly")];
+  setupPlatformPurchases("android", [
+    nativePackage("monthly", "sync_solo_monthly:monthly"),
+  ]);
   fixture.nativePurchaseRejection = { code: "6" };
 
   await expect(purchaseSync()).rejects.toBeInstanceOf(
@@ -411,9 +367,9 @@ test("normalizes an already-owned Android product into subscription recovery", a
 });
 
 test("normalizes iOS receipt-ownership conflicts into subscription recovery", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.platform = "ios";
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("ios", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
 
   for (const code of ["6", "7", "13"]) {
     fixture.nativePurchaseRejection = { code };
@@ -424,8 +380,9 @@ test("normalizes iOS receipt-ownership conflicts into subscription recovery", as
 });
 
 test("propagates a genuine store failure unchanged", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("ios", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
   fixture.nativePurchaseRejection = {
     code: "2",
     message: "There was a problem with the store.",
@@ -446,43 +403,45 @@ test("propagates a genuine store failure unchanged", async () => {
   expect(fixture.purchaseCalls).toEqual([]);
 });
 
-test("does not present a sheet for a purchase abandoned before it began", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+async function expectAbortedWithoutSheet(
+  packages: PurchasesPackage[],
+  packageId: string,
+  triggerAbort: (controller: AbortController) => void,
+) {
+  setupPlatformPurchases("ios", packages);
   const controller = new AbortController();
-  controller.abort();
-
-  // A presented StoreKit / Play sheet cannot be dismissed programmatically,
-  // so the abort has to land before it goes up or not at all.
+  triggerAbort(controller);
   await expect(
-    purchaseSync("monthly", controller.signal),
+    purchaseSync(packageId, controller.signal),
   ).rejects.toBeInstanceOf(PurchaseAbortedError);
   expect(fixture.purchaseCalls).toEqual([]);
   expect(fixture.nativePurchaseCalls).toEqual([]);
+}
+
+test("does not present a sheet for a purchase abandoned before it began", async () => {
+  // A presented StoreKit / Play sheet cannot be dismissed programmatically,
+  // so the abort has to land before it goes up or not at all.
+  await expectAbortedWithoutSheet(
+    [nativePackage("monthly", "sync_solo_monthly")],
+    "monthly",
+    (controller) => controller.abort(),
+  );
 });
 
 test("does not present a sheet when abandoned while offerings loaded", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
-  const controller = new AbortController();
   // Abort during the fetch, not before it: this is the real window, since a
   // caller can only cancel while something is still on screen to cancel.
-  fixture.onGetOfferings = () => controller.abort();
-
-  await expect(
-    purchaseSync("monthly", controller.signal),
-  ).rejects.toBeInstanceOf(PurchaseAbortedError);
-  expect(fixture.purchaseCalls).toEqual([]);
-  expect(fixture.nativePurchaseCalls).toEqual([]);
+  await expectAbortedWithoutSheet(
+    [nativePackage("monthly", "sync_solo_monthly")],
+    "monthly",
+    (controller) => {
+      fixture.onGetOfferings = () => controller.abort();
+    },
+  );
 });
 
 test("prefers the pre-sheet abort over an unknown package", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.packages = [];
-  const controller = new AbortController();
-  fixture.onGetOfferings = () => controller.abort();
-
-  await expect(
-    purchaseSync("annual", controller.signal),
-  ).rejects.toBeInstanceOf(PurchaseAbortedError);
+  await expectAbortedWithoutSheet([], "annual", (controller) => {
+    fixture.onGetOfferings = () => controller.abort();
+  });
 });

@@ -1,7 +1,7 @@
 //! Pending local writes inspection (`listPendingWrites`) and orphaned document
 //! counting.
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus, list_unsynced_local_intents,
@@ -229,6 +229,15 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
     })
 }
 
+fn outbound_sync_failure(row: &SqlRow) -> (Option<String>, Option<String>, Option<String>) {
+    let code = sql_str(row, "sync_failure_code");
+    if code.as_deref() == Some(SyncRefusalCode::BlobBytesMissing.as_str()) {
+        return (None, None, None);
+    }
+    let msg = sql_str(row, "sync_failure_message");
+    (code, msg, sql_str(row, "sync_failure_attempted_at"))
+}
+
 /// The live folder's organization comes first. The note's own copy may be outdated,
 /// so it is used only without one. An empty text names none.
 #[inline(never)]
@@ -266,20 +275,24 @@ fn query_queued_updates<H: EngineHostCallbacks>(
     Ok(upd_res
         .rows
         .iter()
-        .map(|row| QueuedUpdateRow {
-            app_kind: sql_str(row, "app_kind").unwrap_or_default(),
-            local_id: sql_str(row, "local_id").unwrap_or_default(),
-            document_id: sql_str(row, "document_id"),
-            container_id: sql_str(row, "container_id"),
-            organization_id: sql_str(row, "organization_id"),
-            title: sql_str(row, "title"),
-            update_count: sql_u64(row, "update_count"),
-            oldest_created_at: sql_str(row, "oldest_created_at"),
-            newest_created_at: sql_str(row, "newest_created_at"),
-            sync_failure_code: sql_str(row, "sync_failure_code"),
-            sync_failure_message: sql_str(row, "sync_failure_message"),
-            sync_failure_attempted_at: sql_str(row, "sync_failure_attempted_at"),
-            last_try: None,
+        .map(|row| {
+            let (sync_failure_code, sync_failure_message, sync_failure_attempted_at) =
+                outbound_sync_failure(row);
+            QueuedUpdateRow {
+                app_kind: sql_str(row, "app_kind").unwrap_or_default(),
+                local_id: sql_str(row, "local_id").unwrap_or_default(),
+                document_id: sql_str(row, "document_id"),
+                container_id: sql_str(row, "container_id"),
+                organization_id: sql_str(row, "organization_id"),
+                title: sql_str(row, "title"),
+                update_count: sql_u64(row, "update_count"),
+                oldest_created_at: sql_str(row, "oldest_created_at"),
+                newest_created_at: sql_str(row, "newest_created_at"),
+                sync_failure_code,
+                sync_failure_message,
+                sync_failure_attempted_at,
+                last_try: None,
+            }
         })
         .collect())
 }
@@ -313,19 +326,21 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
     Ok(att_res
         .rows
         .iter()
-        .map(|row| PendingAttachmentRow {
-            local_id: sql_str(row, "local_id").unwrap_or_default(),
-            name: sql_str(row, "name").unwrap_or_default(),
-            byte_length: sql_u64(row, "byte_length"),
-            created_at: sql_str(row, "created_at").unwrap_or_default(),
-            document_id: sql_str(row, "document_id"),
-            container_id: sql_str(row, "container_id"),
-            organization_id: sql_str(row, "organization_id"),
-            title: sql_str(row, "title"),
-            sync_failure_code: None,
-            document_has_sync_failure: sql_str(row, "sync_failure_code").is_some()
-                || sql_str(row, "sync_failure_message").is_some(),
-            last_try: None,
+        .map(|row| {
+            let (code, msg, _) = outbound_sync_failure(row);
+            PendingAttachmentRow {
+                local_id: sql_str(row, "local_id").unwrap_or_default(),
+                name: sql_str(row, "name").unwrap_or_default(),
+                byte_length: sql_u64(row, "byte_length"),
+                created_at: sql_str(row, "created_at").unwrap_or_default(),
+                document_id: sql_str(row, "document_id"),
+                container_id: sql_str(row, "container_id"),
+                organization_id: sql_str(row, "organization_id"),
+                title: sql_str(row, "title"),
+                sync_failure_code: None,
+                document_has_sync_failure: code.is_some() || msg.is_some(),
+                last_try: None,
+            }
         })
         .collect())
 }

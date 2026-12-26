@@ -93,57 +93,84 @@ for (const [name, retire] of Object.entries(scopeRetirements)) {
   );
 }
 
+function startExpiringDocumentProjectionRead() {
+  const projection = createDocumentWriterProjectionResponse();
+  const stub = stubExpiringProjectionPost(projectionPath, () =>
+    HttpResponse.json(encodeSingleDocumentProjectionBatch(projection)),
+  );
+  const { client, renewals } = createRenewingApiClient();
+  const scope = { current: true };
+  const scoped = client.getDocumentWriterProjectionResult(
+    projection.documentId,
+    { reportErrors: false, stillCurrent: () => scope.current },
+  );
+  return { client, projection, renewals, scope, scoped, stub };
+}
+
+async function settleRetiredSharedProjectionRead(input: {
+  readonly expectedRenewals: number;
+  readonly projection: ReturnType<
+    typeof createDocumentWriterProjectionResponse
+  >;
+  readonly renewals: { readonly count: number };
+  readonly retiredRead: Promise<unknown>;
+  readonly stub: ReturnType<typeof stubExpiringProjectionPost>;
+  readonly survivingRead: Promise<unknown>;
+}) {
+  input.stub.release();
+  expect(await input.retiredRead).toMatchObject({
+    ok: false,
+    kind: "cancelled",
+  });
+  expect(await input.survivingRead).toEqual({
+    ok: true,
+    data: input.projection,
+  });
+  expect(input.renewals.count).toBe(input.expectedRenewals);
+  expect(input.stub.getCount()).toBe(2);
+}
+
 testApiClient(
   "an unscoped caller keeps a shared writer-projection read alive",
   async () => {
-    const projection = createDocumentWriterProjectionResponse();
-    const stub = stubExpiringProjectionPost(projectionPath, () =>
-      HttpResponse.json(encodeSingleDocumentProjectionBatch(projection)),
-    );
-    const { client, renewals } = createRenewingApiClient();
-    const scope = { current: true };
-    const scoped = client.getDocumentWriterProjectionResult(
-      projection.documentId,
-      { reportErrors: false, stillCurrent: () => scope.current },
-    );
+    const { client, projection, renewals, scope, scoped, stub } =
+      startExpiringDocumentProjectionRead();
     const unscoped = client.getDocumentWriterProjectionResult(
       projection.documentId,
       { reportErrors: false },
     );
     await stub.entered;
     scope.current = false;
-    stub.release();
-    expect(await scoped).toMatchObject({ ok: false, kind: "cancelled" });
-    expect(await unscoped).toEqual({ ok: true, data: projection });
-    expect(renewals.count).toBe(1);
-    expect(stub.getCount()).toBe(2);
+    await settleRetiredSharedProjectionRead({
+      expectedRenewals: 1,
+      projection,
+      renewals,
+      retiredRead: scoped,
+      stub,
+      survivingRead: unscoped,
+    });
   },
 );
 
 testApiClient(
   "a current caller never joins a read whose callers all retired",
   async () => {
-    const projection = createDocumentWriterProjectionResponse();
-    const stub = stubExpiringProjectionPost(projectionPath, () =>
-      HttpResponse.json(encodeSingleDocumentProjectionBatch(projection)),
-    );
-    const { client, renewals } = createRenewingApiClient();
-    const retired = { current: true };
-    const first = client.getDocumentWriterProjectionResult(
-      projection.documentId,
-      { reportErrors: false, stillCurrent: () => retired.current },
-    );
+    const { client, projection, renewals, scope, scoped, stub } =
+      startExpiringDocumentProjectionRead();
     await stub.entered;
-    retired.current = false;
+    scope.current = false;
     const second = client.getDocumentWriterProjectionResult(
       projection.documentId,
       { reportErrors: false, stillCurrent: () => true },
     );
-    stub.release();
-    expect(await first).toMatchObject({ ok: false, kind: "cancelled" });
-    expect(await second).toEqual({ ok: true, data: projection });
-    expect(renewals.count).toBe(0);
-    expect(stub.getCount()).toBe(2);
+    await settleRetiredSharedProjectionRead({
+      expectedRenewals: 0,
+      projection,
+      renewals,
+      retiredRead: scoped,
+      stub,
+      survivingRead: second,
+    });
   },
 );
 

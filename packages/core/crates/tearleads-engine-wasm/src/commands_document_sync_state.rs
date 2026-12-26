@@ -62,25 +62,52 @@ pub(crate) fn leading_refusal(
     (code, err)
 }
 
+struct DocumentSyncRowRef {
+    document_id: Option<String>,
+    sync_failure_code: Option<String>,
+    sync_failure_message: Option<String>,
+    sync_failure_attempted_at: Option<String>,
+}
+
+impl DocumentSyncRowRef {
+    fn is_remotely_purged(&self) -> bool {
+        self.sync_failure_code.as_deref() == Some(SyncRefusalCode::RemotelyPurged.as_str())
+    }
+
+    fn blob_bytes_missing_code(&self) -> Option<&str> {
+        (self.sync_failure_code.as_deref() == Some(SyncRefusalCode::BlobBytesMissing.as_str()))
+            .then_some(SyncRefusalCode::BlobBytesMissing.as_str())
+    }
+}
+
 fn query_document_sync_ref<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
-) -> Result<(Option<String>, bool), (&'static str, String)> {
+) -> Result<DocumentSyncRowRef, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
-            sql: r#"SELECT document_id, sync_failure_code FROM "documents"
+            sql: r#"SELECT document_id, sync_failure_code, sync_failure_message,
+                           sync_failure_attempted_at
+                    FROM "documents"
                     WHERE app_kind = 'documents' AND local_id = ?1 LIMIT 1"#
                 .to_owned(),
             bindings: vec![SqlValue::Text(local_id.to_owned())],
         })
         .map_err(crate::cmd_errors::repo_err)?;
     let Some(row) = res.rows.first() else {
-        return Ok((None, false));
+        return Ok(DocumentSyncRowRef {
+            document_id: None,
+            sync_failure_code: None,
+            sync_failure_message: None,
+            sync_failure_attempted_at: None,
+        });
     };
-    let document_id = sql_str(row, "document_id");
-    let is_purged = sql_str(row, "sync_failure_code").as_deref()
-        == Some(SyncRefusalCode::RemotelyPurged.as_str());
-    Ok((document_id, is_purged))
+    Ok(DocumentSyncRowRef {
+        document_id: sql_str(row, "document_id"),
+        sync_failure_code: sql_str(row, "sync_failure_code"),
+        sync_failure_message: sql_str(row, "sync_failure_message"),
+        sync_failure_attempted_at: sql_str(row, "sync_failure_attempted_at"),
+    })
 }
 
 /// The document's own move that the server refused, until the user ends it.
@@ -143,25 +170,40 @@ pub(crate) fn load_document_sync_state_proto<H: EngineHostCallbacks>(
     load_document_sync_state(host, local_id).map_err(EngineProtoError::from_cmd_err)
 }
 
+fn blocked_empty_queue_sync_state(
+    code: SyncRefusalCode,
+    last_error: Option<String>,
+    sync_failure_attempted_at: Option<String>,
+) -> LoadDocumentSyncStateResponse {
+    LoadDocumentSyncStateResponse {
+        status: DocumentSyncStatus::Blocked.into(),
+        category: Some(code.category().as_str().to_owned()),
+        refusal_code: Some(code.as_str().to_owned()),
+        last_error,
+        sync_failure_attempted_at,
+        ..LoadDocumentSyncStateResponse::default()
+    }
+}
+
 fn load_empty_queue_sync_state<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     local_id: &str,
-    is_remotely_purged: bool,
+    doc_ref: &DocumentSyncRowRef,
     is_local_only: bool,
 ) -> Result<LoadDocumentSyncStateResponse, (&'static str, String)> {
-    if is_remotely_purged && is_orphaned_document(storage, local_id)? {
-        return Ok(LoadDocumentSyncStateResponse {
-            status: DocumentSyncStatus::Blocked.into(),
-            category: Some(
-                SyncRefusalCode::RemotelyPurged
-                    .category()
-                    .as_str()
-                    .to_owned(),
-            ),
-            refusal_code: Some(SyncRefusalCode::RemotelyPurged.as_str().to_owned()),
-            last_error: Some("Document was terminally purged on the server".to_owned()),
-            ..LoadDocumentSyncStateResponse::default()
-        });
+    if doc_ref.is_remotely_purged() && is_orphaned_document(storage, local_id)? {
+        return Ok(blocked_empty_queue_sync_state(
+            SyncRefusalCode::RemotelyPurged,
+            Some("Document was terminally purged on the server".to_owned()),
+            None,
+        ));
+    }
+    if doc_ref.blob_bytes_missing_code().is_some() {
+        return Ok(blocked_empty_queue_sync_state(
+            SyncRefusalCode::BlobBytesMissing,
+            doc_ref.sync_failure_message.clone(),
+            doc_ref.sync_failure_attempted_at.clone(),
+        ));
     }
     Ok(LoadDocumentSyncStateResponse {
         status: if is_local_only {
@@ -181,11 +223,11 @@ fn load_document_sync_state<H: EngineHostCallbacks>(
 ) -> Result<LoadDocumentSyncStateResponse, (&'static str, String)> {
     let summary = load_document_summary_core(host, local_id, false)?;
     let mut storage = HostStoragePort::new(host);
-    let (doc_row_id, is_remotely_purged) = query_document_sync_ref(&mut storage, local_id)?;
+    let doc_ref = query_document_sync_ref(&mut storage, local_id)?;
     let doc_id = summary
         .as_ref()
         .and_then(|s| s.document_id.as_deref())
-        .or(doc_row_id.as_deref());
+        .or(doc_ref.document_id.as_deref());
     let mut only_ids = vec![local_id.to_owned()];
     if let Some(id) = doc_id
         && id != local_id
@@ -226,12 +268,7 @@ fn load_document_sync_state<H: EngineHostCallbacks>(
         .map(HeldPlaceRow::into_proto);
     if update.is_none() && att_count == 0 && refused.is_none() && held_place.is_none() {
         let is_local_only = summary.as_ref().is_some_and(|s| s.document_id.is_none());
-        return load_empty_queue_sync_state(
-            &mut storage,
-            local_id,
-            is_remotely_purged,
-            is_local_only,
-        );
+        return load_empty_queue_sync_state(&mut storage, local_id, &doc_ref, is_local_only);
     }
     let (code, last_error, sync_failure_attempted_at) = leading_refusal_with_time(&[
         (
@@ -251,6 +288,11 @@ fn load_document_sync_state<H: EngineHostCallbacks>(
             refused.map(|(c, _)| c.as_str()),
             refused.and_then(|(_, i)| i.last_error.as_deref()),
             refused.and_then(|(_, i)| i.last_attempted_at.as_deref()),
+        ),
+        (
+            doc_ref.blob_bytes_missing_code(),
+            doc_ref.sync_failure_message.as_deref(),
+            doc_ref.sync_failure_attempted_at.as_deref(),
         ),
     ]);
     let refused_move = refused.map(|(_, intent)| RefusedDocumentMove {

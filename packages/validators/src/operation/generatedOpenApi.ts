@@ -514,7 +514,7 @@ export type paths = {
         };
         /**
          * Get committed blob bytes
-         * @description Streams a committed blob's encrypted bytes, with its byte length and SHA-256 digest in response headers so the client can verify them. Requires read access through at least one active attachment binding's document.
+         * @description Streams a committed blob's encrypted bytes, with its byte length and SHA-256 digest in response headers so the client can verify them. Requires read access through at least one active attachment binding's document; returns `409 blob_bytes_missing` when the committed blob row exists but its object bytes are missing from storage.
          */
         get: operations["blobs.bytes.get"];
         put?: never;
@@ -894,7 +894,7 @@ export type paths = {
         };
         /**
          * Get recoverable detached attachment bytes
-         * @description Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document.
+         * @description Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document; returns `409 blob_bytes_missing` when the blob row exists but its object bytes are missing from storage.
          */
         get: operations["documents.attachments.recoverable.bytes.get"];
         put?: never;
@@ -2172,6 +2172,17 @@ export type components = {
             writeHeader: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description A 409 conflict reading committed blob bytes. */
+        BlobBytesConflictErrorResponse: {
+            /**
+             * @description `blob_bytes_missing` when the blob row exists in Postgres but its encrypted bytes are absent from object storage.
+             * @constant
+             */
+            code?: "blob_bytes_missing";
+            error: string;
         } & {
             [key: string]: unknown;
         };
@@ -8388,7 +8399,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["BlobBytesConflictErrorResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -10134,7 +10145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
+                    "application/json": components["schemas"]["BlobBytesConflictErrorResponse"];
                 };
             };
             /** @description Internal Server Error */

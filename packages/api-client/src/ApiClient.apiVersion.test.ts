@@ -19,27 +19,7 @@ function healthResponse(status: number, apiVersion?: string): Response {
   );
 }
 
-testApiClient(
-  "reports the API build named by successful and failed responses",
-  async () => {
-    const responses = [
-      healthResponse(200, "2460"),
-      healthResponse(500, "2461"),
-    ];
-    server.use(http.get(`${apiBaseUrl}/`, () => responses.shift()));
-    const client = new ApiClient(apiBaseUrl);
-    const versions: number[] = [];
-    client.setOnApiVersion((version) => versions.push(version));
-
-    await client.getHealth();
-    await client.getHealth();
-
-    expect(versions).toEqual([2460, 2461]);
-  },
-);
-
-testApiClient("ignores responses without a readable API build", async () => {
-  const responses = [healthResponse(200), healthResponse(200, "v2461")];
+async function collectApiVersions(responses: Response[]): Promise<number[]> {
   server.use(http.get(`${apiBaseUrl}/`, () => responses.shift()));
   const client = new ApiClient(apiBaseUrl);
   const versions: number[] = [];
@@ -48,5 +28,26 @@ testApiClient("ignores responses without a readable API build", async () => {
   await client.getHealth();
   await client.getHealth();
 
-  expect(versions).toEqual([]);
+  return versions;
+}
+
+testApiClient(
+  "reports the API build named by successful and failed responses",
+  async () => {
+    expect(
+      await collectApiVersions([
+        healthResponse(200, "2460"),
+        healthResponse(500, "2461"),
+      ]),
+    ).toEqual([2460, 2461]);
+  },
+);
+
+testApiClient("ignores responses without a readable API build", async () => {
+  expect(
+    await collectApiVersions([
+      healthResponse(200),
+      healthResponse(200, "v2461"),
+    ]),
+  ).toEqual([]);
 });

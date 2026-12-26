@@ -1,15 +1,20 @@
 import { afterEach, expect, jest } from "bun:test";
-import {
-  type ListContainerDocumentLanesResponse,
-  type ListContainerParentLanesResponse,
-  SESSION_ERROR_CODES,
+import type {
+  ListContainerDocumentLanesResponse,
+  ListContainerParentLanesResponse,
 } from "@tearleads/validators/response";
-import { HttpResponse, http, passthrough } from "msw";
+import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
   server as mockServer,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  createErrorTrackingClient,
+  expiredSessionResponse,
+} from "../test/helpers/client/httpTestHelpers";
+import { emptyLanePage } from "../test/helpers/client/laneAndProjectionTestHelpers";
+import { allowLoopback } from "../test/helpers/client/principalHistoryTestHelpers";
 import { ApiClient } from "./ApiClient";
 import {
   CONTAINER_LANE_LISTING_ATTEMPTS,
@@ -28,12 +33,7 @@ const listingPaths = {
   parent: "/containers/parent-lanes/query",
 } as const;
 
-const emptyPage = {
-  hasMore: false,
-  items: [],
-  nextWatermark: null,
-  tombstones: [],
-};
+const emptyPage = emptyLanePage();
 
 const listedLanes = {
   document: {
@@ -75,9 +75,7 @@ for (const listing of ["parent", "document"] as const) {
     testApiClient(
       `a ${listing} lane listing stalled in its ${phase} on every attempt times out for every joined caller`,
       async () => {
-        mockServer.use(
-          http.all(/^http:\/\/127\.0\.0\.1:\d+\//, () => passthrough()),
-        );
+        allowLoopback();
         const stalled = Promise.withResolvers<void>();
         const received = attemptSignals();
         const responded = attemptSignals();
@@ -112,13 +110,9 @@ for (const listing of ["parent", "document"] as const) {
           },
           { preconnect: fetchThroughMock.preconnect },
         );
-        const client = new ApiClient(server.url.origin);
-        const errors: string[] = [];
-        client.setOnError((message) => errors.push(message));
-        let networkErrors = 0;
-        client.setOnNetworkError(() => {
-          networkErrors += 1;
-        });
+        const { client, errors, networkErrors } = createErrorTrackingClient(
+          server.url.origin,
+        );
         try {
           jest.useFakeTimers();
           const first = listLanes(client, listing);
@@ -145,7 +139,7 @@ for (const listing of ["parent", "document"] as const) {
           // One shared listing timed out: one reachability hint, in either
           // phase, not one per attempt or for the body read the deadline
           // aborted.
-          expect(networkErrors).toBe(1);
+          expect(networkErrors.count).toBe(1);
         } finally {
           stalled.resolve();
           await server.stop(true);
@@ -166,13 +160,7 @@ testApiClient(
       http.post(`${apiBaseUrl}${listingPaths.parent}`, () => {
         arrived[requests]?.resolve();
         requests += 1;
-        return HttpResponse.json(
-          {
-            code: SESSION_ERROR_CODES.refreshRequired,
-            error: "Expired session",
-          },
-          { status: 401 },
-        );
+        return expiredSessionResponse("Expired session");
       }),
     );
     const client = new ApiClient(apiBaseUrl);
@@ -256,9 +244,7 @@ for (const listing of ["parent", "document"] as const) {
   testApiClient(
     `a ${listing} lane listing lost on its first attempt succeeds on the retry for every joined caller`,
     async () => {
-      mockServer.use(
-        http.all(/^http:\/\/127\.0\.0\.1:\d+\//, () => passthrough()),
-      );
+      allowLoopback();
       const lost = Promise.withResolvers<void>();
       const firstArrived = Promise.withResolvers<void>();
       let requests = 0;
@@ -274,13 +260,9 @@ for (const listing of ["parent", "document"] as const) {
           return Response.json(listedLanes[listing]);
         },
       });
-      const client = new ApiClient(server.url.origin);
-      const errors: string[] = [];
-      client.setOnError((message) => errors.push(message));
-      let networkErrors = 0;
-      client.setOnNetworkError(() => {
-        networkErrors += 1;
-      });
+      const { client, errors, networkErrors } = createErrorTrackingClient(
+        server.url.origin,
+      );
       try {
         jest.useFakeTimers();
         const first = listLanes(client, listing);
@@ -295,7 +277,7 @@ for (const listing of ["parent", "document"] as const) {
         ]);
         expect(requests).toBe(2);
         expect(errors).toEqual([]);
-        expect(networkErrors).toBe(0);
+        expect(networkErrors.count).toBe(0);
         expect(
           client.getRequestFailure({
             method: "POST",
