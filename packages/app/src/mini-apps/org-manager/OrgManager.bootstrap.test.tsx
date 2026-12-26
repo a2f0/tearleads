@@ -83,6 +83,9 @@ test(
     const previousView = view.container.querySelector(".org-manager-main");
     expect(previousView).not.toBeNull();
     expect(previousView?.tagName).toBe("SECTION");
+    expect(view.getAllByRole("region", { name: "Org Manager" })).toHaveLength(
+      1,
+    );
     expect(view.container.querySelectorAll("main")).toHaveLength(0);
     expect(view.queryByRole("main")).toBeNull();
     act(() => sdk().session.setContext(sdk().session.snapshot));

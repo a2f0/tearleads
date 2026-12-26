@@ -165,13 +165,13 @@ export function Root() {
 
   return (
     <MiniAppRoot className="root-console">
-      <section aria-label="Root console" className="root-console-main">
+      <div className="root-console-main">
         {showConsole ? (
           <RootContent route={effectiveRoute} setRoute={setRoute} />
         ) : (
           <RootAccessGate isAuthenticated={isAuthenticated} />
         )}
-      </section>
+      </div>
     </MiniAppRoot>
   );
 }

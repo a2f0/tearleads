@@ -98,7 +98,6 @@
 .app-settings-link {
   display: inline-flex;
   align-items: center;
-  justify-self: start;
   text-decoration: underline;
   text-underline-offset: 2px;
 }

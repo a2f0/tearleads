@@ -369,7 +369,7 @@ export function OrgManager() {
     <MiniAppRoot>
       <OrgSwitcher switcher={model.orgSwitcher} />
       <section
-        aria-label="Org Manager"
+        aria-label="Org Manager content"
         className="org-manager-main mini-app-edge-scrollport"
         onContextMenu={handleMainContextMenu}
       >

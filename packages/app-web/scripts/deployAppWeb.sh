@@ -83,8 +83,8 @@ build_app_web() {
 # Stage one build for Wrangler. Builds recreate dist/, so each variant is
 # copied aside before the next build. Source maps stay out of the upload, and
 # the header file sets the cache policy: the entry document, boot recovery
-# script, and service worker revalidate on every load, while the hashed chunks,
-# icon catalog, page core, and engine are immutable. Staging also sends noindex
+# script, web app manifest, and service worker revalidate on every load, while
+# the hashed chunks, icon catalog, page core, and engine are immutable. Staging also sends noindex
 # with every response. The build's tier tags must match the tier being
 # published: a robots tag and no canonical URL on staging, and the reverse on
 # production.
