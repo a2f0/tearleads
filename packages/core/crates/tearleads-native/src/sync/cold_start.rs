@@ -2,7 +2,7 @@
 //! iOS `BGAppRefreshTask`/`BGProcessingTask` and Android `WorkManager`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,11 +15,12 @@ use tearleads_proto::engine::v1 as pb;
 use zeroize::Zeroizing;
 
 use super::background::{
-    BackgroundSyncOutcome, QUIET_SETTLE_MS, call_proto, encode_result_json,
+    BackgroundSyncOutcome, QUIET_SETTLE_MS, ZeroizingJsonValue, call_proto, encode_result_json,
     has_pending_local_intents, list_revisions, status_is_idle,
 };
 use super::cold_start_pump::{bootstrap_cold_start, deliver_simple_status, pump_cold_start_events};
 use super::handle_mode::BackgroundRunGuard;
+use super::http::MAX_CONCURRENT_HTTP_WORKERS;
 use super::proto::{build_http_request, diff_slice_revisions, validate_ws_url_for_origin};
 use super::runtime::build_http_port;
 use super::ws_state::WsTransportState;
@@ -63,6 +64,7 @@ pub(crate) struct ColdStartRunner {
     pub(crate) entry: Arc<NativeEngineEntry>,
     api_origin: String,
     http_port: Arc<NativeHttpPort>,
+    http_workers_active: Arc<AtomicUsize>,
     ws_timeout: Duration,
     cancel: Arc<AtomicBool>,
     pub(crate) inbox: Arc<Mutex<BgInbox>>,
@@ -93,7 +95,7 @@ impl ColdStartRunner {
             workflow_id: wf_id,
             claim_token: (*self.current_token).clone(),
         };
-        let Ok(resp) = call_proto::<_, pb::TakeRemoteWorkflowResultResponse>(
+        let Ok(mut resp) = call_proto::<_, pb::TakeRemoteWorkflowResultResponse>(
             &self.entry,
             "tearleads.engine.v1.EngineRemoteWorkflowService/TakeRemoteWorkflowResult",
             &req,
@@ -103,13 +105,14 @@ impl ColdStartRunner {
         if !resp.found {
             return;
         }
-        let Some(data_json) = resp.data_json.as_deref() else {
+        let Some(data_json) = resp.data_json.take().map(Zeroizing::new) else {
             return;
         };
-        let Ok(parsed) = serde_json::from_str::<Value>(data_json) else {
+        let Ok(raw_val) = serde_json::from_str::<Value>(&data_json) else {
             return;
         };
-        let Some(obj) = parsed.as_object() else {
+        let parsed = ZeroizingJsonValue(raw_val);
+        let Some(obj) = parsed.0.as_object() else {
             return;
         };
         let uid_ok = obj
@@ -227,14 +230,30 @@ impl ColdStartRunner {
                 return;
             }
         };
+        let active_counter = Arc::clone(&self.http_workers_active);
+        if active_counter.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_HTTP_WORKERS {
+            active_counter.fetch_sub(1, Ordering::AcqRel);
+            if let Ok(mut guard) = self.inbox.lock() {
+                guard.http_done.push_back(BgHttpDone {
+                    request_id: req_id,
+                    result: Err(PortError::Busy(
+                        "Background sync HTTP worker capacity reached.".to_owned(),
+                    )),
+                });
+                self.wake.notify_all();
+            }
+            return;
+        }
         let port = Arc::clone(&self.http_port);
         let cancel = Arc::clone(&self.cancel);
         let inbox = Arc::clone(&self.inbox);
         let wake = Arc::clone(&self.wake);
+        let worker_counter = Arc::clone(&active_counter);
         let spawn_res = thread::Builder::new()
             .name(format!("tearleads-bg-http-{req_id}"))
             .spawn(move || {
                 let result = port.send_with_max_bytes(&request, max_bytes);
+                worker_counter.fetch_sub(1, Ordering::AcqRel);
                 if cancel.load(Ordering::Acquire) {
                     return;
                 }
@@ -246,16 +265,17 @@ impl ColdStartRunner {
                     wake.notify_all();
                 }
             });
-        if let Err(err) = spawn_res
-            && let Ok(mut guard) = self.inbox.lock()
-        {
-            guard.http_done.push_back(BgHttpDone {
-                request_id: req_id,
-                result: Err(PortError::Network(format!(
-                    "Failed to spawn background HTTP thread: {err}"
-                ))),
-            });
-            self.wake.notify_all();
+        if let Err(err) = spawn_res {
+            active_counter.fetch_sub(1, Ordering::AcqRel);
+            if let Ok(mut guard) = self.inbox.lock() {
+                guard.http_done.push_back(BgHttpDone {
+                    request_id: req_id,
+                    result: Err(PortError::Network(format!(
+                        "Failed to spawn background HTTP thread: {err}"
+                    ))),
+                });
+                self.wake.notify_all();
+            }
         }
     }
 
@@ -339,6 +359,7 @@ pub(crate) fn run_cold_start_mode(
         entry: Arc::clone(entry),
         api_origin: params.api_origin.clone(),
         http_port,
+        http_workers_active: Arc::new(AtomicUsize::new(0)),
         ws_timeout,
         cancel: Arc::clone(&run_guard.cancel),
         inbox: Arc::new(Mutex::new(BgInbox::default())),
@@ -367,6 +388,7 @@ pub(crate) fn run_cold_start_mode(
         &mut runner,
         run_guard,
         deadline,
+        params.initial_crawl,
         params.wait_for_realtime_ack,
     );
     runner.cleanup();
@@ -392,6 +414,7 @@ fn drive_cold_start_loop(
     runner: &mut ColdStartRunner,
     run_guard: &BackgroundRunGuard,
     deadline: Instant,
+    initial_crawl: bool,
     wait_for_realtime_ack: bool,
 ) -> BackgroundSyncOutcome {
     let mut quiet_since: Option<Instant> = None;
@@ -413,7 +436,7 @@ fn drive_cold_start_loop(
             return BackgroundSyncOutcome::SignInRequired;
         }
         if runner.http_completed == 0
-            && runner.http_errors >= 2
+            && runner.http_errors >= 1
             && status_is_idle(&runner.latest_status)
             && !has_imminent_timer(&runner.timers, Duration::from_millis(500))
         {
@@ -422,8 +445,12 @@ fn drive_cold_start_loop(
         let realtime_ready = runner.latest_status.realtime_state
             == i32::from(pb::RealtimeState::Acknowledged)
             && runner.latest_status.tree_ready;
-        let realtime_satisfied =
-            realtime_ready || (!wait_for_realtime_ack && runner.http_completed > 0);
+        let crawl_ok = !initial_crawl || runner.latest_status.tree_ready;
+        let realtime_satisfied = realtime_ready
+            || (!wait_for_realtime_ack
+                && runner.http_completed > 0
+                && crawl_ok
+                && runner.latest_status.last_lane_errors.is_empty());
         if status_is_idle(&runner.latest_status)
             && realtime_satisfied
             && !has_pending_local_intents(&runner.entry)

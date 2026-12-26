@@ -248,3 +248,22 @@ fn validate_ws_url_for_origin_enforces_matching_scheme_and_authority() {
         .is_err()
     );
 }
+
+#[test]
+fn push_event_queue_reports_closed_across_close_and_immediate_reopen_aba() {
+    let queue = Arc::new(PushEventQueue::new());
+    let waiter_q = Arc::clone(&queue);
+    let waiter = thread::spawn(move || waiter_q.poll(Duration::from_secs(5)));
+    thread::sleep(Duration::from_millis(30));
+    queue.close();
+    queue.reopen();
+    queue.push(NativePushEvent::SyncTrace {
+        message: "new-epoch".to_owned(),
+    });
+    let (events, closed) = waiter.join().unwrap();
+    assert!(closed);
+    assert_eq!(events.len(), 0);
+    let (next_events, next_closed) = queue.poll(Duration::ZERO);
+    assert!(!next_closed);
+    assert_eq!(next_events.len(), 1);
+}

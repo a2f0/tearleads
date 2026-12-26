@@ -158,6 +158,7 @@ impl NativePushEvent {
 struct QueueInner {
     events: VecDeque<NativePushEvent>,
     closed: bool,
+    epoch: u64,
 }
 
 impl QueueInner {
@@ -279,6 +280,7 @@ impl PushEventQueue {
     pub(crate) fn reopen(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.closed = false;
+            guard.epoch = guard.epoch.saturating_add(1);
             guard.events.clear();
             self.ready.notify_all();
         }
@@ -287,19 +289,21 @@ impl PushEventQueue {
     pub(crate) fn close(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.closed = true;
+            guard.epoch = guard.epoch.saturating_add(1);
             self.ready.notify_all();
         }
     }
 
     /// Blocks up to `timeout` until at least one event is available or the
-    /// queue closes, returning `(drained_events, closed)`.
+    /// queue closes (or transitions across an epoch), returning `(drained_events, closed)`.
     pub(crate) fn poll(&self, timeout: Duration) -> (Vec<NativePushEvent>, bool) {
         let Ok(mut guard) = self.inner.lock() else {
             return (Vec::new(), true);
         };
+        let start_epoch = guard.epoch;
         if guard.events.is_empty() && !guard.closed && !timeout.is_zero() {
             let deadline = Instant::now() + timeout;
-            while guard.events.is_empty() && !guard.closed {
+            while guard.events.is_empty() && !guard.closed && guard.epoch == start_epoch {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                     break;
                 };
@@ -311,6 +315,9 @@ impl PushEventQueue {
                     Err(_) => return (Vec::new(), true),
                 }
             }
+        }
+        if guard.epoch != start_epoch {
+            return (Vec::new(), true);
         }
         let drained = guard.events.drain(..).collect();
         let closed = guard.closed;

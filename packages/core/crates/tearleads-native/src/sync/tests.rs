@@ -276,21 +276,38 @@ fn foreground_native_sync_drives_http_ws_and_wakes_poller_on_close() {
     stop.store(true, Ordering::Release);
 }
 
+fn run_cold_start_case(
+    mode: MockServerMode,
+    tag: &str,
+    budget_ms: u64,
+    initial_crawl: bool,
+    wait_for_ack: bool,
+) -> (u64, Arc<AtomicBool>, Value) {
+    let (origin, stop) = spawn_mock_api_server(mode);
+    let handle = open_seeded_handle();
+    let req = json!({
+        "mode": "cold_start",
+        "apiOrigin": origin,
+        "appKind": "documents",
+        "userId": format!("u-{tag}"),
+        "deviceId": format!("d-{tag}"),
+        "authToken": format!("tok-{tag}-0123456789abcdef"),
+        "issuedAtMs": 1_775_044_800_000_u64,
+        "budgetMs": budget_ms,
+        "initialCrawl": initial_crawl,
+        "waitForRealtimeAck": wait_for_ack
+    })
+    .to_string();
+    let (rc, res) = run_bg_sync(handle, &req);
+    assert_eq!(rc, 0, "cold_start failed: {res}");
+    (handle, stop, res)
+}
+
 #[test]
 #[allow(unsafe_code)]
 fn cold_start_background_sync_settles_and_clears_session_on_exit() {
-    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
-    let handle = open_seeded_handle();
-    let req = cold_start_request(
-        &origin,
-        "u-bg-1",
-        "d-bg-1",
-        "tok-bg-0123456789abcdef",
-        8000,
-        true,
-    );
-    let (rc, res) = run_bg_sync(handle, &req);
-    assert_eq!(rc, 0, "background sync failed: {res}");
+    let (handle, stop, res) =
+        run_cold_start_case(MockServerMode::HealthyRealtime, "bg1", 8000, true, true);
     assert_eq!(res["ok"], Value::Bool(true));
     assert_eq!(res["outcome"], "settled");
     assert!(res["httpRequestsCompleted"].as_u64().unwrap() >= 1);
@@ -311,18 +328,13 @@ fn cold_start_background_sync_settles_and_clears_session_on_exit() {
 #[test]
 #[allow(unsafe_code)]
 fn cold_start_background_sync_reports_sign_in_required_on_unrenewable_401() {
-    let (origin, stop) = spawn_mock_api_server(MockServerMode::SessionRefreshRequired);
-    let handle = open_seeded_handle();
-    let req = cold_start_request(
-        &origin,
-        "u-401",
-        "d-401",
-        "tok-expired-0123456789abcdef",
+    let (handle, stop, res) = run_cold_start_case(
+        MockServerMode::SessionRefreshRequired,
+        "401",
         8000,
         false,
+        false,
     );
-    let (rc, res) = run_bg_sync(handle, &req);
-    assert_eq!(rc, 0, "unexpected error: {res}");
     assert_eq!(res["outcome"], "sign_in_required");
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
@@ -355,4 +367,32 @@ fn cancel_background_sync_aborts_stalled_run_promptly() {
 
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn cold_start_background_sync_reports_offline_or_error_on_5xx_outage() {
+    let (handle, stop, res) =
+        run_cold_start_case(MockServerMode::ServerError503, "503", 4000, true, false);
+    assert_eq!(res["outcome"], "offline_or_error");
+    assert_eq!(res["httpRequestsCompleted"], 0);
+    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
+    stop.store(true, Ordering::Release);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn live_reconfigure_while_polling_wakes_poller_with_closed_true() {
+    let handle = open_seeded_handle();
+    assert_eq!(enable_native_sync(handle, r#"{"enabled":true}"#), 0);
+    let poller = thread::spawn(move || poll_events(handle, 5_000));
+    thread::sleep(Duration::from_millis(40));
+    // Re-enable live without an explicit disable step; poller must still see closed=true.
+    assert_eq!(
+        enable_native_sync(handle, r#"{"enabled":true,"httpTimeoutMs":2000}"#),
+        0
+    );
+    let batch = poller.join().unwrap();
+    assert_eq!(batch["closed"], Value::Bool(true));
+    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
 }

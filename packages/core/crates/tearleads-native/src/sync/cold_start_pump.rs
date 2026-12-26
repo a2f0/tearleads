@@ -99,11 +99,13 @@ fn pump_cold_start_ws_dials(
         }
         if let Ok(port) = dial.result {
             runner.ws = WsTransportState::Open(Box::new(port));
-            deliver_simple_status(
+            if !deliver_simple_status(
                 runner,
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
                 &pb::SyncOnWsOpenRequest {},
-            );
+            ) {
+                runner.close_ws_and_bump(Some(1000), Some("ws_open_rejected"));
+            }
         } else {
             runner.ws = WsTransportState::Disconnected;
             deliver_simple_status(
@@ -134,7 +136,11 @@ pub(crate) fn pump_cold_start_events(runner: &mut ColdStartRunner) -> bool {
         activity = true;
         match done.result {
             Ok(resp) => {
-                runner.http_completed = runner.http_completed.saturating_add(1);
+                if (200..400).contains(&resp.status) {
+                    runner.http_completed = runner.http_completed.saturating_add(1);
+                } else {
+                    runner.http_errors = runner.http_errors.saturating_add(1);
+                }
                 let req = pb::SyncDeliverHttpResponseRequest {
                     request_id: done.request_id,
                     status: u32::from(resp.status),
@@ -177,6 +183,9 @@ pub(crate) fn pump_cold_start_events(runner: &mut ColdStartRunner) -> bool {
         .filter_map(|(&id, &at)| (at <= now).then_some(id))
         .collect();
     for timer_id in due_timers {
+        if runner.timers.get(&timer_id).is_none_or(|&at| at > now) {
+            continue;
+        }
         activity = true;
         runner.timers.remove(&timer_id);
         deliver_simple_status(
@@ -194,12 +203,14 @@ pub(crate) fn deliver_simple_status<Req: tearleads_proto::Message>(
     runner: &mut ColdStartRunner,
     method: &str,
     req: &Req,
-) {
+) -> bool {
     if let Ok(resp) = call_proto::<Req, pb::SyncStepResponse>(&runner.entry, method, req)
         && let Some(status) = resp.status
     {
         runner.apply_status(status);
+        return true;
     }
+    false
 }
 
 fn pump_cold_start_ws_frames(runner: &mut ColdStartRunner) -> bool {

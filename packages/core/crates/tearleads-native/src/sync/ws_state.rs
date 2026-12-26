@@ -9,9 +9,13 @@ use std::time::{Duration, Instant};
 
 use tearleads_client::ports::{PortError, WebSocketPort as _, WebSocketState};
 use tearleads_host::ws_port::NativeWebSocketPort;
+use tearleads_proto::engine::v1 as pb;
 
+use super::events::{NativePushEvent, PushEventQueue};
 use super::proto::validate_ws_url_for_origin;
 use super::runtime::{CompletedWsDial, DriverShared};
+use super::worker::{apply_callback_status, disconnect_ws_and_bump, dispatch_engine_callback};
+use crate::engine_entry::NativeEngineEntry;
 
 pub(crate) const MAX_WS_FRAMES_PER_POLL: usize = 64;
 const WS_POLL_INTERVAL_MS: u64 = 15;
@@ -177,5 +181,77 @@ fn enqueue_ws_dial_error(
             result: Err(err),
         });
         wake.notify_all();
+    }
+}
+
+pub(crate) fn handle_ws_dial_result(
+    entry: &Arc<NativeEngineEntry>,
+    state: &mut DriverLoopState,
+    shared: &Arc<Mutex<DriverShared>>,
+    wake: &Arc<Condvar>,
+    events: &Arc<PushEventQueue>,
+    dial: CompletedWsDial,
+) {
+    let is_live = shared.lock().is_ok_and(|g| {
+        !g.shutdown && g.generation == dial.generation && g.ws_generation == dial.ws_generation
+    });
+    let expecting = matches!(
+        state.ws,
+        WsTransportState::Dialing { ws_gen } if ws_gen == dial.ws_generation
+    );
+    if !is_live || !expecting {
+        if let Ok(mut ws) = dial.result {
+            ws.close(Some(1000), Some("stale_dial"));
+        }
+        return;
+    }
+    match dial.result {
+        Ok(port) => {
+            state.ws = WsTransportState::Open(Box::new(port));
+            if let Some((status, dirty)) = dispatch_engine_callback(
+                entry,
+                shared,
+                dial.generation,
+                "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
+                &pb::SyncOnWsOpenRequest {},
+            ) {
+                apply_callback_status(
+                    entry,
+                    state,
+                    shared,
+                    wake,
+                    events,
+                    dial.generation,
+                    &status,
+                    dirty,
+                );
+            } else {
+                let _ = disconnect_ws_and_bump(state, shared, Some(1000), Some("ws_open_rejected"));
+            }
+        }
+        Err(err) => {
+            state.ws = WsTransportState::Disconnected;
+            events.push(NativePushEvent::SyncTrace {
+                message: format!("WebSocket open failed: {err}"),
+            });
+            if let Some((status, dirty)) = dispatch_engine_callback(
+                entry,
+                shared,
+                dial.generation,
+                "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
+                &pb::SyncOnWsCloseRequest { code: Some(1006) },
+            ) {
+                apply_callback_status(
+                    entry,
+                    state,
+                    shared,
+                    wake,
+                    events,
+                    dial.generation,
+                    &status,
+                    dirty,
+                );
+            }
+        }
     }
 }

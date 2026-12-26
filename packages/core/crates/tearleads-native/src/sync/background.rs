@@ -59,7 +59,7 @@ fn req_str<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Result<&'a
         .ok_or_else(|| format!("Background sync request missing non-empty '{key}'."))
 }
 
-struct ZeroizingJsonValue(Value);
+pub(crate) struct ZeroizingJsonValue(pub(crate) Value);
 
 impl ZeroizingJsonValue {
     fn wipe_secret_keys(&mut self, keys: &[&str]) {
@@ -80,6 +80,8 @@ impl Drop for ZeroizingJsonValue {
             "credentialsProtoBase64",
             "renewedAuthToken",
             "renewedTwoFactorDeviceToken",
+            "token",
+            "twoFactorDeviceToken",
         ]);
     }
 }
@@ -159,14 +161,14 @@ pub(crate) fn call_proto<
     method: &str,
     req: &Req,
 ) -> Result<Resp, String> {
-    let encoded = encode_rpc_request(method, req);
-    let resp_bytes = {
+    let encoded = Zeroizing::new(encode_rpc_request(method, req));
+    let resp_bytes = Zeroizing::new({
         let mut inst = entry
             .instance
             .lock()
             .map_err(|_| "Native engine instance lock poisoned.".to_owned())?;
         inst.dispatch_raw(&encoded)
-    };
+    });
     decode_rpc_payload(&resp_bytes)
 }
 

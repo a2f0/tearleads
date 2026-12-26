@@ -16,7 +16,7 @@ use super::worker::{apply_callback_status, dispatch_engine_callback_checked};
 use super::ws_state::DriverLoopState;
 use crate::engine_entry::NativeEngineEntry;
 
-const MAX_CONCURRENT_HTTP_WORKERS: usize = 16;
+pub(crate) const MAX_CONCURRENT_HTTP_WORKERS: usize = 16;
 
 /// Returns the pinned [`NativeHttpPort`] configured via `enable_native_sync`
 /// (`apiOrigin`) or a successful `SyncInit`. Fails closed when unset so no
@@ -63,6 +63,7 @@ pub(crate) fn spawn_http_effect(
             enqueue_immediate_http_error(
                 shared,
                 wake,
+                events,
                 generation,
                 effect.request_id,
                 HttpMethod::Get,
@@ -88,6 +89,7 @@ pub(crate) fn spawn_http_effect(
             enqueue_immediate_http_error(
                 shared,
                 wake,
+                events,
                 generation,
                 effect.request_id,
                 request.method,
@@ -108,6 +110,7 @@ pub(crate) fn spawn_http_effect(
         enqueue_immediate_http_error(
             shared,
             wake,
+            events,
             generation,
             effect.request_id,
             request.method,
@@ -123,7 +126,7 @@ pub(crate) fn spawn_http_effect(
         &active_counter,
         shared,
         wake,
-        Arc::clone(events),
+        events,
         http_port,
         request,
         max_bytes,
@@ -139,7 +142,7 @@ fn launch_http_worker_thread(
     active_counter: &Arc<std::sync::atomic::AtomicUsize>,
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
-    events: Arc<PushEventQueue>,
+    events: &Arc<PushEventQueue>,
     http_port: Arc<NativeHttpPort>,
     request: tearleads_client::ports::HttpRequest,
     max_bytes: usize,
@@ -152,6 +155,7 @@ fn launch_http_worker_thread(
     let method_fallback = request.method;
     let worker_shared = Arc::clone(shared);
     let worker_wake = Arc::clone(wake);
+    let worker_events = Arc::clone(events);
     let counter_clone = Arc::clone(active_counter);
     let spawn_res = thread::Builder::new()
         .name(format!("tearleads-http-{req_id}"))
@@ -159,12 +163,12 @@ fn launch_http_worker_thread(
             let result = http_port.send_with_max_bytes(&request, max_bytes);
             counter_clone.fetch_sub(1, Ordering::AcqRel);
             if cancel.load(Ordering::Acquire) {
-                emit_cancelled_metric(&events, req_id, method_label, request.url);
+                emit_cancelled_metric(&worker_events, req_id, method_label, request.url);
                 return;
             }
             if let Ok(mut guard) = worker_shared.lock() {
                 if guard.shutdown || guard.generation != generation {
-                    emit_cancelled_metric(&events, req_id, method_label, request.url);
+                    emit_cancelled_metric(&worker_events, req_id, method_label, request.url);
                     return;
                 }
                 guard.completed_http.push_back(CompletedHttp {
@@ -187,6 +191,7 @@ fn launch_http_worker_thread(
         enqueue_immediate_http_error(
             shared,
             wake,
+            events,
             generation,
             req_id,
             method_fallback,
@@ -217,6 +222,7 @@ pub(crate) fn emit_cancelled_metric(
 fn enqueue_immediate_http_error(
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
+    events: &PushEventQueue,
     generation: u64,
     request_id: u64,
     method: HttpMethod,
@@ -224,18 +230,26 @@ fn enqueue_immediate_http_error(
     url: String,
     err: PortError,
 ) {
-    if let Ok(mut guard) = shared.lock() {
-        guard.completed_http.push_back(CompletedHttp {
-            generation,
-            request_id,
-            method,
-            method_label,
-            url,
-            cancel: Arc::new(AtomicBool::new(false)),
-            result: Err(err),
-        });
-        wake.notify_all();
+    let Ok(mut guard) = shared.lock() else {
+        emit_cancelled_metric(events, request_id, method_label, url);
+        return;
+    };
+    if guard.shutdown || guard.generation != generation {
+        emit_cancelled_metric(events, request_id, method_label, url);
+        return;
     }
+    let cancel = Arc::new(AtomicBool::new(false));
+    guard.in_flight_http.insert(request_id, Arc::clone(&cancel));
+    guard.completed_http.push_back(CompletedHttp {
+        generation,
+        request_id,
+        method,
+        method_label,
+        url,
+        cancel,
+        result: Err(err),
+    });
+    wake.notify_all();
 }
 
 fn release_in_flight_http(

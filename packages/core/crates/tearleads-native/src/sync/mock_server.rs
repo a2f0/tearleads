@@ -19,6 +19,7 @@ use tungstenite::Message;
 pub(crate) enum MockServerMode {
     HealthyRealtime,
     SessionRefreshRequired,
+    ServerError503,
     PaymentRequiredOnMemberships,
     /// Refuses `old_token` with 401 `session_refresh_required`, handles
     /// `/auth/challenge`, `/auth/verify` (returning `new_token`), and
@@ -126,6 +127,36 @@ fn write_json_response(stream: &mut TcpStream, status: &str, body: &str) {
     let _ = stream.flush();
 }
 
+fn handle_mock_websocket(stream: &mut TcpStream, head: Vec<u8>, stop: &AtomicBool) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    if let Ok(mut ws) = tungstenite::accept_hdr(
+        ReplayStream::new(stream, head),
+        |_req: &tungstenite::handshake::server::Request,
+         resp: tungstenite::handshake::server::Response| Ok(resp),
+    ) {
+        while !stop.load(Ordering::Acquire) {
+            match ws.read() {
+                Ok(Message::Text(text)) => {
+                    if let Ok(msg) = serde_json::from_str::<Value>(&text)
+                        && msg["type"] == "known_containers"
+                    {
+                        let decl_id = msg["declarationId"].as_str().unwrap_or("decl-1");
+                        let cids = msg["containerIds"].clone();
+                        let ack = json!({
+                            "type": "known_containers_ack",
+                            "declarationId": decl_id,
+                            "containerIds": cids,
+                        });
+                        let _ = ws.send(Message::Text(ack.to_string().into()));
+                    }
+                }
+                Ok(Message::Close(_)) | Err(_) => break,
+                _ => {}
+            }
+        }
+    }
+}
+
 fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &AtomicBool) {
     let Some((head, body)) = read_http_request(stream) else {
         return;
@@ -135,33 +166,7 @@ fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &A
     let path = first_line.split_whitespace().nth(1).unwrap_or("/");
 
     if head_str.to_ascii_lowercase().contains("upgrade: websocket") {
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        if let Ok(mut ws) = tungstenite::accept_hdr(
-            ReplayStream::new(stream, head),
-            |_req: &tungstenite::handshake::server::Request,
-             resp: tungstenite::handshake::server::Response| Ok(resp),
-        ) {
-            while !stop.load(Ordering::Acquire) {
-                match ws.read() {
-                    Ok(Message::Text(text)) => {
-                        if let Ok(msg) = serde_json::from_str::<Value>(&text)
-                            && msg["type"] == "known_containers"
-                        {
-                            let decl_id = msg["declarationId"].as_str().unwrap_or("decl-1");
-                            let cids = msg["containerIds"].clone();
-                            let ack = json!({
-                                "type": "known_containers_ack",
-                                "declarationId": decl_id,
-                                "containerIds": cids,
-                            });
-                            let _ = ws.send(Message::Text(ack.to_string().into()));
-                        }
-                    }
-                    Ok(Message::Close(_)) | Err(_) => break,
-                    _ => {}
-                }
-            }
-        }
+        handle_mock_websocket(stream, head, stop);
         return;
     }
 
@@ -202,6 +207,15 @@ fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &A
 
     if path.starts_with("/auth/logout") {
         write_json_response(stream, "200 OK", r#"{"revoked":true}"#);
+        return;
+    }
+
+    if matches!(mode, MockServerMode::ServerError503) {
+        write_json_response(
+            stream,
+            "503 Service Unavailable",
+            r#"{"error":"service_unavailable"}"#,
+        );
         return;
     }
 

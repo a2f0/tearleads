@@ -20,7 +20,8 @@ use super::proto::{
 };
 use super::runtime::{CompletedHttp, CompletedWsDial, DriverCommand, DriverShared};
 use super::ws_state::{
-    DriverLoopState, MAX_WS_FRAMES_PER_POLL, WsTransportState, compute_loop_wait, spawn_ws_dial,
+    DriverLoopState, MAX_WS_FRAMES_PER_POLL, compute_loop_wait, handle_ws_dial_result,
+    spawn_ws_dial,
 };
 use crate::engine_entry::NativeEngineEntry;
 
@@ -219,7 +220,7 @@ fn execute_effects(
     }
 }
 
-fn disconnect_ws_and_bump(
+pub(crate) fn disconnect_ws_and_bump(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
     code: Option<u16>,
@@ -354,76 +355,6 @@ fn wait_for_driver_batch(
     })
 }
 
-fn handle_ws_dial_result(
-    entry: &Arc<NativeEngineEntry>,
-    state: &mut DriverLoopState,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &Arc<PushEventQueue>,
-    dial: CompletedWsDial,
-) {
-    let is_live = shared.lock().is_ok_and(|g| {
-        !g.shutdown && g.generation == dial.generation && g.ws_generation == dial.ws_generation
-    });
-    let expecting = matches!(
-        state.ws,
-        WsTransportState::Dialing { ws_gen } if ws_gen == dial.ws_generation
-    );
-    if !is_live || !expecting {
-        if let Ok(mut ws) = dial.result {
-            ws.close(Some(1000), Some("stale_dial"));
-        }
-        return;
-    }
-    match dial.result {
-        Ok(port) => {
-            state.ws = WsTransportState::Open(Box::new(port));
-            if let Some((status, dirty)) = dispatch_engine_callback(
-                entry,
-                shared,
-                dial.generation,
-                "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
-                &pb::SyncOnWsOpenRequest {},
-            ) {
-                apply_callback_status(
-                    entry,
-                    state,
-                    shared,
-                    wake,
-                    events,
-                    dial.generation,
-                    &status,
-                    dirty,
-                );
-            }
-        }
-        Err(err) => {
-            state.ws = WsTransportState::Disconnected;
-            events.push(NativePushEvent::SyncTrace {
-                message: format!("WebSocket open failed: {err}"),
-            });
-            if let Some((status, dirty)) = dispatch_engine_callback(
-                entry,
-                shared,
-                dial.generation,
-                "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
-                &pb::SyncOnWsCloseRequest { code: Some(1006) },
-            ) {
-                apply_callback_status(
-                    entry,
-                    state,
-                    shared,
-                    wake,
-                    events,
-                    dial.generation,
-                    &status,
-                    dirty,
-                );
-            }
-        }
-    }
-}
-
 pub(crate) fn run_driver_loop(
     weak_entry: &Weak<NativeEngineEntry>,
     shared: &Arc<Mutex<DriverShared>>,
@@ -473,6 +404,9 @@ pub(crate) fn run_driver_loop(
             .filter_map(|(&id, &at)| (at <= now).then_some(id))
             .collect();
         for timer_id in due_timers {
+            if state.timers.get(&timer_id).is_none_or(|&at| at > now) {
+                continue;
+            }
             state.timers.remove(&timer_id);
             if let Some((status, dirty)) = dispatch_engine_callback(
                 &entry,
