@@ -302,6 +302,8 @@ function dispatchExtraCommand(
     case "inspectDocumentHistory":
     case "runIndexBackfillBatch":
       return dispatchAsyncSessionCommand(engine, command, sync);
+    case "openIdentity":
+    case "closeIdentity":
     case "beginBackupExport":
     case "readBackupExportChunk":
     case "finishBackupExport":

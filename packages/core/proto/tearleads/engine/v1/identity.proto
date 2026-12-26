@@ -5,12 +5,17 @@ package tearleads.engine.v1;
 import "tearleads/core/v1/identity.proto";
 import "tearleads/core/v1/rpc.proto";
 
-// The keys of an identity, before any database is open. No call reads or writes
-// local data, needs a session, or sends a request.
+// Identity key work in the engine. The first three calls run without an open
+// database, session, or network request; `OpenIdentity` and `CloseIdentity`
+// manage the root key pairs held in memory by an open engine instance so auth,
+// device, two-factor, sync, and organization calls name the open identity by
+// fingerprint instead of carrying root secret keys across the worker boundary.
 service EngineIdentityService {
   rpc CreateIdentity(CreateIdentityRequest) returns (CreateIdentityResponse);
   rpc DeriveIdentity(DeriveIdentityRequest) returns (DeriveIdentityResponse);
   rpc CheckIdentity(CheckIdentityRequest) returns (CheckIdentityResponse);
+  rpc OpenIdentity(OpenIdentityRequest) returns (OpenIdentityResponse);
+  rpc CloseIdentity(CloseIdentityRequest) returns (CloseIdentityResponse);
 }
 
 // Draws a new seed phrase from the host's random source and derives its keys.
@@ -67,3 +72,21 @@ message CheckIdentityResponse {
   // `status` is `IDENTITY_CHECK_STATUS_VALID` and there was one.
   optional string seed_phrase = 3 [(tearleads.core.v1.zeroize) = true];
 }
+
+// Installs the open identity's root key pairs into the active engine instance
+// (zeroized on `CloseIdentity`, `ClearSession`, or engine disposal).
+message OpenIdentityRequest {
+  tearleads.core.v1.IdentityKeyPairs key_pairs = 1;
+}
+
+message OpenIdentityResponse {
+  // Lowercase hex SHA-256 of the signing public key.
+  string signing_fingerprint = 1;
+  // Lowercase hex SHA-256 of the encapsulation public key.
+  string encapsulation_fingerprint = 2;
+}
+
+// Zeroizes and drops any root key pairs held by the active engine instance.
+message CloseIdentityRequest {}
+
+message CloseIdentityResponse {}

@@ -116,18 +116,16 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly claimToken: string;
       /** Without it, the engine looks the account up by the root key. */
       readonly userId?: string;
-      /** Names the root key to an engine that is not given it. */
+      /**
+       * Names the open identity's root signing key. When the active engine
+       * holds root keys via `openIdentity`, the engine verifies this matches
+       * and decides by the stored device whether the root key may be used.
+       */
       readonly rootSigningKeyFingerprint?: string;
       /** A person asked to use this install with the account. */
       readonly addDevice?: boolean;
       /** The root key opens a session, and this install does not join the devices. */
       readonly signInOnly?: boolean;
-      /**
-       * The root keys, which an install offers whenever it holds them. The engine
-       * decides by the device that it has stored whether to use them. A sign-in
-       * with them makes this install a device of the account.
-       */
-      readonly rootKeys?: EngineRemoteRootKeysInput;
       /** What the list of devices says of this install once it is added. */
       readonly deviceDescriptor?: EngineRemoteDeviceDescriptorInput;
       readonly challengeHex?: string;
@@ -206,7 +204,8 @@ export type EngineRemoteAuthWorkflowInput = {
     }
   | {
       readonly operation: "register";
-      readonly rootKeys: EngineRemoteRootKeysInput;
+      /** Names the open root identity held by the active engine (`openIdentity`). */
+      readonly rootSigningKeyFingerprint: string;
       readonly acceptedLegalTermsVersion: string;
       readonly userId?: string;
       readonly rootContainerId?: string;

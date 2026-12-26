@@ -333,6 +333,8 @@ export type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
+  EngineOpenIdentityKeyPairsInput,
+  EngineOpenIdentityResult,
   EngineOrgDeviceDataUsageResult,
   EngineOrgDeviceDocumentUsageBreakdown,
   EnginePendingDownloadItem,

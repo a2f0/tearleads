@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   generateKemSeedAndKeyPair,
   generateSigningKeyPair,
@@ -166,6 +167,20 @@ export function createSignInTestEngine(
       }
       await options.onCommand?.(command.method);
       switch (command.method) {
+        case "openIdentity":
+          return {
+            kind: "identityOpened" as const,
+            result: {
+              encapsulationFingerprint: createHash("sha256")
+                .update(command.keyPairs.encapsulationPublicKey)
+                .digest("hex"),
+              signingFingerprint: createHash("sha256")
+                .update(command.keyPairs.signingPublicKey)
+                .digest("hex"),
+            },
+          };
+        case "closeIdentity":
+          return { kind: "identityClosed" as const };
         case "getBoundUserId":
           return { kind: "boundUserId" as const, userId: null };
         case "syncLogout":

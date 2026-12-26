@@ -192,3 +192,116 @@ fn a_check_without_keys_is_no_valid_request() -> TestResult {
     assert!(message.contains("keyPairs"), "{message}");
     Ok(())
 }
+
+#[test]
+fn open_identity_holds_root_keys_and_close_or_clear_session_wipes_them() -> TestResult {
+    let mut harness = ProtoHarness::open()?;
+    let created = create(&mut harness)?;
+    let keys = created.key_pairs.clone().ok_or("no keys")?;
+    let expected_encap_fp = hex_lower(&sha256_bytes(&keys.encapsulation_public_key));
+
+    assert!(harness.state.open_root_identity().is_none());
+    let opened: OpenIdentityResponse = call(
+        &mut harness,
+        "OpenIdentity",
+        &OpenIdentityRequest {
+            key_pairs: Some(keys.clone()),
+        },
+    )?;
+    assert_eq!(opened.signing_fingerprint, created.signing_fingerprint);
+    assert_eq!(opened.encapsulation_fingerprint, expected_encap_fp);
+    let held = harness
+        .state
+        .open_root_identity()
+        .ok_or("expected open root identity")?;
+    assert_eq!(held.signing_fingerprint(), created.signing_fingerprint);
+    assert_eq!(held.encapsulation_fingerprint(), expected_encap_fp);
+    assert_eq!(held.keys().signing_public_key, keys.signing_public_key);
+    assert_eq!(*held.keys().signing_secret_key, keys.signing_secret_key);
+    assert_eq!(
+        held.keys().recovery_public_key,
+        keys.encapsulation_public_key
+    );
+    assert_eq!(
+        *held.keys().recovery_secret_key,
+        keys.encapsulation_secret_key
+    );
+    // Debug representation must redact secret keys.
+    assert!(format!("{held:?}").contains("[REDACTED]"));
+
+    let _: CloseIdentityResponse = call(&mut harness, "CloseIdentity", &CloseIdentityRequest {})?;
+    assert!(harness.state.open_root_identity().is_none());
+
+    // Re-open and verify WasmEngineState::clear (clearSession) also wipes open root keys.
+    let _: OpenIdentityResponse = call(
+        &mut harness,
+        "OpenIdentity",
+        &OpenIdentityRequest {
+            key_pairs: Some(keys),
+        },
+    )?;
+    assert!(harness.state.open_root_identity().is_some());
+    harness.state.clear();
+    assert!(harness.state.open_root_identity().is_none());
+    Ok(())
+}
+
+#[test]
+fn open_identity_rejects_missing_or_malformed_key_pairs() -> TestResult {
+    let mut harness = ProtoHarness::open()?;
+    let created = create(&mut harness)?;
+    let valid = created.key_pairs.clone().ok_or("no keys")?;
+    let mutate = |f: fn(&mut ProtoKeyPairs)| {
+        let mut keys = valid.clone();
+        f(&mut keys);
+        OpenIdentityRequest {
+            key_pairs: Some(keys),
+        }
+    };
+    let cases = [
+        OpenIdentityRequest::default(),
+        mutate(|k| {
+            let _ = k.signing_public_key.pop();
+        }),
+        mutate(|k| k.signing_secret_key.clear()),
+        mutate(|k| {
+            let _ = k.encapsulation_public_key.pop();
+        }),
+        mutate(|k| k.encapsulation_secret_key.clear()),
+        mutate(|k| k.encapsulation_public_key.fill(0xff)),
+    ];
+    for bad in cases {
+        let err: Result<OpenIdentityResponse, _> = call(&mut harness, "OpenIdentity", &bad);
+        assert!(err.is_err(), "expected OpenIdentity to fail");
+        assert!(harness.state.open_root_identity().is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn register_and_login_reject_mismatched_open_identity_fingerprint() -> TestResult {
+    let mut harness = ProtoHarness::open()?;
+    let created = create(&mut harness)?;
+    let keys = created.key_pairs.clone().ok_or("no keys")?;
+    let _: OpenIdentityResponse = call(
+        &mut harness,
+        "OpenIdentity",
+        &OpenIdentityRequest {
+            key_pairs: Some(keys),
+        },
+    )?;
+    let open = harness.state.open_root_identity();
+    for op in [
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Register,
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Login,
+    ] {
+        let mut req = tearleads_proto::engine::v1::RemoteAuthWorkflowRequest::default();
+        req.operation = op.into();
+        req.root_signing_key_fingerprint = Some("ff".repeat(32));
+        req.accepted_legal_terms_version = Some("2026-01".to_owned());
+        let err = crate::proto_remote_auth::decode_remote_auth_workflow_request(&req, open)
+            .expect_err("mismatched fingerprint must fail closed");
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+    }
+    Ok(())
+}

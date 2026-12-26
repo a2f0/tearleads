@@ -45,12 +45,13 @@ const STALE_SESSION: SessionContext = {
 };
 
 describe("what the engine gets for a sign-in", () => {
-  test("is both root keys and what this install is", async () => {
-    const { engine, signIn, tearleads } = await install(undefined, {
+  test("opens the root identity once and passes its fingerprint and descriptor", async () => {
+    const { engine, methods, signIn, tearleads } = await install(undefined, {
       detectDeviceDescriptor: async () => ({ os: "iOS 19", platform: "ios" }),
     });
     expect(await signIn({ addDevice: true })).toBe(true);
     expect(tearleads.session.authToken).toBe("tok-1");
+    expect(methods().filter((m) => m === "openIdentity")).toHaveLength(1);
     expect(engine.signIns).toEqual([
       {
         addDevice: true,
@@ -58,33 +59,29 @@ describe("what the engine gets for a sign-in", () => {
         deviceDescriptor: { os: "iOS 19", platform: "ios" },
         installSession: true,
         operation: "login",
-        rootKeys: {
-          recoveryPublicKeyBase64: expect.any(String),
-          recoverySecretKeyBase64: expect.any(String),
-          signingPublicKeyBase64: expect.any(String),
-          signingSecretKeyBase64: expect.any(String),
-        },
         rootSigningKeyFingerprint: tearleads.identity.signingFingerprint ?? "",
       },
     ]);
   });
 
   test("adds no device and offers the trusted one if a session ended", async () => {
-    const { engine, tearleads } = await install();
+    const { engine, methods, tearleads } = await install();
     tearleads.session.setContext(STALE_SESSION);
     expect(await tearleads.session.renewExpired()).toBe(true);
     expect(tearleads.session.snapshot).toMatchObject({
       authToken: "tok-1",
       twoFactorDeviceToken: "trusted",
     });
+    expect(methods().filter((m) => m === "openIdentity")).toHaveLength(1);
     expect(engine.signIns).toMatchObject([
       {
         addDevice: false,
+        rootSigningKeyFingerprint: tearleads.identity.signingFingerprint ?? "",
         twoFactorDeviceToken: "trusted",
         userId: SIGN_IN_USER_ID,
       },
     ]);
-    expect(engine.signIns[0]).toHaveProperty("rootKeys");
+    expect(engine.signIns[0]).not.toHaveProperty("rootKeys");
   });
 
   for (const [os, sealed] of [

@@ -9,10 +9,11 @@ use crate::commands_remote_auth_key::SignInOffer;
 use crate::commands_remote_auth_pairing_handoff::parse_pairing_handoff_value;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor, OwnedTwoFactorInput};
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty, validate_opt_non_empty};
+use crate::proto_identity::InstalledRootIdentity;
 use crate::proto_remote_auth_shared::{
     decode_descriptor, decode_device_actor, decode_operation_enum, decode_opt_descriptor,
-    decode_opt_two_factor, decode_org_profile_and_containers, decode_root_keys,
-    decode_two_factor_method, opt_secret_string, opt_string, require_bytes, require_secret_bytes,
+    decode_opt_two_factor, decode_org_profile_and_containers, decode_two_factor_method,
+    opt_secret_string, opt_string, require_bytes, require_secret_bytes,
 };
 
 fn decode_root_device_identity(
@@ -76,18 +77,36 @@ fn decode_code_and_method(
     ))
 }
 
-fn decode_login(req: &RemoteAuthWorkflowRequest) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let root_keys = req.root_keys.as_ref();
-    let root_keys = root_keys.map(|keys| decode_root_keys(Some(keys)));
+fn decode_login(
+    req: &RemoteAuthWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
+) -> Result<AuthWorkflowSpec, EngineProtoError> {
+    let requested_fp = opt_string(
+        req.root_signing_key_fingerprint.as_deref(),
+        "rootSigningKeyFingerprint",
+    )?;
+    let (root_keys, root_fingerprint) = match open_root_identity {
+        Some(open) => {
+            if let Some(fp) = requested_fp.as_deref()
+                && open.signing_fingerprint() != fp
+            {
+                return Err(EngineProtoError::invalid_argument(
+                    "open root identity does not match 'rootSigningKeyFingerprint'",
+                ));
+            }
+            (
+                Some(open.keys().clone()),
+                Some(open.signing_fingerprint().to_owned()),
+            )
+        }
+        None => (None, requested_fp),
+    };
     let (two_factor, two_factor_device_token, install_session) = decode_two_factor_tail(req)?;
     Ok(AuthWorkflowSpec::Login {
         offer: SignInOffer {
             user_id: opt_string(req.user_id.as_deref(), "userId")?,
-            root_keys: root_keys.transpose()?,
-            root_fingerprint: opt_string(
-                req.root_signing_key_fingerprint.as_deref(),
-                "rootSigningKeyFingerprint",
-            )?,
+            root_keys,
+            root_fingerprint,
             add_device: req.add_device,
             sign_in_only: req.sign_in_only,
             descriptor: decode_opt_descriptor(req.descriptor.as_ref())?,
@@ -120,14 +139,29 @@ fn decode_recover_with_seed_phrase(
     })
 }
 
-fn decode_register(req: &RemoteAuthWorkflowRequest) -> Result<AuthWorkflowSpec, EngineProtoError> {
+fn decode_register(
+    req: &RemoteAuthWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
+) -> Result<AuthWorkflowSpec, EngineProtoError> {
+    let expected_fp = require_opt_non_empty(
+        req.root_signing_key_fingerprint.as_deref(),
+        "rootSigningKeyFingerprint",
+    )?;
+    let open = open_root_identity.ok_or_else(|| {
+        EngineProtoError::invalid_argument("open root identity is required for 'register'")
+    })?;
+    if open.signing_fingerprint() != expected_fp {
+        return Err(EngineProtoError::invalid_argument(
+            "open root identity does not match 'rootSigningKeyFingerprint'",
+        ));
+    }
     let profile = decode_org_profile_and_containers(
         req.organization_profile_name.as_deref(),
         req.roster_profile_nickname.as_deref(),
         &req.system_containers,
     )?;
     Ok(AuthWorkflowSpec::Register {
-        root_keys: decode_root_keys(req.root_keys.as_ref())?,
+        root_keys: open.keys().clone(),
         accepted_legal_terms_version: require_opt_non_empty(
             req.accepted_legal_terms_version.as_deref(),
             "acceptedLegalTermsVersion",
@@ -282,6 +316,7 @@ fn decode_two_factor_enable(
 /// Decodes a typed `RemoteAuthWorkflowRequest` into an [`AuthWorkflowSpec`].
 pub(crate) fn decode_remote_auth_workflow_request(
     req: &RemoteAuthWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
     let op: RemoteAuthWorkflowOperation =
         decode_operation_enum(req.operation, "RemoteAuthWorkflowRequest")?;
@@ -291,10 +326,10 @@ pub(crate) fn decode_remote_auth_workflow_request(
         RemoteAuthWorkflowOperation::Unspecified => Err(EngineProtoError::invalid_argument(
             "missing required 'operation' on RemoteAuthWorkflowRequest",
         )),
-        RemoteAuthWorkflowOperation::Login => decode_login(req),
+        RemoteAuthWorkflowOperation::Login => decode_login(req, open_root_identity),
         RemoteAuthWorkflowOperation::Logout => Ok(AuthWorkflowSpec::Logout),
         RemoteAuthWorkflowOperation::RecoverWithSeedPhrase => decode_recover_with_seed_phrase(req),
-        RemoteAuthWorkflowOperation::Register => decode_register(req),
+        RemoteAuthWorkflowOperation::Register => decode_register(req, open_root_identity),
         RemoteAuthWorkflowOperation::StartDevicePairing => {
             Ok(AuthWorkflowSpec::StartDevicePairing {
                 descriptor: decode_opt_descriptor(req.descriptor.as_ref())?,

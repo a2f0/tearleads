@@ -27,7 +27,9 @@ use zeroize::Zeroizing;
 use crate::commands_remote_auth_pairing_handoff::encode_approved_pairing_handoff;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
 use crate::proto_remote_auth::decode_remote_auth_workflow_request;
-use crate::tests_remote_auth_parse::{actor_with, req_with, sample_root_keys};
+use crate::tests_remote_auth_parse::{
+    actor_with, req_with, sample_open_root_identity, sample_root_keys,
+};
 
 fn build_valid_pairing_handoff_json(pairing_id: &str) -> String {
     let (dev_sig_pub, dev_sig_sec) = ml_dsa87_keygen(&[0x11_u8; 32]).unwrap();
@@ -113,18 +115,21 @@ fn set_recovery_two_factor(r: &mut RemoteAuthWorkflowRequest, device_token: &str
 
 #[test]
 fn typed_decoder_preserves_security_bearing_login_fields() {
-    let login_explicit =
-        decode_remote_auth_workflow_request(&req_with(RemoteAuthWorkflowOperation::Login, |r| {
+    let open = sample_open_root_identity();
+    let login_explicit = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Login, |r| {
             r.user_id = Some("u-explicit".to_owned());
-            r.root_keys = Some(sample_root_keys());
+            r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             r.descriptor = Some(RemoteDeviceDescriptor {
                 platform: RemoteDevicePlatform::Desktop.into(),
                 os: Some("macOS 15".to_owned()),
             });
             r.challenge_hex = Some("deadbeef".to_owned());
             set_recovery_two_factor(r, "tf-dev-tok");
-        }))
-        .unwrap();
+        }),
+        Some(&open),
+    )
+    .unwrap();
     let AuthWorkflowSpec::Login {
         offer,
         challenge_hex,
@@ -138,23 +143,13 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
     };
     assert_eq!(offer.user_id.as_deref(), Some("u-explicit"));
     assert!(!offer.add_device && !offer.sign_in_only);
-    let kept = offer.root_keys.expect("root keys preserved");
-    assert_eq!(
-        kept.signing_public_key,
-        sample_root_keys().signing_public_key
-    );
-    assert_eq!(
-        *kept.signing_secret_key,
-        sample_root_keys().signing_secret_key
-    );
-    assert_eq!(
-        kept.recovery_public_key,
-        sample_root_keys().recovery_public_key
-    );
-    assert_eq!(
-        *kept.recovery_secret_key,
-        sample_root_keys().recovery_secret_key
-    );
+    let kept = offer
+        .root_keys
+        .expect("root keys resolved from open identity");
+    assert_eq!(kept.signing_public_key, open.keys().signing_public_key);
+    assert_eq!(*kept.signing_secret_key, *open.keys().signing_secret_key);
+    assert_eq!(kept.recovery_public_key, open.keys().recovery_public_key);
+    assert_eq!(*kept.recovery_secret_key, *open.keys().recovery_secret_key);
     let described = offer.descriptor.expect("descriptor preserved");
     assert_eq!(described.os.as_deref(), Some("macOS 15"));
     assert_eq!(challenge_hex.as_deref(), Some("deadbeef"));
@@ -169,14 +164,16 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
     );
     assert_eq!(install_session, Some(false));
 
-    let login_offered =
-        decode_remote_auth_workflow_request(&req_with(RemoteAuthWorkflowOperation::Login, |r| {
+    let login_offered = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Login, |r| {
             r.add_device = true;
             r.sign_in_only = true;
             r.root_signing_key_fingerprint = Some("fp-root".to_owned());
             r.install_session = Some(true);
-        }))
-        .unwrap();
+        }),
+        None,
+    )
+    .unwrap();
     let AuthWorkflowSpec::Login {
         offer,
         install_session,
@@ -193,9 +190,8 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
 
 #[test]
 fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
-    let recovery = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::RecoverWithSeedPhrase,
-        |r| {
+    let recovery = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::RecoverWithSeedPhrase, |r| {
             r.seed_phrase = Some("abandon ability able".to_owned());
             r.label = Some("Recovered Mac".to_owned());
             r.descriptor = Some(RemoteDeviceDescriptor {
@@ -205,8 +201,9 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
             r.remove_other_devices = true;
             r.expected_root_fingerprint = Some("fp-expected-root".to_owned());
             set_recovery_two_factor(r, "rec-tf-tok");
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     let AuthWorkflowSpec::RecoverWithSeedPhrase {
         seed_phrase,
@@ -244,14 +241,14 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
 
     let pairing_id = "0123456789abcdef0123456789abcdef";
     let handoff_json = build_valid_pairing_handoff_json(pairing_id);
-    let finish = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::FinishDevicePairing,
-        |r| {
+    let finish = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::FinishDevicePairing, |r| {
             r.pairing_id = Some(pairing_id.to_owned());
             r.pairing_session_handoff_json = Some(handoff_json);
             set_recovery_two_factor(r, "pair-tf-tok");
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     let AuthWorkflowSpec::FinishDevicePairing {
         pairing_id: decoded_pid,
@@ -284,10 +281,10 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
 
 #[test]
 fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
-    let reg = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::Register,
-        |r| {
-            r.root_keys = Some(sample_root_keys());
+    let open = sample_open_root_identity();
+    let reg = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Register, |r| {
+            r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             r.accepted_legal_terms_version = Some("2026-06".to_owned());
             r.user_id = Some("u-reg".to_owned());
             r.root_container_id = Some("rc-1".to_owned());
@@ -303,8 +300,9 @@ fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
                 name: "Contacts".to_owned(),
                 icon: Some("users".to_owned()),
             }];
-        },
-    ))
+        }),
+        Some(&open),
+    )
     .unwrap();
     let AuthWorkflowSpec::Register {
         root_keys,
@@ -344,16 +342,16 @@ fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
 
 #[test]
 fn typed_decoder_preserves_device_list_and_approve_fields() {
-    let list = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::ListDevices,
-        |r| {
+    let list = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::ListDevices, |r| {
             r.user_id = Some("u-list".to_owned());
             r.signing_public_key = Some(vec![21, 22]);
             r.recovery_public_key = Some(vec![23, 24]);
             r.unwrap_secret_key = Some(vec![25, 26]);
             r.current_device_id = Some("dev-cur".to_owned());
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     let AuthWorkflowSpec::ListDevices {
         user_id,
@@ -374,9 +372,8 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
     );
     assert_eq!(current_device_id.as_deref(), Some("dev-cur"));
 
-    let approve_root = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::ApproveDevicePairing,
-        |r| {
+    let approve_root = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::ApproveDevicePairing, |r| {
             r.pairing_id = Some("pair-root".to_owned());
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
@@ -385,8 +382,9 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
                 a.root_keys = Some(sample_root_keys());
             }));
             r.label = Some("New Tablet".to_owned());
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         approve_root,
@@ -397,17 +395,17 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
         } if lbl == "New Tablet"
     ));
 
-    let remove_with_org = decode_remote_auth_workflow_request(&req_with(
-        RemoteAuthWorkflowOperation::RemoveDevice,
-        |r| {
+    let remove_with_org = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::RemoveDevice, |r| {
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
             r.target_device_id = Some("d-1".to_owned());
             r.organization_id = Some("org-personal".to_owned());
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         remove_with_org,
@@ -450,8 +448,13 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.organization_id = Some(String::new());
             r.actor = Some(actor_with(RemoteDeviceActorKind::EnrolledDevice, |_| {}));
         }),
-        // Missing root_keys on Register
+        // Missing root_signing_key_fingerprint or open identity on Register
         req_with(RemoteAuthWorkflowOperation::Register, |r| {
+            r.accepted_legal_terms_version = Some("2026-01".to_owned());
+        }),
+        req_with(RemoteAuthWorkflowOperation::Register, |r| {
+            r.root_signing_key_fingerprint =
+                Some(sample_open_root_identity().signing_fingerprint().to_owned());
             r.accepted_legal_terms_version = Some("2026-01".to_owned());
         }),
         // two_factor_method = 0 on disable and regenerate
@@ -475,22 +478,13 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
                 single_use_device_token: false,
             });
         }),
-        // Login with half a root key, or without the recovery key
-        req_with(RemoteAuthWorkflowOperation::Login, |r| {
-            let mut keys = sample_root_keys();
-            keys.signing_secret_key.clear();
-            r.root_keys = Some(keys);
-        }),
-        req_with(RemoteAuthWorkflowOperation::Login, |r| {
-            let mut keys = sample_root_keys();
-            keys.recovery_secret_key.clear();
-            r.root_keys = Some(keys);
-        }),
     ];
 
     for bad in invalid_cases {
         assert_eq!(
-            decode_remote_auth_workflow_request(&bad).unwrap_err().code,
+            decode_remote_auth_workflow_request(&bad, None)
+                .unwrap_err()
+                .code,
             ErrorCode::InvalidArgument
         );
     }

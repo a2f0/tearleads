@@ -45,6 +45,7 @@ function createSeedTestHarness(
 ) {
   const clients: Array<{
     readonly isClosed: () => boolean;
+    readonly openedIdentities: () => number;
     readonly ops: string[];
   }> = [];
   const controller = new AbortController();
@@ -75,7 +76,14 @@ function createSeedTestHarness(
         onWorkflow(_kind, op, input) {
           ops.push(`auth:${op}`);
           // Each run would leave a device on the account otherwise.
-          if (op === "login") expect(input).toMatchObject({ signInOnly: true });
+          if (op === "login") {
+            expect(input).toMatchObject({ signInOnly: true });
+            expect(input).not.toHaveProperty("rootKeys");
+          }
+          if (op === "register") {
+            expect(input).toHaveProperty("rootSigningKeyFingerprint");
+            expect(input).not.toHaveProperty("rootKeys");
+          }
           const res = onAuthOp(op);
           return res.ok
             ? {
@@ -93,7 +101,12 @@ function createSeedTestHarness(
               };
         },
       });
-      clients.push({ isClosed: () => closed, ops });
+      clients.push({
+        isClosed: () => closed,
+        ops,
+        openedIdentities: () =>
+          harness.commands.filter((c) => c.method === "openIdentity").length,
+      });
       return harness.client;
     },
     deriveIdentityKeys: async (seedPhrase) => {
@@ -126,6 +139,7 @@ describe("createEngineBrowserSeedAccounts", () => {
       userId: "user-existing",
     });
     expect(clients).toHaveLength(1);
+    expect(clients[0]?.openedIdentities()).toBe(1);
     expect(clients[0]?.ops).toEqual([
       "migrateSchema",
       "syncStart",

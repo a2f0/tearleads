@@ -1,23 +1,86 @@
-//! Protobuf handlers for `EngineIdentityService`. They run before a database is open,
-//! so they take nothing from the host but random bytes.
+//! Protobuf handlers for `EngineIdentityService`.
+//!
+//! `CreateIdentity`, `DeriveIdentity`, and `CheckIdentity` run before a database
+//! is open and take nothing from the host but random bytes. `OpenIdentity` and
+//! `CloseIdentity` hold or clear the open identity's root key pairs on
+//! [`crate::session_state::WasmEngineState`] so auth, device, two-factor, sync,
+//! and organization calls name the open identity by fingerprint instead of
+//! passing root secret keys across the worker boundary.
+
+use std::fmt;
 
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::{
     IdentityCheckError, IdentityKeyPairs, SEED_PHRASE_ENTROPY_BYTES, check_identity_key_pairs,
     derive_identity_key_pairs, read_seed_phrase, seed_phrase_from_entropy,
 };
-use tearleads_core::pqc::ML_KEM1024_ENCAPS_SEED_BYTES;
+use tearleads_core::pqc::{
+    ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SECRET_KEY_BYTES, ML_KEM1024_ENCAPS_SEED_BYTES,
+    ML_KEM1024_PUBLIC_KEY_BYTES, ML_KEM1024_SECRET_KEY_BYTES, ml_kem1024_is_valid_public_key,
+};
+use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::{
-    CheckIdentityRequest, CheckIdentityResponse, CreateIdentityRequest, CreateIdentityResponse,
-    DeriveIdentityRequest, DeriveIdentityResponse, EngineIdentityServiceHandler,
-    IdentityCheckStatus,
+    CheckIdentityRequest, CheckIdentityResponse, CloseIdentityRequest, CloseIdentityResponse,
+    CreateIdentityRequest, CreateIdentityResponse, DeriveIdentityRequest, DeriveIdentityResponse,
+    EngineIdentityServiceHandler, IdentityCheckStatus, OpenIdentityRequest, OpenIdentityResponse,
 };
 use tearleads_proto::v1::{ErrorCode, IdentityKeyPairs as ProtoKeyPairs, SeedPhraseStatus};
 use zeroize::Zeroizing;
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError};
+
+/// Root identity key pairs held by an open engine instance (zeroized on drop).
+#[derive(Clone)]
+pub(crate) struct InstalledRootIdentity {
+    signing_fingerprint: String,
+    encapsulation_fingerprint: String,
+    keys: RootKeyMaterial,
+}
+
+impl InstalledRootIdentity {
+    pub(crate) fn new(keys: RootKeyMaterial) -> Self {
+        let signing_fingerprint = hex_lower(&sha256_bytes(&keys.signing_public_key));
+        let encapsulation_fingerprint = hex_lower(&sha256_bytes(&keys.recovery_public_key));
+        Self {
+            signing_fingerprint,
+            encapsulation_fingerprint,
+            keys,
+        }
+    }
+
+    pub(crate) fn signing_fingerprint(&self) -> &str {
+        &self.signing_fingerprint
+    }
+
+    pub(crate) fn encapsulation_fingerprint(&self) -> &str {
+        &self.encapsulation_fingerprint
+    }
+
+    pub(crate) const fn keys(&self) -> &RootKeyMaterial {
+        &self.keys
+    }
+}
+
+impl fmt::Debug for InstalledRootIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InstalledRootIdentity")
+            .field("signing_fingerprint", &self.signing_fingerprint)
+            .field("encapsulation_fingerprint", &self.encapsulation_fingerprint)
+            .field("keys", &"[REDACTED]")
+            .finish()
+    }
+}
+
+fn require_len(bytes: &[u8], expected: usize, field: &str) -> Result<(), EngineProtoError> {
+    if bytes.len() != expected {
+        return Err(EngineProtoError::invalid_argument(format!(
+            "field '{field}' must be {expected} bytes"
+        )));
+    }
+    Ok(())
+}
 
 fn internal(message: impl Into<String>) -> EngineProtoError {
     EngineProtoError {
@@ -138,6 +201,62 @@ impl<H: EngineHostCallbacks> EngineIdentityServiceHandler for EngineDispatchCtx<
             signing_fingerprint,
             seed_phrase,
         })
+    }
+
+    fn open_identity(
+        &mut self,
+        mut request: OpenIdentityRequest,
+    ) -> Result<OpenIdentityResponse, Self::Error> {
+        let mut given = request.key_pairs.take().ok_or_else(|| {
+            EngineProtoError::invalid_argument("missing required field 'keyPairs'")
+        })?;
+        require_len(
+            &given.signing_public_key,
+            ML_DSA87_PUBLIC_KEY_BYTES,
+            "keyPairs.signingPublicKey",
+        )?;
+        require_len(
+            &given.signing_secret_key,
+            ML_DSA87_SECRET_KEY_BYTES,
+            "keyPairs.signingSecretKey",
+        )?;
+        require_len(
+            &given.encapsulation_public_key,
+            ML_KEM1024_PUBLIC_KEY_BYTES,
+            "keyPairs.encapsulationPublicKey",
+        )?;
+        require_len(
+            &given.encapsulation_secret_key,
+            ML_KEM1024_SECRET_KEY_BYTES,
+            "keyPairs.encapsulationSecretKey",
+        )?;
+        if !ml_kem1024_is_valid_public_key(&given.encapsulation_public_key) {
+            return Err(EngineProtoError::invalid_argument(
+                "field 'keyPairs.encapsulationPublicKey' is not a valid ML-KEM-1024 public key",
+            ));
+        }
+        let installed = InstalledRootIdentity::new(RootKeyMaterial {
+            signing_public_key: core::mem::take(&mut given.signing_public_key),
+            signing_secret_key: Zeroizing::new(core::mem::take(&mut given.signing_secret_key)),
+            recovery_public_key: core::mem::take(&mut given.encapsulation_public_key),
+            recovery_secret_key: Zeroizing::new(core::mem::take(
+                &mut given.encapsulation_secret_key,
+            )),
+        });
+        let response = OpenIdentityResponse {
+            signing_fingerprint: installed.signing_fingerprint().to_owned(),
+            encapsulation_fingerprint: installed.encapsulation_fingerprint().to_owned(),
+        };
+        self.state.install_root_identity(installed);
+        Ok(response)
+    }
+
+    fn close_identity(
+        &mut self,
+        _request: CloseIdentityRequest,
+    ) -> Result<CloseIdentityResponse, Self::Error> {
+        self.state.clear_root_identity();
+        Ok(CloseIdentityResponse {})
     }
 }
 

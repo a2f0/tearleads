@@ -45,7 +45,6 @@ zero afterwards.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |
-| Both root key pairs | `register`, and `login` whenever the identity holds them. The engine uses them only [where no device signs in](../user-device-state.md#sign-in) | `buildRootKeysFromIdentity` ([`engineAuthSessionHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineAuthSessionHelpers.ts)) |
 | Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where no device was ever enrolled, or past the limits of the device list ([who signs](../user-device-pairing.md#changing-the-users-devices)) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
@@ -288,8 +287,10 @@ changing too.
    after a failed or unanswered removal, a restart, or a newer user key epoch.
    The page keeps only the outcome. Changes the shared files.
 9. **Keep root keys in the worker.** The service from step 7 holds them for the
-   open identity, and calls name that identity instead of carrying keys. One PR
-   each for registration and sign-in, for devices, for two-factor, and for the
+   open identity (`OpenIdentity` / `CloseIdentity` on `EngineIdentityService`),
+   and calls name that identity instead of carrying keys. One PR each for
+   registration and sign-in (done: `root_keys` removed from
+   `RemoteAuthWorkflowRequest`), for devices, for two-factor, and for the
    credentials that sync and organization changes send. The first three end with
    `signing_secret_key`, `unwrap_secret_key` and `root_keys` gone from the auth
    requests. The last one stops filling `signer_secret_key` and

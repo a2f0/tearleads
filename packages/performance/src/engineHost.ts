@@ -11,6 +11,7 @@ import {
 } from "@tearleads/client-sdk";
 import {
   createEngineWasmHost,
+  type EngineOpenIdentityKeyPairsInput,
   type EngineRemoteAuthWorkflowInput,
   type EngineRemoteRootKeysInput,
   type EngineWasmBlobStore,
@@ -131,6 +132,7 @@ function createRandomHex(byteLength: number): string {
 
 export interface GeneratedPerfIdentity {
   readonly encryptionFingerprint: string;
+  readonly keyPairs: EngineOpenIdentityKeyPairsInput;
   readonly rootKeys: EngineRemoteRootKeysInput;
   readonly seedPhrase: string;
   readonly signingFingerprint: string;
@@ -147,6 +149,12 @@ export async function generatePerfIdentity(
   ]);
   return {
     encryptionFingerprint,
+    keyPairs: {
+      encapsulationPublicKey: pairs.encapsulationKeyPair.publicKey,
+      encapsulationSecretKey: pairs.encapsulationKeyPair.secretKey,
+      signingPublicKey: pairs.signingKeyPair.signingPublicKey,
+      signingSecretKey: pairs.signingKeyPair.signingPrivateKey,
+    },
     rootKeys: {
       recoveryPublicKeyBase64: toBase64(pairs.encapsulationKeyPair.publicKey),
       recoverySecretKeyBase64: toBase64(pairs.encapsulationKeyPair.secretKey),
@@ -290,11 +298,15 @@ async function registerPerfAccount(
   client: EngineClient,
   identity: GeneratedPerfIdentity,
 ) {
+  await client.dispatch({
+    keyPairs: identity.keyPairs,
+    method: "openIdentity",
+  });
   const data = await runRemoteAuth(client, {
     acceptedLegalTermsVersion: LEGAL_TERMS_VERSION,
     claimToken: createRandomHex(16),
     operation: "register",
-    rootKeys: identity.rootKeys,
+    rootSigningKeyFingerprint: identity.signingFingerprint,
     systemContainers: [TRASH_SYSTEM_CONTAINER],
   });
   const outcome = readStringField(data, "outcome");
@@ -315,6 +327,10 @@ async function loginPerfAccount(
   client: EngineClient,
   loginInput: Parameters<PerfEngineHost["login"]>[0],
 ) {
+  await client.dispatch({
+    keyPairs: loginInput.identity.keyPairs,
+    method: "openIdentity",
+  });
   const data = await runRemoteAuth(client, {
     addDevice: true,
     ...(loginInput.challengeHex
@@ -323,7 +339,7 @@ async function loginPerfAccount(
     claimToken: createRandomHex(16),
     installSession: true,
     operation: "login",
-    rootKeys: loginInput.identity.rootKeys,
+    rootSigningKeyFingerprint: loginInput.identity.signingFingerprint,
     userId: loginInput.userId,
   });
   const token = readStringField(data, "token");
