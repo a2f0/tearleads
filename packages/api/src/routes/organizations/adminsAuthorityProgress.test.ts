@@ -3,15 +3,18 @@ import { db } from "@tearleads/api-shared/postgres";
 import { principalHistoryProgress } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { prepareUserForAdminGroup } from "../../../test/helpers/organizationAdmin";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
+import { postOrganizationGroup } from "../../../test/helpers/organizations/groupRouteFixtures";
 import {
   buildOrganizationGroupPolicyCommitRequest,
-  getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principalPolicy";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { submitPolicyCommitRequest } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import {
+  registerAndAuthenticateWithOrganization,
+  registerUser,
+} from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 
@@ -32,35 +35,35 @@ async function authorityProgressVersions(adminGroupId: string) {
 async function createGovernedGroup(actor: TestUser, organizationId: string) {
   const groupId = crypto.randomUUID();
   // The raw route: a 202 preparation round would fail the status check.
-  return routeApp.request(`/organizations/${organizationId}/groups`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${actor.token}`,
-    },
-    body: JSON.stringify(
-      await createGroupRequest({
-        actor,
-        groupId,
-        includeActorAsAdmin: false,
-        name: `Governed ${groupId}`,
-      }),
-    ),
+  return postOrganizationGroup({
+    actor,
+    body: await createGroupRequest({
+      actor,
+      groupId,
+      includeActorAsAdmin: false,
+      name: `Governed ${groupId}`,
+    }),
+    organizationId,
+    raw: true,
   });
 }
 
-test("each stored Admins head publishes its strict authority progress", async () => {
+async function setupPendingAdminPromotion() {
   const actor = createTestUser();
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const admin = createTestUser();
-  await registerUser(actor);
   await registerUser(admin);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
   const prepared = await prepareUserForAdminGroup({
     actor,
     member: admin,
     organizationId,
   });
+  return { actor, organizationId, prepared };
+}
+
+test("each stored Admins head publishes its strict authority progress", async () => {
+  const { actor, organizationId, prepared } =
+    await setupPendingAdminPromotion();
   expect(await authorityProgressVersions(prepared.adminGroupId)).toEqual([1]);
   expect((await createGovernedGroup(actor, organizationId)).status).toBe(200);
 
@@ -79,17 +82,8 @@ test("each stored Admins head publishes its strict authority progress", async ()
 });
 
 test("a lost Admins authority hint costs the successor one preparation round", async () => {
-  const actor = createTestUser();
-  const admin = createTestUser();
-  await registerUser(actor);
-  await registerUser(admin);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
-  const prepared = await prepareUserForAdminGroup({
-    actor,
-    member: admin,
-    organizationId,
-  });
+  const { actor, organizationId, prepared } =
+    await setupPendingAdminPromotion();
   await db
     .delete(principalHistoryProgress)
     .where(
@@ -99,26 +93,19 @@ test("a lost Admins authority hint costs the successor one preparation round", a
       ),
     );
   // One signed body, resent byte for byte as the client's 202 loop does.
-  const body = JSON.stringify(
-    await buildOrganizationGroupPolicyCommitRequest({
-      actor,
-      groupPolicy: prepared.request,
-      organizationId,
-    }),
-  );
+  const requestBody = await buildOrganizationGroupPolicyCommitRequest({
+    actor,
+    groupPolicy: prepared.request,
+    organizationId,
+  });
   const statuses: number[] = [];
   const commit = async () => {
-    const response = await routeApp.request(
-      `/organizations/${organizationId}/groups/${prepared.adminGroupId}/policy-commit`,
-      {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${actor.token}`,
-        },
-        body,
-      },
-    );
+    const response = await submitPolicyCommitRequest({
+      body: requestBody,
+      groupId: prepared.adminGroupId,
+      organizationId,
+      token: actor.token,
+    });
     statuses.push(response.status);
     return response;
   };

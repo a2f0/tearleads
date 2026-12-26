@@ -1,27 +1,23 @@
 import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizationRosterEntries, users } from "@tearleads/api-shared/schema";
+import { organizationRosterEntries } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import { isCreateOrganizationGroupResponse } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  createOrganizationGroupAndAssert,
+  postOrganizationGroup,
+  putOrganizationProfile,
+} from "../../../test/helpers/organizations/groupRouteFixtures";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import type { SessionEnv } from "../../middleware/session";
 import { createRouteApp } from "../../routeApp";
 
 async function registeredActor() {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const [row] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, actor.userId));
-  invariant(row, "expected registered actor organization");
-  return { actor, organizationId: row.organizationId };
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
+  return { actor, organizationId };
 }
 
 function organizationReadModelEvents(
@@ -56,27 +52,13 @@ test("publishes one committed hint to the active roster audience", async () => {
       publishedEvents.push(event);
     },
   });
-  const groupId = crypto.randomUUID();
-  const request = await createGroupRequest({
+  await createOrganizationGroupAndAssert({
     actor,
-    groupId,
+    app,
     name: "Realtime Readers",
+    organizationId,
   });
 
-  const response = await app.request(
-    `/organizations/${organizationId}/groups`,
-    {
-      body: JSON.stringify(request),
-      headers: {
-        Authorization: `Bearer ${actor.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-
-  expect(response.status).toBe(200);
-  expect(isCreateOrganizationGroupResponse(await response.json())).toBe(true);
   const hints = organizationReadModelEvents(publishedEvents);
   expect(hints).toHaveLength(1);
   expect(Reflect.get(hints[0] ?? {}, "organizationId")).toBe(organizationId);
@@ -106,17 +88,12 @@ test("does not publish a hint for a successful no-op mutation", async () => {
     },
   });
 
-  const response = await app.request(
-    `/organizations/${organizationId}/profile`,
-    {
-      body: JSON.stringify({ profileDocumentId: null }),
-      headers: {
-        Authorization: `Bearer ${actor.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "PUT",
-    },
-  );
+  const response = await putOrganizationProfile({
+    actor,
+    app,
+    organizationId,
+    profileDocumentId: null,
+  });
 
   expect(response.status).toBe(200);
   expect(organizationReadModelEvents(publishedEvents)).toEqual([]);
@@ -130,27 +107,14 @@ test("a hint transport failure does not fail the committed mutation", async () =
       throw new Error("notification transport unavailable");
     },
   });
-  const request = await createGroupRequest({
-    actor,
-    groupId: crypto.randomUUID(),
-    name: "Offline Notification",
-  });
 
   try {
-    const response = await app.request(
-      `/organizations/${organizationId}/groups`,
-      {
-        body: JSON.stringify(request),
-        headers: {
-          Authorization: `Bearer ${actor.token}`,
-          "Content-Type": "application/json",
-        },
-        method: "POST",
-      },
-    );
-
-    expect(response.status).toBe(200);
-    expect(isCreateOrganizationGroupResponse(await response.json())).toBe(true);
+    await createOrganizationGroupAndAssert({
+      actor,
+      app,
+      name: "Offline Notification",
+      organizationId,
+    });
     expect(errorSpy).toHaveBeenCalledTimes(1);
   } finally {
     errorSpy.mockRestore();
@@ -190,14 +154,11 @@ test("publishes a committed hint after a downstream post-commit error", async ()
   });
 
   try {
-    const response = await app.request(
-      `/organizations/${organizationId}/groups`,
-      {
-        body: JSON.stringify(request),
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      },
-    );
+    const response = await postOrganizationGroup({
+      app,
+      body: request,
+      organizationId,
+    });
 
     expect(response.status).toBe(500);
     const hints = organizationReadModelEvents(publishedEvents);

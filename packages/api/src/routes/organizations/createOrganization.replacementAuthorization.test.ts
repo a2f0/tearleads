@@ -1,44 +1,27 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizations,
-  users,
-} from "@tearleads/api-shared/schema";
-import {
-  generateSigningSeedAndKeyPair,
-  organizationReplacementSigningBytes,
-  sign,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
-import { createTestUser } from "@tearleads/test-utils";
+import { users } from "@tearleads/api-shared/schema";
+import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  createPurgedOrganizationActor,
+  expectOrganizationProvisioningRolledBack,
+  signReplacementAuthorizationProof,
+} from "../../../test/helpers/organizations/provisioningFixtures";
 import { runStartOrganizationTrialWorkflow } from "../../workflows/billing/organizationBilling";
 
-async function purgedActor() {
-  const user = createTestUser();
-  await registerUser(user);
-  await authenticate(user);
-  const [registered] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, user.userId));
-  if (!registered) throw new Error("Expected registered user");
-  const oldOrganizationId = registered.defaultOrganizationId;
-  await db
-    .update(organizationBilling)
-    .set({ status: "purged", purgedAt: new Date() })
-    .where(eq(organizationBilling.organizationId, oldOrganizationId));
+async function purgedActorWithRequest() {
+  const { oldOrganizationId, user } = await createPurgedOrganizationActor();
   const request = await createOrganizationRequestBody(user, {
     replacesOrganizationId: oldOrganizationId,
   });
-  return { user, oldOrganizationId, request };
+  const proof = request.replacementAuthorization;
+  if (!proof) throw new Error("Expected replacement proof");
+  return { oldOrganizationId, proof, request, user };
 }
 
 for (const field of [
@@ -55,39 +38,29 @@ for (const field of [
   "rootManifestHash",
 ] as const) {
   test(`replacement provisioning rejects a signed authorization with a different ${field}`, async () => {
-    const { user, request } = await purgedActor();
-    const proof = request.replacementAuthorization;
-    if (!proof) throw new Error("Expected replacement proof");
-    const changed = {
-      ...proof,
-      [field]: field.endsWith("Hash") ? "e".repeat(64) : crypto.randomUUID(),
-    };
-    changed.signature = bytesToBase64(
-      sign(
-        organizationReplacementSigningBytes(changed),
-        user.signing.signingPrivateKey,
-      ),
+    const { proof, request, user } = await purgedActorWithRequest();
+    const changed = signReplacementAuthorizationProof(
+      {
+        ...proof,
+        [field]: field.endsWith("Hash") ? "e".repeat(64) : crypto.randomUUID(),
+      },
+      user.signing.signingPrivateKey,
     );
     const response = await submitCreateOrganization(user, {
       ...request,
       replacementAuthorization: changed,
     });
     expect(response.status).toBe(400);
-    expect(
-      await db
-        .select()
-        .from(organizations)
-        .where(eq(organizations.id, request.organizationId)),
-    ).toEqual([]);
+    await expectOrganizationProvisioningRolledBack({
+      organizationId: request.organizationId,
+    });
   });
 }
 
 test.each(["missing", "wrong signer"] as const)(
   "replacement provisioning rejects %s authorization",
   async (attack) => {
-    const { user, request } = await purgedActor();
-    const proof = request.replacementAuthorization;
-    if (!proof) throw new Error("Expected replacement proof");
+    const { proof, request, user } = await purgedActorWithRequest();
     const { replacementAuthorization: _authorization, ...unsignedRequest } =
       request;
     const response = await submitCreateOrganization(user, {
@@ -95,31 +68,24 @@ test.each(["missing", "wrong signer"] as const)(
       ...(attack === "missing"
         ? {}
         : {
-            replacementAuthorization: {
-              ...proof,
-              signature: bytesToBase64(
-                sign(
-                  organizationReplacementSigningBytes(proof),
-                  generateSigningSeedAndKeyPair().signingPrivateKey,
-                ),
-              ),
-            },
+            replacementAuthorization: signReplacementAuthorizationProof(
+              proof,
+              generateSigningSeedAndKeyPair().signingPrivateKey,
+            ),
           }),
     });
     expect(response.status).toBe(400);
-    expect(
-      await db
-        .select()
-        .from(organizations)
-        .where(eq(organizations.id, request.organizationId)),
-    ).toEqual([]);
+    await expectOrganizationProvisioningRolledBack({
+      organizationId: request.organizationId,
+    });
   },
 );
 
 test.each(["replay", "finalization"] as const)(
   "replacement %s rechecks the signed authorization",
   async (stage) => {
-    const { user, oldOrganizationId, request } = await purgedActor();
+    const { oldOrganizationId, proof, request, user } =
+      await purgedActorWithRequest();
     expect((await submitCreateOrganization(user, request)).status).toBe(200);
     if (stage === "finalization")
       await runStartOrganizationTrialWorkflow(
@@ -127,14 +93,9 @@ test.each(["replay", "finalization"] as const)(
         request.organizationId,
         user.userId,
       );
-    const proof = request.replacementAuthorization;
-    if (!proof) throw new Error("Expected replacement proof");
-    const changed = { ...proof, rootManifestHash: "e".repeat(64) };
-    changed.signature = bytesToBase64(
-      sign(
-        organizationReplacementSigningBytes(changed),
-        user.signing.signingPrivateKey,
-      ),
+    const changed = signReplacementAuthorizationProof(
+      { ...proof, rootManifestHash: "e".repeat(64) },
+      user.signing.signingPrivateKey,
     );
     const response = await submitCreateOrganization(user, {
       ...request,
@@ -151,7 +112,7 @@ test.each(["replay", "finalization"] as const)(
 );
 
 test("ordinary creation refuses replacement intent and returns a null authorization", async () => {
-  const { user, request } = await purgedActor();
+  const { request, user } = await purgedActorWithRequest();
   const { replacesOrganizationId: _replaced, ...withProof } = request;
   expect((await submitCreateOrganization(user, withProof)).status).toBe(400);
   const { replacementAuthorization: _proof, ...ordinary } = withProof;

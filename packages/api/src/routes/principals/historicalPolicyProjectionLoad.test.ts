@@ -4,21 +4,18 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createSignedPrincipalState } from "../../../test/helpers/principalPolicy";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import {
-  signPrincipalStateBundle,
-  storePrincipalState,
-} from "../../../test/helpers/principalState";
+import { storePrincipalState } from "../../../test/helpers/principalState";
+import { advanceStoredOrganizationPolicy } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../access/write/principalMemberEnvelopes";
 import { parseOrganizationAuthorityDescriptor } from "../../workflows/organizations/organizationAuthorityDescriptor";
 
 // Exercise the actual loader at substantially more than the app's two-group
@@ -42,13 +39,10 @@ test("historical proofs scale across 64 groups and 128 directory successors", as
   if (!descriptor) throw new Error("Missing signed directory");
   const groupHeads = [...descriptor.groupHeads];
   for (let index = 0; index < 64; index += 1) {
-    const bundle = await createSignedPrincipalState({
-      principalType: "group",
+    const bundle = await signGroupPolicyForActor({
+      actor: owner,
       principalId: crypto.randomUUID(),
       members: [],
-      signerUserId: owner.userId,
-      signerUserKeyFingerprint: owner.fingerprint,
-      signingPrivateKey: owner.signing.signingPrivateKey,
     });
     const state = await storePrincipalState(bundle, db);
     groupHeads.push({
@@ -67,30 +61,13 @@ test("historical proofs scale across 64 groups and 128 directory successors", as
   let halfBytes = 0;
   const samples: object[] = [];
   for (let index = 1; index <= 128; index += 1) {
-    const successor = await signPrincipalStateBundle({
-      ...previous,
-      version: previous.version + 1,
-      prevStateHash: previous.stateHash,
+    previous = await advanceStoredOrganizationPolicy({
+      organization,
+      organizationId,
       payloadCiphertext,
-      members: organization.currentProjection.map(({ userId }) => ({ userId })),
-      projection: organization.currentProjection,
-      grants: organization.currentGrants,
-      memberEnvelopes: organization.currentMemberEnvelopes.envelopes,
+      previous,
       signingPrivateKey: owner.signing.signingPrivateKey,
     });
-    const stored = await storePrincipalState(successor, db);
-    await db.transaction((tx) =>
-      replaceCurrentPrincipalMemberEnvelopesInTransaction(
-        {
-          principalType: "organization",
-          principalId: organizationId,
-          stateHash: stored.stateHash,
-          envelopes: organization.currentMemberEnvelopes.envelopes,
-        },
-        tx,
-      ),
-    );
-    previous = { ...previous, ...successor.state, stateHash: stored.stateHash };
     if (index !== 64 && index !== 128) continue;
     const start = performance.now();
     let firstRes = await queryContainerWriterProjectionRequest(

@@ -151,18 +151,10 @@ test("same-key-epoch policy successors refresh grants without rekeying", async (
   ).toBe(previousKek?.id);
 });
 
-test("omitting the metadata mutation rolls back the principal rotation", async () => {
-  const prepared = await prepareRotation();
-  const previousKek = await getCurrentContainerKeyEpoch(
-    prepared.root.kekState.containerId,
-    db,
-  );
-  const response = await putPolicy(prepared, [prepared.rootRekey.request]);
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error: "Principal policy must rematerialize every stale container grant",
-  });
+async function expectRotationRolledBack(
+  prepared: Awaited<ReturnType<typeof prepareRotation>>,
+  previousKekId: string | undefined,
+) {
   await expectMetadataHeads(prepared, false);
   expect(
     (
@@ -176,7 +168,22 @@ test("omitting the metadata mutation rolls back the principal rotation", async (
   expect(
     (await getCurrentContainerKeyEpoch(prepared.root.kekState.containerId, db))
       ?.id,
-  ).toBe(previousKek?.id);
+  ).toBe(previousKekId);
+}
+
+test("omitting the metadata mutation rolls back the principal rotation", async () => {
+  const prepared = await prepareRotation();
+  const previousKek = await getCurrentContainerKeyEpoch(
+    prepared.root.kekState.containerId,
+    db,
+  );
+  const response = await putPolicy(prepared, [prepared.rootRekey.request]);
+
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({
+    error: "Principal policy must rematerialize every stale container grant",
+  });
+  await expectRotationRolledBack(prepared, previousKek?.id);
 });
 
 test("a failed dependent mutation rolls back every policy artifact", async () => {
@@ -199,20 +206,7 @@ test("a failed dependent mutation rolls back every policy artifact", async () =>
   ]);
 
   expect(response.status).toBe(409);
-  await expectMetadataHeads(prepared, false);
-  expect(
-    (
-      await getCurrentPrincipalState(
-        "group",
-        prepared.currentPolicy.principalId,
-        db,
-      )
-    )?.stateHash,
-  ).toBe(prepared.currentPolicy.stateHash);
-  expect(
-    (await getCurrentContainerKeyEpoch(prepared.root.kekState.containerId, db))
-      ?.id,
-  ).toBe(previousKek?.id);
+  await expectRotationRolledBack(prepared, previousKek?.id);
 });
 
 // #2278 #5 negative control for the "must be current" coupling. Every

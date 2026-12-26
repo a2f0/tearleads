@@ -2,21 +2,24 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
 import {
-  isCreateOrganizationGroupResponse,
   isOrganizationReadModelResponse,
   ORGANIZATION_READ_MODEL_ERROR_CODES,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import {
-  createGroupRequest,
-  deleteGroupRequest,
-} from "../../../test/helpers/organizationGroup";
+import { deleteGroupRequest } from "../../../test/helpers/organizationGroup";
 import {
   addMemberGroupUser,
   removeMemberGroupUser,
 } from "../../../test/helpers/organizationMember";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
+import {
+  loadOrganizationReadModelDelta,
+  loadOrganizationReadModelSnapshot,
+} from "../../../test/helpers/organizationReadModel";
+import {
+  createOrganizationGroupAndAssert,
+  postOrganizationGroup,
+} from "../../../test/helpers/organizations/groupRouteFixtures";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
@@ -78,51 +81,29 @@ test("organization read-model route snapshots and coalesces group changes", asyn
     expect.any(String),
   );
 
-  const unchangedResponse = await routeApp.request(
-    readModelPath(organizationId, snapshot.nextCursor),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const unchanged = await unchangedResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(unchanged) && unchanged.mode === "delta",
-    "expected empty organization read-model delta",
+  const unchanged = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    snapshot.nextCursor,
   );
   expect(unchanged.lanes).toEqual({});
   expect(unchanged.currentUser.isOrgAdmin).toBe(true);
   expect(unchanged.nextCursor).toBe(snapshot.nextCursor);
 
-  const groupId = crypto.randomUUID();
-  const groupRequest = await createGroupRequest({
-    actor,
+  const {
+    created,
     groupId,
+    request: groupRequest,
+  } = await createOrganizationGroupAndAssert({
+    actor,
     name: "Operators",
+    organizationId,
   });
-  const createResponse = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(groupRequest),
-    },
-  );
-  expect(createResponse.status).toBe(200);
-  const created = await createResponse.json();
-  invariant(
-    isCreateOrganizationGroupResponse(created),
-    "expected created organization group",
-  );
 
-  const changedResponse = await routeApp.request(
-    readModelPath(organizationId, snapshot.nextCursor),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const changed = await changedResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(changed) && changed.mode === "delta",
-    "expected organization read-model delta",
+  const changed = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    snapshot.nextCursor,
   );
   expect(changed.lanes.directory).toBeUndefined();
   expect(changed.lanes.grants).toBeUndefined();
@@ -139,28 +120,17 @@ test("organization read-model route snapshots and coalesces group changes", asyn
     { role: "admin", userId: actor.userId },
   ]);
 
-  const completedReplay = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(groupRequest),
-    },
-  );
+  const completedReplay = await postOrganizationGroup({
+    actor,
+    body: groupRequest,
+    organizationId,
+  });
   expect(completedReplay.status).toBe(200);
   expect(await completedReplay.json()).toEqual(created);
-  const afterCompletedReplayResponse = await routeApp.request(
-    readModelPath(organizationId, changed.nextCursor),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const afterCompletedReplay = await afterCompletedReplayResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(afterCompletedReplay) &&
-      afterCompletedReplay.mode === "delta",
-    "expected delta after completed group replay",
+  const afterCompletedReplay = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    changed.nextCursor,
   );
   expect(afterCompletedReplay.lanes).toEqual({});
   expect(afterCompletedReplay.nextCursor).toBe(changed.nextCursor);
@@ -171,15 +141,10 @@ test("organization read-model route snapshots and coalesces group changes", asyn
     organizationId,
   });
   expect(deleteResponse.status).toBe(200);
-  const deletedDeltaResponse = await routeApp.request(
-    readModelPath(organizationId, changed.nextCursor),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const deletedDelta = await deletedDeltaResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(deletedDelta) &&
-      deletedDelta.mode === "delta",
-    "expected group deletion delta",
+  const deletedDelta = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    changed.nextCursor,
   );
   expect(deletedDelta.lanes.groups?.groups).toHaveLength(1);
   expect(deletedDelta.lanes.groupMemberships).toEqual({
@@ -194,15 +159,9 @@ test("Members and Admins policy changes invalidate exact membership rows", async
   const organizationId = await registerAndAuthenticateWithOrganization(owner);
   const member = createTestUser();
   await registerAndAuthenticateWithOrganization(member);
-  const beforeMembersResponse = await routeApp.request(
-    readModelPath(organizationId),
-    { headers: { Authorization: `Bearer ${owner.token}` } },
-  );
-  const beforeMembers = await beforeMembersResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(beforeMembers) &&
-      beforeMembers.mode === "snapshot",
-    "expected snapshot before Members change",
+  const beforeMembers = await loadOrganizationReadModelSnapshot(
+    owner,
+    organizationId,
   );
   await addMemberGroupUser({
     actor: owner,
@@ -210,15 +169,10 @@ test("Members and Admins policy changes invalidate exact membership rows", async
     organizationId,
   });
 
-  const membersDeltaResponse = await routeApp.request(
-    readModelPath(organizationId, beforeMembers.nextCursor),
-    { headers: { Authorization: `Bearer ${owner.token}` } },
-  );
-  const membersDelta = await membersDeltaResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(membersDelta) &&
-      membersDelta.mode === "delta",
-    "expected Members membership delta",
+  const membersDelta = await loadOrganizationReadModelDelta(
+    owner,
+    organizationId,
+    beforeMembers.nextCursor,
   );
   const memberGroupId = beforeMembers.lanes.groups.memberGroupId;
   const memberGroupState = await getCurrentPrincipalState(
@@ -244,29 +198,18 @@ test("Members and Admins policy changes invalidate exact membership rows", async
     ],
   });
 
-  const initialResponse = await routeApp.request(
-    readModelPath(organizationId),
-    {
-      headers: { Authorization: `Bearer ${member.token}` },
-    },
-  );
-  const initial = await initialResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(initial) && initial.mode === "snapshot",
-    "expected existing member snapshot",
+  const initial = await loadOrganizationReadModelSnapshot(
+    member,
+    organizationId,
   );
   expect(initial.currentUser.isOrgAdmin).toBe(false);
 
   await addUserToAdminGroup({ actor: owner, member, organizationId });
 
-  const deltaResponse = await routeApp.request(
-    readModelPath(organizationId, initial.nextCursor),
-    { headers: { Authorization: `Bearer ${member.token}` } },
-  );
-  const delta = await deltaResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(delta) && delta.mode === "delta",
-    "expected Admins membership delta",
+  const delta = await loadOrganizationReadModelDelta(
+    member,
+    organizationId,
+    initial.nextCursor,
   );
   expect(delta.currentUser.isOrgAdmin).toBe(true);
   // Pending leave requests are served by role, so an Admins change re-stamps
@@ -285,16 +228,9 @@ test("membership deltas coalesce transitions to final entity state", async () =>
   const organizationId = await registerAndAuthenticateWithOrganization(owner);
   const member = createTestUser();
   await registerAndAuthenticateWithOrganization(member);
-  const initialResponse = await routeApp.request(
-    readModelPath(organizationId),
-    {
-      headers: { Authorization: `Bearer ${owner.token}` },
-    },
-  );
-  const initial = await initialResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(initial) && initial.mode === "snapshot",
-    "expected initial membership snapshot",
+  const initial = await loadOrganizationReadModelSnapshot(
+    owner,
+    organizationId,
   );
 
   const memberMutation = {
@@ -305,25 +241,11 @@ test("membership deltas coalesce transitions to final entity state", async () =>
   await addMemberGroupUser(memberMutation);
   await removeMemberGroupUser(memberMutation);
 
-  const deletedGroupId = crypto.randomUUID();
-  const createResponse = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${owner.token}`,
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor: owner,
-          groupId: deletedGroupId,
-          name: "Ephemeral",
-        }),
-      ),
-    },
-  );
-  expect(createResponse.status).toBe(200);
+  const { groupId: deletedGroupId } = await createOrganizationGroupAndAssert({
+    actor: owner,
+    name: "Ephemeral",
+    organizationId,
+  });
   const deleteResponse = await deleteGroupRequest({
     actor: owner,
     groupId: deletedGroupId,
@@ -331,14 +253,10 @@ test("membership deltas coalesce transitions to final entity state", async () =>
   });
   expect(deleteResponse.status).toBe(200);
 
-  const deltaResponse = await routeApp.request(
-    readModelPath(organizationId, initial.nextCursor),
-    { headers: { Authorization: `Bearer ${owner.token}` } },
-  );
-  const delta = await deltaResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(delta) && delta.mode === "delta",
-    "expected coalesced membership delta",
+  const delta = await loadOrganizationReadModelDelta(
+    owner,
+    organizationId,
+    initial.nextCursor,
   );
   const memberGroupId = initial.lanes.groups.memberGroupId;
   expect(delta.lanes.groupMemberships?.deletedGroupIds).toEqual([
@@ -404,16 +322,9 @@ test("organization read-model route validates cursor scope after access", async 
 test("no-op organization profile writes do not advance the read model", async () => {
   const actor = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(actor);
-  const initialResponse = await routeApp.request(
-    readModelPath(organizationId),
-    {
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
-  );
-  const initial = await initialResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(initial),
-    "expected initial organization read model",
+  const initial = await loadOrganizationReadModelSnapshot(
+    actor,
+    organizationId,
   );
 
   for (const path of [
@@ -431,14 +342,10 @@ test("no-op organization profile writes do not advance the read model", async ()
     expect(response.status).toBe(200);
   }
 
-  const deltaResponse = await routeApp.request(
-    readModelPath(organizationId, initial.nextCursor),
-    { headers: { Authorization: `Bearer ${actor.token}` } },
-  );
-  const delta = await deltaResponse.json();
-  invariant(
-    isOrganizationReadModelResponse(delta) && delta.mode === "delta",
-    "expected organization read-model delta",
+  const delta = await loadOrganizationReadModelDelta(
+    actor,
+    organizationId,
+    initial.nextCursor,
   );
   expect(delta.lanes).toEqual({});
   expect(delta.nextCursor).toBe(initial.nextCursor);

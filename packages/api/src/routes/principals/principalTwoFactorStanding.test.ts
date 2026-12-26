@@ -26,9 +26,10 @@ import { issueProjectionPolicyHistoryGrant } from "../../workflows/principals/pr
 async function expectTwoFactorRequired(
   response: Response,
   organizationId: string,
+  surface: string,
 ): Promise<void> {
-  expect(response.status).toBe(403);
-  expect(await response.json()).toMatchObject({
+  expect(response.status, surface).toBe(403);
+  expect(await response.json(), surface).toMatchObject({
     code: ORGANIZATION_TWO_FACTOR_ERROR_CODES.required,
     organizationId,
   });
@@ -139,114 +140,76 @@ test("principal policy reads, writes, envelopes, and history enforce organizatio
   await authenticate(member);
   await authenticate(admin);
 
-  await expectTwoFactorRequired(
-    await requestPreparedPrincipalPolicy(
-      `/principals/organization/${organizationId}/policy`,
-      { headers: { Authorization: `Bearer ${member.token}` } },
-    ),
-    organizationId,
-  );
-  await expectTwoFactorRequired(
-    await requestPreparedPrincipalPolicy(
-      `/principals/group/${orgRow.memberGroupId}/policy`,
-      { headers: { Authorization: `Bearer ${member.token}` } },
-    ),
-    organizationId,
-  );
-  await expectTwoFactorRequired(
-    await routeApp.request(
-      `/principals/group/${orgRow.memberGroupId}/policy/member-envelopes?${new URLSearchParams(
-        { stateHash: memberGroupStateHash },
-      )}`,
-      { headers: { Authorization: `Bearer ${member.token}` } },
-    ),
-    organizationId,
-  );
-  await expectTwoFactorRequired(
-    await routeApp.request(
-      `/organizations/${organizationId}/groups/${orgRow.adminGroupId}/policy-commit`,
+  const probeSurfaces = async (): Promise<
+    ReadonlyArray<{ readonly name: string; readonly response: Response }>
+  > => {
+    const results: Array<{
+      readonly name: string;
+      readonly response: Response;
+    }> = [
       {
-        method: "PUT",
-        headers: {
-          Authorization: `Bearer ${admin.token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(compoundCommitBody),
+        name: "GET organization policy",
+        response: await requestPreparedPrincipalPolicy(
+          `/principals/organization/${organizationId}/policy`,
+          { headers: { Authorization: `Bearer ${member.token}` } },
+        ),
       },
-    ),
-    organizationId,
-  );
-  for (const grant of [
-    orgHistoryGrant,
-    containerHistoryGrant,
-    documentHistoryGrant,
-  ]) {
-    await expectTwoFactorRequired(
-      await requestPreparedPrincipalPolicy(
-        `/principals/history?${new URLSearchParams({ grant })}`,
-        { headers: { Authorization: `Bearer ${admin.token}` } },
-      ),
-      organizationId,
-    );
+      {
+        name: "GET member group policy",
+        response: await requestPreparedPrincipalPolicy(
+          `/principals/group/${orgRow.memberGroupId}/policy`,
+          { headers: { Authorization: `Bearer ${member.token}` } },
+        ),
+      },
+      {
+        name: "GET member envelopes",
+        response: await routeApp.request(
+          `/principals/group/${orgRow.memberGroupId}/policy/member-envelopes?${new URLSearchParams(
+            { stateHash: memberGroupStateHash },
+          )}`,
+          { headers: { Authorization: `Bearer ${member.token}` } },
+        ),
+      },
+      {
+        name: "PUT policy-commit",
+        response: await routeApp.request(
+          `/organizations/${organizationId}/groups/${orgRow.adminGroupId}/policy-commit`,
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${admin.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(compoundCommitBody),
+          },
+        ),
+      },
+    ];
+    for (const [name, grant] of [
+      ["GET org history grant", orgHistoryGrant],
+      ["GET container history grant", containerHistoryGrant],
+      ["GET document history grant", documentHistoryGrant],
+    ] as const) {
+      results.push({
+        name,
+        response: await requestPreparedPrincipalPolicy(
+          `/principals/history?${new URLSearchParams({ grant })}`,
+          { headers: { Authorization: `Bearer ${admin.token}` } },
+        ),
+      });
+    }
+    return results;
+  };
+
+  for (const { name, response } of await probeSurfaces()) {
+    await expectTwoFactorRequired(response, organizationId, name);
   }
 
   // Positive control: once two-factor is enabled, all of these succeed.
   await enableTwoFactorForTest(member);
   await enableTwoFactorForTest(admin);
 
-  expect(
-    (
-      await requestPreparedPrincipalPolicy(
-        `/principals/organization/${organizationId}/policy`,
-        { headers: { Authorization: `Bearer ${member.token}` } },
-      )
-    ).status,
-  ).toBe(200);
-  expect(
-    (
-      await requestPreparedPrincipalPolicy(
-        `/principals/group/${orgRow.memberGroupId}/policy`,
-        { headers: { Authorization: `Bearer ${member.token}` } },
-      )
-    ).status,
-  ).toBe(200);
-  expect(
-    (
-      await routeApp.request(
-        `/principals/group/${orgRow.memberGroupId}/policy/member-envelopes?${new URLSearchParams(
-          { stateHash: memberGroupStateHash },
-        )}`,
-        { headers: { Authorization: `Bearer ${member.token}` } },
-      )
-    ).status,
-  ).toBe(200);
-  expect(
-    (
-      await routeApp.request(
-        `/organizations/${organizationId}/groups/${orgRow.adminGroupId}/policy-commit`,
-        {
-          method: "PUT",
-          headers: {
-            Authorization: `Bearer ${admin.token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(compoundCommitBody),
-        },
-      )
-    ).status,
-  ).toBe(200);
-  for (const grant of [
-    orgHistoryGrant,
-    containerHistoryGrant,
-    documentHistoryGrant,
-  ]) {
-    expect(
-      (
-        await requestPreparedPrincipalPolicy(
-          `/principals/history?${new URLSearchParams({ grant })}`,
-          { headers: { Authorization: `Bearer ${admin.token}` } },
-        )
-      ).status,
-    ).toBe(200);
+  for (const { name, response } of await probeSurfaces()) {
+    expect(response.status, name).toBe(200);
   }
 });
