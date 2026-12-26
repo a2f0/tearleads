@@ -1,23 +1,12 @@
 import { expect, test } from "bun:test";
 import { blobStages } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import {
-  blobObjectBytes,
-  readBlobObjectText,
-} from "../../../test/helpers/blobObjectStore";
+import { readBlobObjectText } from "../../../test/helpers/blobObjectStore";
 import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
-import {
-  completeStageAsBind,
-  declaredFirstPart,
-  uploadSignedStagePart,
-} from "../../../test/helpers/blobStageParts";
+import { stageMultipartTextBlob } from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createFakeS3BlobObjectStore } from "../../../test/helpers/fakeS3BlobObjectStore";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { sha256Hex } from "../../utils/sha256";
-import {
-  cleanupExpiredBlobStages,
-  initiateMultipartBlobStage,
-} from "./multipartStage";
+import { cleanupExpiredBlobStages } from "./multipartStage";
 
 test("expired stage cleanup deletes an object assembled after the stage was read as pending", async () => {
   const { putSignedPart, store } = createFakeS3BlobObjectStore();
@@ -25,25 +14,13 @@ test("expired stage cleanup deletes an object assembled after the stage was read
     blobObjectStore: store,
   });
   const { userId, organizationId } = await createBlobStageOwner();
-  const encryptedBytes = "assembled-before-the-row-flip";
-  const metadata = {
-    byteLength: new TextEncoder().encode(encryptedBytes).byteLength,
-    sha256: await sha256Hex(encryptedBytes),
-  };
-  const initiated = await initiateMultipartBlobStage(runtime, {
+  const initiated = await stageMultipartTextBlob(runtime, {
+    complete: true,
+    encryptedBytes: "assembled-before-the-row-flip",
     organizationId,
-    ...metadata,
-    firstParts: declaredFirstPart(metadata.byteLength),
+    putSignedPart,
     userId,
   });
-  await uploadSignedStagePart(runtime, putSignedPart, {
-    bytes: blobObjectBytes(encryptedBytes),
-    partNumber: 1,
-    stageId: initiated.stageId,
-    uploadId: initiated.uploadId,
-    userId,
-  });
-  await completeStageAsBind(runtime, { stageId: initiated.stageId, userId });
 
   // A bind that assembled the object but stopped before flipping the row
   // leaves a consumed upload behind a stage that still reads as pending.
@@ -60,9 +37,6 @@ test("expired stage cleanup deletes an object assembled after the stage was read
 
   expect(result).toMatchObject({ deletedStages: 1, failedStages: 0 });
   await expect(
-    readBlobObjectText(
-      runtime.blobObjectStore,
-      `organizations/${organizationId}/blob-stages/${initiated.stageId}`,
-    ),
+    readBlobObjectText(runtime.blobObjectStore, initiated.storageKey),
   ).resolves.toBeNull();
 });

@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  bootstrapOrganizationUsers,
+  expectDownloadedBlobSha256,
+  withRouteApiClients,
+} from "../../../test/helpers/blobs/integrationFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import {
   buildReciteRequest,
   postRecite,
 } from "../../../test/helpers/containerRecite";
-import {
-  asVerifiedContainerManifest,
-  bootstrapRoot,
-} from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   buildBindFromProjection,
   buildDetachFromProjection,
@@ -19,27 +18,17 @@ import {
   createPureApiDocument,
   fetchDocumentProjection,
 } from "../../../test/helpers/pureApiDocumentOps";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
-import { sha256Hex } from "../../utils/sha256";
 
 test("blob bind and detach return 409 attachment_access_state_stale after recite and reuse staged bytes on retry", async () => {
-  const alice = createTestUser();
-  await registerUser(alice);
-  await authenticate(alice);
-  const root = await bootstrapRoot(alice);
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
+  const {
+    organizationId,
+    owner: alice,
+    root,
+  } = await bootstrapOrganizationUsers(0);
 
-  const server = Bun.serve({
-    fetch: (request) => routeApp.fetch(request),
-    hostname: "127.0.0.1",
-    port: 0,
-  });
-  const aliceApi = new ApiClient(server.url.origin);
-  aliceApi.setAuthToken(alice.token);
+  await withRouteApiClients([alice], async ([aliceApi]) => {
+    if (!aliceApi) throw new Error("Expected Alice API client");
 
-  try {
     const doc = await createPureApiDocument({
       containerId: root.kekState.containerId,
       owner: alice,
@@ -75,17 +64,11 @@ test("blob bind and detach return 409 attachment_access_state_stale after recite
       slotId: "photo-1",
       stagedBlob: staged,
     });
-    const staleBindRes = await routeApp.request(
-      `/blobs/${staged.blobId}/attachment-bindings`,
-      {
-        body: JSON.stringify(staleBind.request),
-        headers: {
-          Authorization: `Bearer ${alice.token}`,
-          "Content-Type": "application/json",
-        },
-        method: "POST",
-      },
-    );
+    const staleBindRes = await postJson({
+      path: `/blobs/${staged.blobId}/attachment-bindings`,
+      request: staleBind.request,
+      token: alice.token,
+    });
     expect(staleBindRes.status).toBe(409);
     expect(await staleBindRes.json()).toMatchObject({
       code: "attachment_access_state_stale",
@@ -120,12 +103,7 @@ test("blob bind and detach return 409 attachment_access_state_stale after recite
     expect(bindings).toHaveLength(1);
     const binding = bindings?.[0];
     if (!binding) throw new Error("Expected committed binding");
-    const downloaded = await aliceApi.getBlobBytes(binding.blobId);
-    if (!downloaded) throw new Error("Expected blob bytes");
-    const downloadedBytes = new Uint8Array(
-      await new Response(downloaded.encryptedBytes).arrayBuffer(),
-    );
-    expect(sha256Hex(downloadedBytes)).toBe(staged.sha256);
+    await expectDownloadedBlobSha256(aliceApi, binding.blobId, staged.sha256);
 
     // Recite root again so `recitedProjection` is stale, proving detach also
     // returns 409 attachment_access_state_stale and succeeds on fresh retry.
@@ -144,17 +122,11 @@ test("blob bind and detach return 409 attachment_access_state_stale after recite
       owner: alice,
       projection: recitedProjection,
     });
-    const staleDetachRes = await routeApp.request(
-      `/blobs/${staged.blobId}/attachment-bindings/${freshBind.binding.bindingId}/detach`,
-      {
-        body: JSON.stringify(staleDetachReq),
-        headers: {
-          Authorization: `Bearer ${alice.token}`,
-          "Content-Type": "application/json",
-        },
-        method: "POST",
-      },
-    );
+    const staleDetachRes = await postJson({
+      path: `/blobs/${staged.blobId}/attachment-bindings/${freshBind.binding.bindingId}/detach`,
+      request: staleDetachReq,
+      token: alice.token,
+    });
     expect(staleDetachRes.status).toBe(409);
     expect(await staleDetachRes.json()).toMatchObject({
       code: "attachment_access_state_stale",
@@ -175,7 +147,5 @@ test("blob bind and detach return 409 attachment_access_state_stale after recite
       freshDetachReq,
     );
     expect(detached?.bindingId).toBe(freshBind.binding.bindingId);
-  } finally {
-    await server.stop(true);
-  }
+  });
 });

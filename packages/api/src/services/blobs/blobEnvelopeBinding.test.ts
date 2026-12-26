@@ -1,55 +1,25 @@
 import { expect, test } from "bun:test";
-import { blobs } from "@tearleads/api-shared/schema";
-import { signWriteHeader } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   bindForTest,
-  blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { readWriteHeader } from "../../workflows/blobs/mutations/records";
+  createStagedBindScenario,
+  loadStoredBlobs,
+  withModifiedStagedWriteHeader,
+} from "../../../test/helpers/blobs/bindTestFixtures";
 
 test("a signed metadata mismatch rolls back the bind and permits a correct retry", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const { request } = await buildBind({
-    blobId,
-    document,
+  const { blobId, owner, request } = await createStagedBindScenario();
+  const mismatchedRequest = await withModifiedStagedWriteHeader(
+    request,
     owner,
-    root,
-    stagedBlob: await stageBlob(owner, blobId),
-  });
-  const staged = request.stagedBlob;
-  if (!staged) throw new Error("Expected staged write header");
-  const { signature: _signature, ...unsigned } = readWriteHeader(
-    staged.writeHeader,
-    "test header",
-  );
-  const mismatched = await signWriteHeader(
-    { ...unsigned, metadataHash: "0".repeat(64) },
-    owner.signing.signingPrivateKey,
+    { metadataHash: "0".repeat(64) },
+    { resign: true },
   );
   await expect(
-    bindForTest({
-      blobId,
-      owner,
-      request: {
-        ...request,
-        stagedBlob: { ...staged, writeHeader: { ...mismatched } },
-      },
-    }),
+    bindForTest({ blobId, owner, request: mismatchedRequest }),
   ).rejects.toMatchObject({
     status: 400,
     message: "Blob encrypted envelope does not match its signed write header",
@@ -60,18 +30,8 @@ test("a signed metadata mismatch rolls back the bind and permits a correct retry
 });
 
 test("an envelope for another blob cannot be promoted under a valid signed bind", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob: await stageBlob(owner, crypto.randomUUID()),
+  const { blobId, owner, request } = await createStagedBindScenario({
+    stageBlobId: crypto.randomUUID(),
   });
   await expect(bindForTest({ blobId, owner, request })).rejects.toMatchObject({
     status: 400,
@@ -96,18 +56,8 @@ for (const [field, override] of [
   ["nonceDomainHash", { nonceDomainHash: "d".repeat(64) }],
 ] as const) {
   test(`an envelope whose ${field} alone differs is refused`, async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
-    const document = await createDocument({ owner, root });
-    const blobId = crypto.randomUUID();
-    const { request } = await buildBind({
-      blobId,
-      document,
-      owner,
-      root,
-      stagedBlob: await stageBlob(owner, blobId, { overrides: override }),
+    const { blobId, owner, request } = await createStagedBindScenario({
+      overrides: override,
     });
     await expect(bindForTest({ blobId, owner, request })).rejects.toMatchObject(
       {
@@ -122,21 +72,15 @@ for (const [field, override] of [
 // The unit tests drive `summarizeBlobEnvelopeStage` directly. This drives the
 // service, so it also proves prevalidation is wired in before promotion.
 test("staged bytes that are not an envelope are refused before promotion", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
   // Signed correctly over its own hash, so the envelope is the only thing wrong.
-  const { request: rejected } = await buildBind({
+  const {
     blobId,
     document,
     owner,
+    request: rejected,
     root,
-    stagedBlob: await stageBlob(owner, blobId, {
-      bytes: new Uint8Array(64).fill(1),
-    }),
+  } = await createStagedBindScenario({
+    bytes: new Uint8Array(64).fill(1),
   });
   await expect(
     bindForTest({ blobId, owner, request: rejected }),
@@ -144,12 +88,7 @@ test("staged bytes that are not an envelope are refused before promotion", async
     status: 400,
     message: "Blob encrypted bytes magic is invalid",
   });
-  expect(
-    await blobAttachmentTestRuntime.db
-      .select()
-      .from(blobs)
-      .where(eq(blobs.id, blobId)),
-  ).toEqual([]);
+  expect(await loadStoredBlobs(blobId)).toEqual([]);
 
   const { request } = await buildBind({
     blobId,
@@ -164,34 +103,15 @@ test("staged bytes that are not an envelope are refused before promotion", async
 });
 
 test("a bad signature takes precedence over a mismatched envelope", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const { request } = await buildBind({
-    blobId,
-    document,
+  const { blobId, owner, request } = await createStagedBindScenario();
+  const tamperedRequest = await withModifiedStagedWriteHeader(
+    request,
     owner,
-    root,
-    stagedBlob: await stageBlob(owner, blobId),
-  });
-  const staged = request.stagedBlob;
-  if (!staged) throw new Error("Expected staged write header");
-  const header = readWriteHeader(staged.writeHeader, "test header");
+    { metadataHash: "0".repeat(64) },
+    { resign: false },
+  );
   await expect(
-    bindForTest({
-      blobId,
-      owner,
-      request: {
-        ...request,
-        stagedBlob: {
-          ...staged,
-          writeHeader: { ...header, metadataHash: "0".repeat(64) },
-        },
-      },
-    }),
+    bindForTest({ blobId, owner, request: tamperedRequest }),
   ).rejects.toMatchObject({
     message: "write header signature verification failed",
   });

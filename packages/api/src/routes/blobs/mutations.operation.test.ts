@@ -1,81 +1,58 @@
-import { expect, test } from "bun:test";
+import { test } from "bun:test";
 import {
   bindBlobAttachmentOperation,
   detachBlobAttachmentOperation,
-  operationRoutePath,
 } from "@tearleads/validators/operation";
-import type { MiddlewareHandler } from "hono";
-import type { SessionEnv } from "../../middleware/session";
-import type { ApiServiceRuntime } from "../../services/runtime";
+import {
+  buildBlobOperationRoute,
+  expectRegisteredBlobOperations,
+  expectRouteBoundaryErrors,
+} from "../../../test/helpers/blobs/operationRouteFixtures";
 import { createBlobMutationsRoute } from "./mutations";
 
-function createRoute(requireAuth: MiddlewareHandler<SessionEnv>) {
-  return createBlobMutationsRoute({
-    requireAuth,
-    runtime: {} as ApiServiceRuntime,
-  });
-}
+const BIND_PATH = "/blobs/blob-1/attachment-bindings";
+const DETACH_PATH = "/blobs/blob-1/attachment-bindings/binding-1/detach";
+const EMPTY_BIND_CASE = {
+  body: "{}",
+  method: bindBlobAttachmentOperation.method,
+  path: BIND_PATH,
+} as const;
+const EMPTY_DETACH_CASE = {
+  body: "{}",
+  method: detachBlobAttachmentOperation.method,
+  path: DETACH_PATH,
+} as const;
 
 test("blob attachment routes register from shared operations", () => {
-  const route = createRoute((_c, next) => next());
-
-  for (const operation of [
-    bindBlobAttachmentOperation,
-    detachBlobAttachmentOperation,
-  ]) {
-    expect(route.routes).toContainEqual(
-      expect.objectContaining({
-        method: operation.method,
-        path: operationRoutePath(operation),
-      }),
-    );
-  }
+  expectRegisteredBlobOperations(
+    buildBlobOperationRoute(createBlobMutationsRoute, "allow"),
+    [bindBlobAttachmentOperation, detachBlobAttachmentOperation],
+  );
 });
 
 test("blob attachment routes authenticate before body validation", async () => {
-  const route = createRoute(async (c) =>
-    c.json({ error: "Unauthorized" }, 401),
+  await expectRouteBoundaryErrors(
+    createBlobMutationsRoute,
+    "unauthorized",
+    [EMPTY_BIND_CASE],
+    { error: "Unauthorized", status: 401 },
   );
-  const response = await route.request("/blobs/blob-1/attachment-bindings", {
-    body: "{}",
-    headers: { "Content-Type": "application/json" },
-    method: bindBlobAttachmentOperation.method,
-  });
-
-  expect(response.status).toBe(401);
-  expect(await response.json()).toEqual({ error: "Unauthorized" });
 });
 
 test("blob attachment routes reject invalid bodies at the boundary", async () => {
-  const route = createRoute((_c, next) => next());
-  const requests = [
-    route.request("/blobs/blob-1/attachment-bindings", {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: bindBlobAttachmentOperation.method,
-    }),
-    route.request("/blobs/blob-1/attachment-bindings/binding-1/detach", {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: detachBlobAttachmentOperation.method,
-    }),
-  ];
-
-  for (const request of requests) {
-    const response = await request;
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "Invalid request" });
-  }
+  await expectRouteBoundaryErrors(
+    createBlobMutationsRoute,
+    "allow",
+    [EMPTY_BIND_CASE, EMPTY_DETACH_CASE],
+    { error: "Invalid request", status: 400 },
+  );
 });
 
 test("blob attachment routes return JSON for malformed request bodies", async () => {
-  const route = createRoute((_c, next) => next());
-  const response = await route.request("/blobs/blob-1/attachment-bindings", {
-    body: "{",
-    headers: { "Content-Type": "application/json" },
-    method: bindBlobAttachmentOperation.method,
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: "Invalid request" });
+  await expectRouteBoundaryErrors(
+    createBlobMutationsRoute,
+    "allow",
+    [{ ...EMPTY_BIND_CASE, body: "{" }],
+    { error: "Invalid request", status: 400 },
+  );
 });

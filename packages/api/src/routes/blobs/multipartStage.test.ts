@@ -3,9 +3,7 @@ import { createHash } from "node:crypto";
 import { blobStages, organizationBilling } from "@tearleads/api-shared/schema";
 import { MULTIPART_BLOB_STAGE_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { createMiddleware } from "hono/factory";
 import {
-  blobObjectBytes,
   uploadBlobObject,
   uploadSignedPart,
 } from "../../../test/helpers/blobObjectStore";
@@ -14,38 +12,33 @@ import {
   completeStageAsBind,
   declaredFirstPart,
   firstPartOf,
-  uploadStagePart,
 } from "../../../test/helpers/blobStageParts";
+import { blobStageStorageKey } from "../../../test/helpers/blobs/maintenanceFixtures";
+import {
+  clearStageCompletedAt,
+  createMultipartRouteApp,
+  expectJsonResponse,
+  postMultipartStageRoute,
+  stageMultipartTextBlob,
+} from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import type { SessionEnv } from "../../middleware/session";
-import { createRouteApp } from "../../routeApp";
-import { initiateMultipartBlobStage } from "../../services/blobs/multipartStage";
-import type { ApiServiceRuntime } from "../../services/runtime";
 import { sha256Hex } from "../../utils/sha256";
 
 const firstParts = declaredFirstPart(1);
 
-function createAuthenticatedTestApp(
-  userId: string,
-  runtime: ApiServiceRuntime = createServiceTestRuntime(),
+async function expectMinimalStagePostError(
+  app: ReturnType<typeof createMultipartRouteApp>,
+  organizationId: string,
+  status: number,
+  error: string,
 ) {
-  return createRouteApp({
-    requireAuth: createMiddleware<SessionEnv>(async (c, next) => {
-      c.set("session", {
-        createdAt: Date.now(),
-        fingerprint: "test-fingerprint",
-        id: "test-session",
-        ipAddresses: [],
-        lastActiveAt: Date.now(),
-        lastActiveIp: null,
-        twoFactorRequiredOrganizationIds: [],
-        twoFactorVerified: false,
-        userId,
-      });
-      return next();
-    }),
-    runtime,
+  const response = await postMultipartStageRoute(app, {
+    byteLength: 1,
+    firstParts,
+    organizationId,
+    sha256: "sha256",
   });
+  await expectJsonResponse(response, status, { error });
 }
 
 test.each([
@@ -55,21 +48,13 @@ test.each([
 ])(
   "multipart initiation rejects invalid organization ID %s",
   async (organizationId) => {
-    const app = createAuthenticatedTestApp(crypto.randomUUID());
-    const response = await app.request("/blobs/stages/multipart", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        organizationId,
-        byteLength: 1,
-        firstParts,
-        sha256: "sha256",
-      }),
-    });
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
-      error: "Invalid request",
-    });
+    const app = createMultipartRouteApp(crypto.randomUUID());
+    await expectMinimalStagePostError(
+      app,
+      organizationId,
+      400,
+      "Invalid request",
+    );
   },
 );
 
@@ -81,22 +66,14 @@ test("multipart initiation conceals unknown and inaccessible organizations", asy
     ...runtime.blobObjectStore,
     createMultipartUpload: createUpload,
   };
-  const app = createAuthenticatedTestApp(crypto.randomUUID(), runtime);
+  const app = createMultipartRouteApp(crypto.randomUUID(), runtime);
   for (const organizationId of [owner.organizationId, crypto.randomUUID()]) {
-    const response = await app.request("/blobs/stages/multipart", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        organizationId,
-        byteLength: 1,
-        firstParts,
-        sha256: "sha256",
-      }),
-    });
-    expect(response.status).toBe(403);
-    await expect(response.json()).resolves.toEqual({
-      error: "Organization access denied",
-    });
+    await expectMinimalStagePostError(
+      app,
+      organizationId,
+      403,
+      "Organization access denied",
+    );
   }
   expect(createUpload).not.toHaveBeenCalled();
 });
@@ -108,21 +85,13 @@ test("multipart initiation rejects an organization being purged", async () => {
     .update(organizationBilling)
     .set({ status: "deleting" })
     .where(eq(organizationBilling.organizationId, organizationId));
-  const app = createAuthenticatedTestApp(userId, runtime);
-  const response = await app.request("/blobs/stages/multipart", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      organizationId,
-      byteLength: 1,
-      firstParts,
-      sha256: "sha256",
-    }),
-  });
-  expect(response.status).toBe(409);
-  await expect(response.json()).resolves.toEqual({
-    error: "Organization is being purged",
-  });
+  const app = createMultipartRouteApp(userId, runtime);
+  await expectMinimalStagePostError(
+    app,
+    organizationId,
+    409,
+    "Organization is being purged",
+  );
 });
 
 test("multipart blob stage routes stage resumable parts that a bind completes", async () => {
@@ -136,16 +105,12 @@ test("multipart blob stage routes stage resumable parts that a bind completes", 
   const firstPartBytes = encryptedBytes.subarray(0, firstPartByteLength);
   const runtime = createServiceTestRuntime();
   const { userId, organizationId } = await createBlobStageOwner();
-  const app = createAuthenticatedTestApp(userId, runtime);
-  const initiateResponse = await app.request("/blobs/stages/multipart", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      organizationId,
-      byteLength: encryptedBytes.byteLength,
-      firstParts: firstPartOf(encryptedBytes),
-      sha256: sha256Hex(encryptedBytes),
-    }),
+  const app = createMultipartRouteApp(userId, runtime);
+  const initiateResponse = await postMultipartStageRoute(app, {
+    byteLength: encryptedBytes.byteLength,
+    firstParts: firstPartOf(encryptedBytes),
+    organizationId,
+    sha256: sha256Hex(encryptedBytes),
   });
 
   expect(initiateResponse.status).toBe(200);
@@ -181,13 +146,13 @@ test("multipart blob stage routes stage resumable parts that a bind completes", 
   const secondPartAuthResponse = await app.request(
     `/blobs/stages/multipart/${initiated.stageId}/parts/2/upload`,
     {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         byteLength: secondPartBytes.byteLength,
         contentMd5: createHash("md5").update(secondPartBytes).digest("base64"),
         uploadId: initiated.uploadId,
       }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
     },
   );
   expect(secondPartAuthResponse.status).toBe(200);
@@ -202,9 +167,9 @@ test("multipart blob stage routes stage resumable parts that a bind completes", 
   const completeResponse = await app.request(
     `/blobs/stages/multipart/${initiated.stageId}/complete`,
     {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ uploadId: initiated.uploadId }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
     },
   );
   expect(completeResponse.status).toBe(404);
@@ -222,10 +187,7 @@ test("multipart blob stage routes stage resumable parts that a bind completes", 
   // Simulate S3 consuming the upload before the completedAt update commits.
   // Status must validate the assembled object and converge the database row,
   // not tell the client to abandon valid staged bytes.
-  await runtime.db
-    .update(blobStages)
-    .set({ completedAt: null })
-    .where(eq(blobStages.id, initiated.stageId));
+  await clearStageCompletedAt(runtime.db, initiated.stageId);
   const completedStatusResponse = await app.request(
     `/blobs/stages/multipart/${initiated.stageId}`,
   );
@@ -241,59 +203,55 @@ test("multipart blob stage routes stage resumable parts that a bind completes", 
   expect(recoveredStage?.completedAt).not.toBeNull();
 
   await runtime.blobObjectStore.deleteObject(
-    `organizations/${organizationId}/blob-stages/${initiated.stageId}`,
+    blobStageStorageKey(organizationId, initiated.stageId),
   );
-  const missingObjectResponse = await app.request(
-    `/blobs/stages/multipart/${initiated.stageId}`,
+  await expectJsonResponse(
+    await app.request(`/blobs/stages/multipart/${initiated.stageId}`),
+    404,
+    {
+      code: MULTIPART_BLOB_STAGE_ERROR_CODES.notFound,
+      error: "Completed multipart object not found",
+    },
   );
-  expect(missingObjectResponse.status).toBe(404);
-  await expect(missingObjectResponse.json()).resolves.toEqual({
-    code: MULTIPART_BLOB_STAGE_ERROR_CODES.notFound,
-    error: "Completed multipart object not found",
-  });
 });
 
 test("multipart status identifies replaceable missing and expired stages", async () => {
   const { userId, organizationId } = await createBlobStageOwner();
   const runtime = createServiceTestRuntime();
-  const app = createAuthenticatedTestApp(userId, runtime);
+  const app = createMultipartRouteApp(userId, runtime);
   const initiateStage = async (sha256: string) => {
-    const response = await app.request("/blobs/stages/multipart", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        organizationId,
-        byteLength: 12,
-        firstParts: declaredFirstPart(12),
-        sha256,
-      }),
+    const response = await postMultipartStageRoute(app, {
+      byteLength: 12,
+      firstParts: declaredFirstPart(12),
+      organizationId,
+      sha256,
     });
     expect(response.status).toBe(200);
     return response.json();
   };
 
-  const missingResponse = await app.request(
-    `/blobs/stages/multipart/${crypto.randomUUID()}`,
+  await expectJsonResponse(
+    await app.request(`/blobs/stages/multipart/${crypto.randomUUID()}`),
+    404,
+    {
+      code: MULTIPART_BLOB_STAGE_ERROR_CODES.notFound,
+      error: "Blob stage not found",
+    },
   );
-  expect(missingResponse.status).toBe(404);
-  await expect(missingResponse.json()).resolves.toEqual({
-    code: MULTIPART_BLOB_STAGE_ERROR_CODES.notFound,
-    error: "Blob stage not found",
-  });
 
   const orphaned = await initiateStage("orphaned-stage-sha256");
   await runtime.blobObjectStore.abortMultipartUpload({
-    key: `organizations/${organizationId}/blob-stages/${orphaned.stageId}`,
+    key: blobStageStorageKey(organizationId, orphaned.stageId),
     uploadId: orphaned.uploadId,
   });
-  const orphanedResponse = await app.request(
-    `/blobs/stages/multipart/${orphaned.stageId}`,
+  await expectJsonResponse(
+    await app.request(`/blobs/stages/multipart/${orphaned.stageId}`),
+    404,
+    {
+      code: MULTIPART_BLOB_STAGE_ERROR_CODES.notFound,
+      error: "Multipart upload not found",
+    },
   );
-  expect(orphanedResponse.status).toBe(404);
-  await expect(orphanedResponse.json()).resolves.toEqual({
-    code: MULTIPART_BLOB_STAGE_ERROR_CODES.notFound,
-    error: "Multipart upload not found",
-  });
 
   const expired = await initiateStage("expired-stage-sha256");
   await runtime.db
@@ -301,14 +259,14 @@ test("multipart status identifies replaceable missing and expired stages", async
     .set({ expiresAt: new Date("2000-01-01T00:00:00.000Z") })
     .where(eq(blobStages.id, expired.stageId));
 
-  const expiredResponse = await app.request(
-    `/blobs/stages/multipart/${expired.stageId}`,
+  await expectJsonResponse(
+    await app.request(`/blobs/stages/multipart/${expired.stageId}`),
+    409,
+    {
+      code: MULTIPART_BLOB_STAGE_ERROR_CODES.expired,
+      error: "Blob stage has expired",
+    },
   );
-  expect(expiredResponse.status).toBe(409);
-  await expect(expiredResponse.json()).resolves.toEqual({
-    code: MULTIPART_BLOB_STAGE_ERROR_CODES.expired,
-    error: "Blob stage has expired",
-  });
   // Do not leave this expired fixture for the unscoped cleanup service tests.
   await runtime.db.delete(blobStages).where(eq(blobStages.id, expired.stageId));
 });
@@ -316,38 +274,23 @@ test("multipart status identifies replaceable missing and expired stages", async
 test("multipart status keeps recovered object corruption terminal", async () => {
   const runtime = createServiceTestRuntime();
   const { userId, organizationId } = await createBlobStageOwner();
-  const app = createAuthenticatedTestApp(userId, runtime);
-  const encryptedBytes = "expected-object";
-  const initiated = await initiateMultipartBlobStage(runtime, {
+  const app = createMultipartRouteApp(userId, runtime);
+  const initiated = await stageMultipartTextBlob(runtime, {
+    complete: true,
+    encryptedBytes: "expected-object",
     organizationId,
-    byteLength: encryptedBytes.length,
-    firstParts: declaredFirstPart(encryptedBytes.length),
-    sha256: await sha256Hex(encryptedBytes),
     userId,
   });
-  await uploadStagePart(runtime, {
-    bytes: blobObjectBytes(encryptedBytes),
-    partNumber: 1,
-    stageId: initiated.stageId,
-    uploadId: initiated.uploadId,
-    userId,
-  });
-  await completeStageAsBind(runtime, { stageId: initiated.stageId, userId });
   await uploadBlobObject(
     runtime.blobObjectStore,
-    `organizations/${organizationId}/blob-stages/${initiated.stageId}`,
+    initiated.storageKey,
     "tampered-object",
   );
-  await runtime.db
-    .update(blobStages)
-    .set({ completedAt: null })
-    .where(eq(blobStages.id, initiated.stageId));
+  await clearStageCompletedAt(runtime.db, initiated.stageId);
 
-  const response = await app.request(
-    `/blobs/stages/multipart/${initiated.stageId}`,
+  await expectJsonResponse(
+    await app.request(`/blobs/stages/multipart/${initiated.stageId}`),
+    409,
+    { error: "Blob sha256 does not match multipart upload" },
   );
-  expect(response.status).toBe(409);
-  await expect(response.json()).resolves.toEqual({
-    error: "Blob sha256 does not match multipart upload",
-  });
 });

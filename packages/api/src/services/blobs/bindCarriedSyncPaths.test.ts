@@ -1,28 +1,15 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { isDocumentSyncResponse } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
-  blobAttachmentTestRuntime,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+  bindAttachmentForSession,
+  createStagedBindScenario,
+  loadDocumentBindingsAndUpdates,
+} from "../../../test/helpers/blobs/bindTestFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createFirstUpdateSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
-import {
-  asVerifiedContainerManifest,
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
-import { BlobMutationError, bindBlobAttachment } from "./blobMutations";
+import { asVerifiedContainerManifest } from "../../../test/helpers/keyingWriterProjectionKit";
+import { BlobMutationError } from "./blobMutations";
 
 /**
  * The statuses on which the SDK's carrying bind binds again without its
@@ -31,73 +18,33 @@ import { BlobMutationError, bindBlobAttachment } from "./blobMutations";
  */
 const CLIENT_FALLBACK_STATUSES = [400, 403, 404, 409];
 
-async function storedState(documentId: string) {
-  const [bindings, updates] = await Promise.all([
-    db
-      .select({ blobId: attachmentBindings.blobId })
-      .from(attachmentBindings)
-      .where(eq(attachmentBindings.documentId, documentId)),
-    db
-      .select({ id: documentUpdates.id })
-      .from(documentUpdates)
-      .where(eq(documentUpdates.documentId, documentId)),
-  ]);
-  return {
-    bindingBlobIds: bindings.map((row) => row.blobId),
-    updateIds: updates.map((row) => row.id),
-  };
-}
+const SESSION_ID = "bind-carried-sync-paths-test";
 
 /**
  * A document linked to its root, a sibling container under the same root,
  * and a staged bind whose own authorizing path is the root alone.
  */
 async function bindOutsideAncestorFixture() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
+  const scenario = await createStagedBindScenario();
   const sibling = asVerifiedContainerManifest(
-    (await createChildContainer({ parent: root, signer: owner }))
-      .accessManifest,
+    (
+      await createChildContainer({
+        parent: scenario.root,
+        signer: scenario.owner,
+      })
+    ).accessManifest,
   );
-  const blobId = crypto.randomUUID();
-  const { request } = await buildBind({
-    blobId,
-    document,
-    owner,
-    root,
-    stagedBlob: await stageBlob(owner, blobId),
-  });
   return {
-    blobId,
-    document,
-    owner,
-    request,
-    root,
+    ...scenario,
     rootRef: {
-      containerId: root.kekState.containerId,
-      manifestHash: root.bundle.manifestHash,
+      containerId: scenario.root.kekState.containerId,
+      manifestHash: scenario.root.bundle.manifestHash,
     },
     siblingRef: {
       containerId: sibling.state.containerId,
       manifestHash: sibling.manifestHash,
     },
   };
-}
-
-function bind(
-  fixture: Awaited<ReturnType<typeof bindOutsideAncestorFixture>>,
-  request: Parameters<typeof bindBlobAttachment>[1]["request"],
-) {
-  return bindBlobAttachment(blobAttachmentTestRuntime, {
-    blobId: fixture.blobId,
-    fingerprint: fixture.owner.fingerprint,
-    request,
-    sessionId: "bind-carried-sync-paths-test",
-    userId: fixture.owner.userId,
-  });
 }
 
 // A valid authorizing path ends at a linked container, so every ancestor it
@@ -119,10 +66,12 @@ test("a carried sync citing a container outside the bind's path refuses cleanly 
     root: fixture.root,
   });
 
-  const failure = await bind(fixture, {
-    ...fixture.request,
-    documentSync: carried.request,
-  }).catch((error: unknown) => error);
+  const failure = await bindAttachmentForSession(
+    fixture.owner,
+    fixture.blobId,
+    { ...fixture.request, documentSync: carried.request },
+    SESSION_ID,
+  ).catch((error: unknown) => error);
 
   expect(failure).toBeInstanceOf(BlobMutationError);
   // The carried write reached its own verification: every head it names was
@@ -134,13 +83,18 @@ test("a carried sync citing a container outside the bind's path refuses cleanly 
   expect(CLIENT_FALLBACK_STATUSES).toContain(
     (failure as BlobMutationError).status,
   );
-  expect(await storedState(fixture.document.id)).toEqual({
+  expect(await loadDocumentBindingsAndUpdates(fixture.document.id)).toEqual({
     bindingBlobIds: [],
     updateIds: [],
   });
 
   // The client's fallback: the same bind without the carried sync...
-  const plain = await bind(fixture, fixture.request);
+  const plain = await bindAttachmentForSession(
+    fixture.owner,
+    fixture.blobId,
+    fixture.request,
+    SESSION_ID,
+  );
   expect(plain.documentSync).toBeUndefined();
 
   // ...then the still-queued row syncs on its own under its original id,
@@ -151,22 +105,16 @@ test("a carried sync citing a container outside the bind's path refuses cleanly 
     root: fixture.root,
     updateId: carried.id,
   });
-  const response = await routeApp.request(
-    `/documents/${fixture.document.id}/sync`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${fixture.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(alone.request),
-    },
-  );
+  const response = await postJson({
+    path: `/documents/${fixture.document.id}/sync`,
+    request: alone.request,
+    token: fixture.owner.token,
+  });
   expect(response.status).toBe(200);
   const synced: unknown = await response.json();
   expect(isDocumentSyncResponse(synced)).toBe(true);
   expect(synced).toMatchObject({ acceptedOutgoingUpdateIds: [carried.id] });
-  expect(await storedState(fixture.document.id)).toEqual({
+  expect(await loadDocumentBindingsAndUpdates(fixture.document.id)).toEqual({
     bindingBlobIds: [fixture.blobId],
     updateIds: [carried.id],
   });

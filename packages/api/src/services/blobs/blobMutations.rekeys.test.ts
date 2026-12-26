@@ -1,15 +1,11 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import type { AttachmentDetachAccessEventBody } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
+import { runtime } from "../../../test/helpers/blobMutationFixtures";
 import {
-  bootstrapRoot,
-  buildBindRequest,
-  createDocumentFixture,
-  registerOnly,
-  runtime,
-  stageEncryptedBlob,
-} from "../../../test/helpers/blobMutationFixtures";
+  bindMutationForTest,
+  createRekeyedBlobBindScenario,
+} from "../../../test/helpers/blobs/mutationFixtures";
 import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
 import {
   appendUnexpectedUserWrapToRekey,
@@ -19,34 +15,11 @@ import { createSignedAccessEvent } from "../../../test/helpers/keyingWriterProje
 import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
-import { bindBlobAttachment, detachBlobAttachment } from "./blobMutations";
+import { detachBlobAttachment } from "./blobMutations";
 
 test("bindBlobAttachment applies optional container rekeys before target validation", async () => {
-  const owner = createTestUser();
-  await registerOnly(owner);
-  const container = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: container,
-    signer: owner,
-  });
-  const document = await createDocumentFixture({
-    container: rekey.container,
-    owner,
-  });
-  const blobId = crypto.randomUUID();
-  const bind = await buildBindRequest({
-    blobId,
-    container: rekey.container,
-    document,
-    expectedBindingId: null,
-    owner,
-    slotId: "preview",
-    stagedBlob: await stageEncryptedBlob({
-      blobId,
-      owner,
-    }),
-  });
-  bind.request.containerRekeys = [rekey.request];
+  const { bind, blobId, container, document, owner, rekey } =
+    await createRekeyedBlobBindScenario();
 
   const published: PublishedRealtimeEvent[] = [];
   const publishingRuntime = {
@@ -57,12 +30,11 @@ test("bindBlobAttachment applies optional container rekeys before target validat
       },
     },
   };
-  const response = await bindBlobAttachment(publishingRuntime, {
+  const response = await bindMutationForTest({
     blobId,
-    fingerprint: owner.fingerprint,
+    owner,
     request: bind.request,
-    sessionId: "test-session",
-    userId: owner.userId,
+    serviceRuntime: publishingRuntime,
   });
 
   const targets = await resolveCurrentBlobKekTargets(blobId, db);
@@ -144,31 +116,8 @@ test("bindBlobAttachment applies optional container rekeys before target validat
 });
 
 test("bindBlobAttachment rolls back optional rekeys when blob write validation fails", async () => {
-  const owner = createTestUser();
-  await registerOnly(owner);
-  const container = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: container,
-    signer: owner,
-  });
-  const document = await createDocumentFixture({
-    container: rekey.container,
-    owner,
-  });
-  const blobId = crypto.randomUUID();
-  const bind = await buildBindRequest({
-    blobId,
-    container: rekey.container,
-    document,
-    expectedBindingId: null,
-    owner,
-    slotId: "preview",
-    stagedBlob: await stageEncryptedBlob({
-      blobId,
-      owner,
-    }),
-  });
-  bind.request.containerRekeys = [rekey.request];
+  const { bind, blobId, container, owner } =
+    await createRekeyedBlobBindScenario();
   if (!bind.request.stagedBlob) {
     throw new Error("Expected staged blob request");
   }
@@ -178,16 +127,8 @@ test("bindBlobAttachment rolls back optional rekeys when blob write validation f
   };
 
   await expect(
-    bindBlobAttachment(runtime, {
-      blobId,
-      fingerprint: owner.fingerprint,
-      request: bind.request,
-      sessionId: "test-session",
-      userId: owner.userId,
-    }),
-  ).rejects.toMatchObject({
-    status: 400,
-  });
+    bindMutationForTest({ blobId, owner, request: bind.request }),
+  ).rejects.toMatchObject({ status: 400 });
   const currentRootEpoch = await getCurrentContainerKeyEpoch(
     container.kekState.containerId,
     db,
@@ -196,41 +137,13 @@ test("bindBlobAttachment rolls back optional rekeys when blob write validation f
 });
 
 test("bindBlobAttachment rejects invalid optional container rekeys", async () => {
-  const owner = createTestUser();
-  await registerOnly(owner);
-  const container = await bootstrapRoot(owner);
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: container,
-    signer: owner,
-  });
-  appendUnexpectedUserWrapToRekey(rekey.request);
-  const document = await createDocumentFixture({
-    container: rekey.container,
-    owner,
-  });
-  const blobId = crypto.randomUUID();
-  const bind = await buildBindRequest({
-    blobId,
-    container: rekey.container,
-    document,
-    expectedBindingId: null,
-    owner,
-    slotId: "preview",
-    stagedBlob: await stageEncryptedBlob({
-      blobId,
-      owner,
-    }),
-  });
-  bind.request.containerRekeys = [rekey.request];
+  const { bind, blobId, container, owner } =
+    await createRekeyedBlobBindScenario({
+      mutateRekey: appendUnexpectedUserWrapToRekey,
+    });
 
   await expect(
-    bindBlobAttachment(runtime, {
-      blobId,
-      fingerprint: owner.fingerprint,
-      request: bind.request,
-      sessionId: "test-session",
-      userId: owner.userId,
-    }),
+    bindMutationForTest({ blobId, owner, request: bind.request }),
   ).rejects.toMatchObject({
     message: "container key wrap is not justified by its manifest",
     status: 409,
