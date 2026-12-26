@@ -7,7 +7,8 @@ provides one device-first scope for reads, writes, and reconciliation. The
 [document](../../glossary/content.md#document) list render synchronously from
 local encrypted SQLite (OPFS in browsers and the non-native Capacitor browser
 dev shell; native Rust `SQLite3MultipleCiphers` via `libtearleads_native` on
-Electrobun desktop, native Capacitor iOS and Android, and CLI), ordinary
+Electrobun desktop and native Capacitor iOS and Android, and via
+`tearleads-host` / `tearleads-sqlite` on the standalone CLI), ordinary
 container writes commit locally and queue durable sync, and remote
 reconciliation patches the same state in the background.
 

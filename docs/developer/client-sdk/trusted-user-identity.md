@@ -245,17 +245,19 @@ otherwise), so an `observed` key never becomes a link that a recipient would
 pin as `link`.
 
 [`verifyEngineIdentityLink`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
-fetches through the identity endpoint, checks both keys and the bundle
-fingerprint, and then inserts or raises the global `link` pin (superseding any
-conflicting unverified `observed` pin). Foreign services fail before fetching;
-mismatches against the link or against an existing verified (`link`/`self`) pin
-fail without changing pins.
+answers locally from a matching cached `link`/`self` pin or fetches through the
+identity endpoint, checks both keys and the bundle fingerprint, and then inserts
+or raises the global `link` pin (superseding any conflicting unverified
+`observed` pin). Foreign services fail before fetching; mismatches against the
+link or against an existing verified (`link`/`self`) pin fail without changing
+pins.
 
 [`resolveEngineVerifiedIdentity`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
-returns an existing pin only when its provenance is `link` or `self`, without a
-network lookup (`null` for `observed` or unknown users). In rust-engine mode,
-these workflows from `@tearleads/client-sdk/engine-workflows` are the active
-peer-link surface: `tearleads.userIdentities.verifyLink` is retired, and
+returns the signed-in user's own keys or an existing peer pin only when its
+provenance is `link` or `self`, without an identity-endpoint lookup (`null` for
+`observed` or unknown users). In rust-engine mode, these workflows from
+`@tearleads/client-sdk/engine-workflows` are the active peer-link surface:
+`tearleads.userIdentities.verifyLink` is retired, and
 `tearleads.userIdentities.{createLinkFor,resolveVerified}` return `null` for
 anyone other than the signed-in user. The admission paths build on them:
 
@@ -484,8 +486,9 @@ evidence calls for a direct identity link, never an override of conflicting pins
 The result permits group adds and read, write, and admin shares for existing
 Members. New or disabled Members enrollment still requires the adding device's
 direct `self`/`link` pin. Vouching does not persist chain provenance or raise an
-`observed` pin: `resolveVerified` and `createLinkFor` remain direct-pin-only and
-return `null` for a chain-admitted user without such a pin.
+`observed` pin: `resolveEngineVerifiedIdentity` and
+`createEngineIdentityLinkForUser` remain direct-pin-only and return `null` for
+a chain-admitted user without such a pin.
 
 This is transitive trust in administrators, including their mistakes or
 malice. An authenticated admin can vouch for a false identity, and later

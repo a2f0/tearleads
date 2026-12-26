@@ -120,9 +120,9 @@ This is what it checks before it uses such keys, and what stays open.
 - **Explicit trust boundaries:** Roster vouching trusts every vouching
   administrator — a careless or malicious authenticated admin can introduce a
   false binding that later admissions trust. Chain admission neither upgrades
-  pin provenance nor enables `resolveVerified` or `createLinkFor`, and adds no
-  anchor-exchange protocol, cold-start rollback protection, or fork
-  consistency. Deliver links through an authenticated channel; neither
-  mechanism proves revocation, freshness, or global consistency. A backup can
-  bring identities that this device has not seen, but only as `observed` ones,
-  which admit nobody.
+  pin provenance nor enables `resolveEngineVerifiedIdentity` or
+  `createEngineIdentityLinkForUser`, and adds no anchor-exchange protocol,
+  cold-start rollback protection, or fork consistency. Deliver links through an
+  authenticated channel; neither mechanism proves revocation, freshness, or
+  global consistency. A backup can bring identities that this device has not
+  seen, but only as `observed` ones, which admit nobody.
