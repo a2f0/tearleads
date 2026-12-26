@@ -80,7 +80,8 @@ function deleteVaultEntry(vaults: VaultMap, dbName: string): void {
  * client and opening the same `dbName` again reads what the first one wrote,
  * as a restart, a lock or an identity switch does, until
  * `deleteEngineDatabase` or `clearInMemoryTestEngineVaults()` removes it.
- * Factories sharing a `namespace` share their vaults, which are reopenable.
+ * Factories sharing a `namespace` share their vaults, which are reopenable by
+ * default unless `reopenable: false` is passed.
  */
 export function createInMemoryEngineClientFactory(options?: {
   readonly allowLocalSeeding?: boolean | undefined;

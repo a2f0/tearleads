@@ -15,6 +15,7 @@ import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import {
   renderLifecyclePane,
   waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
@@ -261,7 +262,7 @@ test(
     );
     const ann = { firstName: "Ann", lastName: "Friend", nickname: "Ann" };
     await createPaneCustomContact(install.pane, ann);
-    await waitForLifecycleQuiet();
+    await waitForLifecycleSettled();
     await goOnline();
     await clickSignIn(install, "Add This Device");
     await expectOneAccount(install, closed, ["Ann", "Bob"]);

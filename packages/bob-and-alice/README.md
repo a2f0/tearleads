@@ -75,19 +75,29 @@ can only do and observe what a deployed client could.
 
 Every device runs the engine in `tearleads-native`, the library
 `@tearleads/core` builds into `packages/core/pkg/native`, loaded in-process.
-Its database is a ChaCha20-encrypted SQLite file and its blobs are files, in
-a temporary directory of the device's own, named for the test process: a
-restart reopens them, and disposing the device removes them once its engine
-has closed. A device no scenario disposed, or whose engine was still closing
-when the run ended, leaves its directory behind, since Bun's test runner ends
-a process without running its exit handlers; the next process to open a
-device removes the directories of processes that are gone. A device fails to
-open when the library is missing; nothing falls back to another host.
+By default, native devices use an in-memory SQLite database and memory blob
+store (`openNativeMemoryEngine`), which runs the exact same Rust engine command
+bus while skipping per-device ChaCha20 key derivation and disk journal fsyncs.
+In-memory devices refuse `restart`/`reload` and raw `DeviceSql` inspection
+loudly so scenarios cannot accidentally depend on missing persistence.
 
-The engine holds the only connection the native library opens on a device's
-database file. The harness reads what a device stored, and forges or relays
-rows in its outgoing queue, through a second native connection that attaches
-the same file under the same key
+Scenarios that restart or reload devices, or inspect or tamper with raw
+`DeviceSql`, opt into persistent ChaCha20-encrypted SQLite files and disk blob
+directories (`openNativePersistentEngine`) either per device/world via
+`{ persistent: true }` or across a file or `describe` block via
+`keepPersistentDeviceBacking(reason)`. Each persistent device owns a temporary
+directory named for the test process: a restart reopens it, and disposing the
+device removes it once its engine has closed. A persistent device no scenario
+disposed, or whose engine was still closing when the run ended, leaves its
+directory behind, since Bun's test runner ends a process without running its
+exit handlers; the next process to open a persistent device removes the
+directories of processes that are gone. A device fails to open when the library
+is missing; nothing falls back to another host.
+
+The engine holds the only connection the native library opens on a persistent
+device's database file. The harness reads what a device stored, and forges or
+relays rows in its outgoing queue, through a second native connection that
+attaches the same file under the same key
 ([`engineDeviceNativeStorage.ts`](src/harness/engineDeviceNativeStorage.ts)).
 Such a read fails the scenario when its SQL fails; only a device whose
 storage is closed reads as empty.

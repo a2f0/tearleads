@@ -178,6 +178,7 @@ export async function openDeviceRuntime(input: {
   readonly label: string;
   readonly online?: boolean | undefined;
   readonly origin: string;
+  readonly persistent?: boolean | undefined;
 }): Promise<{
   readonly engine: EngineClient;
   readonly sdk: Tearleads;
@@ -191,6 +192,7 @@ export async function openDeviceRuntime(input: {
     label,
     online = true,
     origin,
+    persistent = false,
   } = input;
   const storage =
     existing ??
@@ -200,6 +202,7 @@ export async function openDeviceRuntime(input: {
       (upstream) => new DeviceTransport(upstream, label),
       undefined,
       fastLaneBackoff,
+      persistent,
     );
   let engine!: EngineClient;
   let shell!: Tearleads;

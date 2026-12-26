@@ -199,7 +199,7 @@ test("an attachment bind racing a peer edit retries at a version covering both",
 // device's citation, and a reader verifies them from the writer's device chain.
 test("an enrolled install binds and detaches an attachment under its device key", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
   const root = world.root(alice);

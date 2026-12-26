@@ -15,7 +15,7 @@ test("gap (#3625): an account registered after the backup point cannot sign in",
   world = await World.create();
   await world.register("alice");
   const backup = await snapshotDatabase();
-  const carol = await world.register("carol");
+  const carol = await world.register("carol", { persistent: true });
   await restoreDatabase(backup);
 
   await expect(world.restartDevice(carol)).rejects.toThrow(

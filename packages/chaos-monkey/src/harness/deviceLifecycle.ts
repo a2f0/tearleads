@@ -11,8 +11,9 @@ export async function pairSeedlessDevice(
   user: User,
   approver: Device,
   label: string,
+  options?: { readonly persistent?: boolean },
 ): Promise<{ readonly device: Device; readonly deviceId: string }> {
-  const device = await world.openBlankDevice(label);
+  const device = await world.openBlankDevice(label, undefined, options);
   try {
     const started = await device.sdk.devices.startPairing();
     if (started.status !== "started") {

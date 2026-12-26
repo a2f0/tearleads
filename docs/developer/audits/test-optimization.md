@@ -88,8 +88,13 @@ Some of that cost is deliberate:
   `importPeerIntoRoster`, `addPeerToAdminsGroup`, and
   [`shareContainerWithGroup`](../../../packages/app/test/helpers/dual-pane/dualPaneSharingKit.tsx)
   use it and assert the result, so a stall fails at the step that caused it.
-  `waitForLifecycleQuiet` waits for one quiet span in slices of 50 ms, through
-  `waitForAppTestRuntimeQuiet`. Other call sites wrap
+  `waitForLifecycleQuiet` waits for one 500 ms quiet span in slices of 50 ms,
+  through `waitForAppTestRuntimeQuiet`, spanning the 250 ms bootstrap and
+  provisioned-pull polls before request-count, request-volume, absence, or
+  UI-stability assertions. `waitForLifecycleSettled` uses the same sliced wait
+  with a 50 ms span for intermediate setup and teardown transitions whose next
+  step awaits a positive condition; never use it before absence or stability
+  checks. Other call sites wrap
   `waitForAppTestRuntimeToSettle` in one `act` scope; a stall there shows up as
   `App runtime settle timed out` in the app log.
 - **Sign a single successor in-process.**
@@ -222,6 +227,18 @@ Some of that cost is deliberate:
 
   `PaneRestartRequestVolume` reads SQL beside its live engine and stays on the
   WASM engine.
+- **Default `bob-and-alice` native vaults to in-memory SQLite.**
+  [`engineDeviceStorage.ts`](../../../packages/bob-and-alice/src/harness/engineDeviceStorage.ts)
+  opens each native device on `openNativeMemoryEngine` unless the device, world,
+  or file opts into ChaCha20 file-backed vaults via `{ persistent: true }` or
+  `keepPersistentDeviceBacking(reason)`. In-memory devices run the same Rust
+  engine command bus and report security incidents via
+  `listSecurityIncidents()`, while refusing `restart`/`reload` and raw
+  `DeviceSql` loudly so scenarios cannot silently drop persistence coverage.
+  Across 7 non-restarting baseline scenarios measured sequentially locally on
+  macOS, wall time dropped from 190.6 s to 160.3 s (-15.9%; `manyRotations`
+  31.2 s to 18.8 s, `rosterVouchedShare` 25.4 s to 19.1 s,
+  `writeAccessRecovery` 28.7 s to 23.9 s) and system CPU dropped 41%.
 
 ## Balance shards by measured time
 
@@ -352,6 +369,19 @@ bug the test correctly detected.
   first. Workerd's alarm runs on the real clock, so the test passes an absolute
   `checkAt`, and an attempt whose eviction ends after it retries with a longer
   delay instead of asserting.
+- [`folderChangedMeanwhile.test.ts`](../../../packages/bob-and-alice/src/scenarios/folderChangedMeanwhile.test.ts)
+  failed `Test (bob-and-alice 1/2)` on `main` (run `51945340869`) and on PRs
+  #4470 and #4475 with `Timed out waiting for the folder's new name`.
+  `phone.holdFolder(shelf.id)` returns once the parent-lane listing inserts the
+  container row, before `phone` has pulled `shelf`'s `container-metadata`
+  document (`"Shelf"`). Renaming immediately writes `"Board"` at Loro Lamport 0
+  concurrently with `"Shelf"`, so LWW tie-breaking lets `"Shelf"` win whenever
+  `laptop`'s peer ID exceeds `phone`'s (widening the race with a temporary 503
+  on the metadata pull reproduced `laptop="Shelf"` / `phone="Shelf"` directly).
+  Both `folderChangedMeanwhile.test.ts` and
+  [`restoredBackupKeepsReading.test.ts`](../../../packages/bob-and-alice/src/scenarios/restoredBackupKeepsReading.test.ts)
+  now await `readFolderName` matching the initial name before calling
+  `renameContainer` so the rename causally descends from the initial name.
 
 ## API test timeout
 

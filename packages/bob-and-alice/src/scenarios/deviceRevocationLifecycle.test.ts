@@ -2,9 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { unwrapDek } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "restarts enrolled devices and inspects heldSecrets via SQL",
+);
 
 let world: World | null = null;
 /**

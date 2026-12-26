@@ -1,8 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import { type User, World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "reloads devices across folder and document key renewals",
+);
 
 let world: World | null = null;
 afterEach(() => {
