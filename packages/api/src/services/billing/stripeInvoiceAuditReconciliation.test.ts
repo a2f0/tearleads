@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  DEFAULT_INVOICE_PERIOD_END,
+  DEFAULT_INVOICE_PERIOD_START,
   deliverStripeInvoiceWebhook,
   readInvoiceEventsByInvoice,
   readInvoiceEventsByOrg,
@@ -168,19 +170,22 @@ test("a compatible audit redelivery completes association after a partial failur
   const organizationId = crypto.randomUUID();
   const firstItemId = `si_${organizationId}_first`;
   const matchedItemId = `si_${organizationId}_matched`;
-  const seeded = await seedStripeInvoiceAuditOrg({
+  const {
+    invoiceId,
+    subscription: firstSubscription,
+    subscriptionId,
+  } = await seedStripeInvoiceAuditOrg({
     organizationId,
     quantity: 3,
     subscriptionItemId: firstItemId,
   });
-  const { invoiceId, subscription: firstSubscription, subscriptionId } = seeded;
   const matchedSubscription = stripeSubscriptionBody(
     3,
-    1_783_036_800,
-    1_785_715_200,
+    DEFAULT_INVOICE_PERIOD_START,
+    DEFAULT_INVOICE_PERIOD_END,
     subscriptionId,
     matchedItemId,
-    seeded.organizationId,
+    organizationId,
   );
   const event = paidInvoiceEvent({
     amountPaid: 1_497,
@@ -194,7 +199,7 @@ test("a compatible audit redelivery completes association after a partial failur
   }
   event.data.object.lines.data = [
     { ...templateLine, subscription_item: matchedItemId },
-    { ...templateLine, subscription_item: `si_${seeded.organizationId}_other` },
+    { ...templateLine, subscription_item: `si_${organizationId}_other` },
   ];
 
   await expect(
@@ -216,13 +221,13 @@ test("a compatible audit redelivery completes association after a partial failur
     expect(outcome).toEqual({
       status: "associated",
       subscriptionId,
-      organizationId: seeded.organizationId,
+      organizationId,
     });
     expect(warningSpy).toHaveBeenCalledWith(
       "Compatible Stripe invoice audit redelivery differs; preserving the first snapshot and continuing fulfillment",
       {
         invoiceId,
-        organizationId: seeded.organizationId,
+        organizationId,
         providerEventId: `evt_${invoiceId}`,
       },
     );
@@ -234,7 +239,7 @@ test("a compatible audit redelivery completes association after a partial failur
     totalAmount: 1_497,
     unitAmount: null,
   });
-  expect(await readStripeSeatRow(seeded.organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     appliedPaidCapacity: 5,
     subscriptionItemId: matchedItemId,
   });

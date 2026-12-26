@@ -32,10 +32,11 @@ beforeAll(() => {
 });
 
 async function expectWebhookOutcome(
-  input: Parameters<typeof webhookBody>[0],
+  input: Parameters<typeof webhookBody>[0] | string,
   outcome: "applied" | "duplicate" | "ignored",
 ) {
-  const response = await postWebhook(webhookBody(input));
+  const payload = typeof input === "string" ? input : webhookBody(input);
+  const response = await postWebhook(payload);
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ received: true, outcome });
 }
@@ -215,15 +216,15 @@ test("a promotional grant can fund an admin's custom organization", async () => 
 test("a duplicate event id is processed only once", async () => {
   const { organizationId, user: admin } = await registerLocalPersonalOrg();
   const eventId = crypto.randomUUID();
-  const input = {
+  const body = webhookBody({
     appUserId: admin.userId,
     eventId,
     organizationId,
-    type: "INITIAL_PURCHASE" as const,
-  };
+    type: "INITIAL_PURCHASE",
+  });
 
-  await expectWebhookOutcome(input, "applied");
-  await expectWebhookOutcome(input, "duplicate");
+  await expectWebhookOutcome(body, "applied");
+  await expectWebhookOutcome(body, "duplicate");
 
   const rows = await db
     .select({ id: revenuecatWebhookEvents.id })

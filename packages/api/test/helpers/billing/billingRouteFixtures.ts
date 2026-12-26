@@ -9,14 +9,11 @@ import {
   type OrganizationBillingResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { billingAuthHeader } from "../organizationBillingHistory";
 import { registerAndAuthenticateWithOrganization } from "../registerUser";
 
 interface RequestableApp {
   request(path: string, init?: RequestInit): Response | Promise<Response>;
-}
-
-function billingAuthHeader(user: TestUser): { Authorization: string } {
-  return { Authorization: `Bearer ${user.token}` };
 }
 
 export async function registerBillingOrg(): Promise<{
