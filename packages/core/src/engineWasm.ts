@@ -122,6 +122,7 @@ export {
   UnreadablePolicyJournalReason,
   VfsEntryKind,
 } from "./engineProtoClients";
+export { encodeSyncInstallCredentialsRequestProto } from "./engineProtoSyncMappers";
 export type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailCandidate,
@@ -174,7 +175,10 @@ export type {
   EngineRemoteRootAdminInput,
   EngineRemoteTwoFactorInput,
 } from "./engineRemoteWorkflowTypes";
-export { readRpcResponseSyncStatus } from "./engineRpcSyncStatus";
+export {
+  decodeEngineSyncStatusProto,
+  readRpcResponseSyncStatus,
+} from "./engineRpcSyncStatus";
 export type {
   EngineApplyDocumentSessionEditInput,
   EngineCloseDocumentSessionOptions,

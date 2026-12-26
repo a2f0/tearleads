@@ -61,3 +61,57 @@ export function clearStoredPreference(storageKey: string): void {
     // Best-effort, as saving is.
   }
 }
+
+export interface StoredOptInPreference {
+  readonly enabled: () => boolean;
+  readonly refresh: () => void;
+  readonly setEnabled: (enabled: boolean) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+/**
+ * Creates a device-local opt-in boolean preference persisted as
+ * `"enabled" | "disabled"` (defaulting to `false`) that stays in sync across
+ * tabs via `storage` events and supports explicit `refresh()` after a reset.
+ */
+export function createStoredOptInPreference(
+  storageKey: string,
+): StoredOptInPreference {
+  const listeners = new Set<() => void>();
+  const load = () =>
+    loadStoredPreference(storageKey, (stored) => stored === "enabled");
+  let current = load();
+  const update = (next: boolean) => {
+    if (next === current) return;
+    current = next;
+    for (const listener of [...listeners]) listener();
+  };
+  const refresh = () => update(load());
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === storageKey) {
+      refresh();
+    }
+  };
+  const listening = typeof window !== "undefined";
+  return {
+    enabled: () => current,
+    refresh,
+    setEnabled(enabled) {
+      saveStoredPreference(storageKey, enabled ? "enabled" : "disabled");
+      update(enabled);
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      if (listeners.size === 1 && listening) {
+        window.addEventListener("storage", onStorage);
+        refresh();
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && listening) {
+          window.removeEventListener("storage", onStorage);
+        }
+      };
+    },
+  };
+}

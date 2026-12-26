@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { mapSliceRevisionsResponse } from "./engineProtoSliceMappers";
 import { listSliceRevisionsOverWire } from "./engineSliceRevisionsWire";
 import {
@@ -8,6 +8,8 @@ import {
   createEngineProtoClients,
   createEngineWasmHost,
   createEngineWasmWorkerHost,
+  decodeEngineSyncStatusProto,
+  encodeSyncInstallCredentialsRequestProto,
   readRpcResponseSyncStatus,
 } from "./engineWasm";
 import {
@@ -23,6 +25,7 @@ import { PurgeContainerResponseSchema } from "./generated/tearleads/engine/v1/co
 import { RemoteAuthWorkflowResponseSchema } from "./generated/tearleads/engine/v1/remote_pb";
 import { createEngineSliceServiceClient } from "./generated/tearleads/engine/v1/slices_client";
 import {
+  SyncInstallCredentialsRequestSchema,
   SyncStepRequestSchema,
   SyncStepResponseSchema,
 } from "./generated/tearleads/engine/v1/sync_pb";
@@ -31,6 +34,7 @@ import {
   SessionStanding,
   SyncHttpMethod,
   SyncLifecycle,
+  SyncStatusSchema,
 } from "./generated/tearleads/engine/v1/sync_types_pb";
 import {
   GetVersionRequestSchema,
@@ -340,6 +344,43 @@ describe("readRpcResponseSyncStatus", () => {
     expect(
       readRpcResponseSyncStatus(rpcPayload(new Uint8Array(0)), 1),
     ).toBeNull();
+  });
+
+  test("decodeEngineSyncStatusProto and encodeSyncInstallCredentialsRequestProto roundtrip binary protos", () => {
+    const rawStatus = toBinary(
+      SyncStatusSchema,
+      create(SyncStatusSchema, {
+        ...statusWithBody(new Uint8Array([9, 8, 7])),
+        authenticated: true,
+      }),
+    );
+    const decoded = decodeEngineSyncStatusProto(rawStatus);
+    rawStatus.fill(0);
+    expect(decoded.lifecycle).toBe("active");
+    expect(decoded.authenticated).toBe(true);
+    expect(decoded.effects).toHaveLength(1);
+
+    const encodedCreds = encodeSyncInstallCredentialsRequestProto(
+      {
+        author: {
+          organizationId: "org-bg",
+          signerDeviceId: "dev-bg",
+          signerUserId: "user-bg",
+          useEnrolledDeviceSigner: true,
+        },
+        onlyIfMissing: true,
+      },
+      "peer-seed-bg",
+    );
+    const roundtripped = fromBinary(
+      SyncInstallCredentialsRequestSchema,
+      encodedCreds,
+    );
+    expect(roundtripped.runtimePeerSeed).toBe("peer-seed-bg");
+    expect(roundtripped.onlyIfMissing).toBe(true);
+    expect(roundtripped.author?.organizationId).toBe("org-bg");
+    expect(roundtripped.author?.signerDeviceId).toBe("dev-bg");
+    expect(roundtripped.author?.useEnrolledDeviceSigner).toBe(true);
   });
 });
 

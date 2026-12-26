@@ -67,6 +67,13 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).bg-sync.refresh</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).bg-sync.processing</string>
 	</array>
 </dict>
 </plist>
