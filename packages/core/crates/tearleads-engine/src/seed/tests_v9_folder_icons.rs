@@ -14,7 +14,10 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector,
     export_full_history_snapshot,
 };
-use crate::editing::{CONTAINER_METADATA_APP_KIND, set_container_primary_document};
+use crate::editing::{
+    CONTAINER_METADATA_APP_KIND, refresh_container_projection_from_metadata, rename_container,
+    set_container_primary_document,
+};
 use crate::sync::RecordWriter;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
@@ -224,4 +227,135 @@ fn local_seed_backfills_synced_v8_folder_icon_via_container_metadata_crdt() {
         read_meta_string(&mut db, &family_id, "icon").as_deref(),
         Some("theme:users")
     );
+}
+
+#[test]
+fn local_seed_folder_icon_survives_rename_and_projection_refresh() {
+    let dir = TempTestDir::new("seed-v9-icon-survives-rename");
+    let mut db = open_chacha_db(&dir, "icon-rename.db", 86);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [46_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+
+    let mut source = build_v9_showcase_source();
+    let input = local_v9_input(&key, "device-seed-icon-rename");
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+
+    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
+    let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
+    let writer = RecordWriter {
+        peer_id: 86,
+        new_row_salt: None,
+    };
+    let mut rng = TestRng(86);
+
+    // Renaming a newly seeded folder and one with primaryDocument must preserve their icons.
+    let renamed_fam = rename_container(
+        &mut db,
+        &mut rng,
+        &family_id,
+        "Family Renamed",
+        &writer,
+        "2026-04-02T00:00:00.000Z",
+    )
+    .unwrap();
+    assert_eq!(renamed_fam.icon.as_deref(), Some("theme:users"));
+    let renamed_mom = rename_container(
+        &mut db,
+        &mut rng,
+        &mom_id,
+        "Mom Care",
+        &writer,
+        "2026-04-02T00:00:00.000Z",
+    )
+    .unwrap();
+    assert_eq!(renamed_mom.icon.as_deref(), Some("theme:user"));
+    assert!(
+        read_meta_string(&mut db, &mom_id, "primaryDocumentId").is_some(),
+        "primaryDocumentId must survive rename"
+    );
+
+    let _ = refresh_container_projection_from_metadata(
+        &mut db,
+        &family_id,
+        86,
+        "2026-04-03T00:00:00.000Z",
+    )
+    .unwrap();
+    assert_eq!(
+        get_container(&mut db, &family_id)
+            .unwrap()
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("theme:users")
+    );
+    let _ = refresh_container_projection_from_metadata(
+        &mut db,
+        &mom_id,
+        86,
+        "2026-04-03T00:00:00.000Z",
+    )
+    .unwrap();
+    assert_eq!(
+        get_container(&mut db, &mom_id)
+            .unwrap()
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("theme:user")
+    );
+}
+
+#[test]
+fn local_seed_v8_backfilled_icon_survives_rename() {
+    let dir = TempTestDir::new("seed-v9-local-v8-backfill-rename");
+    let mut db = open_chacha_db(&dir, "local-v8-backfill.db", 87);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [46_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
+    upsert_container(
+        &mut db,
+        &ContainerRecord {
+            id: family_id.clone(),
+            organization_id: "org-1".to_owned(),
+            parent_id: Some("root-1".to_owned()),
+            system_slot: None,
+            metadata_document_id: None,
+            effective_access_level: "admin".to_owned(),
+            display_name: Some("Family".to_owned()),
+            icon: None,
+            root_lane_member: false,
+            local_created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+            local_updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+            server_created_at: None,
+            server_updated_at: None,
+        },
+    )
+    .unwrap();
+    let mut source = build_v9_showcase_source();
+    let input = local_v9_input(&key, "device-seed-icon-rename");
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    let writer = RecordWriter {
+        peer_id: 87,
+        new_row_salt: None,
+    };
+    let mut rng = TestRng(87);
+    let renamed_v8 = rename_container(
+        &mut db,
+        &mut rng,
+        &family_id,
+        "Household",
+        &writer,
+        "2026-04-02T00:00:00.000Z",
+    )
+    .unwrap();
+    assert_eq!(renamed_v8.icon.as_deref(), Some("theme:users"));
 }

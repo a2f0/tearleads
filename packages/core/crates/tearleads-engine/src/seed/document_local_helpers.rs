@@ -4,15 +4,16 @@ use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::containers::{
-    ContainerRecord, get_container, list_child_containers, upsert_container,
-};
+use tearleads_client::repos::containers::{get_container, list_child_containers};
 
 use crate::crdt::document_shape::{
     DocumentRowAttribution, list_document_rows, read_document_text, read_raw_structured_fields,
     set_document_text, upsert_document_row, write_structured_fields,
 };
-use crate::editing::{CONTAINER_METADATA_APP_KIND, set_container_icon};
+use crate::editing::{
+    CONTAINER_METADATA_APP_KIND, CreateChildContainerInput, create_child_container,
+    set_container_icon,
+};
 use crate::sync::resolve_record_writer;
 
 use super::SeedError;
@@ -96,40 +97,33 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 continue;
             }
             if existing.icon.is_none() && folder.icon.is_some() {
-                if existing.metadata_document_id.is_some() {
-                    let mut rng = SeedDeterministicRng::new(
-                        signing_private_key,
-                        "folder-icon",
-                        &folder_id,
-                        timestamp_iso,
-                    );
-                    let writer = resolve_record_writer(
-                        storage,
-                        &mut rng,
-                        CONTAINER_METADATA_APP_KIND,
-                        &folder_id,
-                        &rt_seed,
-                        Some(writer_user_id),
-                    )?;
-                    let _ = set_container_icon(
-                        storage,
-                        &mut rng,
-                        &folder_id,
-                        folder.icon.as_deref(),
-                        &writer,
-                        timestamp_iso,
-                    )
-                    .map_err(|err| {
-                        SeedError::InvalidSpec(format!(
-                            "failed to backfill synced folder icon for {folder_id}: {err}"
-                        ))
-                    })?;
-                } else {
-                    let mut updated = existing.clone();
-                    updated.icon.clone_from(&folder.icon);
-                    timestamp_iso.clone_into(&mut updated.local_updated_at);
-                    upsert_container(storage, &updated)?;
-                }
+                let mut rng = SeedDeterministicRng::new(
+                    signing_private_key,
+                    "folder-icon",
+                    &folder_id,
+                    timestamp_iso,
+                );
+                let writer = resolve_record_writer(
+                    storage,
+                    &mut rng,
+                    CONTAINER_METADATA_APP_KIND,
+                    &folder_id,
+                    &rt_seed,
+                    Some(writer_user_id),
+                )?;
+                let _ = set_container_icon(
+                    storage,
+                    &mut rng,
+                    &folder_id,
+                    folder.icon.as_deref(),
+                    &writer,
+                    timestamp_iso,
+                )
+                .map_err(|err| {
+                    SeedError::InvalidSpec(format!(
+                        "failed to backfill folder icon for {folder_id}: {err}"
+                    ))
+                })?;
             }
             report.existing += 1;
         } else {
@@ -138,24 +132,32 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 siblings.iter().filter_map(|c| c.display_name.clone()),
             );
             let display_name = unique_folder_name(&folder.name, &sibling_names);
-            upsert_container(
+            let mut rng = SeedDeterministicRng::new(
+                signing_private_key,
+                "folder-create",
+                &folder_id,
+                timestamp_iso,
+            );
+            let _ = create_child_container(
                 storage,
-                &ContainerRecord {
-                    id: folder_id.clone(),
-                    organization_id: organization_id.to_owned(),
-                    parent_id: Some(parent_id.to_owned()),
+                &mut rng,
+                &CreateChildContainerInput {
+                    parent_id,
+                    organization_id: Some(organization_id),
+                    name: &display_name,
+                    icon: folder.icon.as_deref(),
                     system_slot: None,
-                    metadata_document_id: None,
-                    effective_access_level: "admin".to_owned(),
-                    display_name: Some(display_name),
-                    icon: folder.icon.clone(),
-                    root_lane_member: false,
-                    local_created_at: timestamp_iso.to_owned(),
-                    local_updated_at: timestamp_iso.to_owned(),
-                    server_created_at: None,
-                    server_updated_at: None,
+                    container_id: Some(&folder_id),
+                    defer_remote_sync: true,
+                    await_parent_listing: false,
+                    runtime_seed: &rt_seed,
+                    user_id: Some(writer_user_id),
+                    now_iso: timestamp_iso,
                 },
-            )?;
+            )
+            .map_err(|err| {
+                SeedError::InvalidSpec(format!("failed to create seeded folder {folder_id}: {err}"))
+            })?;
             report.created += 1;
         }
         report

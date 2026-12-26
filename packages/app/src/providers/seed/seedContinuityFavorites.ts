@@ -14,31 +14,39 @@ import {
   loadLocalFavorites,
   saveLocalFavorites,
 } from "../../stores/favorites/localFavoritesStorage";
+import {
+  loadStoredPreference,
+  saveStoredPreference,
+} from "../../utils/storedPreference";
 
 const CONTINUITY_NAMESPACE = "tearleads.continuity";
 const utf8Encoder = new TextEncoder();
 
-function readSeededFavoritesMarker(markerKey: string): string | null {
+function parseSeededFavoritesMarkers(stored: string | null): string[] {
+  if (!stored) return [];
   try {
-    return typeof localStorage === "undefined"
-      ? null
-      : localStorage.getItem(markerKey);
-  } catch {
-    return null;
-  }
-}
-
-function writeSeededFavoritesMarker(
-  markerKey: string,
-  datasetSha256: string,
-): void {
-  try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(markerKey, datasetSha256);
+    const parsed: unknown = JSON.parse(stored);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((v): v is string => typeof v === "string");
     }
   } catch {
-    // Best-effort persistence in restricted storage environments.
+    // Legacy single-string marker value before per-root array storage.
+    return [stored];
   }
+  return [];
+}
+
+function readSeededFavoritesMarkers(markerKey: string): string[] {
+  return loadStoredPreference(markerKey, parseSeededFavoritesMarkers);
+}
+
+function recordSeededFavoritesMarker(
+  markerKey: string,
+  markerValue: string,
+): void {
+  const existing = readSeededFavoritesMarkers(markerKey);
+  if (existing.includes(markerValue)) return;
+  saveStoredPreference(markerKey, JSON.stringify([...existing, markerValue]));
 }
 
 async function deriveSeedLocalId(
@@ -182,12 +190,12 @@ export async function seedLocalContinuityFavorites(input: {
 }): Promise<number> {
   const markerKey = getSeededFavoritesMarkerKey(input.signingFingerprint);
   const markerValue = `${input.rootId}:${input.datasetSha256}`;
-  if (readSeededFavoritesMarker(markerKey) === markerValue) {
+  if (readSeededFavoritesMarkers(markerKey).includes(markerValue)) {
     return 0;
   }
   const targets = await collectContinuityFavoriteTargets(input);
   if (targets.length === 0) {
-    writeSeededFavoritesMarker(markerKey, markerValue);
+    recordSeededFavoritesMarker(markerKey, markerValue);
     return 0;
   }
   const storageKey = getFavoritesStorageKey(input.signingFingerprint);
@@ -200,6 +208,6 @@ export async function seedLocalContinuityFavorites(input: {
   if (next.length !== existing.length) {
     saveLocalFavorites(storageKey, next);
   }
-  writeSeededFavoritesMarker(markerKey, markerValue);
+  recordSeededFavoritesMarker(markerKey, markerValue);
   return next.length - existing.length;
 }

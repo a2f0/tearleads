@@ -131,7 +131,10 @@ describe("seedContinuityFavorites", () => {
     expect(await runSeed("2026-10-04T00:00:00.000Z")).toBe(6);
     expect(loadLocalFavorites(storageKey)).toHaveLength(6);
 
-    // Seeding a different rootId for the same identity adds that root's favorites.
+    // Seeding root B, then re-seeding root A after removing a root-A favorite,
+    // must keep root A's removed favorite unpinned.
+    const rootAFavs = loadLocalFavorites(storageKey);
+    saveLocalFavorites(storageKey, rootAFavs.slice(1));
     expect(
       await seedLocalContinuityFavorites({
         datasetSha256: DATASET_SHA,
@@ -142,5 +145,7 @@ describe("seedContinuityFavorites", () => {
         spec: SPEC,
       }),
     ).toBe(6);
+    expect(await runSeed("2026-10-06T00:00:00.000Z")).toBe(0);
+    expect(loadLocalFavorites(storageKey)).toHaveLength(11);
   });
 });
