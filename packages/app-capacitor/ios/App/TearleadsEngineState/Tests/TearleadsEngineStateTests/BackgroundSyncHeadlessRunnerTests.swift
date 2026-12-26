@@ -27,6 +27,7 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
     private func makeRunner(
         label: String,
         backend: StubEngineBackend = StubEngineBackend(),
+        keychain: StubKeychainStore = StubKeychainStore(),
         hasForeground: @escaping () -> Bool = { false },
         foregroundHandles: @escaping () -> [UInt64] = { [] }
     ) -> (URL, BackgroundSyncStore, StubEngineBackend, BackgroundSyncHeadlessRunner) {
@@ -34,7 +35,7 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         let bgDir = tempRoot.appendingPathComponent("bg-sync-\(label)", isDirectory: true)
         let keystore = TearleadsNativeKeystore(
             service: "com.tearleads.test.runner.\(label)",
-            store: StubKeychainStore()
+            store: keychain
         )
         let store = BackgroundSyncStore(bgSyncDir: bgDir, keystore: keystore)
         let runner = BackgroundSyncHeadlessRunner(
@@ -119,6 +120,28 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         XCTAssertEqual(afterClear.outcome, .settled)
         XCTAssertFalse(afterClear.renewedTokenPersisted)
         XCTAssertFalse(store.hasProfile())
+
+        // Corrupt on-disk envelope reports .offlineOrError rather than .skipped.
+        let bgDir = tempRoot.appendingPathComponent("bg-sync-cold", isDirectory: true)
+        try FileManager.default.createDirectory(at: bgDir, withIntermediateDirectories: true)
+        try Data("not-json".utf8).write(to: bgDir.appendingPathComponent("profile.sealed"))
+        XCTAssertEqual(
+            runner.runHeadlessColdStart(taskKind: .refresh).outcome,
+            .offlineOrError
+        )
+    }
+
+    func testColdStartReportsErrorWhenKeychainLoadFails() throws {
+        let keychain = StubKeychainStore()
+        let (engineDir, store, backend, runner) = makeRunner(label: "keychain-err", keychain: keychain)
+        let profile = makeTestBackgroundSyncProfile()
+        try seedExistingVault(engineDir: engineDir, dbName: profile.dbName)
+        try store.save(profile)
+
+        keychain.readError = TearleadsEngineStorageError.io("iOS Keychain locked")
+        let summary = runner.runHeadlessColdStart(taskKind: .refresh)
+        XCTAssertEqual(summary.outcome, .offlineOrError)
+        XCTAssertTrue(backend.openedPersistent.isEmpty)
     }
 
     func testCancelBetweenHandleOpenAndRunAndStickyCancelRetry() throws {

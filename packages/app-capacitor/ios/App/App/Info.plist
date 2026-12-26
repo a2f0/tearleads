@@ -33,7 +33,7 @@
 	<string>LaunchScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>armv7</string>
+		<string>arm64</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
@@ -52,8 +52,6 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Unlock your database with Face ID or Touch ID</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan recovery QR codes and capture photos for contact avatars</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
