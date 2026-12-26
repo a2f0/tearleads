@@ -14,6 +14,7 @@ import {
 } from "@testing-library/react";
 import { useEffect, useRef } from "react";
 import {
+  MiniAppImageViewer,
   MiniAppModalBackdrop,
   MiniAppModalPanel,
   useModalEscapeAndFocusRestore,
@@ -227,4 +228,109 @@ test("Tab from an open window menu, titlebar, or routed nav rail is not hijacked
   act(() => coveredButton.focus());
   expect(dispatchBubblingTab(coveredButton).defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(previewClose);
+});
+
+test("Escape closes a focused image viewer in window B without dismissing a section modal in window A", () => {
+  let modalCloses = 0;
+  let viewerCloses = 0;
+
+  function WindowAModal() {
+    const firstRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(() => {
+      modalCloses += 1;
+    }, firstRef);
+    return (
+      <MiniAppModalBackdrop role="presentation">
+        <MiniAppModalPanel
+          aria-label="Window A modal"
+          aria-modal="true"
+          role="dialog"
+        >
+          <button ref={firstRef} type="button">
+            Modal A button
+          </button>
+        </MiniAppModalPanel>
+      </MiniAppModalBackdrop>
+    );
+  }
+
+  function WindowBViewer() {
+    return (
+      <MiniAppImageViewer
+        label="window-b.png"
+        onClose={() => {
+          viewerCloses += 1;
+        }}
+        url="blob:window-b"
+      />
+    );
+  }
+
+  function TwoWindowsModalAndViewer() {
+    const { windows } = useWindowStateData();
+    const { create } = useWindowActions();
+    useEffect(() => {
+      create("Window A", 0, 0, WindowAModal);
+      create("Window B", 40, 40, WindowBViewer);
+    }, [create]);
+    return (
+      <div>
+        {windows.map((entry) => (
+          <Window key={entry.id} windowId={entry.id} />
+        ))}
+      </div>
+    );
+  }
+
+  const view = render(
+    <WindowStateProvider>
+      <TwoWindowsModalAndViewer />
+    </WindowStateProvider>,
+  );
+
+  const viewerClose = view.getByRole("button", { name: "Close" });
+  expect(document.activeElement).toBe(viewerClose);
+
+  act(() => {
+    viewerClose.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key: "Escape",
+      }),
+    );
+  });
+
+  expect(viewerCloses).toBe(1);
+  expect(modalCloses).toBe(0);
+});
+
+test("screen image viewer yields body-fallback Tab when a registered modal is open", () => {
+  function ModalOverViewer() {
+    const buttonRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(() => undefined, buttonRef);
+    return (
+      <>
+        <MiniAppImageViewer
+          label="photo.png"
+          onClose={() => undefined}
+          url="blob:photo"
+        />
+        <div aria-modal="true" role="dialog">
+          <button ref={buttonRef} type="button">
+            Modal action
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  const view = render(<ModalOverViewer />);
+  const modalAction = view.getByRole("button", { name: "Modal action" });
+  act(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+  const tabEvent = dispatchBubblingTab(document.body);
+  expect(tabEvent.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(modalAction);
 });

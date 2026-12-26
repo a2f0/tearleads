@@ -20,7 +20,11 @@ import {
 } from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppImageViewer.css";
-import { isPlainTabKey, trapTabInDialog } from "./modalFocusTrap";
+import {
+  isDocumentFallbackFocus,
+  isPlainTabKey,
+  trapTabInDialog,
+} from "./modalFocusTrap";
 import { OVERLAY_POPUP_SELECTOR } from "./tabbableElements";
 import { useImageViewerState } from "./useImageViewerState";
 import { hasRegisteredModalDialog } from "./useModalEscapeAndFocusRestore";
@@ -127,6 +131,7 @@ function isTopmostScreenImageViewer(viewer: HTMLElement): boolean {
 
 function shouldTrapImageViewerTab(
   viewer: HTMLElement,
+  hostElement: HTMLElement,
   hostKind: ImageViewerHostKind,
 ): boolean {
   if (hostKind === "window") {
@@ -136,11 +141,14 @@ function shouldTrapImageViewerTab(
   if (viewer.contains(active)) {
     return true;
   }
-  if (hostKind !== "screen" || hasRegisteredModalDialog()) {
+  if (hasRegisteredModalDialog()) {
     return false;
   }
   if (active instanceof Element && active.closest(OVERLAY_POPUP_SELECTOR)) {
     return false;
+  }
+  if (hostKind === "pane") {
+    return isDocumentFallbackFocus(active) || hostElement.contains(active);
   }
   return isTopmostScreenImageViewer(viewer);
 }
@@ -155,19 +163,21 @@ function useImageViewerDismissal(params: {
   viewerRef: RefObject<HTMLDivElement | null>;
 }) {
   const { closeButtonRef, host, onClose, viewerRef } = params;
+  const hostElement = host.element;
+  const hostKind = host.kind;
 
   useEffect(() => {
     function handleTabCapture(event: KeyboardEvent) {
       const viewer = viewerRef.current;
       if (
         !viewer ||
-        host.kind !== "screen" ||
+        hostKind === "window" ||
         !isPlainTabKey(event) ||
         viewer.contains(document.activeElement)
       ) {
         return;
       }
-      if (shouldTrapImageViewerTab(viewer, host.kind)) {
+      if (shouldTrapImageViewerTab(viewer, hostElement, hostKind)) {
         trapTabInDialog(viewer, event);
         if (event.defaultPrevented) {
           event.stopPropagation();
@@ -184,7 +194,10 @@ function useImageViewerDismissal(params: {
         onClose();
         return;
       }
-      if (isPlainTabKey(event) && shouldTrapImageViewerTab(viewer, host.kind)) {
+      if (
+        isPlainTabKey(event) &&
+        shouldTrapImageViewerTab(viewer, hostElement, hostKind)
+      ) {
         trapTabInDialog(viewer, event);
       }
     }
@@ -194,7 +207,7 @@ function useImageViewerDismissal(params: {
       document.removeEventListener("keydown", handleTabCapture, true);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [host.kind, onClose, viewerRef]);
+  }, [hostElement, hostKind, onClose, viewerRef]);
 
   // A layout effect, and declared before the toolbar suppression below so it runs
   // first: the control that opened this viewer may be a window toolbar action the

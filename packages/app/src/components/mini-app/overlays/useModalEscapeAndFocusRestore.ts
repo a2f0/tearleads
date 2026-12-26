@@ -1,5 +1,9 @@
 import { type RefObject, useEffect, useEffectEvent } from "react";
-import { isPlainTabKey, trapTabInDialog } from "./modalFocusTrap";
+import {
+  isDocumentFallbackFocus,
+  isPlainTabKey,
+  trapTabInDialog,
+} from "./modalFocusTrap";
 import {
   isElementHiddenOrInert,
   MODAL_DIALOG_SELECTOR,
@@ -28,9 +32,22 @@ function findFocusedModalEntry(): ModalEscapeEntry | undefined {
 }
 
 function findActiveModalTarget(): ModalEscapeEntry | undefined {
-  return (
-    findFocusedModalEntry() ?? modalEscapeStack[modalEscapeStack.length - 1]
-  );
+  const focused = findFocusedModalEntry();
+  if (focused) {
+    return focused;
+  }
+  const active = document.activeElement;
+  if (active instanceof Element && active.closest(OVERLAY_POPUP_SELECTOR)) {
+    return undefined;
+  }
+  for (let index = modalEscapeStack.length - 1; index >= 0; index -= 1) {
+    const entry = modalEscapeStack[index];
+    const dialog = entry?.getDialog() ?? null;
+    if (!dialog || doesModalCoverActiveElement(dialog, active)) {
+      return entry;
+    }
+  }
+  return undefined;
 }
 
 const KEYBOARD_PANE_HOST_SELECTOR = '[data-keyboard-pane-host="true"]';
@@ -44,14 +61,6 @@ function isUsableModalDialog(
     return false;
   }
   return !isElementHiddenOrInert(dialog, dialog.ownerDocument.documentElement);
-}
-
-function isDocumentFallbackFocus(active: Element | null): boolean {
-  return (
-    active === null ||
-    active === document.body ||
-    active === document.documentElement
-  );
 }
 
 function doesModalCoverActiveElement(

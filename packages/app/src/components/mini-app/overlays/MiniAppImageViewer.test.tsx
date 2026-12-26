@@ -5,9 +5,7 @@ import {
   RoutedPaneOverlayHostProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { useRef } from "react";
 import { MiniAppImageViewer } from "./MiniAppImageViewer";
-import { useModalEscapeAndFocusRestore } from "./useModalEscapeAndFocusRestore";
 
 afterEach(cleanup);
 
@@ -433,8 +431,7 @@ function dispatchTab(shiftKey = false): boolean {
   return event.defaultPrevented;
 }
 
-test("modal image viewer traps Tab across screen and pane hosts, yields to modals, and skips windowed mode", () => {
-  // Screen host: wraps inside enabled toolbar buttons and recovers from document.body.
+test("screen image viewer traps Tab inside enabled toolbar buttons and recovers from body", () => {
   const { view } = renderViewer({ onDownload: () => undefined });
   const zoomIn = view.getByRole("button", { name: "Zoom in" });
   const close = view.getByRole("button", { name: "Close" });
@@ -446,45 +443,27 @@ test("modal image viewer traps Tab across screen and pane hosts, yields to modal
   close.blur();
   expect(dispatchTab()).toBe(true);
   expect(document.activeElement).toBe(zoomIn);
+});
 
-  // Screen host yields body-fallback Tab when a registered modal is open.
-  cleanup();
-  function ModalOverViewer() {
-    const buttonRef = useRef<HTMLButtonElement>(null);
-    useModalEscapeAndFocusRestore(() => undefined, buttonRef);
-    const props = {
-      label: "photo.png",
-      onClose: () => undefined,
-      url: "blob:photo",
-    };
-    return (
-      <>
-        <MiniAppImageViewer {...props} />
-        <div aria-modal="true" role="dialog">
-          <button ref={buttonRef} type="button">
-            Modal action
-          </button>
-        </div>
-      </>
-    );
-  }
-  const layered = render(<ModalOverViewer />);
-  (document.activeElement as HTMLElement | null)?.blur();
-  expect(dispatchTab()).toBe(true);
-  expect(document.activeElement).toBe(
-    layered.getByRole("button", { name: "Modal action" }),
-  );
-
-  // Pane host (tablet) traps inside viewer only; windowed host stays non-modal.
-  cleanup();
+test("pane image viewer recovers body and covered-pane Tab while leaving nav rail native", () => {
   const navRail = document.createElement("button");
   document.body.append(navRail);
-  const { pane, view: paneView } = renderRoutedViewer("tablet");
+  const { pane, view } = renderRoutedViewer("tablet");
+  const covered = document.createElement("button");
+  pane.prepend(covered);
+  const zoomIn = view.getByRole("button", { name: "Zoom in" });
+  const close = view.getByRole("button", { name: "Close" });
   try {
     expect(dispatchTab()).toBe(true);
-    expect(document.activeElement).toBe(
-      paneView.getByRole("button", { name: "Zoom in" }),
-    );
+    expect(document.activeElement).toBe(zoomIn);
+    // Focus dropped to body (e.g. after Zoom out disables) or inside covered pane recovers into viewer.
+    zoomIn.blur();
+    expect(dispatchTab(true)).toBe(true);
+    expect(document.activeElement).toBe(close);
+    covered.focus();
+    expect(dispatchTab()).toBe(true);
+    expect(document.activeElement).toBe(zoomIn);
+    // Nav rail outside the pane stays operable.
     navRail.focus();
     expect(dispatchTab()).toBe(false);
     expect(document.activeElement).toBe(navRail);
@@ -492,8 +471,13 @@ test("modal image viewer traps Tab across screen and pane hosts, yields to modal
     pane.remove();
     navRail.remove();
   }
-  cleanup();
+});
+
+test("windowed image viewer is non-modal and leaves Tab native", () => {
   const { overlayHost } = renderWindowedViewer();
-  expect(dispatchTab()).toBe(false);
-  overlayHost.remove();
+  try {
+    expect(dispatchTab()).toBe(false);
+  } finally {
+    overlayHost.remove();
+  }
 });

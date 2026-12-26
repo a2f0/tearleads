@@ -5,6 +5,14 @@ import {
 
 let cancelPendingRecovery: (() => void) | null = null;
 
+export function isDocumentFallbackFocus(active: Element | null): boolean {
+  return (
+    active === null ||
+    active === document.body ||
+    active === document.documentElement
+  );
+}
+
 export function isPlainTabKey(event: KeyboardEvent): boolean {
   return (
     event.key === "Tab" &&
