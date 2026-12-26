@@ -14,7 +14,7 @@ use super::attachments::{
     holds_every_attachment, list_held_slots, parse_document_attachments_list,
     parse_download_descriptor, rejected_binding_key, slots_to_hydrate,
 };
-use super::document_stale_heal_support::req_field;
+use super::executor::projection_org_id;
 use super::executor_authz::build_attachment_document_authorization;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
@@ -335,14 +335,15 @@ impl HydrateAttachmentsStep {
             return Ok(Some(SyncStepProgress::Done(())));
         };
         self.fetching_lost = state.held.lost.get(&slot.slot_id).cloned();
+        let org = Some(state.organization_id.as_str());
         let mut missing =
-            collect_missing_attachment_signer_users(&binding, deps.exec.signer_public_keys());
+            collect_missing_attachment_signer_users(&binding, &deps.exec.signers_for_org(org));
         if !missing.is_empty() {
-            warm_pinned_root_signers_from_storage(deps, &missing)?;
+            warm_pinned_root_signers_from_storage(deps, org, &missing)?;
             missing =
-                collect_missing_attachment_signer_users(&binding, deps.exec.signer_public_keys());
+                collect_missing_attachment_signer_users(&binding, &deps.exec.signers_for_org(org));
         }
-        let warmup = PeerChainWarmupStep::new(missing, warmed_users);
+        let warmup = PeerChainWarmupStep::new_in(org, missing, warmed_users);
         if !warmup.is_empty() {
             self.phase = HydratePhase::WarmSlotPeers {
                 state,
@@ -426,13 +427,9 @@ impl HydrateAttachmentsStep {
             &self.local_id,
             deps.exec.rejected_served_bindings_mut(),
         )?;
-        let state_obj = self
-            .doc_projection
-            .get("documentManifest")
-            .and_then(|m| m.get("state"))
-            .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
-        let organization_id =
-            req_field(state_obj, "organizationId", "documentManifest.state")?.to_owned();
+        let organization_id = projection_org_id(&self.doc_projection)
+            .ok_or_else(|| SyncError::protocol("documentManifest.state missing organizationId"))?
+            .to_owned();
         let pending_slots = slots_to_hydrate(
             &slots,
             &bindings,
@@ -488,7 +485,8 @@ impl HydrateAttachmentsStep {
         slot: &DocumentAttachmentSlotIntent,
         binding: &BlobAttachmentSummaryWire,
     ) -> Result<HttpRequest, SyncError> {
-        super::step_attach_hydrate_download::verify_attachment_binding_and_request_download(
+        use super::step_attach_hydrate_download::verify_attachment_binding_and_request_download as go;
+        go(
             deps,
             &self.document_id,
             &self.doc_projection,

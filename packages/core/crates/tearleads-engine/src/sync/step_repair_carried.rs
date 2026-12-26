@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use super::document_stale_heal_support::req_field;
+use super::executor::container_projection_org_id;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::{StagedGroupPolicyWarmup, persist_warmed_group_policies};
@@ -48,17 +49,22 @@ pub(super) fn plan_carried_rekeys_local<P: StepPorts>(
     unique_ids: &[String],
     served_by_id: &BTreeMap<String, Value>,
 ) -> Result<Vec<ContainerRotationPlan>, SyncError> {
-    let ctx = deps.exec.mutation_context(deps.env.now_iso);
-    plan_served_descendant_rekeys(
-        deps.storage,
-        deps.crypto,
-        deps.rng,
-        primary_plan,
-        unique_ids,
-        served_by_id,
-        &ctx,
-        deps.exec.known_container_keks(),
-    )
+    let author = deps
+        .exec
+        .author_for_organization(&primary_plan.head.organization_id);
+    deps.exec
+        .with_org_mutation_context(&author, deps.env.now_iso, |ctx, known_keks| {
+            plan_served_descendant_rekeys(
+                deps.storage,
+                deps.crypto,
+                deps.rng,
+                primary_plan,
+                unique_ids,
+                served_by_id,
+                ctx,
+                known_keks,
+            )
+        })
 }
 
 pub(super) fn commit_rotation_ack<P: StepPorts>(
@@ -116,19 +122,19 @@ pub(super) fn build_primary_rekey_request<P: StepPorts>(
         .and_then(|path| path.last()?.get("state"))
         .ok_or_else(|| SyncError::protocol("stale container projection missing signed state"))?;
     let stale_org_id = req_field(stale_leaf, "organizationId", "stale container state")?;
-    let checkpoints = RecipientCheckpoints::load(deps.storage)?
-        .with_user_histories(deps.exec.trusted_chain_histories());
-    let plan = {
-        let author = deps.exec.author_for_organization(stale_org_id);
-        let (ctx, known_keks) = deps
-            .exec
-            .split_mutation_context_with_author_mut(&author, deps.env.now_iso);
-        build_container_rekey_plan(
-            deps.crypto,
-            deps.rng,
-            &ctx.rotation_input(stale_proj, None, &checkpoints, known_keks),
-        )
-    }?;
+    let histories = deps.exec.chain_histories_for_org(Some(stale_org_id));
+    let checkpoints = RecipientCheckpoints::load(deps.storage)?.with_user_histories(&histories);
+    drop(histories);
+    let author = deps.exec.author_for_organization(stale_org_id);
+    let plan =
+        deps.exec
+            .with_org_mutation_context(&author, deps.env.now_iso, |ctx, known_keks| {
+                build_container_rekey_plan(
+                    deps.crypto,
+                    deps.rng,
+                    &ctx.rotation_input(stale_proj, None, &checkpoints, known_keks),
+                )
+            })?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
     let req =
@@ -177,6 +183,7 @@ pub(super) fn build_descendant_batch_request<P: StepPorts>(
 /// The folders the server sent, and the read of whoever it takes to verify them.
 pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
+    organization_id: &str,
     unique_ids: &[String],
     raw: Result<HttpResponse, PortError>,
 ) -> Result<(BTreeMap<String, Value>, CarriedReads), SyncError> {
@@ -195,9 +202,10 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                 projection,
                 ..
             } => {
+                let org = container_projection_org_id(&projection).or(Some(organization_id));
                 signers.extend(collect_missing_projection_signer_users(
                     &projection,
-                    deps.exec.signer_public_keys(),
+                    &deps.exec.signers_for_org(org),
                 ));
                 outdated.add_groups(&projection, deps.exec, &checkpoints);
                 collect_projection_group_refs(&projection, &mut referenced_groups);
@@ -208,7 +216,12 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
             }
         }
     }
-    let reads = DeferredSignerRefreshStep::of_signers(signers, outdated.groups, referenced_groups);
+    let reads = DeferredSignerRefreshStep::of_signers(
+        Some(organization_id),
+        signers,
+        outdated.groups,
+        referenced_groups,
+    );
     Ok((served_by_id, CarriedReads::Signers(reads)))
 }
 
@@ -232,7 +245,8 @@ pub(super) fn people_of_descendants<P: StepPorts>(
     let organization_id = &primary_plan.head.organization_id;
     let above = std::slice::from_ref(&primary_plan.writer_projection);
     let founders = Founders::known_to(deps.exec.author(), false);
-    let signers = held.signers(deps.exec.signer_public_keys());
+    let base_signers = deps.exec.signers_for_org(Some(organization_id));
+    let signers = held.signers_for_org(Some(organization_id), &base_signers);
     let mut merged_groups = deps.exec.group_policies().clone();
     merged_groups.extend(staged.policies.clone());
     let (stored_policy, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
@@ -245,7 +259,8 @@ pub(super) fn people_of_descendants<P: StepPorts>(
             enforce_container_projection_checkpoint(tx, served, true, now_iso)?;
             signatures.push(sigs);
         }
-        let mut vouched = VouchedUsers::compared(&signatures, &held, &merged_groups)?;
+        let mut vouched =
+            VouchedUsers::compared(Some(organization_id), &signatures, &held, &merged_groups)?;
         if has_staged {
             let group_refs: Vec<(String, String)> = signatures
                 .iter()

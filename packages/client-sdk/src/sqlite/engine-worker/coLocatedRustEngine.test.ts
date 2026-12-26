@@ -32,7 +32,7 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaCha20 sqlite3.wasm)", () => {
-  test("executes 89-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one answer per message", async () => {
+  test("executes 90-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one answer per message", async () => {
     const wasmBytes = readEngineWasm(ENGINE_WASM_PATH);
     const blobs = createInMemoryEngineBlobStore();
     let clockMs = 1_775_044_800_000;
@@ -54,15 +54,15 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       if (!openResp.ok || openResp.payload.kind !== "opened") {
         throw new Error("expected opened payload");
       }
-      expect(openResp.payload.version.schemaVersion).toBe(30);
-      expect(openResp.payload.version.tableCount).toBe(89);
+      expect(openResp.payload.version.schemaVersion).toBe(31);
+      expect(openResp.payload.version.tableCount).toBe(90);
 
       const migResp = await worker.send({ method: "migrateSchema" });
       expect(migResp.ok).toBe(true);
       if (!migResp.ok || migResp.payload.kind !== "migrated") {
         throw new Error("expected migrated payload");
       }
-      expect(migResp.payload.result.tableCount).toBe(89);
+      expect(migResp.payload.result.tableCount).toBe(90);
 
       const ctrResp = await worker.send({
         method: "upsertContainer",

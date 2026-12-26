@@ -138,7 +138,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let held = load_signers(ports, &listed, now_iso)?;
+    let held = load_signers(ports, organization_id, &listed, now_iso)?;
     let vouched = if held.is_empty() {
         None
     } else {
@@ -149,7 +149,8 @@ where
             ports.exec.group_policies(),
         )?)
     };
-    let signers = held.signers(ports.exec.signer_public_keys());
+    let base_signers = ports.exec.signers_for_org(Some(organization_id));
+    let signers = held.signers_for_org(Some(organization_id), &base_signers);
     let mut bound = Vec::with_capacity(listed.len());
     for binding in listed {
         let authorization = build_attachment_document_authorization(
@@ -167,6 +168,7 @@ where
         bound.push(BoundAttachment(binding));
     }
     drop(signers);
+    drop(base_signers);
     if let Some(vouched) = vouched {
         let stored = run_sync_savepoint(ports.storage, "store_identity", |tx| {
             held.store_in(tx, &vouched)
@@ -179,6 +181,7 @@ where
 
 fn load_signers<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    organization_id: &str,
     listed: &[BlobAttachmentSummaryWire],
     now_iso: &str,
 ) -> Result<HeldPeople, SyncError>
@@ -191,6 +194,7 @@ where
 {
     let mut asked = StringSet::new();
     let mut warmup: Option<PeerChainWarmupStep> = None;
+    let org = Some(organization_id);
     run_step_machine_blocking(
         ports.exec,
         ports.storage,
@@ -209,10 +213,10 @@ where
                         .flat_map(|it| collect_missing_attachment_signer_users(it, known));
                     users.collect::<StringSet>().into_vec()
                 };
-                let pinned = unknown(deps.exec.signer_public_keys());
-                warm_pinned_root_signers_from_storage(deps, &pinned)?;
-                let missing = unknown(deps.exec.signer_public_keys());
-                warmup.insert(PeerChainWarmupStep::of_all(missing, &asked).holding())
+                let pinned = unknown(&deps.exec.signers_for_org(org));
+                warm_pinned_root_signers_from_storage(deps, org, &pinned)?;
+                let missing = unknown(&deps.exec.signers_for_org(org));
+                warmup.insert(PeerChainWarmupStep::of_all_in(org, missing, &asked).holding())
             };
             step.step(deps, incoming, &mut asked)
         },

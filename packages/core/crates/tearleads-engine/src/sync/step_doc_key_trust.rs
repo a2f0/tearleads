@@ -27,12 +27,13 @@ pub(super) fn verify_older_document_keys<P: StepPorts>(
     let document_id = req_field(doc_projection, "documentId", "document projection")?;
     let organization_id = extract_doc_org_id(doc_projection)?;
     let evidence = KeyBundleEvidence::of_verified_projection(doc_projection, &organization_id)?;
+    let signers = deps.exec.signers_for_org(Some(&organization_id));
     let verdict = older.iter().try_for_each(|bundle| {
         verify_content_key_bundle(
             bundle,
             document_id,
             &evidence,
-            deps.exec.signer_public_keys(),
+            &signers,
             deps.exec.group_policies(),
         )
     });

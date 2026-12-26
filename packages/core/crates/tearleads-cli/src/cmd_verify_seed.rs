@@ -394,6 +394,11 @@ fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         )?;
     }
     let keks_flat = run.account.sync.executor.known_container_keks().clone();
+    let signers = run
+        .account
+        .sync
+        .executor
+        .signers_for_org(Some(&run.account.author.organization_id));
     let (db, blobs) = run.store.split_mut();
     let verified_bytes = verify_document_attachments_online(
         db,
@@ -406,7 +411,7 @@ fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         &fixture.document.key,
         &prepared,
         doc_auth,
-        run.account.sync.executor.signer_public_keys(),
+        signers.as_ref(),
         &keks_flat,
         run.now_iso,
     )?;

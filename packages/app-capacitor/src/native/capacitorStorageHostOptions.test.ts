@@ -12,6 +12,9 @@ function createStubPlugin(): {
 } {
   const engineMethods: string[] = [];
   const plugin: TearleadsEnginePlugin = {
+    async addListener() {
+      return { remove: async () => undefined };
+    },
     async engineRpc({ method }) {
       engineMethods.push(method);
       return { responseJson: JSON.stringify({ ok: true }) };
@@ -42,6 +45,14 @@ function createStubPlugin(): {
         provider: "ios-keychain",
       };
     },
+    async manifestCreateIfAbsent({ manifestJson }) {
+      return { created: true, manifestJson };
+    },
+    async manifestDelete() {},
+    async manifestLoad() {
+      return { manifestJson: null };
+    },
+    async manifestSave() {},
     async storageWipe() {},
   };
   return { engineMethods, plugin };
@@ -63,6 +74,7 @@ describe("resolveCapacitorStorageHostOptions", () => {
     expect(options.createEngineClient).toBeDefined();
     expect(options.deleteEngineDatabase).toBeDefined();
     expect(options.engineIdentityKeys).toBeDefined();
+    expect(options.createLocalKeyringManifestStore).toBeFunction();
     expect(options.createWrappingKeyKeystore?.().provider).toBe("ios-keychain");
 
     const client = await options.createEngineClient?.({
@@ -73,7 +85,7 @@ describe("resolveCapacitorStorageHostOptions", () => {
     });
     expect(client).toBeDefined();
     await client?.close();
-    expect(engineMethods).toEqual(["open", "close"]);
+    expect(engineMethods).toEqual(["open", "enableNativeSync", "close"]);
   });
 
   test("uses browser /engine-worker.js and standard CryptoKey IndexedDB in the browser dev shell", () => {
@@ -90,6 +102,7 @@ describe("resolveCapacitorStorageHostOptions", () => {
     expect(options.createEngineClient).toBeFunction();
     expect(options.deleteEngineDatabase).toBeFunction();
     expect(options.engineIdentityKeys).toBeDefined();
+    expect(options.createLocalKeyringManifestStore).toBeUndefined();
     expect(options.createWrappingKeyKeystore).toBeUndefined();
   });
 

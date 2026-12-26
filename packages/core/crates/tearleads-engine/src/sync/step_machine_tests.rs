@@ -231,7 +231,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     let mut held = HeldProjectionCitations::default();
     let mut attempted = StringSet::new();
 
-    let mut step = PeerChainWarmupStep::new(vec![peer.user_id.clone()], &attempted);
+    let mut step = PeerChainWarmupStep::new_in(None, vec![peer.user_id.clone()], &attempted);
     let env = StepHttpEnv {
         api_origin: "https://api.example",
         bearer_token: Some("tok-1"),
@@ -358,7 +358,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
 
     // Second warmup for the same user skips GET /auth/user-identity because the pin exists!
     let mut attempted2 = StringSet::new();
-    let mut step2 = PeerChainWarmupStep::new(vec![peer.user_id.clone()], &attempted2);
+    let mut step2 = PeerChainWarmupStep::new_in(None, vec![peer.user_id.clone()], &attempted2);
     let next_req = {
         let mut deps = StepRuntimeDeps::<
             ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>,
@@ -385,7 +385,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     // 404 on unknown user skips without pinning or registering any signer key
     let missing_uid = "99999999-8888-4777-8666-555555555555";
     let mut attempted3 = StringSet::new();
-    let mut step3 = PeerChainWarmupStep::new(vec![missing_uid.to_owned()], &attempted3);
+    let mut step3 = PeerChainWarmupStep::new_in(None, vec![missing_uid.to_owned()], &attempted3);
     let mut deps =
         StepRuntimeDeps::<ConcreteStepPorts<NativeSqliteConnection, PureRustBulkCrypto, TestRng>> {
             exec: &mut exec,
@@ -421,7 +421,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     bad_identity["userId"] = json!(bad_uid);
     bad_identity["signingKeyFingerprint"] = json!("0".repeat(64));
     let mut attempted4 = StringSet::new();
-    let mut step4 = PeerChainWarmupStep::new(vec![bad_uid.to_owned()], &attempted4);
+    let mut step4 = PeerChainWarmupStep::new_in(None, vec![bad_uid.to_owned()], &attempted4);
     assert!(matches!(
         step4.step(&mut deps, None, &mut attempted4).unwrap(),
         SyncStepProgress::NeedHttp(_)
@@ -442,7 +442,7 @@ fn peer_chain_warmup_pins_identity_registers_signers_and_refuses_equivocation() 
     let forked =
         build_signed_peer_fixture(99, &peer.user_id, "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff");
     let mut attempted5 = StringSet::new();
-    let mut step5 = PeerChainWarmupStep::new(vec![peer.user_id.clone()], &attempted5);
+    let mut step5 = PeerChainWarmupStep::new_in(None, vec![peer.user_id.clone()], &attempted5);
     assert!(matches!(
         step5.step(&mut deps, None, &mut attempted5).unwrap(),
         SyncStepProgress::NeedHttp(_)

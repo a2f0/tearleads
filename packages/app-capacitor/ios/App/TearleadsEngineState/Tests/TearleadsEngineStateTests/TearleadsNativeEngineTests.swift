@@ -3,64 +3,6 @@ import Foundation
 import XCTest
 @testable import TearleadsEngineState
 
-private final class StubEngineBackend: TearleadsEngineBackend {
-    var nextHandle: UInt64 = 1
-    var openedMemoryHandles: [UInt64] = []
-    var openedPersistent: [(handle: UInt64, dbFile: String, blobDir: String)] = []
-    var closedHandles: [UInt64] = []
-    var calledRequests: [(handle: UInt64, request: Data)] = []
-    var failInstallBlobKey = false
-
-    func openMemory() throws -> UInt64 {
-        let handle = nextHandle
-        nextHandle += 1
-        openedMemoryHandles.append(handle)
-        return handle
-    }
-
-    func openPersistent(databaseFile: String, key: [UInt8], blobDirectory: String) throws -> UInt64 {
-        var isDir: ObjCBool = false
-        XCTAssertTrue(FileManager.default.fileExists(atPath: blobDirectory, isDirectory: &isDir))
-        XCTAssertTrue(isDir.boolValue)
-        let handle = nextHandle
-        nextHandle += 1
-        openedPersistent.append((handle, databaseFile, blobDirectory))
-        try Data("encrypted-engine-db".utf8).write(to: URL(fileURLWithPath: databaseFile))
-        try Data("ciphertext".utf8).write(
-            to: URL(fileURLWithPath: blobDirectory).appendingPathComponent("blob-marker")
-        )
-        return handle
-    }
-
-    func callProto(handle: UInt64, requestBytes: Data) throws -> Data {
-        calledRequests.append((handle, requestBytes))
-        let method = decodeProtoRpcMethod(requestBytes)
-        if method == installBlobKeyProtoMethod {
-            if failInstallBlobKey {
-                var errBytes: [UInt8] = [0x08, 0x02]
-                appendProtoBytesField(
-                    fieldNumber: 2,
-                    bytes: Array("blob key rejected".utf8),
-                    to: &errBytes
-                )
-                var resp: [UInt8] = []
-                appendProtoBytesField(fieldNumber: 2, bytes: errBytes, to: &resp)
-                return Data(resp)
-            }
-            var resp: [UInt8] = []
-            appendProtoBytesField(fieldNumber: 1, bytes: [0x08, 0x01], to: &resp)
-            return Data(resp)
-        }
-        var resp: [UInt8] = []
-        appendProtoBytesField(fieldNumber: 1, bytes: Array("proto-stub".utf8), to: &resp)
-        return Data(resp)
-    }
-
-    func close(handle: UInt64) {
-        closedHandles.append(handle)
-    }
-}
-
 final class TearleadsNativeEngineTests: XCTestCase {
     private var tempRoot: URL!
 
@@ -361,6 +303,38 @@ final class TearleadsNativeEngineTests: XCTestCase {
             }
         }
         XCTAssertEqual(readData, blobBytes)
+
+        // Exercise real C ABI v7 native sync configuration + drain + cancel against libtearleads_native.dylib.
+        let enableReal = try parseResponse(
+            manager.handleRequest(
+                connectionId: "r3",
+                method: "enableNativeSync",
+                paramsJson: "{\"enabled\":true,\"apiOrigin\":\"https://api.example.test\"}"
+            )
+        )
+        XCTAssertEqual(enableReal["ok"] as? Bool, true)
+        let epoch = try XCTUnwrap((enableReal["epoch"] as? NSNumber)?.uint64Value)
+        XCTAssertGreaterThanOrEqual(epoch, 1)
+
+        let handle = try XCTUnwrap(manager.activePersistentHandles().first)
+        let drainData = try backend.runBackgroundSync(
+            handle: handle,
+            requestJson: Data("{\"mode\":\"drain\",\"budgetMs\":1000}".utf8)
+        )
+        let drainObj = try XCTUnwrap(JSONSerialization.jsonObject(with: drainData) as? [String: Any])
+        XCTAssertEqual(drainObj["ok"] as? Bool, true)
+        XCTAssertEqual(drainObj["outcome"] as? String, "settled")
+        XCTAssertTrue(backend.cancelBackgroundSync(handle: handle))
+
+        let disableReal = try parseResponse(
+            manager.handleRequest(
+                connectionId: "r3",
+                method: "enableNativeSync",
+                paramsJson: "{\"enabled\":false}"
+            )
+        )
+        XCTAssertEqual(disableReal["ok"] as? Bool, true)
+        XCTAssertEqual((disableReal["epoch"] as? NSNumber)?.uint64Value, 0)
 
         let delRes = try parseResponse(manager.handleRequest(connectionId: "r3", method: "delete", paramsJson: nil))
         XCTAssertEqual(delRes["ok"] as? Bool, true)

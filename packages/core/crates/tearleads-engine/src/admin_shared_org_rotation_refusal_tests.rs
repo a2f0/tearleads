@@ -4,10 +4,9 @@
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::advance_principal_policy_checkpoint;
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin, list_user_device_chain_heads,
-};
+use tearleads_client::repos::identity_pins::{IdentityPinProvenance, list_user_device_chain_heads};
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_client::repos::principal_policy::{
     get_current_principal_policy_bundle, save_current_principal_policy_bundle,
 };
@@ -176,7 +175,7 @@ fn a_group_is_not_blamed_for_the_folders_of_a_refused_member() {
 /// `Members` is wrapped for.
 fn what_is_known_about_dave(org: &mut SharedOrg) -> (String, Vec<(String, String)>, u64) {
     let db = &mut org.bob_device.db;
-    let pin = get_trusted_user_identity_pin(db, ORIGIN, DAVE).unwrap();
+    let pin = get_effective_user_identity_pin(db, ORIGIN, Some(ORG_ID), DAVE).unwrap();
     let mut heads = list_user_device_chain_heads(db).unwrap();
     heads.retain(|(user_id, _)| user_id == DAVE);
     let wrapped = org.http.wrapped_epoch(MEMBER_GRP, DAVE);

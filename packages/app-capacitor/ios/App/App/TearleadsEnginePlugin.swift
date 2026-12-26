@@ -14,6 +14,10 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "keystoreEnsure", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keystoreUnwrap", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keystoreWrap", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "manifestCreateIfAbsent", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "manifestDelete", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "manifestLoad", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "manifestSave", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "storageWipe", returnType: CAPPluginReturnPromise)
     ]
 
@@ -22,8 +26,10 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     private let engineDir: URL
     private let legacyBlobsDir: URL
     private let legacySqliteDir: URL
-    private let engineManager: TearleadsNativeEngineManager?
+    private var engineManager: TearleadsNativeEngineManager?
+    private var engineProviderToken: UInt64?
     private let keystore = TearleadsNativeKeystore()
+    private let manifestStore: TearleadsNativeManifestStore
 
     override init() {
         let baseDir = FileManager.default.urls(
@@ -32,37 +38,68 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         ).first ?? FileManager.default.temporaryDirectory
         let rootDir = baseDir.appendingPathComponent("tearleads", isDirectory: true)
         let engineDir = rootDir.appendingPathComponent("engine", isDirectory: true)
+        let keyringDir = rootDir.appendingPathComponent("keyring", isDirectory: true)
         let legacyBlobsDir = rootDir.appendingPathComponent("blobs", isDirectory: true)
         let legacySqliteDir = rootDir.appendingPathComponent("sqlite", isDirectory: true)
         let keystore = self.keystore
-        if let engineBackend = TearleadsNativeDynamicEngineBackend.resolve() {
-            self.engineManager = TearleadsNativeEngineManager(
-                engineDir: engineDir,
-                backend: engineBackend,
-                onWipeSiblingStorage: {
-                    try Self.removeDirectoryIfPresent(legacySqliteDir)
-                    try Self.removeDirectoryIfPresent(legacyBlobsDir)
-                    try keystore.wipeAll()
-                }
-            )
-        } else {
-            self.engineManager = nil
-        }
+        let manifestStore = TearleadsNativeManifestStore(keyringDir: keyringDir)
+        let engineBackend = TearleadsNativeDynamicEngineBackend.resolve()
         self.engineDir = engineDir
         self.legacyBlobsDir = legacyBlobsDir
         self.legacySqliteDir = legacySqliteDir
+        self.manifestStore = manifestStore
+        var createdManager: TearleadsNativeEngineManager?
         super.init()
+        if let engineBackend {
+            let manager = TearleadsNativeEngineManager(
+                engineDir: engineDir,
+                backend: engineBackend,
+                onWipeSiblingStorage: {
+                    try BackgroundSyncCoordinator.shared.clearForStorageWipe()
+                    try Self.removeDirectoryIfPresent(legacySqliteDir)
+                    try Self.removeDirectoryIfPresent(legacyBlobsDir)
+                    try manifestStore.wipeAll()
+                    try keystore.wipeAll()
+                },
+                onPushEvents: { [weak self] connectionId, payloadJson in
+                    self?.notifyListeners(
+                        "enginePush",
+                        data: [
+                            "connectionId": connectionId,
+                            "payloadJson": payloadJson
+                        ]
+                    )
+                },
+                beginExclusiveVaultAccess: {
+                    try BackgroundSyncCoordinator.shared.acquireForegroundReservation()
+                },
+                endExclusiveVaultAccess: { token in
+                    BackgroundSyncCoordinator.shared.releaseForegroundReservation(token)
+                }
+            )
+            self.engineProviderToken = BackgroundSyncCoordinator.shared.attachEngineProvider(
+                hasOpenPersistentConnection: { manager.hasOpenPersistentConnection() },
+                activePersistentHandles: { manager.activePersistentHandles() }
+            )
+            createdManager = manager
+        }
+        self.engineManager = createdManager
         queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
+        let token = engineProviderToken
         let engine = engineManager
-        if DispatchQueue.getSpecific(key: queueKey) != nil {
+        let cleanup = {
             engine?.closeAll()
-        } else {
-            queue.async {
-                engine?.closeAll()
+            if let token {
+                BackgroundSyncCoordinator.shared.detachEngineProvider(token: token)
             }
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            cleanup()
+        } else {
+            queue.async(execute: cleanup)
         }
     }
 
@@ -191,8 +228,64 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func manifestLoad(_ call: CAPPluginCall) {
+        guard let scopeHash = call.getString("scopeHash") else {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnQueue(call) { plugin in
+            if let manifestJson = try plugin.manifestStore.load(scopeHash: scopeHash) {
+                call.resolve(["manifestJson": manifestJson])
+            } else {
+                call.resolve(["manifestJson": NSNull()])
+            }
+        }
+    }
+
+    @objc func manifestCreateIfAbsent(_ call: CAPPluginCall) {
+        guard let scopeHash = call.getString("scopeHash"),
+              let manifestJson = call.getString("manifestJson") else {
+            call.reject("scopeHash and manifestJson are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnQueue(call) { plugin in
+            let result = try plugin.manifestStore.createIfAbsent(
+                scopeHash: scopeHash,
+                manifestJson: manifestJson
+            )
+            call.resolve([
+                "created": result.created,
+                "manifestJson": result.manifestJson
+            ])
+        }
+    }
+
+    @objc func manifestSave(_ call: CAPPluginCall) {
+        guard let scopeHash = call.getString("scopeHash"),
+              let manifestJson = call.getString("manifestJson") else {
+            call.reject("scopeHash and manifestJson are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnQueue(call) { plugin in
+            try plugin.manifestStore.save(scopeHash: scopeHash, manifestJson: manifestJson)
+            call.resolve()
+        }
+    }
+
+    @objc func manifestDelete(_ call: CAPPluginCall) {
+        guard let scopeHash = call.getString("scopeHash") else {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnQueue(call) { plugin in
+            try plugin.manifestStore.delete(scopeHash: scopeHash)
+            call.resolve()
+        }
+    }
+
     @objc func storageWipe(_ call: CAPPluginCall) {
         runOnQueue(call) { plugin in
+            try BackgroundSyncCoordinator.shared.clearForStorageWipe()
             if let engine = plugin.engineManager {
                 try engine.wipeOwnStorage()
             } else {
@@ -200,6 +293,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             try Self.removeDirectoryIfPresent(plugin.legacySqliteDir)
             try Self.removeDirectoryIfPresent(plugin.legacyBlobsDir)
+            try plugin.manifestStore.wipeAll()
             try plugin.keystore.wipeAll()
             call.resolve()
         }

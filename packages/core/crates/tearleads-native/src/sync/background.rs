@@ -16,6 +16,7 @@ use super::handle_mode::BackgroundRunGuard;
 use super::proto::{
     decode_rpc_payload, diff_slice_revisions, encode_rpc_request, index_slice_revisions,
 };
+use super::runtime::NativeSyncDriver;
 use crate::engine_entry::NativeEngineEntry;
 
 const DEFAULT_BUDGET_MS: u64 = 25_000;
@@ -47,7 +48,11 @@ impl BackgroundSyncOutcome {
 }
 
 enum BackgroundSyncRequest {
-    Drain { budget: Duration },
+    Drain {
+        budget: Duration,
+        wake_if_offline: bool,
+        initial_crawl: bool,
+    },
     ColdStart(ColdStartParams),
 }
 
@@ -106,7 +111,19 @@ fn parse_request(raw: &[u8]) -> Result<BackgroundSyncRequest, String> {
         .and_then(Value::as_str)
         .unwrap_or("cold_start");
     if mode == "drain" {
-        return Ok(BackgroundSyncRequest::Drain { budget });
+        let wake_if_offline = obj
+            .get("wakeIfOffline")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let initial_crawl = obj
+            .get("initialCrawl")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        return Ok(BackgroundSyncRequest::Drain {
+            budget,
+            wake_if_offline,
+            initial_crawl,
+        });
     }
     if mode != "cold_start" {
         return Err(format!("Unsupported background sync mode '{mode}'."));
@@ -248,15 +265,98 @@ pub(crate) fn run_background_sync(
 ) -> Result<Vec<u8>, String> {
     let request = parse_request(req_json)?;
     match request {
-        BackgroundSyncRequest::Drain { budget } => {
+        BackgroundSyncRequest::Drain {
+            budget,
+            wake_if_offline,
+            initial_crawl,
+        } => {
             let run_guard = entry.sync_state.begin_drain()?;
-            run_drain_mode(entry, &run_guard, budget)
+            run_drain_mode(entry, &run_guard, budget, wake_if_offline, initial_crawl)
         }
         BackgroundSyncRequest::ColdStart(params) => {
             let run_guard = entry.sync_state.begin_cold_start()?;
             run_cold_start_mode(entry, &run_guard, &params)
         }
     }
+}
+
+struct RestoreOfflineGuard<'a> {
+    entry: &'a Arc<NativeEngineEntry>,
+    driver: Option<Arc<NativeSyncDriver>>,
+    expected_online_epoch: u64,
+}
+
+impl Drop for RestoreOfflineGuard<'_> {
+    fn drop(&mut self) {
+        let Some(driver) = self.driver.take() else {
+            return;
+        };
+        let req = encode_rpc_request(
+            "tearleads.engine.v1.EngineSyncService/SyncSetOnline",
+            &pb::SyncSetOnlineRequest { online: false },
+        );
+        if let Ok(mut guard) = self.entry.instance.lock()
+            && self.entry.external_online_epoch.load(Ordering::Acquire)
+                == self.expected_online_epoch
+            && let Some(inst) = guard.as_mut()
+            && inst.state.has_sync_runtime()
+            && inst.state.is_sync_online()
+        {
+            let resp = inst.dispatch_raw(&req);
+            let _ = driver.on_proto_call_completed(&req, &resp);
+        }
+    }
+}
+
+fn dispatch_drain_rpc<Req: tearleads_proto::Message>(
+    entry: &Arc<NativeEngineEntry>,
+    driver: &NativeSyncDriver,
+    method: &str,
+    req: &Req,
+) -> Result<(), String> {
+    let encoded = encode_rpc_request(method, req);
+    let mut guard = entry
+        .instance
+        .lock()
+        .map_err(|_| "Native engine instance lock poisoned.".to_owned())?;
+    let inst = guard
+        .as_mut()
+        .ok_or_else(|| "Native engine handle is closed.".to_owned())?;
+    let resp = inst.dispatch_raw(&encoded);
+    let _ = driver.on_proto_call_completed(&encoded, &resp);
+    Ok(())
+}
+
+/// Temporarily brings a suspended (`online == false`) active foreground handle
+/// online for a periodic wakeup, capturing `external_online_epoch` atomically
+/// under `entry.instance` so `RestoreOfflineGuard` only restores `online = false`
+/// if no foreground `SyncSetOnline` / `SyncInit` / `SyncLogout` intervened.
+fn wake_suspended_handle_for_drain<'a>(
+    entry: &'a Arc<NativeEngineEntry>,
+    driver: &Arc<NativeSyncDriver>,
+) -> Result<Option<RestoreOfflineGuard<'a>>, String> {
+    let req = encode_rpc_request(
+        "tearleads.engine.v1.EngineSyncService/SyncSetOnline",
+        &pb::SyncSetOnlineRequest { online: true },
+    );
+    let mut guard = entry
+        .instance
+        .lock()
+        .map_err(|_| "Native engine instance lock poisoned.".to_owned())?;
+    let inst = guard
+        .as_mut()
+        .ok_or_else(|| "Native engine handle is closed.".to_owned())?;
+    if !inst.state.has_sync_runtime() || inst.state.is_sync_online() {
+        return Ok(None);
+    }
+    let expected_online_epoch = entry.external_online_epoch.load(Ordering::Acquire);
+    let resp = inst.dispatch_raw(&req);
+    let _ = driver.on_proto_call_completed(&req, &resp);
+    Ok(Some(RestoreOfflineGuard {
+        entry,
+        driver: Some(Arc::clone(driver)),
+        expected_online_epoch,
+    }))
 }
 
 fn query_drain_status(
@@ -288,10 +388,40 @@ fn run_drain_mode(
     entry: &Arc<NativeEngineEntry>,
     run_guard: &BackgroundRunGuard,
     budget: Duration,
+    wake_if_offline: bool,
+    initial_crawl: bool,
 ) -> Result<Vec<u8>, String> {
     let before = list_revisions(entry);
     let start_http_completed = entry.http_completed_count.load(Ordering::Acquire);
     let deadline = Instant::now() + budget;
+    let mut restore_offline_guard: Option<RestoreOfflineGuard<'_>> = None;
+
+    if let Some((initial_status, initial_online)) = query_drain_status(entry)?
+        && initial_status.lifecycle == i32::from(pb::SyncLifecycle::Active)
+        && initial_status.authenticated
+    {
+        if !initial_online
+            && wake_if_offline
+            && let Some(driver) = run_guard.foreground_driver.as_ref()
+        {
+            restore_offline_guard = wake_suspended_handle_for_drain(entry, driver)?;
+        }
+        if initial_crawl && let Some(driver) = run_guard.foreground_driver.as_ref() {
+            dispatch_drain_rpc(
+                entry,
+                driver,
+                "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",
+                &pb::SyncRequestCrawlRequest::default(),
+            )?;
+            dispatch_drain_rpc(
+                entry,
+                driver,
+                "tearleads.engine.v1.EngineSyncService/SyncStep",
+                &pb::SyncStepRequest {},
+            )?;
+        }
+    }
+
     let mut quiet_since: Option<Instant> = None;
     let outcome = loop {
         if run_guard.cancel.load(Ordering::Acquire) {
@@ -329,6 +459,7 @@ fn run_drain_mode(
             &run_guard.cancel,
         );
     };
+    drop(restore_offline_guard);
     let after = list_revisions(entry);
     let invalidated: BTreeSet<String> = diff_slice_revisions(&before, &after).into_iter().collect();
     let http_completed = entry

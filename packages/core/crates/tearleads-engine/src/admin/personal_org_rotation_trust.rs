@@ -4,7 +4,7 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
-    get_trusted_user_identity_pin, is_device_chain_scope,
+    get_effective_user_identity_pin, is_device_chain_scope,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
@@ -23,7 +23,7 @@ use super::policy_mutations::{
 use super::policy_snapshot::parse_snapshot_from_summary;
 use crate::auth::current_enrollment::require_own_device;
 use crate::sync::device_chain::{
-    SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain,
+    SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain_for_org,
 };
 use crate::sync::mutations::UserEncryptionTarget;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -172,6 +172,7 @@ fn unless_about_root_keys(err: SyncError) -> SyncError {
 pub(super) fn read_device_chain<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: Option<&str>,
     user_id: &str,
     root_signing_public_key: &[u8],
     root_recovery_public_key: &[u8],
@@ -183,9 +184,10 @@ where
     K: ClockPort + ?Sized,
 {
     ask_again_if_older(|| {
-        sync_user_device_chain(
+        sync_user_device_chain_for_org(
             storage,
             client.as_sync_client_mut(),
+            organization_id,
             SyncUserDeviceChainParams {
                 user_id,
                 root_signing_public_key,
@@ -233,6 +235,7 @@ where
     let own_chain = read_device_chain(
         storage,
         client,
+        None,
         actor.user_id,
         actor.root_signing_public_key,
         actor.root_recovery_public_key,
@@ -252,6 +255,7 @@ where
 pub(super) fn ensure_member_targets_resolved<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
+    organization_id: &str,
     trust: &mut ResolvedRotationTrust,
     user_ids: &[String],
     now_iso: &str,
@@ -266,15 +270,25 @@ where
         if trust.member_targets.contains_key(uid) {
             continue;
         }
-        let pin = get_trusted_user_identity_pin(storage, &api_origin, uid)?.ok_or_else(|| {
-            SyncError::Protocol(format!("missing trusted identity pin for member {uid}"))
-        })?;
+        let pin =
+            get_effective_user_identity_pin(storage, &api_origin, Some(organization_id), uid)?
+                .ok_or_else(|| {
+                    SyncError::Protocol(format!("missing trusted identity pin for member {uid}"))
+                })?;
         let root_sig = decode_canonical_base64(&pin.signing_public_key)
             .ok_or_else(|| SyncError::crypto("pinned signingPublicKey invalid base64"))?;
         let root_rec = decode_canonical_base64(&pin.encapsulation_public_key)
             .ok_or_else(|| SyncError::crypto("pinned encapsulationPublicKey invalid base64"))?;
-        let synced = read_device_chain(storage, client, uid, &root_sig, &root_rec, now_iso)
-            .map_err(|err| of_devices(uid, err))?;
+        let synced = read_device_chain(
+            storage,
+            client,
+            Some(organization_id),
+            uid,
+            &root_sig,
+            &root_rec,
+            now_iso,
+        )
+        .map_err(|err| of_devices(uid, err))?;
         trust.register_verified_user_chain(uid, &root_sig, &synced)?;
     }
     Ok(())
@@ -392,6 +406,7 @@ mod tests {
     use tearleads_sqlite::NativeSqliteConnection;
 
     use super::*;
+    use crate::sync::device_chain::sync_user_device_chain;
     use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
     use crate::sync_device_chain_tests::{build_device_chain_fixture, pin_fixture_root_identity};
     use crate::sync_transport_tests::json_resp;

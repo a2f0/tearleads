@@ -1,6 +1,13 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import type { EngineClient } from "../../engine";
+import {
+  generateKemSeedAndKeyPair,
+  generateSigningKeyPair,
+  toFingerprint,
+} from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
+import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import { answerTestOpenIdentity } from "../auth/engineKeyRotation.testFixtures";
 import * as remoteWorkflow from "../engineRemoteWorkflow";
 import { setEngineOrganizationLeaveRequested } from "./engineOrgQueries";
 import * as orgSigner from "./engineOrgSigner";
@@ -107,4 +114,76 @@ test("an organization that stays unknown is asked for twice", async () => {
     status: "failed",
   });
   expect(steps).toHaveLength(4);
+});
+
+test("a root-key install opens the root identity and sends only its fingerprint on leave", async () => {
+  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(5));
+  const encapsulationKeyPair = generateKemSeedAndKeyPair();
+  const rootFp = await toFingerprint(signingKeyPair.signingPublicKey);
+  const publicKeyBase64 = bytesToBase64(signingKeyPair.signingPublicKey);
+  const steps: unknown[] = [];
+  spyOn(remoteWorkflow, "runEngineRemoteOrgWorkflow").mockImplementation(
+    async (_client, input, options) => {
+      await options?.beforeStart?.();
+      steps.push(input);
+      return FILED;
+    },
+  );
+  spyOn(orgSigner, "resolveEngineOrgSigner").mockResolvedValue({
+    credentials: {
+      deviceId: `signing-key:${rootFp}`,
+      keyTag: `root:${rootFp}`,
+      mode: "openRoot",
+      publicKey: signingKeyPair.signingPublicKey,
+      rootSigningKeyFingerprint: rootFp,
+    },
+    deviceId: null,
+    fingerprint: rootFp,
+    publicKeyBase64,
+  });
+  const identity = {
+    encapsulationKeyPair,
+    signingFingerprint: rootFp,
+    signingKeyPair,
+  };
+  const tearleads = {
+    identity: { ...identity, snapshot: identity },
+    runtime: {
+      input: () => ({
+        auth: { organizationId: "org-open", userId: "user-bob" },
+        crypto: identity,
+      }),
+    },
+  } as unknown as Tearleads;
+  const client = {
+    dispatch: async (command: EngineClientCommand) => {
+      steps.push(command.method);
+      if (command.method === "openIdentity") {
+        return answerTestOpenIdentity(command);
+      }
+      return { kind: "ok" };
+    },
+  } as unknown as EngineClient;
+  const result = await setEngineOrganizationLeaveRequested(
+    client,
+    tearleads,
+    ORGANIZATION_ID,
+    true,
+    undefined,
+  );
+  expect(result).toEqual({ membership: FILED.membership, status: "updated" });
+  expect(steps).toEqual([
+    "openIdentity",
+    {
+      operation: "leaveOrganization",
+      organizationId: ORGANIZATION_ID,
+      signer: {
+        deviceId: "root",
+        rootSigningKeyFingerprint: rootFp,
+        signingPublicKeyBase64: publicKeyBase64,
+        userId: "user-bob",
+      },
+    },
+  ]);
+  expect(steps[1]).not.toHaveProperty("signer.signingSecretKeyBase64");
 });

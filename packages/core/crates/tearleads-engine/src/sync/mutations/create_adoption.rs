@@ -185,7 +185,7 @@ where
     R: RngPort + ?Sized,
 {
     let author = ports.exec.author_for_organization(parent_org_id);
-    ports.retry_with_current(now_iso, |ports| {
+    ports.retry_with_current_in(Some(parent_org_id), now_iso, |ports| {
         // The attempt before may have shown that the parent has changed.
         let parent_proj = if container_projection_is_current(ports.storage, parent_proj)? {
             parent_proj.clone()
@@ -194,23 +194,24 @@ where
             fetch_or_prime_parent_projection(ports, id, false, None, now_iso)?.0
         };
         let parent_proj = ports.folder_for_child_place(&container.id, parent_proj, now_iso)?;
-        let (ctx, known_keks) = ports
+        ports
             .exec
-            .split_mutation_context_with_author_mut(&author, now_iso);
-        create_container(
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held,
-            parent_proj,
-            Some(&container.id),
-            None,
-            container.system_slot.as_deref(),
-            &[],
-            &ctx,
-            known_keks,
-        )
+            .with_org_mutation_context(&author, now_iso, |ctx, known_keks| {
+                create_container(
+                    ports.storage,
+                    ports.client,
+                    ports.crypto,
+                    ports.rng,
+                    ports.held,
+                    parent_proj,
+                    Some(&container.id),
+                    None,
+                    container.system_slot.as_deref(),
+                    &[],
+                    ctx,
+                    known_keks,
+                )
+            })
     })
 }
 

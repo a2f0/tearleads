@@ -442,11 +442,18 @@ where
         client,
         &req,
         |storage, client, bundle| -> Result<_, PolicySyncStepError> {
-            resolve_policy_bundle_signer_chains(session, storage, client, bundle, now_iso)
-                .map_err(PolicySyncStepError::ResolveSigner)?;
+            resolve_policy_bundle_signer_chains(
+                session,
+                storage,
+                client,
+                organization_id,
+                bundle,
+                now_iso,
+            )
+            .map_err(PolicySyncStepError::ResolveSigner)?;
             session
                 .executor
-                .resolve_policy_signers_for_bundle(bundle)
+                .resolve_policy_signers_for_bundle_in(Some(organization_id), bundle)
                 .map_err(|err| PolicySyncStepError::ResolveSigner(CliError::from(err)))
         },
     ) {
@@ -466,6 +473,7 @@ fn resolve_policy_bundle_signer_chains<S, H, K>(
     session: &mut CliSyncSession,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: &str,
     bundle: &Value,
     now_iso: &str,
 ) -> Result<(), CliError>
@@ -475,7 +483,14 @@ where
     K: ClockPort + ?Sized,
 {
     for (uid, did) in collect_policy_bundle_signer_refs(bundle) {
-        session.ensure_signer_chain_current(storage, client, &uid, &did, now_iso)?;
+        session.ensure_signer_chain_current(
+            storage,
+            client,
+            organization_id,
+            &uid,
+            &did,
+            now_iso,
+        )?;
     }
     Ok(())
 }

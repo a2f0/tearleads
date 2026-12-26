@@ -83,6 +83,8 @@ pub mod move_leavers;
 /// Immutable organization founders and terminal principal grant retirements.
 pub mod org_anchors;
 mod org_data_usage;
+/// Organization-scoped observed user identity pins.
+pub mod org_identity_pins;
 /// Organization provisioning attempts, sync pause/resume state, and data usage snapshots.
 pub mod org_ops;
 /// Organization read-model projections and presentation denials.

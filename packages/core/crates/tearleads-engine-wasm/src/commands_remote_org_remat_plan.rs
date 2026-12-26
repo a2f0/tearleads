@@ -25,7 +25,7 @@ use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{
     SyncError, TrustedUserChainHistory, WriterKeyMap, check_known_organization,
-    warm_missing_projection_device_signers,
+    warm_missing_projection_device_signers_for_org,
 };
 use zeroize::Zeroizing;
 
@@ -84,7 +84,7 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) rng: &'a mut HostRng<'r, H>,
     pub(crate) held: &'a mut HeldProjectionCitations,
     pub(crate) signers: &'a mut WriterKeyMap,
-    pub(crate) warmed_chains: &'a mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
+    pub(crate) warmed_chains: &'a mut Vec<(Option<String>, Vec<u8>, SyncedUserDeviceChain)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -94,19 +94,20 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
     ids: &[String],
     raw: &BTreeMap<String, Value>,
     signers: &mut WriterKeyMap,
-    warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
+    warmed_chains: &mut Vec<(Option<String>, Vec<u8>, SyncedUserDeviceChain)>,
     author: &ContainerMutationAuthor,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let proj_refs: Vec<&Value> = ids.iter().filter_map(|id| raw.get(id)).collect();
-    warm_missing_projection_device_signers(
+    warm_missing_projection_device_signers_for_org(
         storage,
         client.as_sync_client_mut(),
+        Some(author.organization_id.as_str()),
         &proj_refs,
         None,
         signers,
-        warmed_chains,
+        Some(warmed_chains),
         now_iso,
     )?;
     let mut unread_signers = Vec::new();

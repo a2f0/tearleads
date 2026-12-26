@@ -55,6 +55,8 @@ export function createEngineSyncServiceClient(transport: CoreWasmTransport): Eng
       assertWellFormedString("author.organization id", request?.author?.organizationId);
       assertWellFormedString("author.signer user id", request?.author?.signerUserId);
       assertWellFormedString("author.signer device id", request?.author?.signerDeviceId);
+      assertWellFormedString("author.root signing key fingerprint", request?.author?.rootSigningKeyFingerprint);
+      assertWellFormedString("caller keys.root signing key fingerprint", request?.callerKeys?.rootSigningKeyFingerprint);
       for (const item of request?.userTargets ?? []) {
         assertWellFormedString("user targets.user id", item?.userId);
       }
@@ -222,6 +224,8 @@ export function createAsyncEngineSyncServiceClient(transport: CoreAsyncTransport
       assertWellFormedString("author.organization id", request?.author?.organizationId);
       assertWellFormedString("author.signer user id", request?.author?.signerUserId);
       assertWellFormedString("author.signer device id", request?.author?.signerDeviceId);
+      assertWellFormedString("author.root signing key fingerprint", request?.author?.rootSigningKeyFingerprint);
+      assertWellFormedString("caller keys.root signing key fingerprint", request?.callerKeys?.rootSigningKeyFingerprint);
       for (const item of request?.userTargets ?? []) {
         assertWellFormedString("user targets.user id", item?.userId);
       }

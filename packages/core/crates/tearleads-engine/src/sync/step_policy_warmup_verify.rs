@@ -76,25 +76,31 @@ impl GroupPolicyWarmupStep {
         let PolicyRead {
             kind, existing_cp, ..
         } = *read;
+        let org_id = kind.policy().0;
         let collect_missing =
             |held: &super::held_people::HeldPeople,
              policy_signers: &super::held_people::HeldPeople,
              exec: &super::executor::DefaultSyncLaneExecutor| {
-                let signers = held.signers(exec.signer_public_keys());
-                let signers = policy_signers.signers(&signers);
-                let histories = held.histories(exec.trusted_chain_histories());
-                let histories = policy_signers.histories(&histories);
+                let base_signers = exec.signers_for_org(Some(&org_id));
+                let signers = held.signers_for_org(Some(&org_id), &base_signers);
+                let signers = policy_signers.signers_for_org(Some(&org_id), &signers);
+                let base_histories = exec.chain_histories_for_org(Some(&org_id));
+                let histories = held.histories_for_org(Some(&org_id), &base_histories);
+                let histories = policy_signers.histories_for_org(Some(&org_id), &histories);
                 let mut users =
                     collect_missing_policy_bundle_signer_users(&bundle, &signers, &histories);
-                users.retain(|uid| !held.contains(uid) && !policy_signers.contains(uid));
+                users.retain(|uid| {
+                    !held.contains_in(Some(&org_id), uid)
+                        && !policy_signers.contains_in(Some(&org_id), uid)
+                });
                 users
             };
         let mut missing = collect_missing(&self.held, &self.staged.policy_signers, deps.exec);
         if !missing.is_empty() {
-            warm_pinned_root_signers_from_storage(deps, &missing)?;
+            warm_pinned_root_signers_from_storage(deps, Some(&org_id), &missing)?;
             missing = collect_missing(&self.held, &self.staged.policy_signers, deps.exec);
         }
-        let warmup = PeerChainWarmupStep::new(missing, warmed_users).holding();
+        let warmup = PeerChainWarmupStep::new_in(Some(&org_id), missing, warmed_users).holding();
         if !warmup.is_empty() {
             self.sub = PolicyWarmupSubPhase::WarmBundlePeers {
                 kind,
@@ -179,7 +185,7 @@ impl GroupPolicyWarmupStep {
             Some(OrganizationAuthority::Verified(admins)) if cited.is_some() => Some(admins),
             _ => None,
         };
-        let signers = self.resolve_policy_signers(deps.exec, &bundle)?;
+        let signers = self.resolve_policy_signers(deps.exec, &target.organization_id, &bundle)?;
         let (ver_i64, head_state_hash, policy_ref) = verify_group_bundle_core(
             &bundle,
             &signers,
@@ -189,9 +195,9 @@ impl GroupPolicyWarmupStep {
             author_uid,
             &mut self.working_caller,
         )?;
-        self.check_policy_signer_identities(&bundle, admins)?;
+        self.check_policy_signer_identities(&target.organization_id, &bundle, admins)?;
         let admins = admins.map(|it| it.directory().admins_head().principal_id.clone());
-        self.record_policy_signers("group", group_id, &bundle);
+        self.record_policy_signers("group", &target.organization_id, group_id, &bundle);
         self.keep_served(&bundle, deps.env.now_iso);
         if let Some(admins) = admins {
             let _ = self

@@ -13,10 +13,10 @@ not change persistent provenance.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `Login` / `CheckPinCompare` | [`upsert_trusted_user_identity_pin`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs) compares or inserts the pin inside one `run_in_savepoint` transaction; an exact repeat at equal or lower provenance returns the stored row unchanged |
-| `CheckReverseBinding` | `upsert_trusted_user_identity_pin` refuses a signing key already bound to another user; [`TRUSTED_USER_IDENTITY_PINS`](../../../packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs) (`trusted_user_identity_pins`) backs it with a unique index |
+| `CheckReverseBinding` | `upsert_trusted_user_identity_pin` refuses a signing key already bound to another user unless a verified `Link`/`SelfPin` evicts an unverified `Observed` holder; [`TRUSTED_USER_IDENTITY_PINS`](../../../packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs) (`trusted_user_identity_pins`) backs it with a unique index |
 | `Reboot` | [`SessionIdentityAcknowledgments`](../../../packages/client-sdk/src/client/session/sessionIdentityTrust.ts) holds only in-memory acknowledgments, while `trusted_user_identity_pins` persists |
 | `SigningFingerprintsHaveOneUser` | [`get_bound_user_id_for_signing_key`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs) finds at most one user per signing key |
-| `PinCompare` / `RaiseProvenanceOnly` / `ProvenanceOnlyRises` | `upsert_trusted_user_identity_pin` keeps the stored keys and raises only `provenance` along [`IdentityPinProvenance`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs) (`Observed`, `Link`, `SelfPin`), never lowering it |
+| `PinCompare` / `RaiseProvenanceOnly` / `ProvenanceOnlyRises` | `upsert_trusted_user_identity_pin` keeps verified keys immutable and raises `provenance` along [`IdentityPinProvenance`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs) (`Observed`, `Link`, `SelfPin`), never lowering it; a verified `Link` or `SelfPin` may supersede an unverified `Observed` row |
 | `Login` | [`self_pin_root_identity`](../../../packages/core/crates/tearleads-engine/src/auth/device_chain_pins.rs) pins the user's own local keys as `SelfPin` |
 | `Resolve` | [`fetch_and_pin_user_identity`](../../../packages/core/crates/tearleads-engine/src/sync/auth.rs) pins a server answer as `Observed`; [`verifyEngineIdentityLink`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts) and [`fetch_and_pin_verified_user_identity`](../../../packages/core/crates/tearleads-engine/src/sync/auth.rs) compare an independently received identity link and pin it as `Link` |
 | `Admit` / `CheckAdmissionProvenance` | [`resolveEngineVerifiedIdentity`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts) and [`prepare_import_verified_user`](../../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_org_identity.rs) (`pinOnly`) read the pin without writing it and refuse `Observed` with [`UnverifiedUserIdentityError`](../../../packages/client-sdk/src/data/trustedUserIdentity/admission.ts) |
@@ -37,33 +37,44 @@ provenance and then publishes the session, and `Resolve` runs it with
 `observed` (a server answer for a user signed state references) or `link` (a
 verified identity link) without publishing anything. Matching keys keep the
 stored row and raise its provenance when the candidate ranks higher
-(`observed` < `link` < `self`); keys never change. `Admit` models direct
-identity admission and new roster enrollment: it reads the pin and requires
-`link` or `self` provenance. It does not model the separate existing-member
-chain fallback, which reads these pins without promoting them.
+(`observed` < `link` < `self`). Verified (`link`/`self`) keys never change and
+may supersede or evict an unverified `observed` row for the same user or signing
+key; conflicting `observed` pins are refused. `Admit` models direct identity
+admission and new roster enrollment: it reads the pin and requires `link` or
+`self` provenance. It does not model the separate existing-member chain
+fallback, which reads these pins without promoting them.
 
 The bounded configuration explores two domains, users, and fingerprints. It
-checks immutable pins, an injective fingerprint mapping within each domain, that
-published sessions match durable pins, that provenance only rises
-(`ProvenanceOnlyRises`), and that every admitted user is pinned by a link or the
-device's own keys (`AdmittedUsersAreLinked`). Disabling the reverse check
-reproduces a login, reboot, and second login that assigns one fingerprint to two
-users. Disabling the compare (`CheckPinCompare = FALSE`) lets a login presenting
-another key replace a user's pin, violating `PinsNeverChange`, so that property
-no longer holds by construction. Admitting on any pin
-(`CheckAdmissionProvenance = FALSE`, control `admission-accepts-observed-pin`)
-admits a user the device only observed from the server, violating
-`AdmittedUsersAreLinked`. Writing the candidate's provenance over the stored one
-(`RaiseProvenanceOnly = FALSE`, control `observed-lowers-linked-pin`) lets a
-later server answer demote a linked pin, violating `ProvenanceOnlyRises`.
+checks immutable verified pins (and no `observed` overwrite by another
+`observed` pin), an injective fingerprint mapping within each domain, that
+published sessions match durable pins, that provenance only rises on retained
+and verified rows (`ProvenanceOnlyRises`), and that every admitted user is
+pinned by a link or the device's own keys (`AdmittedUsersAreLinked`). Disabling
+the reverse check reproduces a login, reboot, and second login that assigns one
+fingerprint to two users. Disabling the compare (`CheckPinCompare = FALSE`) lets
+a login presenting another key replace a user's verified pin, violating
+`PinsNeverChange`, so that property no longer holds by construction. Admitting
+on any pin (`CheckAdmissionProvenance = FALSE`, control
+`admission-accepts-observed-pin`) admits a user the device only observed from
+the server, violating `AdmittedUsersAreLinked`. Writing the candidate's
+provenance over the stored one (`RaiseProvenanceOnly = FALSE`, control
+`observed-lowers-linked-pin`) lets a later server answer demote a linked pin,
+violating `ProvenanceOnlyRises`.
 [`repo_security_tests.rs`](../../../packages/core/crates/tearleads-sqlite/src/repo_security_tests.rs)
 covers the same rules in the Rust repository layer. Different trust domains
 remain independent.
 
-This models transactional persistence as atomic. It does not prove SQL locking,
-cryptographic fingerprint validation, first-contact identity authenticity, or
-disk integrity. Runtime tests cover concurrent adapters, session recreation,
-incident reporting, and rejection before authentication publication.
+This models transactional persistence as atomic for global
+`trusted_user_identity_pins` (without an organization dimension). It does not
+model per-organization `organization_observed_identity_pins` isolation, which
+is enforced separately in
+[`org_identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs)
+and
+[`executor_org_trust.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_org_trust.rs),
+nor SQL locking, cryptographic fingerprint validation, first-contact identity
+authenticity, or disk integrity. Runtime tests cover concurrent adapters,
+session recreation, incident reporting, and rejection before authentication
+publication.
 
 `Login` and `Resolve` are the only actions that write pins. Registration and
 backup restore also write them and are not modeled; each is held to the same

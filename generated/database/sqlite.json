@@ -31,7 +31,8 @@
     "add_device_chain_progress",
     "add_document_create_target_container_ids",
     "add_directory_user_key_epoch",
-    "add_blob_thumbnail_retry_budget"
+    "add_blob_thumbnail_retry_budget",
+    "add_leave_request_check_root_keys"
   ],
   "tables": [
     {
@@ -5086,6 +5087,26 @@
           "description": "API origin the member's identity belongs to."
         },
         {
+          "name": "root_signing_key_fingerprint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 fingerprint of the member's root\nsigning key when judged against a device chain; null for root-signed or refused checks."
+        },
+        {
+          "name": "root_recovery_key_fingerprint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 fingerprint of the member's root\nrecovery key when judged against a device chain; null for root-signed or refused checks."
+        },
+        {
           "name": "device_chain_version",
           "type": "integer",
           "notNull": false,
@@ -5121,7 +5142,157 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"organization_leave_request_checks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"request\" TEXT NOT NULL,\n  \"members_state_hash\" TEXT NOT NULL,\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"device_chain_version\" INTEGER,\n  \"genuine\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+        "CREATE TABLE IF NOT EXISTS \"organization_leave_request_checks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"request\" TEXT NOT NULL,\n  \"members_state_hash\" TEXT NOT NULL,\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"root_signing_key_fingerprint\" TEXT,\n  \"root_recovery_key_fingerprint\" TEXT,\n  \"device_chain_version\" INTEGER,\n  \"genuine\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+      ]
+    },
+    {
+      "name": "organization_observed_identity_pins",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
+      "description": "Organization-scoped pins for unverified (`observed`) user identity bundles.\n\nWhen a device first observes a peer user through an organization's signed\npolicy, folder share, or purge proof without holding an independently\nverified `link` or `self` pin in `trusted_user_identity_pins`, the observed\nkeys are pinned strictly within `(identity_trust_domain, organization_id,\nuser_id)`. A compromised administrator and server in one organization can\ntherefore neither block collaboration with that user in other organizations\nnor prevent a later verified identity link from superseding the observed pin.\n\nIndexes:\n- `(identityTrustDomain, organizationId, userId)` is the primary key.\n- `(identityTrustDomain, organizationId, signingKeyFingerprint)` prevents two\n  users within the same organization from sharing one signing key.",
+      "columns": [
+        {
+          "name": "identity_trust_domain",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "API authority the pin belongs to: its canonical URL."
+        },
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization whose signed state vouched for this observed pin."
+        },
+        {
+          "name": "user_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Id of the observed user."
+        },
+        {
+          "name": "format_version",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Pin format version, always `1`."
+        },
+        {
+          "name": "signing_suite",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Signing algorithm of the identity, always `ML-DSA-87`."
+        },
+        {
+          "name": "signing_public_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The user's signing public key, base64."
+        },
+        {
+          "name": "signing_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 of the signing public key's bytes."
+        },
+        {
+          "name": "encapsulation_suite",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Key encapsulation algorithm of the identity, always `ML-KEM-1024`."
+        },
+        {
+          "name": "encapsulation_public_key",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The user's encapsulation public key, base64."
+        },
+        {
+          "name": "encapsulation_key_fingerprint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 of the encapsulation public key's bytes."
+        },
+        {
+          "name": "first_seen_at",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "ISO-8601 time the identity was first accepted in this organization."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "organization_observed_identity_pins_identity_trust_domain_organization_id_user_id_pk",
+          "columns": [
+            "identity_trust_domain",
+            "organization_id",
+            "user_id"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [
+        {
+          "name": "organization_observed_identity_pins_domain_org_signing_fp_idx",
+          "unique": true,
+          "columns": [
+            "identity_trust_domain",
+            "organization_id",
+            "signing_key_fingerprint"
+          ],
+          "where": null,
+          "method": null,
+          "description": null
+        }
+      ],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"organization_observed_identity_pins\" (\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"format_version\" INTEGER NOT NULL,\n  \"signing_suite\" TEXT NOT NULL,\n  \"signing_public_key\" TEXT NOT NULL,\n  \"signing_key_fingerprint\" TEXT NOT NULL,\n  \"encapsulation_suite\" TEXT NOT NULL,\n  \"encapsulation_public_key\" TEXT NOT NULL,\n  \"encapsulation_key_fingerprint\" TEXT NOT NULL,\n  \"first_seen_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"identity_trust_domain\", \"organization_id\", \"user_id\")\n)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS \"organization_observed_identity_pins_domain_org_signing_fp_idx\" ON \"organization_observed_identity_pins\" (\"identity_trust_domain\", \"organization_id\", \"signing_key_fingerprint\")"
       ]
     },
     {

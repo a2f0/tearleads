@@ -14,8 +14,8 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
-    upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_effective_user_identity_pin,
+    upsert_org_observed_identity_pin,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -174,7 +174,14 @@ impl VouchForSignersStep {
                         return Ok(SyncStepProgress::Done(()));
                     };
                     let origin = deps.env.api_origin;
-                    if get_trusted_user_identity_pin(deps.storage, origin, &user_id)?.is_some() {
+                    if get_effective_user_identity_pin(
+                        deps.storage,
+                        origin,
+                        Some(&self.organization_id),
+                        &user_id,
+                    )?
+                    .is_some()
+                    {
                         continue;
                     }
                     let committed = Commitments::of(
@@ -216,7 +223,11 @@ impl VouchForSignersStep {
                     );
                     if !committed.identities.is_empty() {
                         if committed.identities.contains(&identity) {
-                            let _ = upsert_trusted_user_identity_pin(deps.storage, &pin)?;
+                            let _ = upsert_org_observed_identity_pin(
+                                deps.storage,
+                                &self.organization_id,
+                                &pin,
+                            )?;
                             continue;
                         }
                         return Err(made_up());
@@ -288,7 +299,7 @@ impl VouchForSignersStep {
         if !states.any(|state| committed.device_states.contains(&state)) {
             return Err(made_up());
         }
-        let _ = upsert_trusted_user_identity_pin(deps.storage, &pin)?;
+        let _ = upsert_org_observed_identity_pin(deps.storage, &self.organization_id, &pin)?;
         Ok(None)
     }
 }

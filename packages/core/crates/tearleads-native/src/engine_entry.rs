@@ -28,6 +28,11 @@ pub(crate) struct NativeEngineEntry {
     pub(crate) sync_state: Arc<HandleSyncState>,
     pub(crate) events: Arc<PushEventQueue>,
     pub(crate) http_completed_count: AtomicU64,
+    /// Monotonic counter incremented under `instance` lock whenever an external
+    /// `proto_call` changes sync online/session state (`SyncSetOnline`,
+    /// `SyncInit`, `SyncLogout`, `ClearSession`), so a temporary background
+    /// `wakeIfOffline` drain never clobbers a concurrent foreground resume.
+    pub(crate) external_online_epoch: AtomicU64,
 }
 
 impl NativeEngineEntry {
@@ -37,6 +42,7 @@ impl NativeEngineEntry {
             sync_state: Arc::new(HandleSyncState::new()),
             events: Arc::new(PushEventQueue::new_closed()),
             http_completed_count: AtomicU64::new(0),
+            external_online_epoch: AtomicU64::new(0),
         }
     }
 }

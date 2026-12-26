@@ -10,23 +10,27 @@ use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 use zeroize::Zeroizing;
+
+#[path = "executor_org_trust.rs"]
+mod org_trust;
+pub use org_trust::OrgTrustScope;
+use org_trust::{ScopedUserTrust, insert_synced_chain_into};
+pub(crate) use org_trust::{
+    container_projection_org_id, projection_org_id, scoped_user_id, scoped_user_key,
+};
 
 use super::SyncError;
 use super::device_chain::SyncedUserDeviceChain;
 use super::document_sync_types::{DocumentSyncResponseWire, WriterKeyIdentity};
 pub use super::executor_cache_eviction::PinnedProjections;
-use super::executor_chains::{
-    TrustedUserChainHistory, register_chain_snapshot_signers, register_synced_chain_signers,
-};
+use super::executor_chains::{TrustedUserChainHistory, register_chain_snapshot_signers};
 pub use super::executor_doc_promote::LocalDocumentPromoteOutcome;
 use super::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use super::executor_types::{
     CreatedDocumentResult, SyncExecutorStats, VerifiedContainerProjection,
 };
-use super::hex_lower;
 use super::mutations::author::{
     ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget,
 };
@@ -49,6 +53,7 @@ pub struct DefaultSyncLaneExecutor {
     pub(super) trusted_chain_histories: StringMap<TrustedUserChainHistory>,
     pub(super) trusted_user_chains: StringMap<UserDeviceChain>,
     pub(super) user_targets: StringMap<UserEncryptionTarget>,
+    pub(super) org_user_trust: StringMap<ScopedUserTrust>,
     pub(super) group_policies: StringMap<GroupPrincipalPolicyRef>,
     pub(super) known_container_keks: StringMap<Zeroizing<[u8; 32]>>,
     recovered_kek_log_epochs: StringMap<u32>,
@@ -89,6 +94,16 @@ impl DefaultSyncLaneExecutor {
         default_app_kind: impl Into<String>,
         peer_id: u64,
     ) -> Self {
+        Self::new_inner(author, caller_keys, default_app_kind.into(), peer_id)
+    }
+
+    #[inline(never)]
+    fn new_inner(
+        author: ContainerMutationAuthor,
+        caller_keys: CallerUnwrapKeys,
+        default_app_kind: String,
+        peer_id: u64,
+    ) -> Self {
         let mut signer_public_keys = super::WriterKeyMap::new();
         let own_fp = author.signer_key_fingerprint();
         let _ = signer_public_keys.insert(
@@ -98,13 +113,14 @@ impl DefaultSyncLaneExecutor {
         Self {
             author,
             caller_keys,
-            default_app_kind: default_app_kind.into(),
+            default_app_kind,
             peer_id,
             runtime_peer_seed: None,
             signer_public_keys,
             trusted_chain_histories: StringMap::new(),
             trusted_user_chains: StringMap::new(),
             user_targets: StringMap::new(),
+            org_user_trust: StringMap::new(),
             group_policies: StringMap::new(),
             known_container_keks: StringMap::new(),
             recovered_kek_log_epochs: StringMap::new(),
@@ -135,15 +151,7 @@ impl DefaultSyncLaneExecutor {
         identity: WriterKeyIdentity,
         public_key: Vec<u8>,
     ) -> Result<(), SyncError> {
-        let actual_fp = hex_lower(&sha256_bytes(&public_key));
-        if actual_fp != identity.writer_key_fingerprint {
-            return Err(SyncError::Crypto(format!(
-                "trusted signer public key fingerprint mismatch for {}/{}",
-                identity.writer_user_id, identity.writer_device_id
-            )));
-        }
-        let _ = self.signer_public_keys.insert(identity, public_key);
-        Ok(())
+        self.register_org_trusted_signer_key("", identity, public_key)
     }
 
     /// The look at an organization's member keys that this session has not finished.
@@ -155,13 +163,6 @@ impl DefaultSyncLaneExecutor {
     /// Like [`Self::unfinished_key_look`], to go on with it.
     pub const fn unfinished_key_look_mut(&mut self) -> &mut UnfinishedKeyLook {
         &mut self.unfinished_key_look
-    }
-
-    /// Drops any kept key-look chains behind `reasons` or this session's
-    /// trusted chains so a newly learned key epoch is never skipped.
-    pub fn evict_stale_key_look_chains(&mut self, reasons: &StringSet) {
-        self.unfinished_key_look
-            .drop_older_chains(reasons, &self.trusted_user_chains);
     }
 
     /// Registers a verified [`SyncedUserDeviceChain`] (preserving every verified
@@ -177,39 +178,15 @@ impl DefaultSyncLaneExecutor {
         root_signing_public_key: &[u8],
         synced: &SyncedUserDeviceChain,
     ) -> Result<(), SyncError> {
-        register_synced_chain_signers(
+        insert_synced_chain_into(
             &mut self.trusted_chain_histories,
             &mut self.signer_public_keys,
+            &mut self.trusted_user_chains,
+            &mut self.user_targets,
             root_signing_public_key,
             synced,
         )?;
-        let _ = self
-            .trusted_user_chains
-            .insert(synced.chain.user_id.clone(), synced.chain.clone());
-        if let Some(head_hash) = synced.chain.head_state_hash.as_deref() {
-            if let Some(latest_ep) = synced.advance.opened_key_epochs.last()
-                && let Some(pk) = tearleads_core::keying::base64::decode_canonical_base64(
-                    &latest_ep.user_encryption_public_key,
-                )
-                && pk.len() == tearleads_core::pqc::ML_KEM1024_PUBLIC_KEY_BYTES
-                && super::hex_lower(&tearleads_core::hash::sha256_bytes(&pk))
-                    == latest_ep.user_encryption_key_fingerprint
-            {
-                let key_epoch = super::f64_to_u64(latest_ep.key_epoch)
-                    .ok()
-                    .and_then(|v| u32::try_from(v).ok())
-                    .unwrap_or(1);
-                self.register_user_target(UserEncryptionTarget {
-                    user_id: synced.chain.user_id.clone(),
-                    user_device_state_hash: head_hash.to_owned(),
-                    user_key_epoch: key_epoch,
-                    public_key: pk,
-                    key_fingerprint: latest_ep.user_encryption_key_fingerprint.clone(),
-                });
-            } else if let Some(existing) = self.user_targets.get_mut(&synced.chain.user_id) {
-                head_hash.clone_into(&mut existing.user_device_state_hash);
-            }
-        }
+        self.clear_org_observed_user(&synced.chain.user_id);
         Ok(())
     }
 
@@ -235,9 +212,9 @@ impl DefaultSyncLaneExecutor {
             root_signing_public_key,
             &chain,
         )?;
-        let _ = self
-            .trusted_user_chains
-            .insert(chain.user_id.clone(), chain);
+        let user_id = chain.user_id.clone();
+        let _ = self.trusted_user_chains.insert(user_id.clone(), chain);
+        self.clear_org_observed_user(&user_id);
         Ok(())
     }
 
@@ -431,6 +408,7 @@ impl DefaultSyncLaneExecutor {
         author
     }
 
+    #[cfg(test)]
     pub(super) fn split_mutation_context_with_author_mut<'a>(
         &'a mut self,
         author: &'a ContainerMutationAuthor,

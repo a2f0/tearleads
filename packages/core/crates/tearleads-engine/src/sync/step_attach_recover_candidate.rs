@@ -52,12 +52,13 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
         &candidate.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
+    let signers = deps.exec.signers_for_org(Some(organization_id));
     let _verified = candidate.verify_binding_and_write_header(
         document_id,
         &target.slot_id,
         organization_id,
         &doc_auth,
-        deps.exec.signer_public_keys(),
+        &signers,
     )?;
     let desc_path = build_recoverable_blob_path(document_id, &candidate.blob_id, "download")?;
     let max_encrypted = expected_max_encrypted_bytes(target.byte_length)?;
@@ -105,7 +106,10 @@ fn decrypt_and_persist_candidate<P: StepPorts>(
     candidate: &BlobAttachmentSummaryWire,
     ciphertext: &[u8],
 ) -> Result<Option<String>, SyncError> {
-    let signers = deps.exec.signer_public_keys().clone();
+    let signers = deps
+        .exec
+        .signers_for_org(Some(organization_id))
+        .into_owned();
     let keks = deps.exec.known_container_keks().clone();
     let held_slots = StringMap::new();
     let slots_slice = std::slice::from_ref(slot_intent);
@@ -177,18 +181,19 @@ impl RecoverDetachedAttachmentsStepMachine {
             {
                 continue;
             }
+            let org = Some(state.organization_id.as_str());
             let mut missing = collect_missing_attachment_signer_users(
                 &cand.summary,
-                deps.exec.signer_public_keys(),
+                &deps.exec.signers_for_org(org),
             );
             if !missing.is_empty() {
-                warm_pinned_root_signers_from_storage(deps, &missing)?;
+                warm_pinned_root_signers_from_storage(deps, org, &missing)?;
                 missing = collect_missing_attachment_signer_users(
                     &cand.summary,
-                    deps.exec.signer_public_keys(),
+                    &deps.exec.signers_for_org(org),
                 );
             }
-            let warmup = PeerChainWarmupStep::new(missing, &self.warmed_users);
+            let warmup = PeerChainWarmupStep::new_in(org, missing, &self.warmed_users);
             if !warmup.is_empty() {
                 self.phase = RecoverPhase::WarmCandidatePeers {
                     state,

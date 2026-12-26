@@ -6,6 +6,8 @@ import {
   createRemoteEngineTransport,
   type EngineClient,
   type EngineIdentityKeys,
+  type NativeSyncPushEvent,
+  type NativeSyncTransportSource,
   type RemoteEngineOpenOptions,
   remoteEngineOpenParams,
 } from "@tearleads/client-sdk";
@@ -15,6 +17,7 @@ import type {
   CreateEngineClientOptions,
   DeleteEngineDatabaseOptions,
 } from "app/host/AppHostConfig";
+import { parseNativeSyncPushPayload } from "./nativeSyncPushParser";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
 // Root-absolute worker URL matching CAPACITOR_SQLITE_WORKER_URL so nested
@@ -136,31 +139,122 @@ async function runCapacitorEngineDelete(
   }
 }
 
+const MAX_BUFFERED_PUSH_EVENTS = 1024;
+
+interface NativeSyncSubscriptionBridge {
+  readonly close: () => Promise<void>;
+  readonly transport: NativeSyncTransportSource;
+}
+
+async function setupCapacitorNativeSync(
+  plugin: Pick<TearleadsEnginePlugin, "addListener" | "engineRpc">,
+  connectionId: string,
+): Promise<NativeSyncSubscriptionBridge> {
+  let closed = false;
+  let subscriber: ((event: NativeSyncPushEvent) => void) | null = null;
+  const buffered: NativeSyncPushEvent[] = [];
+
+  const listenerHandle = await plugin.addListener("enginePush", (event) => {
+    if (closed || event.connectionId !== connectionId) {
+      return;
+    }
+    const batch = parseNativeSyncPushPayload(event.payloadJson);
+    for (const item of batch) {
+      if (subscriber) {
+        subscriber(item);
+      } else if (buffered.length < MAX_BUFFERED_PUSH_EVENTS) {
+        buffered.push(item);
+      }
+    }
+  });
+
+  try {
+    const result = await plugin.engineRpc({
+      connectionId,
+      method: "enableNativeSync",
+      paramsJson: JSON.stringify({ enabled: true }),
+    });
+    const parsed = parseEngineRpcResponse(result.responseJson);
+    if (!parsed.ok) {
+      throw new Error(
+        parsed.message ?? "Failed to enable Capacitor native Rust sync driver.",
+      );
+    }
+  } catch (error) {
+    closed = true;
+    buffered.length = 0;
+    await listenerHandle.remove().catch(() => undefined);
+    throw error;
+  }
+
+  return {
+    async close() {
+      closed = true;
+      subscriber = null;
+      buffered.length = 0;
+      await listenerHandle.remove().catch(() => undefined);
+    },
+    transport: {
+      subscribe(listener) {
+        subscriber = listener;
+        if (buffered.length > 0) {
+          const pending = buffered.splice(0, buffered.length);
+          for (const item of pending) {
+            if (subscriber === listener && !closed) {
+              listener(item);
+            }
+          }
+        }
+        return () => {
+          if (subscriber === listener) {
+            subscriber = null;
+          }
+        };
+      },
+    },
+  };
+}
+
 /**
  * Opens a reactive {@link EngineClient} backed by Capacitor's native
  * `TearleadsEngine.engineRpc` bridge (Android JNI + iOS Swift C-ABI over
- * `libtearleads_native`).
+ * `libtearleads_native`) with the in-process Rust `NativeSyncDriver` enabled
+ * for HTTP, WebSocket, and timer sync effects.
  */
 export async function createCapacitorNativeEngineClient(
-  plugin: Pick<TearleadsEnginePlugin, "engineRpc">,
+  plugin: Pick<TearleadsEnginePlugin, "addListener" | "engineRpc">,
   options: CreateEngineClientOptions,
 ): Promise<EngineClient> {
   const connectionId = crypto.randomUUID();
   await openCapacitorNativeConnection(plugin, connectionId, options);
+
+  let nativeSync: NativeSyncSubscriptionBridge;
+  try {
+    nativeSync = await setupCapacitorNativeSync(plugin, connectionId);
+  } catch (error) {
+    await plugin
+      .engineRpc({ connectionId, method: "close" })
+      .catch(() => undefined);
+    throw error;
+  }
 
   const transport = createRemoteEngineTransport(
     {
       callRawProto: (requestBytes) =>
         callCapacitorNativeEngine(plugin, connectionId, requestBytes),
       async close() {
-        await plugin.engineRpc({ connectionId, method: "close" });
+        try {
+          await nativeSync.close();
+        } finally {
+          await plugin.engineRpc({ connectionId, method: "close" });
+        }
       },
     },
     {
       closeChannelOnClose: true,
       deleteDatabase: () => runCapacitorEngineDelete(plugin, connectionId),
+      nativeSyncTransport: nativeSync.transport,
       runtimePeerSeed: options.runtimePeerSeed,
-      syncNetwork: {},
     },
   );
   return createEngineClient(transport);

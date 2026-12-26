@@ -37,6 +37,8 @@ pub mod sync;
 pub mod vfs;
 
 #[cfg(test)]
+mod admin_cross_org_identity_isolation_tests;
+#[cfg(test)]
 mod admin_damaged_policy_tests;
 #[cfg(test)]
 mod admin_granted_folders_tests;

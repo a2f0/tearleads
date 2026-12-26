@@ -13,6 +13,10 @@ import {
 } from "../data/documents/documentConstants";
 import type { EngineClient, EngineClientCommand } from "../engine";
 import type { WorkflowRuntimeInput as RuntimeSnapshot } from "../workflows/shared/shellRuntimeTypes";
+import {
+  type OpenRootIdentityBinding,
+  runDirectWithOptionalEngineRootIdentity,
+} from "./auth/engineOpenIdentity";
 import type { EngineLiveSyncTarget } from "./engineLiveSyncTypes";
 
 /** ML-KEM-1024 secret key layout: dk_pke (1536 bytes) || ek_pke (1568 bytes) || H(ek) || z */
@@ -23,11 +27,11 @@ export type SyncInstallCredentialsPayload = Extract<
   { readonly method: "syncInstallCredentials" }
 >["credentials"];
 
-export interface SignerMaterial {
+export interface OpenRootSigner {
   readonly deviceId: string;
   readonly keyTag: string;
   readonly publicKey: Uint8Array;
-  readonly secretKey: Uint8Array;
+  readonly rootSigningKeyFingerprint: string;
 }
 
 type SigningCrypto = Pick<
@@ -36,7 +40,7 @@ type SigningCrypto = Pick<
 >;
 
 export type LiveSyncSigner =
-  | ({ readonly mode: "explicit" } & SignerMaterial)
+  | ({ readonly mode: "openRoot" } & OpenRootSigner)
   | {
       readonly deviceId: string;
       readonly keyTag: string;
@@ -76,6 +80,14 @@ function digestBytesForChangeDetection(bytes: Uint8Array): string {
   return `${bytes.byteLength}:${h1.toString(16)}:${h2.toString(16)}`;
 }
 
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function resolveSignerDeviceId(
   crypto: SigningCrypto | null,
   signingFingerprint: string | null,
@@ -87,11 +99,15 @@ export function resolveSignerDeviceId(
   return null;
 }
 
-/** The root key as a signer, for an install that has no enrolled device. */
-export function resolveSignerMaterial(
+/**
+ * Names the open root signing identity for an install that has no enrolled
+ * device. Carries only the public key and fingerprint; the secret key stays
+ * inside the worker via `openIdentity`.
+ */
+export function resolveOpenRootSigner(
   crypto: SigningCrypto | null,
   signingFingerprint: string | null,
-): SignerMaterial | null {
+): OpenRootSigner | null {
   if (!crypto) return null;
   const effectiveFp = crypto.signingFingerprint ?? signingFingerprint;
   const signingKeyPair = crypto.signingKeyPair;
@@ -107,7 +123,7 @@ export function resolveSignerMaterial(
     deviceId: createDocumentSignerDeviceId(effectiveFp),
     keyTag: `root:${effectiveFp}`,
     publicKey: signingKeyPair.signingPublicKey,
-    secretKey: signingKeyPair.signingPrivateKey,
+    rootSigningKeyFingerprint: effectiveFp,
   };
 }
 
@@ -124,17 +140,86 @@ export function resolveEncryptionSecretKeys(
   return raw.filter((key) => key.byteLength === ML_KEM1024_SECRET_KEY_BYTES);
 }
 
+/**
+ * Splits caller unwrap keys into the open root identity (resolved in the worker
+ * via `openIdentity`) and any extra non-root encryption secret keys.
+ */
+export function resolveLiveSyncCallerKeys(
+  crypto: RuntimeSnapshot["crypto"] | null,
+  signingFingerprint: string | null,
+): {
+  readonly extraEncryptionKeys: ReadonlyArray<Uint8Array>;
+  readonly openRootSigningFingerprint: string | null;
+} {
+  if (!crypto) {
+    return { extraEncryptionKeys: [], openRootSigningFingerprint: null };
+  }
+  const effectiveFp = crypto.signingFingerprint ?? signingFingerprint;
+  const hasOpenRootKeys = Boolean(
+    effectiveFp &&
+      crypto.signingKeyPair &&
+      crypto.encapsulationKeyPair &&
+      crypto.encapsulationKeyPair.secretKey.byteLength ===
+        ML_KEM1024_SECRET_KEY_BYTES,
+  );
+  const allKeys = resolveEncryptionSecretKeys(crypto);
+  if (!hasOpenRootKeys || !effectiveFp || !crypto.encapsulationKeyPair) {
+    return {
+      extraEncryptionKeys: allKeys,
+      openRootSigningFingerprint: null,
+    };
+  }
+  const rootEncSecret = crypto.encapsulationKeyPair.secretKey;
+  if (!allKeys.some((key) => bytesEqual(key, rootEncSecret))) {
+    return {
+      extraEncryptionKeys: allKeys,
+      openRootSigningFingerprint: null,
+    };
+  }
+  return {
+    extraEncryptionKeys: allKeys.filter(
+      (key) => !bytesEqual(key, rootEncSecret),
+    ),
+    openRootSigningFingerprint: effectiveFp,
+  };
+}
+
+export function authorUsesOpenRootIdentity(
+  author: SyncInstallCredentialsPayload["author"],
+): boolean {
+  return "useOpenRootIdentity" in author && author.useOpenRootIdentity === true;
+}
+
+export function credentialsUsesOpenRootIdentity(
+  credentials: SyncInstallCredentialsPayload,
+): boolean {
+  return (
+    authorUsesOpenRootIdentity(credentials.author) ||
+    credentials.callerKeys?.useOpenRootIdentity === true
+  );
+}
+
 export function computeCredentialsFingerprint(input: {
   readonly encryptionKeys: ReadonlyArray<Uint8Array>;
+  readonly openRootSigningFingerprint?: string | null | undefined;
   readonly organizationId: string;
-  readonly signer: SignerMaterial | LiveSyncSigner | null;
+  readonly signer: OpenRootSigner | LiveSyncSigner | null;
   readonly userId: string;
 }): string | null {
-  const { encryptionKeys, organizationId, signer, userId } = input;
+  const {
+    encryptionKeys,
+    openRootSigningFingerprint,
+    organizationId,
+    signer,
+    userId,
+  } = input;
   if (!signer) return null;
   const parts = [organizationId, userId, signer.keyTag];
-  if (!("mode" in signer) || signer.mode === "explicit") {
+  if (!("mode" in signer) || signer.mode === "openRoot") {
     parts.push(digestBytesForChangeDetection(signer.publicKey));
+  }
+  if (openRootSigningFingerprint) {
+    parts.push(`openRoot:${openRootSigningFingerprint}`);
   }
   for (const key of encryptionKeys) {
     const pkView = key.subarray(
@@ -147,12 +232,19 @@ export function computeCredentialsFingerprint(input: {
 }
 
 export async function buildSyncCredentialsPayload(input: {
-  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
+  readonly encryptionKeys?: ReadonlyArray<Uint8Array> | undefined;
+  readonly openRootSigningFingerprint?: string | null | undefined;
   readonly organizationId: string;
-  readonly signer: SignerMaterial | LiveSyncSigner;
+  readonly signer: OpenRootSigner | LiveSyncSigner;
   readonly userId: string;
 }): Promise<SyncInstallCredentialsPayload> {
-  const { encryptionKeys, organizationId, signer, userId } = input;
+  const {
+    encryptionKeys = [],
+    openRootSigningFingerprint = null,
+    organizationId,
+    signer,
+    userId,
+  } = input;
   const userSecretKeysByFingerprint: Record<string, string> = {};
   for (const secretKey of encryptionKeys) {
     const skCopy = secretKey.slice();
@@ -170,6 +262,16 @@ export async function buildSyncCredentialsPayload(input: {
   }
 
   const hasUserSecretKeys = Object.keys(userSecretKeysByFingerprint).length > 0;
+  const callerKeys = {
+    ...(hasUserSecretKeys ? { userSecretKeysByFingerprint } : {}),
+    ...(openRootSigningFingerprint
+      ? {
+          rootSigningKeyFingerprint: openRootSigningFingerprint,
+          useOpenRootIdentity: true,
+        }
+      : {}),
+  };
+
   if ("mode" in signer && signer.mode === "enrolled") {
     return {
       author: {
@@ -178,31 +280,19 @@ export async function buildSyncCredentialsPayload(input: {
         signerUserId: userId,
         useEnrolledDeviceSigner: true,
       },
-      callerKeys: hasUserSecretKeys ? { userSecretKeysByFingerprint } : {},
+      callerKeys,
     };
-  }
-
-  const signerPublicCopy = signer.publicKey.slice();
-  const signerSecretCopy = signer.secretKey.slice();
-  let signerPublicKeyBase64: string;
-  let signerSecretKeyBase64: string;
-  try {
-    signerPublicKeyBase64 = bytesToBase64(signerPublicCopy);
-    signerSecretKeyBase64 = bytesToBase64(signerSecretCopy);
-  } finally {
-    signerPublicCopy.fill(0);
-    signerSecretCopy.fill(0);
   }
 
   return {
     author: {
       organizationId,
+      rootSigningKeyFingerprint: signer.rootSigningKeyFingerprint,
       signerDeviceId: signer.deviceId,
-      signerPublicKeyBase64,
-      signerSecretKeyBase64,
       signerUserId: userId,
+      useOpenRootIdentity: true,
     },
-    callerKeys: hasUserSecretKeys ? { userSecretKeysByFingerprint } : {},
+    callerKeys,
   };
 }
 
@@ -266,8 +356,8 @@ export function mayRootKeySign(
 }
 
 /**
- * The enrolled device signs where there is one, and the root key where none was
- * ever enrolled.
+ * The enrolled device signs where there is one, and the open root identity
+ * where none was ever enrolled.
  */
 export function resolveLiveSyncSigner(
   enrollment: EngineDeviceEnrollmentSummary | null,
@@ -282,8 +372,8 @@ export function resolveLiveSyncSigner(
     };
   }
   if (!mayRootKeySign(enrollment)) return null;
-  const explicit = resolveSignerMaterial(crypto, signingFingerprint);
-  return explicit ? { ...explicit, mode: "explicit" } : null;
+  const openRoot = resolveOpenRootSigner(crypto, signingFingerprint);
+  return openRoot ? { ...openRoot, mode: "openRoot" } : null;
 }
 
 /**
@@ -294,9 +384,17 @@ export function resolveLiveSyncSigner(
 export async function installMissingSyncCredentials(
   client: EngineClient,
   credentials: SyncInstallCredentialsPayload,
+  openRoot?: OpenRootIdentityBinding | undefined,
 ): Promise<void> {
-  await client.dispatch({
-    credentials: { ...credentials, onlyIfMissing: true },
-    method: "syncInstallCredentials",
-  });
+  await runDirectWithOptionalEngineRootIdentity(
+    client,
+    openRoot,
+    credentialsUsesOpenRootIdentity(credentials),
+    async () => {
+      await client.dispatch({
+        credentials: { ...credentials, onlyIfMissing: true },
+        method: "syncInstallCredentials",
+      });
+    },
+  );
 }

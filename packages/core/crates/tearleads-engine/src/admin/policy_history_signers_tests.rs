@@ -60,17 +60,16 @@ fn a_denied_signer_of_a_folder_is_refused_if_the_devices_are_known() {
         let mut http = ScriptedHttp::new(vec![json_resp(404, &json!({ "error": "not found" }))]);
         let clock = FixedClock(100_000);
         let mut client = authed_client(&mut http, &clock);
-        let (mut signers, mut warmed) = (WriterKeyMap::default(), vec![]);
+        let mut signers = WriterKeyMap::default();
         let read = warm_missing_projection_device_signers(
             db,
             &mut client,
             &[&folder],
             None,
             &mut signers,
-            &mut warmed,
             NOW,
         );
-        assert!(signers.is_empty() && warmed.is_empty());
+        assert!(signers.is_empty());
         assert_eq!(http.seen.len(), 1);
         read
     });
@@ -94,8 +93,17 @@ fn a_denied_signer_of_a_policy_is_refused_if_the_devices_are_known() {
             current_member_envelopes: None,
         };
         let (mut signers, mut held, mut warmed) = (vec![], vec![], StringSet::new());
-        let mut warmup =
-            SignerWarmup::begin(db, ORIGIN, &[], page, &mut signers, &held, &warmed, None);
+        let mut warmup = SignerWarmup::begin(
+            db,
+            ORIGIN,
+            "org-1",
+            &[],
+            page,
+            &mut signers,
+            &held,
+            &warmed,
+            None,
+        );
         let mut answer = None;
         for asks in [true, false] {
             let read = warmup.step(

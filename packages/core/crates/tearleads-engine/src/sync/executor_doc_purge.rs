@@ -439,10 +439,11 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let signers = exec.signers_for_org(Some(organization_id));
     fetch_and_commit_claim(
         storage,
         client,
-        exec.signer_public_keys(),
+        &signers,
         exec.group_policies(),
         document_id,
         organization_id,

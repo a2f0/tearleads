@@ -116,18 +116,26 @@ func extractNativeErrorMessage(_ data: Data, fallback: String) -> String {
     return fallback
 }
 
-/// Low-level C ABI engine backend injected into `TearleadsNativeEngineManager`.
+/// Low-level C ABI v7 engine backend injected into `TearleadsNativeEngineManager`
+/// and `BackgroundSyncHeadlessRunner`.
 protocol TearleadsEngineBackend: AnyObject {
     func openMemory() throws -> UInt64
     func openPersistent(databaseFile: String, key: [UInt8], blobDirectory: String) throws -> UInt64
     func callProto(handle: UInt64, requestBytes: Data) throws -> Data
     func close(handle: UInt64)
+    func enableNativeSync(handle: UInt64, configJson: Data) throws -> Data
+    func pollEvents(handle: UInt64, expectedEpoch: UInt64, timeoutMs: UInt32) throws -> Data
+    func runBackgroundSync(handle: UInt64, requestJson: Data) throws -> Data
+    @discardableResult
+    func cancelBackgroundSync(handle: UInt64) -> Bool
 }
 
 private let expectedNativeEngineAbiVersion: UInt32 = 7
 
-/// Dynamic C-ABI adapter over `libtearleads_native` (`TearleadsNative.xcframework`
-/// or `libtearleads_native.dylib`) for the full Rust Tearleads engine command bus.
+/// Dynamic C-ABI v7 adapter over `libtearleads_native`
+/// (`TearleadsNative.xcframework` or `libtearleads_native.dylib`) for the full
+/// Rust Tearleads engine command bus, native sync driver, and headless
+/// background sync.
 final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
     private typealias AbiVersionFn = @convention(c) () -> UInt32
     private typealias FreeFn = @convention(c) (UInt64, UInt64) -> Void
@@ -148,22 +156,33 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
         UnsafeMutablePointer<UInt64>?,
         UnsafeMutablePointer<UInt64>?
     ) -> Int32
-    private typealias CallFn = @convention(c) (
+    private typealias BytesInOutFn = @convention(c) (
         UInt64,
         UnsafePointer<UInt8>?,
         UInt64,
         UnsafeMutablePointer<UInt64>?,
         UnsafeMutablePointer<UInt64>?
     ) -> Int32
-    private typealias CloseFn = @convention(c) (UInt64) -> Int32
+    private typealias PollEventsFn = @convention(c) (
+        UInt64,
+        UInt64,
+        UInt32,
+        UnsafeMutablePointer<UInt64>?,
+        UnsafeMutablePointer<UInt64>?
+    ) -> Int32
+    private typealias HandleOnlyFn = @convention(c) (UInt64) -> Int32
 
     private let freeFn: FreeFn
     private let openMemoryFn: OpenMemoryFn
     private let openPersistentFn: OpenPersistentFn
-    private let callFn: CallFn
-    private let closeFn: CloseFn
+    private let callFn: BytesInOutFn
+    private let closeFn: HandleOnlyFn
+    private let enableNativeSyncFn: BytesInOutFn
+    private let pollEventsFn: PollEventsFn
+    private let runBackgroundSyncFn: BytesInOutFn
+    private let cancelBackgroundSyncFn: HandleOnlyFn
 
-    /// Resolves engine C-ABI symbols from `libraryHandle` (defaults to Darwin `RTLD_DEFAULT`).
+    /// Resolves all 10 engine C-ABI v7 symbols from `libraryHandle` (defaults to Darwin `RTLD_DEFAULT`).
     static func resolve(
         libraryHandle: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: -2)
     ) -> TearleadsNativeDynamicEngineBackend? {
@@ -172,7 +191,11 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
               let openMemPtr = dlsym(libraryHandle, "tearleads_native_engine_open_memory"),
               let openPerPtr = dlsym(libraryHandle, "tearleads_native_engine_open_persistent"),
               let callPtr = dlsym(libraryHandle, "tearleads_native_engine_proto_call"),
-              let closePtr = dlsym(libraryHandle, "tearleads_native_engine_close") else {
+              let closePtr = dlsym(libraryHandle, "tearleads_native_engine_close"),
+              let enableSyncPtr = dlsym(libraryHandle, "tearleads_native_engine_enable_native_sync"),
+              let pollPtr = dlsym(libraryHandle, "tearleads_native_engine_poll_events"),
+              let runBgPtr = dlsym(libraryHandle, "tearleads_native_engine_run_background_sync"),
+              let cancelBgPtr = dlsym(libraryHandle, "tearleads_native_engine_cancel_background_sync") else {
             return nil
         }
         let abiVersionFn = unsafeBitCast(abiPtr, to: AbiVersionFn.self)
@@ -183,8 +206,12 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
             freeFn: unsafeBitCast(freePtr, to: FreeFn.self),
             openMemoryFn: unsafeBitCast(openMemPtr, to: OpenMemoryFn.self),
             openPersistentFn: unsafeBitCast(openPerPtr, to: OpenPersistentFn.self),
-            callFn: unsafeBitCast(callPtr, to: CallFn.self),
-            closeFn: unsafeBitCast(closePtr, to: CloseFn.self)
+            callFn: unsafeBitCast(callPtr, to: BytesInOutFn.self),
+            closeFn: unsafeBitCast(closePtr, to: HandleOnlyFn.self),
+            enableNativeSyncFn: unsafeBitCast(enableSyncPtr, to: BytesInOutFn.self),
+            pollEventsFn: unsafeBitCast(pollPtr, to: PollEventsFn.self),
+            runBackgroundSyncFn: unsafeBitCast(runBgPtr, to: BytesInOutFn.self),
+            cancelBackgroundSyncFn: unsafeBitCast(cancelBgPtr, to: HandleOnlyFn.self)
         )
     }
 
@@ -192,14 +219,22 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
         freeFn: @escaping FreeFn,
         openMemoryFn: @escaping OpenMemoryFn,
         openPersistentFn: @escaping OpenPersistentFn,
-        callFn: @escaping CallFn,
-        closeFn: @escaping CloseFn
+        callFn: @escaping BytesInOutFn,
+        closeFn: @escaping HandleOnlyFn,
+        enableNativeSyncFn: @escaping BytesInOutFn,
+        pollEventsFn: @escaping PollEventsFn,
+        runBackgroundSyncFn: @escaping BytesInOutFn,
+        cancelBackgroundSyncFn: @escaping HandleOnlyFn
     ) {
         self.freeFn = freeFn
         self.openMemoryFn = openMemoryFn
         self.openPersistentFn = openPersistentFn
         self.callFn = callFn
         self.closeFn = closeFn
+        self.enableNativeSyncFn = enableNativeSyncFn
+        self.pollEventsFn = pollEventsFn
+        self.runBackgroundSyncFn = runBackgroundSyncFn
+        self.cancelBackgroundSyncFn = cancelBackgroundSyncFn
     }
 
     private func takeNativeBuffer(ptrAddr: UInt64, len: UInt64) throws -> Data {
@@ -215,6 +250,27 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
             )
         }
         return Data(bytes: rawPtr, count: Int(len))
+    }
+
+    private func invokeBytesInOut(
+        _ fn: BytesInOutFn,
+        handle: UInt64,
+        input: Data,
+        fallbackError: String
+    ) throws -> Data {
+        var outPtr: UInt64 = 0
+        var outLen: UInt64 = 0
+        let rc: Int32 = input.withUnsafeBytes { rawBuf in
+            let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
+            return fn(handle, ptr, UInt64(input.count), &outPtr, &outLen)
+        }
+        let payload = try takeNativeBuffer(ptrAddr: outPtr, len: outLen)
+        if rc != 0 {
+            throw TearleadsEngineStorageError.io(
+                extractNativeErrorMessage(payload, fallback: fallbackError)
+            )
+        }
+        return payload
     }
 
     func openMemory() throws -> UInt64 {
@@ -268,22 +324,96 @@ final class TearleadsNativeDynamicEngineBackend: TearleadsEngineBackend {
     }
 
     func callProto(handle: UInt64, requestBytes: Data) throws -> Data {
-        var outPtr: UInt64 = 0
-        var outLen: UInt64 = 0
-        let rc: Int32 = requestBytes.withUnsafeBytes { rawBuf in
-            let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress
-            return callFn(handle, ptr, UInt64(requestBytes.count), &outPtr, &outLen)
-        }
-        let payload = try takeNativeBuffer(ptrAddr: outPtr, len: outLen)
-        if rc != 0 {
-            throw TearleadsEngineStorageError.io(
-                extractNativeErrorMessage(payload, fallback: "Native engine command failed.")
-            )
-        }
-        return payload
+        try invokeBytesInOut(
+            callFn,
+            handle: handle,
+            input: requestBytes,
+            fallbackError: "Native engine command failed."
+        )
     }
 
     func close(handle: UInt64) {
         _ = closeFn(handle)
     }
+
+    func enableNativeSync(handle: UInt64, configJson: Data) throws -> Data {
+        try invokeBytesInOut(
+            enableNativeSyncFn,
+            handle: handle,
+            input: configJson,
+            fallbackError: "Failed to configure native sync driver."
+        )
+    }
+
+    func pollEvents(handle: UInt64, expectedEpoch: UInt64, timeoutMs: UInt32) throws -> Data {
+        var outPtr: UInt64 = 0
+        var outLen: UInt64 = 0
+        let rc = pollEventsFn(handle, expectedEpoch, timeoutMs, &outPtr, &outLen)
+        let payload = try takeNativeBuffer(ptrAddr: outPtr, len: outLen)
+        if rc != 0 {
+            throw TearleadsEngineStorageError.io(
+                extractNativeErrorMessage(payload, fallback: "Native engine event poll failed.")
+            )
+        }
+        return payload
+    }
+
+    func runBackgroundSync(handle: UInt64, requestJson: Data) throws -> Data {
+        try invokeBytesInOut(
+            runBackgroundSyncFn,
+            handle: handle,
+            input: requestJson,
+            fallbackError: "Native background sync failed."
+        )
+    }
+
+    @discardableResult
+    func cancelBackgroundSync(handle: UInt64) -> Bool {
+        cancelBackgroundSyncFn(handle) == 0
+    }
+}
+
+private let nativeSyncPollTimeoutMs: UInt32 = 25_000
+
+/// Spawns a dedicated background `Thread` draining epoch-scoped native sync
+/// push events until Rust returns `closed: true` (on disable, reconfigure, or
+/// engine handle close).
+func startNativeSyncEventPoller(
+    backend: TearleadsEngineBackend,
+    connectionId: String,
+    handle: UInt64,
+    expectedEpoch: UInt64,
+    onPushEvents: @escaping (_ connectionId: String, _ payloadJson: String) -> Void
+) {
+    let thread = Thread {
+        while true {
+            let shouldContinue = autoreleasepool { () -> Bool in
+                let payloadData: Data
+                do {
+                    payloadData = try backend.pollEvents(
+                        handle: handle,
+                        expectedEpoch: expectedEpoch,
+                        timeoutMs: nativeSyncPollTimeoutMs
+                    )
+                } catch {
+                    return false
+                }
+                guard let parsed = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
+                    return false
+                }
+                if let events = parsed["events"] as? [Any],
+                   !events.isEmpty,
+                   let payloadText = String(data: payloadData, encoding: .utf8) {
+                    onPushEvents(connectionId, payloadText)
+                }
+                return (parsed["closed"] as? Bool) != true
+            }
+            if !shouldContinue {
+                break
+            }
+        }
+    }
+    thread.name = "tearleads-native-sync-events-\(handle)-\(expectedEpoch)"
+    thread.qualityOfService = .utility
+    thread.start()
 }

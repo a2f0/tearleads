@@ -13,7 +13,6 @@ use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
 use tearleads_engine::seed::spec::load_continuity_assets;
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -21,7 +20,7 @@ use crate::args::GlobalOptions;
 use crate::cmd_seed_additions::{
     MemberAdditionsReport, MemberAdditionsScope, apply_online_member_additions,
 };
-use crate::cmd_seed_roster::prepare_roster_state;
+use crate::cmd_seed_roster::{load_roster_recipient_checkpoints, prepare_roster_state};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
@@ -234,13 +233,21 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         .unwrap_or_default();
 
     let mut held_citations = std::mem::take(&mut account.sync.held_citations);
+    let trust_scope = account
+        .sync
+        .executor
+        .trust_scope_for_org(Some(&account.author.organization_id));
     let online_input = SeedContinuityOnlineInput {
         organization_id: &account.author.organization_id,
         root_id: &account.root_id,
         root_projection,
         signing_private_key: &params.derived.keys.signing_secret_key,
         epoch1_user_encryption_secret_key: epoch1_user_encryption_secret_key.as_slice(),
-        mutation_ctx: account.sync.executor.mutation_context(params.now_iso),
+        mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
+            &account.sync.executor,
+            &trust_scope,
+            params.now_iso,
+        ),
         container_projections: account.container_projections.clone(),
         known_keks,
         existing_grants,
@@ -263,6 +270,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         tracer,
         inner_io,
     );
+    drop(trust_scope);
     account.sync.held_citations = held_citations;
     seed_res
 }
@@ -306,7 +314,7 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
                 params.api_origin,
                 account,
                 params.derived,
-                RecipientCheckpoints::load_with_identities(db)?,
+                load_roster_recipient_checkpoints(db, &account.author.organization_id)?,
                 params.now_iso,
             );
             seed_continuity_online_with_progress(

@@ -311,9 +311,11 @@ export const IdentityCheckStatusSchema: GenEnum<IdentityCheckStatus> = /*@__PURE
  * manage the root key pairs held in memory by an open engine instance so
  * `login`, `register`, device management (`listDevices`, `renameDevice`,
  * `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`),
- * two-factor (`twoFactorSetup`, `twoFactorEnable`), and
- * `flushPersonalOrgRotation` name the open identity by fingerprint instead of
- * carrying root secret keys across the worker boundary.
+ * two-factor (`twoFactorSetup`, `twoFactorEnable`), sync credentials
+ * (`SyncInstallCredentials`), container sharing/revocation, organization group
+ * commits, `leaveOrganization`, and `flushPersonalOrgRotation` name the open
+ * identity by fingerprint instead of carrying root secret keys across the
+ * worker boundary.
  *
  * @generated from service tearleads.engine.v1.EngineIdentityService
  */

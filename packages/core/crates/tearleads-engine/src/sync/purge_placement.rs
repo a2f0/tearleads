@@ -8,7 +8,7 @@
 use std::sync::OnceLock;
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::documents::get_document_projection;
@@ -18,7 +18,7 @@ use tearleads_core::canonical::StringSet;
 use super::SyncError;
 use super::document_link_set_bundle::parse_doc_link_state;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_trust::{NoopRng, fetch_and_verify_container_projection};
+use super::executor_trust::fetch_and_verify_container_projection;
 use super::http::SyncHttpClient;
 use super::mutations::{is_trash_container, is_trash_slot};
 use super::projections_citations::HeldProjectionCitations;
@@ -26,7 +26,6 @@ use super::purge::CommittedDocumentPurge;
 use super::step_doc_purge::RecoverDocumentPurgeStep;
 use super::step_http::run_step_machine_blocking;
 use super::step_projection_checkpoints::record_keying_security_incident;
-use crate::blobs::PureRustBulkCrypto;
 
 /// What became of a document that the user asked to delete permanently.
 #[derive(Debug, Clone)]
@@ -354,10 +353,13 @@ pub(super) fn enclosing_trash<S: StoragePort + ?Sized>(
 /// with unsent changes to Recovery. Returns whether there was such a proof.
 /// Without one, the copy stays, and a proof that was refused is recorded as the
 /// document's own sync records it.
-pub(super) fn settle_document_reported_gone<S, H, K>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn settle_document_reported_gone<S, H, K, C, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
     held: &mut HeldProjectionCitations,
     local_id: &str,
     document_id: &str,
@@ -367,6 +369,8 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
 {
     let mut step = RecoverDocumentPurgeStep::new(
         "documents".to_owned(),
@@ -378,8 +382,8 @@ where
         exec,
         storage,
         client,
-        &PureRustBulkCrypto,
-        &mut NoopRng,
+        crypto,
+        rng,
         held,
         now_iso,
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),

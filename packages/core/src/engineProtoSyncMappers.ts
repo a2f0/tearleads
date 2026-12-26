@@ -1,3 +1,4 @@
+import { create, toBinary } from "@bufbuild/protobuf";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
@@ -17,7 +18,10 @@ import type {
   EngineClearRemoteSyncStateResult,
 } from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
-import type { ClearRemoteSyncStateResponse } from "./generated/tearleads/engine/v1/sync_pb";
+import {
+  type ClearRemoteSyncStateResponse,
+  SyncInstallCredentialsRequestSchema,
+} from "./generated/tearleads/engine/v1/sync_pb";
 import type { SyncStatus } from "./generated/tearleads/engine/v1/sync_types_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
@@ -76,6 +80,10 @@ function encodeCallerUnwrapKeys(
       "callerKeys.groupSecretKeysByEpochId",
       secrets,
     ),
+    ...(callerKeys.rootSigningKeyFingerprint !== undefined
+      ? { rootSigningKeyFingerprint: callerKeys.rootSigningKeyFingerprint }
+      : {}),
+    useOpenRootIdentity: callerKeys.useOpenRootIdentity === true,
     userSecretKeysByFingerprint: encodeBase64BytesMap(
       callerKeys.userSecretKeysByFingerprint,
       "callerKeys.userSecretKeysByFingerprint",
@@ -96,6 +104,15 @@ function isEnrolledDeviceAuthor(
   );
 }
 
+function isOpenRootAuthor(
+  author: EngineRemoteAuthorInput,
+): author is Extract<
+  EngineRemoteAuthorInput,
+  { readonly useOpenRootIdentity: true }
+> {
+  return "useOpenRootIdentity" in author && author.useOpenRootIdentity === true;
+}
+
 export function encodeAuthorCredentials(
   author: EngineRemoteAuthorInput,
   secrets: Uint8Array[],
@@ -108,6 +125,17 @@ export function encodeAuthorCredentials(
         : {}),
       signerUserId: author.signerUserId,
       useEnrolledDeviceSigner: true,
+      useOpenRootIdentity: false,
+    };
+  }
+  if (isOpenRootAuthor(author)) {
+    return {
+      organizationId: author.organizationId,
+      rootSigningKeyFingerprint: author.rootSigningKeyFingerprint,
+      signerDeviceId: author.signerDeviceId,
+      signerUserId: author.signerUserId,
+      useEnrolledDeviceSigner: false,
+      useOpenRootIdentity: true,
     };
   }
   const signerPublicKey = decodeCanonicalBase64Bytes(
@@ -126,6 +154,7 @@ export function encodeAuthorCredentials(
     signerSecretKey,
     signerUserId: author.signerUserId,
     useEnrolledDeviceSigner: false,
+    useOpenRootIdentity: false,
   };
 }
 
@@ -265,6 +294,29 @@ export function buildSyncInstallCredentialsRequest(
   } catch (error) {
     zeroizeBuffers(secrets);
     throw error;
+  }
+}
+
+/**
+ * Serializes sync credentials into a binary `SyncInstallCredentialsRequest`
+ * protobuf payload suitable for headless native background sync (`cold_start`),
+ * zeroizing temporary decoded secret buffers before returning.
+ */
+export function encodeSyncInstallCredentialsRequestProto(
+  credentials: EngineWasmSyncCredentialsInput,
+  runtimePeerSeed: string,
+): Uint8Array {
+  const { request, secrets } = buildSyncInstallCredentialsRequest(
+    credentials,
+    runtimePeerSeed,
+  );
+  try {
+    return toBinary(
+      SyncInstallCredentialsRequestSchema,
+      create(SyncInstallCredentialsRequestSchema, request),
+    );
+  } finally {
+    zeroizeBuffers(secrets);
   }
 }
 

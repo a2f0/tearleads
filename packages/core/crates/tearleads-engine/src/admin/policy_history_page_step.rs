@@ -10,10 +10,11 @@
 //! page the details of a deleted group whose history the server keeps to itself. A
 //! history that fails verification always ends the read with the refusal.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_core::canonical::StringSet;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_catch_up::{
@@ -198,7 +199,7 @@ impl PolicyHistoryPageReadStep {
             groups: PageGroups {
                 directories,
                 states: BTreeMap::new(),
-                unavailable: BTreeSet::new(),
+                unavailable: StringSet::new(),
             },
             authority: None,
             queue: VecDeque::new(),

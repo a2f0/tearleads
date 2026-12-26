@@ -31,11 +31,45 @@ export async function editFolderThenKickAfterWrite<T>(
   }
 }
 
+/**
+ * Hooks allowing a remote transport backed by the in-process Rust
+ * `NativeSyncDriver` (`nativeSyncTransport`) to trigger `syncStep()` after
+ * local writes without instantiating the JS `CoLocatedRustSyncEffectRunner`.
+ */
+export interface NativeSyncDispatchHooks {
+  readonly isSyncActive: () => boolean;
+  readonly onSyncError: (message: string) => void;
+  readonly onSyncStatus: (status: EngineWasmSyncStatus) => void;
+}
+
+async function runKickAfterWrite(
+  engine: AsyncEngineHost,
+  isActive: () => boolean,
+  onStatus: (status: EngineWasmSyncStatus) => void,
+  onError: (error: unknown) => void,
+  isClosed?: () => boolean,
+): Promise<void> {
+  if (!isActive() || isClosed?.()) {
+    return;
+  }
+  try {
+    const status = await engine.syncStep();
+    if (!isClosed?.()) {
+      onStatus(status);
+    }
+  } catch (error: unknown) {
+    if (!isClosed?.()) {
+      onError(error);
+    }
+  }
+}
+
 /** {@link EngineDispatchSync} over a runner in this thread. */
 export function createRunnerDispatchSync(
   engine: AsyncEngineHost,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
   isClosed?: () => boolean,
+  nativeSync?: NativeSyncDispatchHooks,
 ): EngineDispatchSync {
   return {
     applyStatus(status) {
@@ -46,20 +80,32 @@ export function createRunnerDispatchSync(
     dropSignedOutWork() {
       dropSignedOutWork(syncRunner);
     },
-    async kickAfterWrite() {
-      if (!syncRunner?.isSyncActive() || isClosed?.()) {
-        return;
+    kickAfterWrite() {
+      if (syncRunner) {
+        return runKickAfterWrite(
+          engine,
+          () => syncRunner.isSyncActive(),
+          (status) => syncRunner.applyStatus(status),
+          (error) => syncRunner.reportError(error),
+          isClosed,
+        );
       }
-      try {
-        const status = await engine.syncStep();
-        if (!isClosed?.()) {
-          syncRunner.applyStatus(status);
-        }
-      } catch (error: unknown) {
-        if (!isClosed?.()) {
-          syncRunner.reportError(error);
-        }
+      if (nativeSync) {
+        return runKickAfterWrite(
+          engine,
+          nativeSync.isSyncActive,
+          nativeSync.onSyncStatus,
+          (error) => {
+            const message =
+              error instanceof Error && error.message.length > 0
+                ? error.message
+                : String(error);
+            nativeSync.onSyncError(message);
+          },
+          isClosed,
+        );
       }
+      return Promise.resolve();
     },
   };
 }

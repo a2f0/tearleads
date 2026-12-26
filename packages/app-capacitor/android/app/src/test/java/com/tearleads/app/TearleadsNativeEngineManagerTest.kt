@@ -30,7 +30,7 @@ private fun decodeProtoRpcMethod(requestBytes: ByteArray): String? {
     }
 }
 
-private class StubEngineBackend : TearleadsEngineBackend {
+internal class StubEngineBackend : TearleadsEngineBackend {
     var nextHandle = 1L
     val openedMemoryHandles = mutableListOf<Long>()
     val openedPersistent = mutableListOf<Triple<Long, String, String>>()
@@ -38,11 +38,18 @@ private class StubEngineBackend : TearleadsEngineBackend {
     val calledRequests = mutableListOf<Pair<Long, ByteArray>>()
     var failInstallBlobKey = false
     var failNextPersistentOpen = false
+    val enableSyncResponses = ArrayDeque<ByteArray>()
+    val pollResponses = ArrayDeque<ByteArray>()
+    var backgroundSyncHandler: ((Long, ByteArray) -> ByteArray)? = null
+    var installBlobKeyHook: ((Long) -> Unit)? = null
+    var onCancelHook: ((Long) -> Unit)? = null
+    val cancelledHandles = mutableListOf<Long>()
+    private val lock = Any()
 
-    override fun openMemory(): Long {
+    override fun openMemory(): Long = synchronized(lock) {
         val handle = nextHandle++
         openedMemoryHandles.add(handle)
-        return handle
+        handle
     }
 
     override fun openPersistent(
@@ -55,8 +62,11 @@ private class StubEngineBackend : TearleadsEngineBackend {
             throw TearleadsEngineStorageException(false, "Simulated engine open failure")
         }
         assertTrue("blobDirectory must exist before openPersistent", File(blobDirectory).isDirectory)
-        val handle = nextHandle++
-        openedPersistent.add(Triple(handle, databaseFile, blobDirectory))
+        val handle = synchronized(lock) {
+            val h = nextHandle++
+            openedPersistent.add(Triple(h, databaseFile, blobDirectory))
+            h
+        }
         File(databaseFile).writeText("encrypted-engine-db")
         File(blobDirectory, "blob-marker").writeText("ciphertext")
         return handle
@@ -64,10 +74,10 @@ private class StubEngineBackend : TearleadsEngineBackend {
 
     override fun callProto(handle: Long, requestBytes: ByteArray): ByteArray {
         val copy = requestBytes.copyOf()
-        calledRequests.add(handle to copy)
+        synchronized(lock) { calledRequests.add(handle to copy) }
         if (decodeProtoRpcMethod(copy) == INSTALL_BLOB_KEY_PROTO_METHOD) {
+            installBlobKeyHook?.invoke(handle)
             if (failInstallBlobKey) {
-                // RpcResponse { error: ErrorResponse { code: 2, message: "blob key rejected" } }
                 val errMsg = "blob key rejected".toByteArray(Charsets.UTF_8)
                 val errOut = java.io.ByteArrayOutputStream()
                 errOut.write(0x08)
@@ -77,7 +87,6 @@ private class StubEngineBackend : TearleadsEngineBackend {
                 writeProtoBytesField(respOut, 2, errOut.toByteArray())
                 return respOut.toByteArray()
             }
-            // RpcResponse { payload: InstallBlobKeyResponse { installed: true } }
             val respOut = java.io.ByteArrayOutputStream()
             writeProtoBytesField(respOut, 1, byteArrayOf(0x08, 0x01))
             return respOut.toByteArray()
@@ -88,7 +97,41 @@ private class StubEngineBackend : TearleadsEngineBackend {
     }
 
     override fun close(handle: Long) {
-        closedHandles.add(handle)
+        synchronized(lock) { closedHandles.add(handle) }
+    }
+
+    override fun enableNativeSync(handle: Long, configJson: ByteArray): ByteArray = synchronized(lock) {
+        if (enableSyncResponses.isNotEmpty()) {
+            enableSyncResponses.removeFirst()
+        } else {
+            """{"ok":true,"epoch":1}""".toByteArray(Charsets.UTF_8)
+        }
+    }
+
+    override fun pollEvents(handle: Long, expectedEpoch: Long, timeoutMs: Int): ByteArray =
+        synchronized(lock) {
+            if (pollResponses.isNotEmpty()) {
+                pollResponses.removeFirst()
+            } else {
+                """{"closed":true,"epoch":$expectedEpoch,"events":[]}""".toByteArray(Charsets.UTF_8)
+            }
+        }
+
+    override fun runBackgroundSync(handle: Long, requestJson: ByteArray): ByteArray {
+        val handler = backgroundSyncHandler
+        if (handler != null) return handler(handle, requestJson)
+        return """{"ok":true,"outcome":"settled","invalidatedSlices":[],"httpRequestsCompleted":0}"""
+            .toByteArray(Charsets.UTF_8)
+    }
+
+    override fun cancelBackgroundSync(handle: Long): Boolean {
+        synchronized(lock) { cancelledHandles.add(handle) }
+        onCancelHook?.invoke(handle)
+        return true
+    }
+
+    fun cancelCount(handle: Long): Int = synchronized(lock) {
+        cancelledHandles.count { it == handle }
     }
 }
 

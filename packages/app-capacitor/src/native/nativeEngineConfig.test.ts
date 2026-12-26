@@ -12,11 +12,22 @@ function extractDlsymSymbols(source: string): string[] {
     .filter((name): name is string => name !== undefined);
 }
 
-test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () => {
-  const [project, bridgeController, plugin, nativeCheck] = await Promise.all([
+test("iOS registers, compiles, and tests TearleadsEngine and BackgroundSync plugins", async () => {
+  const [
+    project,
+    bridgeController,
+    appDelegate,
+    infoPlist,
+    plugin,
+    bgPlugin,
+    nativeCheck,
+  ] = await Promise.all([
     read("ios/App/App.xcodeproj/project.pbxproj"),
     read("ios/App/App/BridgeViewController.swift"),
+    read("ios/App/App/AppDelegate.swift"),
+    read("ios/App/App/Info.plist"),
     read("ios/App/App/TearleadsEnginePlugin.swift"),
+    read("ios/App/App/BackgroundSyncPlugin.swift"),
     read("../../scripts/checks/testNativePurchaseBridge.sh"),
   ]);
 
@@ -26,6 +37,13 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
     "TearleadsNativeEngineBackend.swift",
     "TearleadsNativeEngineManager.swift",
     "TearleadsNativeKeystore.swift",
+    "TearleadsNativeManifestStore.swift",
+    "TearleadsPrivateFileIO.swift",
+    "BackgroundSyncState.swift",
+    "BackgroundSyncStore.swift",
+    "BackgroundSyncHeadlessRunner.swift",
+    "BackgroundSyncCoordinator.swift",
+    "BackgroundSyncPlugin.swift",
   ]) {
     expect(project).toMatch(
       new RegExp(
@@ -35,22 +53,38 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
   }
   expect(project).not.toContain("TearleadsNativeBlobStore.swift");
   expect(project).not.toContain("TearleadsNativeSqliteManager.swift");
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsEngineProtoWire.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineBackend.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeKeystore.swift;",
-  );
+  for (const spmFile of [
+    "TearleadsEngineProtoWire.swift",
+    "TearleadsNativeEngineBackend.swift",
+    "TearleadsNativeEngineManager.swift",
+    "TearleadsNativeKeystore.swift",
+    "TearleadsNativeManifestStore.swift",
+    "TearleadsPrivateFileIO.swift",
+    "BackgroundSyncState.swift",
+    "BackgroundSyncStore.swift",
+    "BackgroundSyncHeadlessRunner.swift",
+  ]) {
+    expect(project).toContain(
+      `path = ../TearleadsEngineState/Sources/TearleadsEngineState/${spmFile};`,
+    );
+  }
   expect(bridgeController).toContain(
     "bridge?.registerPluginInstance(TearleadsEnginePlugin())",
   );
+  expect(bridgeController).toContain(
+    "bridge?.registerPluginInstance(BackgroundSyncPlugin())",
+  );
+  expect(appDelegate).toContain(
+    "BackgroundSyncCoordinator.shared.registerBackgroundTasks()",
+  );
+  expect(infoPlist).toMatch(
+    /<key>UIBackgroundModes<\/key>\s*<array>[\s\S]*<string>audio<\/string>[\s\S]*<string>fetch<\/string>[\s\S]*<string>processing<\/string>[\s\S]*<\/array>/,
+  );
+  expect(infoPlist).toMatch(
+    /<key>BGTaskSchedulerPermittedIdentifiers<\/key>\s*<array>[\s\S]*\$\(PRODUCT_BUNDLE_IDENTIFIER\)\.bg-sync\.refresh[\s\S]*\$\(PRODUCT_BUNDLE_IDENTIFIER\)\.bg-sync\.processing[\s\S]*<\/array>/,
+  );
   expect(plugin).toContain('let jsName = "TearleadsEngine"');
+  expect(bgPlugin).toContain('let jsName = "BackgroundSync"');
   expect(nativeCheck).toContain(
     "swift test --package-path ios/App/TearleadsEngineState",
   );
@@ -86,7 +120,7 @@ test("iOS Xcode project wires conditional XCFramework linking without dead-strip
   )?.[1];
   const rubySymbols = (rubySymbolsBlock ?? "").trim().split(/\s+/).sort();
 
-  expect(swiftSymbols.length).toBe(6);
+  expect(swiftSymbols.length).toBe(10);
   expect(ldflagsSymbols).toEqual(swiftSymbols);
   expect(rubySymbols).toEqual(swiftSymbols);
 });
@@ -182,12 +216,33 @@ test("prepareNativeLdflags.sh handles optional, required, and spaced XCFramework
   }
 });
 
-test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridges in R8", async () => {
-  const [mainActivity, plugin, buildGradle, proguardRules] = await Promise.all([
+test("Android registers TearleadsEngine and BackgroundSync, wires WorkManager and JNI v7, and keeps JNI bridges in R8", async () => {
+  const [
+    mainActivity,
+    plugin,
+    bgPlugin,
+    bgCoordinator,
+    bgWorker,
+    bridgeKt,
+    jniC,
+    variablesGradle,
+    buildGradle,
+    proguardRules,
+  ] = await Promise.all([
     read("android/app/src/main/java/com/tearleads/app/MainActivity.java"),
     read(
       "android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt",
     ),
+    read("android/app/src/main/java/com/tearleads/app/BackgroundSyncPlugin.kt"),
+    read(
+      "android/app/src/main/java/com/tearleads/app/BackgroundSyncCoordinator.kt",
+    ),
+    read("android/app/src/main/java/com/tearleads/app/BackgroundSyncWorker.kt"),
+    read(
+      "android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineBridge.kt",
+    ),
+    read("../core/mobile/android/tearleads_jni.c"),
+    read("android/variables.gradle"),
     read("android/app/build.gradle"),
     read("android/app/proguard-rules.pro"),
   ]);
@@ -195,7 +250,15 @@ test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridg
   expect(mainActivity).toContain(
     "registerPlugin(TearleadsEnginePlugin.class);",
   );
+  expect(mainActivity).toContain("registerPlugin(BackgroundSyncPlugin.class);");
   expect(plugin).toContain('@CapacitorPlugin(name = "TearleadsEngine")');
+  expect(bgPlugin).toContain('@CapacitorPlugin(name = "BackgroundSync")');
+  expect(bgCoordinator).toContain("ExistingPeriodicWorkPolicy.KEEP");
+  expect(bgWorker).toContain("CoroutineWorker");
+  expect(variablesGradle).toContain("androidxWorkVersion =");
+  expect(buildGradle).toMatch(
+    /implementation "androidx\.work:work-runtime-ktx:\$\{rootProject\.ext\.androidxWorkVersion\}"/,
+  );
   expect(buildGradle).toContain("abiFilters 'arm64-v8a', 'x86_64'");
   expect(buildGradle).toContain(
     "jniLibs.srcDir '../../../core/pkg/mobile/android/jniLibs'",
@@ -206,6 +269,24 @@ test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridg
   );
   expect(proguardRules).toContain("static <methods>;");
   expect(proguardRules).toContain("native <methods>;");
+
+  const ktExternals = [
+    ...bridgeKt.matchAll(/external fun (native[A-Za-z0-9_]+)\(/g),
+  ]
+    .map((match) => match[1])
+    .filter((name): name is string => name !== undefined)
+    .sort();
+  const cExports = [
+    ...jniC.matchAll(
+      /Java_com_tearleads_app_TearleadsNativeEngineBridge_(native[A-Za-z0-9_]+)\(/g,
+    ),
+  ]
+    .map((match) => match[1])
+    .filter((name): name is string => name !== undefined)
+    .sort();
+
+  expect(ktExternals.length).toBe(9);
+  expect(cExports).toEqual(ktExternals);
 });
 
 test("legacy community SQLite and biometric Capacitor plugins are removed", async () => {

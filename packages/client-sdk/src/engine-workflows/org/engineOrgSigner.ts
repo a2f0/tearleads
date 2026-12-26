@@ -7,7 +7,7 @@ import {
   mayRootKeySign,
   resolveCanonicalApiOrigin,
   resolveLiveSyncSigner,
-  resolveSignerMaterial,
+  resolveOpenRootSigner,
 } from "../engineLiveSyncCredentials";
 
 /**
@@ -35,17 +35,17 @@ export class OwnDeviceError extends Error {
   }
 }
 
-type SigningCrypto = Parameters<typeof resolveSignerMaterial>[0];
+type SigningCrypto = Parameters<typeof resolveOpenRootSigner>[0];
 
 /** The root key as a signer, or null on an install that does not hold it. */
 export async function resolveRootOrgSigner(
   crypto: SigningCrypto,
   rootFingerprint: string | null,
 ): Promise<EngineOrgSigner | null> {
-  const material = resolveSignerMaterial(crypto, rootFingerprint);
+  const material = resolveOpenRootSigner(crypto, rootFingerprint);
   if (!material) return null;
   return {
-    credentials: { ...material, mode: "explicit" },
+    credentials: { ...material, mode: "openRoot" },
     deviceId: null,
     fingerprint: await toFingerprint(material.publicKey),
     publicKeyBase64: bytesToBase64(material.publicKey),

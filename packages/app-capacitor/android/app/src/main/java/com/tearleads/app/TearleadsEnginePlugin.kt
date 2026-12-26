@@ -5,6 +5,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -24,31 +25,56 @@ class TearleadsEnginePlugin : Plugin() {
     private lateinit var rootDir: File
     private lateinit var legacyBlobsDir: File
     private lateinit var engineDir: File
+    private lateinit var keyringDir: File
     private lateinit var legacySqliteDir: File
     private var initializedOnIo = false
     private lateinit var keystore: TearleadsNativeKeystore
+    private lateinit var manifestStore: TearleadsNativeManifestStore
     private var engineManager: TearleadsNativeEngineManager? = null
+    private var engineProviderToken: Long? = null
 
     override fun load() {
         rootDir = File(context.noBackupFilesDir, "tearleads")
         legacyBlobsDir = File(rootDir, "blobs")
         engineDir = File(rootDir, "engine")
+        keyringDir = File(rootDir, "keyring")
         legacySqliteDir = File(rootDir, "sqlite")
     }
 
     private fun ensureInitializedOnIo() {
         if (initializedOnIo) return
         keystore = TearleadsNativeKeystore()
+        manifestStore = TearleadsNativeManifestStore(keyringDir)
+        val coordinator = BackgroundSyncCoordinator.forContext(context)
         engineManager = if (TearleadsNativeEngineBridge.isAvailable) {
-            TearleadsNativeEngineManager(
+            val manager = TearleadsNativeEngineManager(
                 engineDir = engineDir,
                 backend = TearleadsNativeEngineBridge,
                 onWipeSiblingStorage = {
+                    coordinator.clearForStorageWipe()
                     tearleadsDeleteDirectoryRecursively(legacySqliteDir)
                     tearleadsDeleteDirectoryRecursively(legacyBlobsDir)
+                    manifestStore.wipeAll()
                     keystore.wipeAll()
                 },
+                onPushEvents = { connectionId, payloadJson ->
+                    val payload = JSObject()
+                        .put("connectionId", connectionId)
+                        .put("payloadJson", payloadJson)
+                    notifyListeners("enginePush", payload)
+                },
+                beginExclusiveVaultAccess = {
+                    coordinator.acquireForegroundReservation()
+                },
+                endExclusiveVaultAccess = { token ->
+                    coordinator.releaseForegroundReservation(token)
+                },
             )
+            engineProviderToken = coordinator.attachEngineProvider(
+                hasOpenPersistentConnection = { manager.hasOpenPersistentConnection() },
+                activePersistentHandles = { manager.activePersistentHandles() },
+            )
+            manager
         } else {
             null
         }
@@ -56,10 +82,19 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        val appContext = context?.applicationContext
         try {
             executor.execute {
-                if (initializedOnIo) {
-                    engineManager?.closeAll()
+                val token = engineProviderToken
+                engineProviderToken = null
+                try {
+                    if (initializedOnIo) {
+                        engineManager?.closeAll()
+                    }
+                } finally {
+                    if (token != null && appContext != null) {
+                        BackgroundSyncCoordinator.forContext(appContext).detachEngineProvider(token)
+                    }
                 }
             }
         } catch (_: RejectedExecutionException) {
@@ -105,20 +140,13 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     @PluginMethod
-    fun keystoreEnsure(call: PluginCall) {
-        val scopeHash = call.getString("scopeHash")
-        if (scopeHash == null) {
-            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
-            return
-        }
-        runOnIo(call) {
-            val result = keystore.ensure(scopeHash)
-            call.resolve(
-                JSObject()
-                    .put("keyId", result.keyId)
-                    .put("provider", result.provider),
-            )
-        }
+    fun keystoreEnsure(call: PluginCall) = withScopeHash(call) { scopeHash ->
+        val result = keystore.ensure(scopeHash)
+        call.resolve(
+            JSObject()
+                .put("keyId", result.keyId)
+                .put("provider", result.provider),
+        )
     }
 
     @PluginMethod
@@ -163,28 +191,75 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     @PluginMethod
-    fun keystoreDelete(call: PluginCall) {
-        val scopeHash = call.getString("scopeHash")
-        if (scopeHash == null) {
-            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
-            return
+    fun keystoreDelete(call: PluginCall) = withScopeHash(call) { scopeHash ->
+        keystore.delete(scopeHash)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun manifestLoad(call: PluginCall) = withScopeHash(call) { scopeHash ->
+        val manifestJson = manifestStore.load(scopeHash)
+        call.resolve(JSObject().put("manifestJson", manifestJson ?: JSONObject.NULL))
+    }
+
+    @PluginMethod
+    fun manifestCreateIfAbsent(call: PluginCall) =
+        withScopeAndManifest(call) { scopeHash, manifestJson ->
+            val result = manifestStore.createIfAbsent(scopeHash, manifestJson)
+            call.resolve(
+                JSObject()
+                    .put("created", result.created)
+                    .put("manifestJson", result.manifestJson),
+            )
         }
-        runOnIo(call) {
-            keystore.delete(scopeHash)
+
+    @PluginMethod
+    fun manifestSave(call: PluginCall) =
+        withScopeAndManifest(call) { scopeHash, manifestJson ->
+            manifestStore.save(scopeHash, manifestJson)
             call.resolve()
         }
+
+    @PluginMethod
+    fun manifestDelete(call: PluginCall) = withScopeHash(call) { scopeHash ->
+        manifestStore.delete(scopeHash)
+        call.resolve()
     }
 
     @PluginMethod
     fun storageWipe(call: PluginCall) {
         runOnIo(call) {
+            BackgroundSyncCoordinator.forContext(context).clearForStorageWipe()
             engineManager?.wipeOwnStorage()
                 ?: tearleadsDeleteDirectoryRecursively(engineDir)
             tearleadsDeleteDirectoryRecursively(legacySqliteDir)
             tearleadsDeleteDirectoryRecursively(legacyBlobsDir)
+            manifestStore.wipeAll()
             keystore.wipeAll()
             call.resolve()
         }
+    }
+
+    private fun withScopeHash(call: PluginCall, block: (String) -> Unit) {
+        val scopeHash = call.getString("scopeHash")
+        if (scopeHash == null) {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) { block(scopeHash) }
+    }
+
+    private fun withScopeAndManifest(
+        call: PluginCall,
+        block: (String, String) -> Unit,
+    ) {
+        val scopeHash = call.getString("scopeHash")
+        val manifestJson = call.getString("manifestJson")
+        if (scopeHash == null || manifestJson == null) {
+            call.reject("scopeHash and manifestJson are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) { block(scopeHash, manifestJson) }
     }
 
     private fun runOnIo(call: PluginCall, block: () -> Unit) {

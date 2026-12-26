@@ -97,6 +97,7 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     )?;
     let base_snapshot = export_full_history_snapshot(&state.signed)?;
     let empty_voids = tearleads_core::canonical::StringMap::new();
+    let writer_public_keys = deps.exec.signers_for_org(Some(&organization_id));
     let judged = judge_pulled_updates_on_scratch(
         deps.crypto,
         &page.response.updates,
@@ -107,7 +108,7 @@ pub(super) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
             own_held_counter: 0,
             base_snapshot: &base_snapshot,
             deks: recovered_deks,
-            writer_public_keys: deps.exec.signer_public_keys(),
+            writer_public_keys: &writer_public_keys,
             document_authorizations: &auths,
             known_final_voids: &empty_voids,
             rebuild_budget_bytes: state

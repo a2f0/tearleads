@@ -1,10 +1,9 @@
-//! The server says who signed a folder or a document. It can make that person up and sign in
-//! the name of somebody who has rights there. An earlier state names who that really is.
+//! An unpinned signer must match what earlier signed states name for that user.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::identity_pins::get_effective_user_identity_pin as pin_of;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::KeyingVerificationCode;
@@ -253,7 +252,7 @@ fn no_text_is_sent_to_a_folder_that_a_made_up_person_changed() {
             };
             let is_write = |url: &str| url.ends_with("/documents") || url.ends_with("/sync");
             let writes = sent.iter().filter(|request| is_write(&request.url)).count();
-            let stored = get_trusted_user_identity_pin(&mut world.db, ORIGIN, dana.id()).unwrap();
+            let stored = pin_of(&mut world.db, ORIGIN, Some(HOME), dana.id()).unwrap();
             if person.who.hash1 == dana.who.hash1 {
                 // The note goes out without anybody doing anything about it.
                 assert!(writes > 0, "{document_id:?}: {result:?}");
@@ -350,25 +349,27 @@ fn somebody_whom_nothing_names_is_refused() {
     let signers = signer_keys_for(&[&here.alice, &bob]);
     let signed = [Signatures::of_container(&folder, &signers, &group.policies()).unwrap()];
     let served = identity(BOB, &bob.author.signer_public_key, &bob.target.public_key);
-    let person = UnstoredIdentity::served(ORIGIN, BOB, &served, SIGNED_AT).unwrap();
+    let person =
+        UnstoredIdentity::served_for_org(ORIGIN, Some(ORG.to_owned()), BOB, &served, SIGNED_AT)
+            .unwrap();
     let held = HeldPeople::of(person);
 
-    let vouched = VouchedUsers::compared(&signed, &held, &group.policies()).unwrap();
-    assert!(vouched.contains(BOB));
+    let vouched = VouchedUsers::compared(Some(ORG), &signed, &held, &group.policies()).unwrap();
+    assert!(vouched.contains_in(Some(ORG), BOB));
     let silent = GroupPrincipalPolicyRef {
         member_identities: tearleads_core::canonical::StringMap::new(),
         ..group.policy.clone()
     };
     let silent = StringMap::from([(TEAM.to_owned(), silent)]);
-    let refused = VouchedUsers::compared(&signed, &held, &silent).map(drop);
+    let refused = VouchedUsers::compared(Some(ORG), &signed, &held, &silent).map(drop);
     assert_refused("silent", refused, MISMATCH);
 
     // Nobody can have named whoever made a root folder, but that says nothing for another one.
     let own = make_root_plan(&mut TestRng(6), ORG, "ctr-own", &bob).writer_projection;
     let own = [Signatures::of_container(&own, &signers, &silent).unwrap()];
-    assert!(VouchedUsers::compared(&own, &held, &silent).is_ok());
+    assert!(VouchedUsers::compared(Some(ORG), &own, &held, &silent).is_ok());
     let both = own.into_iter().chain(signed).collect::<Vec<_>>();
-    let refused = VouchedUsers::compared(&both, &held, &silent).map(drop);
+    let refused = VouchedUsers::compared(Some(ORG), &both, &held, &silent).map(drop);
     assert_refused("beside his own", refused, MISMATCH);
 }
 

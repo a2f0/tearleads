@@ -6,6 +6,9 @@ import {
 
 function createFakeEnginePlugin(): TearleadsEnginePlugin {
   return {
+    async addListener() {
+      return { remove: async () => undefined };
+    },
     async engineRpc({ method }) {
       return {
         responseJson:
@@ -40,6 +43,14 @@ function createFakeEnginePlugin(): TearleadsEnginePlugin {
         provider: "ios-keychain",
       };
     },
+    async manifestCreateIfAbsent({ manifestJson }) {
+      return { created: true, manifestJson };
+    },
+    async manifestDelete() {},
+    async manifestLoad() {
+      return { manifestJson: null };
+    },
+    async manifestSave() {},
     async storageWipe() {},
   };
 }

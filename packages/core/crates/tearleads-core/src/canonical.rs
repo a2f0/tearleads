@@ -35,6 +35,7 @@ pub use self::parse::{
     MAX_CANONICAL_JSON_DEPTH, canonicalize_json, parse_canonical_json, parse_canonical_json_within,
 };
 pub use self::signed_name::check_signed_name;
+pub(crate) use self::sort::apply_permutation_swaps;
 pub use self::sort::{
     collect_btree_map, collect_btree_set, sort_stable, sort_stable_by, sort_stable_by_key,
 };

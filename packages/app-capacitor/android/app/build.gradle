@@ -160,6 +160,7 @@ dependencies {
     implementation "androidx.credentials:credentials-play-services-auth:${rootProject.ext.androidxCredentialsVersion}"
     implementation "androidx.media3:media3-exoplayer:${rootProject.ext.androidxMedia3Version}"
     implementation "androidx.media3:media3-session:${rootProject.ext.androidxMedia3Version}"
+    implementation "androidx.work:work-runtime-ktx:${rootProject.ext.androidxWorkVersion}"
     implementation project(':capacitor-android')
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0'

@@ -308,7 +308,10 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
     binding: &BlobAttachmentSummaryWire,
     ciphertext: &[u8],
 ) -> Result<Option<(String, String)>, SyncError> {
-    let signers = deps.exec.signer_public_keys().clone();
+    let signers = deps
+        .exec
+        .signers_for_org(Some(target.organization_id))
+        .into_owned();
     let keks = deps.exec.known_container_keks().clone();
     let input = HydrateAttachmentsInput {
         local_id: target.local_id,
@@ -373,12 +376,13 @@ pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
         &binding.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
+    let signers = deps.exec.signers_for_org(Some(organization_id));
     let _verified = binding.verify_binding_and_write_header(
         document_id,
         &slot.slot_id,
         organization_id,
         &binding_doc_auth,
-        deps.exec.signer_public_keys(),
+        &signers,
     )?;
     super::validate_path_segment(&binding.blob_id, "blobId")?;
     deps.env.build_json_request(

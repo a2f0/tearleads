@@ -64,9 +64,10 @@ mock.module("@capacitor/network", () => ({
   },
 }));
 
-const { subscribeCapacitorHostConnection } = await import(
-  "./capacitorHostConnection"
-);
+const {
+  createCapacitorHostConnectionSubscriber,
+  subscribeCapacitorHostConnection,
+} = await import("./capacitorHostConnection");
 
 let platformSpy: ReturnType<typeof spyOn> | null = null;
 
@@ -416,4 +417,42 @@ test("refreshes every reachable change on iOS without seeding getStatus", () => 
   expect(events).toEqual(["path-changed", "path-changed"]);
 
   unsubscribe();
+});
+
+test("defers suspended during exit-grace window when shouldDeferSuspend returns true and cancels on resume", async () => {
+  let defer = true;
+  const events: string[] = [];
+  const subscribe = createCapacitorHostConnectionSubscriber({
+    shouldDeferSuspend: () => defer,
+    suspendGraceMs: 25,
+  });
+  const unsubscribe = subscribe((event) => {
+    events.push(event);
+  });
+  await flushAsync();
+
+  // Pause defers suspended until grace window elapses.
+  fixture.listeners.pause?.();
+  expect(events).toEqual([]);
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  expect(events).toEqual(["suspended"]);
+
+  // Resume before grace window elapses cancels the deferred suspend.
+  fixture.listeners.pause?.();
+  fixture.listeners.resume?.();
+  expect(events).toEqual(["suspended", "resumed"]);
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  expect(events).toEqual(["suspended", "resumed"]);
+
+  // When disabled (shouldDeferSuspend returns false), pause emits suspended immediately.
+  defer = false;
+  fixture.listeners.pause?.();
+  expect(events).toEqual(["suspended", "resumed", "suspended"]);
+
+  // Unsubscribe clears any pending deferred timer.
+  defer = true;
+  fixture.listeners.pause?.();
+  unsubscribe();
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  expect(events).toEqual(["suspended", "resumed", "suspended"]);
 });

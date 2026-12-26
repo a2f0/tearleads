@@ -12,6 +12,7 @@ use tearleads_client::repos::identity_pins::{
     get_trusted_user_identity_pin, list_user_device_chain_heads,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::KeyingVerificationCode;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -105,7 +106,7 @@ impl Here {
 
     /// The fingerprint of the key that is stored as the identity of `user_id`.
     pub(super) fn stored_key(&mut self, user_id: &str) -> Option<String> {
-        get_trusted_user_identity_pin(&mut self.org.storage, ORIGIN, user_id)
+        get_effective_user_identity_pin(&mut self.org.storage, ORIGIN, Some(ORG), user_id)
             .unwrap()
             .map(|pin| pin.signing_key_fingerprint)
     }
@@ -268,7 +269,7 @@ fn a_folder_whose_signer_cannot_be_stored_is_not_accepted() {
     };
 
     let says = |request: &HttpRequest| dana.introduce(request);
-    here.without_room_in("trusted_user_identity_pins", |here| {
+    here.without_room_in("organization_observed_identity_pins", |here| {
         here.read(&folder, says)
     });
     here.assert_knows_nothing_of(dana.id(), "no room");
@@ -384,5 +385,9 @@ fn a_folder_below_is_verified_before_anyone_is_read_for_it() {
     }
 }
 
+#[path = "cross_org_identity_tests.rs"]
+mod cross_org_identity;
+#[path = "cross_org_warmup_race_tests.rs"]
+mod cross_org_warmup_race;
 #[path = "restored_identity_tests.rs"]
 mod restored;

@@ -28,9 +28,13 @@ pub(super) struct RosterVouching {
 }
 
 impl RosterVouching {
-    pub(super) fn new(api_origin: &str, now_iso: &str) -> Self {
+    pub(super) fn new(api_origin: &str, organization_id: &str, now_iso: &str) -> Self {
         Self {
-            cache: StagedAdmissionCache::new(api_origin.to_owned(), now_iso.to_owned()),
+            cache: StagedAdmissionCache::new(
+                api_origin.to_owned(),
+                organization_id.to_owned(),
+                now_iso.to_owned(),
+            ),
             members: None,
         }
     }

@@ -47,53 +47,57 @@ fn org_service_identity_binding_and_equivocation() -> TestRes<()> {
     let (other_enc_pk, _) = ml_kem1024_keygen(&[0x33_u8; 64])?;
     let sig_fp = hex_lower(&sha256_bytes(&sig_pk));
 
-    let missing_bound: GetBoundUserIdResponse = h.call(
-        &org_rpc("GetBoundUserId"),
-        &GetBoundUserIdRequest {
-            identity_trust_domain: "api.example".to_owned(),
-            signing_key_fingerprint: sig_fp.clone(),
-        },
-    )?;
-    assert!(missing_bound.user_id.is_none());
+    let get_req = GetBoundUserIdRequest {
+        identity_trust_domain: "api.example".to_owned(),
+        signing_key_fingerprint: sig_fp.clone(),
+    };
+    let missing: GetBoundUserIdResponse = h.call(&org_rpc("GetBoundUserId"), &get_req)?;
+    assert!(missing.user_id.is_none());
 
     let runtime_rev = h.state.slice_revision(SliceId::Runtime).0;
     let folders_rev = h.state.slice_revision(SliceId::Explorer).0;
-    let bound: SetIdentityAccountBindingResponse = h.call(
-        &org_rpc("SetIdentityAccountBinding"),
-        &SetIdentityAccountBindingRequest {
+    let set_rpc = org_rpc("SetIdentityAccountBinding");
+    let bind_req = |enc: &[u8], prov: IdentityPinProvenance, ts: Option<&str>| {
+        SetIdentityAccountBindingRequest {
             identity_trust_domain: "api.example".to_owned(),
             user_id: "user-1".to_owned(),
             signing_public_key: sig_pk.clone(),
-            encapsulation_public_key: enc_pk,
-            provenance: IdentityPinProvenance::Observed.into(),
-            first_seen_at: Some("2026-07-01T00:00:00.000Z".to_owned()),
-        },
+            encapsulation_public_key: enc.to_vec(),
+            provenance: prov.into(),
+            first_seen_at: ts.map(str::to_owned),
+        }
+    };
+    let bound: SetIdentityAccountBindingResponse = h.call(
+        &set_rpc,
+        &bind_req(
+            &enc_pk,
+            IdentityPinProvenance::Observed,
+            Some("2026-07-01T00:00:00.000Z"),
+        ),
     )?;
     assert_eq!(bound.signing_key_fingerprint, sig_fp);
     assert_eq!(bound.provenance, IdentityPinProvenance::Observed as i32);
     assert!(h.state.slice_revision(SliceId::Runtime).0 > runtime_rev);
     // A page that waits for its root asks again.
     assert!(h.state.slice_revision(SliceId::Explorer).0 > folders_rev);
-
-    let lookup: GetBoundUserIdResponse = h.call(
-        &org_rpc("GetBoundUserId"),
-        &GetBoundUserIdRequest {
-            identity_trust_domain: "api.example".to_owned(),
-            signing_key_fingerprint: sig_fp,
-        },
-    )?;
+    let lookup: GetBoundUserIdResponse = h.call(&org_rpc("GetBoundUserId"), &get_req)?;
     assert_eq!(lookup.user_id.as_deref(), Some("user-1"));
 
+    // Conflicting observed keys fail; verified self supersedes observed, then locks.
+    let obs_eq = h.expect_err_message(
+        &set_rpc,
+        &bind_req(&other_enc_pk, IdentityPinProvenance::Observed, None),
+        ErrorCode::InvalidArgument,
+    )?;
+    assert!(obs_eq.contains("[equivocation_detected]"));
+    let verified: SetIdentityAccountBindingResponse = h.call(
+        &set_rpc,
+        &bind_req(&other_enc_pk, IdentityPinProvenance::Self_, None),
+    )?;
+    assert_eq!(verified.provenance, IdentityPinProvenance::Self_ as i32);
     let eq_msg = h.expect_err_message(
-        &org_rpc("SetIdentityAccountBinding"),
-        &SetIdentityAccountBindingRequest {
-            identity_trust_domain: "api.example".to_owned(),
-            user_id: "user-1".to_owned(),
-            signing_public_key: sig_pk,
-            encapsulation_public_key: other_enc_pk,
-            provenance: IdentityPinProvenance::Self_.into(),
-            first_seen_at: None,
-        },
+        &set_rpc,
+        &bind_req(&enc_pk, IdentityPinProvenance::Self_, None),
         ErrorCode::InvalidArgument,
     )?;
     assert!(eq_msg.contains("[equivocation_detected]"));

@@ -28,7 +28,9 @@ impl DefaultSyncLaneExecutor {
     ) {
         self.change_asked_people(connected(organization_id, 0));
         for user_id in people {
-            let question = self.asked_people.question(user_id.to_owned(), None, 0);
+            let question =
+                self.asked_people
+                    .question(organization_id.to_owned(), user_id.to_owned(), None, 0);
             self.change_asked_people(AskedPeopleEvent::Ended(question, Outcome::Answered));
         }
     }
@@ -36,7 +38,9 @@ impl DefaultSyncLaneExecutor {
     /// The lane has refused what the server says of `user_id`, whose organization is this one.
     pub(in crate::sync) fn has_refused(&mut self, organization_id: &str, user_id: &str) {
         self.change_asked_people(connected(organization_id, 0));
-        let question = self.asked_people.question(user_id.to_owned(), None, 0);
+        let question =
+            self.asked_people
+                .question(organization_id.to_owned(), user_id.to_owned(), None, 0);
         self.change_asked_people(AskedPeopleEvent::Ended(question, Outcome::Refused));
     }
 }
@@ -47,9 +51,9 @@ fn after(events: impl IntoIterator<Item = AskedPeopleEvent>) -> AskedPeople {
         .fold(AskedPeople::default(), AskedPeople::after)
 }
 
-/// Erin is asked at `T` for the key `named_epoch`, and that ends in this way.
+/// Erin is asked at `T` in `org-1` for the key `named_epoch`, and that ends in this way.
 fn asked(state: AskedPeople, named_epoch: Option<u32>, outcome: Outcome) -> AskedPeople {
-    let question = state.question("erin".to_owned(), named_epoch, T);
+    let question = state.question("org-1".to_owned(), "erin".to_owned(), named_epoch, T);
     state.after(AskedPeopleEvent::Ended(question, outcome))
 }
 
@@ -132,7 +136,7 @@ fn an_answer_does_not_count_on_another_connection_than_its_question() {
     for earlier in &connections {
         for later in &connections {
             let state = after(earlier.clone());
-            let question = state.question("erin".to_owned(), None, T);
+            let question = state.question("org-1".to_owned(), "erin".to_owned(), None, T);
             let change = later.clone().unwrap_or(AskedPeopleEvent::Disconnected);
             let answered = AskedPeopleEvent::Ended(question, Outcome::Answered);
             let state = state.after(change).after(answered);
@@ -168,13 +172,17 @@ fn what_the_user_wants_is_asked_for_again_unless_it_was_answered() {
             let state = asked(after(connection.clone()), None, outcome);
             let label = format!("{connection:?}, {outcome:?}");
             let is_refusal = outcome == Outcome::Refused;
-            assert_eq!(state.has_refused("erin"), is_refusal, "{label}");
-            assert!(!state.has_refused("frank"), "{label}");
+            assert_eq!(state.has_refused("org-1", "erin"), is_refusal, "{label}");
+            assert!(!state.has_refused("org-2", "erin"), "{label}");
+            assert!(!state.has_refused("org-1", "frank"), "{label}");
 
-            let state = state.after(AskedPeopleEvent::Wanted("erin".to_owned()));
+            let state = state.after(AskedPeopleEvent::Wanted {
+                organization_id: "org-1".to_owned(),
+                user_id: "erin".to_owned(),
+            });
             let is_due = outcome != Outcome::Answered;
             assert_eq!(state.is_due("erin", "org-1", None, T), is_due, "{label}");
-            assert!(!state.has_refused("erin"), "{label}");
+            assert!(!state.has_refused("org-1", "erin"), "{label}");
         }
     }
 }

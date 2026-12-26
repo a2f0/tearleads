@@ -28,6 +28,13 @@
 		C42F81A82F1B3C4D001DA001 /* TearleadsNativeEngineManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81A72F1B3C4D001DA001 /* TearleadsNativeEngineManager.swift */; };
 		C42F81AA2F1B3C4D001DA001 /* TearleadsNativeEngineBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81A92F1B3C4D001DA001 /* TearleadsNativeEngineBackend.swift */; };
 		C42F81AE2F1B3C4D001DA001 /* TearleadsNativeKeystore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81AD2F1B3C4D001DA001 /* TearleadsNativeKeystore.swift */; };
+		C42F81B22F1B3C4D001DA001 /* TearleadsNativeManifestStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81B12F1B3C4D001DA001 /* TearleadsNativeManifestStore.swift */; };
+		C42F81B42F1B3C4D001DA001 /* TearleadsPrivateFileIO.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81B32F1B3C4D001DA001 /* TearleadsPrivateFileIO.swift */; };
+		C42F81B62F1B3C4D001DA001 /* BackgroundSyncState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81B52F1B3C4D001DA001 /* BackgroundSyncState.swift */; };
+		C42F81B82F1B3C4D001DA001 /* BackgroundSyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81B72F1B3C4D001DA001 /* BackgroundSyncStore.swift */; };
+		C42F81BA2F1B3C4D001DA001 /* BackgroundSyncHeadlessRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81B92F1B3C4D001DA001 /* BackgroundSyncHeadlessRunner.swift */; };
+		C42F81BC2F1B3C4D001DA001 /* BackgroundSyncCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81BB2F1B3C4D001DA001 /* BackgroundSyncCoordinator.swift */; };
+		C42F81BE2F1B3C4D001DA001 /* BackgroundSyncPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81BD2F1B3C4D001DA001 /* BackgroundSyncPlugin.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
@@ -53,6 +60,13 @@
 		C42F81A72F1B3C4D001DA001 /* TearleadsNativeEngineManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TearleadsNativeEngineManager.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift; sourceTree = "<group>"; };
 		C42F81A92F1B3C4D001DA001 /* TearleadsNativeEngineBackend.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TearleadsNativeEngineBackend.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineBackend.swift; sourceTree = "<group>"; };
 		C42F81AD2F1B3C4D001DA001 /* TearleadsNativeKeystore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TearleadsNativeKeystore.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeKeystore.swift; sourceTree = "<group>"; };
+		C42F81B12F1B3C4D001DA001 /* TearleadsNativeManifestStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TearleadsNativeManifestStore.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeManifestStore.swift; sourceTree = "<group>"; };
+		C42F81B32F1B3C4D001DA001 /* TearleadsPrivateFileIO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TearleadsPrivateFileIO.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsPrivateFileIO.swift; sourceTree = "<group>"; };
+		C42F81B52F1B3C4D001DA001 /* BackgroundSyncState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BackgroundSyncState.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/BackgroundSyncState.swift; sourceTree = "<group>"; };
+		C42F81B72F1B3C4D001DA001 /* BackgroundSyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BackgroundSyncStore.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/BackgroundSyncStore.swift; sourceTree = "<group>"; };
+		C42F81B92F1B3C4D001DA001 /* BackgroundSyncHeadlessRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BackgroundSyncHeadlessRunner.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/BackgroundSyncHeadlessRunner.swift; sourceTree = "<group>"; };
+		C42F81BB2F1B3C4D001DA001 /* BackgroundSyncCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSyncCoordinator.swift; sourceTree = "<group>"; };
+		C42F81BD2F1B3C4D001DA001 /* BackgroundSyncPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSyncPlugin.swift; sourceTree = "<group>"; };
 		B31E70A52F0A2B3C001DA001 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		A21D60AD2E3C18A1001DA001 /* RevenueCatPreparedPackageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RevenueCatPreparedPackageStore.swift; path = ../RevenueCatPurchaseState/Sources/RevenueCatPurchaseState/RevenueCatPreparedPackageStore.swift; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -112,6 +126,13 @@
 				C42F81A72F1B3C4D001DA001 /* TearleadsNativeEngineManager.swift */,
 				C42F81A92F1B3C4D001DA001 /* TearleadsNativeEngineBackend.swift */,
 				C42F81AD2F1B3C4D001DA001 /* TearleadsNativeKeystore.swift */,
+				C42F81B12F1B3C4D001DA001 /* TearleadsNativeManifestStore.swift */,
+				C42F81B32F1B3C4D001DA001 /* TearleadsPrivateFileIO.swift */,
+				C42F81B52F1B3C4D001DA001 /* BackgroundSyncState.swift */,
+				C42F81B72F1B3C4D001DA001 /* BackgroundSyncStore.swift */,
+				C42F81B92F1B3C4D001DA001 /* BackgroundSyncHeadlessRunner.swift */,
+				C42F81BB2F1B3C4D001DA001 /* BackgroundSyncCoordinator.swift */,
+				C42F81BD2F1B3C4D001DA001 /* BackgroundSyncPlugin.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
@@ -252,6 +273,13 @@
 				C42F81A82F1B3C4D001DA001 /* TearleadsNativeEngineManager.swift in Sources */,
 				C42F81AA2F1B3C4D001DA001 /* TearleadsNativeEngineBackend.swift in Sources */,
 				C42F81AE2F1B3C4D001DA001 /* TearleadsNativeKeystore.swift in Sources */,
+				C42F81B22F1B3C4D001DA001 /* TearleadsNativeManifestStore.swift in Sources */,
+				C42F81B42F1B3C4D001DA001 /* TearleadsPrivateFileIO.swift in Sources */,
+				C42F81B62F1B3C4D001DA001 /* BackgroundSyncState.swift in Sources */,
+				C42F81B82F1B3C4D001DA001 /* BackgroundSyncStore.swift in Sources */,
+				C42F81BA2F1B3C4D001DA001 /* BackgroundSyncHeadlessRunner.swift in Sources */,
+				C42F81BC2F1B3C4D001DA001 /* BackgroundSyncCoordinator.swift in Sources */,
+				C42F81BE2F1B3C4D001DA001 /* BackgroundSyncPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -140,6 +140,10 @@ puts JSON.generate(
           "int32_t tearleads_native_engine_open_persistent(void) { return 0; }",
           "int32_t tearleads_native_engine_proto_call(void) { return 0; }",
           "int32_t tearleads_native_engine_close(void) { return 0; }",
+          "int32_t tearleads_native_engine_enable_native_sync(void) { return 0; }",
+          "int32_t tearleads_native_engine_poll_events(void) { return 0; }",
+          "int32_t tearleads_native_engine_run_background_sync(void) { return 0; }",
+          "int32_t tearleads_native_engine_cancel_background_sync(void) { return 0; }",
         ].join("\n"),
       );
       await Bun.write(mainC, "int main(void) { return 0; }\n");
