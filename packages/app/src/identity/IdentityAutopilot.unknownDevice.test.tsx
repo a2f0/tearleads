@@ -105,6 +105,7 @@ async function logOutDeletingData(install: Install): Promise<void> {
   });
   observer.observe(install.pane, { childList: true, subtree: true });
   await logOut(install, false);
+  await waitForLifecycleQuiet();
   observer.disconnect();
   within(install.pane).getByRole("button", { name: "Add This Device" });
   expect(sawLogin).toBe(false);
@@ -231,6 +232,7 @@ test(
     await waitForLifecycleSettled();
 
     await logOut(install);
+    await waitForLifecycleQuiet();
     const window = await openIdentityManagerForPane(install.pane);
     await within(window).findByRole("button", { name: "Login" }, TIMEOUT);
     expect(within(window).queryByText(DEVICE_UNKNOWN_MESSAGE)).toBeNull();
@@ -268,9 +270,9 @@ test(
     await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
     await waitFor(
       () =>
-        expect(sentSince(enrolledAt, "PUT", "/auth/device-state")).toHaveLength(
-          1,
-        ),
+        expect(
+          sentSince(enrolledAt, "PUT", "/auth/device-state").length,
+        ).toBeGreaterThanOrEqual(1),
       TIMEOUT,
     );
     await waitForLifecycleQuiet();

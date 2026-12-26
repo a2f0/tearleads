@@ -90,7 +90,7 @@ for (const [removed, reload] of CASES) {
       await setLifecycleNetworkMode(install.pane, true);
       await writeNote(install, UNSENT_NOTE);
       await removeOtherDevice(other);
-      await waitForLifecycleSettled();
+      await waitForLifecycleQuiet();
       expect(signedIn(install)).toBe(true);
       await setLifecycleNetworkMode(install.pane, false);
       await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);

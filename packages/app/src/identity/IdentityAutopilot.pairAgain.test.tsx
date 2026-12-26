@@ -118,7 +118,7 @@ test(
     await openPairing(install);
     await clickOnScreen("Sign in");
     await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
-    await waitForLifecycleSettled();
+    await waitForLifecycleQuiet();
     expect(screen.queryByText("No pairing needed")).toBeNull();
     expect(await storedDevice(install)).toEqual(before);
   },
