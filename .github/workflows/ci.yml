@@ -282,12 +282,15 @@ jobs:
           - { suite: app 1/2, filter: app, args: --shard=1/2 }
           - { suite: app 2/2, filter: app, args: --shard=2/2 }
           - { suite: client-sdk, filter: "@tearleads/client-sdk" }
-          - suite: bob-and-alice 1/2
+          - suite: bob-and-alice 1/3
             filter: "@tearleads/bob-and-alice"
-            args: --shard=1/2
-          - suite: bob-and-alice 2/2
+            args: --shard=1/3
+          - suite: bob-and-alice 2/3
             filter: "@tearleads/bob-and-alice"
-            args: --shard=2/2
+            args: --shard=2/3
+          - suite: bob-and-alice 3/3
+            filter: "@tearleads/bob-and-alice"
+            args: --shard=3/3
           - { suite: chaos-monkey, filter: "@tearleads/chaos-monkey" }
 
     steps:
