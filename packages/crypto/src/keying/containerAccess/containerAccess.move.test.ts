@@ -1,243 +1,159 @@
 import { test } from "bun:test";
-import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
-import type { ContainerAccessEventBody } from "../index";
+import type { VerifiedContainerAccessManifest } from "../index";
+import { createContainerManifestFixture } from "./containerAccess.testFixtures";
 import {
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
-  verifyContainerAccessManifest,
-} from "../index";
-import {
-  createContainerManifestFixture,
-  KEYRING_HASH,
-  PREDECESSOR_BRIDGE_HASH,
-} from "./containerAccess.testFixtures";
+  createMoveBody,
+  createSingleUserContainerFixture,
+  type SigningFixture,
+  verifyContainerNextTransition,
+} from "./containerAccessScenario.testFixtures";
+
+const ADMIN_USER_ID = "admin-user";
+
+function createAdminContainer(
+  containerId: string,
+  containerKeyEpochId: string,
+  options: {
+    readonly parent?: VerifiedContainerAccessManifest;
+    readonly signer?: SigningFixture;
+  } = {},
+) {
+  return createSingleUserContainerFixture({
+    containerId,
+    containerKeyEpochId,
+    userId: ADMIN_USER_ID,
+    accessLevel: "admin",
+    ...(options.parent ? { parent: options.parent } : {}),
+    ...(options.signer ? { signer: options.signer } : {}),
+  });
+}
+
+function createEmptyChildContainer(
+  containerId: string,
+  containerKeyEpochId: string,
+  parent: VerifiedContainerAccessManifest,
+  signer: SigningFixture,
+) {
+  return createContainerManifestFixture({
+    containerId,
+    containerKeyEpochId,
+    directGrants: [],
+    parentContainerId: parent.state.containerId,
+    parentManifestHash: parent.manifestHash,
+    signer,
+    signerUserId: ADMIN_USER_ID,
+  });
+}
 
 test("verifyContainerAccessManifest rejects moving a container under its descendant", async () => {
-  const adminUserId = "admin-user";
-  const adminSigning = generateSigningSeedAndKeyPair();
-  const root = await createContainerManifestFixture({
-    containerId: "root-container",
-    containerKeyEpochId: "root-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: adminUserId,
-        accessLevel: "admin",
-      },
-    ],
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const child = await createContainerManifestFixture({
-    containerId: "child-container",
-    containerKeyEpochId: "child-key-epoch-1",
-    directGrants: [],
-    parentContainerId: root.state.containerId,
-    parentManifestHash: root.manifestHash,
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const grandchild = await createContainerManifestFixture({
-    containerId: "grandchild-container",
-    containerKeyEpochId: "grandchild-key-epoch-1",
-    directGrants: [],
-    parentContainerId: child.state.containerId,
-    parentManifestHash: child.manifestHash,
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey:
-      containerWrappingPublicKeyForTest("child-key-epoch-2"),
-    eventType: "container.move",
-    parentContainerId: grandchild.state.containerId,
-    parentManifestHash: grandchild.manifestHash,
+  const { container: root, signer } = await createAdminContainer(
+    "root-container",
+    "root-key-epoch-1",
+  );
+  const child = await createEmptyChildContainer(
+    "child-container",
+    "child-key-epoch-1",
+    root,
+    signer,
+  );
+  const grandchild = await createEmptyChildContainer(
+    "grandchild-container",
+    "grandchild-key-epoch-1",
+    child,
+    signer,
+  );
+  const body = createMoveBody(child, grandchild, {
     containerKeyEpochId: "child-key-epoch-2",
-    keyringHash: KEYRING_HASH,
-    predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
-    referencedUserDeviceHeads: child.state.referencedUserDeviceHeads,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  });
+  const { result } = await verifyContainerNextTransition({
+    previous: child,
     body,
-    objectId: child.state.containerId,
-    organizationId: child.state.organizationId,
-    previousManifestHash: child.manifestHash,
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const manifest = await deriveContainerAccessManifest({
-    ...child.state,
-    epoch: child.state.epoch + 1,
-    previousManifestHash: child.manifestHash,
-    eventHash: event.eventHash,
-    parentContainerId: grandchild.state.containerId,
-    parentManifestHash: grandchild.manifestHash,
-    containerKeyEpochId: "child-key-epoch-2",
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
-    previousManifest: child,
+    signer,
+    signerUserId: ADMIN_USER_ID,
     previousContainerPath: [root, child],
     destinationParentContainerPath: [root, child, grandchild],
+    stateOverrides: {
+      parentContainerId: grandchild.state.containerId,
+      parentManifestHash: grandchild.manifestHash,
+      containerKeyEpochId: "child-key-epoch-2",
+    },
   });
 
   expectVerificationError(result, "object_mismatch");
 });
 
 test("verifyContainerAccessManifest rejects moves that desync epoch and key", async () => {
-  const adminUserId = "admin-user";
-  const adminSigning = generateSigningSeedAndKeyPair();
-  const parent = await createContainerManifestFixture({
-    containerId: "move-destination-parent",
-    containerKeyEpochId: "destination-key-epoch-1",
-    directGrants: [
-      { subjectType: "user", subjectId: adminUserId, accessLevel: "admin" },
-    ],
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const originParent = await createContainerManifestFixture({
-    containerId: "move-origin-parent",
-    containerKeyEpochId: "origin-key-epoch-1",
-    directGrants: [
-      { subjectType: "user", subjectId: adminUserId, accessLevel: "admin" },
-    ],
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const previous = await createContainerManifestFixture({
-    containerId: "moved-container",
-    containerKeyEpochId: "moved-key-epoch-1",
-    directGrants: [
-      { subjectType: "user", subjectId: adminUserId, accessLevel: "admin" },
-    ],
-    parentContainerId: originParent.state.containerId,
-    parentManifestHash: originParent.manifestHash,
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
+  const { container: parent, signer } = await createAdminContainer(
+    "move-destination-parent",
+    "destination-key-epoch-1",
+  );
+  const { container: originParent } = await createAdminContainer(
+    "move-origin-parent",
+    "origin-key-epoch-1",
+    { signer },
+  );
+  const { container: previous } = await createAdminContainer(
+    "moved-container",
+    "moved-key-epoch-1",
+    { parent: originParent, signer },
+  );
   // An unchanged epoch that republishes a different wrapping key would send
   // descendants to a key the container's real KEK cannot open.
-  const movedEpochId = previous.state.containerKeyEpochId ?? "";
-  const body: ContainerAccessEventBody = {
+  const body = createMoveBody(previous, parent, {
+    containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
     containerKeyPublicKey: containerWrappingPublicKeyForTest("unrelated-epoch"),
-    eventType: "container.move",
-    parentContainerId: parent.state.containerId,
-    parentManifestHash: parent.manifestHash,
-    containerKeyEpochId: movedEpochId,
-    keyringHash: KEYRING_HASH,
-    predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
-    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  });
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const manifest = await deriveContainerAccessManifest({
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    parentContainerId: body.parentContainerId,
-    parentManifestHash: body.parentManifestHash,
-    containerKeyEpochId: body.containerKeyEpochId,
-    containerKeyPublicKey: body.containerKeyPublicKey,
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
-    previousManifest: previous,
+    signer,
+    signerUserId: ADMIN_USER_ID,
     previousContainerPath: [originParent, previous],
     destinationParentContainerPath: [parent],
+    stateOverrides: {
+      parentContainerId: body.parentContainerId,
+      parentManifestHash: body.parentManifestHash,
+      containerKeyEpochId: body.containerKeyEpochId,
+      containerKeyPublicKey: body.containerKeyPublicKey,
+    },
   });
 
   expectVerificationError(result, "key_epoch_reuse");
 });
 
 test("verifyContainerAccessManifest rejects container.move that reuses the previous KEK epoch and wrapping key", async () => {
-  const adminUserId = "admin-user";
-  const adminSigning = generateSigningSeedAndKeyPair();
-  const originParent = await createContainerManifestFixture({
-    containerId: "origin-parent",
-    containerKeyEpochId: "origin-parent-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: adminUserId,
-        accessLevel: "admin",
-      },
-    ],
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const destinationParent = await createContainerManifestFixture({
-    containerId: "destination-parent",
-    containerKeyEpochId: "destination-parent-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: adminUserId,
-        accessLevel: "admin",
-      },
-    ],
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const previous = await createContainerManifestFixture({
-    containerId: "child-container",
-    containerKeyEpochId: "child-key-epoch-1",
-    directGrants: [],
-    parentContainerId: originParent.state.containerId,
-    parentManifestHash: originParent.manifestHash,
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: previous.state.containerKeyPublicKey ?? "",
-    eventType: "container.move",
-    parentContainerId: destinationParent.state.containerId,
-    parentManifestHash: destinationParent.manifestHash,
+  const { container: originParent, signer } = await createAdminContainer(
+    "origin-parent",
+    "origin-parent-key-epoch-1",
+  );
+  const { container: destinationParent } = await createAdminContainer(
+    "destination-parent",
+    "destination-parent-key-epoch-1",
+    { signer },
+  );
+  const previous = await createEmptyChildContainer(
+    "child-container",
+    "child-key-epoch-1",
+    originParent,
+    signer,
+  );
+  const body = createMoveBody(previous, destinationParent, {
     containerKeyEpochId: previous.state.containerKeyEpochId ?? "",
-    keyringHash: KEYRING_HASH,
-    predecessorBridgeHash: PREDECESSOR_BRIDGE_HASH,
-    referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+    containerKeyPublicKey: previous.state.containerKeyPublicKey ?? "",
+  });
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
-  const manifest = await deriveContainerAccessManifest({
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    parentContainerId: body.parentContainerId,
-    parentManifestHash: body.parentManifestHash,
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
-    previousManifest: previous,
+    signer,
+    signerUserId: ADMIN_USER_ID,
     previousContainerPath: [originParent, previous],
     destinationParentContainerPath: [destinationParent],
+    stateOverrides: {
+      parentContainerId: body.parentContainerId,
+      parentManifestHash: body.parentManifestHash,
+    },
   });
 
   expectVerificationError(result, "key_epoch_reuse");
