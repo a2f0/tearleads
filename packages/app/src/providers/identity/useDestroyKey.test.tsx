@@ -13,8 +13,7 @@ import {
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { createDeferred } from "../../../test/helpers/deferred";
 import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
+import { createTestIdentityRepository } from "../../../test/helpers/providers/identityTestFixtures";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {
   loadSecurityIncidentAcknowledgement,
@@ -25,8 +24,6 @@ import {
   localCryptoSessionStorageKey,
 } from "../crypto/localCryptoSessionPersistence";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
-import { localIdentityScope } from "../local-keyring/localKeyringScopes";
-import { LocalIdentityRepository } from "./localIdentityRegistry";
 import { useDestroyKey } from "./useDestroyKey";
 
 /** An identity's attachment namespace and the thumbnails drawn from it. */
@@ -51,10 +48,8 @@ async function createFixture() {
     blobStore: createMemoryBlobStore(),
     logger: { log: () => {}, logError: () => {} },
   });
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: createSharedMemoryLocalKeyringFactory()(),
-    scope: localIdentityScope("destroy-test"),
+  const { repository } = createTestIdentityRepository({
+    namespace: "destroy-test",
     storage: localStorage,
     storageKey: "destroy-test-registry",
   });

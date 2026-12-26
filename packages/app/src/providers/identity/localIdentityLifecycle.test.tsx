@@ -1,88 +1,50 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  createEngineRuntimeShell,
-  createMemoryBlobStore,
-  type Tearleads,
-} from "@tearleads/client-sdk";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
-import { localIdentityScope } from "../local-keyring/localKeyringScopes";
-import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
-import { useGenerateKey } from "./localIdentityGeneration";
-import { useLocalIdentityRestore } from "./localIdentityPersistence";
+import { createDeferred } from "../../../test/helpers/deferred";
 import {
-  LocalIdentityRepository,
-  type LocalIdentityStorage,
-} from "./localIdentityRegistry";
+  createIdentityTransitionRefs,
+  createQuietTestTearleads,
+  createTestIdentityRepository,
+  renderGenerateKeyAction,
+} from "../../../test/helpers/providers/identityTestFixtures";
+import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
+import { useLocalIdentityRestore } from "./localIdentityPersistence";
+import type { LocalIdentityRepository } from "./localIdentityRegistry";
 
 afterEach(cleanup);
-
-function createDeferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((promiseResolve) => {
-    resolve = promiseResolve;
-  });
-  return { promise, resolve };
-}
-
-function createMemoryStorage(): LocalIdentityStorage {
-  const values = new Map<string, string>();
-  return {
-    getItem: (key) => values.get(key) ?? null,
-    removeItem: (key) => {
-      values.delete(key);
-    },
-    setItem: (key, value) => {
-      values.set(key, value);
-    },
-  };
-}
-
-function createTestTearleads(): Tearleads {
-  return createEngineRuntimeShell({ blobStore: createMemoryBlobStore() });
-}
 
 test("identity generation stays in flight until registry persistence finishes", async () => {
   const persistenceStarted = createDeferred();
   const releasePersistence = createDeferred();
-  const generationIdRef = { current: 0 };
-  const generationInFlight = { current: false };
-  const tearleads = createTestTearleads();
+  const tearleads = createQuietTestTearleads();
   Reflect.set(tearleads.session, "bootstrapLocalRootContainer", async () => ({
     containerId: "root",
     created: true,
   }));
 
-  const view = renderHook(() =>
-    useGenerateKey({
-      ensureIdentityDatabaseReady: async () => undefined,
-      generationIdRef,
-      generationInFlight,
-      identityKeys: testEngineIdentityKeys,
-      persistLocalIdentity: async () => {
-        persistenceStarted.resolve();
-        await releasePersistence.promise;
-      },
-      tearleads,
-    }),
-  );
+  const { generateKey, refs } = renderGenerateKeyAction({
+    persistLocalIdentity: async () => {
+      persistenceStarted.resolve();
+      await releasePersistence.promise;
+    },
+    tearleads,
+  });
 
-  const generation = view.result.current();
+  const generation = generateKey();
   await persistenceStarted.promise;
   let generationSettled = false;
   void generation.then(() => {
     generationSettled = true;
   });
 
-  expect(generationInFlight.current).toBe(true);
+  expect(refs.generationInFlight.current).toBe(true);
   expect(generationSettled).toBe(false);
-  expect(await view.result.current()).toBe(false);
+  expect(await generateKey()).toBe(false);
 
   releasePersistence.resolve();
   expect(await generation).toBe(true);
-  expect(generationInFlight.current).toBe(false);
+  expect(refs.generationInFlight.current).toBe(false);
   tearleads.dispose();
 });
 
@@ -103,26 +65,15 @@ test("generates an identity key pair with the network down (offline)", async () 
   }) as unknown as typeof globalThis.fetch;
 
   try {
-    const generationIdRef = { current: 0 };
-    const generationInFlight = { current: false };
-    const tearleads = createTestTearleads();
+    const tearleads = createQuietTestTearleads();
     Reflect.set(tearleads.session, "bootstrapLocalRootContainer", async () => ({
       containerId: "root",
       created: true,
     }));
 
-    const view = renderHook(() =>
-      useGenerateKey({
-        ensureIdentityDatabaseReady: async () => undefined,
-        generationIdRef,
-        generationInFlight,
-        identityKeys: testEngineIdentityKeys,
-        persistLocalIdentity: async () => undefined,
-        tearleads,
-      }),
-    );
+    const { generateKey } = renderGenerateKeyAction({ tearleads });
 
-    expect(await view.result.current()).toBe(true);
+    expect(await generateKey()).toBe(true);
     expect(tearleads.identity.signingKeyPair).not.toBeNull();
     expect(tearleads.identity.encapsulationKeyPair).not.toBeNull();
     expect(fetchCalls).toBe(0);
@@ -133,23 +84,19 @@ test("generates an identity key pair with the network down (offline)", async () 
 });
 
 test("persisted identity restore completes after its key import rerenders", async () => {
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: createSharedMemoryLocalKeyringFactory()(),
-    scope: localIdentityScope("restore-rerender-test"),
-    storage: createMemoryStorage(),
-    storageKey: "identities",
+  const { repository } = createTestIdentityRepository({
+    namespace: "restore-rerender-test",
   });
-  const source = createTestTearleads();
+  const source = createQuietTestTearleads();
   await source.identity.importSeedPhrase(
     createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(0xab)),
   );
   const keyPackage = await source.identity.exportKeyPackage();
   await repository.upsert(keyPackage);
 
-  const target = createTestTearleads();
-  const generationIdRef = { current: 0 };
-  const generationInFlight = { current: false };
+  const target = createQuietTestTearleads();
+  const { generationIdRef, generationInFlight } =
+    createIdentityTransitionRefs();
   const view = renderHook(() => {
     useTearleadsStoreSnapshot(target.identity);
     return useLocalIdentityRestore({
@@ -176,15 +123,11 @@ test("persisted identity restore completes after its key import rerenders", asyn
 });
 
 test("unlock reloads identity choices without replacing the live identity", async () => {
-  const repository = new LocalIdentityRepository({
-    identityKeys: testEngineIdentityKeys,
-    keyring: createSharedMemoryLocalKeyringFactory()(),
-    scope: localIdentityScope("unlock-registry-test"),
-    storage: createMemoryStorage(),
-    storageKey: "identities",
+  const { repository } = createTestIdentityRepository({
+    namespace: "unlock-registry-test",
   });
-  const identityA = createTestTearleads();
-  const identityB = createTestTearleads();
+  const identityA = createQuietTestTearleads();
+  const identityB = createQuietTestTearleads();
   await identityA.identity.importSeedPhrase(
     createIdentitySeedPhraseFromEntropy(new Uint8Array(32).fill(0xab)),
   );
@@ -196,8 +139,8 @@ test("unlock reloads identity choices without replacing the live identity", asyn
   await repository.upsert(keyPackageA);
   await repository.upsert(keyPackageB);
 
-  const generationIdRef = { current: 0 };
-  const generationInFlight = { current: false };
+  const { generationIdRef, generationInFlight } =
+    createIdentityTransitionRefs();
   const view = renderHook(
     ({ localPersistence }) =>
       useLocalIdentityRestore({

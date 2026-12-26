@@ -1,9 +1,8 @@
 import { expect, mock, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
-import { renderHook, waitFor } from "@testing-library/react";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
-import { useGenerateKey } from "./localIdentityGeneration";
+import { waitFor } from "@testing-library/react";
+import { renderGenerateKeyAction } from "../../../test/helpers/providers/identityTestFixtures";
 
 function tearleadsStub(): Tearleads {
   return {
@@ -24,20 +23,14 @@ function tearleadsStub(): Tearleads {
 
 test("a new identity is stored only after its pre-persist work finished", async () => {
   const persistLocalIdentity = mock(async () => {});
-  const { result } = renderHook(() =>
-    useGenerateKey({
-      ensureIdentityDatabaseReady: async () => {},
-      generationIdRef: { current: 0 },
-      generationInFlight: { current: false },
-      identityKeys: testEngineIdentityKeys,
-      persistLocalIdentity,
-      tearleads: tearleadsStub(),
-    }),
-  );
+  const { generateKey } = renderGenerateKeyAction({
+    persistLocalIdentity,
+    tearleads: tearleadsStub(),
+  });
   const pending = Promise.withResolvers<void>();
   const beforePersist = mock((_signingFingerprint: string) => pending.promise);
 
-  const generated = result.current({ beforePersist });
+  const generated = generateKey({ beforePersist });
   await waitFor(() => expect(beforePersist).toHaveBeenCalledTimes(1));
   expect(beforePersist.mock.calls[0]?.[0]).toMatch(/^[0-9a-f]{64}$/u);
   expect(persistLocalIdentity).not.toHaveBeenCalled();
@@ -61,18 +54,12 @@ test("a root bootstrap refused as busy runs again and the identity is created", 
   });
   tearleads.session.bootstrapLocalRootContainer = bootstrap;
   const persistLocalIdentity = mock(async () => {});
-  const { result } = renderHook(() =>
-    useGenerateKey({
-      ensureIdentityDatabaseReady: async () => {},
-      generationIdRef: { current: 0 },
-      generationInFlight: { current: false },
-      identityKeys: testEngineIdentityKeys,
-      persistLocalIdentity,
-      tearleads,
-    }),
-  );
+  const { generateKey } = renderGenerateKeyAction({
+    persistLocalIdentity,
+    tearleads,
+  });
 
-  expect(await result.current()).toBe(true);
+  expect(await generateKey()).toBe(true);
   expect(bootstrap).toHaveBeenCalledTimes(3);
   expect(persistLocalIdentity).toHaveBeenCalledTimes(1);
 });

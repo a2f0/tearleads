@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BOOTSTRAP_IDLE as idle,
+  BOOTSTRAP_RUN_A as RUN_A,
+  BOOTSTRAP_RUN_B as RUN_B,
+  BOOTSTRAP_READY as ready,
+  BOOTSTRAP_RERUNNING_A as rerunningA,
+  runSystemBootstrapEvents as run,
+  BOOTSTRAP_RUNNING_A as runningA,
+  BOOTSTRAP_WAITING as waiting,
+} from "../../../test/helpers/providers/systemBootstrapMachineFixtures";
+import {
   hasSystemBootstrapCompleted,
   isSystemBootstrapHeld,
   type SystemBootstrapEvent,
@@ -11,36 +21,12 @@ import {
 // awaiting-account state, the events around it, and the count of unanswered
 // runs it carries. The other states are in systemBootstrapMachine.test.ts.
 
-const RUN_A = { name: "run-a" };
-const RUN_B = { name: "run-b" };
-
-const idle: SystemBootstrapState = { status: "idle" };
-const waiting: SystemBootstrapState = {
-  attempt: null,
-  hasCompleted: false,
-  status: "waiting",
-};
-const runningA: SystemBootstrapState = {
-  hasCompleted: false,
-  run: RUN_A,
-  status: "running",
-  wakePending: false,
-};
-const rerunningA: SystemBootstrapState = { ...runningA, hasCompleted: true };
-const ready: SystemBootstrapState = { status: "ready" };
 const awaitingAccountA: SystemBootstrapState = {
   hasCompleted: false,
   run: RUN_A,
   status: "awaiting-account",
   unansweredRuns: 1,
 };
-
-function run(
-  state: SystemBootstrapState,
-  events: ReadonlyArray<SystemBootstrapEvent>,
-): SystemBootstrapState {
-  return events.reduce(transitionSystemBootstrap, state);
-}
 
 describe("system bootstrap account pause", () => {
   test.each<

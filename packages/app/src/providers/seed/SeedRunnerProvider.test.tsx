@@ -1,7 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { Tearleads } from "@tearleads/client-sdk";
 import { act, render, waitFor } from "@testing-library/react";
-import { AppLayoutTestProviders } from "../../../test/helpers/appLayoutTestProviders";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -11,13 +9,9 @@ import {
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../test/helpers/paneTestUtils";
+import { renderSeedRunnerInPane } from "../../../test/helpers/providers/seedRunnerTestFixtures";
 import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
-import { DualPaneProvider, PaneSideProvider } from "../../shell/pane/dual-pane";
-import { PaneProvider } from "../../shell/pane/runtime/PaneProvider";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
-import { useIdentity } from "../identity/IdentityProvider";
-import { useLogEntries } from "../logging/LogProvider";
-import { useTearleads } from "../sdk/TearleadsProvider";
 import {
   type SeedRunnerContextValue,
   useSeedRunner,
@@ -29,45 +23,17 @@ afterEach(async () => {
   await cleanupPaneTestEnvironment();
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+function createDemoHostConfig() {
+  return createTestHostConfig({
+    autoProvisionIdentity: true,
+    profile: APP_HOST_PROFILES.demo,
+  });
+}
+
 test(
   "SeedRunnerProvider aborts and resets on identity change, ignores stale runId completions, and allows a fresh run",
   async () => {
-    const hostConfig = createTestHostConfig({
-      autoProvisionIdentity: true,
-      profile: APP_HOST_PROFILES.demo,
-    });
-
-    const probe: {
-      createNewIdentity: (() => Promise<boolean>) | null;
-      logMessages: readonly string[];
-      runner: SeedRunnerContextValue | null;
-      sdk: Tearleads | null;
-    } = {
-      createNewIdentity: null,
-      logMessages: [],
-      runner: null,
-      sdk: null,
-    };
-
-    function Probe() {
-      probe.runner = useSeedRunner();
-      probe.sdk = useTearleads();
-      probe.createNewIdentity = useIdentity().createIdentity;
-      probe.logMessages = useLogEntries().map((entry) => entry.message);
-      return null;
-    }
-
-    const view = render(
-      <AppLayoutTestProviders>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider hostConfig={hostConfig}>
-              <Probe />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </AppLayoutTestProviders>,
-    );
+    const { probe, unmount } = renderSeedRunnerInPane(createDemoHostConfig());
 
     await waitFor(
       () => {
@@ -148,7 +114,7 @@ test(
       ),
     ).toBe(true);
 
-    view.unmount();
+    unmount();
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );
@@ -196,36 +162,7 @@ test(
       },
     });
 
-    const hostConfig = createTestHostConfig({
-      autoProvisionIdentity: true,
-      profile: APP_HOST_PROFILES.demo,
-    });
-
-    const probe: {
-      runner: SeedRunnerContextValue | null;
-      sdk: Tearleads | null;
-    } = {
-      runner: null,
-      sdk: null,
-    };
-
-    function Probe() {
-      probe.runner = useSeedRunner();
-      probe.sdk = useTearleads();
-      return null;
-    }
-
-    const view = render(
-      <AppLayoutTestProviders>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider hostConfig={hostConfig}>
-              <Probe />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </AppLayoutTestProviders>,
-    );
+    const { probe, unmount } = renderSeedRunnerInPane(createDemoHostConfig());
 
     try {
       await waitFor(
@@ -274,7 +211,7 @@ test(
       expect(probe.runner?.state).toMatchObject({ status: "completed" });
     } finally {
       releaseVerify();
-      view.unmount();
+      unmount();
     }
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,

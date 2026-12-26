@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import {
   createEngineRuntimeShell,
   createMemoryBlobStore,
@@ -7,12 +7,13 @@ import {
 import { generateSigningKeyPair } from "@tearleads/crypto";
 import { act, cleanup, render } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { mockCryptoSessionPersistenceSpies } from "../../../test/helpers/providers/cryptoSessionTestFixtures";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import {
   mockProviderSurroundings,
   TEST_API_BASE_URL,
 } from "./cryptoSessionProvider.testFixtures";
-import * as SessionPersistence from "./localCryptoSessionPersistence";
+import type * as SessionPersistence from "./localCryptoSessionPersistence";
 
 type StoredSession = Awaited<
   ReturnType<typeof SessionPersistence.restorePersistedCryptoSession>
@@ -23,7 +24,7 @@ const restores: Array<() => void> = [];
 
 afterEach(() => {
   cleanup();
-  for (const restore of restores.splice(0)) restore();
+  while (restores.length > 0) restores.pop()?.();
 });
 
 /**
@@ -73,21 +74,8 @@ async function mountWhileRestoring() {
   const stored = new Promise<StoredSession>((resolve) => {
     finishRestore = resolve;
   });
-  const spies = [
-    spyOn(
-      SessionPersistence,
-      "useLocalCryptoSessionPersistence",
-    ).mockReturnValue({} as SessionPersistence.LocalCryptoSessionPersistence),
-    spyOn(SessionPersistence, "restorePersistedCryptoSession").mockReturnValue(
-      stored,
-    ),
-    spyOn(
-      SessionPersistence,
-      "queueCryptoSessionPersistence",
-    ).mockResolvedValue(true),
-  ];
   restores.push(
-    ...spies.map((spy) => () => spy.mockRestore()),
+    ...mockCryptoSessionPersistenceSpies(stored),
     ...mockProviderSurroundings({
       client,
       database: "ready",
