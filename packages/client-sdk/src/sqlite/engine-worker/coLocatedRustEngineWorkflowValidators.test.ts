@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { hasValidWorkflowMethodPayload } from "./coLocatedRustEngineWorkflowValidators";
+import { validateLifecycleOrSyncPayload } from "./coLocatedRustWorkerValidators";
 
 function makeValidOpenIdentityPayload(
   overrides?: Partial<Record<string, unknown>>,
@@ -74,6 +75,115 @@ describe("coLocatedRustEngineWorkflowValidators openIdentity and closeIdentity",
           ),
         ).toBe(false);
       }
+    }
+  });
+});
+
+describe("validateLifecycleOrSyncPayload syncInstallCredentials open root identity", () => {
+  test("accepts open-root author and callerKeys with fingerprint and rejects missing or conflicting fields", () => {
+    const validOpenRoot = {
+      credentials: {
+        author: {
+          organizationId: "org-1",
+          rootSigningKeyFingerprint: "fp-root",
+          signerDeviceId: "signing-key:fp-root",
+          signerUserId: "user-1",
+          useOpenRootIdentity: true,
+        },
+        callerKeys: {
+          rootSigningKeyFingerprint: "fp-root",
+          useOpenRootIdentity: true,
+        },
+      },
+      method: "syncInstallCredentials",
+    };
+    expect(
+      validateLifecycleOrSyncPayload(validOpenRoot, "syncInstallCredentials"),
+    ).toBe(true);
+
+    // Enrolled author + open-root callerKeys is valid for v1 enrolled installs.
+    expect(
+      validateLifecycleOrSyncPayload(
+        {
+          credentials: {
+            author: {
+              organizationId: "org-1",
+              signerDeviceId: "dev-1",
+              signerUserId: "user-1",
+              useEnrolledDeviceSigner: true,
+            },
+            callerKeys: {
+              rootSigningKeyFingerprint: "fp-root",
+              useOpenRootIdentity: true,
+            },
+          },
+          method: "syncInstallCredentials",
+        },
+        "syncInstallCredentials",
+      ),
+    ).toBe(true);
+
+    const invalidPayloads: Record<string, unknown>[] = [
+      // Missing rootSigningKeyFingerprint on open-root author.
+      {
+        credentials: {
+          author: {
+            organizationId: "org-1",
+            signerDeviceId: "signing-key:fp-root",
+            signerUserId: "user-1",
+            useOpenRootIdentity: true,
+          },
+        },
+        method: "syncInstallCredentials",
+      },
+      // Conflicting enrolled + open-root flags.
+      {
+        credentials: {
+          author: {
+            organizationId: "org-1",
+            rootSigningKeyFingerprint: "fp-root",
+            signerDeviceId: "dev-1",
+            signerUserId: "user-1",
+            useEnrolledDeviceSigner: true,
+            useOpenRootIdentity: true,
+          },
+        },
+        method: "syncInstallCredentials",
+      },
+      // Conflicting secret key alongside useOpenRootIdentity.
+      {
+        credentials: {
+          author: {
+            organizationId: "org-1",
+            rootSigningKeyFingerprint: "fp-root",
+            signerDeviceId: "signing-key:fp-root",
+            signerSecretKeyBase64: "AAAA",
+            signerUserId: "user-1",
+            useOpenRootIdentity: true,
+          },
+        },
+        method: "syncInstallCredentials",
+      },
+      // Missing rootSigningKeyFingerprint on open-root callerKeys.
+      {
+        credentials: {
+          author: {
+            organizationId: "org-1",
+            signerDeviceId: "dev-1",
+            signerUserId: "user-1",
+            useEnrolledDeviceSigner: true,
+          },
+          callerKeys: {
+            useOpenRootIdentity: true,
+          },
+        },
+        method: "syncInstallCredentials",
+      },
+    ];
+    for (const payload of invalidPayloads) {
+      expect(
+        validateLifecycleOrSyncPayload(payload, "syncInstallCredentials"),
+      ).toBe(false);
     }
   });
 });

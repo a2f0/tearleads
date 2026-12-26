@@ -5,6 +5,7 @@ import {
 } from "@tearleads/crypto";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import { answerTestOpenIdentity } from "./engineKeyRotation.testFixtures";
 import {
@@ -24,6 +25,7 @@ afterEach(() => {
 function createShellWithRootKey() {
   const tearleads = createEngineRuntimeShell({
     apiBaseUrl: "https://api.example.test",
+    blobStoreFactory: () => createMemoryBlobStore(),
     identity: {
       encapsulationKeyPair: generateKemSeedAndKeyPair(),
       signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(7)),
@@ -177,6 +179,86 @@ describe("enableEngineTwoFactor", () => {
     ).rejects.toThrow(/root signing key/i);
     expect(dispatched).toEqual([]);
   });
+
+  function createDeferredEnableClient(
+    deviceToken: string,
+    recoveryCodes: readonly string[],
+  ) {
+    const inFlight = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const client = {
+      async dispatch(command: EngineClientCommand) {
+        if (command.method === "openIdentity") {
+          return answerTestOpenIdentity(command);
+        }
+        if (command.method === "remoteAuthWorkflow") {
+          started.resolve();
+          await inFlight.promise;
+          return {
+            kind: "syncStatus" as const,
+            status: {
+              effects: [],
+              lastWorkflowResult: {
+                data: { deviceToken, recoveryCodes },
+                kind: "remoteAuthWorkflow" as const,
+                ok: true as const,
+                operation: "twoFactorEnable",
+                requestId: 1,
+              },
+            },
+          };
+        }
+        return { kind: "syncStatus" as const, status: { effects: [] } };
+      },
+      onSyncStatus: () => () => {},
+    } as unknown as EngineClient;
+    return { client, inFlight, started };
+  }
+
+  test.each([
+    {
+      label: "the user logs out mid-flight",
+      mutate: async (tearleads: ReturnType<typeof createShellWithRootKey>) => {
+        tearleads.session.logout();
+      },
+      token: "stale-tf-token",
+    },
+    {
+      label: "the identity changes mid-flight",
+      mutate: async (tearleads: ReturnType<typeof createShellWithRootKey>) => {
+        await tearleads.identity.setKeyPairs({
+          encapsulationKeyPair: generateKemSeedAndKeyPair(),
+          signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(9)),
+        });
+      },
+      token: "wrong-identity-tf-token",
+    },
+  ])(
+    "does not persist twoFactorDeviceToken if $label",
+    async ({ mutate, token }) => {
+      const tearleads = createShellWithRootKey();
+      tearleads.session.setContext({
+        authToken: "tok-1",
+        isAuthenticated: true,
+        userId: "user-1",
+      });
+      const { client, inFlight, started } = createDeferredEnableClient(token, [
+        "CODE-1",
+      ]);
+
+      const enabling = enableEngineTwoFactor(client, tearleads, {
+        code: "123456",
+        rememberDevice: true,
+        setupChallenge: `challenge-${token}`,
+      });
+      await started.promise;
+      await mutate(tearleads);
+      inFlight.resolve();
+
+      expect(await enabling).toEqual(["CODE-1"]);
+      expect(tearleads.session.snapshot.twoFactorDeviceToken).toBeNull();
+    },
+  );
 });
 
 /** Answers each status read when the test does; `required` names an organization. */

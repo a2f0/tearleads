@@ -9,6 +9,7 @@ import {
   type LiveSyncSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
+  resolveLiveSyncCallerKeys,
   resolveLiveSyncSigner,
   resolveSignerDeviceId,
   transitionEngineLiveSyncState,
@@ -50,17 +51,14 @@ export interface UseEngineLiveSyncInput {
   readonly userId: string | null;
 }
 
-function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
-  const { crypto, signingFingerprint, userId, organizationId } = input;
-  const enrollmentCheckEnabled = Boolean(
-    input.enabled && input.engineClient && input.isAuthenticated && userId,
-  );
-  const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
-    apiBaseUrl: input.apiBaseUrl,
-    enabled: enrollmentCheckEnabled,
-    engineClient: input.engineClient,
-    userId,
-  });
+function useLiveSyncCredentialsMeta(
+  input: Pick<
+    UseEngineLiveSyncInput,
+    "crypto" | "organizationId" | "signingFingerprint" | "userId"
+  >,
+  enrollment: ReturnType<typeof useEngineDeviceEnrollment>["enrollment"],
+) {
+  const { crypto, organizationId, signingFingerprint, userId } = input;
   const enrolledDevice = enrollment?.status === "enrolled" ? enrollment : null;
   const signer = useMemo<LiveSyncSigner | null>(
     () => resolveLiveSyncSigner(enrollment, crypto, signingFingerprint),
@@ -70,9 +68,9 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
     () => resolveEncryptionSecretKeys(crypto),
     [crypto],
   );
-  const apiOrigin = useMemo(
-    () => resolveCanonicalApiOrigin(input.apiBaseUrl),
-    [input.apiBaseUrl],
+  const callerKeys = useMemo(
+    () => resolveLiveSyncCallerKeys(crypto, signingFingerprint),
+    [crypto, signingFingerprint],
   );
   const deviceId = useMemo(
     () =>
@@ -85,12 +83,39 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
       userId && organizationId
         ? computeCredentialsFingerprint({
             encryptionKeys,
+            openRootSigningFingerprint: callerKeys.openRootSigningFingerprint,
             organizationId,
             signer,
             userId,
           })
         : null,
-    [encryptionKeys, organizationId, signer, userId],
+    [
+      callerKeys.openRootSigningFingerprint,
+      encryptionKeys,
+      organizationId,
+      signer,
+      userId,
+    ],
+  );
+  return { credentialsFingerprint, deviceId, signer };
+}
+
+function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
+  const { organizationId, userId } = input;
+  const enrollmentCheckEnabled = Boolean(
+    input.enabled && input.engineClient && input.isAuthenticated && userId,
+  );
+  const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
+    apiBaseUrl: input.apiBaseUrl,
+    enabled: enrollmentCheckEnabled,
+    engineClient: input.engineClient,
+    userId,
+  });
+  const { credentialsFingerprint, deviceId, signer } =
+    useLiveSyncCredentialsMeta(input, enrollment);
+  const apiOrigin = useMemo(
+    () => resolveCanonicalApiOrigin(input.apiBaseUrl),
+    [input.apiBaseUrl],
   );
   const target = useMemo(
     () =>
@@ -126,14 +151,15 @@ function useDerivedLiveSyncInputs(input: UseEngineLiveSyncInput) {
     ],
   );
 
-  return { encryptionKeys, signer, target };
+  return { signer, target };
 }
 
 function useLiveSyncRunnerRefs(input: {
-  readonly encryptionKeys: ReadonlyArray<Uint8Array>;
+  readonly crypto: RuntimeSnapshot["crypto"] | null;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly onDeviceRemoved: () => void;
   readonly signer: LiveSyncSigner | null;
+  readonly signingFingerprint: string | null;
   readonly startRetryBaseDelayMs: number | undefined;
 }): LiveSyncRunnerRefs {
   const stateRef = useRef<EngineLiveSyncState>(INITIAL_ENGINE_LIVE_SYNC_STATE);
@@ -149,8 +175,10 @@ function useLiveSyncRunnerRefs(input: {
   const mountedRef = useRef(true);
   const signerRef = useRef(input.signer);
   signerRef.current = input.signer;
-  const encryptionKeysRef = useRef(input.encryptionKeys);
-  encryptionKeysRef.current = input.encryptionKeys;
+  const cryptoRef = useRef(input.crypto);
+  cryptoRef.current = input.crypto;
+  const signingFingerprintRef = useRef(input.signingFingerprint);
+  signingFingerprintRef.current = input.signingFingerprint;
   const sessionTargetRef = useRef<EngineLiveSyncSessionTarget | null>(null);
   const suspendedRef = useRef(false);
   const logErrorRef = useRef(input.logError);
@@ -160,7 +188,7 @@ function useLiveSyncRunnerRefs(input: {
   return useMemo<LiveSyncRunnerRefs>(
     () => ({
       activeClientRef,
-      encryptionKeysRef,
+      cryptoRef,
       logErrorRef,
       mountedRef,
       onDeviceRemovedRef,
@@ -169,6 +197,7 @@ function useLiveSyncRunnerRefs(input: {
       retryTimerRef,
       sessionTargetRef,
       signerRef,
+      signingFingerprintRef,
       stateRef,
       suspendedRef,
       syncStartedClientRef,
@@ -185,14 +214,15 @@ function useLiveSyncRunnerRefs(input: {
 export function useEngineLiveSync(input: UseEngineLiveSyncInput): void {
   const { enabled, engineClient, log, logError, subscribeHostConnection } =
     input;
-  const { encryptionKeys, signer, target } = useDerivedLiveSyncInputs(input);
+  const { signer, target } = useDerivedLiveSyncInputs(input);
   const logRef = useRef(log);
   logRef.current = log;
   const runnerRefs = useLiveSyncRunnerRefs({
-    encryptionKeys,
+    crypto: input.crypto,
     logError,
     onDeviceRemoved: () => input.onDeviceRemoved?.(),
     signer,
+    signingFingerprint: input.signingFingerprint,
     startRetryBaseDelayMs: input.startRetryBaseDelayMs,
   });
 

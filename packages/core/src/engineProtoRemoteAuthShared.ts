@@ -40,32 +40,6 @@ function decodeSecretBytes(
   return bytes;
 }
 
-export function decodeSigningKeyPair(
-  signingPublicKeyBase64: string,
-  signingSecretKeyBase64: string,
-  prefix: string,
-  secrets: Uint8Array[],
-): {
-  readonly signingPublicKey: Uint8Array;
-  readonly signingSecretKey: Uint8Array;
-} {
-  const stem =
-    prefix === "" || prefix.endsWith(".")
-      ? `${prefix}signing`
-      : `${prefix}Signing`;
-  return {
-    signingPublicKey: decodeCanonicalBase64Bytes(
-      signingPublicKeyBase64,
-      `${stem}PublicKeyBase64`,
-    ),
-    signingSecretKey: decodeSecretBytes(
-      signingSecretKeyBase64,
-      `${stem}SecretKeyBase64`,
-      secrets,
-    ),
-  };
-}
-
 export function encodeRemoteDeviceDescriptor(
   descriptor: EngineRemoteDeviceDescriptorInput,
 ): MessageInitShape<typeof RemoteDeviceDescriptorSchema> {

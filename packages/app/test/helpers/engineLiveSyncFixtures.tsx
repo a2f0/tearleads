@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EngineClient, EngineClientCommand } from "@tearleads/client-sdk";
 import type { EngineLiveSyncTarget } from "@tearleads/client-sdk/engine-workflows";
 import {
@@ -8,6 +9,7 @@ import {
   type UseEngineLiveSyncInput,
   useEngineLiveSync,
 } from "../../src/providers/engine/useEngineLiveSync";
+import { createMockIdentityOpenedResult } from "./engineIntegrationHarness";
 import { createFakeEngineClient } from "./fakeEngineClient";
 
 export function LiveSyncHarness({
@@ -54,6 +56,12 @@ export function makeLiveSyncFixture(options?: {
         };
       }
       dispatched.push(command);
+      if (command.method === "openIdentity") {
+        return createMockIdentityOpenedResult(command.keyPairs);
+      }
+      if (command.method === "closeIdentity") {
+        return { kind: "identityClosed" };
+      }
       if (command.method === "syncStart") {
         startAttempts += 1;
         if (options?.failFirstStart && startAttempts === 1) {
@@ -96,12 +104,15 @@ export function makeLiveSyncFixture(options?: {
 
   const signingKeyPair = generateSigningSeedAndKeyPair();
   const kemKeyPair = generateKemSeedAndKeyPair();
+  const signingFingerprint = createHash("sha256")
+    .update(signingKeyPair.signingPublicKey)
+    .digest("hex");
   const baseInput: UseEngineLiveSyncInput = {
     apiBaseUrl: "https://api.tearleads.com/v1",
     authToken: "token-a",
     crypto: {
       encapsulationKeyPair: kemKeyPair,
-      signingFingerprint: "fp-user-1",
+      signingFingerprint,
       signingKeyPair,
       userEncryptionSecretKeys: [kemKeyPair.secretKey],
     },
@@ -112,7 +123,7 @@ export function makeLiveSyncFixture(options?: {
       loggedErrors.push(msg instanceof Error ? msg.message : msg),
     online: true,
     organizationId: "org-1",
-    signingFingerprint: "fp-user-1",
+    signingFingerprint,
     ...(options?.startRetryBaseDelayMs !== undefined
       ? { startRetryBaseDelayMs: options.startRetryBaseDelayMs }
       : {}),
@@ -127,6 +138,7 @@ export function makeLiveSyncFixture(options?: {
     emitTrace: (msg: string) => emitSyncTrace?.(msg),
     kemKeyPair,
     loggedErrors,
+    signingFingerprint,
     signingKeyPair,
   };
 }

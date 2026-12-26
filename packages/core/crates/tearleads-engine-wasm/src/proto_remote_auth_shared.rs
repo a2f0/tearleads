@@ -99,7 +99,7 @@ pub(crate) fn verify_root_matches_public_keys(
     verify_root_matches_signing_public_key(keys, root_signing_public_key)?;
     if keys.recovery_public_key != root_recovery_public_key {
         return Err(EngineProtoError::invalid_argument(
-            "open root identity does not match 'rootSigningPublicKey' or 'rootRecoveryPublicKey'",
+            "open root identity does not match 'rootRecoveryPublicKey'",
         ));
     }
     Ok(())

@@ -2,9 +2,10 @@ import { toFingerprint } from "@tearleads/crypto";
 import { UnverifiedUserIdentityError } from "../../data/trustedUserIdentity/admission";
 import type { EngineClient } from "../../engine";
 import type { ContainerContentsStoreRuntime } from "../../workflows/shared/shellRuntimeTypes";
+import type { OpenRootIdentityBinding } from "../auth/engineOpenIdentity";
 import {
   buildSyncCredentialsPayload,
-  resolveEncryptionSecretKeys,
+  resolveLiveSyncCallerKeys,
 } from "../engineLiveSyncCredentials";
 import { readNonEmptyString, readRecordField } from "../engineRemoteWorkflow";
 import { resolveEngineOrgSigner } from "./engineOrgSigner";
@@ -12,6 +13,7 @@ import { resolveEngineOrgSigner } from "./engineOrgSigner";
 export async function resolveShareAuthorContext(input: {
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
+  readonly isIdentityCurrent?: (() => boolean) | undefined;
   readonly organizationId: string;
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
 }) {
@@ -31,13 +33,22 @@ export async function resolveShareAuthorContext(input: {
     userId: callerUserId,
   });
   if (!signer) return null;
+  const callerKeys = resolveLiveSyncCallerKeys(
+    runtime.crypto,
+    rootSigningKeyFingerprint,
+  );
   const credentials = await buildSyncCredentialsPayload({
-    encryptionKeys: resolveEncryptionSecretKeys(runtime.crypto),
+    encryptionKeys: callerKeys.extraEncryptionKeys,
+    openRootSigningFingerprint: callerKeys.openRootSigningFingerprint,
     organizationId,
     signer: signer.credentials,
     userId: callerUserId,
   });
-  return { callerUserId, credentials, signer };
+  const openRoot: OpenRootIdentityBinding = {
+    identity: runtime.crypto,
+    isCurrent: input.isIdentityCurrent ?? (() => true),
+  };
+  return { callerUserId, credentials, openRoot, signer };
 }
 
 /** Throws if the engine's `answer` is that it knows nobody who vouches for the user. */

@@ -80,6 +80,10 @@ function encodeCallerUnwrapKeys(
       "callerKeys.groupSecretKeysByEpochId",
       secrets,
     ),
+    ...(callerKeys.rootSigningKeyFingerprint !== undefined
+      ? { rootSigningKeyFingerprint: callerKeys.rootSigningKeyFingerprint }
+      : {}),
+    useOpenRootIdentity: callerKeys.useOpenRootIdentity === true,
     userSecretKeysByFingerprint: encodeBase64BytesMap(
       callerKeys.userSecretKeysByFingerprint,
       "callerKeys.userSecretKeysByFingerprint",
@@ -100,6 +104,15 @@ function isEnrolledDeviceAuthor(
   );
 }
 
+function isOpenRootAuthor(
+  author: EngineRemoteAuthorInput,
+): author is Extract<
+  EngineRemoteAuthorInput,
+  { readonly useOpenRootIdentity: true }
+> {
+  return "useOpenRootIdentity" in author && author.useOpenRootIdentity === true;
+}
+
 export function encodeAuthorCredentials(
   author: EngineRemoteAuthorInput,
   secrets: Uint8Array[],
@@ -112,6 +125,17 @@ export function encodeAuthorCredentials(
         : {}),
       signerUserId: author.signerUserId,
       useEnrolledDeviceSigner: true,
+      useOpenRootIdentity: false,
+    };
+  }
+  if (isOpenRootAuthor(author)) {
+    return {
+      organizationId: author.organizationId,
+      rootSigningKeyFingerprint: author.rootSigningKeyFingerprint,
+      signerDeviceId: author.signerDeviceId,
+      signerUserId: author.signerUserId,
+      useEnrolledDeviceSigner: false,
+      useOpenRootIdentity: true,
     };
   }
   const signerPublicKey = decodeCanonicalBase64Bytes(
@@ -130,6 +154,7 @@ export function encodeAuthorCredentials(
     signerSecretKey,
     signerUserId: author.signerUserId,
     useEnrolledDeviceSigner: false,
+    useOpenRootIdentity: false,
   };
 }
 
