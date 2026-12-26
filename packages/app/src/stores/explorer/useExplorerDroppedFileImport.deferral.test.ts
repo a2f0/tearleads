@@ -1,14 +1,6 @@
 import { expect, test } from "bun:test";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import { importExplorerDroppedFiles } from "./useExplorerDroppedFileImport";
-
-const testImportLabels = {
-  fileImportStoreNotReady: "Document store is not ready.",
-  getFileImportFailureLog: (fileName: string) =>
-    `Explorer: failed to import ${fileName}.`,
-  getFileTooLargeError: (input: { fileName: string; maxByteLength: number }) =>
-    `${input.fileName} is larger than ${(input.maxByteLength / 1024 / 1024).toFixed(1)} MB.`,
-};
+import { runDroppedFileImport } from "../../../test/helpers/explorer-store/droppedFileImportFixtures";
 
 interface DeferralStore {
   attachCount: number;
@@ -87,15 +79,9 @@ function importFiles(
   createdStores: DeferralStore[],
   failure?: StoreFailure,
 ) {
-  let nextLocalId = 0;
-  return importExplorerDroppedFiles({
-    containerId: "folder-1",
+  return runDroppedFileImport({
     createDocumentStore: createDeferralStoreFactory(createdStores, failure),
-    createLocalId: () => `local-${++nextLocalId}`,
     files,
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
   });
 }
 
@@ -163,7 +149,6 @@ test("each file opens with its content and only an attached binary file defers i
 test("a cancelled import never leaves a deferred birth without its attach", async () => {
   const createdStores: DeferralStore[] = [];
   const controller = new AbortController();
-  let nextLocalId = 0;
   // One full batch of 8 plus a batch the abort cuts: cancellation lands only
   // at batch boundaries, so every document it created reached its attach.
   const files = Array.from(
@@ -174,14 +159,9 @@ test("a cancelled import never leaves a deferred birth without its attach", asyn
       }),
   );
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
+  const result = await runDroppedFileImport({
     createDocumentStore: createDeferralStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
     files,
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
     onFileStart: (fileIndex) => {
       if (fileIndex === 3) controller.abort();
     },
@@ -229,20 +209,14 @@ test("each imported file reports its attachment storage keys", async () => {
     localId: string;
     storageKeys: ReadonlyArray<string>;
   }> = [];
-  let nextLocalId = 0;
-  await importExplorerDroppedFiles({
-    containerId: "folder-1",
+  await runDroppedFileImport({
     createDocumentStore: createDeferralStoreFactory([]),
-    createLocalId: () => `local-${++nextLocalId}`,
     files: [
       new File([new Uint8Array([1, 2, 3])], "report.pdf", {
         type: "application/pdf",
       }),
       new File(["Plain text"], "notes.txt", { type: "text/plain" }),
     ],
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
     onFileImported: ({ localId, storageKeys }) => {
       imported.push({ localId, storageKeys });
     },

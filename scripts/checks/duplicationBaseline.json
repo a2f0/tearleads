@@ -125,7 +125,7 @@
     "packages/app/src/stores/contacts": 333,
     "packages/app/src/stores/document-history": 276,
     "packages/app/src/stores/documents": 161,
-    "packages/app/src/stores/explorer": 846,
+    "packages/app/src/stores/explorer": 188,
     "packages/app/src/stores/org-manager": 129,
     "packages/app/src/stores/sync-queues": 139,
     "packages/app/src/tray-apps/pair-device": 101,

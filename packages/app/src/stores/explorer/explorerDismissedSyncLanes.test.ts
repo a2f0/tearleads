@@ -50,6 +50,22 @@ function createLane(input: {
   };
 }
 
+function createCompletedLaneAt(
+  key: string,
+  timestamp: string,
+  registrationIndex: number,
+  runCount: number,
+): SyncLaneSnapshot {
+  return createLane({
+    key,
+    lastActionAt: timestamp,
+    lastCompletedAt: timestamp,
+    registrationIndex,
+    runCount,
+    status: "complete",
+  });
+}
+
 function createSnapshot(
   lanes: ReadonlyArray<SyncLaneSnapshot>,
 ): DomainSyncSnapshot {
@@ -63,9 +79,16 @@ function createSnapshot(
   };
 }
 
+function visibleLanesFor(
+  store: ReturnType<typeof getOrCreateExplorerDismissedSyncLanes>,
+  lanes: ReadonlyArray<SyncLaneSnapshot>,
+) {
+  return filterDismissedSyncLanes(createSnapshot(lanes), store.getSnapshot())
+    .lanes;
+}
+
 test("dismisses only complete lanes and keeps non-complete lanes visible", () => {
-  const scope = createDomainScope();
-  const store = getOrCreateExplorerDismissedSyncLanes(scope);
+  const store = getOrCreateExplorerDismissedSyncLanes(createDomainScope());
   const snapshot = createSnapshot([
     createLane({
       key: "documents:done",
@@ -100,67 +123,42 @@ test("dismisses only complete lanes and keeps non-complete lanes visible", () =>
   ]);
 });
 
-test("a cleared lane reappears when it runs again or completes a newer run", () => {
-  const scope = createDomainScope();
-  const store = getOrCreateExplorerDismissedSyncLanes(scope);
-  const first = createLane({
-    key: "documents:alpha",
-    lastActionAt: "2026-12-10T00:00:01.000Z",
-    lastCompletedAt: "2026-12-10T00:00:01.000Z",
-    registrationIndex: 0,
-    runCount: 1,
-    status: "complete",
-  });
-  store.dismissCompleted([first]);
-  expect(
-    filterDismissedSyncLanes(createSnapshot([first]), store.getSnapshot())
-      .lanes,
-  ).toEqual([]);
+function expectReappearsAfterDismiss(
+  initial: SyncLaneSnapshot,
+  next: SyncLaneSnapshot,
+) {
+  const store = getOrCreateExplorerDismissedSyncLanes(createDomainScope());
+  store.dismissCompleted([initial]);
+  expect(visibleLanesFor(store, [initial])).toEqual([]);
+  expect(visibleLanesFor(store, [next])).toEqual([next]);
+}
 
-  const rerun = createLane({
-    key: "documents:alpha",
-    lastActionAt: "2026-12-10T00:00:02.000Z",
-    lastCompletedAt: "2026-12-10T00:00:02.000Z",
-    registrationIndex: 0,
-    runCount: 2,
-    status: "complete",
-  });
-  expect(
-    filterDismissedSyncLanes(createSnapshot([rerun]), store.getSnapshot())
-      .lanes,
-  ).toEqual([rerun]);
+test("a cleared lane reappears when it runs again or completes a newer run", () => {
+  expectReappearsAfterDismiss(
+    createCompletedLaneAt("documents:alpha", "2026-12-10T00:00:01.000Z", 0, 1),
+    createCompletedLaneAt("documents:alpha", "2026-12-10T00:00:02.000Z", 0, 2),
+  );
 });
 
 test("recreated upload lane with the same key and runCount reappears via registrationIndex", () => {
-  const scope = createDomainScope();
-  const store = getOrCreateExplorerDismissedSyncLanes(scope);
-  const original = createLane({
-    key: "blob-upload:slot-1",
-    lastActionAt: "2026-12-10T00:00:01.000Z",
-    lastCompletedAt: "2026-12-10T00:00:01.000Z",
-    registrationIndex: 2,
-    runCount: 1,
-    status: "complete",
-  });
-  store.dismissCompleted([original]);
-
-  const recreated = createLane({
-    key: "blob-upload:slot-1",
-    lastActionAt: "2026-12-10T00:00:01.000Z",
-    lastCompletedAt: "2026-12-10T00:00:01.000Z",
-    registrationIndex: 15,
-    runCount: 1,
-    status: "complete",
-  });
-  expect(
-    filterDismissedSyncLanes(createSnapshot([recreated]), store.getSnapshot())
-      .lanes,
-  ).toEqual([recreated]);
+  expectReappearsAfterDismiss(
+    createCompletedLaneAt(
+      "blob-upload:slot-1",
+      "2026-12-10T00:00:01.000Z",
+      2,
+      1,
+    ),
+    createCompletedLaneAt(
+      "blob-upload:slot-1",
+      "2026-12-10T00:00:01.000Z",
+      15,
+      1,
+    ),
+  );
 });
 
 test("subsequent clears keep earlier cleared lanes hidden and skip no-op notifications", () => {
-  const scope = createDomainScope();
-  const store = getOrCreateExplorerDismissedSyncLanes(scope);
+  const store = getOrCreateExplorerDismissedSyncLanes(createDomainScope());
   let notifications = 0;
   store.subscribe(() => {
     notifications += 1;
@@ -190,10 +188,7 @@ test("subsequent clears keep earlier cleared lanes hidden and skip no-op notific
   // Clearing once beta completes keeps alpha hidden too.
   store.dismissCompleted([alpha, beta]);
   expect(notifications).toBe(2);
-  expect(
-    filterDismissedSyncLanes(createSnapshot([alpha, beta]), store.getSnapshot())
-      .lanes,
-  ).toEqual([]);
+  expect(visibleLanesFor(store, [alpha, beta])).toEqual([]);
 });
 
 test("dismissals are isolated per domain scope and preserve snapshot identity when unfiltered", () => {

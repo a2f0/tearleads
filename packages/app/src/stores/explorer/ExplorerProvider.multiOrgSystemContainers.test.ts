@@ -1,10 +1,21 @@
 import { expect, test } from "bun:test";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
+import {
+  createRootContainerNode,
+  createSystemContainerNode,
+  EXPLORER_TEST_ROSTER_SLOT,
+} from "../../../test/helpers/explorer-store/containerNodeFixtures";
 import {
   getExplorerSystemContainerId,
   getVisibleExplorerNodes,
 } from "./ExplorerProvider";
+
+const orgTrashNode = (
+  id: string,
+  organizationId: string,
+  parentId: string,
+  slot: string,
+) => createSystemContainerNode(id, "Trash", slot, { organizationId, parentId });
 
 test("explorer shows both organizations’ Trash folders with only the active slot registered", () => {
   const trashSystemSlot = deriveOrganizationTrashSystemSlot("work-org");
@@ -12,40 +23,15 @@ test("explorer shows both organizations’ Trash folders with only the active sl
   expect(
     getVisibleExplorerNodes(
       [
-        {
-          id: "personal-root",
-          kind: "container",
-          name: "/",
-          organizationId: "personal-org",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-        {
-          id: "personal-trash",
-          kind: "container",
-          name: "Trash",
-          organizationId: "personal-org",
-          parentId: "personal-root",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: deriveOrganizationTrashSystemSlot("personal-org"),
-        },
-        {
-          id: "work-root",
-          kind: "container",
-          name: "/",
-          organizationId: "work-org",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-        {
-          id: "work-trash",
-          kind: "container",
-          name: "Trash",
-          organizationId: "work-org",
-          parentId: "work-root",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: trashSystemSlot,
-        },
+        createRootContainerNode("personal-root", "personal-org"),
+        orgTrashNode(
+          "personal-trash",
+          "personal-org",
+          "personal-root",
+          deriveOrganizationTrashSystemSlot("personal-org"),
+        ),
+        createRootContainerNode("work-root", "work-org"),
+        orgTrashNode("work-trash", "work-org", "work-root", trashSystemSlot),
       ],
       new Set([trashSystemSlot]),
       "work-org",
@@ -54,63 +40,51 @@ test("explorer shows both organizations’ Trash folders with only the active sl
 });
 
 test("explorer resolves same-slot trash by organization when requested", () => {
-  const trashSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
   const nodes = [
-    {
-      id: "personal-trash",
-      kind: "container" as const,
-      name: "Trash",
-      organizationId: "personal-org",
-      parentId: "personal-root",
-      syncState: syncedContainerDocumentObjectSyncState,
-      systemSlot: trashSystemSlot,
-    },
-    {
-      id: "work-trash",
-      kind: "container" as const,
-      name: "Trash",
-      organizationId: "work-org",
-      parentId: "work-root",
-      syncState: syncedContainerDocumentObjectSyncState,
-      systemSlot: trashSystemSlot,
-    },
+    orgTrashNode(
+      "personal-trash",
+      "personal-org",
+      "personal-root",
+      EXPLORER_TEST_ROSTER_SLOT,
+    ),
+    orgTrashNode(
+      "work-trash",
+      "work-org",
+      "work-root",
+      EXPLORER_TEST_ROSTER_SLOT,
+    ),
   ];
 
-  expect(getExplorerSystemContainerId(nodes, trashSystemSlot, "work-org")).toBe(
-    "work-trash",
-  );
   expect(
-    getExplorerSystemContainerId(nodes, trashSystemSlot, "personal-org"),
+    getExplorerSystemContainerId(nodes, EXPLORER_TEST_ROSTER_SLOT, "work-org"),
+  ).toBe("work-trash");
+  expect(
+    getExplorerSystemContainerId(
+      nodes,
+      EXPLORER_TEST_ROSTER_SLOT,
+      "personal-org",
+    ),
   ).toBe("personal-trash");
 });
 
 test("explorer resolves the active-root system container before an organization fallback", () => {
-  const trashSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
   expect(
     getExplorerSystemContainerId(
       [
-        {
-          id: "stale-work-trash",
-          kind: "container",
-          name: "Trash",
-          organizationId: "work-org",
-          parentId: "stale-root",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: trashSystemSlot,
-        },
-        {
-          id: "active-work-trash",
-          kind: "container",
-          name: "Trash",
-          organizationId: "work-org",
-          parentId: "active-root",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: trashSystemSlot,
-        },
+        orgTrashNode(
+          "stale-work-trash",
+          "work-org",
+          "stale-root",
+          EXPLORER_TEST_ROSTER_SLOT,
+        ),
+        orgTrashNode(
+          "active-work-trash",
+          "work-org",
+          "active-root",
+          EXPLORER_TEST_ROSTER_SLOT,
+        ),
       ],
-      trashSystemSlot,
+      EXPLORER_TEST_ROSTER_SLOT,
       "work-org",
       "active-root",
     ),

@@ -1,28 +1,19 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import {
-  type ContainerContentsStore,
-  createEngineClient,
-  type EngineSliceSnapshot,
   type EngineSliceStateMap,
-  type EngineTransport,
   type EngineTransportPushHandlers,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import { act, cleanup, waitFor } from "@testing-library/react";
 import {
-  type EngineHostContextValue,
-  EngineProvider,
-  useOptionalEngineHost,
-} from "../../providers/engine/EngineProvider";
-import { AppCapabilitiesProvider } from "../../providers/host/AppCapabilitiesProvider";
-import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
-import { LocalKeyringLockProvider } from "../../providers/local-keyring/LocalKeyringLockProvider";
-import { LogProvider } from "../../providers/logging/LogProvider";
-import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
-import * as UserSystemContainers from "../../providers/system-bootstrap/UserSystemContainersProvider";
-import * as DeviceFirstProvider from "../device-first/DeviceFirstProvider";
-import { ExplorerProvider, useExplorer } from "./ExplorerProvider";
+  createContainerNode,
+  createLegacyContainerStoreStub,
+  EXPLORER_TEST_TRASH_SLOT,
+} from "../../../test/helpers/explorer-store/containerNodeFixtures";
+import {
+  createExplorerSliceTransport,
+  renderExplorerEngineSliceHarness,
+} from "../../../test/helpers/explorer-store/engineSliceHarness";
 
 const restorers: Array<() => void> = [];
 
@@ -50,147 +41,46 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
   let pushHandlers: EngineTransportPushHandlers | null = null;
   const requestedOrgIds: Array<string | undefined> = [];
 
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "explorer"
-      ) {
-        requestedOrgIds.push(command.params?.organizationId);
-        const snapshot: EngineSliceSnapshot<"explorer"> = {
-          revision,
-          slice: "explorer",
-          state: {
-            containers,
-            documents: [],
-            searchContainerIds: [],
-            searchDocumentIds: [],
-          },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
-      return { kind: "closed" };
+  const transport = createExplorerSliceTransport({
+    getSnapshot: (organizationId) => {
+      requestedOrgIds.push(organizationId);
+      return { containers, revision };
     },
-    subscribePushEvents(handlers) {
+    onPushHandlers: (handlers) => {
       pushHandlers = handlers;
-      return () => {
-        pushHandlers = null;
-      };
     },
-  };
+  });
 
   const legacySnapshot = {
     nodes: [
-      {
-        id: "legacy-root",
-        kind: "container" as const,
+      createContainerNode("legacy-root", {
         name: "Legacy Folder",
-        organizationId: "org-1",
         parentId: null,
-        syncState: syncedContainerDocumentObjectSyncState,
-      },
-      {
-        id: "folder-projects",
-        kind: "container" as const,
+      }),
+      createContainerNode("folder-projects", {
         name: "Projects",
-        organizationId: "org-1",
         parentId: null,
         primaryDocumentId: "doc-readme-1",
         syncState: {
           ...syncedContainerDocumentObjectSyncState,
           pendingUpdateCount: 2,
-          status: "pending" as const,
+          status: "pending",
         },
-      },
+      }),
     ],
     ready: true,
   };
-  const unused = async () => undefined;
-  const legacyStore = {
-    cancelContainerMove: unused,
-    createChild: unused,
-    deleteContainer: unused,
-    discardBlockedContainerCreate: unused,
-    emptyTrash: unused,
-    ensureSystemContainer: unused,
+  const legacyStore = createLegacyContainerStoreStub({
     getSnapshot: () => legacySnapshot,
-    moveContainer: unused,
-    purgeContainer: unused,
-    refresh: unused,
-    refreshRootLane: unused,
-    renameContainer: unused,
-    requestSync: unused,
-    setContainerIcon: unused,
-    setContainerPrimaryDocument: unused,
-    shareWithGroup: unused,
-    shareWithUser: unused,
-    subscribe: () => () => undefined,
-  } as unknown as ContainerContentsStore;
-
-  const deviceFirstSpy = spyOn(
-    DeviceFirstProvider,
-    "useDeviceFirstContainerContents",
-  ).mockReturnValue({
-    containerStore: legacyStore,
-    documentIndexes: {} as never,
-    reconciler: {} as never,
-    runtime: {
-      auth: {
-        defaultOrganizationId: "org-1",
-        isAuthenticated: true,
-        organizationId: "org-1",
-      },
-      state: { containerId: "legacy-root", documentContainerId: "legacy-root" },
-    } as never,
-    view: {} as never,
-  });
-  const sysContainersSpy = spyOn(
-    UserSystemContainers,
-    "useUserSystemContainers",
-  ).mockReturnValue([]);
-  restorers.push(
-    () => deviceFirstSpy.mockRestore(),
-    () => sysContainersSpy.mockRestore(),
-  );
-
-  const captured: {
-    explorer: ReturnType<typeof useExplorer> | null;
-    host: EngineHostContextValue | null;
-  } = {
-    explorer: null,
-    host: null,
-  };
-
-  function Probe() {
-    captured.host = useOptionalEngineHost();
-    captured.explorer = useExplorer();
-    return null;
-  }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
   });
 
-  const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <ExplorerProvider>
-                  <Probe />
-                </ExplorerProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
-  );
+  const { captured, closeEngine, openEngine, unmount } =
+    renderExplorerEngineSliceHarness({
+      containerId: "legacy-root",
+      legacyStore,
+      restorers,
+      transport,
+    });
 
   // Legacy mode: engine closed, legacy folders render.
   expect(captured.explorer?.engineSlice).toBeNull();
@@ -199,14 +89,7 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
     "Projects",
   ]);
 
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "explorer-slice-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openEngine("explorer-slice-test");
 
   await waitFor(() => {
     expect(captured.explorer?.engineSlice?.status).toBe("ready");
@@ -248,16 +131,14 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
   });
 
   // Closing the Rust engine falls back cleanly to legacy nodes.
-  await act(async () => {
-    await captured.host?.close();
-  });
+  await closeEngine();
   expect(captured.explorer?.engineSlice).toBeNull();
   expect(captured.explorer?.nodes.map((node) => node.name)).toEqual([
     "Legacy Folder",
     "Projects",
   ]);
 
-  view.unmount();
+  unmount();
 });
 
 test("ExplorerProvider enables writes and Trash provisioning through EngineClient when Rust engine is active", async () => {
@@ -274,34 +155,21 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
     syncState: "synced" as const,
     systemSlot: null,
   };
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "explorer"
-      ) {
-        const snapshot: EngineSliceSnapshot<"explorer"> = {
-          revision: 1,
-          slice: "explorer",
-          state: {
-            containers: [
-              projectsSummary,
-              {
-                ...projectsSummary,
-                displayName: "Shared ReadOnly",
-                effectiveAccessLevel: "read",
-                id: "folder-ro",
-                primaryDocumentId: null,
-              },
-            ],
-            documents: [],
-            searchContainerIds: [],
-            searchDocumentIds: [],
-          },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
+  const transport = createExplorerSliceTransport({
+    getSnapshot: () => ({
+      containers: [
+        projectsSummary,
+        {
+          ...projectsSummary,
+          displayName: "Shared ReadOnly",
+          effectiveAccessLevel: "read",
+          id: "folder-ro",
+          primaryDocumentId: null,
+        },
+      ],
+      revision: 1,
+    }),
+    onCommand: (command) => {
       if (command.method === "listContainers") {
         return {
           containers: [
@@ -337,107 +205,36 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
           },
         };
       }
-      return { kind: "closed" };
+      return null;
     },
-    subscribePushEvents: () => () => undefined,
-  };
+  });
 
   const unreadySnapshot = { nodes: [], ready: false };
   let ensureCalls = 0;
-  const unused = async () => undefined;
-  const legacyStore = {
-    cancelContainerMove: unused,
-    createChild: unused,
-    deleteContainer: unused,
-    discardBlockedContainerCreate: unused,
-    emptyTrash: unused,
+  const legacyStore = createLegacyContainerStoreStub({
     ensureSystemContainer: async () => {
       ensureCalls += 1;
       return null;
     },
     getSnapshot: () => unreadySnapshot,
-    moveContainer: unused,
-    purgeContainer: unused,
-    refresh: unused,
-    refreshRootLane: unused,
-    renameContainer: unused,
-    requestSync: unused,
-    setContainerIcon: unused,
-    setContainerPrimaryDocument: unused,
-    shareWithGroup: unused,
-    shareWithUser: unused,
-    subscribe: () => () => undefined,
-  } as unknown as ContainerContentsStore;
+  });
 
-  const deviceFirstSpy = spyOn(
-    DeviceFirstProvider,
-    "useDeviceFirstContainerContents",
-  ).mockReturnValue({
-    containerStore: legacyStore,
-    documentIndexes: {} as never,
-    reconciler: {} as never,
-    runtime: {
-      auth: {
-        defaultOrganizationId: "org-1",
-        isAuthenticated: true,
-        organizationId: "org-1",
-        userId: "user-1",
+  const { captured, openEngine, unmount } = renderExplorerEngineSliceHarness({
+    containerId: "root",
+    legacyStore,
+    logError: () => undefined,
+    restorers,
+    systemContainers: [
+      {
+        icon: "trash",
+        kind: "trash",
+        name: "Trash",
+        systemSlot: EXPLORER_TEST_TRASH_SLOT,
       },
-      state: { containerId: "root", documentContainerId: "root" },
-      util: { logError: () => undefined },
-    } as never,
-    view: {} as never,
+    ],
+    transport,
+    userId: "user-1",
   });
-  const sysContainersSpy = spyOn(
-    UserSystemContainers,
-    "useUserSystemContainers",
-  ).mockReturnValue([
-    {
-      icon: "trash",
-      kind: "trash",
-      name: "Trash",
-      systemSlot: "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
-    } as never,
-  ]);
-  restorers.push(
-    () => deviceFirstSpy.mockRestore(),
-    () => sysContainersSpy.mockRestore(),
-  );
-
-  const captured: {
-    explorer: ReturnType<typeof useExplorer> | null;
-    host: EngineHostContextValue | null;
-  } = { explorer: null, host: null };
-
-  function Probe() {
-    captured.host = useOptionalEngineHost();
-    captured.explorer = useExplorer();
-    return null;
-  }
-
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
-  });
-
-  const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <ExplorerProvider>
-                  <Probe />
-                </ExplorerProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
-  );
 
   // Legacy mode with unready store still fails closed without creating Trash.
   expect(captured.explorer?.engineSlice).toBeNull();
@@ -445,14 +242,7 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
   expect(await captured.explorer?.ensureTrashContainer()).toBeNull();
   expect(ensureCalls).toBe(0);
 
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "explorer-writable-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openEngine("explorer-writable-test");
 
   await waitFor(() => {
     expect(captured.explorer?.engineSlice?.status).toBe("ready");
@@ -473,10 +263,8 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
   expect(captured.explorer?.canResolveTrashContainer).toBe(true);
   const ensuredTrash = await captured.explorer?.ensureTrashContainer();
   expect(ensuredTrash?.id).toBe("trash-engine-1");
-  expect(ensuredSlots).toEqual([
-    "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
-  ]);
+  expect(ensuredSlots).toEqual([EXPLORER_TEST_TRASH_SLOT]);
   expect(ensureCalls).toBe(0);
 
-  view.unmount();
+  unmount();
 });

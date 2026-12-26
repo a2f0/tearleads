@@ -1,128 +1,91 @@
 import { expect, test } from "bun:test";
-import {
-  createContainerDocumentObjectSyncState,
-  syncedContainerDocumentObjectSyncState,
-} from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
+import {
+  createContainerNode,
+  createLocalOnlyContainerNode,
+  createRootContainerNode,
+  createSystemContainerNode,
+  EXPLORER_TEST_CONTACTS_SLOT,
+  EXPLORER_TEST_ROSTER_SLOT,
+  EXPLORER_TEST_TRASH_SLOT,
+} from "../../../test/helpers/explorer-store/containerNodeFixtures";
 import {
   canProvisionExplorerSystemContainers,
   getExplorerSystemContainerId,
   getVisibleExplorerNodes,
 } from "./ExplorerProvider";
 
-test("explorer only shows user-facing system containers", () => {
-  const contactsSystemSlot =
-    "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-  const trashSystemSlot = "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc";
-  const rosterSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const standardOrgNodes = (trashSlot: string) => [
+  createRootContainerNode("root-container"),
+  createSystemContainerNode(
+    "contacts-container",
+    "Contacts",
+    EXPLORER_TEST_CONTACTS_SLOT,
+  ),
+  createSystemContainerNode("trash-container", "Trash", trashSlot),
+  createSystemContainerNode(
+    "roster-profile-container",
+    "Roster Profiles",
+    EXPLORER_TEST_ROSTER_SLOT,
+  ),
+];
 
+test("explorer only shows user-facing system containers", () => {
   expect(
     getVisibleExplorerNodes(
       [
-        {
-          id: "root-container",
-          kind: "container",
-          name: "/",
-          organizationId: "org-1",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-        {
-          id: "contacts-container",
-          kind: "container",
-          name: "Contacts",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: contactsSystemSlot,
-        },
-        {
-          id: "trash-container",
-          kind: "container",
-          name: "Trash",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: trashSystemSlot,
-        },
-        {
-          id: "spoofed-contacts-container",
-          kind: "container",
-          name: "Contacts",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: "sys_v1_ddddddddddddddddddddddddddddddddddddddddddd",
-        },
-        {
-          id: "roster-profile-container",
-          kind: "container",
-          name: "Roster Profiles",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: rosterSystemSlot,
-        },
+        ...standardOrgNodes(EXPLORER_TEST_TRASH_SLOT),
+        createSystemContainerNode(
+          "spoofed-contacts-container",
+          "Contacts",
+          "sys_v1_ddddddddddddddddddddddddddddddddddddddddddd",
+        ),
       ],
-      new Set([contactsSystemSlot, trashSystemSlot]),
+      new Set([EXPLORER_TEST_CONTACTS_SLOT, EXPLORER_TEST_TRASH_SLOT]),
     ).map((node) => node.id),
   ).toEqual(["root-container", "contacts-container", "trash-container"]);
 });
 
 test("explorer shows shared Contacts by name and shared Trash by organization slot", () => {
-  const contactsSystemSlot =
-    "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-  const trashSystemSlot = "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc";
-
+  const sharedChild = {
+    organizationId: "owner-org",
+    parentId: "shared-root-container",
+  };
   expect(
     getVisibleExplorerNodes(
       [
-        {
-          id: "shared-root-container",
-          kind: "container",
+        createRootContainerNode("shared-root-container", "owner-org", {
           name: "Shared Root",
-          organizationId: "owner-org",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-        {
-          id: "peer-contacts-container",
-          kind: "container",
-          name: "Contacts",
-          organizationId: "owner-org",
-          parentId: "shared-root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: "owner-contacts-slot",
-        },
-        {
-          id: "peer-trash-container",
-          kind: "container",
-          name: "Trash",
-          organizationId: "owner-org",
-          parentId: "shared-root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: deriveOrganizationTrashSystemSlot("owner-org"),
-        },
-        {
-          id: "peer-roster-profile-container",
-          kind: "container",
-          name: "Roster Profiles",
-          organizationId: "owner-org",
-          parentId: "shared-root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: "owner-roster-slot",
-        },
-        {
-          id: "same-org-trash-spoof",
-          kind: "container",
-          name: "Trash",
-          organizationId: "viewer-org",
-          parentId: "shared-root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: "same-org-spoof-slot",
-        },
+        }),
+        createSystemContainerNode(
+          "peer-contacts-container",
+          "Contacts",
+          "owner-contacts-slot",
+          sharedChild,
+        ),
+        createSystemContainerNode(
+          "peer-trash-container",
+          "Trash",
+          deriveOrganizationTrashSystemSlot("owner-org"),
+          sharedChild,
+        ),
+        createSystemContainerNode(
+          "peer-roster-profile-container",
+          "Roster Profiles",
+          "owner-roster-slot",
+          sharedChild,
+        ),
+        createSystemContainerNode(
+          "same-org-trash-spoof",
+          "Trash",
+          "same-org-spoof-slot",
+          {
+            organizationId: "viewer-org",
+            parentId: "shared-root-container",
+          },
+        ),
       ],
-      new Set([contactsSystemSlot, trashSystemSlot]),
+      new Set([EXPLORER_TEST_CONTACTS_SLOT, EXPLORER_TEST_TRASH_SLOT]),
       "viewer-org",
     ).map((node) => node.id),
   ).toEqual([
@@ -134,53 +97,21 @@ test("explorer shows shared Contacts by name and shared Trash by organization sl
 
 test("explorer keeps named user-facing system containers before visible slots resolve", () => {
   expect(
-    getVisibleExplorerNodes([
-      {
-        id: "root-container",
-        kind: "container",
-        name: "/",
-        organizationId: "org-1",
-        parentId: null,
-        syncState: syncedContainerDocumentObjectSyncState,
-      },
-      {
-        id: "contacts-container",
-        kind: "container",
-        name: "Contacts",
-        organizationId: "org-1",
-        parentId: "root-container",
-        syncState: syncedContainerDocumentObjectSyncState,
-        systemSlot: "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      },
-      {
-        id: "trash-container",
-        kind: "container",
-        name: "Trash",
-        organizationId: "org-1",
-        parentId: "root-container",
-        syncState: syncedContainerDocumentObjectSyncState,
-        systemSlot: deriveOrganizationTrashSystemSlot("org-1"),
-      },
-      {
-        id: "roster-profile-container",
-        kind: "container",
-        name: "Roster Profiles",
-        organizationId: "org-1",
-        parentId: "root-container",
-        syncState: syncedContainerDocumentObjectSyncState,
-        systemSlot: "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      },
-    ]).map((node) => node.id),
+    getVisibleExplorerNodes(
+      standardOrgNodes(deriveOrganizationTrashSystemSlot("org-1")),
+    ).map((node) => node.id),
   ).toEqual(["root-container", "contacts-container", "trash-container"]);
 });
 
 test("explorer node helpers tolerate nullish node snapshots", () => {
-  const trashSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
   expect(getVisibleExplorerNodes(null)).toEqual([]);
   expect(getVisibleExplorerNodes(undefined)).toEqual([]);
-  expect(getExplorerSystemContainerId(null, trashSystemSlot)).toBeNull();
-  expect(getExplorerSystemContainerId(undefined, trashSystemSlot)).toBeNull();
+  expect(
+    getExplorerSystemContainerId(null, EXPLORER_TEST_ROSTER_SLOT),
+  ).toBeNull();
+  expect(
+    getExplorerSystemContainerId(undefined, EXPLORER_TEST_ROSTER_SLOT),
+  ).toBeNull();
 });
 
 test("explorer system container provisioning tolerates nullish node snapshots", () => {
@@ -214,16 +145,7 @@ test("explorer system container provisioning requires the authenticated root nod
   expect(
     canProvisionExplorerSystemContainers({
       isAuthenticated: true,
-      nodes: [
-        {
-          id: "root-container",
-          kind: "container",
-          name: "/",
-          organizationId: "org-1",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-      ],
+      nodes: [createRootContainerNode("root-container")],
       organizationId: "org-1",
       rootContainerId: "root-container",
     }),
@@ -231,16 +153,7 @@ test("explorer system container provisioning requires the authenticated root nod
   expect(
     canProvisionExplorerSystemContainers({
       isAuthenticated: true,
-      nodes: [
-        {
-          id: "shared-root-container",
-          kind: "container",
-          name: "/",
-          organizationId: "org-2",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-      ],
+      nodes: [createRootContainerNode("shared-root-container", "org-2")],
       organizationId: "org-1",
       rootContainerId: "root-container",
     }),
@@ -252,16 +165,11 @@ test("explorer system container provisioning accepts the active root before org 
     canProvisionExplorerSystemContainers({
       isAuthenticated: true,
       nodes: [
-        {
-          id: "root-container",
-          kind: "container",
+        createLocalOnlyContainerNode("root-container", {
           name: "/",
           organizationId: "local-org",
           parentId: null,
-          syncState: createContainerDocumentObjectSyncState({
-            localOnly: true,
-          }),
-        },
+        }),
       ],
       organizationId: "org-1",
       rootContainerId: "root-container",
@@ -270,66 +178,43 @@ test("explorer system container provisioning accepts the active root before org 
 });
 
 test("explorer resolves system containers by slot", () => {
-  const contactsSystemSlot =
-    "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-  const trashSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
   expect(
     getExplorerSystemContainerId(
       [
-        {
-          id: "contacts-container",
-          kind: "container",
-          name: "Contacts",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: contactsSystemSlot,
-        },
-        {
-          id: "trash-container",
-          kind: "container",
-          name: "Trash",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: trashSystemSlot,
-        },
+        createSystemContainerNode(
+          "contacts-container",
+          "Contacts",
+          EXPLORER_TEST_CONTACTS_SLOT,
+        ),
+        createSystemContainerNode(
+          "trash-container",
+          "Trash",
+          EXPLORER_TEST_ROSTER_SLOT,
+        ),
       ],
-      contactsSystemSlot,
+      EXPLORER_TEST_CONTACTS_SLOT,
     ),
   ).toBe("contacts-container");
 });
 
 test("explorer resolves system containers under the active root before org metadata converges", () => {
-  const contactsSystemSlot =
-    "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-
   expect(
     getExplorerSystemContainerId(
       [
-        {
-          id: "personal-contacts",
-          kind: "container",
-          name: "Contacts",
-          organizationId: "personal-org",
-          parentId: "personal-root",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: contactsSystemSlot,
-        },
-        {
-          id: "work-contacts",
-          kind: "container",
+        createSystemContainerNode(
+          "personal-contacts",
+          "Contacts",
+          EXPLORER_TEST_CONTACTS_SLOT,
+          { organizationId: "personal-org", parentId: "personal-root" },
+        ),
+        createLocalOnlyContainerNode("work-contacts", {
           name: "Contacts",
           organizationId: "local-org",
           parentId: "work-root",
-          syncState: createContainerDocumentObjectSyncState({
-            localOnly: true,
-          }),
-          systemSlot: contactsSystemSlot,
-        },
+          systemSlot: EXPLORER_TEST_CONTACTS_SLOT,
+        }),
       ],
-      contactsSystemSlot,
+      EXPLORER_TEST_CONTACTS_SLOT,
       "work-org",
       "work-root",
     ),
@@ -337,53 +222,31 @@ test("explorer resolves system containers under the active root before org metad
 });
 
 test("explorer resolves the trash system container from system nodes", () => {
-  const trashSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
   expect(
     getExplorerSystemContainerId(
       [
-        {
-          id: "root-container",
-          kind: "container",
-          name: "/",
-          organizationId: "org-1",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-        {
-          id: "trash-container",
-          kind: "container",
-          name: "Trash",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: syncedContainerDocumentObjectSyncState,
-          systemSlot: trashSystemSlot,
-        },
+        createRootContainerNode("root-container"),
+        createSystemContainerNode(
+          "trash-container",
+          "Trash",
+          EXPLORER_TEST_ROSTER_SLOT,
+        ),
       ],
-      trashSystemSlot,
+      EXPLORER_TEST_ROSTER_SLOT,
     ),
   ).toBe("trash-container");
 });
 
 test("explorer resolves local-only trash containers", () => {
-  const trashSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
   expect(
     getExplorerSystemContainerId(
       [
-        {
-          id: "trash-container",
-          kind: "container",
+        createLocalOnlyContainerNode("trash-container", {
           name: "Trash",
-          organizationId: "org-1",
-          parentId: "root-container",
-          syncState: createContainerDocumentObjectSyncState({
-            localOnly: true,
-          }),
-          systemSlot: trashSystemSlot,
-        },
+          systemSlot: EXPLORER_TEST_ROSTER_SLOT,
+        }),
       ],
-      trashSystemSlot,
+      EXPLORER_TEST_ROSTER_SLOT,
     ),
   ).toBe("trash-container");
 });
@@ -393,15 +256,10 @@ test("system container provisioning rejects an organization metadata root", () =
     canProvisionExplorerSystemContainers({
       isAuthenticated: true,
       nodes: [
-        {
-          id: "metadata-root",
-          kind: "container",
+        createRootContainerNode("metadata-root", "org-1", {
           name: "Organization Metadata",
-          organizationId: "org-1",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
           systemSlot: "sys_v1_org_metadata",
-        },
+        }),
       ],
       organizationId: "org-1",
       rootContainerId: "metadata-root",
@@ -410,22 +268,15 @@ test("system container provisioning rejects an organization metadata root", () =
 });
 
 test("Explorer hides unhydrated folders and their descendants until metadata arrives", () => {
-  const root = {
-    id: "pending-root",
-    kind: "container" as const,
-    name: "/",
-    parentId: null,
-    organizationId: "org",
+  const root = createRootContainerNode("pending-root", "org", {
     metadataReady: false,
-    syncState: syncedContainerDocumentObjectSyncState,
-  };
-  const child = {
-    ...root,
-    id: "child",
-    name: "Ready child",
+  });
+  const child = createContainerNode("child", {
     metadataReady: true,
+    name: "Ready child",
+    organizationId: "org",
     parentId: root.id,
-  };
+  });
   expect(getVisibleExplorerNodes([root, child])).toEqual([]);
   expect(
     getVisibleExplorerNodes([root, child], undefined, undefined, true),
