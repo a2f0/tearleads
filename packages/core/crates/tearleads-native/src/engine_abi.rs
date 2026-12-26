@@ -336,7 +336,13 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 }
             };
-            let proto_guard = entry.sync_state.begin_proto_call();
+            let proto_guard = match entry.sync_state.begin_proto_call() {
+                Ok(g) => g,
+                Err(msg) => {
+                    write_error_json("invalid", &msg, None, out_ptr, out_len);
+                    return STATUS_ERROR;
+                }
+            };
             let final_resp = {
                 let Ok(mut inst) = entry.instance.lock() else {
                     write_error_json(
@@ -348,11 +354,13 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     );
                     return STATUS_ERROR;
                 };
-                let resp = inst.dispatch_raw(req);
-                if let Some(driver) = proto_guard.driver.as_ref() {
-                    driver.on_proto_call_completed(req, &resp).unwrap_or(resp)
+                let mut resp = Zeroizing::new(inst.dispatch_raw(req));
+                if let Some(driver) = proto_guard.driver.as_ref()
+                    && let Some(stripped) = driver.on_proto_call_completed(req, &resp)
+                {
+                    stripped
                 } else {
-                    resp
+                    std::mem::take(&mut *resp)
                 }
             };
             write_output_buffer(final_resp, out_ptr, out_len);

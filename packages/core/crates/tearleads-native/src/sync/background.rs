@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_proto::engine::v1 as pb;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -183,17 +184,28 @@ pub(crate) fn list_revisions(entry: &Arc<NativeEngineEntry>) -> BTreeMap<String,
 }
 
 pub(crate) fn has_pending_local_intents(entry: &Arc<NativeEngineEntry>) -> bool {
-    let req = pb::ListLocalIntentsRequest {
-        lane: None,
-        status: Some("pending".to_owned()),
-        limit: Some(1),
-    };
-    call_proto::<_, pb::ListLocalIntentsResponse>(
-        entry,
-        "tearleads.engine.v1.EngineOrgService/ListLocalIntents",
-        &req,
-    )
-    .is_ok_and(|resp| !resp.intents.is_empty())
+    const LANES: [LocalIntentLane; 3] = [
+        LocalIntentLane::ContainerCreate,
+        LocalIntentLane::ContainerMove,
+        LocalIntentLane::DocumentPlacement,
+    ];
+    for lane in LANES {
+        let req = pb::ListLocalIntentsRequest {
+            lane: Some(lane.as_str().to_owned()),
+            status: Some("pending".to_owned()),
+            limit: Some(1),
+        };
+        if call_proto::<_, pb::ListLocalIntentsResponse>(
+            entry,
+            "tearleads.engine.v1.EngineOrgService/ListLocalIntents",
+            &req,
+        )
+        .is_ok_and(|resp| !resp.intents.is_empty())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) fn status_is_idle(status: &pb::SyncStatus) -> bool {

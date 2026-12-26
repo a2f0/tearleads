@@ -26,6 +26,7 @@ use super::runtime::build_http_port;
 use super::ws_state::WsTransportState;
 use crate::engine_entry::NativeEngineEntry;
 
+/// Caps `cold_start` wait & cancel wakeup latency (keep <= 25 ms).
 const LOOP_POLL_MS: u64 = 15;
 const MAX_BG_HTTP_TIMEOUT_MS: u64 = 15_000;
 const MAX_BG_WS_TIMEOUT_MS: u64 = 10_000;

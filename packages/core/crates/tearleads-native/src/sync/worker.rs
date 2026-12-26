@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tearleads_client::ports::{WebSocketFrame, WebSocketPort as _};
 use tearleads_host::ws_port::WebSocketPoll;
 use tearleads_proto::engine::v1 as pb;
+use zeroize::Zeroizing;
 
 use super::events::{EpochEventSink, NativePushEvent};
 use super::http::{handle_completed_http, spawn_http_effect};
@@ -48,7 +49,7 @@ pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
         "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
         &pb::ListSliceRevisionsRequest {},
     );
-    let call_req = encode_rpc_request(method, req);
+    let call_req = Zeroizing::new(encode_rpc_request(method, req));
     let (before_bytes, resp_bytes, after_bytes) = {
         let Ok(mut inst) = entry.instance.lock() else {
             return None;
@@ -63,7 +64,7 @@ pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
             return None;
         }
         let before = inst.dispatch_raw(&list_req);
-        let resp = inst.dispatch_raw(&call_req);
+        let resp = Zeroizing::new(inst.dispatch_raw(&call_req));
         let after = inst.dispatch_raw(&list_req);
         (before, resp, after)
     };
@@ -245,6 +246,9 @@ fn poll_active_websocket(
     events: &EpochEventSink,
     generation: u64,
 ) {
+    if !is_generation_current(shared, generation) {
+        return;
+    }
     let mut expected_ws_gen = shared.lock().map_or(0, |g| g.ws_generation);
     let mut incoming_text = Vec::new();
     let mut closed_code: Option<u32> = None;
@@ -403,6 +407,9 @@ pub(crate) fn run_driver_loop(
             .filter_map(|(&id, &at)| (at <= now).then_some(id))
             .collect();
         for timer_id in due_timers {
+            if !is_generation_current(shared, batch.generation) {
+                break;
+            }
             if state.timers.get(&timer_id).is_none_or(|&at| at > now) {
                 continue;
             }

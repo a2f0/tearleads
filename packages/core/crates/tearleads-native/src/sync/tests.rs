@@ -12,6 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
@@ -21,6 +24,7 @@ pub(super) mod mock_server;
 
 use mock_server::{MockServerMode, spawn_mock_api_server};
 
+use crate::engine_entry::lookup_engine;
 use crate::engine_tests::{call_proto, open_seeded_memory_handle, take_bytes};
 use crate::{
     tearleads_native_engine_cancel_background_sync, tearleads_native_engine_close,
@@ -436,6 +440,45 @@ fn sync_logout_with_revoke_session_executes_logout_http() {
         }),
         "expected POST /auth/logout to succeed after SyncLogout(revoke_session=true)"
     );
+    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
+    stop.store(true, Ordering::Release);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn pending_local_intent_prevents_drain_from_settling() {
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "intent");
+    let entry = lookup_engine(handle).unwrap();
+    {
+        let inst = entry.instance.lock().unwrap();
+        let rec = LocalIntentRecord {
+            id: "intent-pending-1".to_owned(),
+            lane: LocalIntentLane::ContainerCreate,
+            intent_type: "container.create".to_owned(),
+            subject_id: "c-local-1".to_owned(),
+            local_id: None,
+            target_container_id: "root-1".to_owned(),
+            source_container_id: None,
+            replace_linked_containers: false,
+            remote_container_id: None,
+            remote_metadata_document_id: None,
+            remote_metadata_access_state_hash: None,
+            sync_status: LocalIntentSyncStatus::Pending,
+            hold: LocalIntentHold::None,
+            failure_code: None,
+            last_error: None,
+            last_attempted_at: None,
+            created_at: "2026-04-01T00:00:00.000Z".to_owned(),
+            updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
+        };
+        inst.host.with_db_for_test(|db| {
+            upsert_local_intent(db, &rec).unwrap();
+        });
+    }
+    assert!(super::background::has_pending_local_intents(&entry));
+    let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":600}"#);
+    assert_eq!(rc, 0);
+    assert_eq!(res["outcome"], "budget_exhausted");
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
 }

@@ -79,10 +79,8 @@ impl HandleSyncState {
         }
     }
 
-    /// Atomically waits for any in-progress driver reconfigure, increments the
-    /// active `proto_call` count, and snapshots the current foreground driver
-    /// (preventing TOCTOU misses while `enable_native_sync` swaps drivers).
-    pub(crate) fn begin_proto_call(self: &Arc<Self>) -> ProtoCallGuard {
+    /// Waits for reconfigure, rejects `Closing`/`Closed`, and snapshots driver.
+    pub(crate) fn begin_proto_call(self: &Arc<Self>) -> Result<ProtoCallGuard, String> {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         while matches!(guard.mode, HandleSyncMode::Transitioning { .. }) {
             guard = self
@@ -90,15 +88,21 @@ impl HandleSyncState {
                 .wait(guard)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+        if matches!(
+            guard.mode,
+            HandleSyncMode::Closing { .. } | HandleSyncMode::Closed
+        ) {
+            return Err("Native engine handle is closed or closing.".to_owned());
+        }
         guard.proto_calls_active = guard.proto_calls_active.saturating_add(1);
         let driver = match &guard.mode {
             HandleSyncMode::Foreground { driver, .. } => Some(Arc::clone(driver)),
             _ => None,
         };
-        ProtoCallGuard {
+        Ok(ProtoCallGuard {
             state: Arc::clone(self),
             driver,
-        }
+        })
     }
 
     fn end_proto_call(&self) {
@@ -109,10 +113,7 @@ impl HandleSyncState {
         }
     }
 
-    /// Transitions `Idle` or `Foreground { drain_run: None }` into
-    /// `Transitioning`, drains any active `proto_call`s using the previous
-    /// driver, and returns an RAII [`ReconfigureGuard`] that rolls back on
-    /// early return or panic.
+    /// Transitions `Idle`/`Foreground` to `Transitioning` and drains `proto_call`s.
     pub(crate) fn begin_driver_reconfigure(self: &Arc<Self>) -> Result<ReconfigureGuard, String> {
         let mut guard = self
             .inner
@@ -379,10 +380,7 @@ impl HandleSyncState {
         self.wake.notify_all();
     }
 
-    /// Cancels and waits for any active background sync run and in-flight
-    /// `proto_call`s to exit completely, shuts down any active or orphaned
-    /// foreground driver outside the lock, closes `events`, and transitions
-    /// permanently to `Closed`.
+    /// Cancels/waits for background sync and `proto_call`s, shuts down driver, and closes.
     pub(crate) fn close_and_wait(&self, events: &PushEventQueue) {
         let driver_to_shutdown = {
             let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
