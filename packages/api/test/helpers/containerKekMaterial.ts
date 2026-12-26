@@ -1,34 +1,13 @@
 import {
   type ContainerKekKeyring,
   type ContainerKekKeyringEntry,
-  type ContainerKeyEpoch,
   computeContainerKekKeyringHash,
   computeContainerKekMaterialId,
   createContainerKekPredecessorBridge,
   deriveContainerKekWrappingPublicKey,
   sealContainerKekKeyring,
-  type VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
-import type { AccessManifestBundleWire } from "@tearleads/validators/request";
-
-export function createRootContainerKeyEpoch(input: {
-  readonly containerKeyEpochId: string;
-  readonly keyEpoch: number;
-  readonly manifest: AccessManifestBundleWire;
-}): ContainerKeyEpoch {
-  const manifest = input.manifest as unknown as VerifiedContainerAccessManifest;
-
-  return {
-    id: input.containerKeyEpochId,
-    containerId: manifest.state.containerId,
-    keyEpoch: input.keyEpoch,
-    accessManifestHash: manifest.manifestHash,
-    parentContainerKeyEpochId: null,
-    createdByEventHash: manifest.event.eventHash,
-    createdByManifestHash: manifest.manifestHash,
-  };
-}
 
 export async function createTestContainerKekMaterial(input: {
   readonly containerId: string;

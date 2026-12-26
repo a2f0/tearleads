@@ -1,21 +1,18 @@
 import { db } from "@tearleads/api-shared/postgres";
 import type {
-  ContainerAccessEventBody,
   ContainerGrantPrincipalHead,
   PrincipalContainerGrant,
+  VerifiedContainerKekState,
   VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
 import {
-  computePrincipalStateHash,
   derivePrincipalRecipientKeyEpochId,
-  generateKemSeedAndKeyPair,
-  makeVerifiedPrincipalPolicy,
-  toFingerprint,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import type { TestUser } from "@tearleads/test-utils";
 import type {
+  AccessManifestBundleWire,
   ContainerMutationRequest,
   PutPrincipalPolicyRequest,
 } from "@tearleads/validators/request";
@@ -25,28 +22,30 @@ import {
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { routeApp } from "../../src/routeApp";
-import { containerManifestRef } from "./containerManifestRefs";
+import {
+  asVerifiedContainerManifest,
+  uniquePrincipalPolicies,
+} from "./containerEventWire";
+import { userRecipientKeysFromKekTargets } from "./containerKeying";
+import { assembleContainerGrantRequest } from "./containerMutationWire";
 import { buildRootContainerRekeyMutation } from "./containerRekey";
 import { groupPolicyPayload } from "./groupPolicyPayload";
 import {
   accessManifestFromContainerResponse,
-  asVerifiedContainerManifest,
-  createContainerManifestBundle,
   createSignedAccessEvent,
   kekStateFromContainerResponse,
-  uniquePrincipalPolicies,
-  userRecipientKeysFromKekTargets,
 } from "./keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "./keyingWriterProjectionRevoke";
 import { createGroupRequest } from "./organizationGroup";
 import { joinOrg } from "./organizationMembership";
-import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
 } from "./principalPolicy";
-import { principalPolicyRefs } from "./principalPolicyRefs";
-import { signPrincipalStateBundle } from "./principalState";
+import {
+  deriveVerifiedSuccessorPolicy,
+  signGroupPolicyBundle,
+} from "./principalPolicyFixture";
 import type { DecryptableStoredRootFixture } from "./registeredRootKek";
 
 type PolicyCommitTransport = (
@@ -65,71 +64,26 @@ export async function signGroupSuccessor(input: {
   grants: readonly PrincipalContainerGrant[];
   projection?: VerifiedPrincipalPolicy["projection"];
 }): Promise<SignedGroupSuccessor> {
-  const principalKem = generateKemSeedAndKeyPair();
   const projection = input.projection ?? input.current.projection;
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: principalKem.secretKey,
-      projection,
-    });
-  const signed = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: input.current.principalId,
-    version: input.current.version + 1,
-    prevStateHash: input.current.stateHash,
+  const signed = await signGroupPolicyBundle({
+    actor: input.actor,
+    grants: input.grants,
     keyEpoch: input.current.keyEpoch + 1,
-    encapsulationPublicKey: bytesToBase64(principalKem.publicKey),
-    keyFingerprint: await toFingerprint(principalKem.publicKey),
-    members: stateMembers,
-    projection,
-    grants: [...input.grants],
-    memberEnvelopes,
     payloadCiphertext: await groupPolicyPayload(
       input.current.principalId,
       projection,
     ),
+    prevStateHash: input.current.stateHash,
+    principalId: input.current.principalId,
+    projection,
     signedAt: new Date(
       Date.parse(input.current.state.signedAt) + 1_000,
     ).toISOString(),
-    signerUserId: input.actor.userId,
-    signerUserKeyFingerprint: input.actor.fingerprint,
-    signingPrivateKey: input.actor.signing.signingPrivateKey,
+    version: input.current.version + 1,
   });
-  const stateHash = await computePrincipalStateHash(signed.state);
-  const nextState = {
-    ...signed.state,
-    stateHash,
-    createdAt: signed.state.signedAt,
-  };
-  const policy = makeVerifiedPrincipalPolicy({
-    principalType: "group",
-    principalId: nextState.principalId,
-    version: nextState.version,
-    keyEpoch: nextState.keyEpoch,
-    stateHash,
-    state: nextState,
-    projection: signed.projection,
-    grants: signed.grants,
-    history: [
-      ...(input.current.history ?? [
-        {
-          state: input.current.state,
-          projection: input.current.projection,
-          grants: input.current.grants,
-        },
-      ]),
-      {
-        state: nextState,
-        projection: signed.projection,
-        grants: signed.grants,
-      },
-    ],
-    checkpoint: {
-      principalType: "group",
-      principalId: nextState.principalId,
-      version: nextState.version,
-      stateHash,
-    },
+  const { policy } = await deriveVerifiedSuccessorPolicy({
+    currentPolicy: input.current,
+    signedState: signed,
   });
 
   return {
@@ -144,7 +98,7 @@ export async function signGroupSuccessor(input: {
   };
 }
 
-export function principalHead(
+function principalHead(
   policy: VerifiedPrincipalPolicy,
 ): ContainerGrantPrincipalHead {
   return {
@@ -181,80 +135,114 @@ export async function createManagedPrincipalWrap(input: {
   };
 }
 
-async function buildGroupGrantMutation(input: {
-  accessLevel: "admin" | "read" | "write";
-  actor: TestUser;
-  policy: VerifiedPrincipalPolicy;
-  root: DecryptableStoredRootFixture;
+export async function buildManagedGroupGrantMutation(input: {
+  readonly accessLevel: "admin" | "read" | "write";
+  readonly actor: TestUser;
+  readonly container: {
+    readonly bundle: AccessManifestBundleWire;
+    readonly kekState: VerifiedContainerKekState;
+    readonly plaintextKek: Uint8Array;
+  };
+  readonly parentKekState: VerifiedContainerKekState | null;
+  readonly policy: VerifiedPrincipalPolicy;
+  readonly previousContainerPath: readonly AccessManifestBundleWire[];
+  readonly principalPolicies: readonly VerifiedPrincipalPolicy[];
 }): Promise<ContainerMutationRequest> {
-  const previous = asVerifiedContainerManifest(input.root.bundle);
+  const previous = asVerifiedContainerManifest(input.container.bundle);
   const reference = principalHead(input.policy);
   const grant = {
     accessLevel: input.accessLevel,
     subjectId: reference.principalId,
     subjectType: "group" as const,
   };
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: previous.state.containerKeyPublicKey,
-    eventType: "container.grant",
-    containerKeyEpochId: previous.state.containerKeyEpochId,
-    grant,
-    referencedPrincipalHead: reference,
-    referencedUserDeviceHead: null,
-  };
-  const event = await createSignedAccessEvent({
-    body,
-    dependencyManifestHashes: [input.root.bundle.manifestHash],
-    objectId: previous.state.containerId,
-    objectKind: "container",
-    organizationId: previous.state.organizationId,
-    previousManifestHash: input.root.bundle.manifestHash,
-    signer: input.actor,
-  });
-  const bundle = await createContainerManifestBundle(
-    {
-      ...previous.state,
-      epoch: previous.state.epoch + 1,
-      previousManifestHash: input.root.bundle.manifestHash,
-      eventHash: event.eventHash,
-      directGrants: [...previous.state.directGrants, grant],
-      referencedPrincipalHeads: [
-        ...previous.state.referencedPrincipalHeads,
-        reference,
-      ],
-    },
-    event,
-  );
-  return {
-    event: event.event as unknown as Record<string, unknown>,
-    body: body as unknown,
-    expectedManifestHash: bundle.manifestHash,
-    previousManifestRef: containerManifestRef(input.root.bundle),
-    previousContainerPathRefs: [containerManifestRef(input.root.bundle)],
-    containerManifestHistoryRefs: [containerManifestRef(input.root.bundle)],
-    principalPolicyRefs: principalPolicyRefs(
-      uniquePrincipalPolicies([...input.root.principalPolicies, input.policy]),
-    ),
-    keyEpoch: input.root.kekState.keyEpoch as unknown as Record<
-      string,
-      unknown
-    >,
-    keyring: null,
-    predecessorBridge: null,
-    wraps: [
-      ...input.root.kekState.wraps,
+
+  const { request } = await assembleContainerGrantRequest({
+    buildWraps: async (wrapManifestHash) => [
+      ...input.container.kekState.wraps,
       await createManagedPrincipalWrap({
-        containerKey: input.root.plaintextKek,
-        containerKeyEpochId: input.root.kekState.containerKeyEpochId,
+        containerKey: input.container.plaintextKek,
+        containerKeyEpochId: input.container.kekState.containerKeyEpochId,
         policy: input.policy,
-        wrapManifestHash: bundle.manifestHash,
+        wrapManifestHash,
       }),
-    ] as unknown as Record<string, unknown>[],
-    parentKekRef: null,
+    ],
+    directGrants: [...previous.state.directGrants, grant],
+    grant,
+    parentKekState: input.parentKekState,
+    previous: input.container.bundle,
+    previousContainerPath: input.previousContainerPath,
+    previousKekState: input.container.kekState,
+    principalPolicies: uniquePrincipalPolicies([
+      ...input.principalPolicies,
+      input.policy,
+    ]),
+    referencedPrincipalHead: reference,
+    referencedPrincipalHeads: [
+      ...previous.state.referencedPrincipalHeads,
+      reference,
+    ],
+    referencedUserDeviceHead: null,
+    signEvent: (eventInput) =>
+      createSignedAccessEvent({ ...eventInput, objectKind: "container" }),
+    signer: input.actor,
     userRecipientKeys: userRecipientKeysFromKekTargets(
-      input.root.kekState,
-    ) as unknown as Record<string, unknown>[],
-  };
+      input.container.kekState,
+    ),
+  });
+  return request;
+}
+
+export async function createGrantedOrganizationReadGroup(input: {
+  readonly accessLevel: "admin" | "read" | "write";
+  readonly actor: TestUser;
+  readonly additionalMembers: readonly TestUser[];
+  readonly containerId: string;
+  readonly name: string;
+  readonly organizationId: string;
+  readonly requireCreateResponseShape?: boolean;
+}): Promise<{
+  readonly granted: SignedGroupSuccessor;
+  readonly groupId: string;
+}> {
+  const groupId = crypto.randomUUID();
+  const createResponse = await routeApp.request(
+    `/organizations/${input.organizationId}/groups`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.actor.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(
+        await createGroupRequest({
+          actor: input.actor,
+          additionalMembers: input.additionalMembers,
+          groupId,
+          name: input.name,
+        }),
+      ),
+    },
+  );
+  invariant(createResponse.ok, await createResponse.clone().text());
+  if (input.requireCreateResponseShape) {
+    const created: unknown = await createResponse.json();
+    invariant(
+      isCreateOrganizationGroupResponse(created),
+      "expected a created read group",
+    );
+  }
+  const initialPolicy = await loadVerifiedPrincipalPolicy(db, "group", groupId);
+  const granted = await signGroupSuccessor({
+    actor: input.actor,
+    current: initialPolicy,
+    grants: [
+      {
+        accessLevel: input.accessLevel,
+        containerId: input.containerId,
+      },
+    ],
+  });
+  return { granted, groupId };
 }
 
 export async function submitSuccessor(input: {
@@ -348,50 +336,26 @@ export async function grantRootThroughRotatedReadGroup(input: {
   const organizationId = asVerifiedContainerManifest(input.root.bundle).state
     .organizationId;
   await joinOrg(organizationId, input.actor, input.reader);
-  const groupId = crypto.randomUUID();
-  const createResponse = await routeApp.request(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${input.actor.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor: input.actor,
-          additionalMembers: [input.reader],
-          groupId,
-          name: "Cold readers",
-        }),
-      ),
-    },
-  );
-  invariant(createResponse.ok, await createResponse.clone().text());
-  const created: unknown = await createResponse.json();
-  invariant(
-    isCreateOrganizationGroupResponse(created),
-    "expected a created read group",
-  );
-
-  const initialPolicy = await loadVerifiedPrincipalPolicy(db, "group", groupId);
-  const granted = await signGroupSuccessor({
+  const accessLevel = input.accessLevel ?? "read";
+  const { granted, groupId } = await createGrantedOrganizationReadGroup({
+    accessLevel,
     actor: input.actor,
-    current: initialPolicy,
-    grants: [
-      {
-        accessLevel: input.accessLevel ?? "read",
-        containerId: input.root.kekState.containerId,
-      },
-    ],
+    additionalMembers: [input.reader],
+    containerId: input.root.kekState.containerId,
+    name: "Cold readers",
+    organizationId,
+    requireCreateResponseShape: true,
   });
   const grantMutation = await submitSuccessor({
     actor: input.actor,
-    containerMutation: await buildGroupGrantMutation({
-      accessLevel: input.accessLevel ?? "read",
+    containerMutation: await buildManagedGroupGrantMutation({
+      accessLevel,
       actor: input.actor,
+      container: input.root,
+      parentKekState: null,
       policy: granted.policy,
-      root: input.root,
+      previousContainerPath: [input.root.bundle],
+      principalPolicies: input.root.principalPolicies,
     }),
     groupId,
     organizationId,

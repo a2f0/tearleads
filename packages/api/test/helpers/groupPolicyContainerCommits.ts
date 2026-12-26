@@ -3,18 +3,13 @@ import { db } from "@tearleads/api-shared/postgres";
 import type {
   ContainerGrantPrincipalHead,
   ContainerUserRecipientKey,
+  generateKemSeedAndKeyPair,
   PrincipalContainerGrant,
   PrincipalProjectionMember,
   PrincipalStateMember,
   VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
-import {
-  computePrincipalStateHash,
-  generateKemSeedAndKeyPair,
-  makeVerifiedPrincipalPolicy,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { computePrincipalStateHash } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type {
   AccessManifestBundleWire,
@@ -30,16 +25,16 @@ import { type ContainerHead, headRequestBase } from "./containerMutationRoutes";
 import { buildGroupGrantRequest } from "./containerShareRequests";
 import { groupPolicyPayload } from "./groupPolicyPayload";
 import { getDefaultOrganizationId } from "./organizationMembership";
-import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
   withOrganizationGroupDirectoryPolicy,
 } from "./principalPolicy";
 import {
-  createProjectionWithAdminSigner,
-  signPrincipalStateBundle,
-} from "./principalState";
+  deriveVerifiedSuccessorPolicy,
+  signGroupPolicyBundle,
+} from "./principalPolicyFixture";
+import { createProjectionWithAdminSigner } from "./principalState";
 import {
   type StoredContainerMutation,
   withStoredContainerMutation,
@@ -67,7 +62,6 @@ export async function putGroupPrincipalPolicy(input: {
   readonly reference: ContainerGrantPrincipalHead;
   readonly stateHash: string;
 }> {
-  const principalKem = input.principalKem ?? generateKemSeedAndKeyPair();
   const members = [...(input.members ?? [{ userId: input.actor.userId }])];
   const projection = [
     ...(input.projection ??
@@ -79,34 +73,24 @@ export async function putGroupPrincipalPolicy(input: {
     ? null
     : await loadVerifiedPrincipalPolicy(db, "group", input.principalId);
   const policyGrants = input.grants ?? currentPolicy?.grants ?? [];
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: principalKem.secretKey,
-      projection,
-    });
-  const signedState = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: input.principalId,
-    version: input.version ?? 1,
-    prevStateHash: input.prevStateHash ?? null,
+  const organizationId = await getDefaultOrganizationId(input.actor.userId);
+  const signedState = await signGroupPolicyBundle({
+    actor: input.actor,
+    grants: policyGrants,
     keyEpoch: input.keyEpoch ?? 1,
-    encapsulationPublicKey: bytesToBase64(principalKem.publicKey),
-    keyFingerprint: await toFingerprint(principalKem.publicKey),
-    members: stateMembers,
-    projection,
-    grants: [...policyGrants],
     payloadCiphertext: await groupPolicyPayload(
       input.principalId,
       projection,
       undefined,
-      await getDefaultOrganizationId(input.actor.userId),
+      organizationId,
     ),
+    prevStateHash: input.prevStateHash ?? null,
+    principalId: input.principalId,
+    ...(input.principalKem ? { principalKem: input.principalKem } : {}),
+    projection,
     signedAt:
       input.signedAt ?? new Date("2026-04-30T00:00:00.000Z").toISOString(),
-    signerUserId: input.actor.userId,
-    signerUserKeyFingerprint: input.actor.fingerprint,
-    signingPrivateKey: input.actor.signing.signingPrivateKey,
-    memberEnvelopes,
+    version: input.version ?? 1,
   });
   const stateHash = await computePrincipalStateHash(signedState.state);
   let preparedContainerMutations = input.containerMutations;
@@ -117,38 +101,16 @@ export async function putGroupPrincipalPolicy(input: {
       "provide either container mutations or a mutation preparer",
     );
     invariant(currentPolicy, "expected current group policy");
-    const nextState = {
-      ...signedState.state,
-      stateHash,
-      createdAt: signedState.state.signedAt,
-    };
-    const nextPolicy = makeVerifiedPrincipalPolicy({
-      principalType: nextState.principalType,
-      principalId: nextState.principalId,
-      version: nextState.version,
-      keyEpoch: nextState.keyEpoch,
-      stateHash,
-      state: nextState,
-      projection: signedState.projection,
-      grants: signedState.grants,
-      history: [
+    const { policy: nextPolicy } = await deriveVerifiedSuccessorPolicy({
+      currentPolicy,
+      previousHistory: [
         {
           state: currentPolicy.state,
           projection: currentPolicy.projection,
           grants: currentPolicy.grants,
         },
-        {
-          state: nextState,
-          projection: signedState.projection,
-          grants: signedState.grants,
-        },
       ],
-      checkpoint: {
-        principalType: nextState.principalType,
-        principalId: nextState.principalId,
-        version: nextState.version,
-        stateHash,
-      },
+      signedState,
     });
     preparedContainerMutations = await input.prepareContainerMutations({
       policy: nextPolicy,
@@ -172,12 +134,8 @@ export async function putGroupPrincipalPolicy(input: {
       ? { containerMutations: [...preparedContainerMutations] }
       : {}),
   };
-  let response: Response;
-  if (isInitialState) {
-    const organizationId = await getDefaultOrganizationId(input.actor.userId);
-    response = await routeApp.request(
-      `/organizations/${organizationId}/groups`,
-      {
+  const response = isInitialState
+    ? await routeApp.request(`/organizations/${organizationId}/groups`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -193,16 +151,13 @@ export async function putGroupPrincipalPolicy(input: {
             },
           })),
         }),
-      },
-    );
-  } else {
-    response = await submitOrganizationGroupPolicyCommit({
-      actor: input.actor,
-      groupId: input.principalId,
-      groupPolicy: policyRequest,
-      organizationId: await getDefaultOrganizationId(input.actor.userId),
-    });
-  }
+      })
+    : await submitOrganizationGroupPolicyCommit({
+        actor: input.actor,
+        groupId: input.principalId,
+        groupPolicy: policyRequest,
+        organizationId,
+      });
 
   expect(response.status, await response.clone().text()).toBe(200);
   const responseBody = isInitialState

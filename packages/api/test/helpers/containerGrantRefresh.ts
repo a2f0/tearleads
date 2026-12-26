@@ -1,5 +1,4 @@
 import type {
-  ContainerAccessEventBody,
   VerifiedContainerKekState,
   VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
@@ -8,19 +7,14 @@ import type {
   AccessManifestBundleWire,
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
-import { createContainerKeyWrap, parentKekRef } from "./containerKeying";
-import {
-  containerManifestRef,
-  containerManifestRefs,
-} from "./containerManifestRefs";
-import { refreshContainerMutationPrincipal } from "./containerMutationPrincipalRefresh";
 import {
   asVerifiedContainerManifest,
-  createManifestBundle,
-  createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
-} from "./containerMutationRotations";
-import { principalPolicyRefs } from "./principalPolicyRefs";
+} from "./containerEventWire";
+import { createContainerKeyWrapForRecipientTarget } from "./containerKeying";
+import { refreshContainerMutationPrincipal } from "./containerMutationPrincipalRefresh";
+import { createSignedContainerEvent } from "./containerMutationRotations";
+import { assembleContainerGrantRequest } from "./containerMutationWire";
 
 export async function buildPrincipalGrantRefreshRequest(input: {
   readonly parentKekState: VerifiedContainerKekState | null;
@@ -53,64 +47,29 @@ export async function buildPrincipalGrantRefreshRequest(input: {
   if (!replacementGrant || !replacementHead) {
     throw new Error("Expected container grant for replacement principal");
   }
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: previous.state.containerKeyPublicKey,
-    eventType: "container.grant",
-    containerKeyEpochId: previous.state.containerKeyEpochId,
-    grant: replacementGrant,
-    referencedPrincipalHead: replacementHead,
-    referencedUserDeviceHead: null,
-  };
-  const event = await createSignedContainerEvent({
-    body,
-    dependencyManifestHashes: [input.previous.manifestHash],
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: input.previous.manifestHash,
-    signer: input.signer,
-  });
-  const bundle = await createManifestBundle(
-    {
-      ...previous.state,
-      epoch: previous.state.epoch + 1,
-      previousManifestHash: input.previous.manifestHash,
-      eventHash: event.eventHash,
-      referencedPrincipalHeads: refreshed.referencedPrincipalHeads,
-    },
-    event,
-  );
-  const wraps = refreshed.recipientTargets.map((target) =>
-    createContainerKeyWrap({
-      containerKeyEpochId: input.previousKekState.containerKeyEpochId,
-      recipientKind: target.recipientKind,
-      recipientId: target.recipientId,
-      recipientKeyEpochId: target.recipientKeyEpochId,
-      recipientKeyFingerprint: target.recipientKeyFingerprint,
-      wrapManifestHash: bundle.manifestHash,
-    }),
-  );
 
-  return {
-    event: event.event as unknown as Record<string, unknown>,
-    body: body as unknown,
-    expectedManifestHash: bundle.manifestHash,
-    previousManifestRef: containerManifestRef(input.previous),
-    previousContainerPathRefs: containerManifestRefs(
-      input.previousContainerPath,
-    ),
-    containerManifestHistoryRefs: [containerManifestRef(input.previous)],
-    principalPolicyRefs: principalPolicyRefs(refreshed.principalPolicies),
-    keyEpoch: input.previousKekState.keyEpoch as unknown as Record<
-      string,
-      unknown
-    >,
-    keyring: null,
-    predecessorBridge: null,
-    wraps: wraps as unknown as Record<string, unknown>[],
-    parentKekRef: parentKekRef(input.parentKekState),
-    userRecipientKeys: refreshed.userRecipientKeys as unknown as Record<
-      string,
-      unknown
-    >[],
-  };
+  const { request } = await assembleContainerGrantRequest({
+    buildWraps: (wrapManifestHash) =>
+      refreshed.recipientTargets.map((recipientTarget) =>
+        createContainerKeyWrapForRecipientTarget({
+          containerKeyEpochId: input.previousKekState.containerKeyEpochId,
+          recipientTarget,
+          wrapManifestHash,
+        }),
+      ),
+    dependencyManifestHashes: [input.previous.manifestHash],
+    grant: replacementGrant,
+    parentKekState: input.parentKekState,
+    previous: input.previous,
+    previousContainerPath: input.previousContainerPath,
+    previousKekState: input.previousKekState,
+    principalPolicies: refreshed.principalPolicies,
+    referencedPrincipalHead: replacementHead,
+    referencedPrincipalHeads: refreshed.referencedPrincipalHeads,
+    referencedUserDeviceHead: null,
+    signEvent: createSignedContainerEvent,
+    signer: input.signer,
+    userRecipientKeys: refreshed.userRecipientKeys,
+  });
+  return request;
 }

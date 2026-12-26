@@ -1,23 +1,17 @@
 import { db } from "@tearleads/api-shared/postgres";
-import { organizations } from "@tearleads/api-shared/schema";
-import {
-  generateKemSeedAndKeyPair,
-  normalizePrincipalProjectionMembers,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+import { normalizePrincipalProjectionMembers } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import invariant from "invariant";
 import { groupPolicyPayload } from "./groupPolicyPayload";
 import { withGroupMembershipContainerMutations } from "./organizationMembershipGrants";
 import { registeredProjection } from "./policyProjection";
-import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
 } from "./principalPolicy";
-import { signPrincipalStateBundle } from "./principalState";
+import {
+  loadOrganizationGroups,
+  signGroupPolicyBundle,
+} from "./principalPolicyFixture";
 
 interface MemberGroupUsersMutationInput {
   actor: TestUser;
@@ -31,21 +25,14 @@ async function updateMemberGroupUsers(
   input: MemberGroupUsersMutationInput,
   operation: "add" | "remove",
 ): Promise<void> {
-  const [organization] = await db
-    .select({ memberGroupId: organizations.memberGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, input.organizationId))
-    .limit(1);
-  invariant(organization, "expected organization row");
-
+  const { memberGroupId } = await loadOrganizationGroups(input.organizationId);
   const currentPolicy = await loadVerifiedPrincipalPolicy(
     db,
     "group",
-    organization.memberGroupId,
+    memberGroupId,
   );
   const currentState = currentPolicy.state;
-  const currentProjection = currentPolicy.projection;
-  const existingProjection = currentProjection.map((member) => ({
+  const existingProjection = currentPolicy.projection.map((member) => ({
     userId: member.userId,
     role: member.role,
     identityBundleFingerprint: member.identityBundleFingerprint,
@@ -65,43 +52,26 @@ async function updateMemberGroupUsers(
           ),
     ),
   );
-  const payloadCiphertext = await groupPolicyPayload(
-    organization.memberGroupId,
-    projection,
-  );
-  const principalKem = generateKemSeedAndKeyPair();
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: principalKem.secretKey,
-      projection,
-    });
-  const state = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: organization.memberGroupId,
-    version: currentState.version + 1,
-    prevStateHash: currentState.stateHash,
-    keyEpoch: currentState.keyEpoch + 1,
-    encapsulationPublicKey: bytesToBase64(principalKem.publicKey),
-    keyFingerprint: await toFingerprint(principalKem.publicKey),
-    members: stateMembers,
+  const signedState = await signGroupPolicyBundle({
+    actor: input.actor,
     grants: currentPolicy.grants,
+    keyEpoch: currentState.keyEpoch + 1,
+    payloadCiphertext: await groupPolicyPayload(memberGroupId, projection),
+    prevStateHash: currentState.stateHash,
+    principalId: memberGroupId,
     projection,
-    memberEnvelopes,
-    payloadCiphertext,
     signedAt: new Date("2026-05-12T12:00:00.000Z").toISOString(),
-    signerUserId: input.actor.userId,
-    signerUserKeyFingerprint: input.actor.fingerprint,
-    signingPrivateKey: input.actor.signing.signingPrivateKey,
+    version: currentState.version + 1,
   });
 
   const response = await submitOrganizationGroupPolicyCommit({
     actor: input.actor,
-    groupId: organization.memberGroupId,
+    groupId: memberGroupId,
     ...(input.request ? { request: input.request } : {}),
     groupPolicy: await withGroupMembershipContainerMutations({
       actor: input.actor,
       currentPolicy,
-      signedState: state,
+      signedState,
     }),
     organizationId: input.organizationId,
   });

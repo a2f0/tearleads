@@ -18,6 +18,8 @@ import {
   type DocumentLinkSetMutationResponse,
   isDocumentLinkSetMutationResponse,
 } from "@tearleads/validators/response";
+import { uniqueManifestHashes } from "./containerEventWire";
+import { containerManifestRefs } from "./containerManifestRefs";
 import { postJson } from "./containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import {
@@ -107,6 +109,44 @@ export function postDocumentUnlink(
   });
 }
 
+async function signAndDeriveLinkSetManifest(input: {
+  readonly body: DocumentAccessEventBody;
+  readonly dependencyBundles: readonly AccessManifestBundleWire[];
+  readonly documentId: string;
+  readonly fallbackEpoch: number;
+  readonly linkedContainerIds: readonly string[];
+  readonly organizationId: string;
+  readonly owner: TestUser;
+  readonly previousManifestHash: string;
+  readonly previousState: Record<string, unknown>;
+}) {
+  const event = await createSignedAccessEvent({
+    body: input.body,
+    dependencyManifestHashes: uniqueManifestHashes(input.dependencyBundles),
+    objectId: input.documentId,
+    objectKind: "document",
+    organizationId: input.organizationId,
+    previousManifestHash: input.previousManifestHash,
+    signer: input.owner,
+  });
+  const previousEpoch = Reflect.get(input.previousState, "epoch");
+  const state: DocumentLinkSetManifestState = {
+    version: 1,
+    documentId: input.documentId,
+    organizationId: input.organizationId,
+    epoch:
+      typeof previousEpoch === "number"
+        ? Number(previousEpoch) + 1
+        : input.fallbackEpoch,
+    previousManifestHash: input.previousManifestHash,
+    eventHash: event.eventHash,
+    linkedContainerIds: [...input.linkedContainerIds],
+  };
+  const manifest = await deriveDocumentLinkSetManifest(state);
+  const manifestHash = await computeAccessManifestHash(manifest);
+  return { event, manifest, manifestHash, state };
+}
+
 export async function buildDocumentLinkRequest(input: {
   readonly blobRewraps?: DocumentLinkAccessEventBody["blobRewraps"];
   readonly authorizingContainerPath?:
@@ -121,6 +161,8 @@ export async function buildDocumentLinkRequest(input: {
   const childKek = await kekStateFromContainerResponse(input.child);
   const previousState = input.createdDocument.accessManifest.state;
   const documentId = input.createdDocument.id;
+  const organizationId = asVerifiedContainerManifest(input.root.bundle).state
+    .organizationId;
   const authorizingContainerPath = input.authorizingContainerPath ?? [
     input.root.bundle,
   ];
@@ -130,44 +172,27 @@ export async function buildDocumentLinkRequest(input: {
     containerId: input.child.containerId,
     containerManifestHash: childBundle.manifestHash,
   };
-  const event = await createSignedAccessEvent({
+  const previousLinked = Reflect.get(previousState, "linkedContainerIds");
+  const { event, manifest, manifestHash } = await signAndDeriveLinkSetManifest({
     body,
-    dependencyManifestHashes: [
-      ...new Set(
-        [...authorizingContainerPath, input.root.bundle, childBundle].map(
-          (bundle) => bundle.manifestHash,
-        ),
-      ),
+    dependencyBundles: [
+      ...authorizingContainerPath,
+      input.root.bundle,
+      childBundle,
     ],
-    objectId: documentId,
-    objectKind: "document",
-    organizationId: asVerifiedContainerManifest(input.root.bundle).state
-      .organizationId,
-    previousManifestHash: input.createdDocument.manifestHash,
-    signer: input.owner,
-  });
-  const state: DocumentLinkSetManifestState = {
-    version: 1,
     documentId,
-    organizationId: asVerifiedContainerManifest(input.root.bundle).state
-      .organizationId,
-    epoch:
-      typeof Reflect.get(previousState, "epoch") === "number"
-        ? Number(Reflect.get(previousState, "epoch")) + 1
-        : 2,
-    previousManifestHash: input.createdDocument.manifestHash,
-    eventHash: event.eventHash,
+    fallbackEpoch: 2,
     linkedContainerIds: [
       ...new Set([
-        ...(Array.isArray(Reflect.get(previousState, "linkedContainerIds"))
-          ? (Reflect.get(previousState, "linkedContainerIds") as string[])
-          : []),
+        ...(Array.isArray(previousLinked) ? (previousLinked as string[]) : []),
         input.child.containerId,
       ]),
     ],
-  };
-  const manifest = await deriveDocumentLinkSetManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
+    organizationId,
+    owner: input.owner,
+    previousManifestHash: input.createdDocument.manifestHash,
+    previousState,
+  });
   const targets = [
     ...input.createdDocument.documentKekTargets.targets.map((target) => ({
       containerId: String(Reflect.get(target, "containerId")),
@@ -202,10 +227,7 @@ export async function buildDocumentLinkRequest(input: {
         },
       ],
       authorizingContainerPathRefs: [
-        authorizingContainerPath.map((bundle) => ({
-          containerId: asVerifiedContainerManifest(bundle).state.containerId,
-          manifestHash: bundle.manifestHash,
-        })),
+        containerManifestRefs(authorizingContainerPath),
       ],
       contentKeyBundle: {
         contentKeyCommitment:
@@ -265,45 +287,27 @@ export async function buildDocumentUnlinkRequest(input: {
   const remainingContainerPath = input.remainingContainerPath ?? [
     input.root.bundle,
   ];
-  const previousState = input.linkedDocument.accessManifest.state;
   const documentId = input.linkedDocument.id;
+  const organizationId = asVerifiedContainerManifest(input.root.bundle).state
+    .organizationId;
   const body: DocumentAccessEventBody = {
     blobRewraps: input.blobRewraps ?? [],
     eventType: "document.unlink",
     containerId: unlinkedContainer.kekState.containerId,
     containerManifestHash: unlinkedContainer.bundle.manifestHash,
   };
-  const event = await createSignedAccessEvent({
-    body,
-    dependencyManifestHashes: [
-      ...new Set(
-        [...unlinkedContainerPath, ...remainingContainerPath].map(
-          (bundle) => bundle.manifestHash,
-        ),
-      ),
-    ],
-    objectId: documentId,
-    objectKind: "document",
-    organizationId: asVerifiedContainerManifest(input.root.bundle).state
-      .organizationId,
-    previousManifestHash: input.linkedDocument.manifestHash,
-    signer: input.owner,
-  });
-  const state: DocumentLinkSetManifestState = {
-    version: 1,
-    documentId,
-    organizationId: asVerifiedContainerManifest(input.root.bundle).state
-      .organizationId,
-    epoch:
-      typeof Reflect.get(previousState, "epoch") === "number"
-        ? Number(Reflect.get(previousState, "epoch")) + 1
-        : 3,
-    previousManifestHash: input.linkedDocument.manifestHash,
-    eventHash: event.eventHash,
-    linkedContainerIds: [remainingContainer.kekState.containerId],
-  };
-  const manifest = await deriveDocumentLinkSetManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
+  const { event, manifest, manifestHash, state } =
+    await signAndDeriveLinkSetManifest({
+      body,
+      dependencyBundles: [...unlinkedContainerPath, ...remainingContainerPath],
+      documentId,
+      fallbackEpoch: 3,
+      linkedContainerIds: [remainingContainer.kekState.containerId],
+      organizationId,
+      owner: input.owner,
+      previousManifestHash: input.linkedDocument.manifestHash,
+      previousState: input.linkedDocument.accessManifest.state,
+    });
   const remainingTarget = {
     containerId: remainingContainer.kekState.containerId,
     containerManifestHash: remainingContainer.bundle.manifestHash,
@@ -332,15 +336,9 @@ export async function buildDocumentUnlinkRequest(input: {
       event: event.event as unknown as Record<string, unknown>,
       body: body as unknown as Record<string, unknown>,
       expectedManifestHash: manifestHash,
-      targetContainerPathRefs: unlinkedContainerPath.map((bundle) => ({
-        containerId: asVerifiedContainerManifest(bundle).state.containerId,
-        manifestHash: bundle.manifestHash,
-      })),
+      targetContainerPathRefs: containerManifestRefs(unlinkedContainerPath),
       authorizingContainerPathRefs: [
-        remainingContainerPath.map((bundle) => ({
-          containerId: asVerifiedContainerManifest(bundle).state.containerId,
-          manifestHash: bundle.manifestHash,
-        })),
+        containerManifestRefs(remainingContainerPath),
       ],
       contentKeyBundle: {
         ...bundleArtifacts,

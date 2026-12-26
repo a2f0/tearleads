@@ -87,55 +87,48 @@ function nextStateForRotation(
   eventHash: string,
   body: ContainerAccessEventBody,
 ): ContainerAccessManifestState {
+  if (
+    body.eventType !== "container.rekey" &&
+    body.eventType !== "container.revoke" &&
+    body.eventType !== "container.move"
+  ) {
+    throw new Error(`Unsupported rotation eventType: ${body.eventType}`);
+  }
+  const base: ContainerAccessManifestState = {
+    ...previousState,
+    containerKeyEpochId: body.containerKeyEpochId,
+    containerKeyPublicKey: body.containerKeyPublicKey,
+    epoch: previousState.epoch + 1,
+    eventHash,
+    parentManifestHash: body.parentManifestHash,
+    previousManifestHash,
+    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
+  };
   if (body.eventType === "container.rekey") {
     return {
-      ...previousState,
-      containerKeyEpochId: body.containerKeyEpochId,
-      containerKeyPublicKey: body.containerKeyPublicKey,
-      epoch: previousState.epoch + 1,
-      eventHash,
-      parentManifestHash: body.parentManifestHash,
-      previousManifestHash,
+      ...base,
       referencedPrincipalHeads: body.referencedPrincipalHeads,
-      referencedUserDeviceHeads: body.referencedUserDeviceHeads,
     };
   }
   if (body.eventType === "container.revoke") {
     return {
-      ...previousState,
-      containerKeyEpochId: body.containerKeyEpochId,
-      containerKeyPublicKey: body.containerKeyPublicKey,
+      ...base,
       directGrants: previousState.directGrants.filter(
         (grant) =>
           grant.subjectType !== body.subjectType ||
           grant.subjectId !== body.subjectId,
       ),
-      epoch: previousState.epoch + 1,
-      eventHash,
-      parentManifestHash: body.parentManifestHash,
-      previousManifestHash,
       referencedPrincipalHeads: previousState.referencedPrincipalHeads.filter(
         (head) =>
           head.principalType !== body.subjectType ||
           head.principalId !== body.subjectId,
       ),
-      referencedUserDeviceHeads: body.referencedUserDeviceHeads,
     };
   }
-  if (body.eventType === "container.move") {
-    return {
-      ...previousState,
-      containerKeyEpochId: body.containerKeyEpochId,
-      containerKeyPublicKey: body.containerKeyPublicKey,
-      epoch: previousState.epoch + 1,
-      eventHash,
-      parentContainerId: body.parentContainerId,
-      parentManifestHash: body.parentManifestHash,
-      previousManifestHash,
-      referencedUserDeviceHeads: body.referencedUserDeviceHeads,
-    };
-  }
-  throw new Error(`Unsupported rotation eventType: ${body.eventType}`);
+  return {
+    ...base,
+    parentContainerId: body.parentContainerId,
+  };
 }
 
 export async function deriveRotatedContainerState(input: {

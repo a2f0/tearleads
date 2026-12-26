@@ -15,85 +15,42 @@ import {
 } from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
 
-export async function queryContainerWriterProjectionRequest(
-  containerId: string,
+async function queryWriterProjectionRequest(
+  path: string,
   token: string,
-  extra?: Partial<QueryContainerWriterProjectionsRequest>,
+  body: Record<string, unknown>,
 ): Promise<Response> {
-  return routeApp.request("/containers/writer-projections/query", {
+  return routeApp.request(path, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      containerIds: [containerId],
-      ...extra,
-    }),
+    body: JSON.stringify(body),
   });
 }
 
-export async function queryDocumentWriterProjectionRequest(
-  documentId: string,
-  token: string,
-  extra?: Omit<QueryDocumentWriterProjectionsRequest, "documentIds">,
-): Promise<Response> {
-  return routeApp.request("/documents/writer-projections/query", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      documentIds: [documentId],
-      ...extra,
-    }),
-  });
-}
-
-/** Decodes a single-item batch container writer projection response (success or failure). */
-export function decodeServedContainerProjectionItem(
+function decodeSingleBatchItem<T>(
   value: unknown,
-): DecodedContainerWriterProjectionBatchItem {
-  const items = decodeContainerWriterProjectionBatch(value);
+  decode: (raw: unknown) => readonly T[] | null,
+  label: string,
+): T {
+  const items = decode(value);
   if (items?.length !== 1 || !items[0]) {
-    throw new Error("Expected a single-item container writer projection batch");
+    throw new Error(`Expected a single-item ${label} writer projection batch`);
   }
   return items[0];
 }
 
-/** Decodes a single-item batch document writer projection response (success or failure). */
-export function decodeServedDocumentProjectionItem(
-  value: unknown,
-): DecodedDocumentWriterProjectionBatchItem {
-  const items = decodeDocumentWriterProjectionBatch(value);
-  if (items?.length !== 1 || !items[0]) {
-    throw new Error("Expected a single-item document writer projection batch");
-  }
-  return items[0];
-}
-
-/** Resolves a served projection's manifest-hash citations, as clients do. */
-export function decodeServedContainerProjection(
-  value: unknown,
-): ContainerWriterProjectionResponse {
-  const item = decodeServedContainerProjectionItem(value);
+function unwrapServedProjection<T>(
+  item:
+    | { readonly failure: { readonly error: string; readonly status: number } }
+    | { readonly projection: T },
+  label: string,
+): T {
   if ("failure" in item) {
     throw new Error(
-      `Expected a served container writer projection, got ${item.failure.status}: ${item.failure.error}`,
-    );
-  }
-  return item.projection;
-}
-
-/** Resolves a served projection's manifest-hash citations, as clients do. */
-export function decodeServedDocumentProjection(
-  value: unknown,
-): DocumentWriterProjectionResponse {
-  const item = decodeServedDocumentProjectionItem(value);
-  if ("failure" in item) {
-    throw new Error(
-      `Expected a served document writer projection, got ${item.failure.status}: ${item.failure.error}`,
+      `Expected a served ${label} writer projection, got ${item.failure.status}: ${item.failure.error}`,
     );
   }
   return item.projection;
@@ -106,6 +63,82 @@ async function decodeServedBatch<T>(
 ): Promise<T> {
   expect(response.status).toBe(200);
   return decode(await response.json());
+}
+
+async function expectServedProjection<T>(
+  responsePromise: Promise<Response>,
+  decode: (value: unknown) => T,
+  guard: (value: unknown) => boolean,
+): Promise<T> {
+  const projection = await decodeServedBatch(await responsePromise, decode);
+  expect(guard(projection)).toBe(true);
+  return projection;
+}
+
+export async function queryContainerWriterProjectionRequest(
+  containerId: string,
+  token: string,
+  extra?: Partial<QueryContainerWriterProjectionsRequest>,
+): Promise<Response> {
+  return queryWriterProjectionRequest(
+    "/containers/writer-projections/query",
+    token,
+    { containerIds: [containerId], ...extra },
+  );
+}
+
+export async function queryDocumentWriterProjectionRequest(
+  documentId: string,
+  token: string,
+  extra?: Omit<QueryDocumentWriterProjectionsRequest, "documentIds">,
+): Promise<Response> {
+  return queryWriterProjectionRequest(
+    "/documents/writer-projections/query",
+    token,
+    { documentIds: [documentId], ...extra },
+  );
+}
+
+/** Decodes a single-item batch container writer projection response (success or failure). */
+export function decodeServedContainerProjectionItem(
+  value: unknown,
+): DecodedContainerWriterProjectionBatchItem {
+  return decodeSingleBatchItem(
+    value,
+    decodeContainerWriterProjectionBatch,
+    "container",
+  );
+}
+
+/** Decodes a single-item batch document writer projection response (success or failure). */
+export function decodeServedDocumentProjectionItem(
+  value: unknown,
+): DecodedDocumentWriterProjectionBatchItem {
+  return decodeSingleBatchItem(
+    value,
+    decodeDocumentWriterProjectionBatch,
+    "document",
+  );
+}
+
+/** Resolves a served projection's manifest-hash citations, as clients do. */
+export function decodeServedContainerProjection(
+  value: unknown,
+): ContainerWriterProjectionResponse {
+  return unwrapServedProjection(
+    decodeServedContainerProjectionItem(value),
+    "container",
+  );
+}
+
+/** Resolves a served projection's manifest-hash citations, as clients do. */
+export function decodeServedDocumentProjection(
+  value: unknown,
+): DocumentWriterProjectionResponse {
+  return unwrapServedProjection(
+    decodeServedDocumentProjectionItem(value),
+    "document",
+  );
 }
 
 /** Queries one container's projection batch item (success or failure). */
@@ -132,27 +165,25 @@ export async function queryDocumentProjectionItem(
 }
 
 /** Queries one container's projection and expects it served. */
-export async function expectServedContainerProjection(
+export function expectServedContainerProjection(
   containerId: string,
   token: string,
 ): Promise<ContainerWriterProjectionResponse> {
-  const projection = await decodeServedBatch(
-    await queryContainerWriterProjectionRequest(containerId, token),
+  return expectServedProjection(
+    queryContainerWriterProjectionRequest(containerId, token),
     decodeServedContainerProjection,
+    isContainerWriterProjectionResponse,
   );
-  expect(isContainerWriterProjectionResponse(projection)).toBe(true);
-  return projection;
 }
 
 /** Queries one document's projection and expects it served. */
-export async function expectServedDocumentProjection(
+export function expectServedDocumentProjection(
   documentId: string,
   token: string,
 ): Promise<DocumentWriterProjectionResponse> {
-  const projection = await decodeServedBatch(
-    await queryDocumentWriterProjectionRequest(documentId, token),
+  return expectServedProjection(
+    queryDocumentWriterProjectionRequest(documentId, token),
     decodeServedDocumentProjection,
+    isDocumentWriterProjectionResponse,
   );
-  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
-  return projection;
 }

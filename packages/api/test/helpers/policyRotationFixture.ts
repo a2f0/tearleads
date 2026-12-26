@@ -1,8 +1,4 @@
-import {
-  computePrincipalStateHash,
-  generateKemSeedAndKeyPair,
-  makeVerifiedPrincipalPolicy,
-} from "@tearleads/crypto";
+import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { authenticate } from "./authenticate";
@@ -15,6 +11,7 @@ import {
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "./principalPolicy";
+import { deriveVerifiedSuccessorPolicy } from "./principalPolicyFixture";
 import { registerUser } from "./registerUser";
 
 export async function prepareRotation(
@@ -62,39 +59,16 @@ export async function prepareRotation(
     signerUserKeyFingerprint: owner.fingerprint,
     signingPrivateKey: owner.signing.signingPrivateKey,
   });
-  const stateHash = await computePrincipalStateHash(signed.state);
-  const nextState = {
-    ...signed.state,
-    stateHash,
-    createdAt: signed.state.signedAt,
-  };
-  const nextPolicy = makeVerifiedPrincipalPolicy({
-    principalType: nextState.principalType,
-    principalId: nextState.principalId,
-    version: nextState.version,
-    keyEpoch: nextState.keyEpoch,
-    stateHash,
-    state: nextState,
-    projection: signed.projection,
-    grants: signed.grants,
-    history: [
+  const { policy: nextPolicy } = await deriveVerifiedSuccessorPolicy({
+    currentPolicy,
+    previousHistory: [
       {
         state: currentPolicy.state,
         projection: currentPolicy.projection,
         grants: currentPolicy.grants,
       },
-      {
-        state: nextState,
-        projection: signed.projection,
-        grants: signed.grants,
-      },
     ],
-    checkpoint: {
-      principalType: nextState.principalType,
-      principalId: nextState.principalId,
-      version: nextState.version,
-      stateHash,
-    },
+    signedState: signed,
   });
   const rootRekey = rotatesKey
     ? await buildRootContainerRekeyMutation({
