@@ -44,6 +44,8 @@ import { SYSTEM_SLOT_FOLD_NEGATIVE_CONTROLS } from "./protocolSystemSlotFoldNega
 import { SYSTEM_SLOT_VERSIONS_NEGATIVE_CONTROLS } from "./protocolSystemSlotVersionsNegativeControls";
 import { TERMINAL_ANCHOR_NEGATIVE_CONTROLS } from "./protocolTerminalAnchorNegativeControls";
 import { TOMBSTONE_NEGATIVE_CONTROLS } from "./protocolTombstoneNegativeControls";
+import { TRASH_PURGE_PLACEMENT_NEGATIVE_CONTROLS } from "./protocolTrashPurgePlacementNegativeControls";
+import { TYPED_PLACE_CONSENT_NEGATIVE_CONTROLS } from "./protocolTypedPlaceConsentNegativeControls";
 import { USER_DEVICE_CHAIN_NEGATIVE_CONTROLS } from "./protocolUserDeviceChainNegativeControls";
 import { VOID_UPDATE_NEGATIVE_CONTROLS } from "./protocolVoidUpdateNegativeControls";
 
@@ -96,6 +98,8 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...ORGANIZATION_DIRECTORY_KEY_NEGATIVE_CONTROLS,
   ...READ_MODEL_STAMP_NEGATIVE_CONTROLS,
   ...MEMBERSHIP_REVISION_NEGATIVE_CONTROLS,
+  ...TRASH_PURGE_PLACEMENT_NEGATIVE_CONTROLS,
+  ...TYPED_PLACE_CONSENT_NEGATIVE_CONTROLS,
   {
     id: "purged-queue-starts-remote-create",
     module: "formal/tla/local-trust/QueuedDocumentCreate.tla",

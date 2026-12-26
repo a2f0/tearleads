@@ -1,15 +1,18 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizationBillingStripeSeats,
-  users,
-} from "@tearleads/api-shared/schema";
+import { organizationBilling } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import {
+  registerLocalPersonalOrg,
+  seedPurgedPersonalOrgReplacement,
+  seedStripeBillingAndSeats,
+} from "../../../test/helpers/billingWorkflowFixtures";
+import {
+  revenuecatPurchaseEvent,
+  THIRTY_DAYS_MS,
+} from "../../../test/helpers/revenuecatWebhook";
 import { workersFetch } from "../../../test/helpers/workersFetch";
 import { fetchRevenueCatManagementUrl } from "../../billing/revenueCatApi";
 import {
@@ -24,27 +27,32 @@ import {
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 import { resolveLifecycleOwnershipConflict } from "./revenuecatWebhookOwnership";
 
-async function registerPersonalOrg() {
-  const user = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(user);
-  await setTestOrganizationBillingLocal(organizationId);
-  return { organizationId, user };
+function nativeGrantConflictTransition(userId: string, subscriptionId: string) {
+  return {
+    fields: {
+      currentPeriodEndsAt: null,
+      currentPeriodStartsAt: null,
+      disabledAt: null,
+      entitlementId: "sync",
+      provider: "revenuecat" as const,
+      providerCustomerId: userId,
+      providerProductId: "sync_solo_monthly",
+      providerSubscriptionId: subscriptionId,
+      providerTransactionId: null,
+      purgeAfter: null,
+      seatCount: 1,
+      status: "active" as const,
+      trialEndsAt: null,
+      trialExpiryAttemptCount: 0 as const,
+      trialExpiryLastError: null,
+      trialExpiryNextAttemptAt: null,
+    },
+    kind: "grant" as const,
+  };
 }
 
 test("purged personal org replacement allows native eligibility, purchase, and restore claim", async () => {
-  const purged = await registerPersonalOrg();
-  const replacement = await registerPersonalOrg();
-  await db
-    .update(users)
-    .set({ defaultOrganizationId: purged.organizationId })
-    .where(eq(users.id, replacement.user.userId));
-  await db
-    .update(organizationBilling)
-    .set({
-      replacementOrganizationId: replacement.organizationId,
-      status: "purged",
-    })
-    .where(eq(organizationBilling.organizationId, purged.organizationId));
+  const { replacement } = await seedPurgedPersonalOrgReplacement();
 
   expect(
     await runNativePurchaseEligibilityWorkflow(
@@ -71,7 +79,7 @@ test("purged personal org replacement allows native eligibility, purchase, and r
     requireSessionAccess: true,
     sourceId: `native-claim:${crypto.randomUUID()}`,
     subscription: {
-      currentPeriodEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1_000),
+      currentPeriodEndsAt: new Date(Date.now() + THIRTY_DAYS_MS),
       currentPeriodStartsAt: new Date(),
       productId: "sync_solo_monthly",
       store: "app_store",
@@ -80,33 +88,24 @@ test("purged personal org replacement allows native eligibility, purchase, and r
   });
   expect(claimed.duplicate).toBe(false);
 
-  const purged2 = await registerPersonalOrg();
-  const replacement2 = await registerPersonalOrg();
-  await db
-    .update(users)
-    .set({ defaultOrganizationId: purged2.organizationId })
-    .where(eq(users.id, replacement2.user.userId));
-  await db
-    .update(organizationBilling)
-    .set({
-      replacementOrganizationId: replacement2.organizationId,
-      status: "purged",
-    })
-    .where(eq(organizationBilling.organizationId, purged2.organizationId));
-  const now = Date.now();
-  const webhookOutcome = await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: replacement2.user.userId,
-    entitlement_ids: ["sync"],
-    event_timestamp_ms: now,
-    expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
-    id: crypto.randomUUID(),
-    original_transaction_id: `apple_${crypto.randomUUID()}`,
-    product_id: "sync_solo_monthly",
-    purchased_at_ms: now,
-    store: "APP_STORE",
-    subscriber_attributes: { orgId: { value: replacement2.organizationId } },
-    type: "INITIAL_PURCHASE",
-  });
+  const { replacement: replacement2 } =
+    await seedPurgedPersonalOrgReplacement();
+  const webhookOutcome = await runRevenueCatWebhookWorkflow(
+    db,
+    revenuecatPurchaseEvent(
+      {
+        appUserId: replacement2.user.userId,
+        at: Date.now(),
+        organizationId: replacement2.organizationId,
+      },
+      {
+        entitlement_ids: ["sync"],
+        original_transaction_id: `apple_${crypto.randomUUID()}`,
+        product_id: "sync_solo_monthly",
+        store: "APP_STORE",
+      },
+    ),
+  );
   expect(webhookOutcome).toEqual({
     billingStatus: "active",
     organizationId: replacement2.organizationId,
@@ -115,25 +114,21 @@ test("purged personal org replacement allows native eligibility, purchase, and r
 });
 
 test("production rejects TEST_STORE webhooks without SANDBOX marker and test_store eligibility", async () => {
-  const { organizationId, user } = await registerPersonalOrg();
+  const { organizationId, user } = await registerLocalPersonalOrg();
   const now = Date.now();
   for (const environment of [undefined, null, "PRODUCTION"] as const) {
     const outcome = await runRevenueCatWebhookWorkflow(
       db,
-      {
-        app_user_id: user.userId,
-        entitlement_ids: ["sync"],
-        event_timestamp_ms: now,
-        expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
-        id: crypto.randomUUID(),
-        original_transaction_id: `test_${crypto.randomUUID()}`,
-        product_id: "sync_solo_monthly",
-        purchased_at_ms: now,
-        store: "TEST_STORE",
-        subscriber_attributes: { orgId: { value: organizationId } },
-        type: "INITIAL_PURCHASE",
-        ...(environment === undefined ? {} : { environment }),
-      },
+      revenuecatPurchaseEvent(
+        { appUserId: user.userId, at: now, organizationId },
+        {
+          entitlement_ids: ["sync"],
+          original_transaction_id: `test_${crypto.randomUUID()}`,
+          product_id: "sync_solo_monthly",
+          store: "TEST_STORE",
+          ...(environment === undefined ? {} : { environment }),
+        },
+      ),
       new Date(now),
       { env: {} },
     );
@@ -216,41 +211,37 @@ test("RevenueCat API rejects unsafe management_url schemes and malicious next_pa
 });
 
 test("applied Stripe grant clears checkoutAttempt columns and same-buyer move retries", async () => {
-  const { organizationId, user } = await registerPersonalOrg();
+  const { organizationId, user } = await registerLocalPersonalOrg();
   const now = new Date();
   const subId = `sub_clear_${crypto.randomUUID()}`;
   const itemId = `si_clear_${crypto.randomUUID()}`;
-  await db
-    .update(organizationBilling)
-    .set({
+  await seedStripeBillingAndSeats({
+    billing: {
       checkoutAttemptExpiresAt: new Date(now.getTime() + 60 * 60 * 1_000),
       checkoutAttemptId: crypto.randomUUID(),
       checkoutAttemptMode: "inline",
       checkoutAttemptSeatQuantity: 1,
       checkoutAttemptStartedAt: now,
       checkoutAttemptUserId: user.userId,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await db.insert(organizationBillingStripeSeats).values({
-    appliedPaidCapacity: 1,
-    billingPeriodEndsAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1_000),
-    billingPeriodStartsAt: now,
-    desiredPaidCapacity: 1,
-    desiredRenewalQuantity: 1,
+    },
     organizationId,
-    priceId: "price_solo_clear",
-    subscriptionId: subId,
-    subscriptionItemId: itemId,
+    seats: {
+      appliedPaidCapacity: 1,
+      billingPeriodEndsAt: new Date(now.getTime() + THIRTY_DAYS_MS),
+      billingPeriodStartsAt: now,
+      desiredPaidCapacity: 1,
+      desiredRenewalQuantity: 1,
+      priceId: "price_solo_clear",
+      subscriptionId: subId,
+      subscriptionItemId: itemId,
+    },
   });
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
     {
       app_user_id: user.userId,
       event_timestamp_ms: now.getTime(),
-      expiration_at_ms: now.getTime() + 30 * 24 * 60 * 60 * 1_000,
+      expiration_at_ms: now.getTime() + THIRTY_DAYS_MS,
       id: crypto.randomUUID(),
       original_transaction_id: subId,
       product_id: "prod_solo",
@@ -279,7 +270,7 @@ test("applied Stripe grant clears checkoutAttempt columns and same-buyer move re
     checkoutAttemptId: null,
   });
 
-  const movedTarget = await registerPersonalOrg();
+  const movedTarget = await registerLocalPersonalOrg();
   const movedSubId = `native_move_${crypto.randomUUID()}`;
   await db
     .update(organizationBilling)
@@ -295,6 +286,8 @@ test("applied Stripe grant clears checkoutAttempt columns and same-buyer move re
     code: "23505",
     constraint: "organization_billing_provider_subscription_idx",
   });
+  const transition = nativeGrantConflictTransition(user.userId, movedSubId);
+
   const moveOutcome = await resolveLifecycleOwnershipConflict({
     db,
     error: uniqueConflict,
@@ -308,27 +301,7 @@ test("applied Stripe grant clears checkoutAttempt columns and same-buyer move re
       type: "RENEWAL",
     },
     organizationId,
-    transition: {
-      fields: {
-        currentPeriodEndsAt: null,
-        currentPeriodStartsAt: null,
-        disabledAt: null,
-        entitlementId: "sync",
-        provider: "revenuecat",
-        providerCustomerId: user.userId,
-        providerProductId: "sync_solo_monthly",
-        providerSubscriptionId: movedSubId,
-        providerTransactionId: null,
-        purgeAfter: null,
-        seatCount: 1,
-        status: "active",
-        trialEndsAt: null,
-        trialExpiryAttemptCount: 0,
-        trialExpiryLastError: null,
-        trialExpiryNextAttemptAt: null,
-      },
-      kind: "grant",
-    },
+    transition,
   });
   expect(moveOutcome).toEqual({
     reason: "Native subscription ownership changed concurrently",
@@ -349,27 +322,7 @@ test("applied Stripe grant clears checkoutAttempt columns and same-buyer move re
       type: "RENEWAL",
     },
     organizationId,
-    transition: {
-      fields: {
-        currentPeriodEndsAt: null,
-        currentPeriodStartsAt: null,
-        disabledAt: null,
-        entitlementId: "sync",
-        provider: "revenuecat",
-        providerCustomerId: user.userId,
-        providerProductId: "sync_solo_monthly",
-        providerSubscriptionId: movedSubId,
-        providerTransactionId: null,
-        purgeAfter: null,
-        seatCount: 1,
-        status: "active",
-        trialEndsAt: null,
-        trialExpiryAttemptCount: 0,
-        trialExpiryLastError: null,
-        trialExpiryNextAttemptAt: null,
-      },
-      kind: "grant",
-    },
+    transition,
   });
   expect(otherCustomerOutcome).toEqual({
     reason: "Native subscription belongs to a different organization",
@@ -378,29 +331,14 @@ test("applied Stripe grant clears checkoutAttempt columns and same-buyer move re
 });
 
 test("continuation ignores expired stored period on rotated/item-only Stripe and whitespace new_product_id on PRODUCT_CHANGE", async () => {
-  const { organizationId, user } = await registerPersonalOrg();
+  const { organizationId, user } = await registerLocalPersonalOrg();
   const now = new Date();
   const pastStart = new Date(now.getTime() - 31 * 24 * 60 * 60 * 1_000);
   const pastEnd = new Date(now.getTime() - 60_000);
   const subId = `sub_exp_${crypto.randomUUID()}`;
   const itemId = `si_exp_${crypto.randomUUID()}`;
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await db.insert(organizationBillingStripeSeats).values({
-    appliedPaidCapacity: 5,
-    billingPeriodEndsAt: pastEnd,
-    billingPeriodStartsAt: pastStart,
-    desiredPaidCapacity: 5,
-    desiredRenewalQuantity: 5,
-    organizationId,
-    priceId: "price_rot_exp",
-    subscriptionId: subId,
-    subscriptionItemId: itemId,
-  });
-  await db
-    .update(organizationBilling)
-    .set({
+  await seedStripeBillingAndSeats({
+    billing: {
       currentPeriodEndsAt: pastEnd,
       currentPeriodStartsAt: pastStart,
       provider: "revenuecat",
@@ -409,8 +347,19 @@ test("continuation ignores expired stored period on rotated/item-only Stripe and
       providerSubscriptionId: subId,
       seatCount: 5,
       status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+    },
+    organizationId,
+    seats: {
+      appliedPaidCapacity: 5,
+      billingPeriodEndsAt: pastEnd,
+      billingPeriodStartsAt: pastStart,
+      desiredPaidCapacity: 5,
+      desiredRenewalQuantity: 5,
+      priceId: "price_rot_exp",
+      subscriptionId: subId,
+      subscriptionItemId: itemId,
+    },
+  });
 
   // Rotated-price Stripe continuation omitting expiration_at_ms with expired stored period ignores instead of retrying.
   expect(
@@ -453,23 +402,23 @@ test("continuation ignores expired stored period on rotated/item-only Stripe and
   });
 
   // Whitespace-only new_product_id on Play PRODUCT_CHANGE classifies as missing destination.
-  const playOrg = await registerPersonalOrg();
+  const playOrg = await registerLocalPersonalOrg();
   const playSub = `GPA.ws-${crypto.randomUUID()}`;
   await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: playOrg.user.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: now.getTime(),
-      expiration_at_ms: now.getTime() + 30 * 24 * 60 * 60 * 1_000,
-      id: crypto.randomUUID(),
-      original_transaction_id: playSub,
-      product_id: "sync_solo_monthly",
-      purchased_at_ms: now.getTime(),
-      store: "PLAY_STORE",
-      subscriber_attributes: { orgId: { value: playOrg.organizationId } },
-      type: "INITIAL_PURCHASE",
-    },
+    revenuecatPurchaseEvent(
+      {
+        appUserId: playOrg.user.userId,
+        at: now.getTime(),
+        organizationId: playOrg.organizationId,
+      },
+      {
+        entitlement_ids: ["sync"],
+        original_transaction_id: playSub,
+        product_id: "sync_solo_monthly",
+        store: "PLAY_STORE",
+      },
+    ),
     now,
   );
   expect(

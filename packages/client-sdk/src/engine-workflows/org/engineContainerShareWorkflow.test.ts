@@ -16,7 +16,7 @@ import {
 } from "../../data/principals/principalMutationJournalRecord";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
-import { answerTestOpenIdentity } from "../auth/engineKeyRotation.testFixtures";
+import { answerTestOpenIdentity } from "../auth/engineAuthWorkflow.testFixtures";
 import {
   closeEngineRootIdentityIfOpen,
   ensureEngineRootIdentity,

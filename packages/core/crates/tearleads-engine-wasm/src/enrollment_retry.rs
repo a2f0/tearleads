@@ -347,8 +347,10 @@ impl WasmSyncRuntime {
         }
     }
 
-    /// Advances a workflow by one answer. Returns its result once it ends, if a caller waits
-    /// for it.
+    /// Advances a workflow by one answer. Returns its result once it ends if a
+    /// caller waits for it, or when an engine-driven shared-org rotation run
+    /// finishes (so `SyncStatus.last_workflow_result` remains observable to
+    /// diagnostics and test harnesses such as `sharedRotationRuns.ts`).
     pub(crate) fn deliver_workflow<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -364,6 +366,8 @@ impl WasmSyncRuntime {
             self.deliver_open_enrollment(host, blob_encryption, op, response, effects);
         } else if self.personal_org_rotation.in_flight_workflow_id() == workflow_id {
             self.deliver_personal_org_rotation(host, blob_encryption, op, response, effects);
+        } else if self.shared_org_rotation.in_flight_workflow_id() == workflow_id {
+            return self.deliver_shared_org_rotation(host, blob_encryption, op, response, effects);
         } else {
             return self.deliver_remote_workflow(host, blob_encryption, op, response, effects);
         }
@@ -388,6 +392,11 @@ impl WasmSyncRuntime {
                     failure: RenewalFailure::Final,
                     now_ms,
                 });
+            } else {
+                self.personal_org_rotation.apply(
+                    crate::personal_org_rotation_retry::PersonalOrgRotationEvent::LocalCheckWanted,
+                );
+                self.note_shared_org_rotation_wanted(None, now_ms);
             }
         } else {
             let failure = classify_enrollment_failure(http_failure, result);
@@ -431,6 +440,7 @@ impl WasmSyncRuntime {
             self.session_renewal.in_flight_workflow_id(),
             self.enrollment_retry.in_flight_workflow_id(),
             self.personal_org_rotation.in_flight_workflow_id(),
+            self.shared_org_rotation.in_flight_workflow_id(),
         ];
         for workflow_id in own.into_iter().flatten() {
             self.driver.drop_remote_workflow(workflow_id);

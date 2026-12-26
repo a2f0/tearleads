@@ -16,6 +16,7 @@ use crate::remote_tape::RemoteWorkflowOpState;
 use crate::session_renewal::SessionEvent;
 use crate::sync_effects::{AttachmentSyncOpState, DocumentSyncOpState, PendingHttpOp};
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_runtime::shared_org_rotation_retry::SharedOrgRotationEvent;
 
 impl PendingHttpOp {
     /// Whether a live sync pass was abandoned while its request was in flight.
@@ -230,6 +231,14 @@ impl WasmSyncRuntime {
                 {
                     self.personal_org_rotation
                         .apply(PersonalOrgRotationEvent::Interrupted);
+                } else if self.shared_org_rotation.in_flight_workflow_id() == Some(op.workflow_id())
+                {
+                    let _ = self.apply_shared_org_rotation_event(
+                        SharedOrgRotationEvent::Interrupted {
+                            now_ms: host.now_ms(),
+                        },
+                        Some(effects),
+                    );
                 } else {
                     match *op {
                         RemoteWorkflowOpState::OrgReadModel(st) if st.background => {

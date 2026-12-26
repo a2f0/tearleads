@@ -181,6 +181,7 @@ impl WasmSyncRuntime {
                 push_invalidation_effect(effects, invalidate);
                 if !invalidate.is_empty() {
                     self.plan_organization_checks(host);
+                    self.note_shared_org_rotation_wanted(Some(st.organization_id), host.now_ms());
                 }
                 if is_bg { None } else { Some(result) }
             }

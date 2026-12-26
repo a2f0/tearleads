@@ -4,11 +4,10 @@ import {
   createMemoryBlobStore,
   type EngineClient,
   type EngineClientCommand,
-  type EngineClientCommandResult,
   type EngineWasmSyncStatus,
 } from "@tearleads/client-sdk";
 import { ORGANIZATION_ENGINE_SLICE_ID } from "@tearleads/core/engine-wasm";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import {
@@ -32,19 +31,6 @@ function mountOverEngine() {
     ...createFakeEngineClient({
       async dispatch(command) {
         dispatched.push(command);
-        if (command.method === "remoteOrgWorkflow") {
-          return {
-            kind: "syncStatus",
-            status: {
-              effects: [],
-              lastWorkflowResult: {
-                data: { rotatedGroupIds: [], status: "none" },
-                ok: true,
-                operation: "flushPersonalOrgRotation",
-              },
-            },
-          } as unknown as EngineClientCommandResult;
-        }
         throw new Error(`unexpected command: ${command.method}`);
       },
     }).client,
@@ -123,7 +109,7 @@ test("the app follows the engine's session renewals while its engine is ready", 
   expect(app.listeners.size).toBe(0);
 });
 
-test("the app looks at shared-organization keys when an organization changes", async () => {
+test("the app does not dispatch JS-side shared-organization rotation on org slice updates", async () => {
   const app = mountOverEngine();
   await app.report({
     authenticated: true,
@@ -142,17 +128,8 @@ test("the app looks at shared-organization keys when an organization changes", a
     realtimeState: "acknowledged",
   });
   app.emitSlice(ORGANIZATION_ENGINE_SLICE_ID);
-  await waitFor(() =>
-    expect(app.dispatched).toContainEqual(
-      expect.objectContaining({
-        input: expect.objectContaining({
-          includeAllMembers: true,
-          operation: "flushPersonalOrgRotation",
-          organizationId: "org-shared",
-          userId: "user-1",
-        }),
-        method: "remoteOrgWorkflow",
-      }),
-    ),
-  );
+  await Bun.sleep(20);
+  expect(
+    app.dispatched.filter((cmd) => cmd.method === "remoteOrgWorkflow"),
+  ).toEqual([]);
 });

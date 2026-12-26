@@ -1,6 +1,5 @@
 import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import {
-  bindEngineKeyRotation,
   bindEngineSessionRenewal,
   bindEngineSessionRoot,
 } from "@tearleads/client-sdk/engine-workflows";
@@ -18,6 +17,7 @@ import {
   openDeviceEngineClient,
   shellByClient,
 } from "./engineDeviceHost";
+import { TEST_SHARED_KEY_ROTATION_TIMING } from "./engineDeviceNativeStorage";
 import { createEngineOrganizationsFacade } from "./engineDeviceOrgFacade";
 import { setEngineSyncOnline } from "./engineDeviceSyncControl";
 import type {
@@ -26,16 +26,7 @@ import type {
 } from "./engineDeviceTypes";
 import { DeviceTransport } from "./transport";
 
-// Shorten idle shared-org key-rotation timers in opt-in key-rotation scenarios
-// while keeping `repeatMs` long (10 min) so periodic polling cannot mask
-// event-driven triggers.
-export const TEST_SHARED_KEY_ROTATION_TIMING = {
-  afterConnectMs: 50,
-  maxQuietWaitMs: 500,
-  maxRetryMs: 2_000,
-  minIntervalMs: 250,
-  repeatMs: 10 * 60_000,
-};
+export { TEST_SHARED_KEY_ROTATION_TIMING };
 
 function buildOverlayShell(
   shell: Tearleads,
@@ -88,12 +79,11 @@ function buildOverlayShell(
  */
 export function assembleEngineSdk(input: {
   readonly engine: EngineClient;
-  readonly fastKeyRotation?: boolean | undefined;
   readonly origin: string;
   readonly shell: Tearleads;
   readonly storage: EngineDeviceStorage;
 }): { readonly dispose: () => void; readonly sdk: Tearleads } {
-  const { engine, fastKeyRotation, origin, shell, storage } = input;
+  const { engine, origin, shell, storage } = input;
   const runtime = createEngineRuntimeFacade({ engine, origin, shell, storage });
   const workflowShell = buildOverlayShell(shell, { runtime });
   const deps: EngineAuthFacadeDeps = {
@@ -132,13 +122,6 @@ export function assembleEngineSdk(input: {
   const unbindRoot = bindEngineSessionRoot(engine, shell, {
     apiBaseUrl: origin,
   });
-  const unbindKeyRotation = bindEngineKeyRotation(
-    engine,
-    shell,
-    fastKeyRotation
-      ? { sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING }
-      : undefined,
-  );
 
   const unsubBilling = engine.onPaymentRequired?.((organizationId) =>
     shell.syncBillingGate.notifyPaymentRequired(organizationId),
@@ -146,7 +129,6 @@ export function assembleEngineSdk(input: {
 
   const dispose = () => {
     unsubBilling?.();
-    unbindKeyRotation();
     unbindRenewal();
     unbindRoot();
     unsubNetwork();
@@ -203,6 +185,7 @@ export async function openDeviceRuntime(input: {
       undefined,
       fastLaneBackoff,
       persistent,
+      fastKeyRotation,
     );
   let engine!: EngineClient;
   let shell!: Tearleads;
@@ -213,7 +196,6 @@ export async function openDeviceRuntime(input: {
     shellByClient.set(engine, shell);
     const { sdk } = assembleEngineSdk({
       engine,
-      fastKeyRotation,
       origin,
       shell,
       storage,

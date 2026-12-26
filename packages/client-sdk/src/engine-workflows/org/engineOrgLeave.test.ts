@@ -7,7 +7,7 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
-import { answerTestOpenIdentity } from "../auth/engineKeyRotation.testFixtures";
+import { answerTestOpenIdentity } from "../auth/engineAuthWorkflow.testFixtures";
 import * as remoteWorkflow from "../engineRemoteWorkflow";
 import { setEngineOrganizationLeaveRequested } from "./engineOrgQueries";
 import * as orgSigner from "./engineOrgSigner";
