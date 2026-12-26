@@ -59,6 +59,7 @@ pub struct DefaultSyncLaneExecutor {
     recovered_kek_log_epochs: StringMap<u32>,
     removed_slot_states: StringMap<StringMap<RemovedSlotDetachState>>,
     rejected_served_bindings: StringSet,
+    repair_check_documents: StringSet,
     pub(super) prefetched_doc_projections: StringMap<Value>,
     pub(super) verified_doc_projections: StringMap<Value>,
     pub(super) verified_container_projections: StringMap<Value>,
@@ -126,6 +127,7 @@ impl DefaultSyncLaneExecutor {
             recovered_kek_log_epochs: StringMap::new(),
             removed_slot_states: StringMap::new(),
             rejected_served_bindings: StringSet::new(),
+            repair_check_documents: StringSet::new(),
             prefetched_doc_projections: StringMap::new(),
             verified_doc_projections: StringMap::new(),
             verified_container_projections: StringMap::new(),
@@ -461,6 +463,14 @@ impl DefaultSyncLaneExecutor {
 
     pub(super) fn rejected_served_bindings_mut(&mut self) -> &mut StringSet {
         &mut self.rejected_served_bindings
+    }
+
+    pub(super) fn mark_repair_check_document(&mut self, document_id: &str) {
+        let _ = self.repair_check_documents.insert(document_id.to_owned());
+    }
+
+    pub(super) fn take_repair_check_document(&mut self, document_id: &str) -> bool {
+        self.repair_check_documents.remove(document_id)
     }
 
     pub(super) fn recovered_kek_log_epochs_mut(&mut self) -> &mut StringMap<u32> {

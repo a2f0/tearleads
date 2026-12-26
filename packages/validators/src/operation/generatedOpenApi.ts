@@ -545,6 +545,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/blobs/{blobId}/report-missing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report missing committed blob bytes
+         * @description Reports that a committed blob's object-store bytes appear missing (for example after a signed-URL `404`). The server checks read access through an active binding, verifies object-store absence before marking the blob row, and wakes authorized holders to upload and bind a replacement.
+         */
+        post: operations["blobs.bytes.reportMissing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/blobs/stages/multipart": {
         parameters: {
             query?: never;
@@ -2146,6 +2166,8 @@ export type components = {
             bindingId: string;
             blobId: string;
             blobKekTargets: components["schemas"]["BlobKekTargetsResponse"];
+            /** @description Present and true when the API has verified this bound blob's object-store bytes are missing and needs an authorized holder to upload and bind a replacement. */
+            bytesMissing?: boolean;
             contentKeyBundle: components["schemas"]["BlobContentKeyBundleResponse"];
             /** @description Document link-set manifest head the binding was made under. */
             documentManifestHash: string;
@@ -2603,6 +2625,8 @@ export type components = {
             currentAccessEpoch: number;
             /** @description Hash of the document's current link-set manifest. */
             currentAccessStateHash: string;
+            /** @description Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing. */
+            hasMissingBlobBytes?: boolean;
             id: string;
             /** @description How many updates the server holds for the document, read in the same snapshot as the row. */
             updateCount: number;
@@ -2621,6 +2645,8 @@ export type components = {
              * @enum {string}
              */
             effectiveAccessLevel: "admin" | "read" | "write";
+            /** @description Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing. */
+            hasMissingBlobBytes?: boolean;
             id: string;
             /** @description Containers the document is linked into. */
             linkedContainerIds: string[];
@@ -5231,6 +5257,7 @@ export type components = {
             bindingId: string;
             blobId: string;
             blobKekTargets: components["schemas"]["BlobKekTargetsResponse"];
+            bytesMissing?: boolean;
             contentKeyBundle: components["schemas"]["BlobContentKeyBundleResponse"];
             /** @description ISO-8601 timestamp when the attachment binding was detached. */
             detachedAt: string;
@@ -5344,6 +5371,15 @@ export type components = {
             rosterProfileDocumentId?: string;
             systemContainers: components["schemas"]["ContainerCreateWithMetadataDocumentResponse"][];
             userId: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** @description Confirms whether the server verified the blob's object-store bytes as missing. */
+        ReportMissingBlobBytesResponse: {
+            /** @description Committed blob id that was checked. */
+            blobId: string;
+            /** @description True when the object bytes are confirmed absent from object storage; false when they are present. */
+            bytesMissing: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -8494,6 +8530,82 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "blobs.bytes.reportMissing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                blobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportMissingBlobBytesResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFailureResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

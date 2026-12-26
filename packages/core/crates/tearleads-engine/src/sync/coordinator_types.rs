@@ -183,6 +183,10 @@ where
         document_id: &str,
         now_iso: &str,
     ) -> Result<(), SyncError>;
+
+    /// Hints that the next `sync_attachments` pass for `document_id` should
+    /// check active bindings for `bytesMissing: true` holder-side repair.
+    fn mark_attachment_repair(&mut self, _document_id: &str) {}
 }
 
 /// Summary of one deterministic [`super::coordinator::SyncEngine::step`] tick.

@@ -1,0 +1,173 @@
+import type {
+  ApiDatabase,
+  DatabaseTransaction,
+} from "@tearleads/api-shared/postgres";
+import {
+  accessManifestDocumentLinkProjection,
+  accessManifestHeads,
+  attachmentBindings,
+  blobs,
+} from "@tearleads/api-shared/schema";
+import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { uniqueSortedStrings } from "../../utils/array";
+import { resolveMissingContainerAncestorPaths } from "../containers/containerAncestorPaths";
+import { touchDocumentAndLinkedContainers } from "../documents/mutations/shared/documentRows";
+
+const MISSING_BLOB_RENOTIFY_INTERVAL_MS = 5_000;
+
+export interface MissingBlobRepairNotification {
+  readonly containerIds: readonly string[];
+  readonly containerPaths: Readonly<Record<string, readonly string[]>>;
+  readonly documentId: string;
+}
+
+async function loadDocumentContainers(
+  tx: DatabaseTransaction,
+  documentIds: readonly string[],
+) {
+  const linkRows = await tx
+    .select({
+      containerId: accessManifestDocumentLinkProjection.containerId,
+      documentId: accessManifestHeads.objectId,
+    })
+    .from(accessManifestHeads)
+    .innerJoin(
+      accessManifestDocumentLinkProjection,
+      and(
+        eq(
+          accessManifestDocumentLinkProjection.manifestHash,
+          accessManifestHeads.manifestHash,
+        ),
+        eq(
+          accessManifestDocumentLinkProjection.documentId,
+          accessManifestHeads.objectId,
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(accessManifestHeads.objectKind, "document"),
+        inArray(accessManifestHeads.objectId, documentIds),
+      ),
+    );
+  const containersByDocumentId = new Map<string, string[]>();
+  const allContainerIds = new Set<string>();
+  for (const row of linkRows) {
+    const existing = containersByDocumentId.get(row.documentId) ?? [];
+    existing.push(row.containerId);
+    containersByDocumentId.set(row.documentId, existing);
+    allContainerIds.add(row.containerId);
+  }
+  return {
+    allContainerIds: uniqueSortedStrings([...allContainerIds]),
+    containersByDocumentId,
+  };
+}
+
+async function touchAndBuildNotifications(
+  tx: DatabaseTransaction,
+  documentIds: readonly string[],
+  now: Date,
+): Promise<readonly MissingBlobRepairNotification[]> {
+  const { allContainerIds, containersByDocumentId } =
+    await loadDocumentContainers(tx, documentIds);
+  if (allContainerIds.length === 0) {
+    return [];
+  }
+  const ancestorPaths = await resolveMissingContainerAncestorPaths({
+    containerIds: allContainerIds,
+    executor: tx,
+  });
+  const notifications: MissingBlobRepairNotification[] = [];
+  for (const documentId of documentIds) {
+    const linkedContainerIds = uniqueSortedStrings(
+      containersByDocumentId.get(documentId) ?? [],
+    );
+    if (linkedContainerIds.length === 0) continue;
+    await touchDocumentAndLinkedContainers(tx, {
+      documentId,
+      linkedContainerIds,
+      updatedAt: now,
+    });
+    const containerPaths: Record<string, readonly string[]> = {};
+    for (const containerId of linkedContainerIds) {
+      const path = ancestorPaths[containerId];
+      if (path) containerPaths[containerId] = path;
+    }
+    notifications.push({
+      containerIds: linkedContainerIds,
+      containerPaths,
+      documentId,
+    });
+  }
+  return notifications;
+}
+
+/**
+ * Records that a committed blob's object-store bytes were verified absent and
+ * touches every actively bound document (plus its linked containers) so both
+ * online holders (via realtime wakeup) and offline/reconnecting holders (via
+ * incremental container document listings) discover the repair need.
+ *
+ * Throttles re-notification to at most once per `renotifyAfterMs` per blob so
+ * repeated 409/report calls cannot storm writes or realtime fan-out.
+ */
+export async function runMarkBlobBytesMissingWorkflow(
+  db: ApiDatabase,
+  blobId: string,
+  options: { readonly renotifyAfterMs?: number } = {},
+): Promise<readonly MissingBlobRepairNotification[]> {
+  const now = new Date();
+  const cutoff = new Date(
+    now.getTime() -
+      (options.renotifyAfterMs ?? MISSING_BLOB_RENOTIFY_INTERVAL_MS),
+  );
+
+  return db.transaction(async (tx) => {
+    const activeBindings = await tx
+      .select({ documentId: attachmentBindings.documentId })
+      .from(attachmentBindings)
+      .where(
+        and(
+          eq(attachmentBindings.blobId, blobId),
+          isNull(attachmentBindings.detachedAt),
+        ),
+      );
+    const documentIds = uniqueSortedStrings(
+      activeBindings.map((row) => row.documentId),
+    );
+    if (documentIds.length === 0) {
+      return [];
+    }
+
+    const [marked] = await tx
+      .update(blobs)
+      .set({ bytesMissingAt: now })
+      .where(
+        and(
+          eq(blobs.id, blobId),
+          or(isNull(blobs.bytesMissingAt), lt(blobs.bytesMissingAt, cutoff)),
+        ),
+      )
+      .returning({ id: blobs.id });
+    if (!marked) {
+      return [];
+    }
+
+    return touchAndBuildNotifications(tx, documentIds, now);
+  });
+}
+
+/**
+ * Clears `bytesMissingAt` once object-store bytes for `blobId` are observed
+ * present again.
+ */
+export async function runClearBlobBytesMissingWorkflow(
+  db: ApiDatabase,
+  blobId: string,
+): Promise<void> {
+  await db
+    .update(blobs)
+    .set({ bytesMissingAt: null })
+    .where(and(eq(blobs.id, blobId), isNotNull(blobs.bytesMissingAt)));
+}

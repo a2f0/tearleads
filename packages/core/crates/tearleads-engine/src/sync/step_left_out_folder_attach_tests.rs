@@ -47,6 +47,7 @@ pub(super) fn upload_in_progress(
     ActiveAttachmentUpload {
         pending,
         expected_binding_id: None,
+        is_repair: false,
         raw_plain: Zeroizing::new(payload.to_vec()),
         plaintext_sha256: plan.plaintext_sha256.clone(),
         content_key: Zeroizing::new([0x77_u8; 32]),

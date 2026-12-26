@@ -85,6 +85,7 @@ export async function resolveRecoverableDocumentBlobAccess(input: {
     .select({
       blobId: blobs.id,
       byteLength: blobs.byteLength,
+      bytesMissingAt: blobs.bytesMissingAt,
       sha256: blobs.sha256,
       storageKey: blobs.storageKey,
     })

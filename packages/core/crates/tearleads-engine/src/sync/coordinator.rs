@@ -51,6 +51,7 @@ pub struct SyncEngine {
     pub(super) purge_hint_document_ids: StringSet,
     pub(super) attempted_fenced_root_fallbacks: StringMap<i64>,
     pub(super) restored_document_lane_ids: StringSet,
+    pub(super) attachment_repair_document_ids: StringSet,
     pub(super) restoration_pace: RestorationPace,
     pub(super) tree_ready: bool,
 }
@@ -85,6 +86,7 @@ impl SyncEngine {
             purge_hint_document_ids: StringSet::new(),
             attempted_fenced_root_fallbacks: StringMap::new(),
             restored_document_lane_ids: StringSet::new(),
+            attachment_repair_document_ids: StringSet::new(),
             restoration_pace: RestorationPace::default(),
             tree_ready: false,
         }

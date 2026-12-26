@@ -339,6 +339,10 @@
           "blobKekTargets": {
             "$ref": "#/components/schemas/BlobKekTargetsResponse"
           },
+          "bytesMissing": {
+            "type": "boolean",
+            "description": "Present and true when the API has verified this bound blob's object-store bytes are missing and needs an authorized holder to upload and bind a replacement."
+          },
           "contentKeyBundle": {
             "$ref": "#/components/schemas/BlobContentKeyBundleResponse"
           },
@@ -1696,6 +1700,10 @@
             "minLength": 1,
             "description": "Hash of the document's current link-set manifest."
           },
+          "hasMissingBlobBytes": {
+            "type": "boolean",
+            "description": "Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing."
+          },
           "id": {
             "type": "string"
           },
@@ -1740,6 +1748,10 @@
               "write"
             ],
             "description": "The caller's access, derived from signed grants along the linked container paths."
+          },
+          "hasMissingBlobBytes": {
+            "type": "boolean",
+            "description": "Present and true when at least one active attachment binding on this document references a blob whose object-store bytes were verified missing."
           },
           "id": {
             "type": "string"
@@ -11579,6 +11591,9 @@
           "blobKekTargets": {
             "$ref": "#/components/schemas/BlobKekTargetsResponse"
           },
+          "bytesMissing": {
+            "type": "boolean"
+          },
           "contentKeyBundle": {
             "$ref": "#/components/schemas/BlobContentKeyBundleResponse"
           },
@@ -11976,6 +11991,26 @@
         ],
         "additionalProperties": {},
         "description": "Acknowledges a registration by the ids and hashes of what it created, plus a sign-in challenge."
+      },
+      "ReportMissingBlobBytesResponse": {
+        "type": "object",
+        "properties": {
+          "blobId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Committed blob id that was checked."
+          },
+          "bytesMissing": {
+            "type": "boolean",
+            "description": "True when the object bytes are confirmed absent from object storage; false when they are present."
+          }
+        },
+        "required": [
+          "blobId",
+          "bytesMissing"
+        ],
+        "additionalProperties": {},
+        "description": "Confirms whether the server verified the blob's object-store bytes as missing."
       },
       "RevenueCatIncomingWebhookEvent": {
         "anyOf": [
@@ -19577,6 +19612,106 @@
               }
             },
             "description": "Conflict"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/blobs/{blobId}/report-missing": {
+      "post": {
+        "operationId": "blobs.bytes.reportMissing",
+        "summary": "Report missing committed blob bytes",
+        "description": "Reports that a committed blob's object-store bytes appear missing (for example after a signed-URL `404`). The server checks read access through an active binding, verifies object-store absence before marking the blob row, and wakes authorized holders to upload and bind a replacement.",
+        "tags": [
+          "Blobs"
+        ],
+        "parameters": [
+          {
+            "explode": false,
+            "in": "path",
+            "name": "blobId",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+              "type": "string"
+            },
+            "style": "simple"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportMissingBlobBytesResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionFailureResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "500": {
             "content": {

@@ -125,6 +125,7 @@ const blobAttachmentSummaryShape = {
   bindingId: z.string(),
   blobId: z.string(),
   blobKekTargets: BlobKekTargetsResponseSchema,
+  bytesMissing: z.boolean().optional(),
   contentKeyBundle: BlobContentKeyBundleResponseSchema,
   documentManifestHash: z.string(),
   previousBindingId: z.string().nullable(),
@@ -162,6 +163,15 @@ export const ListRecoverableDocumentAttachmentsResponseSchema = arraySchema(
 
 export type ListRecoverableDocumentAttachmentsResponse = z.infer<
   typeof ListRecoverableDocumentAttachmentsResponseSchema
+>;
+
+export const ReportMissingBlobBytesResponseSchema = loosePlainObject({
+  blobId: nonEmptyStringSchema,
+  bytesMissing: z.boolean(),
+});
+
+export type ReportMissingBlobBytesResponse = z.infer<
+  typeof ReportMissingBlobBytesResponseSchema
 >;
 
 /**

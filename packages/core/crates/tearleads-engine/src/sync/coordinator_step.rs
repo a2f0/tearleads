@@ -355,8 +355,7 @@ impl SyncEngine {
                 }
             }
         }
-        self.record_purge_hints(&effects.purge_hint_document_ids);
-        Ok(())
+        self.apply_post_sync_realtime_effects(storage, &app_kind, effects)
     }
 
     /// Updates cached un-clearable fenced fallback generations from a completed root crawl.

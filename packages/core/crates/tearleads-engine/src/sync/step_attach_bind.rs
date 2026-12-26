@@ -14,6 +14,9 @@ use super::attachments::{
     verify_self_authored_adopted_binding,
 };
 use super::error::find_header;
+use super::step_attach_repair::{
+    is_concurrent_repair_conflict, persist_repaired_attachment_projection,
+};
 use super::step_attach_stage::{ActiveAttachmentUpload, build_part_put_request};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, decode_step_json_response, decode_step_raw_response,
@@ -36,13 +39,15 @@ pub(super) fn activate_stage_for_upload<P: StepPorts>(
     active: &mut ActiveAttachmentUpload,
     stage: MultipartStageStatusWire,
 ) -> Result<StageActivation, SyncError> {
-    if !persist_stage_id(
-        deps.storage,
-        &mut active.pending,
-        &active.plan.blob_id,
-        active.plan.layout.transport_part_size,
-        &stage.stage_id,
-    )? {
+    if !active.is_repair
+        && !persist_stage_id(
+            deps.storage,
+            &mut active.pending,
+            &active.plan.blob_id,
+            active.plan.layout.transport_part_size,
+            &stage.stage_id,
+        )?
+    {
         return Ok(StageActivation::SkipDeleted);
     }
     let completed = stage.completed;
@@ -109,14 +114,21 @@ pub(super) fn settle_bind_post_response<P: StepPorts>(
         Ok(resp) => {
             let ack = parse_blob_attachment_bind_ack(&resp)?;
             assert_bind_ack_matches(&ack, prepared)?;
-            let _ = persist_bound_attachment(
-                deps.storage,
-                &active.pending,
-                &active.plan.blob_id,
-                active.plan.plaintext_byte_length,
-                &active.plaintext_sha256,
-                deps.env.now_iso,
-            )?;
+            if active.is_repair {
+                persist_repaired_attachment_projection(deps, active)?;
+            } else {
+                let _ = persist_bound_attachment(
+                    deps.storage,
+                    &active.pending,
+                    &active.plan.blob_id,
+                    active.plan.plaintext_byte_length,
+                    &active.plaintext_sha256,
+                    deps.env.now_iso,
+                )?;
+            }
+            Ok(BindPostOutcome::Bound)
+        }
+        Err(ref err) if active.is_repair && is_concurrent_repair_conflict(err) => {
             Ok(BindPostOutcome::Bound)
         }
         Err(ref err) if is_attachment_access_state_stale(err) => {

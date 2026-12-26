@@ -92,6 +92,7 @@ impl Note {
             current_access_state_hash: Self::hash_of(head).to_owned(),
             effective_access_level: "admin".to_owned(),
             update_count: 0,
+            has_missing_blob_bytes: false,
             created_at: after(0),
             updated_at: after(0),
         }

@@ -8,12 +8,7 @@ use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
-use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::documents::{
-    BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, get_document, set_document_sync_failure,
-};
-use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
@@ -25,6 +20,7 @@ use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
 pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
 use super::step_attach_refused::{AttachWriteCheck, DetachAfterPrune};
+use super::step_attach_repair::{RepairAttachmentTask, mark_repair_tasks_attempted};
 use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome};
 use super::step_doc_refused::has_refused_pending_attachments;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -88,7 +84,10 @@ pub struct AttachmentSyncStepMachine {
     pub(super) warmed_users: StringSet,
     download_limits: HydrateDownloadLimits,
     pub(super) outgoing: OutgoingWrites,
-    completed_downloads: Vec<HydratedAttachmentDownload>,
+    pub(super) hydrate_only: bool,
+    pub(super) check_repair: bool,
+    pub(super) pending_repairs: Vec<RepairAttachmentTask>,
+    pub(super) completed_downloads: Vec<HydratedAttachmentDownload>,
     pub(super) phase: AttachPhase,
 }
 
@@ -111,9 +110,25 @@ impl AttachmentSyncStepMachine {
             warmed_users: StringSet::new(),
             download_limits: HydrateDownloadLimits::default(),
             outgoing: OutgoingWrites::Send,
+            hydrate_only: false,
+            check_repair: false,
+            pending_repairs: Vec::new(),
             completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
+    }
+
+    /// Enables holder-side missing-blob repair inspection during hydration.
+    #[must_use]
+    pub const fn with_check_repair(mut self, check_repair: bool) -> Self {
+        self.check_repair = check_repair;
+        self
+    }
+
+    /// True if a repair check was requested and has not yet settled cleanly.
+    #[must_use]
+    pub fn needs_repair_retry(&self) -> bool {
+        self.check_repair || !self.pending_repairs.is_empty()
     }
 
     /// Whether this pass left files behind that wait for a move or for the user.
@@ -127,33 +142,29 @@ impl AttachmentSyncStepMachine {
         std::mem::take(&mut self.completed_downloads)
     }
 
-    /// Configures read-only hydration mode: skips pending local attachment
-    /// uploads and removed-slot detaches so read/backup commands only download
-    /// missing remote blobs.
+    /// Configures read-only hydration mode (skips uploads, detaches, and repair).
     #[must_use]
     pub const fn with_hydrate_only(mut self, hydrate_only: bool) -> Self {
+        self.hydrate_only = hydrate_only;
         self.outgoing = OutgoingWrites::read_only(hydrate_only);
         self
     }
 
-    /// Configures the upper bound in bytes for total downloaded blob size on
-    /// constrained hosts (e.g. browser OPFS `256 MiB` blob limit).
+    /// Configures total downloaded blob size cap for constrained hosts.
     #[must_use]
     pub const fn with_max_download_bytes(mut self, max_bytes: u64) -> Self {
         self.download_limits.max_download_bytes = Some(max_bytes);
         self
     }
 
-    /// Configures the upper bound in bytes for unranged single-GET API blob
-    /// downloads (e.g. `GET /blobs/{id}/bytes` across the WASM HTTP bridge).
+    /// Configures single-GET API blob download cap across the HTTP bridge.
     #[must_use]
     pub const fn with_max_unranged_download_bytes(mut self, max_bytes: u64) -> Self {
         self.download_limits.unranged_byte_cap = Some(max_bytes);
         self
     }
 
-    /// Configures the per-request byte chunk size for HTTP `Range` downloads
-    /// from signed object-storage URLs (defaults to `8 MiB`).
+    /// Configures per-request `Range` chunk size for signed object-storage URLs.
     #[must_use]
     pub const fn with_range_chunk_bytes(mut self, chunk_bytes: u64) -> Self {
         self.download_limits.range_chunk_bytes = if chunk_bytes == 0 { 1 } else { chunk_bytes };
@@ -163,8 +174,7 @@ impl AttachmentSyncStepMachine {
     /// Advances the machine until the next HTTP boundary or completion.
     ///
     /// # Errors
-    /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
-    /// crypto failure, blob I/O error, or SQLite error.
+    /// Returns [`SyncError`] on purge, verification, HTTP, crypto, blob, or SQLite failure.
     pub fn step<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -253,47 +263,17 @@ impl AttachmentSyncStepMachine {
         after_error: Option<Box<SyncError>>,
     ) -> AttachPhase {
         AttachPhase::HydrateMissing {
-            sub: Box::new(HydrateAttachmentsStep::new(
-                self.local_id.clone(),
-                self.document_id.clone(),
-                doc_projection,
-                self.download_limits,
-            )),
+            sub: Box::new(
+                HydrateAttachmentsStep::new(
+                    self.local_id.clone(),
+                    self.document_id.clone(),
+                    doc_projection,
+                    self.download_limits,
+                )
+                .with_check_repair(self.check_repair && !self.hydrate_only),
+            ),
             after_error,
         }
-    }
-
-    fn finish_hydrate_missing<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        downloads: Vec<HydratedAttachmentDownload>,
-        missing_blob_message: Option<String>,
-    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        self.completed_downloads.extend(downloads);
-        let app_kind = deps.exec.default_app_kind().to_owned();
-        if self.outgoing == OutgoingWrites::Send
-            && list_pending_attachments(deps.storage, &self.local_id)?.is_empty()
-            && !has_queued_history_updates(deps.storage, &app_kind, &self.local_id)?
-            && get_document(deps.storage, &app_kind, &self.local_id)?
-                .is_some_and(|note| note.sync_failure.is_write_access_denied())
-        {
-            let next_failure = missing_blob_message.map_or(DocumentSyncFailure::None, |message| {
-                DocumentSyncFailure::Failed {
-                    code: Some(BLOB_BYTES_MISSING_REFUSAL_CODE.to_owned()),
-                    message,
-                    attempted_at: deps.env.now_iso.to_owned(),
-                }
-            });
-            let _ = set_document_sync_failure(
-                deps.storage,
-                &app_kind,
-                &self.local_id,
-                &next_failure,
-                deps.env.now_iso,
-            )?;
-        }
-        deps.exec.stats_mut().incr_attachment_sync();
-        Ok(Some(SyncStepProgress::Done(())))
     }
 
     fn step_hydrate_missing<P: StepPorts>(
@@ -311,10 +291,22 @@ impl AttachmentSyncStepMachine {
             Ok(SyncStepProgress::Done(())) => {
                 let downloads = sub.take_completed_downloads();
                 let missing_blob_message = sub.take_missing_blob_bytes_message();
+                let repair_tasks = sub.take_repair_tasks();
                 if let Some(err) = after_error {
                     self.completed_downloads.extend(downloads);
                     return Err(*err);
                 }
+                if !self.hydrate_only && !repair_tasks.is_empty() {
+                    self.completed_downloads.extend(downloads);
+                    mark_repair_tasks_attempted(deps, &repair_tasks);
+                    self.check_repair = false;
+                    self.pending_repairs = repair_tasks;
+                    self.phase = AttachPhase::CheckWriteAccess(Box::new(
+                        AttachWriteCheck::for_repair(self.document_id.clone()),
+                    ));
+                    return Ok(None);
+                }
+                self.check_repair = false;
                 self.finish_hydrate_missing(deps, downloads, missing_blob_message)
             }
             Err(err) => {
@@ -411,10 +403,19 @@ impl AttachmentSyncStepMachine {
             }
             AttachPhase::RepairAncestors(sub) => self.step_repair_ancestors(deps, sub, incoming),
             AttachPhase::UploadPending(mut sub) => {
+                let is_repair = sub.is_repair_mode();
                 match sub.step(deps, incoming, &mut self.warmed_users) {
                     Ok(SyncStepProgress::NeedHttp(req)) => {
                         self.phase = AttachPhase::UploadPending(sub);
                         Ok(Some(SyncStepProgress::NeedHttp(req)))
+                    }
+                    Ok(SyncStepProgress::Done(_)) if is_repair => {
+                        deps.exec.stats_mut().incr_attachment_sync();
+                        Ok(Some(SyncStepProgress::Done(())))
+                    }
+                    Err(err) if is_repair && is_forbidden_error(&err) => {
+                        deps.exec.stats_mut().incr_attachment_sync();
+                        Ok(Some(SyncStepProgress::Done(())))
                     }
                     Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(proj))) => {
                         self.check_refreshed_projection(proj);

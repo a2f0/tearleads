@@ -13,14 +13,15 @@ use tearleads_client::subsystems::documents::{
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::attachments::{
-    AttachmentEventSignInput, AttachmentEventSigner, BlobAttachmentSummaryWire,
-    MAX_ACCESS_STATE_REFRESHES, is_attachment_access_state_stale, is_attachment_document_changed,
+    AttachmentEventSignInput, BlobAttachmentSummaryWire, MAX_ACCESS_STATE_REFRESHES,
+    is_attachment_access_state_stale, is_attachment_document_changed,
     parse_document_attachments_list, sign_blob_attachment_detach_event,
     verify_blob_attachment_detach_ack,
 };
 use super::document_write::random_uuid_v4;
 use super::executor_attach_detach::persist_detach_sighting_writes;
 use super::executor_keys::build_attachment_access_material;
+use super::step_attach_stage::{attachment_event_signer, build_list_attachments_request};
 use super::step_doc_refused::may_write_with_complete_links;
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -314,13 +315,7 @@ impl DetachRemovedSlotsStep {
             DetachMode::Write { access, .. } => access.organization_id.clone(),
             DetachMode::PruneOnly { .. } | DetachMode::AccessLost => String::new(),
         };
-        validate_path_segment(&self.document_id, "documentId")?;
-        let req = deps.env.build_json_request(
-            HttpMethod::Get,
-            &format!("/documents/{}/attachments", self.document_id),
-            None,
-            true,
-        )?;
+        let req = build_list_attachments_request(deps, &self.document_id)?;
         self.phase = DetachPhase::AwaitBindings(Box::new(DetachWorkState {
             app_kind,
             vv: document.vv,
@@ -421,13 +416,7 @@ impl DetachRemovedSlotsStep {
             ));
         };
         let event_id = random_uuid_v4(deps.rng)?;
-        let author = deps.exec.author();
-        let signer = AttachmentEventSigner {
-            signer_user_id: &author.signer_user_id,
-            signer_device_id: &author.signer_device_id,
-            signer_public_key: &author.signer_public_key,
-            signer_secret_key: &author.signer_secret_key,
-        };
+        let signer = attachment_event_signer(deps.exec.author());
         let signed_ev = sign_blob_attachment_detach_event(
             deps.rng,
             &signer,

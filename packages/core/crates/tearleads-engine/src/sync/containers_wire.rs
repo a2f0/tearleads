@@ -51,15 +51,7 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
                 .as_ref()
                 .map_or(Value::Null, |p| Value::String(p.clone())),
         );
-        obj.insert(
-            "watermark".to_owned(),
-            lane.watermark
-                .as_ref()
-                .map_or(Value::Null, SyncWatermarkWire::to_json),
-        );
-        if let Some(lim) = lane.limit {
-            obj.insert("limit".to_owned(), serde_json::Value::from(lim));
-        }
+        insert_lane_paging(&mut obj, lane.watermark.as_ref(), lane.limit);
         if lane.ids_only {
             obj.insert("idsOnly".to_owned(), Value::Bool(true));
         }
@@ -158,15 +150,7 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
             "containerId".to_owned(),
             Value::String(lane.container_id.clone()),
         );
-        obj.insert(
-            "watermark".to_owned(),
-            lane.watermark
-                .as_ref()
-                .map_or(Value::Null, SyncWatermarkWire::to_json),
-        );
-        if let Some(lim) = lane.limit {
-            obj.insert("limit".to_owned(), serde_json::Value::from(lim));
-        }
+        insert_lane_paging(&mut obj, lane.watermark.as_ref(), lane.limit);
         if lane.heads_only {
             obj.insert("headsOnly".to_owned(), Value::Bool(true));
         }
@@ -402,6 +386,10 @@ fn parse_document_page(
                 .to_owned(),
             linked_container_ids: linked,
             update_count: req_non_negative_i64(item, "updateCount", "doc summary")?,
+            has_missing_blob_bytes: item
+                .get("hasMissingBlobBytes")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             created_at: req_str(item, "createdAt", "doc summary")?.to_owned(),
             updated_at: req_str(item, "updatedAt", "doc summary")?.to_owned(),
         });
@@ -419,6 +407,10 @@ fn parse_document_page(
                     current_access_state_hash: req_str(h, "currentAccessStateHash", "doc head")?
                         .to_owned(),
                     update_count: req_non_negative_i64(h, "updateCount", "doc head")?,
+                    has_missing_blob_bytes: h
+                        .get("hasMissingBlobBytes")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                 });
             }
             Some(out)
@@ -487,4 +479,18 @@ fn req_non_negative_i64(val: &Value, field: &str, label: &str) -> Result<i64, Sy
         .and_then(Value::as_i64)
         .filter(|&n| n >= 0)
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing non-negative integer {field}")))
+}
+
+fn insert_lane_paging(
+    obj: &mut Map<String, Value>,
+    watermark: Option<&SyncWatermarkWire>,
+    limit: Option<u32>,
+) {
+    obj.insert(
+        "watermark".to_owned(),
+        watermark.map_or(Value::Null, SyncWatermarkWire::to_json),
+    );
+    if let Some(lim) = limit {
+        obj.insert("limit".to_owned(), serde_json::Value::from(lim));
+    }
 }

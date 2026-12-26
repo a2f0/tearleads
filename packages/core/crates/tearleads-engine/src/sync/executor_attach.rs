@@ -38,7 +38,9 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut machine = AttachmentSyncStepMachine::new(local_id, document_id);
+    let check_repair = exec.take_repair_check_document(document_id);
+    let mut machine =
+        AttachmentSyncStepMachine::new(local_id, document_id).with_check_repair(check_repair);
     run_step_machine_blocking_with_blobs(
         exec,
         storage,

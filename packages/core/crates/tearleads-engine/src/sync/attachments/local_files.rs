@@ -216,6 +216,16 @@ pub(crate) fn missing_blob_binding_key(
     format!("missing\0{slot_id}\0{binding_id}\0{content_sha256}")
 }
 
+/// Key recording that this session already attempted holder-side repair for a
+/// specific broken binding so a buggy or dishonest API cannot trigger a loop.
+pub(crate) fn repair_attempted_binding_key(
+    slot_id: &str,
+    binding_id: &str,
+    content_sha256: &str,
+) -> String {
+    format!("repaired\0{slot_id}\0{binding_id}\0{content_sha256}")
+}
+
 /// Lets the next pass fetch the lost files of one note once more.
 pub(crate) fn forget_fetched_again(fetched_again: &mut StringSet, local_id: &str) {
     let prefix = lost_file_prefix(local_id);

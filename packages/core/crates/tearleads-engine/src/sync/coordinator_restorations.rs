@@ -6,17 +6,20 @@
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketPort,
 };
-use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::{find_document_by_server_id, get_document};
 
 use crate::blobs::BlobStorePort;
 
 use super::step_container_restore::{ContainerRestorationOutcome, RestorationResult};
+use crate::sync::SyncError;
 use crate::sync::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::coordinator::SyncEngine;
 #[cfg(target_arch = "wasm32")]
 use crate::sync::coordinator_lanes::{DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS};
 use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
 use crate::sync::coordinator_types::SyncEngineDeps;
+use crate::sync::realtime::RealtimeEffects;
 
 impl SyncLaneScheduler {
     /// `(base_ms, max_ms)` local backoff bounds (`(2_000, 60_000)` on `wasm32`).
@@ -142,6 +145,96 @@ impl SyncEngine {
                 lane.wake();
             }
         }
+    }
+
+    pub(in crate::sync) fn request_corrected_name<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        container_id: &str,
+        document_id: &str,
+    ) -> Result<(), SyncError> {
+        let signed_id = get_container(storage, container_id)?
+            .and_then(|folder| folder.metadata_document_id)
+            .filter(|signed_id| signed_id != document_id);
+        if let Some(signed_id) = signed_id {
+            self.request_metadata_document_sync(container_id.to_owned(), signed_id);
+        }
+        Ok(())
+    }
+
+    pub(in crate::sync) fn request_listed_followups(&mut self, outcome: &ParentLaneCrawlOutcome) {
+        if !outcome.hydrated_container_ids.is_empty() {
+            self.replay_parked_lanes();
+        }
+        for cid in &outcome.hydrated_container_ids {
+            self.request_document_lane_crawl(cid.clone());
+        }
+        for cid in &outcome.roster_profile_admin_promoted_ids {
+            self.request_document_lane_crawl(cid.clone());
+        }
+        if outcome.owes_restoration {
+            self.request_container_restorations();
+        }
+    }
+
+    /// Takes and clears whether `document_id` owes a holder-side missing-blob
+    /// repair check on its next `AttachmentSync` pass.
+    pub fn take_attachment_repair_check(&mut self, document_id: &str) -> bool {
+        self.attachment_repair_document_ids.remove(document_id)
+    }
+
+    /// Marks `document_id` as owing a holder-side missing-blob repair check on
+    /// its next `AttachmentSync` pass (used when a repair pass fails transiently).
+    pub fn mark_attachment_repair_check(&mut self, document_id: String) {
+        self.attachment_repair_document_ids.insert(document_id);
+    }
+
+    /// Enqueues `AttachmentSync` with holder-side missing-blob repair checks
+    /// for locally known documents flagged by a container document listing.
+    pub fn enqueue_attachment_repair_followups<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        repair_doc_ids: &[String],
+    ) {
+        for doc_id in repair_doc_ids {
+            if let Ok(Some(doc)) = find_document_by_server_id(storage, app_kind, doc_id) {
+                self.attachment_repair_document_ids.insert(doc_id.clone());
+                self.wake_lane(&format!("blob:{doc_id}"));
+                self.request_attachment_sync(doc.local_id, doc_id.clone());
+            }
+        }
+    }
+
+    pub(in crate::sync) fn apply_post_sync_realtime_effects<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        effects: &RealtimeEffects,
+    ) -> Result<(), SyncError> {
+        for doc_id in &effects.repair_attachment_document_ids {
+            if let Some(doc) = find_document_by_server_id(storage, app_kind, doc_id)? {
+                self.attachment_repair_document_ids
+                    .insert(doc_id.to_owned());
+                self.wake_lane(&format!("blob:{doc_id}"));
+                self.request_attachment_sync(doc.local_id, doc_id.to_owned());
+            } else if let Some(cids) = effects.sync_document_containers.get(doc_id) {
+                for cid in cids {
+                    self.request_document_lane_crawl(cid.to_owned());
+                }
+            }
+        }
+        for doc_id in &effects.attachment_changed_document_ids {
+            if let Some(doc) = find_document_by_server_id(storage, app_kind, doc_id)?
+                && get_document(storage, app_kind, &doc.local_id)?
+                    .is_some_and(|row| row.sync_failure.is_blob_bytes_missing())
+            {
+                self.wake_lane(&format!("blob:{doc_id}"));
+                self.request_attachment_sync(doc.local_id, doc_id.to_owned());
+            }
+        }
+        self.record_purge_hints(&effects.purge_hint_document_ids);
+        Ok(())
     }
 
     /// Enqueues follow-up document sync lanes after a container document-lane

@@ -30,6 +30,8 @@ export {
   MultipartBlobStageStatusResponseSchema,
   type RecoverableBlobAttachmentSummary,
   RecoverableBlobAttachmentSummarySchema,
+  type ReportMissingBlobBytesResponse,
+  ReportMissingBlobBytesResponseSchema,
   type UploadMultipartBlobPartResponse,
   UploadMultipartBlobPartResponseSchema,
 } from "../blob";

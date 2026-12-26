@@ -1,0 +1,2 @@
+ALTER TABLE "blobs" ADD COLUMN "bytes_missing_at" timestamp;--> statement-breakpoint
+CREATE INDEX "blobs_bytes_missing_at_idx" ON "blobs" USING btree ("bytes_missing_at") WHERE "blobs"."bytes_missing_at" is not null;

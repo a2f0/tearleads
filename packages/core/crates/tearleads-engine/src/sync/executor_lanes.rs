@@ -114,4 +114,8 @@ where
             now_iso,
         )
     }
+
+    fn mark_attachment_repair(&mut self, document_id: &str) {
+        self.mark_repair_check_document(document_id);
+    }
 }

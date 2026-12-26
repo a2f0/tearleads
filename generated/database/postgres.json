@@ -31,7 +31,8 @@
     "0026_document_content_key_bundles",
     "0027_drop_document_rotation_baselines",
     "0028_operator_organization",
-    "0029_widen_blob_byte_length"
+    "0029_widen_blob_byte_length",
+    "0030_blob_bytes_missing_at"
   ],
   "tables": [
     {
@@ -1848,6 +1849,16 @@
           "unique": false,
           "enumValues": null,
           "description": "Most recent failed live-state reclaim attempt. This\nplaces corrupt work in a retry class with reserved batch capacity without\nchanging the lifecycle-defining `dereferencedAt`. Cleared when revived."
+        },
+        {
+          "name": "bytes_missing_at",
+          "type": "timestamp",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Most recent timestamp at which the API verified the\nobject-store bytes for this committed blob row were absent. Signals\nauthorized holders to self-heal by uploading and binding a replacement\nblob; cleared if bytes are observed present again. Null while healthy."
         }
       ],
       "primaryKeys": [],
@@ -1862,6 +1873,16 @@
           "where": null,
           "method": "btree",
           "description": "One blob row per object-store key: a blob is 1:1 with its bytes (sharing\nacross documents goes through attachment_bindings, not duplicate rows).\nThis makes a second concurrent bind that aliases an already-consumed\nstage's storage key conflict and fail closed instead of creating two blob\nrows over one object (which would break storage-key GC reachability)."
+        },
+        {
+          "name": "blobs_bytes_missing_at_idx",
+          "unique": false,
+          "columns": [
+            "bytes_missing_at"
+          ],
+          "where": "\"bytes_missing_at\" is not null",
+          "method": "btree",
+          "description": null
         },
         {
           "name": "blobs_dereferenced_at_idx",
