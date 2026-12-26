@@ -387,25 +387,28 @@ func startNativeSyncEventPoller(
 ) {
     let thread = Thread {
         while true {
-            let payloadData: Data
-            do {
-                payloadData = try backend.pollEvents(
-                    handle: handle,
-                    expectedEpoch: expectedEpoch,
-                    timeoutMs: nativeSyncPollTimeoutMs
-                )
-            } catch {
-                break
+            let shouldContinue = autoreleasepool { () -> Bool in
+                let payloadData: Data
+                do {
+                    payloadData = try backend.pollEvents(
+                        handle: handle,
+                        expectedEpoch: expectedEpoch,
+                        timeoutMs: nativeSyncPollTimeoutMs
+                    )
+                } catch {
+                    return false
+                }
+                guard let parsed = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
+                    return false
+                }
+                if let events = parsed["events"] as? [Any],
+                   !events.isEmpty,
+                   let payloadText = String(data: payloadData, encoding: .utf8) {
+                    onPushEvents(connectionId, payloadText)
+                }
+                return (parsed["closed"] as? Bool) != true
             }
-            guard let parsed = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
-                break
-            }
-            if let events = parsed["events"] as? [Any],
-               !events.isEmpty,
-               let payloadText = String(data: payloadData, encoding: .utf8) {
-                onPushEvents(connectionId, payloadText)
-            }
-            if (parsed["closed"] as? Bool) == true {
+            if !shouldContinue {
                 break
             }
         }

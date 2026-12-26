@@ -41,15 +41,6 @@ private func parseEngineJsonObject(_ json: String?, label: String) throws -> [St
     return obj
 }
 
-private func unlinkEngineFileIfPresent(_ path: String) throws {
-    let rc = path.withCString { Darwin.unlink($0) }
-    if rc != 0 && errno != ENOENT {
-        let code = errno
-        let detail = strerror(code).map { String(cString: $0) } ?? "errno \(code)"
-        throw TearleadsEngineStorageError.io("Failed to delete native engine file: \(detail)")
-    }
-}
-
 private func randomBlobKeyBytes() throws -> [UInt8] {
     var bytes = [UInt8](repeating: 0, count: 32)
     let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -57,12 +48,6 @@ private func randomBlobKeyBytes() throws -> [UInt8] {
         throw TearleadsEngineStorageError.io("Failed to generate ephemeral native engine blob key.")
     }
     return bytes
-}
-
-private func zeroizeBytes(_ bytes: inout [UInt8]) {
-    for index in bytes.indices {
-        bytes[index] = 0
-    }
 }
 
 /// Manages full native Rust Tearleads engine handles on iOS.
@@ -74,25 +59,29 @@ final class TearleadsNativeEngineManager {
     private let backend: TearleadsEngineBackend
     private let onWipeSiblingStorage: (() throws -> Void)?
     private let onPushEvents: ((_ connectionId: String, _ payloadJson: String) -> Void)?
-    private let prepareForPersistentOpen: (() -> Void)?
+    private let beginExclusiveVaultAccess: (() throws -> UInt64)?
+    private let endExclusiveVaultAccess: ((UInt64) -> Void)?
     private var connections: [String: ActiveEngineConnection] = [:]
     private var connectionOrder: [String] = []
     private var lastPersistentTargetByConnection: [String: PersistentEngineTarget] = [:]
     private let persistentHandlesLock = NSLock()
     private var persistentHandles: [String: UInt64] = [:]
+    private var persistentHandleOrder: [String] = []
 
     init(
         engineDir: URL,
         backend: TearleadsEngineBackend,
         onWipeSiblingStorage: (() throws -> Void)? = nil,
         onPushEvents: ((_ connectionId: String, _ payloadJson: String) -> Void)? = nil,
-        prepareForPersistentOpen: (() -> Void)? = nil
+        beginExclusiveVaultAccess: (() throws -> UInt64)? = nil,
+        endExclusiveVaultAccess: ((UInt64) -> Void)? = nil
     ) {
         self.engineDir = engineDir
         self.backend = backend
         self.onWipeSiblingStorage = onWipeSiblingStorage
         self.onPushEvents = onPushEvents
-        self.prepareForPersistentOpen = prepareForPersistentOpen
+        self.beginExclusiveVaultAccess = beginExclusiveVaultAccess
+        self.endExclusiveVaultAccess = endExclusiveVaultAccess
     }
 
     func hasOpenPersistentConnection() -> Bool {
@@ -101,12 +90,12 @@ final class TearleadsNativeEngineManager {
         return !persistentHandles.isEmpty
     }
 
-    /// Thread-safe lookup of an active foreground persistent engine handle for
-    /// exit-grace `drain` or cancellation.
-    func activePersistentHandle() -> UInt64? {
+    /// Thread-safe ordered snapshot of all open foreground persistent engine
+    /// handles for exit-grace `drain` or cancellation.
+    func activePersistentHandles() -> [UInt64] {
         persistentHandlesLock.lock()
         defer { persistentHandlesLock.unlock() }
-        return persistentHandles.values.first
+        return persistentHandleOrder.compactMap { persistentHandles[$0] }
     }
 
     func closeAll() {
@@ -118,10 +107,17 @@ final class TearleadsNativeEngineManager {
         lastPersistentTargetByConnection.removeAll()
         persistentHandlesLock.lock()
         persistentHandles.removeAll()
+        persistentHandleOrder.removeAll()
         persistentHandlesLock.unlock()
     }
 
     func wipeOwnStorage() throws {
+        let token = try beginExclusiveVaultAccess?()
+        defer {
+            if let token {
+                endExclusiveVaultAccess?(token)
+            }
+        }
         closeAll()
         if FileManager.default.fileExists(atPath: engineDir.path) {
             try FileManager.default.removeItem(at: engineDir)
@@ -129,8 +125,17 @@ final class TearleadsNativeEngineManager {
     }
 
     func wipeAllStorage() throws {
-        try wipeOwnStorage()
+        let token = try beginExclusiveVaultAccess?()
+        defer {
+            if let token {
+                endExclusiveVaultAccess?(token)
+            }
+        }
+        closeAll()
         try onWipeSiblingStorage?()
+        if FileManager.default.fileExists(atPath: engineDir.path) {
+            try FileManager.default.removeItem(at: engineDir)
+        }
     }
 
     func handleRequest(connectionId: String, method: String, paramsJson: String?) -> String {
@@ -173,6 +178,7 @@ final class TearleadsNativeEngineManager {
         if active.target != nil {
             persistentHandlesLock.lock()
             persistentHandles.removeValue(forKey: connectionId)
+            persistentHandleOrder.removeAll { $0 == connectionId }
             persistentHandlesLock.unlock()
         }
         backend.cancelBackgroundSync(handle: active.handle)
@@ -198,22 +204,6 @@ final class TearleadsNativeEngineManager {
                 "Too many open in-memory native engine handles."
             )
         }
-    }
-
-    private func installBlobKey(handle: UInt64, blobKeyBytes: [UInt8], blobNamespace: String) throws {
-        var reqBytes = encodeInstallBlobKeyRpcRequest(
-            blobKeyBytes: blobKeyBytes,
-            blobNamespace: blobNamespace
-        )
-        defer { zeroizeBytes(&reqBytes) }
-        var reqData = Data(reqBytes)
-        defer {
-            if !reqData.isEmpty {
-                reqData.resetBytes(in: 0..<reqData.count)
-            }
-        }
-        let respData = try backend.callProto(handle: handle, requestBytes: reqData)
-        try assertInstallBlobKeyRpcResponse(respData)
     }
 
     private func handleOpen(connectionId: String, paramsJson: String?) throws -> String {
@@ -248,12 +238,17 @@ final class TearleadsNativeEngineManager {
         if persistence == "memory" {
             try ensureMemoryCapacity(excluding: connectionId)
             var memBlobKey = try randomBlobKeyBytes()
-            defer { zeroizeBytes(&memBlobKey) }
+            defer { tearleadsZeroizeBytes(&memBlobKey) }
             closeConnection(connectionId)
             lastPersistentTargetByConnection.removeValue(forKey: connectionId)
             let handle = try backend.openMemory()
             do {
-                try installBlobKey(handle: handle, blobKeyBytes: memBlobKey, blobNamespace: blobNamespace)
+                try tearleadsInstallEngineBlobKey(
+                    backend: backend,
+                    handle: handle,
+                    blobKeyBytes: memBlobKey,
+                    blobNamespace: blobNamespace
+                )
             } catch {
                 backend.close(handle: handle)
                 throw error
@@ -274,11 +269,16 @@ final class TearleadsNativeEngineManager {
         }
 
         var keyBytes = try deriveNativeSqliteKey(key)
-        defer { zeroizeBytes(&keyBytes) }
+        defer { tearleadsZeroizeBytes(&keyBytes) }
         var blobKeyBytes = try deriveNativeSqliteKey(blobKeyBase64)
-        defer { zeroizeBytes(&blobKeyBytes) }
+        defer { tearleadsZeroizeBytes(&blobKeyBytes) }
 
-        prepareForPersistentOpen?()
+        let reservationToken = try beginExclusiveVaultAccess?()
+        defer {
+            if let reservationToken {
+                endExclusiveVaultAccess?(reservationToken)
+            }
+        }
         try tearleadsEnsurePrivateDirectory(engineDir)
         let hash = tearleadsSha256Hex(dbName)
         let dbUrl = engineDir.appendingPathComponent("\(hash).sqlite3", isDirectory: false)
@@ -295,7 +295,12 @@ final class TearleadsNativeEngineManager {
             blobDirectory: blobDirUrl.path
         )
         do {
-            try installBlobKey(handle: handle, blobKeyBytes: blobKeyBytes, blobNamespace: blobNamespace)
+            try tearleadsInstallEngineBlobKey(
+                backend: backend,
+                handle: handle,
+                blobKeyBytes: blobKeyBytes,
+                blobNamespace: blobNamespace
+            )
         } catch {
             backend.close(handle: handle)
             throw error
@@ -308,6 +313,8 @@ final class TearleadsNativeEngineManager {
         lastPersistentTargetByConnection[connectionId] = target
         persistentHandlesLock.lock()
         persistentHandles[connectionId] = handle
+        persistentHandleOrder.removeAll { $0 == connectionId }
+        persistentHandleOrder.append(connectionId)
         persistentHandlesLock.unlock()
         return "{\"ok\":true}"
     }
@@ -423,6 +430,12 @@ final class TearleadsNativeEngineManager {
             lastPersistentTargetByConnection.removeValue(forKey: connectionId)
         }
         if let target {
+            let reservationToken = try beginExclusiveVaultAccess?()
+            defer {
+                if let reservationToken {
+                    endExclusiveVaultAccess?(reservationToken)
+                }
+            }
             closeConnectionsForFile(target.dbFile)
             let staleIds = lastPersistentTargetByConnection.compactMap { id, remembered in
                 remembered.dbFile == target.dbFile ? id : nil
@@ -430,10 +443,10 @@ final class TearleadsNativeEngineManager {
             for staleId in staleIds {
                 lastPersistentTargetByConnection.removeValue(forKey: staleId)
             }
-            try unlinkEngineFileIfPresent(target.dbFile)
-            try unlinkEngineFileIfPresent("\(target.dbFile)-journal")
-            try unlinkEngineFileIfPresent("\(target.dbFile)-wal")
-            try unlinkEngineFileIfPresent("\(target.dbFile)-shm")
+            try tearleadsUnlinkFileIfPresent(target.dbFile)
+            try tearleadsUnlinkFileIfPresent("\(target.dbFile)-journal")
+            try tearleadsUnlinkFileIfPresent("\(target.dbFile)-wal")
+            try tearleadsUnlinkFileIfPresent("\(target.dbFile)-shm")
             if FileManager.default.fileExists(atPath: target.blobDir) {
                 try FileManager.default.removeItem(atPath: target.blobDir)
             }

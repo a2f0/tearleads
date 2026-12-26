@@ -245,3 +245,41 @@ enum TearleadsPrivateFileIO {
         return .io("\(message): \(detail)")
     }
 }
+
+func tearleadsZeroizeBytes(_ bytes: inout [UInt8]) {
+    for index in bytes.indices {
+        bytes[index] = 0
+    }
+}
+
+func tearleadsZeroizeData(_ data: inout Data) {
+    if !data.isEmpty {
+        data.resetBytes(in: 0..<data.count)
+    }
+}
+
+func tearleadsUnlinkFileIfPresent(_ path: String) throws {
+    let rc = path.withCString { Darwin.unlink($0) }
+    if rc != 0 && errno != ENOENT {
+        let code = errno
+        let detail = strerror(code).map { String(cString: $0) } ?? "errno \(code)"
+        throw TearleadsEngineStorageError.io("Failed to delete native engine file: \(detail)")
+    }
+}
+
+func tearleadsInstallEngineBlobKey(
+    backend: TearleadsEngineBackend,
+    handle: UInt64,
+    blobKeyBytes: [UInt8],
+    blobNamespace: String
+) throws {
+    var reqBytes = encodeInstallBlobKeyRpcRequest(
+        blobKeyBytes: blobKeyBytes,
+        blobNamespace: blobNamespace
+    )
+    defer { tearleadsZeroizeBytes(&reqBytes) }
+    var reqData = Data(reqBytes)
+    defer { tearleadsZeroizeData(&reqData) }
+    let respData = try backend.callProto(handle: handle, requestBytes: reqData)
+    try assertInstallBlobKeyRpcResponse(respData)
+}

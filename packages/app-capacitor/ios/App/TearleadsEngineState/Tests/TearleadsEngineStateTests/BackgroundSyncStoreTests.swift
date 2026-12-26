@@ -19,8 +19,7 @@ func makeTestBackgroundSyncProfile(
         issuedAtMs: 1_700_000_000_000,
         signingFingerprint: signingFingerprint,
         sqliteKey: Data((0..<32).map { UInt8(($0 + 0x10) & 0xFF) }).base64EncodedString(),
-        userId: "user-alice",
-        twoFactorDeviceToken: nil
+        userId: "user-alice"
     )
 }
 
@@ -64,23 +63,20 @@ final class BackgroundSyncStoreTests: XCTestCase {
         XCTAssertEqual(loaded, profile)
 
         // Renewed token updates matching identity cleanly.
-        let updated = try store.updateRenewedTokens(
+        let updated = try store.updateRenewedAuthToken(
             signingFingerprint: "fp-alice",
             authToken: "jwt-secret-token-v2",
-            twoFactorDeviceToken: "2fa-dev-token-1",
             nowMs: 1_700_000_050_000
         )
         XCTAssertTrue(updated)
         let afterRenew = try XCTUnwrap(try store.load())
         XCTAssertEqual(afterRenew.authToken, "jwt-secret-token-v2")
-        XCTAssertEqual(afterRenew.twoFactorDeviceToken, "2fa-dev-token-1")
         XCTAssertEqual(afterRenew.issuedAtMs, 1_700_000_050_000)
 
         // Mismatched fingerprint is rejected without modifying stored profile.
-        let wrongFp = try store.updateRenewedTokens(
+        let wrongFp = try store.updateRenewedAuthToken(
             signingFingerprint: "fp-bob",
-            authToken: "jwt-bob",
-            twoFactorDeviceToken: nil
+            authToken: "jwt-bob"
         )
         XCTAssertFalse(wrongFp)
         XCTAssertEqual(try store.load()?.authToken, "jwt-secret-token-v2")
@@ -91,10 +87,9 @@ final class BackgroundSyncStoreTests: XCTestCase {
         XCTAssertNil(try store.load())
         XCTAssertTrue(keychain.entries.isEmpty)
 
-        let afterClear = try store.updateRenewedTokens(
+        let afterClear = try store.updateRenewedAuthToken(
             signingFingerprint: "fp-alice",
-            authToken: "jwt-resurrected",
-            twoFactorDeviceToken: nil
+            authToken: "jwt-resurrected"
         )
         XCTAssertFalse(afterClear)
         XCTAssertFalse(store.hasProfile())
@@ -119,8 +114,7 @@ final class BackgroundSyncStoreTests: XCTestCase {
             issuedAtMs: badKeyProfile.issuedAtMs,
             signingFingerprint: badKeyProfile.signingFingerprint,
             sqliteKey: badKeyProfile.sqliteKey,
-            userId: badKeyProfile.userId,
-            twoFactorDeviceToken: nil
+            userId: badKeyProfile.userId
         )
         XCTAssertThrowsError(try store.save(badKeyProfile))
 

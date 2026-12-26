@@ -1,5 +1,42 @@
 import Foundation
 
+enum BackgroundSyncOutcome: String, Equatable {
+    case settled
+    case budgetExhausted = "budget_exhausted"
+    case cancelled
+    case signInRequired = "sign_in_required"
+    case offlineOrError = "offline_or_error"
+    case skipped
+}
+
+struct BackgroundSyncRunSummary: Equatable {
+    let outcome: BackgroundSyncOutcome
+    let httpRequestsCompleted: UInt64
+    let invalidatedSlices: [String]
+    let renewedTokenPersisted: Bool
+
+    static let skipped = BackgroundSyncRunSummary(
+        outcome: .skipped,
+        httpRequestsCompleted: 0,
+        invalidatedSlices: [],
+        renewedTokenPersisted: false
+    )
+
+    static let cancelled = BackgroundSyncRunSummary(
+        outcome: .cancelled,
+        httpRequestsCompleted: 0,
+        invalidatedSlices: [],
+        renewedTokenPersisted: false
+    )
+
+    static let error = BackgroundSyncRunSummary(
+        outcome: .offlineOrError,
+        httpRequestsCompleted: 0,
+        invalidatedSlices: [],
+        renewedTokenPersisted: false
+    )
+}
+
 enum BackgroundSyncTaskKind: String, Equatable {
     case refresh
     case processing
@@ -34,7 +71,7 @@ enum BackgroundSyncPhase: String, Equatable {
 /// execution (foreground exit-grace `drain` vs headless `cold_start`).
 enum BackgroundSyncRunnerState: Equatable {
     case idle
-    case draining(runId: UInt64, handle: UInt64)
+    case draining(runId: UInt64, activeHandle: UInt64?)
     case runningHeadless(runId: UInt64, taskKind: BackgroundSyncTaskKind, handle: UInt64?)
     case cancelling(runId: UInt64, mode: BackgroundSyncActiveMode, handle: UInt64?)
 
@@ -59,12 +96,28 @@ enum BackgroundSyncRunnerState: Equatable {
             return false
         }
     }
+
+    var cancelTarget: (runId: UInt64, handle: UInt64)? {
+        if case let .cancelling(runId, _, .some(handle)) = self {
+            return (runId, handle)
+        }
+        return nil
+    }
+
+    func isCancelled(runId: UInt64) -> Bool {
+        if case let .cancelling(activeId, _, _) = self {
+            return activeId == runId
+        }
+        return false
+    }
 }
 
 enum BackgroundSyncRunnerEvent: Equatable {
     case beginDrain(runId: UInt64, handle: UInt64)
+    case drainHandleChanged(runId: UInt64, handle: UInt64?)
     case beginHeadless(runId: UInt64, taskKind: BackgroundSyncTaskKind)
     case headlessHandleOpened(runId: UInt64, handle: UInt64)
+    case handleStoppedRunning(runId: UInt64)
     case requestCancel
     case runFinished(runId: UInt64)
 }
@@ -91,9 +144,26 @@ func transitionBackgroundSyncRunner(
             return BackgroundSyncRunnerTransition(state: state, effects: [.rejectedBusy])
         }
         return BackgroundSyncRunnerTransition(
-            state: .draining(runId: runId, handle: handle),
+            state: .draining(runId: runId, activeHandle: handle),
             effects: [.accepted]
         )
+
+    case let .drainHandleChanged(runId, handle):
+        switch state {
+        case let .draining(activeId, _) where activeId == runId:
+            return BackgroundSyncRunnerTransition(
+                state: .draining(runId: activeId, activeHandle: handle),
+                effects: []
+            )
+        case let .cancelling(activeId, .drain, _) where activeId == runId:
+            let effects: [BackgroundSyncRunnerEffect] = handle.map { [.cancelHandle($0)] } ?? []
+            return BackgroundSyncRunnerTransition(
+                state: .cancelling(runId: activeId, mode: .drain, handle: handle),
+                effects: effects
+            )
+        default:
+            return BackgroundSyncRunnerTransition(state: state, effects: [])
+        }
 
     case let .beginHeadless(runId, taskKind):
         guard state == .idle else {
@@ -120,14 +190,36 @@ func transitionBackgroundSyncRunner(
             return BackgroundSyncRunnerTransition(state: state, effects: [])
         }
 
+    case let .handleStoppedRunning(runId):
+        switch state {
+        case let .draining(activeId, _) where activeId == runId:
+            return BackgroundSyncRunnerTransition(
+                state: .draining(runId: activeId, activeHandle: nil),
+                effects: []
+            )
+        case let .runningHeadless(activeId, taskKind, _) where activeId == runId:
+            return BackgroundSyncRunnerTransition(
+                state: .runningHeadless(runId: activeId, taskKind: taskKind, handle: nil),
+                effects: []
+            )
+        case let .cancelling(activeId, mode, _) where activeId == runId:
+            return BackgroundSyncRunnerTransition(
+                state: .cancelling(runId: activeId, mode: mode, handle: nil),
+                effects: []
+            )
+        default:
+            return BackgroundSyncRunnerTransition(state: state, effects: [])
+        }
+
     case .requestCancel:
         switch state {
         case .idle:
             return BackgroundSyncRunnerTransition(state: .idle, effects: [])
         case let .draining(runId, handle):
+            let effects: [BackgroundSyncRunnerEffect] = handle.map { [.cancelHandle($0)] } ?? []
             return BackgroundSyncRunnerTransition(
                 state: .cancelling(runId: runId, mode: .drain, handle: handle),
-                effects: [.cancelHandle(handle)]
+                effects: effects
             )
         case let .runningHeadless(runId, _, handle):
             let effects: [BackgroundSyncRunnerEffect] = handle.map { [.cancelHandle($0)] } ?? []

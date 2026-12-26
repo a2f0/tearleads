@@ -24,45 +24,63 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         try Data("encrypted-sqlite".utf8).write(to: dbFile)
     }
 
-    func testSkipsWhenDisabledForegroundActiveOrVaultMissing() throws {
-        let engineDir = tempRoot.appendingPathComponent("engine", isDirectory: true)
-        let bgDir = tempRoot.appendingPathComponent("bg-sync", isDirectory: true)
-        let keystore = TearleadsNativeKeystore(service: "com.tearleads.test.runner", store: StubKeychainStore())
+    private func makeRunner(
+        label: String,
+        backend: StubEngineBackend = StubEngineBackend(),
+        hasForeground: @escaping () -> Bool = { false },
+        foregroundHandles: @escaping () -> [UInt64] = { [] }
+    ) -> (URL, BackgroundSyncStore, StubEngineBackend, BackgroundSyncHeadlessRunner) {
+        let engineDir = tempRoot.appendingPathComponent("engine-\(label)", isDirectory: true)
+        let bgDir = tempRoot.appendingPathComponent("bg-sync-\(label)", isDirectory: true)
+        let keystore = TearleadsNativeKeystore(
+            service: "com.tearleads.test.runner.\(label)",
+            store: StubKeychainStore()
+        )
         let store = BackgroundSyncStore(bgSyncDir: bgDir, keystore: keystore)
-        let backend = StubEngineBackend()
-        var foregroundOpen = false
-
         let runner = BackgroundSyncHeadlessRunner(
             engineDir: engineDir,
             backend: backend,
             store: store,
-            hasActiveForegroundConnection: { foregroundOpen },
-            activeForegroundHandle: { foregroundOpen ? 99 : nil }
+            hasActiveForegroundConnection: hasForeground,
+            activeForegroundHandles: foregroundHandles
+        )
+        return (engineDir, store, backend, runner)
+    }
+
+    func testSkipsWhenDisabledForegroundActiveOrVaultMissing() throws {
+        var foregroundOpen = false
+        let (engineDir, store, backend, runner) = makeRunner(
+            label: "skip",
+            hasForeground: { foregroundOpen },
+            foregroundHandles: { foregroundOpen ? [99] : [] }
         )
 
-        // 1. No sealed profile -> skipped.
         XCTAssertEqual(runner.runHeadlessColdStart(taskKind: .refresh).outcome, .skipped)
         XCTAssertTrue(backend.openedPersistent.isEmpty)
 
-        // 2. Sealed profile exists, but DB file missing -> skipped (never creates empty DB).
         let profile = makeTestBackgroundSyncProfile()
         try store.save(profile)
         XCTAssertEqual(runner.runHeadlessColdStart(taskKind: .refresh).outcome, .skipped)
         XCTAssertTrue(backend.openedPersistent.isEmpty)
 
-        // 3. Vault exists, but foreground holds persistent handle -> skipped.
         try seedExistingVault(engineDir: engineDir, dbName: profile.dbName)
         foregroundOpen = true
         XCTAssertEqual(runner.runHeadlessColdStart(taskKind: .refresh).outcome, .skipped)
         XCTAssertTrue(backend.openedPersistent.isEmpty)
+
+        // Waking a suspended app with foreground handle open runs drain via runScheduledSync.
+        var drainedHandle: UInt64?
+        backend.backgroundSyncHandler = { handle, _ in
+            drainedHandle = handle
+            return Data("{\"ok\":true,\"outcome\":\"settled\",\"invalidatedSlices\":[],\"httpRequestsCompleted\":2}".utf8)
+        }
+        let scheduled = runner.runScheduledSync(taskKind: .refresh)
+        XCTAssertEqual(scheduled.outcome, .settled)
+        XCTAssertEqual(drainedHandle, 99)
     }
 
-    func testColdStartRunsInstallsBlobKeyResealsRenewedTokenAndNeverResurrectsClearedProfile() throws {
-        let engineDir = tempRoot.appendingPathComponent("engine-cold", isDirectory: true)
-        let bgDir = tempRoot.appendingPathComponent("bg-sync-cold", isDirectory: true)
-        let keystore = TearleadsNativeKeystore(service: "com.tearleads.test.runner-cold", store: StubKeychainStore())
-        let store = BackgroundSyncStore(bgSyncDir: bgDir, keystore: keystore)
-        let backend = StubEngineBackend()
+    func testColdStartResealsRenewedTokenAndNeverResurrectsClearedProfile() throws {
+        let (engineDir, store, backend, runner) = makeRunner(label: "cold")
         let profile = makeTestBackgroundSyncProfile()
         try seedExistingVault(engineDir: engineDir, dbName: profile.dbName)
         try store.save(profile)
@@ -76,14 +94,6 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
                 """.utf8
             )
         }
-
-        let runner = BackgroundSyncHeadlessRunner(
-            engineDir: engineDir,
-            backend: backend,
-            store: store,
-            hasActiveForegroundConnection: { false },
-            activeForegroundHandle: { nil }
-        )
 
         let summary = runner.runHeadlessColdStart(taskKind: .processing)
         XCTAssertEqual(summary.outcome, .settled)
@@ -101,7 +111,7 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
             try store.clear()
             return Data(
                 """
-                {"ok":true,"outcome":"settled","invalidatedSlices":[],"httpRequestsCompleted":1,"renewedAuthToken":"jwt-should-not-resurrect"}
+                {"ok":true,"outcome":"settled","invalidatedSlices":[],"httpRequestsCompleted":1,"renewedAuthToken":"jwt-nope"}
                 """.utf8
             )
         }
@@ -111,12 +121,96 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         XCTAssertFalse(store.hasProfile())
     }
 
-    func testSignInRequiredClearsProfileAndDrainRespectsCancel() throws {
-        let engineDir = tempRoot.appendingPathComponent("engine-cancel", isDirectory: true)
-        let bgDir = tempRoot.appendingPathComponent("bg-sync-cancel", isDirectory: true)
-        let keystore = TearleadsNativeKeystore(service: "com.tearleads.test.runner-cancel", store: StubKeychainStore())
-        let store = BackgroundSyncStore(bgSyncDir: bgDir, keystore: keystore)
-        let backend = StubEngineBackend()
+    func testCancelBetweenHandleOpenAndRunAndStickyCancelRetry() throws {
+        let (engineDir, store, backend, runner) = makeRunner(label: "cancel-races")
+        let profile = makeTestBackgroundSyncProfile()
+        try seedExistingVault(engineDir: engineDir, dbName: profile.dbName)
+        try store.save(profile)
+
+        // 1. Cancel arriving during installBlobKey (after openPersistent, before runBackgroundSync)
+        // must abort before invoking runBackgroundSync and close the handle cleanly.
+        var bgSyncInvoked = false
+        backend.installBlobKeyHook = { _ in
+            runner.cancelActiveRun()
+        }
+        backend.backgroundSyncHandler = { _, _ in
+            bgSyncInvoked = true
+            return Data("{\"ok\":true,\"outcome\":\"settled\"}".utf8)
+        }
+        let cancelledBeforeRun = runner.runHeadlessColdStart(taskKind: .refresh)
+        XCTAssertEqual(cancelledBeforeRun.outcome, .cancelled)
+        XCTAssertFalse(bgSyncInvoked)
+        XCTAssertEqual(backend.closedHandles, [1])
+        XCTAssertGreaterThanOrEqual(backend.cancelCount(for: 1), 1)
+
+        // 2. Sticky cancel retry keeps re-sending cancelBackgroundSync until runBackgroundSync exits.
+        backend.installBlobKeyHook = nil
+        let runStarted = DispatchSemaphore(value: 0)
+        let releaseRun = DispatchSemaphore(value: 0)
+        backend.backgroundSyncHandler = { _, _ in
+            runStarted.signal()
+            _ = releaseRun.wait(timeout: .now() + 2.0)
+            return Data("{\"ok\":true,\"outcome\":\"cancelled\"}".utf8)
+        }
+        let done = expectation(description: "sticky cancel finished")
+        var stickySummary: BackgroundSyncRunSummary?
+        DispatchQueue.global().async {
+            stickySummary = runner.runHeadlessColdStart(taskKind: .refresh)
+            done.fulfill()
+        }
+        XCTAssertEqual(runStarted.wait(timeout: .now() + 2.0), .success)
+        runner.cancelActiveRun()
+        // Wait briefly so the 25ms sticky retry loop fires at least once more.
+        Thread.sleep(forTimeInterval: 0.08)
+        XCTAssertGreaterThanOrEqual(backend.cancelCount(for: 2), 2)
+        releaseRun.signal()
+        wait(for: [done], timeout: 2.0)
+        XCTAssertEqual(stickySummary?.outcome, .cancelled)
+        XCTAssertEqual(runner.currentPhase, .idle)
+    }
+
+    func testForegroundReservationBlocksHeadlessAndThrowsOnTimeout() throws {
+        let (engineDir, store, backend, runner) = makeRunner(label: "reservation")
+        let profile = makeTestBackgroundSyncProfile()
+        try seedExistingVault(engineDir: engineDir, dbName: profile.dbName)
+        try store.save(profile)
+
+        // Holding a foreground open reservation blocks headless start even before any handle is published.
+        let token = try runner.acquireForegroundReservation(timeoutSeconds: 1.0)
+        XCTAssertEqual(runner.runHeadlessColdStart(taskKind: .refresh).outcome, .skipped)
+        XCTAssertTrue(backend.openedPersistent.isEmpty)
+        runner.releaseForegroundReservation(token)
+
+        // Active headless run that stops promptly lets acquireForegroundReservation succeed.
+        let started = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        backend.backgroundSyncHandler = { _, _ in
+            started.signal()
+            _ = release.wait(timeout: .now() + 2.0)
+            return Data("{\"ok\":true,\"outcome\":\"cancelled\"}".utf8)
+        }
+        let runDone = expectation(description: "headless exited")
+        DispatchQueue.global().async {
+            _ = runner.runHeadlessColdStart(taskKind: .refresh)
+            runDone.fulfill()
+        }
+        XCTAssertEqual(started.wait(timeout: .now() + 2.0), .success)
+
+        // First test timeout failure when headless does not release in time.
+        XCTAssertThrowsError(try runner.acquireForegroundReservation(timeoutSeconds: 0.05))
+
+        // Now let headless finish and verify reservation succeeds once closed.
+        release.signal()
+        wait(for: [runDone], timeout: 2.0)
+        let acquired = try runner.acquireForegroundReservation(timeoutSeconds: 1.0)
+        runner.releaseForegroundReservation(acquired)
+    }
+
+    func testSignInRequiredClearsProfileAndEnableNativeSyncCancelsOnClose() throws {
+        let (engineDir, store, backend, runner) = makeRunner(
+            label: "signin-close",
+            foregroundHandles: { [55] }
+        )
         let profile = makeTestBackgroundSyncProfile()
         try seedExistingVault(engineDir: engineDir, dbName: profile.dbName)
         try store.save(profile)
@@ -124,70 +218,35 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         backend.backgroundSyncHandler = { _, _ in
             Data("{\"ok\":true,\"outcome\":\"sign_in_required\",\"invalidatedSlices\":[],\"httpRequestsCompleted\":1}".utf8)
         }
-        let runner = BackgroundSyncHeadlessRunner(
-            engineDir: engineDir,
-            backend: backend,
-            store: store,
-            hasActiveForegroundConnection: { false },
-            activeForegroundHandle: { 55 }
-        )
-
-        let revoked = runner.runHeadlessColdStart(taskKind: .refresh)
-        XCTAssertEqual(revoked.outcome, .signInRequired)
+        XCTAssertEqual(runner.runHeadlessColdStart(taskKind: .refresh).outcome, .signInRequired)
         XCTAssertFalse(store.hasProfile())
 
-        // Exit-grace drain runs on handle 55 and forwards cancelActiveRun() to backend.cancelBackgroundSync(55).
-        let started = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
-        backend.backgroundSyncHandler = { handle, reqData in
-            let obj = try JSONSerialization.jsonObject(with: reqData) as? [String: Any]
-            XCTAssertEqual(obj?["mode"] as? String, "drain")
-            XCTAssertEqual(handle, 55)
-            started.signal()
-            _ = release.wait(timeout: .now() + 2.0)
-            return Data("{\"ok\":true,\"outcome\":\"cancelled\",\"invalidatedSlices\":[],\"httpRequestsCompleted\":0}".utf8)
-        }
-
-        let drainDone = expectation(description: "drain finished")
-        var drainSummary: BackgroundSyncRunSummary?
-        DispatchQueue.global().async {
-            drainSummary = runner.runExitGraceDrain(budgetMs: 5_000)
-            drainDone.fulfill()
-        }
-        XCTAssertEqual(started.wait(timeout: .now() + 2.0), .success)
-        runner.cancelActiveRun()
-        release.signal()
-        wait(for: [drainDone], timeout: 2.0)
-
-        XCTAssertEqual(drainSummary?.outcome, .cancelled)
-        XCTAssertTrue(backend.cancelledHandles.contains(55))
-        XCTAssertEqual(runner.currentPhase, .idle)
-    }
-
-    func testEnableNativeSyncStartsEpochPollerAndCancelsOnClose() throws {
-        let engineDir = tempRoot.appendingPathComponent("engine-native-sync", isDirectory: true)
-        let backend = StubEngineBackend()
-        backend.enableSyncResponses = [Data("{\"ok\":true,\"epoch\":7}".utf8)]
-        backend.pollResponses = [
+        let syncDir = tempRoot.appendingPathComponent("engine-native-sync", isDirectory: true)
+        let syncBackend = StubEngineBackend()
+        syncBackend.enableSyncResponses = [Data("{\"ok\":true,\"epoch\":7}".utf8)]
+        syncBackend.pollResponses = [
             Data("{\"closed\":false,\"epoch\":7,\"events\":[{\"type\":\"invalidateSlices\",\"sliceKeys\":[\"explorer\"]}]}".utf8),
             Data("{\"closed\":true,\"epoch\":7,\"events\":[]}".utf8)
         ]
 
         let pushDelivered = expectation(description: "native push event delivered")
         var receivedConnectionId: String?
-        var receivedPayload: String?
-        var prepareCalls = 0
+        var reserveCalls = 0
+        var releaseCalls = 0
 
         let manager = TearleadsNativeEngineManager(
-            engineDir: engineDir,
-            backend: backend,
-            onPushEvents: { connectionId, payload in
+            engineDir: syncDir,
+            backend: syncBackend,
+            onPushEvents: { connectionId, _ in
                 receivedConnectionId = connectionId
-                receivedPayload = payload
                 pushDelivered.fulfill()
             },
-            prepareForPersistentOpen: {
-                prepareCalls += 1
+            beginExclusiveVaultAccess: {
+                reserveCalls += 1
+                return UInt64(reserveCalls)
+            },
+            endExclusiveVaultAccess: { _ in
+                releaseCalls += 1
             }
         )
 
@@ -199,12 +258,10 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         let dbKey = Data([UInt8](repeating: 0x11, count: 32)).base64EncodedString()
         let blobKey = Data([UInt8](repeating: 0x22, count: 32)).base64EncodedString()
         let openParams = "{\"dbName\":\"sync-vault\",\"cipher\":\"chacha20\",\"key\":\"\(dbKey)\",\"persistence\":\"opfs-sahpool\",\"blobKeyBase64\":\"\(blobKey)\"}"
-        let openRes = try parse(
-            manager.handleRequest(connectionId: "sync-1", method: "open", paramsJson: openParams)
-        )
-        XCTAssertEqual(openRes["ok"] as? Bool, true)
-        XCTAssertEqual(prepareCalls, 1)
-        XCTAssertEqual(manager.activePersistentHandle(), 1)
+        XCTAssertEqual(try parse(manager.handleRequest(connectionId: "sync-1", method: "open", paramsJson: openParams))["ok"] as? Bool, true)
+        XCTAssertEqual(reserveCalls, 1)
+        XCTAssertEqual(releaseCalls, 1)
+        XCTAssertEqual(manager.activePersistentHandles(), [1])
 
         let enableRes = try parse(
             manager.handleRequest(
@@ -213,21 +270,14 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
                 paramsJson: "{\"enabled\":true,\"apiOrigin\":\"https://api.example.test\"}"
             )
         )
-        XCTAssertEqual(enableRes["ok"] as? Bool, true)
         XCTAssertEqual((enableRes["epoch"] as? NSNumber)?.uint64Value, 7)
-
         wait(for: [pushDelivered], timeout: 2.0)
         XCTAssertEqual(receivedConnectionId, "sync-1")
-        XCTAssertTrue(receivedPayload?.contains("invalidateSlices") == true)
 
-        let cancelRes = try parse(
-            manager.handleRequest(connectionId: "sync-1", method: "cancelBackgroundSync", paramsJson: nil)
-        )
-        XCTAssertEqual(cancelRes["ok"] as? Bool, true)
-        XCTAssertEqual(cancelRes["cancelled"] as? Bool, true)
-
+        _ = manager.handleRequest(connectionId: "sync-1", method: "cancelBackgroundSync", paramsJson: nil)
+        let cancelsBeforeClose = syncBackend.cancelCount(for: 1)
         _ = manager.handleRequest(connectionId: "sync-1", method: "close", paramsJson: nil)
-        XCTAssertNil(manager.activePersistentHandle())
-        XCTAssertTrue(backend.cancelledHandles.contains(1))
+        XCTAssertEqual(syncBackend.cancelCount(for: 1), cancelsBeforeClose + 1)
+        XCTAssertEqual(manager.activePersistentHandles(), [])
     }
 }

@@ -1,5 +1,6 @@
 import BackgroundTasks
 import Foundation
+import os
 import UIKit
 
 /// Coordinates iOS `BGTaskScheduler` (`BGAppRefreshTask` + `BGProcessingTask`),
@@ -10,6 +11,10 @@ import UIKit
 /// plugins load.
 final class BackgroundSyncCoordinator {
     static let shared = BackgroundSyncCoordinator()
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.tearleads.app",
+        category: "BackgroundSync"
+    )
 
     let refreshTaskIdentifier: String
     let processingTaskIdentifier: String
@@ -23,8 +28,11 @@ final class BackgroundSyncCoordinator {
     private let stateLock = NSLock()
     private var pendingWriteCount = 0
     private var registered = false
+    private var lastScheduleError: String?
+    private var nextProviderToken: UInt64 = 1
+    private var currentProviderToken: UInt64 = 0
     private var hasForegroundConnectionProvider: (() -> Bool)?
-    private var activeForegroundHandleProvider: (() -> UInt64?)?
+    private var activeForegroundHandlesProvider: (() -> [UInt64])?
     private var notificationTokens: [NSObjectProtocol] = []
 
     private init() {
@@ -53,8 +61,8 @@ final class BackgroundSyncCoordinator {
                 hasActiveForegroundConnection: {
                     coordinatorRef?.hasForegroundConnection() ?? false
                 },
-                activeForegroundHandle: {
-                    coordinatorRef?.activeForegroundHandle()
+                activeForegroundHandles: {
+                    coordinatorRef?.activeForegroundHandles() ?? []
                 }
             )
             coordinatorRef = self
@@ -88,21 +96,39 @@ final class BackgroundSyncCoordinator {
         installLifecycleObservers()
     }
 
+    @discardableResult
     func attachEngineProvider(
         hasOpenPersistentConnection: @escaping () -> Bool,
-        activePersistentHandle: @escaping () -> UInt64?
-    ) {
+        activePersistentHandles: @escaping () -> [UInt64]
+    ) -> UInt64 {
         stateLock.lock()
+        defer { stateLock.unlock() }
+        let token = nextProviderToken
+        nextProviderToken &+= 1
+        if nextProviderToken == 0 { nextProviderToken = 1 }
+        currentProviderToken = token
         hasForegroundConnectionProvider = hasOpenPersistentConnection
-        activeForegroundHandleProvider = activePersistentHandle
-        stateLock.unlock()
+        activeForegroundHandlesProvider = activePersistentHandles
+        return token
     }
 
-    func detachEngineProvider() {
+    func detachEngineProvider(token: UInt64) {
         stateLock.lock()
+        defer { stateLock.unlock() }
+        guard currentProviderToken == token else { return }
+        currentProviderToken = 0
         hasForegroundConnectionProvider = nil
-        activeForegroundHandleProvider = nil
-        stateLock.unlock()
+        activeForegroundHandlesProvider = nil
+    }
+
+    func acquireForegroundReservation() throws -> UInt64 {
+        guard let runner else { return 0 }
+        return try runner.acquireForegroundReservation(timeoutSeconds: 3.0)
+    }
+
+    func releaseForegroundReservation(_ token: UInt64) {
+        guard token != 0 else { return }
+        runner?.releaseForegroundReservation(token)
     }
 
     func publishProfile(profileJson: String) throws {
@@ -121,7 +147,7 @@ final class BackgroundSyncCoordinator {
             )
         }
         try store.save(profile)
-        applySchedulePlan()
+        ensureTasksScheduled(forceKind: nil)
     }
 
     func clearProfile() throws {
@@ -129,15 +155,17 @@ final class BackgroundSyncCoordinator {
         cancelScheduledTasks()
         stateLock.lock()
         pendingWriteCount = 0
+        lastScheduleError = nil
         stateLock.unlock()
         try store.clear()
     }
 
     func clearForStorageWipe() throws {
-        _ = runner?.cancelAndWaitForHeadlessRun(timeoutSeconds: 3.0)
+        try runner?.cancelAndWaitForHeadlessRun(timeoutSeconds: 3.0)
         cancelScheduledTasks()
         stateLock.lock()
         pendingWriteCount = 0
+        lastScheduleError = nil
         stateLock.unlock()
         try store.wipeAll()
     }
@@ -148,19 +176,20 @@ final class BackgroundSyncCoordinator {
         stateLock.unlock()
     }
 
-    func cancelAndWaitForHeadlessRun() {
-        _ = runner?.cancelAndWaitForHeadlessRun(timeoutSeconds: 3.0)
-    }
-
     func statusPayload() -> [String: Any] {
         stateLock.lock()
         let pending = pendingWriteCount
+        let scheduleError = lastScheduleError
         stateLock.unlock()
-        return [
+        var payload: [String: Any] = [
             "hasProfile": store.hasProfile(),
             "pendingWriteCount": pending,
             "phase": (runner?.currentPhase ?? .idle).rawValue
         ]
+        if let scheduleError {
+            payload["lastScheduleError"] = scheduleError
+        }
+        return payload
     }
 
     private func hasForegroundConnection() -> Bool {
@@ -170,11 +199,11 @@ final class BackgroundSyncCoordinator {
         return provider?() ?? false
     }
 
-    private func activeForegroundHandle() -> UInt64? {
+    private func activeForegroundHandles() -> [UInt64] {
         stateLock.lock()
-        let provider = activeForegroundHandleProvider
+        let provider = activeForegroundHandlesProvider
         stateLock.unlock()
-        return provider?()
+        return provider?() ?? []
     }
 
     private func installLifecycleObservers() {
@@ -200,7 +229,7 @@ final class BackgroundSyncCoordinator {
 
     private func handleDidEnterBackground() {
         let hasProfile = store.hasProfile()
-        applySchedulePlan()
+        ensureTasksScheduled(forceKind: nil)
 
         stateLock.lock()
         let pending = pendingWriteCount
@@ -208,7 +237,7 @@ final class BackgroundSyncCoordinator {
 
         guard let runner,
               hasProfile || pending > 0,
-              activeForegroundHandle() != nil else {
+              !activeForegroundHandles().isEmpty else {
             return
         }
 
@@ -259,6 +288,10 @@ final class BackgroundSyncCoordinator {
             task.setTaskCompleted(success: success)
         }
 
+        // Schedule the next wakeup up front so an expiration handler calling
+        // setTaskCompleted never lets iOS suspend the app before rescheduling.
+        ensureTasksScheduled(forceKind: kind)
+
         guard let runner else {
             completeOnce(false)
             return
@@ -269,29 +302,59 @@ final class BackgroundSyncCoordinator {
             completeOnce(false)
         }
 
-        let summary = runner.runHeadlessColdStart(taskKind: kind)
-        applySchedulePlan()
+        let summary = runner.runScheduledSync(taskKind: kind)
+        if !store.hasProfile() {
+            cancelScheduledTasks()
+        }
         let succeeded = summary.outcome == .settled || summary.outcome == .skipped
         completeOnce(succeeded)
     }
 
-    private func applySchedulePlan() {
+    /// Submits missing `BGTaskScheduler` requests without replacing already
+    /// pending requests for other task kinds (preventing frequent refreshes or
+    /// app backgrounding from perpetually postponing `BGProcessingTask`).
+    private func ensureTasksScheduled(forceKind: BackgroundSyncTaskKind?) {
         let plan = resolveBackgroundSyncSchedulePlan(hasSealedProfile: store.hasProfile())
         if plan.cancelAllScheduledTasks {
             cancelScheduledTasks()
             return
         }
-        if let refreshDelay = plan.scheduleRefreshAfterSeconds {
-            let request = BGAppRefreshTaskRequest(identifier: refreshTaskIdentifier)
-            request.earliestBeginDate = Date(timeIntervalSinceNow: refreshDelay)
-            try? BGTaskScheduler.shared.submit(request)
+        BGTaskScheduler.shared.getPendingTaskRequests { [weak self] pending in
+            guard let self else { return }
+            let pendingIds = Set(pending.map(\.identifier))
+            var errors: [String] = []
+            if let refreshDelay = plan.scheduleRefreshAfterSeconds,
+               forceKind == .refresh || !pendingIds.contains(self.refreshTaskIdentifier) {
+                let request = BGAppRefreshTaskRequest(identifier: self.refreshTaskIdentifier)
+                request.earliestBeginDate = Date(timeIntervalSinceNow: refreshDelay)
+                if let err = self.submitTaskRequest(request) {
+                    errors.append(err)
+                }
+            }
+            if let processingDelay = plan.scheduleProcessingAfterSeconds,
+               forceKind == .processing || !pendingIds.contains(self.processingTaskIdentifier) {
+                let request = BGProcessingTaskRequest(identifier: self.processingTaskIdentifier)
+                request.requiresNetworkConnectivity = true
+                request.requiresExternalPower = false
+                request.earliestBeginDate = Date(timeIntervalSinceNow: processingDelay)
+                if let err = self.submitTaskRequest(request) {
+                    errors.append(err)
+                }
+            }
+            self.stateLock.lock()
+            self.lastScheduleError = errors.isEmpty ? nil : errors.joined(separator: "; ")
+            self.stateLock.unlock()
         }
-        if let processingDelay = plan.scheduleProcessingAfterSeconds {
-            let request = BGProcessingTaskRequest(identifier: processingTaskIdentifier)
-            request.requiresNetworkConnectivity = true
-            request.requiresExternalPower = false
-            request.earliestBeginDate = Date(timeIntervalSinceNow: processingDelay)
-            try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private func submitTaskRequest(_ request: BGTaskRequest) -> String? {
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            return nil
+        } catch {
+            let detail = "\(request.identifier): \(error.localizedDescription)"
+            Self.logger.error("BGTaskScheduler submit failed: \(detail, privacy: .public)")
+            return detail
         }
     }
 

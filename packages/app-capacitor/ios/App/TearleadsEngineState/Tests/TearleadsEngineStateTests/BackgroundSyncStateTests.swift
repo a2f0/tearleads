@@ -8,7 +8,7 @@ final class BackgroundSyncStateTests: XCTestCase {
             state: .idle,
             event: .beginDrain(runId: 1, handle: 42)
         )
-        XCTAssertEqual(beginDrain.state, .draining(runId: 1, handle: 42))
+        XCTAssertEqual(beginDrain.state, .draining(runId: 1, activeHandle: 42))
         XCTAssertEqual(beginDrain.effects, [.accepted])
 
         // Concurrent headless request while draining is rejected.
@@ -64,7 +64,15 @@ final class BackgroundSyncStateTests: XCTestCase {
         XCTAssertEqual(opened.state, .cancelling(runId: 5, mode: .headless, handle: 77))
         XCTAssertEqual(opened.effects, [.cancelHandle(77)])
 
-        let done = transitionBackgroundSyncRunner(state: opened.state, event: .runFinished(runId: 5))
+        let stopped = transitionBackgroundSyncRunner(
+            state: opened.state,
+            event: .handleStoppedRunning(runId: 5)
+        )
+        XCTAssertEqual(stopped.state, .cancelling(runId: 5, mode: .headless, handle: nil))
+        XCTAssertNil(stopped.state.cancelTarget)
+        XCTAssertTrue(stopped.state.isHeadlessActive)
+
+        let done = transitionBackgroundSyncRunner(state: stopped.state, event: .runFinished(runId: 5))
         XCTAssertEqual(done.state, .idle)
         XCTAssertFalse(done.state.isHeadlessActive)
     }

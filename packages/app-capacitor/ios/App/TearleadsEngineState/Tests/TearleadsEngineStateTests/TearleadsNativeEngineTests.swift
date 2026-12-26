@@ -316,7 +316,7 @@ final class TearleadsNativeEngineTests: XCTestCase {
         let epoch = try XCTUnwrap((enableReal["epoch"] as? NSNumber)?.uint64Value)
         XCTAssertGreaterThanOrEqual(epoch, 1)
 
-        let handle = try XCTUnwrap(manager.activePersistentHandle())
+        let handle = try XCTUnwrap(manager.activePersistentHandles().first)
         let drainData = try backend.runBackgroundSync(
             handle: handle,
             requestJson: Data("{\"mode\":\"drain\",\"budgetMs\":1000}".utf8)

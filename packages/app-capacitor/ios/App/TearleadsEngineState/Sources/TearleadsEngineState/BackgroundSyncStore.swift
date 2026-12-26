@@ -15,7 +15,6 @@ struct BackgroundSyncProfile: Codable, Equatable {
     let signingFingerprint: String
     let sqliteKey: String
     let userId: String
-    var twoFactorDeviceToken: String?
 
     func validate() throws {
         let required: [(String, String)] = [
@@ -107,21 +106,17 @@ final class BackgroundSyncStore {
         return Darwin.lstat(profileUrl().path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
     }
 
-    /// Re-seals renewed auth/2FA tokens returned by a headless `cold_start` run
+    /// Re-seals a renewed auth token returned by a headless `cold_start` run
     /// ONLY if a profile is still stored and belongs to `signingFingerprint`,
     /// ensuring a concurrent `clear()` or identity switch is never resurrected.
     @discardableResult
-    func updateRenewedTokens(
+    func updateRenewedAuthToken(
         signingFingerprint: String,
         authToken: String?,
-        twoFactorDeviceToken: String?,
         nowMs: UInt64 = UInt64(Date().timeIntervalSince1970 * 1000)
     ) throws -> Bool {
-        let trimmedAuth = authToken?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedTwoFactor = twoFactorDeviceToken?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasAuthUpdate = trimmedAuth?.isEmpty == false
-        let hasTwoFactorUpdate = trimmedTwoFactor?.isEmpty == false
-        guard hasAuthUpdate || hasTwoFactorUpdate else {
+        guard let trimmedAuth = authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmedAuth.isEmpty else {
             return false
         }
         return try withLock {
@@ -129,13 +124,8 @@ final class BackgroundSyncStore {
                   existing.signingFingerprint == signingFingerprint else {
                 return false
             }
-            if let nextAuth = trimmedAuth, !nextAuth.isEmpty {
-                existing.authToken = nextAuth
-                existing.issuedAtMs = nowMs
-            }
-            if let nextTwoFactor = trimmedTwoFactor, !nextTwoFactor.isEmpty {
-                existing.twoFactorDeviceToken = nextTwoFactor
-            }
+            existing.authToken = trimmedAuth
+            existing.issuedAtMs = nowMs
             try saveUnlocked(existing)
             return true
         }

@@ -27,6 +27,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     private let legacyBlobsDir: URL
     private let legacySqliteDir: URL
     private var engineManager: TearleadsNativeEngineManager?
+    private var engineProviderToken: UInt64?
     private let keystore = TearleadsNativeKeystore()
     private let manifestStore: TearleadsNativeManifestStore
 
@@ -69,13 +70,16 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                         ]
                     )
                 },
-                prepareForPersistentOpen: {
-                    BackgroundSyncCoordinator.shared.cancelAndWaitForHeadlessRun()
+                beginExclusiveVaultAccess: {
+                    try BackgroundSyncCoordinator.shared.acquireForegroundReservation()
+                },
+                endExclusiveVaultAccess: { token in
+                    BackgroundSyncCoordinator.shared.releaseForegroundReservation(token)
                 }
             )
-            BackgroundSyncCoordinator.shared.attachEngineProvider(
+            self.engineProviderToken = BackgroundSyncCoordinator.shared.attachEngineProvider(
                 hasOpenPersistentConnection: { manager.hasOpenPersistentConnection() },
-                activePersistentHandle: { manager.activePersistentHandle() }
+                activePersistentHandles: { manager.activePersistentHandles() }
             )
             createdManager = manager
         }
@@ -84,7 +88,9 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     deinit {
-        BackgroundSyncCoordinator.shared.detachEngineProvider()
+        if let token = engineProviderToken {
+            BackgroundSyncCoordinator.shared.detachEngineProvider(token: token)
+        }
         let engine = engineManager
         if DispatchQueue.getSpecific(key: queueKey) != nil {
             engine?.closeAll()

@@ -12,6 +12,8 @@ final class StubEngineBackend: TearleadsEngineBackend {
     var enableSyncResponses: [Data] = [Data("{\"ok\":true,\"epoch\":1}".utf8)]
     var pollResponses: [Data] = [Data("{\"closed\":true,\"epoch\":1,\"events\":[]}".utf8)]
     var backgroundSyncHandler: ((UInt64, Data) throws -> Data)?
+    var openPersistentHook: ((UInt64) -> Void)?
+    var installBlobKeyHook: ((UInt64) -> Void)?
     var cancelledHandles: [UInt64] = []
     private let lock = NSLock()
 
@@ -37,6 +39,7 @@ final class StubEngineBackend: TearleadsEngineBackend {
         try Data("ciphertext".utf8).write(
             to: URL(fileURLWithPath: blobDirectory).appendingPathComponent("blob-marker")
         )
+        openPersistentHook?(handle)
         return handle
     }
 
@@ -47,6 +50,7 @@ final class StubEngineBackend: TearleadsEngineBackend {
         lock.unlock()
         let method = decodeProtoRpcMethod(requestBytes)
         if method == installBlobKeyProtoMethod {
+            installBlobKeyHook?(handle)
             if rejectBlobKey {
                 var errBytes: [UInt8] = [0x08, 0x02]
                 appendProtoBytesField(
@@ -96,6 +100,12 @@ final class StubEngineBackend: TearleadsEngineBackend {
             return try handler(handle, requestJson)
         }
         return Data("{\"ok\":true,\"outcome\":\"settled\",\"invalidatedSlices\":[],\"httpRequestsCompleted\":0}".utf8)
+    }
+
+    func cancelCount(for handle: UInt64) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelledHandles.filter { $0 == handle }.count
     }
 
     @discardableResult
