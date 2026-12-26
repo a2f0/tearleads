@@ -11,7 +11,7 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, set_document_sync_failure,
+    BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, get_document, set_document_sync_failure,
 };
 use tearleads_client::repos::history::has_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
@@ -267,6 +267,7 @@ impl AttachmentSyncStepMachine {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         downloads: Vec<HydratedAttachmentDownload>,
+        missing_blob_message: Option<String>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         self.completed_downloads.extend(downloads);
         let app_kind = deps.exec.default_app_kind().to_owned();
@@ -276,11 +277,18 @@ impl AttachmentSyncStepMachine {
             && get_document(deps.storage, &app_kind, &self.local_id)?
                 .is_some_and(|note| note.sync_failure.is_write_access_denied())
         {
+            let next_failure = missing_blob_message.map_or(DocumentSyncFailure::None, |message| {
+                DocumentSyncFailure::Failed {
+                    code: Some(BLOB_BYTES_MISSING_REFUSAL_CODE.to_owned()),
+                    message,
+                    attempted_at: deps.env.now_iso.to_owned(),
+                }
+            });
             let _ = set_document_sync_failure(
                 deps.storage,
                 &app_kind,
                 &self.local_id,
-                &DocumentSyncFailure::None,
+                &next_failure,
                 deps.env.now_iso,
             )?;
         }
@@ -302,11 +310,12 @@ impl AttachmentSyncStepMachine {
             }
             SyncStepProgress::Done(()) => {
                 let downloads = sub.take_completed_downloads();
+                let missing_blob_message = sub.take_missing_blob_bytes_message();
                 if let Some(err) = after_error {
                     self.completed_downloads.extend(downloads);
                     return Err(*err);
                 }
-                self.finish_hydrate_missing(deps, downloads)
+                self.finish_hydrate_missing(deps, downloads, missing_blob_message)
             }
         }
     }

@@ -104,7 +104,7 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
     missing_message: Option<&str>,
     slots: &[DocumentAttachmentSlotIntent],
     bindings: &[BlobAttachmentSummaryWire],
-) -> Result<(), SyncError> {
+) -> Result<Option<String>, SyncError> {
     let app_kind = deps.exec.default_app_kind().to_owned();
     let has_missing_binding = slots.iter().any(|slot| {
         bindings
@@ -121,6 +121,7 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
             })
     });
     if has_missing_binding {
+        let message = missing_message.unwrap_or("Blob bytes not found").to_owned();
         let should_record = get_document(deps.storage, &app_kind, local_id)?.is_some_and(|doc| {
             matches!(doc.sync_failure, DocumentSyncFailure::None)
                 || (missing_message.is_some() && doc.sync_failure.is_blob_bytes_missing())
@@ -128,7 +129,7 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
         if should_record {
             let failure = DocumentSyncFailure::Failed {
                 code: Some(BLOB_BYTES_MISSING_REFUSAL_CODE.to_owned()),
-                message: missing_message.unwrap_or("Blob bytes not found").to_owned(),
+                message: message.clone(),
                 attempted_at: deps.env.now_iso.to_owned(),
             };
             let _ = set_document_sync_failure(
@@ -139,8 +140,8 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
                 deps.env.now_iso,
             )?;
         }
-        return Ok(());
+        return Ok(Some(message));
     }
     clear_blob_bytes_missing_if_set(deps, local_id)?;
-    Ok(())
+    Ok(None)
 }

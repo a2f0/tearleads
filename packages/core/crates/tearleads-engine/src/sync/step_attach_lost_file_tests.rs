@@ -285,7 +285,7 @@ fn missing_blob_bytes_does_not_overwrite_write_access_denied() {
 }
 
 #[test]
-fn missing_blob_clears_when_repaired_even_with_oversized_signed_url_fallback_sibling() {
+fn missing_blob_clears_when_repaired_even_with_oversized_sibling() {
     let mut world = World::new(0x3e);
     let big = vec![b'x'; 2048];
     world.note_slots(
@@ -296,42 +296,29 @@ fn missing_blob_clears_when_repaired_even_with_oversized_signed_url_fallback_sib
             ("slot-ok", NEWER),
         ],
     );
-    // Keep `slot-ok` and `slot-lost` under the unranged API cap, while `slot-big`
-    // exceeds the API fallback cap when its signed URL returns 404.
-    world.download_limits.unranged_byte_cap = Some(1024);
+    // Keep `slot-ok` and `slot-lost` under the hydration limit while `slot-big`
+    // exceeds it on its original descriptor and is skipped.
+    world.download_limits.max_download_bytes = Some(1024);
 
     let big_blob = "44444444-4444-4444-8444-4444444444dd";
-    let (big_sum, big_desc_raw, _) =
-        world.served_slot("a", "slot-big", "bind-big-1", big_blob, &big);
-    let mut big_desc_val: serde_json::Value = serde_json::from_slice(&big_desc_raw.body).unwrap();
-    big_desc_val["source"] = json!({
-        "kind": "signed-url",
-        "url": "https://r2.example.test/signed/big",
-        "expiresAt": "2026-01-01T00:05:00.000Z"
-    });
-    let big_desc = sec_json_resp(200, &big_desc_val);
+    let (big_sum, big_desc, _) = world.served_slot("a", "slot-big", "bind-big-1", big_blob, &big);
     let (lost_sum, lost_desc, _) =
         world.served_slot("a", "slot-lost", "bind-lost-1", SHARED_BLOB, SHARED);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
     let listing = sec_json_resp(200, &json!([big_sum, lost_sum, ok_sum]));
-    let r2_404 = sec_json_resp(404, &json!({ "error": "NoSuchKey" }));
-    // Pass 1: slot-big signed URL 404s -> API fallback exceeds unranged cap -> skipped
-    // (does not starve slot-lost or slot-ok!); slot-lost gets 409 blob_bytes_missing;
-    // slot-ok hydrates cleanly.
     let asked = world.download_pass(
         "a",
         &[
             listing,
             big_desc,
-            r2_404,
             lost_desc,
             missing_409_resp(),
             ok_desc,
             ok_bytes,
         ],
     );
-    assert_eq!(asked.len(), 7, "{asked:?}");
+    assert_eq!(asked.len(), 6, "{asked:?}");
     assert_only_ok_hydrated(&mut world);
 
     // Pass 2: slot-lost is repaired with a new binding while slot-big remains
@@ -340,6 +327,61 @@ fn missing_blob_clears_when_repaired_even_with_oversized_signed_url_fallback_sib
         &mut world,
         "44444444-4444-4444-8444-4444444444ee",
         &[big_sum, ok_sum],
+    );
+}
+
+#[test]
+fn transient_signed_url_error_on_large_blob_hydrates_sibling_and_retries() {
+    let mut world = World::new(0x3f);
+    let big = vec![b'y'; 2048];
+    world.note_slots("a", &[("slot-big", &big), ("slot-ok", NEWER)]);
+    // Exceeds WASM unranged API fallback cap, but permitted via signed URL.
+    world.download_limits.unranged_byte_cap = Some(1024);
+
+    let big_blob = "44444444-4444-4444-8444-4444444444df";
+    let (big_sum, big_desc_raw, big_bytes) =
+        world.served_slot("a", "slot-big", "bind-big-1", big_blob, &big);
+    let mut big_desc_val: serde_json::Value = serde_json::from_slice(&big_desc_raw.body).unwrap();
+    big_desc_val["source"] = json!({
+        "kind": "signed-url",
+        "url": "https://r2.example.test/signed/big",
+        "expiresAt": "2026-01-01T00:05:00.000Z"
+    });
+    let big_desc = sec_json_resp(200, &big_desc_val);
+    let (ok_sum, ok_desc, ok_bytes) =
+        world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
+    let listing = sec_json_resp(200, &json!([big_sum, ok_sum]));
+    let r2_503 = sec_json_resp(503, &json!({ "error": "temporary outage" }));
+
+    // Pass 1: signed URL 503s -> oversized API fallback defers the 503 instead
+    // of permanently rejecting slot-big -> slot-ok still hydrates -> returns transient 503.
+    let (asked, res) = world.try_download_pass(
+        "a",
+        &[listing.clone(), big_desc.clone(), r2_503, ok_desc, ok_bytes],
+    );
+    assert_eq!(asked.len(), 5, "{asked:?}");
+    assert!(res.unwrap_err().is_transient_failure());
+    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].slot_id, "slot-ok");
+
+    // Pass 2: fresh signed URL succeeds and hydrates slot-big.
+    assert_eq!(
+        world
+            .download_pass("a", &[listing, big_desc, big_bytes])
+            .len(),
+        3
+    );
+    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
+    assert_eq!(rows.len(), 2);
+    let big_row = rows.iter().find(|r| r.slot_id == "slot-big").unwrap();
+    assert_eq!(
+        world
+            .blobs
+            .read_blob(&big_row.storage_key)
+            .unwrap()
+            .as_deref(),
+        Some(big.as_slice())
     );
 }
 

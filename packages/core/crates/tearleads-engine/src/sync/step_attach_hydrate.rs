@@ -13,12 +13,11 @@ use super::attachments::{
     rejected_binding_key, slots_to_hydrate,
 };
 use super::executor::projection_org_id;
-use super::executor_authz::build_attachment_document_authorization;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::step_attach_hydrate_download::{
     BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, HydrateSlotTarget,
-    HydratedAttachmentDownload, advance_blob_download, persist_hydrated_attachment_slot,
+    HydratedAttachmentDownload, advance_blob_download, persist_completed_download,
     start_blob_download, verify_attachment_binding_and_request_download,
 };
 use super::step_attach_hydrate_missing::{
@@ -83,6 +82,9 @@ pub(super) struct HydrateAttachmentsStep {
     fetching_lost: Option<String>,
     /// Diagnostic message from a `409 blob_bytes_missing` refusal during this pass.
     missing_blob_bytes_message: Option<String>,
+    /// Signed-URL error deferred when an oversized API fallback cannot run,
+    /// so sibling slots still hydrate before the lane backs off and retries.
+    deferred_fallback_error: Option<SyncError>,
     phase: HydratePhase,
 }
 
@@ -112,12 +114,17 @@ impl HydrateAttachmentsStep {
             completed_downloads: Vec::new(),
             fetching_lost: None,
             missing_blob_bytes_message: None,
+            deferred_fallback_error: None,
             phase: HydratePhase::Init,
         }
     }
 
     pub(super) fn take_completed_downloads(&mut self) -> Vec<HydratedAttachmentDownload> {
         std::mem::take(&mut self.completed_downloads)
+    }
+
+    pub(super) fn take_missing_blob_bytes_message(&mut self) -> Option<String> {
+        self.missing_blob_bytes_message.take()
     }
 
     #[inline(never)]
@@ -216,7 +223,7 @@ impl HydrateAttachmentsStep {
                     let resp = decode_step_json_response(raw)?;
                     let desc = parse_download_descriptor(&resp, &binding.blob_id)?;
                     if let Some(req) =
-                        self.start_or_skip_oversized_download(deps, desc, state, slot, binding)?
+                        self.start_slot_download(deps, desc, state, slot, binding, None)?
                     {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
@@ -259,20 +266,22 @@ impl HydrateAttachmentsStep {
         let raw = require_incoming_response(incoming, "hydrate_download_bytes")?;
         let resp = match decode_step_raw_response(raw) {
             Ok(resp) => resp,
-            Err(SyncError::HttpStatus(_) | SyncError::Port(_))
-                if matches!(
-                    desc.source,
-                    super::attachments::BlobDownloadSourceWire::SignedUrl { .. }
-                ) =>
+            Err(err)
+                if matches!(err, SyncError::HttpStatus(_) | SyncError::Port(_))
+                    && matches!(
+                        desc.source,
+                        super::attachments::BlobDownloadSourceWire::SignedUrl { .. }
+                    ) =>
             {
                 let mut fallback_desc = desc;
                 fallback_desc.source = super::attachments::BlobDownloadSourceWire::Api;
-                return self.start_or_skip_oversized_download(
+                return self.start_slot_download(
                     deps,
                     fallback_desc,
                     state,
                     slot,
                     binding,
+                    Some(err),
                 );
             }
             Err(err) if is_blob_bytes_missing_error(&err) => {
@@ -304,37 +313,23 @@ impl HydrateAttachmentsStep {
             }
             BlobDownloadStep::Done(ciphertext) => {
                 self.remember_lost_file(deps);
-                let binding_doc_auth = build_attachment_document_authorization(
-                    &self.doc_projection,
-                    &binding.document_manifest_hash,
-                    deps.exec.group_policies(),
-                )?;
-                if let Some((storage_key, blob_id)) = persist_hydrated_attachment_slot(
+                let target = HydrateSlotTarget {
+                    local_id: &self.local_id,
+                    document_id: &self.document_id,
+                    organization_id: &state.organization_id,
+                    slots: &state.slots,
+                    held: &state.held,
+                    slot_names: &self.slot_names,
+                };
+                if let Some(downloaded) = persist_completed_download(
                     deps,
-                    &HydrateSlotTarget {
-                        local_id: &self.local_id,
-                        document_id: &self.document_id,
-                        organization_id: &state.organization_id,
-                        slots: &state.slots,
-                        held: &state.held,
-                        doc_auth: &binding_doc_auth,
-                    },
+                    &self.doc_projection,
+                    &target,
                     &slot,
                     &binding,
                     &ciphertext,
-                )? && !state.held.by_slot_id.contains_key(&slot.slot_id)
-                {
-                    let file_name = self
-                        .slot_names
-                        .get(&slot.slot_id)
-                        .cloned()
-                        .unwrap_or_else(|| slot.slot_id.clone());
-                    self.completed_downloads.push(HydratedAttachmentDownload {
-                        slot_id: slot.slot_id,
-                        file_name,
-                        storage_key,
-                        blob_id,
-                    });
+                )? {
+                    self.completed_downloads.push(downloaded);
                 }
                 self.phase = HydratePhase::DriveSlots(state);
                 Ok(None)
@@ -350,13 +345,16 @@ impl HydrateAttachmentsStep {
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let Some((slot, binding)) = state.pending_slots.pop_front() else {
             let msg = self.missing_blob_bytes_message.as_deref();
-            reconcile_missing_blob_failure(
+            self.missing_blob_bytes_message = reconcile_missing_blob_failure(
                 deps,
                 &self.local_id,
                 msg,
                 &state.slots,
                 &state.bindings,
             )?;
+            if let Some(err) = self.deferred_fallback_error.take() {
+                return Err(err);
+            }
             return Ok(Some(SyncStepProgress::Done(())));
         };
         self.fetching_lost = state.held.lost.get(&slot.slot_id).cloned();
@@ -441,22 +439,31 @@ impl HydrateAttachmentsStep {
         Ok(())
     }
 
-    fn start_or_skip_oversized_download<P: StepPorts>(
+    fn start_slot_download<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         desc: BlobDownloadDescriptorWire,
         state: Box<HydrateWorkState>,
         slot: DocumentAttachmentSlotIntent,
         binding: Box<BlobAttachmentSummaryWire>,
+        fallback_err: Option<SyncError>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let (req, mode) = match start_blob_download(deps, self.limits, &slot, &binding, &desc) {
             Ok(started) => started,
             Err(SyncError::BlobExceedsHydrationLimit(_)) => {
-                // Skip oversized slot so later slots hydrate without starving.
-                let key =
-                    rejected_binding_key(&slot.slot_id, &binding.binding_id, &slot.content_sha256);
-                let _ = deps.exec.rejected_served_bindings_mut().insert(key);
-                self.remember_lost_file(deps);
+                if let Some(err) = fallback_err {
+                    // Keep unrejected so the lane retries a fresh signed URL after hydrating siblings.
+                    let _ = self.deferred_fallback_error.get_or_insert(err);
+                } else {
+                    // Skip oversized slot so later slots hydrate without starving.
+                    let key = rejected_binding_key(
+                        &slot.slot_id,
+                        &binding.binding_id,
+                        &slot.content_sha256,
+                    );
+                    let _ = deps.exec.rejected_served_bindings_mut().insert(key);
+                    self.remember_lost_file(deps);
+                }
                 self.phase = HydratePhase::DriveSlots(state);
                 return Ok(None);
             }

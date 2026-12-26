@@ -11,7 +11,6 @@ use super::attachments::{
     DocumentAttachmentSlotIntent, HeldSlots, HydrateAttachmentsInput,
     decrypt_verified_binding_bytes, rejected_binding_key, store_downloaded_file,
 };
-use super::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use super::error::find_header;
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::{SyncError, hex_lower};
@@ -298,16 +297,22 @@ pub(super) struct HydrateSlotTarget<'a> {
     pub(super) organization_id: &'a str,
     pub(super) slots: &'a [DocumentAttachmentSlotIntent],
     pub(super) held: &'a HeldSlots,
-    pub(super) doc_auth: &'a DocumentWriteAuthorizationEvidence,
+    pub(super) slot_names: &'a tearleads_core::canonical::StringMap<String>,
 }
 
-pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
+pub(super) fn persist_completed_download<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
+    doc_projection: &Value,
     target: &HydrateSlotTarget<'_>,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
     ciphertext: &[u8],
-) -> Result<Option<(String, String)>, SyncError> {
+) -> Result<Option<HydratedAttachmentDownload>, SyncError> {
+    let doc_auth = super::executor_authz::build_attachment_document_authorization(
+        doc_projection,
+        &binding.document_manifest_hash,
+        deps.exec.group_policies(),
+    )?;
     let signers = deps
         .exec
         .signers_for_org(Some(target.organization_id))
@@ -319,7 +324,7 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         organization_id: target.organization_id,
         slots: target.slots,
         held_slots: &target.held.by_slot_id,
-        document_authorization: target.doc_auth,
+        document_authorization: &doc_auth,
         signer_public_keys: &signers,
         container_keks_by_epoch_id: &keks,
         rejected_served_bindings: deps.exec.rejected_served_bindings_mut(),
@@ -360,7 +365,20 @@ pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
         },
         &plaintext,
     )?;
-    Ok(Some((storage_key, binding.blob_id.clone())))
+    if target.held.by_slot_id.contains_key(&slot.slot_id) {
+        return Ok(None);
+    }
+    let file_name = target
+        .slot_names
+        .get(&slot.slot_id)
+        .cloned()
+        .unwrap_or_else(|| slot.slot_id.clone());
+    Ok(Some(HydratedAttachmentDownload {
+        slot_id: slot.slot_id.clone(),
+        file_name,
+        storage_key,
+        blob_id: binding.blob_id.clone(),
+    }))
 }
 
 pub(super) fn verify_attachment_binding_and_request_download<P: StepPorts>(
