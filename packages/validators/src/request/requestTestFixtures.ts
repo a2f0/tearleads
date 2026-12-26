@@ -209,14 +209,11 @@ export function expectRejectedMutations(
   guard: (value: unknown) => boolean,
   base: Readonly<Record<string, unknown>>,
   invalidOverrides: readonly Readonly<Record<string, unknown>>[],
-  includeNull = true,
 ): void {
-  for (const override of invalidOverrides) {
-    expect(guard({ ...base, ...override })).toBe(false);
-  }
-  if (includeNull) {
-    expect(guard(null)).toBe(false);
-  }
+  expect(
+    invalidOverrides.filter((override) => guard({ ...base, ...override })),
+  ).toEqual([]);
+  expect(guard(null)).toBe(false);
 }
 
 export function expectDocumentVersionVectorRules(

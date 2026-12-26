@@ -270,10 +270,12 @@ test("isRegistrationRequest", () => {
       encapsulationPublicKey: base64Bytes(ML_KEM1024_PUBLIC_KEY_BYTES - 1),
     },
   ];
-  for (const override of invalidRegistrationOverrides) {
-    expect(isRegistrationRequest(createValidRequest(override))).toBe(false);
-  }
-  for (const malformed of [
+  expect(
+    invalidRegistrationOverrides.filter((override) =>
+      isRegistrationRequest(createValidRequest(override)),
+    ),
+  ).toEqual([]);
+  const malformedRegistrationRequests: readonly unknown[] = [
     {
       signingPublicKey: VALID_SIGNING_PUBLIC_KEY,
       encapsulationPublicKey: VALID_ENCAPSULATION_PUBLIC_KEY,
@@ -284,7 +286,10 @@ test("isRegistrationRequest", () => {
     { encapsulationPublicKey: [1] },
     {},
     null,
-  ]) {
-    expect(isRegistrationRequest(malformed)).toBe(false);
-  }
+  ];
+  expect(
+    malformedRegistrationRequests.filter((malformed) =>
+      isRegistrationRequest(malformed),
+    ),
+  ).toEqual([]);
 });
