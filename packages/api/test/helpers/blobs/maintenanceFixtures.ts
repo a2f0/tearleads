@@ -172,16 +172,11 @@ export async function loadBlobAuditStatus(
   blobId: string,
   database: ApiServiceRuntime["db"] = db,
 ) {
-  const [row] = await database
-    .select({
-      liveStorageKey: blobAuditObjects.liveStorageKey,
-      objectDeleteAttemptedAt: blobAuditObjects.objectDeleteAttemptedAt,
-      objectDeletedAt: blobAuditObjects.objectDeletedAt,
-      prunedAt: blobAuditObjects.prunedAt,
-    })
+  const rows = await database
+    .select()
     .from(blobAuditObjects)
     .where(eq(blobAuditObjects.blobId, blobId));
-  return row ?? null;
+  return rows[0] ?? null;
 }
 
 export async function loadRemainingStageRows(

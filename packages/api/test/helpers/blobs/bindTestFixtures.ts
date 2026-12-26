@@ -1,6 +1,5 @@
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  attachmentBindings,
   blobStages,
   blobs,
   documentUpdates,
@@ -15,6 +14,7 @@ import { sha256Hex } from "../../../src/utils/sha256";
 import { readWriteHeader } from "../../../src/workflows/blobs/mutations/records";
 import { storageKeyForBlobStage } from "../../../src/workflows/blobs/storageKeys";
 import {
+  boundBlobIds,
   type DocumentVersionFixture,
   documentWithRoot,
 } from "../attachmentDocumentVersionKit";
@@ -135,22 +135,24 @@ export async function createStagedBindWithSync(
 }
 
 export async function loadDocumentBindingsAndUpdates(documentId: string) {
-  const [bindings, updates] = await Promise.all([
-    db
-      .select({ blobId: attachmentBindings.blobId })
-      .from(attachmentBindings)
-      .where(eq(attachmentBindings.documentId, documentId)),
+  const [bindingBlobIds, updateRows] = await Promise.all([
+    boundBlobIds(documentId),
     db
       .select({ id: documentUpdates.id })
       .from(documentUpdates)
       .where(eq(documentUpdates.documentId, documentId)),
   ]);
   return {
-    bindingBlobIds: bindings.map((row) => row.blobId),
-    updateIds: updates.map((row) => row.id),
+    bindingBlobIds,
+    updateIds: updateRows.map((row) => row.id),
   };
 }
 
+/**
+ * Seeds one part directly into the in-memory object store, bypassing
+ * part-number authorization so storage-level anomalies (stray or missing
+ * parts) can be tested.
+ */
 export async function uploadRawMemoryStagePart(input: {
   readonly bytes: Uint8Array;
   readonly partNumber: number;
