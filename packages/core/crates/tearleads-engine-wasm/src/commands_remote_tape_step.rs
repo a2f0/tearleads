@@ -14,18 +14,16 @@ use crate::commands_container_delete_purge::{
 };
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::commands_remote_auth_parse::AuthWorkflowSpec;
-use crate::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
-use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_dispatch::{
+    TapeStepInput, dispatch_tape_spec, note_committed_auth_or_org_effects,
+};
 use crate::commands_remote_rotation_marker::{
-    TapePrecommitReplay, YieldPrecommit, clean_up_unfinished_run, cleanup_refused_precommit,
-    keep_yield_precommit, read_yield_precommit, refuse_unmarked_request,
-    restore_precommit_for_replay,
+    TapePrecommitReplay, YieldPrecommit, cleanup_refused_precommit, keep_yield_precommit,
+    read_yield_precommit, refuse_unmarked_request, restore_precommit_for_replay,
 };
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::remote_operations::incident_operation;
-use crate::remote_secrets::{
-    RemoteResultMeta, apply_held_citations_delta, encode_step_limit_result,
-};
+use crate::remote_secrets::{RemoteResultMeta, apply_held_citations_delta};
 use crate::remote_tape::{
     MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec,
     RemoteWorkflowOpState, TapeWorkflowOpState, encode_diverged_result, encode_sync_error_payload,
@@ -73,7 +71,7 @@ impl WasmSyncRuntime {
             answered_at_ms: host.now_ms(),
         });
         if self.engine.session().map(|s| s.user_id.as_str()) != st.session_user_id.as_deref() {
-            clean_up_unfinished_run(host, &st.run, effects);
+            crate::commands_remote_rotation_marker::clean_up_unfinished_run(host, &st.run, effects);
             let committed = st
                 .run
                 .completed
@@ -88,13 +86,7 @@ impl WasmSyncRuntime {
             ));
         }
         if st.run.completed.len() > MAX_REMOTE_WORKFLOW_STEPS {
-            clean_up_unfinished_run(host, &st.run, effects);
-            return Some(encode_step_limit_result(
-                kind,
-                operation,
-                st.workflow_id,
-                &st.run.completed,
-            ));
+            return Some(self.abort_tape_step_limit(host, &st, effects));
         }
         let outcome = self.run_workflow_step(host, &mut st.run);
         if !matches!(outcome, RemoteStepOutcome::Yield(_)) {
@@ -103,13 +95,12 @@ impl WasmSyncRuntime {
         match outcome {
             RemoteStepOutcome::Yield(next_request) => {
                 if st.run.completed.len() >= MAX_REMOTE_WORKFLOW_STEPS {
-                    clean_up_unfinished_run(host, &st.run, effects);
-                    return Some(encode_step_limit_result(
-                        kind,
-                        operation,
-                        st.workflow_id,
-                        &st.run.completed,
-                    ));
+                    if let Some(settled) =
+                        self.settle_step_limit_removal(host, &mut st, &next_request, effects)
+                    {
+                        return Some(settled);
+                    }
+                    return Some(self.abort_tape_step_limit(host, &st, effects));
                 }
                 st.request_id = self.driver.alloc_request_id();
                 st.pending_request_digest = http_request_digest(&next_request);
@@ -141,7 +132,7 @@ impl WasmSyncRuntime {
         }
     }
 
-    fn finish_tape_workflow<H: EngineHostCallbacks>(
+    pub(crate) fn finish_tape_workflow<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         st: &TapeWorkflowOpState,
@@ -360,36 +351,7 @@ impl WasmSyncRuntime {
                     };
                     on_remote_container_delete_purge_committed(host, self, id, payload);
                 }
-                if matches!(
-                    input.spec,
-                    RemoteTapeSpec::AuthWorkflow(spec)
-                        if matches!(
-                            **spec,
-                            AuthWorkflowSpec::Login { .. }
-                                | AuthWorkflowSpec::RemoveDevice { .. }
-                                | AuthWorkflowSpec::ApproveDevicePairing { .. }
-                                | AuthWorkflowSpec::FinishDevicePairing { .. }
-                                | AuthWorkflowSpec::EnrollDevice { .. }
-                                | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
-                        )
-                ) || matches!(
-                    input.spec,
-                    RemoteTapeSpec::OrgWorkflow(spec)
-                        if matches!(**spec, OrgWorkflowSpec::ProvisionOrganization { .. }) || matches!(
-                            **spec,
-                            OrgWorkflowSpec::FlushPersonalOrgRotation(ref flush)
-                                if !flush.include_all_members
-                        )
-                ) {
-                    crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, self);
-                    self.note_trust_commit();
-                } else if matches!(
-                    input.spec,
-                    RemoteTapeSpec::OrgWorkflow(spec)
-                        if matches!(**spec, OrgWorkflowSpec::FlushPersonalOrgRotation(_))
-                ) {
-                    self.note_trust_commit();
-                }
+                note_committed_auth_or_org_effects(self, host, input.spec);
             }
             RemoteStepOutcome::Finished {
                 ok: false,
@@ -401,7 +363,29 @@ impl WasmSyncRuntime {
                 self.finalize_remote_logout();
                 *invalidate_slices = vec!["runtime", "sync-queues", "system-monitor"];
             }
-            RemoteStepOutcome::Finished { .. } | RemoteStepOutcome::Diverged { .. } => {
+            RemoteStepOutcome::Finished { payload, .. } => {
+                let may_have_committed = payload
+                    .get("serverMayHaveCommitted")
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                self.arm_unanswered_removal_rotation(
+                    host,
+                    input.spec,
+                    may_have_committed,
+                    host.now_ms(),
+                );
+                self.end_old_session(host, auth_scratch.as_ref());
+            }
+            RemoteStepOutcome::Diverged {
+                server_may_have_committed,
+                ..
+            } => {
+                self.arm_unanswered_removal_rotation(
+                    host,
+                    input.spec,
+                    *server_may_have_committed,
+                    host.now_ms(),
+                );
                 self.end_old_session(host, auth_scratch.as_ref());
             }
             RemoteStepOutcome::Yield(_) => {}

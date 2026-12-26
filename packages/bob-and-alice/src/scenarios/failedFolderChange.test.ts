@@ -11,14 +11,15 @@ import { until } from "../harness/until";
 import {
   type Folder,
   heldSummary,
+  primary,
   type SharedDocument,
   type User,
   World,
 } from "../harness/world";
 
-// A folder change that fails is tried again after a pause that grows to a minute.
-// Other folders must not wait for it, and nothing may go out under a key that the
-// change has already replaced on the server.
+// A folder change that fails is tried again after exponential backoff (capped
+// at 1 s here via `fastLaneBackoff`). Other folders must not wait for it, and
+// nothing may go out under a key that the change has already replaced.
 
 const TIMEOUT_MS = 240_000;
 
@@ -31,16 +32,10 @@ afterEach(() => {
 const isFolderCreation = ({ method, path }: ObservedRequest) =>
   method === "POST" && path === "/containers/with-metadata-document";
 
-function firstDevice(user: User): Device {
-  const [device] = user.devices;
-  if (!device) throw new Error("expected a registered device");
-  return device;
-}
-
 test(
   "edits pass a folder that the server keeps refusing to create",
   async () => {
-    const scene = await sharedNote();
+    const scene = await sharedNote(false);
     const { alice, bob, laptop, note: document, store, world } = scene;
     const root = world.root(alice);
     const reference = world.documentRef(document);
@@ -59,8 +54,7 @@ test(
     await store.setText("v2 by Alice");
     world.model.edit(document.documentId, alice.userId, "v2 by Alice");
     await until(
-      async () =>
-        (await readText(firstDevice(bob), reference)) === "v2 by Alice",
+      async () => (await readText(primary(bob), reference)) === "v2 by Alice",
       "Alice's edit to reach Bob",
       10_000,
     );
@@ -73,7 +67,7 @@ test(
     expect(note.getSnapshot().documentId ?? null).toBeNull();
 
     creation.active = false;
-    // Nothing is restarted: the next try comes within a minute.
+    // Nothing is restarted: the next try comes after backoff.
     await until(
       () => Boolean(note.getSnapshot().documentId),
       "the folder and its note to be created",
@@ -99,7 +93,6 @@ test(
   async () => {
     const scene = await sharedNote();
     const { alice, archive, child, laptop, note: document, oldKey } = scene;
-    const { world } = scene;
     const isWrite = documentWrite(document.documentId);
     const { history } = laptop.transport;
 
@@ -114,17 +107,17 @@ test(
     const moved = history.length;
     lost.drop();
     await scene.store.setText("after the move");
-    world.model.moveContainer(child.id, archive.id);
-    world.model.edit(document.documentId, alice.userId, "after the move");
+    scene.world.model.moveContainer(child.id, archive.id);
+    scene.world.model.edit(document.documentId, alice.userId, "after the move");
 
     const stored = () =>
       history.slice(moved).find((sent) => isWrite(sent) && sent.status === 200);
     await until(() => Boolean(stored()), "the edit to be stored", 30_000);
     expect(keyOfWrite(stored()?.body)).not.toEqual(oldKey);
     await laptop.idle();
-    await world.newDevice(alice);
-    await expectAccess(world, document);
-    expectNoSecurityIncidents(world);
+    await scene.world.newDevice(alice);
+    await expectAccess(scene.world, document);
+    expectNoSecurityIncidents(scene.world);
   },
   TIMEOUT_MS,
 );
@@ -163,14 +156,15 @@ for (const [moved, refusal] of [
 
       await other.editReachesBob();
       await store.setText("private, corrected");
-      await until(() => move.count > 2, "two more tries", 30_000);
+      const tries = move.count;
+      await until(() => move.count >= tries + 2, "two more tries", 30_000);
       const isWrite = documentWrite(note.documentId);
       const sent = (exchange: ObservedRequest) =>
         isWrite(exchange) ||
         (exchange.method === "POST" && exchange.path.startsWith("/blobs"));
       expect(history.slice(before).filter(sent)).toEqual([]);
       const bobsNote = scene.world.documentRef(note);
-      expect(await readText(firstDevice(bob), bobsNote)).toBe("before");
+      expect(await readText(primary(bob), bobsNote)).toBe("before");
 
       move.active = false;
       await until(() => history.slice(before).some(sent), "the edit", 90_000);
@@ -252,7 +246,7 @@ for (const end of ["cancels the move", "moves it elsewhere"] as const) {
           );
       expect(sent()).toEqual([]);
       const bobsNote = world.documentRef(note);
-      expect(await readText(firstDevice(bob), bobsNote)).toBe("before");
+      expect(await readText(primary(bob), bobsNote)).toBe("before");
       const { id: localId } = await heldSummary(laptop, note);
       const contents = laptop.sdk.containerContents;
       expect(
@@ -310,10 +304,10 @@ for (const end of ["cancelled", "accepted"] as const) {
   test(
     `what is put into a folder waits until the folder's move is ${end}`,
     async () => {
-      const scene = await sharedNote();
+      const scene = await sharedNote(false);
       const { alice, archive, bob, child, laptop, world } = scene;
       const { history } = laptop.transport;
-      const bobsDevice = firstDevice(bob);
+      const bobsDevice = primary(bob);
       const drafts = await world.createFolder(
         alice,
         world.root(alice),
@@ -399,34 +393,41 @@ interface Scene {
   readonly laptop: Device;
   readonly note: SharedDocument;
   readonly store: NonNullable<Awaited<ReturnType<typeof readDocument>>>;
-  /** The keys that Alice's last edit named before anything was moved. */
-  readonly oldKey: readonly string[];
 }
 
-/** Alice's note "before" in Shared / Child, which Bob reads, and her Archive. */
-async function sharedNote(): Promise<Scene> {
-  world = await World.create();
+type SceneWithOldKey = Scene & { readonly oldKey: readonly string[] };
+
+/** Alice's note in Shared/Child (writes "before" + oldKey when true). */
+async function sharedNote(needBeforeEdit?: true): Promise<SceneWithOldKey>;
+async function sharedNote(needBeforeEdit: false): Promise<Scene>;
+async function sharedNote(
+  needBeforeEdit = true,
+): Promise<Scene | SceneWithOldKey> {
+  world = await World.create({ fastLaneBackoff: true });
   const alice = await world.register("alice");
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
-  const root = world.root(alice);
-  const archive = await world.createFolder(alice, root, "Archive");
-  const shared = await world.createFolder(alice, root, "Shared");
+  const archive = await world.createFolder(alice, world.root(alice), "Archive");
+  const shared = await world.createFolder(alice, world.root(alice), "Shared");
   const child = await world.createFolder(alice, shared, "Child");
   const note = await world.createDocument(alice, child, "first");
   await world.shareWithUser(alice, shared, bob);
-  await expectAccess(world, note);
-  const laptop = firstDevice(alice);
+  const laptop = primary(alice);
   const store = await readDocument(laptop, world.documentRef(note));
   if (!store) throw new Error("expected Alice's note");
+  const folders = { archive, child, shared };
+  const base: Scene = { alice, bob, laptop, note, store, world, ...folders };
+  if (!needBeforeEdit) {
+    await expectAccess(world, note);
+    return base;
+  }
   await store.setText("before");
   world.model.edit(note.documentId, alice.userId, "before");
   await laptop.idle();
-  await expectAccess(world, note);
   const isWrite = documentWrite(note.documentId);
   const oldKey = keyOfWrite(laptop.transport.history.findLast(isWrite)?.body);
-  const folders = { archive, child, shared };
-  return { alice, bob, laptop, note, oldKey, store, world, ...folders };
+  await expectAccess(world, note);
+  return { ...base, oldKey };
 }
 
 /** A second note in Shared, whose edit must not wait for a change of Child. */
@@ -440,7 +441,7 @@ async function noteInShared({ alice, bob, laptop, shared, world }: Scene) {
     await store.setText("v2");
     world.model.edit(note.documentId, alice.userId, "v2");
     await until(
-      async () => (await readText(firstDevice(bob), reference)) === "v2",
+      async () => (await readText(primary(bob), reference)) === "v2",
       "Alice's other edit to reach Bob",
       10_000,
     );

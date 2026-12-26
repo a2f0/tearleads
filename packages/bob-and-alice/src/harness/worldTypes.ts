@@ -1,9 +1,6 @@
 import type { Device, DeviceKeys } from "./device";
 
-export interface WorldOptions {
-  /** Shorten background key-rotation waits in scenarios that test key looks. */
-  readonly fastKeyRotation?: boolean | undefined;
-}
+export type { WorldOptions } from "./engineDeviceTypes";
 
 export interface User {
   readonly name: string;

@@ -1,11 +1,19 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  jest,
+  mock,
+  spyOn,
+  test,
+} from "bun:test";
 import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import {
   type ContainerContentsStore,
   type ContainerNode,
   createDomainScope,
 } from "@tearleads/client-sdk";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import * as ContactsStoreForContainer from "../../stores/contacts/useContactsStoreForContainer";
 import * as DeviceFirstProvider from "../../stores/device-first/DeviceFirstProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
@@ -27,10 +35,20 @@ import * as UserSystemContainersProvider from "./UserSystemContainersProvider";
 // against a store double: what holds a run back, what starts the next one,
 // and what a failed listing does to the status the app reads.
 
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
 afterEach(() => {
   cleanup();
+  jest.useRealTimers();
   mock.restore();
 });
+
+const advance = (ms: number) =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
 
 const ROOT = systemNode({ id: "root-1", slot: null, status: "synced" });
 const RETRY_MS = 20;
@@ -190,9 +208,12 @@ test("a run the account could not answer waits in its own state, and its pause a
   });
 
   // Nothing in the tree changes between the asks: only the pauses bring them.
-  await waitFor(() =>
-    expect(install.ensureSystemContainer).toHaveBeenCalledTimes(1),
-  );
+  await advance(0);
+  expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
+  await advance(RETRY_MS);
+  expect(install.refreshRootLane).toHaveBeenCalledTimes(2);
+  await advance(RETRY_MS * 2);
+  expect(install.ensureSystemContainer).toHaveBeenCalledTimes(1);
   expect(install.ensureSystemContainer.mock.calls[0]).toEqual(CREATED_LOCALLY);
   expect(install.refreshRootLane).toHaveBeenCalledTimes(3);
   expect(install.statuses).toContain("awaiting-account");
@@ -206,9 +227,10 @@ test("a listing that is refused does not fail the bootstrap; it is asked again",
     spec: contactsSpec(),
   });
 
-  await waitFor(() =>
-    expect(install.ensureSystemContainer).toHaveBeenCalledTimes(1),
-  );
+  await advance(0);
+  expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
+  await advance(RETRY_MS);
+  expect(install.ensureSystemContainer).toHaveBeenCalledTimes(1);
   expect(install.refreshRootLane).toHaveBeenCalledTimes(2);
   // The app reads "error" as a bootstrap that failed for good.
   expect(install.statuses).not.toContain("error");
@@ -223,21 +245,21 @@ test("a paired install holds its run while a listed folder has no name, and the 
     spec: contactsSpec("paired"),
   });
 
-  await waitFor(() => expect(install.refreshRootLane).toHaveBeenCalledTimes(1));
-  await waitFor(() =>
-    expect(install.logged).toEqual([
-      "System bootstrap: waiting for a listed system folder's name before creating Contacts",
-    ]),
-  );
+  await advance(0);
+  expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
+  expect(install.logged).toEqual([
+    "System bootstrap: waiting for a listed system folder's name before creating Contacts",
+  ]);
   // Held, not paused: several pauses pass and the account is not asked again.
-  await act(() => new Promise((resolve) => setTimeout(resolve, RETRY_MS * 6)));
+  await advance(RETRY_MS * 6);
   expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(install.ensureSystemContainer).not.toHaveBeenCalled();
 
   // The name downloads: the folder is the account's Contacts, and the run
   // that starts finds it without asking or creating anything.
   await act(async () => install.publish([accountNode("account-v1", V1_SLOT)]));
-  await waitFor(() => expect(install.statuses.at(-1)).toBe("ready"));
+  await advance(0);
+  expect(install.statuses.at(-1)).toBe("ready");
   expect(install.selfContactFolders).toEqual(["account-v1"]);
   expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(install.ensureSystemContainer).not.toHaveBeenCalled();

@@ -39,22 +39,40 @@ function laptopOf(user: User): Device {
 }
 
 /**
- * Alice's folders on her laptop, and a phone of hers that has them too. A change of Plans
- * carries a new key for Inside once Deeper is shared, as Inside lies between them.
+ * Alice's folders on her laptop, and optionally a phone of hers that holds them.
+ * A change of Plans carries a new key for Inside once Deeper is shared, as Inside
+ * lies between them.
  */
-async function start() {
-  world = await World.create();
+async function start(options?: {
+  readonly depth?: 1 | 2 | 3;
+  readonly withPhone?: boolean;
+}) {
+  const depth = options?.depth ?? 3;
+  const withPhone = options?.withPhone ?? true;
+  world = await World.create({ fastLaneBackoff: true });
   const alice = await world.register("alice");
   const carol = await world.register("carol");
   const plans = await world.createFolder(alice, world.root(alice), "Plans");
-  const inside = await world.createFolder(alice, plans, "Inside");
-  const deeper = await world.createFolder(alice, inside, "Deeper");
+  const inside =
+    depth >= 2 ? await world.createFolder(alice, plans, "Inside") : undefined;
+  const deeper =
+    depth >= 3 && inside
+      ? await world.createFolder(alice, inside, "Deeper")
+      : undefined;
   const shelf = await world.createFolder(alice, world.root(alice), "Shelf");
   const document = await world.createDocument(alice, plans, "in Plans");
-  const note = await world.createDocument(alice, inside, "in Inside");
-  const lowest = await world.createDocument(alice, deeper, "in Deeper");
-  const phone = await world.newDevice(alice);
-  for (const { id } of [plans, inside, deeper]) await phone.holdFolder(id);
+  const note = inside
+    ? await world.createDocument(alice, inside, "in Inside")
+    : undefined;
+  const lowest = deeper
+    ? await world.createDocument(alice, deeper, "in Deeper")
+    : undefined;
+  const phone = withPhone ? await world.newDevice(alice) : undefined;
+  if (phone) {
+    for (const folder of [plans, inside, deeper]) {
+      if (folder) await phone.holdFolder(folder.id);
+    }
+  }
   return {
     alice,
     carol,
@@ -74,12 +92,17 @@ async function start() {
 // Only the phone has read Carol's keys.
 for (const shared of ["plans", "inside"] as const) {
   test(`a folder moves after another device shared ${shared === "plans" ? "it" : "one below it"}`, async () => {
-    const it = await start();
+    const it = await start({ depth: shared === "plans" ? 2 : 3 });
     const { alice, carol, document, note, phone, plans, shelf, world } = it;
+    if (!phone || !note) throw new Error("expected phone and Inside note");
+    const target = shared === "plans" ? plans : it.inside;
+    if (!target) throw new Error("expected target folder");
     await world.addToOrganization(alice, carol, phone);
-    await world.shareWithUser(alice, it[shared], carol, phone);
-    if (shared === "inside")
+    await world.shareWithUser(alice, target, carol, phone);
+    if (shared === "inside") {
+      if (!it.deeper) throw new Error("expected Deeper folder");
       await world.shareWithUser(alice, it.deeper, carol, phone);
+    }
     const laptop = laptopOf(alice);
     await world.moveFolder(alice, plans, shelf);
 
@@ -87,14 +110,20 @@ for (const shared of ["plans", "inside"] as const) {
     expect(await queuedChanges(laptop)).toBe(0);
     await expectAccess(world, document);
     await expectAccess(world, note);
-    if (shared === "inside") await expectAccess(world, it.lowest);
+    if (shared === "inside") {
+      if (!it.lowest) throw new Error("expected Deeper note");
+      await expectAccess(world, it.lowest);
+    }
     expectNoSecurityIncidents(world);
   }, 240_000);
 }
 
 // The sync keeps people's keys in memory only.
 test("a shared folder moves after a restart of the device that shared it", async () => {
-  const { alice, carol, document, plans, shelf, world } = await start();
+  const { alice, carol, document, plans, shelf, world } = await start({
+    depth: 1,
+    withPhone: false,
+  });
   await world.addToOrganization(alice, carol);
   await world.shareWithUser(alice, plans, carol);
   const laptop = await world.restartDevice(alice);
@@ -109,6 +138,7 @@ test("a shared folder moves after a restart of the device that shared it", async
 /** Alice writes in all three folders, which Bob must not read. */
 async function writeWithoutBob(it: Awaited<ReturnType<typeof start>>) {
   const { alice, document, lowest, note, world } = it;
+  if (!note || !lowest) throw new Error("expected all three documents");
   for (const written of [document, note, lowest]) {
     await world.editDocument(alice, written, "written without Bob");
     await expectAccess(world, written);
@@ -122,12 +152,14 @@ async function writeWithoutBob(it: Awaited<ReturnType<typeof start>>) {
 // again, and the person would keep the access.
 for (const by of ["phone", "laptop"] as const) {
   test(`a share ends although the ${by} shared the folders below with somebody else`, async () => {
-    const it = await start();
+    const it = await start({ depth: 3, withPhone: by === "phone" });
     const { alice, carol, deeper, inside, phone, plans, world } = it;
+    if (!inside || !deeper) throw new Error("expected Inside and Deeper");
     const bob = await world.register("bob");
     await world.addToOrganization(alice, bob);
     await world.shareWithUser(alice, plans, bob);
     const sharing = by === "phone" ? phone : laptopOf(alice);
+    if (!sharing) throw new Error("expected sharing device");
     await world.addToOrganization(alice, carol, sharing);
     await world.shareWithUser(alice, inside, carol, sharing);
     await world.shareWithUser(alice, deeper, carol, sharing);
@@ -162,6 +194,9 @@ function withoutSharesOf(value: unknown, userId: string): unknown {
 test("a member leaves a group although the list of shares lacks somebody", async () => {
   const it = await start();
   const { alice, carol, deeper, inside, phone, plans, world } = it;
+  if (!inside || !deeper || !phone) {
+    throw new Error("expected full folder hierarchy and phone");
+  }
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
   const team = await world.createGroup(alice, "Team");
@@ -218,7 +253,10 @@ function beforeTheLastChange(body: unknown): unknown {
 // The device that Carol removed still has her older key. The folder names the devices that she
 // has now, so a server that hides the change gets no key from the laptop.
 test("a folder does not move with an older key of somebody than it names", async () => {
-  const { alice, carol, document, phone, plans, shelf, world } = await start();
+  const { alice, carol, document, phone, plans, shelf, world } = await start({
+    depth: 1,
+  });
+  if (!phone) throw new Error("expected phone");
   const remaining = await world.restartDevice(carol);
   const lost = await world.restartDevice(carol, await world.newDevice(carol));
   const sessions = await lost.sdk.session.listSessions();

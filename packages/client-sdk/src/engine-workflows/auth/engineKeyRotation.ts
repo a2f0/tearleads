@@ -3,10 +3,7 @@ import type { EngineClient, EngineWasmSyncStatus } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import { readEngineSyncStatus } from "../engineStatusWait";
 import { reportGroupKeyRefusals } from "./engineGroupKeyRefusals";
-import {
-  createKeyRotationChecker,
-  createSharedKeyRotationChecker,
-} from "./engineKeyRotationChecks";
+import { createSharedKeyRotationChecker } from "./engineKeyRotationChecks";
 import {
   createKeyRotationFollower,
   type KeyRotationFollower,
@@ -18,23 +15,16 @@ import type {
 } from "./engineKeyRotationMachine";
 import { subscribeToDeviceRemovals } from "./engineKeyRotationRemovals";
 
-const DEFAULT_TIMING: KeyRotationTiming = {
-  afterConnectMs: 0,
-  maxQuietWaitMs: 10_000,
-  maxRetryMs: 30 * 60_000,
-  minIntervalMs: 30_000,
-  repeatMs: null,
-};
-
 /**
  * For shared organizations. The first sync goes first, because a look at a
  * large organization sends many requests. Asking the engine again costs none:
  * it decides from local state whether a look is due.
  */
 const DEFAULT_SHARED_TIMING: KeyRotationTiming = {
-  ...DEFAULT_TIMING,
   afterConnectMs: 5_000,
   maxQuietWaitMs: 2 * 60_000,
+  maxRetryMs: 30 * 60_000,
+  minIntervalMs: 30_000,
   repeatMs: 10 * 60_000,
 };
 
@@ -129,27 +119,20 @@ function followSharedOrganizations(
 }
 
 /**
- * Finishes the key rotation that a removed device calls for. Removing a device
- * gives its user a new key, but the groups that the user belongs to stay
- * wrapped to the old one, which the removed device still holds, until an
- * administrator's install rotates them. This looks for such groups in the
- * user's personal organization when the install connects, and after a removal
- * here that could not finish. It also asks the engine to look at the shared
- * organizations, which the engine does once a day, or when it has a reason.
- * Returns the unsubscribe function.
+ * Asks the engine to look at shared organizations for groups still wrapped to
+ * an older member key, which the engine does once a day or when it has a
+ * reason. Personal-organization rotation and its retries are driven inside the
+ * engine itself. Returns the unsubscribe function.
  */
 export function bindEngineKeyRotation(
   client: EngineClient,
   tearleads: Tearleads,
-  options: {
-    readonly apiBaseUrl: string;
+  options?: {
     readonly sharedTiming?: KeyRotationTiming | undefined;
-    readonly timing?: KeyRotationTiming | undefined;
   },
 ): () => void {
   const released = new AbortController();
   const context = {
-    apiBaseUrl: options.apiBaseUrl,
     client,
     released: released.signal,
     tearleads,
@@ -162,27 +145,16 @@ export function bindEngineKeyRotation(
       createKeyRotationFollower({
         logError,
         runCheck: (check) => checkShared(check, left),
-        timing: options.sharedTiming ?? DEFAULT_SHARED_TIMING,
+        timing: options?.sharedTiming ?? DEFAULT_SHARED_TIMING,
       }),
     (organizationId) => reportGroupKeyRefusals(client, organizationId, []),
   );
-  const checkPersonal = createKeyRotationChecker(context);
-  const personal = createKeyRotationFollower({
-    logError,
-    runCheck: async (check) => {
-      const outcome = await checkPersonal(check);
-      if (outcome === "checked") shared.dispatchToAll({ type: "check-wanted" });
-      return outcome;
-    },
-    timing: options.timing ?? DEFAULT_TIMING,
-  });
   let heardPush = false;
   const onStatus = (
     type: "status-pushed" | "status-read",
     status: EngineWasmSyncStatus,
   ) => {
     const connection = readConnection(status, tearleads);
-    personal.dispatch({ connection, type });
     // A status that was read is older than what has been pushed since.
     if (type === "status-read" && heardPush) return;
     heardPush = type === "status-pushed";
@@ -205,8 +177,7 @@ export function bindEngineKeyRotation(
     client.subscribe(ORGANIZATION_ENGINE_SLICE_ID, () =>
       shared.dispatchToAll({ type: "check-wanted" }),
     ),
-    subscribeToDeviceRemovals(client, ({ personalOrgRotated }) => {
-      if (!personalOrgRotated) personal.dispatch({ type: "check-wanted" });
+    subscribeToDeviceRemovals(client, () => {
       shared.dispatchToAll({ type: "check-wanted" });
     }),
   ];
@@ -219,7 +190,6 @@ export function bindEngineKeyRotation(
   );
   return () => {
     released.abort();
-    personal.dispatch({ type: "stopped" });
     shared.stop();
     for (const unsubscribe of unsubscribes) unsubscribe();
   };

@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
+import { act, cleanup } from "@testing-library/react";
 import {
   bootstrapInput,
   controlledRuns,
@@ -13,12 +13,25 @@ import {
 
 type Mounted = Pick<ReturnType<typeof mount>, "runs" | "view">;
 let mounted: Mounted | null = null;
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+
 afterEach(async () => {
   mounted?.view.unmount();
   await mounted?.runs.close();
   mounted = null;
   cleanup();
+  jest.useRealTimers();
 });
+
+const pass = (ms: number) =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+
+const flush = () => pass(0);
 
 /** A controller for `input` whose runs the test settles one by one. */
 function mount(
@@ -43,15 +56,16 @@ function mount(
     run: number,
     outcome: Parameters<(typeof runs.runs)[number]["resolve"]>[0],
   ) => {
-    await waitFor(() => expect(runs.runs).toHaveLength(run + 1));
-    await act(async () => runs.runs[run]?.resolve(outcome));
+    await flush();
+    expect(runs.runs).toHaveLength(run + 1);
+    await act(async () => {
+      runs.runs[run]?.resolve(outcome);
+      await jest.advanceTimersByTimeAsync(0);
+    });
   };
   mounted = { runs, view };
   return { runs, settle, status: () => view.result.current.status, view };
 }
-
-const pass = (ms: number) =>
-  act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
 test("a run the account could not answer pauses, then asks again with the same input", async () => {
   const input = bootstrapInput("account");
@@ -64,7 +78,10 @@ test("a run the account could not answer pauses, then asks again with the same i
   expect(controller.view.result.current.error).toBeNull();
 
   // Nothing changed but the time: the pause alone starts the next run.
-  await waitFor(() => expect(controller.runs.runs).toHaveLength(2));
+  await pass(19);
+  expect(controller.runs.runs).toHaveLength(1);
+  await pass(1);
+  expect(controller.runs.runs).toHaveLength(2);
   expect(controller.runs.runs[1]?.input).toBe(input);
   expect(controller.status()).toBe("running");
   await controller.settle(1, "complete");
@@ -82,6 +99,7 @@ test("the pause grows with each unanswered run and starts over once the account 
 
   for (const run of [0, 1, 2]) {
     await controller.settle(run, "account-unknown");
+    await pass(10);
   }
   expect(unanswered).toEqual([1, 2, 3]);
 
@@ -119,7 +137,8 @@ test("an account that cannot be reached is not asked again until it can be", asy
       enabled: true,
     }),
   );
-  await waitFor(() => expect(controller.runs.runs).toHaveLength(2));
+  await flush();
+  expect(controller.runs.runs).toHaveLength(2);
 });
 
 test("a newer input ends the pause, and the pause it replaced starts nothing", async () => {
@@ -130,7 +149,8 @@ test("a newer input ends the pause, and the pause it replaced starts nothing", a
   await act(async () =>
     controller.view.rerender({ bootstrapInput: next, enabled: true }),
   );
-  await waitFor(() => expect(controller.runs.runs).toHaveLength(2));
+  await flush();
+  expect(controller.runs.runs).toHaveLength(2);
   expect(controller.runs.runs[1]?.input).toBe(next);
   await controller.settle(1, "complete");
   expect(controller.status()).toBe("ready");
@@ -159,7 +179,8 @@ test("a rebuilt input for the same target does not cut the pause short", async (
   expect(controller.status()).toBe("awaiting-account");
 
   // The pause itself still asks, for the input that is current by then.
-  await waitFor(() => expect(controller.runs.runs).toHaveLength(2));
+  await pass(110);
+  expect(controller.runs.runs).toHaveLength(2);
 });
 
 test("a rebuilt input that is signed out runs at once: it asks nobody", async () => {
@@ -177,7 +198,8 @@ test("a rebuilt input that is signed out runs at once: it asks nobody", async ()
   await act(async () =>
     controller.view.rerender({ bootstrapInput: signedOut, enabled: true }),
   );
-  await waitFor(() => expect(controller.runs.runs).toHaveLength(2));
+  await flush();
+  expect(controller.runs.runs).toHaveLength(2);
   expect(controller.runs.runs[1]?.input).toBe(signedOut);
 });
 
@@ -200,13 +222,15 @@ test("an account that can be reached again is asked at once, and its pauses star
     );
 
   await controller.settle(0, "account-unknown");
+  await pass(20);
   await controller.settle(1, "account-unknown");
   // The second pause is a long one, and the device goes offline in it.
   expect(unanswered.at(-1)).toBe(2);
   await reach(false);
   await reach(true);
-  await waitFor(() => expect(controller.runs.runs).toHaveLength(3));
+  await flush();
+  expect(controller.runs.runs).toHaveLength(3);
 
   await controller.settle(2, "account-unknown");
-  await waitFor(() => expect(unanswered.at(-1)).toBe(1));
+  expect(unanswered.at(-1)).toBe(1);
 });

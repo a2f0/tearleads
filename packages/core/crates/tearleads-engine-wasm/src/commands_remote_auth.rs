@@ -1,7 +1,10 @@
 //! Step-driven Auth / Device / 2FA / Sessions remote workflow executor
 //! (`remoteAuthWorkflow`) over dynamic port trait objects.
 
+use std::cell::Cell;
+
 use serde_json::Value;
+use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::auth::register::{RegisterUserInput, RegisterUserOutcome, register_user};
 use tearleads_engine::auth::sessions::{list_active_sessions, revoke_session};
 use tearleads_engine::auth::two_factor::{
@@ -12,15 +15,15 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
-use crate::commands_remote_auth_devices::{
-    execute_device_enrollment, execute_device_field_update, execute_device_removal,
-};
+use crate::commands_remote_auth_devices::{execute_device_enrollment, execute_device_field_update};
 use crate::commands_remote_auth_login::{AuthRuntimeScratch, execute_login_logout_recovery};
 use crate::commands_remote_auth_pairing::execute_device_pairing;
 pub(crate) use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 #[cfg(test)]
 pub(crate) use crate::commands_remote_auth_parse::parse_auth_workflow_spec;
+use crate::commands_remote_auth_removal::execute_device_removal;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::sync_effects::StepHttpPort;
 
@@ -33,18 +36,36 @@ pub(crate) struct AuthExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
 }
 
 /// Executes a tape-driven auth/device/2FA/sessions workflow against concrete ports.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
+    admin: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     rng: &mut HostRng<'_, H>,
+    held: &mut HeldProjectionCitations,
     executor: Option<&mut DefaultSyncLaneExecutor>,
     auth_scratch: &mut AuthRuntimeScratch,
     spec: &AuthWorkflowSpec,
+    now_ms: u64,
     now_iso: &str,
+    removal_committed: &Cell<bool>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    if matches!(spec, AuthWorkflowSpec::RemoveDevice { .. }) {
+        return execute_device_removal(
+            storage,
+            admin,
+            rng,
+            held,
+            executor,
+            auth_scratch,
+            spec,
+            now_ms,
+            now_iso,
+            removal_committed,
+        );
+    }
     let mut ctx = AuthExecCtx {
         storage,
-        client,
+        client: admin.as_sync_client_mut(),
         rng,
         executor,
         now_iso,
@@ -70,7 +91,6 @@ pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
         AuthWorkflowSpec::ListDevices { .. } => Err(SyncError::Protocol(
             "verified reads do not run as replayed workflows".to_owned(),
         )),
-        AuthWorkflowSpec::RemoveDevice { .. } => execute_device_removal(&mut ctx, spec),
         _ => execute_two_factor_and_sessions(ctx.client, ctx.rng, spec),
     }
 }

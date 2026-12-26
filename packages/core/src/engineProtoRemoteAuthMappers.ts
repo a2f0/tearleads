@@ -337,6 +337,7 @@ function applyAuthDevices(
         secrets,
       );
       req.targetDeviceId = payload.targetDeviceId;
+      copyOptStringFields(req, payload, ["organizationId"]);
       return null;
     default:
       return payload;

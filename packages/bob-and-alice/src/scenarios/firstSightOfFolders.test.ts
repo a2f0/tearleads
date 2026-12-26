@@ -93,7 +93,7 @@ async function appearsAfterFailedPolicyReads(
 // here also has an organization of their own: the API shares a folder only with
 // members, so nobody reads one from outside.
 test("a fresh install takes every folder of its own and of a joined organization", async () => {
-  world = await World.create();
+  world = await World.create({ fastLaneBackoff: true });
   const { alice, bob, inTeam, own, team } = await shareTeamFolder(world);
   const carol = await world.register("carol");
   await world.addToOrganization(alice, carol);
@@ -150,7 +150,7 @@ async function notice(device: Device) {
 // The server lists Alice's folder to Bob's new device, but hands out the policies
 // that the folder needs only to a session with two factors.
 test("a folder of an organization that wants two factors appears once they are on", async () => {
-  world = await World.create();
+  world = await World.create({ fastLaneBackoff: true });
   const { alice, bob, inTeam, own } = await shareTeamFolder(world);
   await alice.devices[0]?.sdk.organizations.setRosterTwoFactorRequired(
     bob.userId,

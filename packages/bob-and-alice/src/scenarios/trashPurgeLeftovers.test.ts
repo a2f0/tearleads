@@ -5,6 +5,10 @@ import { expectNoSecurityIncidents } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { type Folder, type SharedDocument, World } from "../harness/world";
+import {
+  createFoldersBatch,
+  linkDocumentToFoldersBatch,
+} from "../harness/worldHelpers";
 import { committedLinks } from "./createRetryAfterPeerChange.testUtils";
 import {
   createTrashWorld,
@@ -52,10 +56,12 @@ async function setUpLinked(count: number, survives: boolean) {
   world = await World.create();
   const setup = await createTrashWorld(world);
   const { alice, home, trash } = setup;
-  const folders: Folder[] = [];
-  for (let n = 0; n < count; n += 1) {
-    folders.push(await world.createFolder(alice, trash, `Folder ${n}`));
-  }
+  const folders = await createFoldersBatch(
+    world,
+    alice,
+    trash,
+    Array.from({ length: count }, (_, n) => `Folder ${n}`),
+  );
   folders.sort((a, b) => (a.id < b.id ? -1 : 1));
   const first = folders[survives ? 0 : 1];
   if (!first) throw new Error("Expected a first folder");
@@ -64,9 +70,7 @@ async function setUpLinked(count: number, survives: boolean) {
   const release = withholdMoves(phone);
   const others = folders.filter((folder) => folder !== first);
   const added = survives ? [...others, home] : others;
-  for (const folder of added) {
-    await world.linkDocument(alice, document, folder);
-  }
+  await linkDocumentToFoldersBatch(world, alice, document, added);
   // The API takes at most 64, and linking alone does not tell.
   expect(await committedLinks(setup.laptop, document)).toEqual(
     [first, ...added].map(({ id }) => id).sort(),

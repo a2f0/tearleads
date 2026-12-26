@@ -16,6 +16,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 use crate::commands_organization_check::OrganizationChecks;
 use crate::enrollment_retry::EnrollmentRetry;
 use crate::host_bridge::EngineHostCallbacks;
+use crate::personal_org_rotation_retry::{PersonalOrgRotationEvent, PersonalOrgRotationRetry};
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
@@ -115,6 +116,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) session_renewal: SessionRenewal,
     /// The enrollment that the last sign-in left open.
     pub(crate) enrollment_retry: EnrollmentRetry,
+    /// Engine-driven personal-organization key rotation retries and stale-key checks.
+    pub(crate) personal_org_rotation: PersonalOrgRotationRetry,
     /// Reset on logout, so that a fresh sign-in wakes once.
     pub(crate) launch_move_wake: LaunchMoveWakeState,
     /// When unused attachment files are deleted next.
@@ -163,6 +166,7 @@ impl WasmSyncRuntime {
             cancelled_workflow_results: Vec::new(),
             session_renewal: SessionRenewal::default(),
             enrollment_retry: EnrollmentRetry::Idle,
+            personal_org_rotation: PersonalOrgRotationRetry::default(),
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
@@ -209,6 +213,7 @@ impl WasmSyncRuntime {
         }
         if switched_authenticated_user {
             self.end_enrollment_retry();
+            self.end_personal_org_rotation();
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
@@ -242,6 +247,8 @@ impl WasmSyncRuntime {
         }
         if !same_token {
             self.on_session_token_replaced();
+            self.personal_org_rotation
+                .apply(PersonalOrgRotationEvent::LocalCheckWanted);
         }
         Ok(())
     }
@@ -284,6 +291,7 @@ impl WasmSyncRuntime {
         let mut effects = Vec::new();
         let workflow_result = self
             .expire_stalled_login_enrollment(host, &mut effects)
+            .or_else(|| self.expire_stalled_removal_rotation(host, &mut effects))
             .or_else(|| self.finish_released_reads(host, sync_deps, &mut effects));
         self.pump_effects(host, sync_deps, &mut effects);
         (effects, workflow_result)

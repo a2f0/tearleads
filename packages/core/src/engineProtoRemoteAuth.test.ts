@@ -382,6 +382,13 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
     });
     expect(built.request.clearDescriptor).toBe(true);
     expect(built.secrets).toHaveLength(2);
+    const removeBuilt = buildRemoteAuthWorkflowRequest({
+      ...DEVICE_TARGET,
+      actor: { kind: "enrolledDevice" },
+      operation: "removeDevice",
+      organizationId: "org-personal",
+    });
+    expect(removeBuilt.request.organizationId).toBe("org-personal");
     expect(() =>
       buildRemoteAuthWorkflowRequest({
         ...DEVICE_TARGET,

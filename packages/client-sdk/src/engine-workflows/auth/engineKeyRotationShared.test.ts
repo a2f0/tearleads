@@ -1,16 +1,27 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import type { EngineWasmSyncStatus } from "../../engine";
 import { enqueueClientWorkflow } from "../engineRemoteWorkflow";
 import { removeEngineDevice } from "./engineDevicesAndTwoFactor";
 import { getGroupKeyRefusals } from "./engineGroupKeyRefusals";
+import { bindEngineKeyRotation } from "./engineKeyRotation";
 import {
   ALICE,
   CONNECTED,
   cleanUp,
   cleanups,
+  createEngine,
   follow,
   PERSONAL,
   settle,
+  signedIn,
+  testTiming,
   until,
 } from "./engineKeyRotation.testFixtures";
 
@@ -148,8 +159,12 @@ describe("shared organizations", () => {
     expect(
       await removeEngineDevice(engine.client, tearleads, "phone"),
     ).toMatchObject({ personalOrgRotated: true });
-    await until(() => engine.rotations().length === 3);
-    expect(engine.rotations()).toEqual([TEAM, PERSONAL, TEAM]);
+    await until(() => engine.rotations().length === 2);
+    expect(engine.rotations()).toEqual([TEAM, TEAM]);
+    expect(engine.sent[1]).toMatchObject({
+      operation: "removeDevice",
+      organizationId: PERSONAL,
+    });
   });
 
   test("a failed look is reported and tried again", async () => {
@@ -369,5 +384,45 @@ describe("shared organizations", () => {
     expect(known.getSnapshot()).toEqual([
       { groupId: "g1", organizationId: TEAM, reason: "no", userId: "carol" },
     ]);
+  });
+
+  /** A shared look has failed once, and its retry is due in 20 ms. */
+  async function followAfterFailure() {
+    const followed = follow(20);
+    const errors: unknown[] = [];
+    followed.tearleads.logError = (message) => void errors.push(message);
+    followed.engine.refuseNext(1);
+    followed.engine.emit(memberOf([TEAM]));
+    await until(() => errors.length === 1);
+    return followed;
+  }
+
+  test("a retry is not lost if its timer fires too early", async () => {
+    const { engine } = await followAfterFailure();
+    const now = performance.now.bind(performance);
+    const clock = spyOn(performance, "now").mockImplementation(
+      () => now() - 15,
+    );
+    cleanups.push(() => clock.mockRestore());
+    await until(() => engine.rotations().length === 2);
+  });
+
+  test("a retry does not wait for a wall clock that was set back", async () => {
+    const { engine } = await followAfterFailure();
+    setSystemTime(Date.now() - 60 * 60_000);
+    cleanups.push(() => setSystemTime());
+    await until(() => engine.rotations().length === 2);
+    expect(engine.rotations()).toHaveLength(2);
+  });
+
+  test("a host that binds to a connected engine asks for its status", async () => {
+    const engine = createEngine(memberOf([TEAM]));
+    cleanups.push(
+      bindEngineKeyRotation(engine.client, signedIn(), {
+        sharedTiming: testTiming(),
+      }),
+    );
+    await until(() => engine.rotations().length === 1);
+    expect(engine.rotations()).toEqual([TEAM]);
   });
 });

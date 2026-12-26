@@ -16,6 +16,7 @@ use crate::enrollment_retry::{EnrollmentRetry, EnrollmentRetryEvent};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort,
 };
+use crate::personal_org_rotation_retry::{PersonalOrgRotationEvent, PersonalOrgRotationRetry};
 use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
@@ -174,6 +175,8 @@ impl WasmSyncRuntime {
             }
         }
         if rt_effects.outcome == RealtimeOutcomeKind::InitialAcknowledged {
+            self.personal_org_rotation
+                .apply(PersonalOrgRotationEvent::LocalCheckWanted);
             let mut ack_storage = HostStoragePort::new(host);
             let mut ack_rng = HostRng::new(host);
             self.enqueue_durable_outbound_syncs(&mut ack_storage, &mut ack_rng, false);
@@ -236,6 +239,7 @@ impl WasmSyncRuntime {
         self.sensitive_workflow_results.clear();
         self.session_renewal = SessionRenewal::default();
         self.enrollment_retry = EnrollmentRetry::Idle;
+        self.personal_org_rotation = PersonalOrgRotationRetry::default();
         self.launch_move_wake = crate::sync_runtime::LaunchMoveWakeState::Pending;
         self.initiator_pairings.clear();
         self.session_root_binding = None;
@@ -269,9 +273,12 @@ impl WasmSyncRuntime {
         }
         self.online = online;
         self.enrollment_retry.apply(EnrollmentRetryEvent::RetryNow);
+        self.personal_org_rotation
+            .apply(PersonalOrgRotationEvent::RetryNow);
         let mut effects = Vec::new();
         if !online {
             self.settle_logins_for_offline(host, &mut effects);
+            self.settle_removals_for_offline(host, &mut effects);
             self.cancel_inflight_http(host, &mut effects);
             self.driver
                 .transition(DriverEvent::SuspendOffline, &mut effects);
@@ -306,7 +313,19 @@ impl WasmSyncRuntime {
         for op in self.driver.take_all_http() {
             let result = self
                 .requeue_interrupted_op(host, op, effects)
-                .and_then(|op| cancel_workflow(host, op, CancelReason::Stopped, effects));
+                .and_then(|op| {
+                    if let PendingHttpOp::RemoteWorkflow(ref wf) = op
+                        && let crate::remote_tape::RemoteWorkflowOpState::Tape(st) = wf.as_ref()
+                    {
+                        self.arm_unanswered_removal_rotation(
+                            host,
+                            &st.run.spec,
+                            wf.server_may_have_committed(),
+                            host.now_ms(),
+                        );
+                    }
+                    cancel_workflow(host, op, CancelReason::Stopped, effects)
+                });
             self.cancelled_workflow_results.extend(result);
         }
     }
