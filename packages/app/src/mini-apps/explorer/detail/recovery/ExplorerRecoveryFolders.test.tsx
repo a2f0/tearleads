@@ -3,7 +3,17 @@ import type {
   ContainerDocumentQueries,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import {
+  expectBusyFocusTrap,
+  expectFocusWrapBoundaries,
+} from "../../../../../test/helpers/modalFocusTrapTestUtils";
 import { ExplorerRecoveryFolders } from "./ExplorerRecoveryFolders";
 
 afterEach(cleanup);
@@ -54,7 +64,10 @@ const notices = [
   },
 ];
 
-function fixture(discarded: Array<typeof retained>, result = true) {
+function fixture(
+  discarded: Array<typeof retained>,
+  result: boolean | (() => Promise<boolean>) = true,
+) {
   const selected: Array<string | null> = [];
   const menus: string[] = [];
   const documentQueries = {
@@ -62,7 +75,7 @@ function fixture(discarded: Array<typeof retained>, result = true) {
     listRecoveryFolders: async () => [retained],
     discardRecoveryFolder: async (input: typeof retained) => {
       discarded.push(input);
-      return result;
+      return typeof result === "function" ? result() : result;
     },
   } as unknown as ContainerDocumentQueries;
   const view = render(
@@ -367,4 +380,54 @@ test("recovery groups detached organization folders and warns when detached docu
 
   await docOnly.findByText("Detached organizations");
   expect(docOnly.queryByLabelText("Retained folders")).toBeNull();
+});
+
+test("recovery discard dialog focuses Cancel, traps Tab, guards Escape while discarding, and restores focus", async () => {
+  const deferred = Promise.withResolvers<boolean>();
+  const view = fixture([], () => deferred.promise);
+
+  await view.findByText("Queued rename");
+  const trigger = view.getByRole("button", { name: "Discard local copy" });
+  const refreshButton = view.getByRole("button", { name: "Refresh list" });
+  act(() => {
+    trigger.focus();
+  });
+  fireEvent.click(trigger);
+
+  const dialog = view.getByRole("dialog", {
+    name: "Discard local folder copy?",
+  });
+  const cancelButton = view.getByRole("button", { name: "Cancel" });
+  const submitButton = dialog.querySelector('button[type="submit"]');
+  if (!(submitButton instanceof HTMLElement)) {
+    throw new Error("Missing confirmation submit");
+  }
+
+  expect(document.activeElement).toBe(cancelButton);
+  expectFocusWrapBoundaries(cancelButton, submitButton);
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  // Reopen and submit: Escape must not dismiss while discarding and Tab stays trapped.
+  fireEvent.click(trigger);
+  const busyDialog = view.getByRole("dialog", {
+    name: "Discard local folder copy?",
+  });
+  const form = busyDialog.querySelector("form");
+  if (!form) throw new Error("Missing confirmation form");
+  fireEvent.submit(form);
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(
+    view.getByRole("dialog", { name: "Discard local folder copy?" }),
+  ).toBeTruthy();
+  expectBusyFocusTrap(busyDialog, refreshButton);
+
+  await act(async () => {
+    deferred.resolve(true);
+    await deferred.promise;
+  });
+  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
 });

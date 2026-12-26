@@ -1,13 +1,24 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import type { DocumentInfo, DocumentSummary } from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
   fireEvent,
   type RenderResult,
+  render,
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  expectBusyFocusTrap,
+  expectFocusWrapBoundaries,
+  mountFocusedOpener,
+} from "../../../../../test/helpers/modalFocusTrapTestUtils";
+import {
+  EXPLORER_LABELS,
+  getExplorerDetachLinkedContainerConfirmTitle,
+} from "../../labels";
+import { ExplorerDetachLinkedContainerDialog } from "./ExplorerDetachLinkedContainerDialog";
 import {
   type DocumentInfoPanelTestInput,
   documentInfo,
@@ -261,4 +272,59 @@ test("go to container opens the authorizing container in Explorer", async () => 
 
   expect(selected).toEqual(["archive-container"]);
   expect(document.body.querySelector(".menu")).toBeNull();
+});
+
+test("detach linked container dialog focuses Cancel, traps Tab, guards Escape while busy, and restores focus", () => {
+  const { cleanupOpener, opener } = mountFocusedOpener();
+  try {
+    const onCancel = mock(() => undefined);
+    const view = render(
+      <ExplorerDetachLinkedContainerDialog
+        busy={false}
+        containerLabel="Archive"
+        onCancel={onCancel}
+        onConfirm={() => undefined}
+      />,
+    );
+    const dialog = view.getByRole("dialog", {
+      name: getExplorerDetachLinkedContainerConfirmTitle("Archive"),
+    });
+    const cancelButton = view.getByRole("button", {
+      name: EXPLORER_LABELS.linkedContainerDetachCancelAction,
+    });
+    const detachButton = view.getByRole("button", {
+      name: EXPLORER_LABELS.linkedContainerDetachAction,
+    });
+
+    expect(document.activeElement).toBe(cancelButton);
+    expectFocusWrapBoundaries(cancelButton, detachButton);
+
+    view.rerender(
+      <ExplorerDetachLinkedContainerDialog
+        busy
+        containerLabel="Archive"
+        onCancel={onCancel}
+        onConfirm={() => undefined}
+      />,
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(0);
+    expectBusyFocusTrap(dialog, opener);
+
+    view.rerender(
+      <ExplorerDetachLinkedContainerDialog
+        busy={false}
+        containerLabel="Archive"
+        onCancel={onCancel}
+        onConfirm={() => undefined}
+      />,
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    cleanupOpener();
+  }
 });

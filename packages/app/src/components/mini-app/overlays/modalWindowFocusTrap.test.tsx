@@ -360,3 +360,109 @@ test("screen image viewer yields body-fallback Tab when a registered modal is op
   expect(tabEvent.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(modalAction);
 });
+
+test("escapeDisabled intercepts Escape without invoking onClose until cleared", () => {
+  let closeCount = 0;
+
+  function BusyEscapeDialog({ busy }: { busy: boolean }) {
+    const closeRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(
+      () => {
+        closeCount += 1;
+      },
+      closeRef,
+      { escapeDisabled: busy },
+    );
+    return (
+      <div aria-modal="true" role="dialog">
+        <button ref={closeRef} type="button">
+          Close
+        </button>
+      </div>
+    );
+  }
+
+  const view = render(<BusyEscapeDialog busy />);
+  const blocked = dispatchBubblingKey(document.body, "Escape");
+  expect(blocked.defaultPrevented).toBe(true);
+  expect(closeCount).toBe(0);
+
+  view.rerender(<BusyEscapeDialog busy={false} />);
+  const allowed = dispatchBubblingKey(document.body, "Escape");
+  expect(allowed.defaultPrevented).toBe(true);
+  expect(closeCount).toBe(1);
+});
+
+test("deferred focus restore waits for a later macrotask re-enable and cancels if focus moves or a modal opens", async () => {
+  function Dialog({ label }: { label: string }) {
+    const closeRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(() => undefined, closeRef);
+    return (
+      <div aria-label={label} aria-modal="true" role="dialog">
+        <button ref={closeRef} type="button">
+          Close {label}
+        </button>
+      </div>
+    );
+  }
+
+  function Harness({
+    open,
+    openerDisabled,
+    secondOpen = false,
+  }: {
+    open: boolean;
+    openerDisabled: boolean;
+    secondOpen?: boolean;
+  }) {
+    return (
+      <>
+        <button disabled={openerDisabled} type="button">
+          Trigger
+        </button>
+        <button type="button">Other</button>
+        {open && <Dialog label="First" />}
+        {secondOpen && <Dialog label="Second" />}
+      </>
+    );
+  }
+
+  const view = render(<Harness open={false} openerDisabled={false} />);
+  const trigger = view.getByRole("button", { name: "Trigger" });
+  const other = view.getByRole("button", { name: "Other" });
+  act(() => {
+    trigger.focus();
+  });
+
+  // Close while disabled; re-enable only in a later macrotask (after microtasks).
+  view.rerender(<Harness open openerDisabled />);
+  view.rerender(<Harness open={false} openerDisabled />);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  view.rerender(<Harness open={false} openerDisabled={false} />);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(trigger);
+
+  // Moving focus to another control before the macrotask re-enable cancels restore.
+  view.rerender(<Harness open openerDisabled />);
+  view.rerender(<Harness open={false} openerDisabled />);
+  act(() => {
+    other.focus();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  view.rerender(<Harness open={false} openerDisabled={false} />);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(other);
+
+  // Opening a newer modal before re-enable cancels restore so it never steals focus.
+  act(() => {
+    trigger.focus();
+  });
+  view.rerender(<Harness open openerDisabled />);
+  view.rerender(<Harness open={false} openerDisabled secondOpen />);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  view.rerender(<Harness open={false} openerDisabled={false} secondOpen />);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(
+    view.getByRole("button", { name: "Close Second" }),
+  );
+});

@@ -1,5 +1,5 @@
 import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -10,6 +10,7 @@ import {
   MiniAppModalForm,
   MiniAppModalPanel,
   MiniAppStatus,
+  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { ORG_MANAGER_LABELS } from "../labels";
 
@@ -67,6 +68,7 @@ function ImportRosterUserForm({
 }: ImportRosterUserDialogProps) {
   const inputId = useId();
   const titleId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const inputsDisabled = !canImportRosterUser || mutating;
@@ -75,6 +77,9 @@ function ImportRosterUserForm({
     importUserIdDraft.trim().length > 0 &&
     firstName.trim().length > 0 &&
     lastName.trim().length > 0;
+  useModalEscapeAndFocusRestore(closeImportUserDialog, inputRef, {
+    escapeDisabled: mutating,
+  });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -108,7 +113,7 @@ function ImportRosterUserForm({
             <label htmlFor={inputId}>Identity link</label>
             <MiniAppInput
               id={inputId}
-              autoFocus
+              ref={inputRef}
               disabled={inputsDisabled}
               onChange={(event) => setImportUserIdDraft(event.target.value)}
               placeholder="Paste the person's identity link"

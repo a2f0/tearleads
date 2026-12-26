@@ -1,4 +1,4 @@
-import { type FormEvent, type RefObject, useId } from "react";
+import { type RefObject, useEffect, useId, useRef } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -9,6 +9,7 @@ import {
   MiniAppModalHighlight,
   MiniAppModalPanel,
   MiniAppStatus,
+  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../labels";
 import type { MoveTargetOption } from "../model/targetOptions";
@@ -18,7 +19,7 @@ import {
   getExplorerModalTitle,
   isExplorerModalSubmitDisabled,
 } from "./labels";
-import type { ExplorerModalState } from "./types";
+import type { ExplorerModalController, ExplorerModalState } from "./types";
 
 function ExplorerModalBody(params: {
   draftName: string;
@@ -129,7 +130,36 @@ function ExplorerModalBody(params: {
   );
 }
 
+function isNameInputModalMode(modalState: ExplorerModalState): boolean {
+  return modalState.mode === "create-child" || modalState.mode === "rename";
+}
+
+function isTargetSelectModalMode(modalState: ExplorerModalState): boolean {
+  return (
+    modalState.mode === "copy-document" ||
+    modalState.mode === "link-document" ||
+    modalState.mode === "move" ||
+    modalState.mode === "move-document"
+  );
+}
+
+function getExplorerModalInitialFocusRef(params: {
+  cancelButtonRef: RefObject<HTMLButtonElement | null>;
+  modalState: ExplorerModalState;
+  nameInputRef: RefObject<HTMLInputElement | null>;
+  targetSelectRef: RefObject<HTMLButtonElement | null>;
+}): RefObject<HTMLElement | null> {
+  if (isNameInputModalMode(params.modalState)) {
+    return params.nameInputRef;
+  }
+  if (isTargetSelectModalMode(params.modalState)) {
+    return params.targetSelectRef;
+  }
+  return params.cancelButtonRef;
+}
+
 function ExplorerModalActions(params: {
+  cancelButtonRef: RefObject<HTMLButtonElement | null>;
   closeModal: () => void;
   draftName: string;
   draftTargetContainerId: string;
@@ -138,6 +168,7 @@ function ExplorerModalActions(params: {
   peerUserId: string | null;
 }) {
   const {
+    cancelButtonRef,
     closeModal,
     draftName,
     draftTargetContainerId,
@@ -148,7 +179,11 @@ function ExplorerModalActions(params: {
 
   return (
     <MiniAppActions>
-      <MiniAppButton disabled={isSubmittingModal} onClick={closeModal}>
+      <MiniAppButton
+        ref={cancelButtonRef}
+        disabled={isSubmittingModal}
+        onClick={closeModal}
+      >
         Cancel
       </MiniAppButton>
       <MiniAppButton
@@ -170,43 +205,62 @@ function ExplorerModalActions(params: {
   );
 }
 
-export function ExplorerModalLayer(params: {
-  closeModal: () => void;
-  draftName: string;
-  draftTargetContainerId: string;
-  handleModalSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  isSubmittingModal: boolean;
-  modalError: string | null;
-  modalState: ExplorerModalState | null;
-  moveTargetOptions: ReadonlyArray<MoveTargetOption>;
-  nameInputRef: RefObject<HTMLInputElement | null>;
+type ExplorerModalLayerProps = Pick<
+  ExplorerModalController,
+  | "closeModal"
+  | "draftName"
+  | "draftTargetContainerId"
+  | "handleModalSubmit"
+  | "isSubmittingModal"
+  | "modalError"
+  | "modalState"
+  | "moveTargetOptions"
+  | "nameInputRef"
+  | "targetSelectRef"
+> & {
   peerUserId: string | null;
   setDraftName: (value: string) => void;
   setDraftTargetContainerId: (value: string) => void;
   setModalError: (error: string | null) => void;
-  targetSelectRef: RefObject<HTMLButtonElement | null>;
-}) {
+};
+
+function ExplorerModalDialog(
+  params: Omit<ExplorerModalLayerProps, "modalState"> & {
+    modalState: ExplorerModalState;
+  },
+) {
   const {
     closeModal,
-    draftName,
-    draftTargetContainerId,
-    handleModalSubmit,
     isSubmittingModal,
-    modalError,
     modalState,
-    moveTargetOptions,
     nameInputRef,
-    peerUserId,
-    setDraftName,
-    setDraftTargetContainerId,
-    setModalError,
     targetSelectRef,
   } = params;
   const titleId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const initialFocusRef = getExplorerModalInitialFocusRef({
+    cancelButtonRef,
+    modalState,
+    nameInputRef,
+    targetSelectRef,
+  });
 
-  if (!modalState) {
-    return null;
-  }
+  useModalEscapeAndFocusRestore(closeModal, initialFocusRef, {
+    escapeDisabled: isSubmittingModal,
+  });
+
+  useEffect(() => {
+    if (isNameInputModalMode(modalState)) {
+      nameInputRef.current?.select();
+      return;
+    }
+    if (
+      isTargetSelectModalMode(modalState) &&
+      targetSelectRef.current?.disabled
+    ) {
+      cancelButtonRef.current?.focus();
+    }
+  }, [modalState, nameInputRef, targetSelectRef]);
 
   return (
     <MiniAppModalBackdrop role="presentation">
@@ -215,34 +269,43 @@ export function ExplorerModalLayer(params: {
         aria-labelledby={titleId}
         aria-modal="true"
       >
-        <MiniAppModalForm onSubmit={handleModalSubmit}>
+        <MiniAppModalForm onSubmit={params.handleModalSubmit}>
           <h2 id={titleId}>{getExplorerModalTitle(modalState)}</h2>
           <ExplorerModalBody
-            draftName={draftName}
-            draftTargetContainerId={draftTargetContainerId}
+            draftName={params.draftName}
+            draftTargetContainerId={params.draftTargetContainerId}
             isSubmittingModal={isSubmittingModal}
             modalState={modalState}
-            moveTargetOptions={moveTargetOptions}
+            moveTargetOptions={params.moveTargetOptions}
             nameInputRef={nameInputRef}
-            peerUserId={peerUserId}
-            setDraftName={setDraftName}
-            setDraftTargetContainerId={setDraftTargetContainerId}
-            setModalError={setModalError}
+            peerUserId={params.peerUserId}
+            setDraftName={params.setDraftName}
+            setDraftTargetContainerId={params.setDraftTargetContainerId}
+            setModalError={params.setModalError}
             targetSelectRef={targetSelectRef}
           />
-          {modalError && (
-            <MiniAppStatus tone="error">{modalError}</MiniAppStatus>
+          {params.modalError && (
+            <MiniAppStatus tone="error">{params.modalError}</MiniAppStatus>
           )}
           <ExplorerModalActions
+            cancelButtonRef={cancelButtonRef}
             closeModal={closeModal}
-            draftName={draftName}
-            draftTargetContainerId={draftTargetContainerId}
+            draftName={params.draftName}
+            draftTargetContainerId={params.draftTargetContainerId}
             isSubmittingModal={isSubmittingModal}
             modalState={modalState}
-            peerUserId={peerUserId}
+            peerUserId={params.peerUserId}
           />
         </MiniAppModalForm>
       </MiniAppModalPanel>
     </MiniAppModalBackdrop>
   );
+}
+
+export function ExplorerModalLayer(params: ExplorerModalLayerProps) {
+  if (!params.modalState) {
+    return null;
+  }
+
+  return <ExplorerModalDialog {...params} modalState={params.modalState} />;
 }

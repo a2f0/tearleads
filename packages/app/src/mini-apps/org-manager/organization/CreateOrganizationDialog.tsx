@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   MiniAppActions,
@@ -10,41 +10,33 @@ import {
   MiniAppModalForm,
   MiniAppModalPanel,
   MiniAppStatus,
+  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { ORG_MANAGER_BUSY_LABELS } from "../grants/busyLabels";
 import { ORG_MANAGER_LABELS } from "../labels";
 
-export function CreateOrganizationDialog({
-  closeCreateOrganizationDialog,
-  createOrganization,
-  creating,
-  error,
-  isOpen,
-}: {
+interface CreateOrganizationDialogProps {
   closeCreateOrganizationDialog: () => void;
   createOrganization: (organizationName: string) => void;
   creating: boolean;
   error: string | null;
   isOpen: boolean;
-}) {
+}
+
+function CreateOrganizationDialogContent({
+  closeCreateOrganizationDialog,
+  createOrganization,
+  creating,
+  error,
+}: Omit<CreateOrganizationDialogProps, "isOpen">) {
   const [organizationNameDraft, setOrganizationNameDraft] = useState("");
-  const [mounted, setMounted] = useState(false);
   const inputId = useId();
   const titleId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setOrganizationNameDraft("");
-    }
-  }, [isOpen]);
-
-  if (!isOpen) {
-    return null;
-  }
+  useModalEscapeAndFocusRestore(closeCreateOrganizationDialog, inputRef, {
+    escapeDisabled: creating,
+  });
 
   const canCreate = !creating && organizationNameDraft.trim().length > 0;
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -56,7 +48,7 @@ export function CreateOrganizationDialog({
     createOrganization(organizationNameDraft);
   };
 
-  const dialog = (
+  return (
     <MiniAppModalBackdrop layer="viewport" role="presentation">
       <MiniAppModalPanel
         role="dialog"
@@ -76,8 +68,8 @@ export function CreateOrganizationDialog({
             </label>
             <MiniAppInput
               id={inputId}
+              ref={inputRef}
               aria-label={ORG_MANAGER_LABELS.organizationName}
-              autoFocus
               disabled={creating}
               onChange={(event) => setOrganizationNameDraft(event.target.value)}
               value={organizationNameDraft}
@@ -107,10 +99,24 @@ export function CreateOrganizationDialog({
       </MiniAppModalPanel>
     </MiniAppModalBackdrop>
   );
+}
 
-  if (!mounted) {
+export function CreateOrganizationDialog({
+  isOpen,
+  ...props
+}: CreateOrganizationDialogProps) {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!isOpen || !mounted) {
     return null;
   }
 
-  return createPortal(dialog, document.body);
+  return createPortal(
+    <CreateOrganizationDialogContent {...props} />,
+    document.body,
+  );
 }
