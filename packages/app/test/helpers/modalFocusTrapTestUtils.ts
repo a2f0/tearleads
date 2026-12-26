@@ -50,6 +50,7 @@ export function expectBusyFocusTrap(
   act(() => {
     outside.focus();
   });
+  expect(document.activeElement).toBe(outside);
   expect(dispatchTab()).toBe(true);
   expect(document.activeElement).toBe(dialog);
   expect(dialog.getAttribute("tabindex")).toBe("-1");

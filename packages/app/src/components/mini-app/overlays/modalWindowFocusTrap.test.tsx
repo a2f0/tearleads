@@ -12,7 +12,7 @@ import {
   render,
   within,
 } from "@testing-library/react";
-import { type ComponentType, useEffect, useRef } from "react";
+import { type ComponentType, useEffect, useRef, useState } from "react";
 import {
   MiniAppImageViewer,
   MiniAppModalBackdrop,
@@ -391,4 +391,65 @@ test("escapeDisabled intercepts Escape without invoking onClose until cleared", 
   const allowed = dispatchBubblingKey(document.body, "Escape");
   expect(allowed.defaultPrevented).toBe(true);
   expect(closeCount).toBe(1);
+});
+
+test("deferred focus restore re-focuses a re-enabled opener unless focus moved elsewhere", async () => {
+  function DeferredOpenerDialog() {
+    const closeRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(() => undefined, closeRef);
+    return (
+      <div aria-modal="true" role="dialog">
+        <button ref={closeRef} type="button">
+          Close
+        </button>
+      </div>
+    );
+  }
+
+  function Harness({
+    moveFocusOnClose = false,
+    open,
+  }: {
+    moveFocusOnClose?: boolean;
+    open: boolean;
+  }) {
+    const [disabled, setDisabled] = useState(false);
+    const otherRef = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+      setDisabled(open);
+      if (!open && moveFocusOnClose) {
+        otherRef.current?.focus();
+      }
+    }, [moveFocusOnClose, open]);
+    return (
+      <>
+        <button disabled={disabled} type="button">
+          Trigger
+        </button>
+        <button ref={otherRef} type="button">
+          Other
+        </button>
+        {open && <DeferredOpenerDialog />}
+      </>
+    );
+  }
+
+  const view = render(<Harness open={false} />);
+  const trigger = view.getByRole("button", { name: "Trigger" });
+  const other = view.getByRole("button", { name: "Other" });
+  act(() => {
+    trigger.focus();
+  });
+
+  // Trigger disables while open and re-enables in a sibling effect on close.
+  view.rerender(<Harness open />);
+  view.rerender(<Harness open={false} />);
+  await act(async () => Promise.resolve());
+  expect(document.activeElement).toBe(trigger);
+
+  // If a sibling effect moves focus elsewhere on close, the retry yields.
+  view.rerender(<Harness open />);
+  view.rerender(<Harness moveFocusOnClose open={false} />);
+  await act(async () => Promise.resolve());
+  expect(document.activeElement).toBe(other);
 });

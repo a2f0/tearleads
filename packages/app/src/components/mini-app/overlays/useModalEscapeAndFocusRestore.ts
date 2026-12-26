@@ -5,6 +5,7 @@ import {
   trapTabInDialog,
 } from "./modalFocusTrap";
 import {
+  isDisabledControl,
   isElementHiddenOrInert,
   MODAL_DIALOG_SELECTOR,
   OVERLAY_POPUP_SELECTOR,
@@ -193,6 +194,33 @@ interface ModalEscapeOptions {
   readonly escapeDisabled?: boolean | undefined;
 }
 
+function restoreOpenerFocus(previouslyFocused: HTMLElement): void {
+  if (!previouslyFocused.isConnected) {
+    return;
+  }
+  previouslyFocused.focus();
+  if (
+    previouslyFocused.ownerDocument.activeElement === previouslyFocused ||
+    !isDisabledControl(previouslyFocused)
+  ) {
+    return;
+  }
+  // A triggering toolbar action may re-enable in a sibling passive effect
+  // (e.g. `useWindowTitleBarAction`) after this dialog unmounts. Retry once
+  // after that commit settles, only when focus is still on the document
+  // fallback and no newer modal has taken over.
+  queueMicrotask(() => {
+    if (
+      previouslyFocused.isConnected &&
+      !isDisabledControl(previouslyFocused) &&
+      !hasRegisteredModalDialog() &&
+      isDocumentFallbackFocus(previouslyFocused.ownerDocument.activeElement)
+    ) {
+      previouslyFocused.focus();
+    }
+  });
+}
+
 /**
  * The app's modal dismiss-and-focus contract: close on Escape, trap Tab and
  * Shift+Tab inside the active dialog, move focus to `initialFocusRef` on open,
@@ -262,11 +290,8 @@ export function useModalEscapeAndFocusRestore(
     const previouslyFocused = document.activeElement;
     initialFocusRef.current?.focus();
     return () => {
-      if (
-        previouslyFocused instanceof HTMLElement &&
-        previouslyFocused.isConnected
-      ) {
-        previouslyFocused.focus();
+      if (previouslyFocused instanceof HTMLElement) {
+        restoreOpenerFocus(previouslyFocused);
       }
     };
   }, [initialFocusRef]);

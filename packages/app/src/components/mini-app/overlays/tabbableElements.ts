@@ -120,7 +120,7 @@ function isInsideDisabledFieldset(element: HTMLElement): boolean {
   return false;
 }
 
-function isDisabledControl(element: HTMLElement): boolean {
+export function isDisabledControl(element: HTMLElement): boolean {
   if (
     element.hasAttribute("disabled") ||
     Reflect.get(element, "disabled") === true

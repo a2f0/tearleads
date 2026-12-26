@@ -12,6 +12,7 @@ import {
 import {
   expectBusyFocusTrap,
   expectFocusWrapBoundaries,
+  mountFocusedOpener,
 } from "../../../../test/helpers/modalFocusTrapTestUtils";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import { IdentitySuspension } from "./IdentitySuspension";
@@ -224,6 +225,7 @@ test("a suspension keeps its dialog open while it runs, then closes showing a fa
 
 test("suspend confirmation dialog focuses Cancel, traps Tab, guards Escape while suspending, and restores focus", async () => {
   const { pending, spy } = holdRootChanges();
+  const { cleanupOpener, opener: outside } = mountFocusedOpener("Outside");
   try {
     const view = render(inToolbar(MEMBER));
     const toolbar = within(view.getByRole("toolbar"));
@@ -257,11 +259,22 @@ test("suspend confirmation dialog focuses Cancel, traps Tab, guards Escape while
     );
     fireEvent.keyDown(document, { key: "Escape" });
     expect(view.getByRole("dialog", { name: "Suspend account?" })).toBeTruthy();
-    expectBusyFocusTrap(busyDialog, suspendTrigger);
+    expectBusyFocusTrap(busyDialog, outside);
 
-    await act(async () => pending[0]?.resolve({ data: SUSPENDED, ok: true }));
+    // When a suspension fails, focus returns to the re-enabled toolbar opener.
+    await act(async () =>
+      pending[0]?.resolve({
+        message: "Suspension denied",
+        ok: false,
+        status: 409,
+      }),
+    );
     expect(view.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(suspendTrigger);
+    });
   } finally {
+    cleanupOpener();
     spy.mockRestore();
   }
 });
