@@ -243,11 +243,14 @@ It is reusable for anyone verifying this exact identity; it grants no access.
 `link` or `self` pin (`null` otherwise), so an `observed` key never becomes a
 link that a recipient would pin as `link`.
 
-`await tearleads.userIdentities.verifyLink(link)` fetches through the identity
-endpoint, checks both keys and the bundle fingerprint, and then inserts or
-raises the global `link` pin (superseding any conflicting unverified `observed`
-pin). Foreign services fail before fetching; mismatches against the link or
-against an existing verified (`link`/`self`) pin fail without changing pins.
+[`verifyEngineIdentityLink`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
+(from `@tearleads/client-sdk/engine-workflows`; the legacy shell facade
+`tearleads.userIdentities.verifyLink` is retired in rust-engine mode) fetches
+through the identity endpoint, checks both keys and the bundle fingerprint, and
+then inserts or raises the global `link` pin (superseding any conflicting
+unverified `observed` pin). Foreign services fail before fetching; mismatches
+against the link or against an existing verified (`link`/`self`) pin fail
+without changing pins.
 
 `userIdentities.resolveVerified(userId)` returns an existing pin only when its
 provenance is `link` or `self`, without a network lookup; it returns `null` for

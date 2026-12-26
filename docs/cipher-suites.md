@@ -108,8 +108,8 @@ Three implementations produce the same bytes:
    AES-NI / ARMv8 Crypto;
    [`native_crypto.rs`](../packages/core/crates/tearleads-ffi/src/native_crypto.rs),
    [`core_abi.rs`](../packages/core/crates/tearleads-native/src/core_abi.rs))
-   handles Electrobun OS-keychain wrapping AEAD, CLI local blob store chunks,
-   and CLI `.tbu` v19 backup chunks.
+   handles Electrobun OS-keychain wrapping AEAD (`nativeAes256GcmSeal` /
+   `nativeAes256GcmOpen`).
 3. **Pure-Rust `tearleads-engine` (`PureRustBulkCrypto`)** runs `aes-gcm` for
    local encrypted v2 blobs, `.tbu` v19 backup/restore, and Rust sync document
    and blob records
