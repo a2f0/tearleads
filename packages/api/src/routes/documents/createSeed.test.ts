@@ -18,7 +18,7 @@ import { eq } from "drizzle-orm";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
 import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { signWithDocumentEnvelope } from "../../../test/helpers/documentEnvelopeFixture";
-import { createSeededDocumentRequest } from "../../../test/helpers/documents/routeFixtures";
+import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
 import {
   asVerifiedContainerManifest,
   createDocumentRequest,

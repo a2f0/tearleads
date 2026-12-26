@@ -13,7 +13,7 @@ import {
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
 import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { buildMalformedContentKeyEnvelopes } from "../../../test/helpers/documents/routeFixtures";
+import { buildMalformedContentKeyEnvelopes } from "../../../test/helpers/documents/createDocumentFixtures";
 import {
   createDocumentRequest,
   registeredRoot,

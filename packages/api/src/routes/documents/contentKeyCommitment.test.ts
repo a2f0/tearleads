@@ -13,13 +13,12 @@ import {
   buildDocumentUnlinkRequest,
   linkDocumentToChild,
 } from "../../../test/helpers/documentLinkMutation";
-import {
-  createSeededDocumentRequest,
-  postDocumentRoute,
-} from "../../../test/helpers/documents/routeFixtures";
+import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
+  createDocumentRequest,
   registeredRoot,
   registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
@@ -116,8 +115,10 @@ test("a sync carrying its epoch's bundle must repeat its commitment", async () =
 
 test("a create's seed must commit to the key its bundle opens", async () => {
   const { owner, root } = await registeredRoot();
+  const create = await createDocumentRequest({ owner, root });
   const mismatched = await createSeededDocumentRequest({
     contentKeyCommitment: OTHER_COMMITMENT,
+    create,
     owner,
     root,
   });
@@ -135,7 +136,7 @@ test("a create's seed must commit to the key its bundle opens", async () => {
     .where(eq(documents.id, mismatched.documentId));
   expect(stored).toEqual([]);
 
-  const honest = await createSeededDocumentRequest({ owner, root });
+  const honest = await createSeededDocumentRequest({ create, owner, root });
   expect(
     (
       await postJson({

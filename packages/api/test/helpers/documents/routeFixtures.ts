@@ -11,23 +11,36 @@ import {
 import type {
   AccessManifestBundleWire,
   ContainerMutationRequest,
-  DocumentCreateRequest,
   QueryDocumentPullsRequest,
 } from "@tearleads/validators/request";
 import type { Logger } from "drizzle-orm/logger";
 import { routeApp } from "../../../src/routeApp";
 import { withMetadataDocumentForCreate } from "../containerCreateRequests";
 import { buildChildCreateRequest } from "../containerMutationArtifactKit";
-import type { CreatedDocumentFixture } from "../documentAcknowledgementFixture";
-import { createSignedDocumentSyncRequest } from "../documentUpdateRequests";
-import {
-  createDocumentRequest,
-  type StoredRootFixture,
-} from "../keyingWriterProjectionKit";
+import { postJson } from "../containerMutationRoutes";
+import type { StoredRootFixture } from "../keyingWriterProjectionKit";
 
 export type DocumentRouteOperation = "link" | "sync" | "unlink";
 
 type RequestApp = Pick<typeof routeApp, "request">;
+
+function postAuthedJson(
+  token: string,
+  path: string,
+  request: unknown,
+  app: RequestApp = routeApp,
+): Promise<Response> {
+  return Promise.resolve(
+    app.request(path, {
+      body: JSON.stringify(request),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      method: "POST",
+    }),
+  );
+}
 
 export function postDocumentRoute(
   token: string,
@@ -36,15 +49,11 @@ export function postDocumentRoute(
   request: unknown,
   app: RequestApp = routeApp,
 ): Promise<Response> {
-  return Promise.resolve(
-    app.request(`/documents/${documentId}/${operation}`, {
-      body: JSON.stringify(request),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    }),
+  return postAuthedJson(
+    token,
+    `/documents/${documentId}/${operation}`,
+    request,
+    app,
   );
 }
 
@@ -70,16 +79,7 @@ export function postDocumentPullsQuery(
   request: QueryDocumentPullsRequest,
   app: RequestApp = routeApp,
 ): Promise<Response> {
-  return Promise.resolve(
-    app.request("/documents/pulls/query", {
-      body: JSON.stringify(request),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    }),
-  );
+  return postAuthedJson(token, "/documents/pulls/query", request, app);
 }
 
 export async function postChildContainerWithMetadataDocument(input: {
@@ -111,13 +111,10 @@ export async function postChildContainerWithMetadataDocument(input: {
       : { parentContainerPath: input.parentContainerPath }),
     signer: input.owner,
   });
-  return routeApp.request("/containers/with-metadata-document", {
-    body: JSON.stringify(payload),
-    headers: {
-      Authorization: `Bearer ${input.owner.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
+  return postJson({
+    path: "/containers/with-metadata-document",
+    request: payload,
+    token: input.owner.token,
   });
 }
 
@@ -140,90 +137,6 @@ export function spyDrizzleQueries(
     onQuery(sql, params);
   });
   return { restore: () => spy.mockRestore() };
-}
-
-export async function createSeededDocumentRequest(input: {
-  readonly contentKeyCommitment?: string;
-  readonly owner: TestUser;
-  readonly root: StoredRootFixture;
-  readonly signedTargetHash?: string;
-}): Promise<{
-  readonly documentId: string;
-  readonly request: DocumentCreateRequest;
-  readonly updateId: string;
-}> {
-  const create = await createDocumentRequest({
-    owner: input.owner,
-    root: input.root,
-  });
-  const documentId = String(Reflect.get(create.event, "objectId"));
-  const planned = {
-    accessManifest: { state: create.event },
-    contentKeyBundle: create.contentKeyBundle,
-    id: documentId,
-  } as unknown as CreatedDocumentFixture;
-  const { request: seed, updateId } = await createSignedDocumentSyncRequest({
-    ...(input.contentKeyCommitment === undefined
-      ? {}
-      : { contentKeyCommitment: input.contentKeyCommitment }),
-    created: planned,
-    owner: input.owner,
-    root: input.root,
-    ...(input.signedTargetHash === undefined
-      ? {}
-      : {
-          contentKeyBundle: {
-            ...planned.contentKeyBundle,
-            targetHash: input.signedTargetHash,
-          },
-        }),
-  });
-  const [update] = seed.outgoingUpdates;
-  if (!update) throw new Error("Expected a seed update");
-  return {
-    documentId,
-    request: { ...create, initialSync: { outgoingUpdates: [update] } },
-    updateId,
-  };
-}
-
-export function buildMalformedContentKeyEnvelopes<
-  T extends {
-    readonly wrappedKey: string;
-    readonly wrappingMetadata: Record<string, unknown>;
-  },
->(
-  kind: "Blob" | "Document",
-  target: T,
-): ReadonlyArray<{ readonly envelope: T; readonly expected: string }> {
-  return [
-    {
-      envelope: { ...target, wrappingMetadata: { suite: "test-wrap" } },
-      expected: `${kind} content-key target metadata must contain exactly`,
-    },
-    {
-      envelope: {
-        ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, suite: "test-wrap" },
-      },
-      expected: `${kind} content-key target uses an unknown suite`,
-    },
-    {
-      envelope: {
-        ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, kemCipherText: "AA==" },
-      },
-      expected: `${kind} content-key target KEM ciphertext has an invalid encoded length`,
-    },
-    {
-      envelope: { ...target, wrappedKey: "AA==" },
-      expected: `${kind} content-key target wrapped key has an invalid encoded length`,
-    },
-    {
-      envelope: { ...target, wrappedKey: `${target.wrappedKey}\n` },
-      expected: `${kind} content-key target wrapped key has an invalid encoded length`,
-    },
-  ];
 }
 
 export function assertRouteOperationsRegistered(
