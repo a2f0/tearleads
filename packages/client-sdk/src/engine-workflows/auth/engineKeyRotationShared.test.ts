@@ -374,6 +374,7 @@ describe("shared organizations", () => {
     engine.emit(memberOf([TEAM]));
     await until(() => known.getSnapshot().length === 1);
 
+    errors.length = 0;
     for (let i = 0; i < 200; i += 1) {
       engine.looks.push({ status: "continue" });
     }

@@ -1,6 +1,5 @@
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import {
-  decodeSecretBytes,
   decodeSigningKeyPair,
   encodeRemoteDeviceActor,
   encodeRemoteDeviceDescriptor,
@@ -156,16 +155,11 @@ function applyListDevicesFields(
     input,
     secrets,
   );
-  if (input.currentDeviceId !== undefined) {
-    req.currentDeviceId = input.currentDeviceId;
-  }
-  if (input.unwrapSecretKeyBase64 !== undefined) {
-    req.unwrapSecretKey = decodeSecretBytes(
-      input.unwrapSecretKeyBase64,
-      "unwrapSecretKeyBase64",
-      secrets,
-    );
-  }
+  copyOptStringFields(req, input, [
+    "currentDeviceId",
+    "rootSigningKeyFingerprint",
+  ]);
+  req.useOpenRootIdentity = input.useOpenRootIdentity === true;
 }
 
 function applyFinishPairingFields(
