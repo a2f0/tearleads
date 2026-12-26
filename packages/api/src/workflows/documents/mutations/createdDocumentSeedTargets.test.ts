@@ -65,42 +65,70 @@ for (const acquire of ["container", "document"] as const) {
   });
 }
 
-test("assertDocumentKekTargetsCurrent reuses a target read only at the same strictness", async () => {
-  const organizationId = crypto.randomUUID();
-  const documentId = crypto.randomUUID();
-  const rootContainerId = crypto.randomUUID();
-  const childContainerId = crypto.randomUUID();
-  const rootKeyEpochId = `${rootContainerId}:key-epoch-1`;
-  const childKeyEpochId = `${childContainerId}:key-epoch-1`;
-  const root = await createVerifiedContainerManifest({
+async function storeContainerWithKeyEpoch(input: {
+  readonly containerId: string;
+  readonly epoch?: number;
+  readonly organizationId: string;
+  readonly parentContainerId?: string;
+  readonly parentKeyEpochId?: string;
+  readonly parentManifestHash?: string;
+  readonly previousManifestHash?: string;
+  readonly salt: string;
+}) {
+  const epoch = input.epoch ?? 1;
+  const keyEpochId = `${input.containerId}:key-epoch-${epoch}`;
+  const manifest = await createVerifiedContainerManifest({
+    containerId: input.containerId,
+    containerKeyEpochId: keyEpochId,
+    epoch,
+    organizationId: input.organizationId,
+    ...(input.parentContainerId === undefined
+      ? {}
+      : { parentContainerId: input.parentContainerId }),
+    ...(input.parentManifestHash === undefined
+      ? {}
+      : { parentManifestHash: input.parentManifestHash }),
+    ...(input.previousManifestHash === undefined
+      ? {}
+      : { previousManifestHash: input.previousManifestHash }),
+    salt: input.salt,
+  });
+  await storeVerifiedAccessManifest({ verifiedManifest: manifest }, db);
+  await insertContainerKeyEpoch({
+    containerId: input.containerId,
+    keyEpoch: epoch,
+    keyEpochId,
+    manifestHash: manifest.manifestHash,
+    ...(input.parentKeyEpochId === undefined
+      ? {}
+      : { parentContainerKeyEpochId: input.parentKeyEpochId }),
+  });
+  return { keyEpochId, manifest };
+}
+
+async function createHistoricalParentEdgeFixture() {
+  const [organizationId, documentId, rootContainerId, childContainerId] = [
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+  ];
+
+  const root = await storeContainerWithKeyEpoch({
     containerId: rootContainerId,
-    containerKeyEpochId: rootKeyEpochId,
     organizationId,
     salt: "root",
   });
-  const child = await createVerifiedContainerManifest({
+  const child = await storeContainerWithKeyEpoch({
     containerId: childContainerId,
-    containerKeyEpochId: childKeyEpochId,
     organizationId,
     parentContainerId: rootContainerId,
-    parentManifestHash: root.manifestHash,
+    parentKeyEpochId: root.keyEpochId,
+    parentManifestHash: root.manifest.manifestHash,
     salt: "child",
   });
-  await storeVerifiedAccessManifest({ verifiedManifest: root }, db);
-  await storeVerifiedAccessManifest({ verifiedManifest: child }, db);
-  await insertContainerKeyEpoch({
-    containerId: rootContainerId,
-    keyEpochId: rootKeyEpochId,
-    manifestHash: root.manifestHash,
-  });
-  await insertContainerKeyEpoch({
-    containerId: childContainerId,
-    keyEpochId: childKeyEpochId,
-    manifestHash: child.manifestHash,
-    parentContainerKeyEpochId: rootKeyEpochId,
-  });
   const documentManifest = await createVerifiedDocumentLinkSetManifest({
-    containerManifestHashes: [child.manifestHash],
+    containerManifestHashes: [child.manifest.manifestHash],
     documentId,
     linkedContainerIds: [childContainerId],
     organizationId,
@@ -108,22 +136,19 @@ test("assertDocumentKekTargetsCurrent reuses a target read only at the same stri
   await storeVerifiedAccessManifest({ verifiedManifest: documentManifest }, db);
   // Rotating the root leaves the child's parent edge historical: a lenient
   // read accepts it and a strict one refuses it.
-  const rotatedRootKeyEpochId = `${rootContainerId}:key-epoch-2`;
-  const rotatedRoot = await createVerifiedContainerManifest({
+  await storeContainerWithKeyEpoch({
     containerId: rootContainerId,
-    containerKeyEpochId: rotatedRootKeyEpochId,
     epoch: 2,
     organizationId,
-    previousManifestHash: root.manifestHash,
+    previousManifestHash: root.manifest.manifestHash,
     salt: "root-rotated",
   });
-  await storeVerifiedAccessManifest({ verifiedManifest: rotatedRoot }, db);
-  await insertContainerKeyEpoch({
-    containerId: rootContainerId,
-    keyEpoch: 2,
-    keyEpochId: rotatedRootKeyEpochId,
-    manifestHash: rotatedRoot.manifestHash,
-  });
+  return { childContainerId, documentId, documentManifest, rootContainerId };
+}
+
+test("assertDocumentKekTargetsCurrent reuses a target read only at the same strictness", async () => {
+  const { childContainerId, documentId, documentManifest, rootContainerId } =
+    await createHistoricalParentEdgeFixture();
   const lenient = await resolveCurrentDocumentKekTargets(documentId, db, true);
   const lenientRead = { allowHistoricalParentEpochs: true, targets: lenient };
 

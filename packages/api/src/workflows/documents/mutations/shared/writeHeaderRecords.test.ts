@@ -9,15 +9,14 @@ import { BlobMutationError } from "../../../blobs/mutations/types";
 import { DocumentMutationError } from "../errors";
 import { readWriteHeader as readDocumentWriteHeader } from "./records";
 
-function rejection(read: () => unknown): string {
+function badRequestLabel(read: () => unknown): string {
   try {
     read();
   } catch (error) {
-    if (
-      (error instanceof DocumentMutationError ||
-        error instanceof BlobMutationError) &&
-      error.status === 400
-    ) {
+    const isMutationError =
+      error instanceof DocumentMutationError ||
+      error instanceof BlobMutationError;
+    if (isMutationError && error.status === 400) {
       return `${error.constructor.name}: ${error.message}`;
     }
     throw error;
@@ -25,40 +24,33 @@ function rejection(read: () => unknown): string {
   throw new Error("expected the reader to reject");
 }
 
-function writeHeader(): Record<string, unknown> {
-  return {
-    version: 1,
-    organizationId: "organization-id",
-    objectKind: "document",
-    objectId: "document-id",
-    accessManifestHash: "access-manifest-hash",
-    dependencyManifestHashes: ["dependency-hash"],
-    contentKeyEpoch: 2,
-    targetHash: "target-hash",
-    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-    contentRecordId: "content-record-id",
-    nonceDomainHash: "nonce-domain-hash",
-    metadataHash: "metadata-hash",
-    ciphertextHash: "ciphertext-hash",
-    writerUserId: "writer-user",
-    writerDeviceId: "writer-device",
-    writerKeyFingerprint: "writer-fingerprint",
-    signedAt: "2026-01-01T00:00:00.000Z",
-    signature: "signature",
-  };
-}
+const REQUIRED_HEADER_STRING_DEFAULTS: readonly (readonly [string, string])[] =
+  [
+    ["organizationId", "organization-id"],
+    ["objectId", "document-id"],
+    ["accessManifestHash", "access-manifest-hash"],
+    ["targetHash", "target-hash"],
+    ["contentRecordId", "content-record-id"],
+    ["nonceDomainHash", "nonce-domain-hash"],
+    ["metadataHash", "metadata-hash"],
+    ["ciphertextHash", "ciphertext-hash"],
+    ["writerUserId", "writer-user"],
+    ["writerDeviceId", "writer-device"],
+    ["writerKeyFingerprint", "writer-fingerprint"],
+    ["signedAt", "2026-01-01T00:00:00.000Z"],
+    ["signature", "signature"],
+  ];
 
-const without = (base: Record<string, unknown>, key: string) => {
-  const copy = { ...base };
-  Reflect.deleteProperty(copy, key);
-  return copy;
-};
-
-const stringFields = [
+const EXPECTED_HEADER_KEY_ORDER = [
+  "version",
+  "dependencyManifestHashes",
   "organizationId",
+  "objectKind",
   "objectId",
   "accessManifestHash",
+  "contentKeyEpoch",
   "targetHash",
+  "encryptionSuite",
   "contentRecordId",
   "nonceDomainHash",
   "metadataHash",
@@ -70,99 +62,122 @@ const stringFields = [
   "signature",
 ];
 
+function writeHeader(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    version: 1,
+    objectKind: "document",
+    dependencyManifestHashes: ["dependency-hash"],
+    contentKeyEpoch: 2,
+    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
+    ...Object.fromEntries(REQUIRED_HEADER_STRING_DEFAULTS),
+    ...overrides,
+  };
+}
+
+function omitField(
+  base: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(base).filter(([entryKey]) => entryKey !== key),
+  );
+}
+
+type FieldMutation = readonly [string, Record<string, unknown>, string];
+
+function buildMutationCases(
+  build: (overrides?: Record<string, unknown>) => Record<string, unknown>,
+  formatMessage: (field: string) => string,
+  mutations: readonly FieldMutation[],
+): [string, unknown, string][] {
+  return mutations.map(([label, patch, field]) => [
+    label,
+    build(patch),
+    formatMessage(field),
+  ]);
+}
+
+const HEADER_FIELD_MUTATIONS: readonly [
+  string,
+  Record<string, unknown>,
+  string,
+][] = [
+  ["a container objectKind", { objectKind: "container" }, "objectKind"],
+  ["another suite", { encryptionSuite: "aes-cbc" }, "encryptionSuite"],
+  ["version 2", { version: 2 }, "version"],
+  ["epoch 0", { contentKeyEpoch: 0 }, "contentKeyEpoch"],
+  ["fractional epoch", { contentKeyEpoch: 1.5 }, "contentKeyEpoch"],
+  ["string epoch", { contentKeyEpoch: "2" }, "contentKeyEpoch"],
+  [
+    "dependency string",
+    { dependencyManifestHashes: "x" },
+    "dependencyManifestHashes",
+  ],
+  [
+    "dependency entry",
+    { dependencyManifestHashes: [null] },
+    "dependencyManifestHashes",
+  ],
+  ["bad kind and suite", { objectKind: 1, encryptionSuite: 1 }, "objectKind"],
+  [
+    "bad suite and version",
+    { encryptionSuite: 1, version: 2 },
+    "encryptionSuite",
+  ],
+  [
+    "bad version and dependencies",
+    { version: 2, dependencyManifestHashes: 1 },
+    "version",
+  ],
+  [
+    "bad dependencies and organization",
+    { dependencyManifestHashes: 1, organizationId: "" },
+    "dependencyManifestHashes",
+  ],
+  [
+    "bad organization and object",
+    { organizationId: "", objectId: "" },
+    "organizationId",
+  ],
+  [
+    "bad manifest hash and epoch",
+    { accessManifestHash: "", contentKeyEpoch: 0 },
+    "accessManifestHash",
+  ],
+  [
+    "bad epoch and target",
+    { contentKeyEpoch: 0, targetHash: "" },
+    "contentKeyEpoch",
+  ],
+];
+
 const headerCases: [string, unknown, string][] = [
   ["null", null, "Header is invalid"],
   ["an array", [], "Header is invalid"],
   ["a date", new Date(0), "Header is invalid"],
-  ...stringFields.flatMap((key): [string, unknown, string][] => [
-    [`missing ${key}`, without(writeHeader(), key), `Header.${key} is invalid`],
-    [
-      `empty ${key}`,
-      { ...writeHeader(), [key]: "" },
-      `Header.${key} is invalid`,
+  ...REQUIRED_HEADER_STRING_DEFAULTS.flatMap(
+    ([key]): [string, unknown, string][] => [
+      [
+        `missing ${key}`,
+        omitField(writeHeader(), key),
+        `Header.${key} is invalid`,
+      ],
+      [`empty ${key}`, writeHeader({ [key]: "" }), `Header.${key} is invalid`],
+      [`numeric ${key}`, writeHeader({ [key]: 7 }), `Header.${key} is invalid`],
     ],
-    [
-      `numeric ${key}`,
-      { ...writeHeader(), [key]: 7 },
-      `Header.${key} is invalid`,
-    ],
-  ]),
-  [
-    "a container objectKind",
-    { ...writeHeader(), objectKind: "container" },
-    "Header.objectKind is invalid",
-  ],
-  [
-    "another suite",
-    { ...writeHeader(), encryptionSuite: "aes-cbc" },
-    "Header.encryptionSuite is invalid",
-  ],
-  ["version 2", { ...writeHeader(), version: 2 }, "Header.version is invalid"],
+  ),
   [
     "missing version",
-    without(writeHeader(), "version"),
+    omitField(writeHeader(), "version"),
     "Header.version is invalid",
   ],
-  [
-    "epoch 0",
-    { ...writeHeader(), contentKeyEpoch: 0 },
-    "Header.contentKeyEpoch is invalid",
-  ],
-  [
-    "fractional epoch",
-    { ...writeHeader(), contentKeyEpoch: 1.5 },
-    "Header.contentKeyEpoch is invalid",
-  ],
-  [
-    "string epoch",
-    { ...writeHeader(), contentKeyEpoch: "2" },
-    "Header.contentKeyEpoch is invalid",
-  ],
-  [
-    "dependency string",
-    { ...writeHeader(), dependencyManifestHashes: "x" },
-    "Header.dependencyManifestHashes is invalid",
-  ],
-  [
-    "dependency entry",
-    { ...writeHeader(), dependencyManifestHashes: [null] },
-    "Header.dependencyManifestHashes is invalid",
-  ],
-  [
-    "bad kind and suite",
-    { ...writeHeader(), objectKind: 1, encryptionSuite: 1 },
-    "Header.objectKind is invalid",
-  ],
-  [
-    "bad suite and version",
-    { ...writeHeader(), encryptionSuite: 1, version: 2 },
-    "Header.encryptionSuite is invalid",
-  ],
-  [
-    "bad version and dependencies",
-    { ...writeHeader(), version: 2, dependencyManifestHashes: 1 },
-    "Header.version is invalid",
-  ],
-  [
-    "bad dependencies and organization",
-    { ...writeHeader(), dependencyManifestHashes: 1, organizationId: "" },
-    "Header.dependencyManifestHashes is invalid",
-  ],
-  [
-    "bad organization and object",
-    { ...writeHeader(), organizationId: "", objectId: "" },
-    "Header.organizationId is invalid",
-  ],
-  [
-    "bad manifest hash and epoch",
-    { ...writeHeader(), accessManifestHash: "", contentKeyEpoch: 0 },
-    "Header.accessManifestHash is invalid",
-  ],
-  [
-    "bad epoch and target",
-    { ...writeHeader(), contentKeyEpoch: 0, targetHash: "" },
-    "Header.contentKeyEpoch is invalid",
-  ],
+  ...buildMutationCases(
+    writeHeader,
+    (field) => `Header.${field} is invalid`,
+    HEADER_FIELD_MUTATIONS,
+  ),
 ];
 
 describe.each([
@@ -170,53 +185,57 @@ describe.each([
   ["BlobMutationError", readBlobWriteHeader],
 ])("%s write header reader", (errorName, read) => {
   test.each(headerCases)("rejects %s", (_name, value, message) => {
-    expect(rejection(() => read(value, "Header"))).toBe(
+    expect(badRequestLabel(() => read(value, "Header"))).toBe(
       `${errorName}: ${message}`,
     );
   });
 
   test("rebuilds the header in field order without unknown keys", () => {
-    const stored = {
-      ...writeHeader(),
+    const stored = writeHeader({
       objectKind: "blob",
       dependencyManifestHashes: [""],
       extension: true,
-    };
+    });
     const header = read(stored, "Header");
-    expect(Object.keys(header)).toEqual([
-      "version",
-      "dependencyManifestHashes",
-      "organizationId",
-      "objectKind",
-      "objectId",
-      "accessManifestHash",
-      "contentKeyEpoch",
-      "targetHash",
-      "encryptionSuite",
-      "contentRecordId",
-      "nonceDomainHash",
-      "metadataHash",
-      "ciphertextHash",
-      "writerUserId",
-      "writerDeviceId",
-      "writerKeyFingerprint",
-      "signedAt",
-      "signature",
-    ]);
-    expect<unknown>(header).toEqual(without(stored, "extension"));
+    expect(Object.keys(header)).toEqual(EXPECTED_HEADER_KEY_ORDER);
+    expect<unknown>(header).toEqual(omitField(stored, "extension"));
   });
 });
 
-function bindBody(): Record<string, unknown> {
+function bindBody(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     bindingId: "binding-id",
     blobId: "blob-id",
     documentId: "document-id",
-    slotId: "slot-id",
-    expectedBindingId: null,
     documentManifestHash: "document-manifest-hash",
+    expectedBindingId: null,
+    slotId: "slot-id",
+    ...overrides,
   };
 }
+
+const BIND_FIELD_MUTATIONS: readonly [
+  string,
+  Record<string, unknown>,
+  string,
+][] = [
+  ["an empty binding id", { bindingId: "" }, "bindingId"],
+  ["a numeric document id", { documentId: 1 }, "documentId"],
+  ["a null slot id", { slotId: null }, "slotId"],
+  ["an empty expected binding", { expectedBindingId: "" }, "expectedBindingId"],
+  [
+    "an empty manifest hash",
+    { documentManifestHash: "" },
+    "documentManifestHash",
+  ],
+  [
+    "a bad slot and manifest",
+    { slotId: "", documentManifestHash: "" },
+    "slotId",
+  ],
+];
 
 const bindCases: [string, unknown, string][] = [
   ["null", null, "attachment.bind body.bindingId is required"],
@@ -228,82 +247,60 @@ const bindCases: [string, unknown, string][] = [
     "attachment.bind body.bindingId is required",
   ],
   [
-    "an empty binding id",
-    { ...bindBody(), bindingId: "" },
-    "attachment.bind body.bindingId is required",
-  ],
-  [
     "a missing blob id",
-    without(bindBody(), "blobId"),
+    omitField(bindBody(), "blobId"),
     "attachment.bind body.blobId is required",
   ],
   [
-    "a numeric document id",
-    { ...bindBody(), documentId: 1 },
-    "attachment.bind body.documentId is required",
-  ],
-  [
-    "a null slot id",
-    { ...bindBody(), slotId: null },
-    "attachment.bind body.slotId is required",
-  ],
-  [
-    "an empty expected binding",
-    { ...bindBody(), expectedBindingId: "" },
-    "attachment.bind body.expectedBindingId is required",
-  ],
-  [
     "a missing expected binding",
-    without(bindBody(), "expectedBindingId"),
+    omitField(bindBody(), "expectedBindingId"),
     "attachment.bind body.expectedBindingId is required",
   ],
-  [
-    "an empty manifest hash",
-    { ...bindBody(), documentManifestHash: "" },
-    "attachment.bind body.documentManifestHash is required",
-  ],
-  [
-    "a bad slot and manifest",
-    { ...bindBody(), slotId: "", documentManifestHash: "" },
-    "attachment.bind body.slotId is required",
-  ],
+  ...buildMutationCases(
+    bindBody,
+    (field) => `attachment.bind body.${field} is required`,
+    BIND_FIELD_MUTATIONS,
+  ),
+];
+
+const EXPECTED_BIND_CLAIM_KEYS = [
+  "eventType",
+  "bindingId",
+  "blobId",
+  "documentId",
+  "slotId",
+  "expectedBindingId",
+  "documentManifestHash",
 ];
 
 describe("attachment body claims", () => {
   test.each(bindCases)("bind rejects %s", (_name, value, message) => {
-    expect(rejection(() => readBindBodyClaim(value))).toBe(
+    expect(badRequestLabel(() => readBindBodyClaim(value))).toBe(
       `BlobMutationError: ${message}`,
     );
   });
 
   test("detach rejects a body without its manifest hash", () => {
     expect(
-      rejection(() =>
-        readDetachBodyClaim(without(bindBody(), "documentManifestHash")),
+      badRequestLabel(() =>
+        readDetachBodyClaim(omitField(bindBody(), "documentManifestHash")),
       ),
     ).toBe(
       "BlobMutationError: attachment.detach body.documentManifestHash is required",
     );
-    expect(rejection(() => readDetachBodyClaim([]))).toBe(
+    expect(badRequestLabel(() => readDetachBodyClaim([]))).toBe(
       "BlobMutationError: attachment.detach body.bindingId is required",
     );
   });
 
   test("bind keeps the claim field order and drops unknown keys", () => {
-    const claims = readBindBodyClaim({
-      ...bindBody(),
-      expectedBindingId: "previous-binding",
-      eventType: "ignored",
-    });
-    expect(Object.keys(claims)).toEqual([
-      "eventType",
-      "bindingId",
-      "blobId",
-      "documentId",
-      "slotId",
-      "expectedBindingId",
-      "documentManifestHash",
-    ]);
+    const claims = readBindBodyClaim(
+      bindBody({
+        expectedBindingId: "previous-binding",
+        eventType: "ignored",
+      }),
+    );
+    expect(Object.keys(claims)).toEqual(EXPECTED_BIND_CLAIM_KEYS);
     expect(claims.eventType).toBe("attachment.bind");
     expect(claims.expectedBindingId).toBe("previous-binding");
   });

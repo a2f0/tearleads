@@ -4,25 +4,58 @@ import { createContainerManifestFixture } from "@tearleads/crypto/container-acce
 import { loadCitedDocumentContainerPaths } from "./storedDocumentContainerPaths";
 import { assertStoredDocumentPathLineage } from "./storedDocumentPathLineage";
 
-test("ancestor lineage can reach a creation pin beyond the old history bound", async () => {
+async function buildAncestorHistory(
+  maxEpoch: number,
+  hashForEpoch: (epoch: number) => string = (epoch) => `ancestor-${epoch}`,
+): Promise<{
+  readonly first: VerifiedContainerAccessManifest;
+  readonly history: VerifiedContainerAccessManifest[];
+}> {
   const first = await createContainerManifestFixture({
     containerId: "ancestor",
     directGrants: [],
   });
-  const history = new Map<string, VerifiedContainerAccessManifest>([
-    [first.manifestHash, first],
-  ]);
-  let head = first;
+  const history = [first];
   // The lineage loader consumes already-verified objects; these structural
   // fixtures isolate traversal from the signature-verifier regression.
-  for (let epoch = 2; epoch <= 4_098; epoch += 1) {
-    head = {
+  for (let epoch = 2; epoch <= maxEpoch; epoch += 1) {
+    const previous = history.at(-1);
+    if (!previous) throw new Error("Missing ancestor");
+    history.push({
       ...first,
-      manifestHash: `ancestor-${epoch}`,
-      state: { ...first.state, epoch, previousManifestHash: head.manifestHash },
-    };
-    history.set(head.manifestHash, head);
+      manifestHash: hashForEpoch(epoch),
+      state: {
+        ...first.state,
+        epoch,
+        previousManifestHash: previous.manifestHash,
+      },
+    });
   }
+  return { first, history };
+}
+
+function createCountedManifestLoader(
+  entries: readonly VerifiedContainerAccessManifest[],
+) {
+  const byHash = new Map(entries.map((entry) => [entry.manifestHash, entry]));
+  let loads = 0;
+  const shared = {
+    lineageByHash: new Map(),
+    loadManifest: async (hash: string) => {
+      loads += 1;
+      const entry = byHash.get(hash);
+      if (!entry) throw new Error("Missing cited manifest");
+      return entry;
+    },
+  };
+  return { byHash, getLoads: () => loads, shared };
+}
+
+test("ancestor lineage can reach a creation pin beyond the old history bound", async () => {
+  const { first, history } = await buildAncestorHistory(4_098);
+  const head = history.at(-1);
+  if (!head) throw new Error("Missing ancestor head");
+  const byHash = new Map(history.map((entry) => [entry.manifestHash, entry]));
   const child = await createContainerManifestFixture({
     containerId: "child",
     directGrants: [],
@@ -35,12 +68,12 @@ test("ancestor lineage can reach a creation pin beyond the old history bound", a
     path: [head, child],
     loadManifest: async (hash) => {
       loaded.add(hash);
-      const manifest = history.get(hash);
+      const manifest = byHash.get(hash);
       if (!manifest) throw new Error("Missing ancestor");
       return manifest;
     },
   });
-  expect(loaded.size).toBe(history.size - 1);
+  expect(loaded.size).toBe(byHash.size - 1);
 });
 
 test("a cyclic retained ancestor chain is refused", async () => {
@@ -70,41 +103,14 @@ test("a cyclic retained ancestor chain is refused", async () => {
 });
 
 test("document history shares lineage work across changing heads and pins", async () => {
-  const first = await createContainerManifestFixture({
-    containerId: "ancestor",
-    directGrants: [],
-  });
-  const history = [first];
-  for (let epoch = 2; epoch <= 1_024; epoch += 1) {
-    const previous = history.at(-1);
-    if (!previous) throw new Error("Missing ancestor");
-    history.push({
-      ...first,
-      manifestHash: `ancestor-${epoch}`,
-      state: {
-        ...first.state,
-        epoch,
-        previousManifestHash: previous.manifestHash,
-      },
-    });
-  }
+  const { first, history } = await buildAncestorHistory(1_024);
   const child = await createContainerManifestFixture({
     containerId: "child",
     directGrants: [],
     parentContainerId: first.state.containerId,
     parentManifestHash: first.manifestHash,
   });
-  const byHash = new Map(history.map((head) => [head.manifestHash, head]));
-  let loads = 0;
-  const shared = {
-    lineageByHash: new Map(),
-    loadManifest: async (hash: string) => {
-      loads += 1;
-      const head = byHash.get(hash);
-      if (!head) throw new Error("Missing cited manifest");
-      return head;
-    },
-  };
+  const { byHash, getLoads, shared } = createCountedManifestLoader(history);
   for (let index = 0; index < 256; index += 1) {
     const floor = history[index];
     const head = history[768 + index];
@@ -125,28 +131,13 @@ test("document history shares lineage work across changing heads and pins", asyn
     ]);
   }
   // Both heads and pins change: a cache of only identical queries is inadequate.
-  expect(loads).toBeLessThan(2_048);
+  expect(getLoads()).toBeLessThan(2_048);
 });
 
 test("a recent creation pin does not load the parent's older history", async () => {
-  const first = await createContainerManifestFixture({
-    containerId: "ancestor",
-    directGrants: [],
-  });
-  const history = [first];
-  for (let epoch = 2; epoch <= 4_098; epoch += 1) {
-    const previous = history.at(-1);
-    if (!previous) throw new Error("Missing ancestor");
-    history.push({
-      ...first,
-      manifestHash: epoch.toString(16).padStart(64, "0"),
-      state: {
-        ...first.state,
-        epoch,
-        previousManifestHash: previous.manifestHash,
-      },
-    });
-  }
+  const { first, history } = await buildAncestorHistory(4_098, (epoch) =>
+    epoch.toString(16).padStart(64, "0"),
+  );
   const floor = history.at(-2);
   const head = history.at(-1);
   if (!floor || !head) throw new Error("Missing recent history");
@@ -156,19 +147,10 @@ test("a recent creation pin does not load the parent's older history", async () 
     parentContainerId: first.state.containerId,
     parentManifestHash: floor.manifestHash,
   });
-  const byHash = new Map(
-    [...history, child].map((entry) => [entry.manifestHash, entry]),
-  );
-  let loads = 0;
-  const shared = {
-    lineageByHash: new Map(),
-    loadManifest: async (hash: string) => {
-      loads += 1;
-      const entry = byHash.get(hash);
-      if (!entry) throw new Error("Missing manifest");
-      return entry;
-    },
-  };
+  const { byHash, getLoads, shared } = createCountedManifestLoader([
+    ...history,
+    child,
+  ]);
   const loadPath = (leaf: VerifiedContainerAccessManifest) =>
     loadCitedDocumentContainerPaths({
       ...shared,
@@ -179,7 +161,7 @@ test("a recent creation pin does not load the parent's older history", async () 
     head.manifestHash,
     child.manifestHash,
   ]);
-  expect(loads).toBe(3);
+  expect(getLoads()).toBe(3);
   const olderChild = await createContainerManifestFixture({
     containerId: "older-child",
     directGrants: [],
@@ -189,7 +171,7 @@ test("a recent creation pin does not load the parent's older history", async () 
   byHash.set(olderChild.manifestHash, olderChild);
   expect((await loadPath(olderChild)).at(-1)).toHaveLength(2);
   expect(shared.lineageByHash.size).toBe(4_098);
-  const previousLoads = loads;
+  const previousLoads = getLoads();
   expect((await loadPath(child)).at(-1)).toHaveLength(2);
-  expect(loads - previousLoads).toBe(3);
+  expect(getLoads() - previousLoads).toBe(3);
 });

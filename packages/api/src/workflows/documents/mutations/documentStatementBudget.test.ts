@@ -3,41 +3,36 @@ import {
   getDefaultApiDatabaseKind,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
-import type { DocumentCreateRequest } from "@tearleads/validators/request";
 import { isDocumentCreateResponse } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES } from "@tearleads/validators/util";
 import invariant from "invariant";
-import { authenticate } from "../../../../test/helpers/authenticate";
-import {
-  type CreatedDocumentFixture,
-  withDocumentMutationArtifacts,
-} from "../../../../test/helpers/documentAcknowledgementFixture";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
 import {
   seedTouchCounts,
   traceDocumentCreate,
   unseededTouchCount,
 } from "../../../../test/helpers/documentCreateTouchFixture";
 import { peerSpan } from "../../../../test/helpers/documentPeerOwnership";
+import { createSeededDocumentRequest } from "../../../../test/helpers/documents/createDocumentFixtures";
+import {
+  postDocumentCreate,
+  postDocumentRoute,
+} from "../../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
 import {
-  bootstrapRoot,
+  createDocumentViaRoute,
+  createReadOnlySyncRequest,
+  postSignedSyncUpdate,
+} from "../../../../test/helpers/documentWorkflows/syncMutationFixtures";
+import {
   createDocumentRequest,
+  registeredRoot,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../../test/helpers/registerUser";
-import { routeApp } from "../../../routeApp";
 
 const budgetPeer = "4242";
 
-function post(token: string, path: string, body: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+function budgetCeiling(pgliteCeiling: number): number {
+  return pgliteCeiling + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0);
 }
 
 async function counted<T>(work: () => T | Promise<T>) {
@@ -49,14 +44,11 @@ async function counted<T>(work: () => T | Promise<T>) {
 }
 
 test("document create, sync write, and sync pull stay within their statement budgets", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
 
   const createRequest = await createDocumentRequest({ owner, root });
   const create = await counted(() =>
-    post(owner.token, "/documents", createRequest),
+    postDocumentCreate(owner.token, createRequest),
   );
   expect(create.result.status).toBe(200);
   const createdBody = await create.result.json();
@@ -67,7 +59,7 @@ test("document create, sync write, and sync pull stay within their statement bud
 
   // The measured write is not the document's first, and extends the peer the
   // first claimed, as a device's later writes do.
-  const first = await createSignedDocumentSyncRequest({
+  await postSignedSyncUpdate({
     created,
     declaredSpan: peerSpan(budgetPeer, 0, 3),
     owner,
@@ -79,24 +71,18 @@ test("document create, sync write, and sync pull stay within their statement bud
     owner,
     root,
   });
-  expect(
-    (await post(owner.token, `/documents/${created.id}/sync`, first.request))
-      .status,
-  ).toBe(200);
   const write = await counted(() =>
-    post(owner.token, `/documents/${created.id}/sync`, second.request),
+    postDocumentRoute(owner.token, created.id, "sync", second.request),
   );
   expect(write.result.status).toBe(200);
 
   const pull = await counted(() =>
-    post(owner.token, `/documents/${created.id}/sync`, {
-      contentKeyEpoch: created.contentKeyEpoch,
-      expectedLinkSetManifestHash: created.manifestHash,
-      expectedTargetHash: created.targetHash,
-      localVersionVector: null,
-      outgoingUpdates: [],
-      supportsPullPagination: true,
-    }),
+    postDocumentRoute(
+      owner.token,
+      created.id,
+      "sync",
+      createReadOnlySyncRequest(created),
+    ),
   );
   expect(pull.result.status).toBe(200);
 
@@ -110,7 +96,7 @@ test("document create, sync write, and sync pull stay within their statement bud
     root,
   });
   const bundleWrite = await counted(() =>
-    post(owner.token, `/documents/${created.id}/sync`, carrying.request),
+    postDocumentRoute(owner.token, created.id, "sync", carrying.request),
   );
   expect(bundleWrite.result.status).toBe(200);
 
@@ -132,57 +118,32 @@ test("document create, sync write, and sync pull stay within their statement bud
       bundleWrite: bundleWrite.statements,
     }),
   );
-  expect(create.statements).toBeLessThanOrEqual(
-    24 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
-  expect(write.statements).toBeLessThanOrEqual(
-    28 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
-  expect(pull.statements).toBeLessThanOrEqual(
-    22 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
+  expect(create.statements).toBeLessThanOrEqual(budgetCeiling(24));
+  expect(write.statements).toBeLessThanOrEqual(budgetCeiling(28));
+  expect(pull.statements).toBeLessThanOrEqual(budgetCeiling(22));
   // The bundle-carrying write is measured against its own ceiling, which is
   // its measured count, and not as a relation to the plain write above: they
   // are different requests, and a relation between two counts passes when
   // both move. It reads the latest epoch once: the rotation gate reads it
   // and the bundle store reuses it under the document head lock (32 on
   // PGlite while each read it).
-  expect(bundleWrite.statements).toBeLessThanOrEqual(
-    29 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
+  expect(bundleWrite.statements).toBeLessThanOrEqual(budgetCeiling(29));
 }, 30_000);
 
 test("a seeded document create stays within its statement budget", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const create = await createDocumentRequest({ owner, root });
-  // The seed is signed against the create's own manifest and key bundle.
-  const planned = {
-    accessManifest: { state: create.event },
-    contentKeyBundle: create.contentKeyBundle,
-    id: String(Reflect.get(create.event, "objectId")),
-  } as unknown as CreatedDocumentFixture;
-  const { request: seed } = await createSignedDocumentSyncRequest({
-    created: planned,
+  const { owner, root } = await registeredRoot();
+  const { documentId, request, updateId } = await createSeededDocumentRequest({
     owner,
     root,
   });
-  const [update] = seed.outgoingUpdates;
-  invariant(update, "expected a seed update");
-  const request: DocumentCreateRequest = {
-    ...create,
-    initialSync: { outgoingUpdates: [update] },
-  };
 
-  const seeded = await counted(() => post(owner.token, "/documents", request));
+  const seeded = await counted(() => postDocumentCreate(owner.token, request));
   expect(seeded.result.status).toBe(200);
   const body = await seeded.result.json();
   invariant(isDocumentCreateResponse(body), "expected seeded document");
-  expect(body.id).toBe(planned.id);
-  expect(body.manifestHash).toBe(create.expectedManifestHash);
-  expect(body.initialSync?.acceptedOutgoingUpdateIds).toEqual([update.id]);
+  expect(body.id).toBe(documentId);
+  expect(body.manifestHash).toBe(request.expectedManifestHash);
+  expect(body.initialSync?.acceptedOutgoingUpdateIds).toEqual([updateId]);
   expect(await seedTouchCounts(seeded.queries, [body.id])).toEqual([1]);
   console.info("locked-head-seeded-create", seeded.statements);
   // Reuse the create frontier, strict targets and stored bundle, not access or
@@ -190,48 +151,27 @@ test("a seeded document create stays within its statement budget", async () => {
   // A new document has no committed peers to read. Measured on PGlite: 37
   // while the create read its stored manifest back for the marker, and 36
   // while it re-read its stored head, latest epoch, and inserted targets.
-  expect(seeded.statements).toBeLessThanOrEqual(
-    33 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
+  expect(seeded.statements).toBeLessThanOrEqual(budgetCeiling(33));
 }, 30_000);
 
 test("a full pull page loads its updates as sets", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const createRequest = await createDocumentRequest({ owner, root });
-  const createResponse = await post(owner.token, "/documents", createRequest);
-  expect(createResponse.status).toBe(200);
-  const createdBody = await createResponse.json();
-  invariant(isDocumentCreateResponse(createdBody), "expected created document");
-  const created = withDocumentMutationArtifacts(createRequest, createdBody);
+  const { created, owner, root } = await createDocumentViaRoute();
   // One more update than a page holds, so the measured page is full.
   for (
     let index = 0;
     index <= MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES;
     index++
   ) {
-    const { request } = await createSignedDocumentSyncRequest({
-      created,
-      owner,
-      root,
-    });
-    expect(
-      (await post(owner.token, `/documents/${created.id}/sync`, request))
-        .status,
-    ).toBe(200);
+    await postSignedSyncUpdate({ created, owner, root });
   }
 
   const pull = await counted(() =>
-    post(owner.token, `/documents/${created.id}/sync`, {
-      contentKeyEpoch: created.contentKeyEpoch,
-      expectedLinkSetManifestHash: created.manifestHash,
-      expectedTargetHash: created.targetHash,
-      localVersionVector: null,
-      outgoingUpdates: [],
-      supportsPullPagination: true,
-    }),
+    postDocumentRoute(
+      owner.token,
+      created.id,
+      "sync",
+      createReadOnlySyncRequest(created),
+    ),
   );
   expect(pull.result.status).toBe(200);
   const body = await pull.result.json();
@@ -246,7 +186,5 @@ test("a full pull page loads its updates as sets", async () => {
   // checkpoints rode on the update rows. Policy and adjacent-read batching
   // then used 25 / 26 (PGlite / SQLite), plus the Postgres controls. PGlite
   // now measures 22 and Postgres 24.
-  expect(pull.statements).toBeLessThanOrEqual(
-    22 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
-  );
+  expect(pull.statements).toBeLessThanOrEqual(budgetCeiling(22));
 }, 60_000);
