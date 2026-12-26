@@ -246,7 +246,8 @@ test("second failure renders an accessible inline-styled alert instead of loopin
   const alert = harness.root.children[0];
   expect(alert?.attributes.get("role")).toBe("alert");
   expect(alert?.style.display).toBe("flex");
-  expect(alert?.children[0]?.textContent).toBe("Updating Tearleads...");
+  expect(alert?.children[0]?.textContent).toContain("Updating Tearleads...");
+  expect(alert?.children[0]?.textContent).toContain("Try again");
 
   const button = alert?.children[1];
   expect(button?.tagName).toBe("button");
@@ -285,7 +286,7 @@ test("SecurityError from sessionStorage skips reload and renders the alert fallb
     expect(harness.reloadCount()).toBe(0);
     const alert = harness.root.children[0];
     expect(alert?.attributes.get("role")).toBe("alert");
-    expect(alert?.children[0]?.textContent).toBe("Updating Tearleads...");
+    expect(alert?.children[0]?.textContent).toContain("Updating Tearleads...");
     // Clicking Try again still reloads even when removeItem throws.
     alert?.children[1]?.click();
     expect(harness.reloadCount()).toBe(1);

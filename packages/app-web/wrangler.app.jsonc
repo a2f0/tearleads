@@ -3,7 +3,12 @@
   "compatibility_date": "2026-08-17",
   "workers_dev": false,
   "preview_urls": false,
-  "observability": { "enabled": true },
+  // Persist only explicit missing_asset warnings; disable automatic invocation
+  // logs so raw request URLs (e.g., Stripe return query params) are never stored.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
   // Custom domains are owned by the tier's edge Terraform stack.
   // Runs only for a non-navigation request that matches no asset; see the
   // script for why a missing chunk must not get index.html.

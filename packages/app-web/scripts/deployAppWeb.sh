@@ -187,11 +187,12 @@ validate_downloaded_asset() {
 list_new_versioned_assets() {
   local assets_dir="$1"
   local engine_files='engine-worker\.js|sqlite3\.wasm|tearleads_engine_wasm\.wasm'
+  local pdfjs_exts='bcmap|css|html|ico|js|json|png|pfb|svg|ttf|wasm|woff|woff2'
   local path
   while IFS= read -r path; do
     printf '%s\n' "${path#"$assets_dir"}"
   done < <(find "$assets_dir" -type f) \
-    | grep -E "^/(chunk-[a-z0-9]+\.(js|css)|bundled-icons-[a-z0-9]+\.json|tearleads-core-[a-z0-9]+\.wasm|engine/[a-z0-9]+/($engine_files)|pdfjs/.+)$" \
+    | grep -E "^/(chunk-[a-z0-9]+\.(js|css)|bundled-icons-[a-z0-9]+\.json|tearleads-core-[a-z0-9]+\.wasm|engine/[a-z0-9]+/($engine_files)|pdfjs/.+\.($pdfjs_exts))$" \
     | sort -u || true
 }
 
@@ -210,8 +211,8 @@ prepare_live_retention() {
   local asset_pattern="\"/(chunk-[a-z0-9]+\.(js|css)|bundled-icons-[a-z0-9]+\.json|tearleads-core-[a-z0-9]+\.wasm|(engine/[a-z0-9]+/)?($engine_files)|pdfjs/[^\"]+)\""
   local can_prewarm=1
   local new_assets new_entries new_entry precache_block
-  local live_entries live_entry live_css_chunks live_sw_css required_css
-  local names name kept probe_asset
+  local live_entries live_entry live_css_chunks live_precache_urls
+  local names name target kept probe_asset
 
   mkdir -p "$state_dir"
 
@@ -265,7 +266,8 @@ prepare_live_retention() {
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     if [[ "$name" == *..* || "$name" == *\\* ]]; then
-      echo "WARNING: Skipping unsafe asset path $name from $hostname." >&2
+      echo "WARNING: Skipping unsafe asset path $name from $hostname; skipping pre-warm." >&2
+      can_prewarm=0
       continue
     fi
     kept="$assets_dir$name"
@@ -277,28 +279,45 @@ prepare_live_retention() {
       ! validate_downloaded_asset "$name" "$kept"; then
       rm -f "$kept"
       echo "WARNING: Could not download $name from $hostname; not keeping it." >&2
+      can_prewarm=0
       continue
     fi
     echo "Keeping $name from the live release of $hostname."
   done <<<"$names"
 
-  # Never serve live index.html in Step 1 unless its entry script and CSS chunks
-  # were successfully retained.
-  if [[ "$can_prewarm" -eq 1 && ! -s "$assets_dir$live_entry" ]]; then
-    echo "WARNING: Live entry script $live_entry from $hostname could not be retained; skipping pre-warm." >&2
-    can_prewarm=0
-  fi
+  # Never serve live index.html and sw.js in Step 1 unless every URL live sw.js
+  # precaches (including fixed-name files) and every CSS chunk in live HTML
+  # exists in the staged directory.
   if [[ "$can_prewarm" -eq 1 ]]; then
-    live_sw_css="$(grep -oE '"/chunk-[a-z0-9]+\.css"' <<<"$precache_block" | tr -d '"' | sort -u || true)"
-    required_css="$(printf '%s\n%s\n' "$live_css_chunks" "$live_sw_css" | grep -E '^/chunk-[a-z0-9]+\.css$' | sort -u || true)"
+    live_precache_urls="$(grep -oE '"/[^"]*"' <<<"$precache_block" | tr -d '"' | sort -u || true)"
     while IFS= read -r name; do
       [[ -n "$name" ]] || continue
-      if [[ ! -s "$assets_dir$name" ]]; then
-        echo "WARNING: Live stylesheet $name from $hostname could not be retained; skipping pre-warm." >&2
+      if [[ "$name" == *..* || "$name" == *\\* ]]; then
+        echo "WARNING: Unsafe live precache path $name from $hostname; skipping pre-warm." >&2
         can_prewarm=0
         break
       fi
-    done <<<"$required_css"
+      if [[ "$name" == "/" ]]; then
+        target="$assets_dir/index.html"
+      else
+        target="$assets_dir$name"
+      fi
+      if [[ ! -s "$target" ]]; then
+        echo "WARNING: Live precache asset $name from $hostname is missing from staged assets; skipping pre-warm." >&2
+        can_prewarm=0
+        break
+      fi
+    done <<<"$live_precache_urls"
+  fi
+  if [[ "$can_prewarm" -eq 1 ]]; then
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      if [[ ! -s "$assets_dir$name" ]]; then
+        echo "WARNING: Live stylesheet $name from $hostname is missing from staged assets; skipping pre-warm." >&2
+        can_prewarm=0
+        break
+      fi
+    done <<<"$live_css_chunks"
   fi
 
   if [[ "$can_prewarm" -eq 1 ]]; then

@@ -56,7 +56,8 @@ export function createBootRecoverySource(): string {
     });
 
     const message = document.createElement("p");
-    message.textContent = "Updating Tearleads...";
+    message.textContent =
+      "Updating Tearleads... Could not finish loading — select Try again to reload.";
     Object.assign(message.style, {
       fontSize: "16px",
       lineHeight: "1.5",

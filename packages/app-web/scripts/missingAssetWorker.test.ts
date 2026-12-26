@@ -126,15 +126,21 @@ test("a client route opens even when its request is not marked as a navigation",
 });
 
 test.each(["wrangler.app.jsonc", "wrangler.demo.jsonc"] as const)(
-  "%s enables Workers Observability",
+  "%s enables Workers Observability without raw invocation logs",
   async (filename) => {
     const raw = await readFile(
       new URL(`../${filename}`, import.meta.url),
       "utf8",
     );
     const config = Bun.JSONC.parse(raw) as {
-      observability?: { enabled?: boolean };
+      observability?: {
+        enabled?: boolean;
+        logs?: { enabled?: boolean; invocation_logs?: boolean };
+      };
     };
-    expect(config.observability).toEqual({ enabled: true });
+    expect(config.observability).toEqual({
+      enabled: true,
+      logs: { enabled: true, invocation_logs: false },
+    });
   },
 );

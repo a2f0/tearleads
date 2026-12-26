@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { deployFixture, writeFixtureFile } from "./deployAppWeb.testUtils";
 
 interface LiveOverrides {
+  readonly coreContents?: string;
   readonly cssContents?: string;
   readonly html?: string;
   readonly iconsContents?: string;
@@ -34,7 +35,7 @@ async function seedLiveRelease(
     [jsPath.slice(1)]: overrides.jsContents ?? `live ${tag} js`,
     [cssPath.slice(1)]: overrides.cssContents ?? `/* live ${tag} css */`,
     [iconsPath.slice(1)]: overrides.iconsContents ?? `[["${tag}","a","b","c"]]`,
-    [corePath.slice(1)]: `\0asm live ${tag} core`,
+    [corePath.slice(1)]: overrides.coreContents ?? `\0asm live ${tag} core`,
     [`engine/${tag}/engine-worker.js`]: `live ${tag} engine`,
     [`engine/${tag}/sqlite3.wasm`]: `\0asm live ${tag} sqlite`,
     [`engine/${tag}/tearleads_engine_wasm.wasm`]: `\0asm live ${tag} wasm`,
@@ -192,72 +193,82 @@ test("skips Step 1 when the live release already has every new hashed asset", as
   }
 });
 
-test("skewed live HTML/sw.js snapshots warn and skip Step 1", async () => {
-  const fixture = await deployFixture("production");
-  try {
-    await seedBothHosts(
-      fixture.root,
-      {
-        // Live HTML names /chunk-skewa.js while live sw.js names /chunk-liveapp1.js.
-        html: '<!doctype html><body><script type="module" src="/chunk-skewa.js"></script></body>',
-      },
-      {
-        // Live HTML lacks <!doctype html>.
-        html: '<html><body><script type="module" src="/chunk-livedemo1.js"></script></body></html>',
-      },
-    );
-
-    const stderr = await runSingleStepAndReadStderr(fixture, "prod");
-    expect(stderr).toContain(
+test.each([
+  {
+    name: "skewed live HTML/sw.js snapshots warn and skip Step 1",
+    app: {
+      // Live HTML names /chunk-skewa.js while live sw.js names /chunk-liveapp1.js.
+      html: '<!doctype html><body><script type="module" src="/chunk-skewa.js"></script></body>',
+    },
+    demo: {
+      // Live HTML lacks <!doctype html>.
+      html: '<html><body><script type="module" src="/chunk-livedemo1.js"></script></body></html>',
+    },
+    presentFiles: { "published-app/chunk-liveapp1.js": "live liveapp1 js" },
+    absentFiles: [],
+    warnings: [
       "Live index HTML (/chunk-skewa.js) and sw.js on app.example.test are inconsistent",
-    );
-    expect(stderr).toContain(
       "Live index HTML from demo.example.test is missing <!doctype html>",
-    );
-    // Valid live hashed assets from sw.js are still retained in Step 2.
-    expect(
-      await readFile(
-        join(fixture.root, "published-app/chunk-liveapp1.js"),
-        "utf8",
-      ),
-    ).toBe("live liveapp1 js");
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("HTML-spoofed live JS, CSS, and JSON chunks are rejected and skip Step 1", async () => {
-  const fixture = await deployFixture("production");
-  try {
-    await seedBothHosts(
-      fixture.root,
-      {
-        jsContents: "<!DOCTYPE html><html><body>502 Bad Gateway</body></html>",
-        iconsContents: "  \n<!doctype html><html><body>fallback</body></html>",
-      },
-      {
-        cssContents: "<html><body>Not found</body></html>",
-      },
-    );
-
-    const stderr = await runSingleStepAndReadStderr(fixture, "prod");
-    for (const rejected of [
+    ],
+  },
+  {
+    name: "HTML-spoofed live JS, CSS, and JSON chunks are rejected and skip Step 1",
+    app: {
+      jsContents: "<!DOCTYPE html><html><body>502 Bad Gateway</body></html>",
+      iconsContents: "  \n<!doctype html><html><body>fallback</body></html>",
+    },
+    demo: {
+      cssContents: "<html><body>Not found</body></html>",
+    },
+    presentFiles: {},
+    absentFiles: [
       "published-app/chunk-liveapp1.js",
       "published-app/bundled-icons-liveapp1.json",
       "published-demo/chunk-livedemo1.css",
-    ]) {
-      expect(await Bun.file(join(fixture.root, rejected)).exists()).toBe(false);
+    ],
+    warnings: [
+      "Could not download /chunk-liveapp1.js from app.example.test",
+      "Could not download /chunk-livedemo1.css from demo.example.test",
+    ],
+  },
+  {
+    name: "failed live page core or missing fixed-name precache asset skips Step 1",
+    app: {
+      // Live JS and CSS are valid, but the live page core WASM is HTML-spoofed.
+      coreContents: "<html><body>502</body></html>",
+    },
+    demo: {
+      // Live sw.js precaches a fixed-name icon removed by the new build.
+      sw: 'const PRECACHE_URLS = ["/","/removed-icon.png","/bundled-icons-livedemo1.json","/chunk-livedemo1.css","/chunk-livedemo1.js","/engine/livedemo1/engine-worker.js","/engine/livedemo1/sqlite3.wasm","/engine/livedemo1/tearleads_engine_wasm.wasm","/pdfjs/livedemo1/pdf.worker.js","/tearleads-core-livedemo1.wasm"];',
+    },
+    presentFiles: {},
+    absentFiles: ["published-app/tearleads-core-liveapp1.wasm"],
+    warnings: [
+      "Could not download /tearleads-core-liveapp1.wasm from app.example.test",
+      "Live precache asset /removed-icon.png from demo.example.test is missing from staged assets",
+    ],
+  },
+] as const)(
+  "$name",
+  async ({ app, demo, presentFiles, absentFiles, warnings }) => {
+    const fixture = await deployFixture("production");
+    try {
+      await seedBothHosts(fixture.root, app, demo);
+      const stderr = await runSingleStepAndReadStderr(fixture, "prod");
+      for (const warning of warnings) {
+        expect(stderr).toContain(warning);
+      }
+      for (const [rel, expected] of Object.entries(presentFiles)) {
+        expect(await readFile(join(fixture.root, rel), "utf8")).toBe(expected);
+      }
+      for (const rel of absentFiles) {
+        expect(await Bun.file(join(fixture.root, rel)).exists()).toBe(false);
+      }
+    } finally {
+      await fixture.cleanup();
     }
-    expect(stderr).toContain(
-      "Live entry script /chunk-liveapp1.js from app.example.test could not be retained",
-    );
-    expect(stderr).toContain(
-      "Live stylesheet /chunk-livedemo1.css from demo.example.test could not be retained",
-    );
-  } finally {
-    await fixture.cleanup();
-  }
-});
+  },
+);
 
 test("propagation timeout exits non-zero before Step 2 and leaves the live shell unbroken", async () => {
   const fixture = await deployFixture("production");

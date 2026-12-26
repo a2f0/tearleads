@@ -130,7 +130,7 @@ case "$1 $2" in
     test "$BUN_PUBLIC_API_BASE_URL" = "https://$WEB_DEPLOY_API_HOSTNAME"
     umask 077
     rm -rf dist
-    mkdir -p dist/pdfjs/current dist/engine/new1
+    mkdir -p dist/pdfjs/current/cmaps dist/engine/new1
     {
       printf '<!doctype html><head>'
       # Mirrors scripts/injectTierMeta.ts, or breaks it for a failure case.
@@ -164,6 +164,7 @@ case "$1 $2" in
     printf '\\0asm new wasm' > dist/engine/new1/tearleads_engine_wasm.wasm
     printf 'const PRECACHE_URLS = ["/","/boot-recovery.js","/bundled-icons-new1.json","/chunk-%s.css","/chunk-%s.js","/engine/new1/engine-worker.js","/engine/new1/sqlite3.wasm","/engine/new1/tearleads_engine_wasm.wasm","/pdfjs/current/pdf.worker.js","/tearleads-core-new1.wasm"];' "$BUN_PUBLIC_APP_VARIANT" "$BUN_PUBLIC_APP_VARIANT" > dist/sw.js
     printf 'vendor' > dist/pdfjs/current/pdf.worker.js
+    printf 'Apache-2.0' > dist/pdfjs/current/cmaps/LICENSE
     ;;
   'run sentry:cli')
     test "$SENTRY_AUTH_TOKEN" = private-upload-token

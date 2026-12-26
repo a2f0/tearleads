@@ -108,13 +108,15 @@ two-step publish with full hashed-asset retention:
    versioned asset (`chunk-*.{js,css}`, `bundled-icons-*.json`,
    `tearleads-core-*.wasm`, `engine/*/*`, and `pdfjs/*`) not already in the new
    build, rejecting empty, non-WASM, or HTML-spoofed responses.
-2. **Pre-warm (Step 1)**: When the live snapshot is consistent and the new
-   build introduces a new hashed asset, it publishes the new and retained live
-   hashed assets under the live `index.html` and `sw.js`, polls the new entry
-   chunk until HTTP `200`, and waits a settle period
+2. **Pre-warm (Step 1)**: When the live snapshot is consistent, every URL in
+   live `PRECACHE_URLS` (including fixed-name assets) is present in the staged
+   directory, and the new build introduces a new hashed asset, it publishes the
+   new and retained live hashed assets under the live `index.html` and `sw.js`,
+   polls the new entry chunk until HTTP `200`, and waits a settle period
    (`APP_WEB_SETTLE_SECONDS`, default 5s). If polling times out, it exits
-   non-zero before Step 2 so the live release stays intact. Fresh tiers or
-   inconsistent live snapshots warn and fall back to Step 2.
+   non-zero before Step 2 so the live release stays intact. Fresh tiers,
+   inconsistent live snapshots, or incomplete retention warn and fall back to
+   Step 2.
 3. **Flip (Step 2)**: It restores the new `index.html` and `sw.js` beside the
    retained live hashed assets, publishes both variants, and purges the
    Cloudflare cache for the tier's hostnames.
@@ -129,7 +131,9 @@ an inline-styled `role="alert"` fallback with a **Try again** button instead of
 looping.
 
 Both [`wrangler.app.jsonc`](wrangler.app.jsonc) and
-[`wrangler.demo.jsonc`](wrangler.demo.jsonc) enable Workers Observability, and
+[`wrangler.demo.jsonc`](wrangler.demo.jsonc) enable Workers Observability logs
+with `invocation_logs: false` (so raw request URLs—such as Stripe 3-D Secure
+return query parameters—are never logged), and
 [`missingAssetWorker.ts`](src/worker/missingAssetWorker.ts) logs one non-PII
 JSON warning per missing-asset 404 (query string stripped). Alert on deploy
 skew in Cloudflare Workers Observability with:
