@@ -421,12 +421,11 @@ impl WasmSyncRuntime {
         if let crate::sync_intent_roots::ReplayWorkItem::VerifyOrganizationRoot {
             organization_id,
             root_id,
-            own,
-            ..
+            kind,
         } = work
         {
             self.clear_adoption_retry_for(root_id);
-            if *own
+            if kind.is_own()
                 && payload.get("outcome").and_then(serde_json::Value::as_str)
                     == Some("verified_root")
             {

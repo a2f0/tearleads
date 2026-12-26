@@ -188,6 +188,104 @@ pub fn upsert_personal_root_proof<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Inserts a signed personal-root proof only when no row already exists for
+/// `(organization_id, container_id)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn insert_personal_root_proof_if_absent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    proof: &PersonalRootProof,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"INSERT OR IGNORE INTO "personal_root_proofs" (
+             organization_id, container_id, signer_user_id,
+             signer_key_fingerprint, event_json, body_json, updated_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+        vec![
+            SqlValue::Text(proof.organization_id.clone()),
+            SqlValue::Text(proof.container_id.clone()),
+            SqlValue::Text(proof.signer_user_id.clone()),
+            SqlValue::Text(proof.signer_key_fingerprint.clone()),
+            SqlValue::Text(proof.event_json.clone()),
+            SqlValue::Text(proof.body_json.clone()),
+            SqlValue::Text(proof.updated_at.clone()),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Lists all stored `personal_root_proofs` rows.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_personal_root_proofs<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<PersonalRootProof>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT organization_id, container_id, signer_user_id,
+                  signer_key_fingerprint, event_json, body_json, updated_at
+           FROM "personal_root_proofs""#,
+        Vec::new(),
+    )?;
+    res.rows
+        .iter()
+        .map(|row| {
+            let mut r = super::RowReader::new(row, "personal_root_proofs");
+            let rec = PersonalRootProof {
+                organization_id: r.req_text("organization_id"),
+                container_id: r.req_text("container_id"),
+                signer_user_id: r.req_text("signer_user_id"),
+                signer_key_fingerprint: r.req_text("signer_key_fingerprint"),
+                event_json: r.req_text("event_json"),
+                body_json: r.req_text("body_json"),
+                updated_at: r.req_text("updated_at"),
+            };
+            r.finish(rec)
+        })
+        .collect()
+}
+
+/// Immutable replay fence row in `superseded_container_bindings`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SupersededContainerBinding {
+    /// Superseded container id, or replaced organization id.
+    pub container_id: String,
+    /// Organization the container left (or the replaced organization).
+    pub organization_id: String,
+    /// ISO-8601 timestamp when recorded.
+    pub superseded_at: String,
+}
+
+/// Lists all stored `superseded_container_bindings` rows.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_superseded_container_bindings<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<SupersededContainerBinding>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT container_id, organization_id, superseded_at
+           FROM "superseded_container_bindings""#,
+        Vec::new(),
+    )?;
+    res.rows
+        .iter()
+        .map(|row| {
+            let mut r = super::RowReader::new(row, "superseded_container_bindings");
+            let rec = SupersededContainerBinding {
+                container_id: r.req_text("container_id"),
+                organization_id: r.req_text("organization_id"),
+                superseded_at: r.req_text("superseded_at"),
+            };
+            r.finish(rec)
+        })
+        .collect()
+}
+
 /// Reads the `personal_root_proofs` row for `(organization_id, container_id)`.
 ///
 /// # Errors

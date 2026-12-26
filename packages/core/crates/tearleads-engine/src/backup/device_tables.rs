@@ -5,8 +5,12 @@
 //! rows without another check. So a row that says "this is verified" counts only if
 //! this device wrote it.
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::containers::{PersonalRootProof, upsert_personal_root_proof};
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::containers::{
+    PersonalRootProof, SupersededContainerBinding, insert_personal_root_proof_if_absent,
+    list_personal_root_proofs, list_superseded_container_bindings,
+    record_superseded_container_binding, upsert_personal_root_proof,
+};
 use tearleads_core::keying::base64::decode_canonical_base64;
 
 use super::EngineBackupError;
@@ -114,111 +118,103 @@ pub(super) fn drop_unkept_tables<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// A `personal_root_proofs` row held by this device before a restore.
-pub(super) struct ExistingPersonalRootProof {
+/// Regular-table rows preserved monotonically across a backup restore so an
+/// older or tampered file cannot erase valid personal-root proofs or revive a
+/// superseded personal organization root already recorded by this device.
+pub(super) struct PreservedRegularRows {
+    root_proofs: Vec<ExistingPersonalRootProof>,
+    superseded_bindings: Vec<SupersededContainerBinding>,
+}
+
+struct ExistingPersonalRootProof {
     proof: PersonalRootProof,
     verified_against_self_pin: bool,
 }
 
-/// Reads this device's existing `personal_root_proofs` rows before a restore
-/// replaces regular tables, noting whether each verifies against a local
-/// `SelfPin` in `trusted_user_identity_pins`.
-pub(super) fn read_existing_personal_root_proofs<S: StoragePort + ?Sized>(
+/// Reads this device's existing `personal_root_proofs` and
+/// `superseded_container_bindings` rows before a restore replaces regular tables.
+pub(super) fn read_preserved_regular_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
     all_current: &[UserTableDef],
-) -> Result<Vec<ExistingPersonalRootProof>, EngineBackupError> {
-    if !all_current
-        .iter()
-        .any(|t| t.name.eq_ignore_ascii_case("personal_root_proofs"))
-    {
-        return Ok(Vec::new());
-    }
-    let has_pins = all_current
-        .iter()
-        .any(|t| t.name.eq_ignore_ascii_case("trusted_user_identity_pins"));
-    let self_pks: Vec<(String, String, Vec<u8>)> = if has_pins {
-        exec_plain(
-            storage,
-            r#"SELECT user_id, signing_key_fingerprint, signing_public_key
-               FROM "trusted_user_identity_pins"
-               WHERE provenance = 'self'"#,
-        )?
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let pk = decode_canonical_base64(&sql_text(row, "signing_public_key"))?;
-            Some((
-                sql_text(row, "user_id"),
-                sql_text(row, "signing_key_fingerprint"),
-                pk,
-            ))
-        })
-        .collect()
+) -> Result<PreservedRegularRows, EngineBackupError> {
+    let has_table = |name: &str| {
+        all_current
+            .iter()
+            .any(|t| t.name.eq_ignore_ascii_case(name))
+    };
+    let root_proofs = if has_table("personal_root_proofs") {
+        let self_pks: Vec<(String, String, Vec<u8>)> = if has_table("trusted_user_identity_pins") {
+            exec_plain(
+                storage,
+                r#"SELECT user_id, signing_key_fingerprint, signing_public_key
+                   FROM "trusted_user_identity_pins"
+                   WHERE provenance = 'self'"#,
+            )?
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let pk = decode_canonical_base64(&sql_text(row, "signing_public_key"))?;
+                Some((
+                    sql_text(row, "user_id"),
+                    sql_text(row, "signing_key_fingerprint"),
+                    pk,
+                ))
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
+        list_personal_root_proofs(storage)?
+            .into_iter()
+            .map(|proof| {
+                let verified_against_self_pin = self_pks.iter().any(|(uid, fp, pk)| {
+                    uid == &proof.signer_user_id
+                        && fp == &proof.signer_key_fingerprint
+                        && verify_personal_root_proof(&proof, pk).is_some()
+                });
+                ExistingPersonalRootProof {
+                    proof,
+                    verified_against_self_pin,
+                }
+            })
+            .collect()
     } else {
         Vec::new()
     };
-    let rows = exec_plain(
-        storage,
-        r#"SELECT organization_id, container_id, signer_user_id, signer_key_fingerprint,
-                  event_json, body_json, updated_at
-           FROM "personal_root_proofs""#,
-    )?;
-    Ok(rows
-        .rows
-        .iter()
-        .map(|row| {
-            let proof = PersonalRootProof {
-                organization_id: sql_text(row, "organization_id"),
-                container_id: sql_text(row, "container_id"),
-                signer_user_id: sql_text(row, "signer_user_id"),
-                signer_key_fingerprint: sql_text(row, "signer_key_fingerprint"),
-                event_json: sql_text(row, "event_json"),
-                body_json: sql_text(row, "body_json"),
-                updated_at: sql_text(row, "updated_at"),
-            };
-            let verified_against_self_pin = self_pks.iter().any(|(uid, fp, pk)| {
-                uid == &proof.signer_user_id
-                    && fp == &proof.signer_key_fingerprint
-                    && verify_personal_root_proof(&proof, pk).is_some()
-            });
-            ExistingPersonalRootProof {
-                proof,
-                verified_against_self_pin,
-            }
-        })
-        .collect())
+    let superseded_bindings = if has_table("superseded_container_bindings") {
+        list_superseded_container_bindings(storage)?
+    } else {
+        Vec::new()
+    };
+    Ok(PreservedRegularRows {
+        root_proofs,
+        superseded_bindings,
+    })
 }
 
-/// Merges this device's prior `personal_root_proofs` back after a restore so
-/// restoring an older proof-less backup never erases a valid proof already held.
+/// Merges this device's prior `personal_root_proofs` and
+/// `superseded_container_bindings` back after a restore.
 /// Proofs verified against this device's own `SelfPin` always take precedence;
-/// unverified prior rows fill only missing keys.
-pub(super) fn merge_existing_personal_root_proofs<S: StoragePort + ?Sized>(
+/// unverified prior proofs fill only missing keys. Superseded bindings union
+/// monotonically so an older backup never revives a replaced root.
+pub(super) fn merge_preserved_regular_rows<S: StoragePort + ?Sized>(
     storage: &mut S,
-    existing: &[ExistingPersonalRootProof],
+    preserved: &PreservedRegularRows,
 ) -> Result<(), EngineBackupError> {
-    for entry in existing {
+    for entry in &preserved.root_proofs {
         if entry.verified_against_self_pin {
             upsert_personal_root_proof(storage, &entry.proof)?;
-            continue;
+        } else {
+            insert_personal_root_proof_if_absent(storage, &entry.proof)?;
         }
-        let p = &entry.proof;
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"INSERT OR IGNORE INTO "personal_root_proofs"
-                     (organization_id, container_id, signer_user_id, signer_key_fingerprint,
-                      event_json, body_json, updated_at)
-                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(p.organization_id.clone()),
-                SqlValue::Text(p.container_id.clone()),
-                SqlValue::Text(p.signer_user_id.clone()),
-                SqlValue::Text(p.signer_key_fingerprint.clone()),
-                SqlValue::Text(p.event_json.clone()),
-                SqlValue::Text(p.body_json.clone()),
-                SqlValue::Text(p.updated_at.clone()),
-            ],
-        })?;
+    }
+    for binding in &preserved.superseded_bindings {
+        record_superseded_container_binding(
+            storage,
+            &binding.container_id,
+            &binding.organization_id,
+            &binding.superseded_at,
+        )?;
     }
     Ok(())
 }

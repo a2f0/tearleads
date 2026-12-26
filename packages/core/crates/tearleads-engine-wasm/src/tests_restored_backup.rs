@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use tearleads_client::backup::table::{BackupIndex, BackupRow, BackupSqlValue, BackupTable};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::{
-    PersonalRootProof, quarantine_containers_discovery, upsert_container,
-    upsert_personal_root_proof, upsert_verified_session_root,
+    PersonalRootProof, quarantine_containers_discovery, record_superseded_container_binding,
+    upsert_container, upsert_personal_root_proof, upsert_verified_session_root,
 };
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::schema::all_tables;
@@ -381,4 +381,90 @@ fn a_personal_root_that_is_gone_is_not_replaced_by_the_shared_one() {
 
     BackupFile::of(&host).restore_onto(&host);
     assert_eq!(root_without_a_session(&host), None);
+}
+
+/// Restoring an older pre-replacement backup onto a device that has already
+/// replaced its personal organization preserves `superseded_container_bindings`
+/// so the replaced root is never revived offline.
+#[test]
+fn restoring_an_older_backup_does_not_revive_a_replaced_personal_root() {
+    let (host, _, actor) = device_with_root(Some(ROOT_ID));
+    let _ = store_root_proof(&host, ORG_ID, ROOT_ID, &actor);
+    let pre_replacement_backup = BackupFile::of(&host);
+
+    // Replace the personal organization: drop verified root & record replay fence.
+    let storage = &mut HostStoragePort::new(&host);
+    let _ = storage
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "verified_session_roots" WHERE organization_id = ?1"#.to_owned(),
+            bindings: vec![SqlValue::Text(ORG_ID.to_owned())],
+        })
+        .unwrap();
+    record_superseded_container_binding(storage, ORG_ID, ORG_ID, NOW).unwrap();
+    record_superseded_container_binding(storage, ROOT_ID, ORG_ID, NOW).unwrap();
+
+    pre_replacement_backup.restore_onto(&host);
+    assert_eq!(root_without_a_session(&host), None);
+    let own_pk =
+        tearleads_core::keying::base64::encode_canonical_base64(&actor.author.signer_public_key);
+    let res = crate::commands_session_root::get_organization_root_core(
+        &host,
+        &tearleads_proto::engine::v1::GetOrganizationRootRequest {
+            identity_trust_domain: "https://api.example".to_owned(),
+            organization_id: String::new(),
+            owner_user_id: None,
+            root_signing_public_key: Some(own_pk),
+        },
+    )
+    .unwrap();
+    assert_eq!(res.local_root_container_id, None);
+}
+
+/// `find_known_root` falls back to `personal_root_proofs` only when the owner
+/// has a `SelfPin` (never an `Observed` pin), before any network reply.
+#[test]
+fn find_known_root_uses_proof_only_with_self_pin_not_observed() {
+    let (honest, _, actor) = device_with_root(Some(ROOT_ID));
+    let _ = store_root_proof(&honest, ORG_ID, ROOT_ID, &actor);
+    let fresh = empty_new_device();
+    BackupFile::of(&honest).restore_onto(&fresh);
+
+    pin_identity(&fresh, &actor, IdentityPinProvenance::Observed);
+    assert_eq!(
+        ask_root(&fresh, ORG_ID, Some(USER_ID)).root_container_id,
+        None
+    );
+
+    pin_identity(&fresh, &actor, IdentityPinProvenance::SelfPin);
+    assert_eq!(
+        ask_root(&fresh, ORG_ID, Some(USER_ID))
+            .root_container_id
+            .as_deref(),
+        Some(ROOT_ID)
+    );
+}
+
+/// `get_organization_root_core` rejects malformed or wrong-length `root_signing_public_key`.
+#[test]
+fn get_organization_root_rejects_malformed_or_wrong_length_root_signing_key() {
+    let fresh = empty_new_device();
+    let short_key = tearleads_core::keying::base64::encode_canonical_base64(&[0x55_u8; 32]);
+    for bad in ["not!valid!base64", short_key.as_str()] {
+        let err = crate::commands_session_root::get_organization_root_core(
+            &fresh,
+            &tearleads_proto::engine::v1::GetOrganizationRootRequest {
+                identity_trust_domain: "https://api.example".to_owned(),
+                organization_id: String::new(),
+                owner_user_id: None,
+                root_signing_public_key: Some(bad.to_owned()),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.code,
+            crate::proto_dispatch::EngineProtoError::invalid_argument("").code,
+            "{bad}: {err:?}"
+        );
+        assert!(err.message.contains("rootSigningPublicKey"), "{err:?}");
+    }
 }

@@ -11,7 +11,7 @@ use tearleads_engine::sync::session_root::{
     keep_known_organization_root,
 };
 
-use super::{ReplayWorkItem, is_remote_root, waits_retry_cooldown};
+use super::{ReplayWorkItem, RootVerificationKind, is_remote_root, waits_retry_cooldown};
 use crate::host_bridge::format_epoch_ms_iso;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -78,8 +78,7 @@ pub(super) fn select_personal_root_proof_backfill<S: StoragePort + ?Sized>(
         return Ok(Some(ReplayWorkItem::VerifyOrganizationRoot {
             root_id: c.id.clone(),
             organization_id: c.organization_id.clone(),
-            own: true,
-            backfill: true,
+            kind: RootVerificationKind::OwnProofBackfill,
         }));
     }
     Ok(None)

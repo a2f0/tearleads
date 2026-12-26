@@ -15,7 +15,7 @@ pub use super::anchors_reconcile::{merge_all_security_anchors, preflight_securit
 use super::anchors_reconcile::{rebuild_all_fts5_tables, reconcile_restored_backup_documents};
 pub use super::device_tables::{DEVICE_LOCAL_TABLE_NAMES, is_device_local_table_name};
 use super::device_tables::{
-    drop_unkept_tables, merge_existing_personal_root_proofs, read_existing_personal_root_proofs,
+    drop_unkept_tables, merge_preserved_regular_rows, read_preserved_regular_rows,
 };
 use super::own_definitions::migrate_into_own_tables;
 pub use super::validation::validate_backup_schema;
@@ -402,7 +402,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         let all_current = list_user_tables(storage)?;
         let signed_parents = take_signed_parents(storage, &all_current)?;
         let own_files = read_own_files(storage, &all_current)?;
-        let own_root_proofs = read_existing_personal_root_proofs(storage, &all_current)?;
+        let preserved_rows = read_preserved_regular_rows(storage, &all_current)?;
         let virtual_tables: Vec<UserTableDef> = all_current
             .iter()
             .filter(|t| is_virtual_table_sql(&t.sql))
@@ -445,7 +445,7 @@ fn replace_database_in_tx<S: StoragePort + ?Sized>(
         migrate_into_own_tables(storage, schema_ms)?;
         // The backup can be older than a table, and the engine keeps running.
         ensure_all_client_tables(storage, schema_ms)?;
-        merge_existing_personal_root_proofs(storage, &own_root_proofs)?;
+        merge_preserved_regular_rows(storage, &preserved_rows)?;
         replace_restored_checkpoints(storage, &merged.restored_checkpoints)?;
         forget_all_listing_marks(storage)?;
         let dropped_move_count = drop_waiting_moves(storage, &signed_parents, now_iso)?;

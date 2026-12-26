@@ -66,7 +66,6 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "organization_sync_pauses",
     "organization_sync_resume_resets",
     "refuted_container_roles",
-    "superseded_container_bindings",
     // Made from the rows above.
     "container_search_content",
     "document_search_content",
@@ -75,11 +74,14 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
 ];
 
 /// Regular tables whose existing device rows are merged with the restored file's
-/// rows so restoring an older backup never drops valid proofs already held.
+/// rows so restoring an older backup never drops valid proofs or replay fences.
 const MERGED_BY_A_RESTORE: &[&str] = &[
     // Self-verifying ML-DSA-87 epoch-1 personal-root creation proof; every reader
     // re-verifies the signature against the active user's own root signing key.
     "personal_root_proofs",
+    // Replay fences for replaced organizations and re-homed folders; merged so an
+    // older backup never revives a personal root this device already replaced.
+    "superseded_container_bindings",
 ];
 
 /// The tables that a restore reads from the file, and then empties.

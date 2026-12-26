@@ -21,17 +21,34 @@ mod proof_backfill;
 pub(crate) use self::proof_backfill::root_proof_backfill_key;
 use self::proof_backfill::select_personal_root_proof_backfill;
 
+/// Closed mode of a `VerifyOrganizationRoot` replay work item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootVerificationKind {
+    /// Listed root of another organization (`FirstVerified`).
+    Listed,
+    /// User's own personal root (`Owner`).
+    Own,
+    /// One-time background `personal_root_proofs` backfill for an already-verified personal root.
+    OwnProofBackfill,
+}
+
+impl RootVerificationKind {
+    pub(crate) const fn is_own(self) -> bool {
+        matches!(self, Self::Own | Self::OwnProofBackfill)
+    }
+
+    const fn backs_off_on_transient(self) -> bool {
+        matches!(self, Self::Listed | Self::OwnProofBackfill)
+    }
+}
+
 /// Work item executed on the structural `LocalIntents` replay lane.
 #[derive(Debug)]
 pub(crate) enum ReplayWorkItem {
     VerifyOrganizationRoot {
         root_id: String,
         organization_id: String,
-        /// Whether it has to be the session user's own root.
-        own: bool,
-        /// Whether this check is a one-time background proof backfill for an
-        /// already-verified personal root.
-        backfill: bool,
+        kind: RootVerificationKind,
     },
     ReconcileLocalRoot {
         local_root_id: String,
@@ -230,8 +247,11 @@ fn select_unverified_root<S: StoragePort + ?Sized>(
     Ok(Some(ReplayWorkItem::VerifyOrganizationRoot {
         root_id: root_id.to_owned(),
         organization_id: organization_id.to_owned(),
-        own: owner.is_some(),
-        backfill: false,
+        kind: if owner.is_some() {
+            RootVerificationKind::Own
+        } else {
+            RootVerificationKind::Listed
+        },
     }))
 }
 
@@ -362,16 +382,10 @@ impl WasmSyncRuntime {
         err: &SyncError,
         now_ms: u64,
     ) -> bool {
-        let ReplayWorkItem::VerifyOrganizationRoot {
-            root_id,
-            own,
-            backfill,
-            ..
-        } = work
-        else {
+        let ReplayWorkItem::VerifyOrganizationRoot { root_id, kind, .. } = work else {
             return false;
         };
-        if *own && !*backfill {
+        if !kind.backs_off_on_transient() {
             return false;
         }
         let without_verdict = match err {
@@ -419,7 +433,10 @@ impl WasmSyncRuntime {
         };
         if matches!(
             work,
-            ReplayWorkItem::VerifyOrganizationRoot { backfill: true, .. }
+            ReplayWorkItem::VerifyOrganizationRoot {
+                kind: RootVerificationKind::OwnProofBackfill,
+                ..
+            }
         ) && text("refusalCode").is_none()
         {
             let _ = self
@@ -430,8 +447,12 @@ impl WasmSyncRuntime {
         }
         let own = !matches!(
             work,
-            ReplayWorkItem::VerifyOrganizationRoot { own: false, .. }
+            ReplayWorkItem::VerifyOrganizationRoot {
+                kind: RootVerificationKind::Listed,
+                ..
+            }
         );
+        // The same folder may well be the root of another organization.
         let entry = (organization_id.to_owned(), refused_id.to_owned(), own);
         if !self.rejected_reconcile_targets.contains(&entry) {
             self.rejected_reconcile_targets.push(entry);
@@ -439,6 +460,7 @@ impl WasmSyncRuntime {
         if !is_served_root {
             return Ok(());
         }
+        // Without a code the folder was only out of reach, which proves nothing.
         let Some(code) = text("refusalCode") else {
             return Ok(());
         };

@@ -110,8 +110,12 @@ by anybody who gets hold of it.
    device that has unlocked the same identity verifies the personal root offline
    and opens Explorer directly on the restored folders before its first sign-in.
    If the backup lacks a verifiable personal-root proof (for example, an older
-   file or a replaced personal organization), Explorer opens on a new, empty
-   folder until sign-in, and the app says so after the restore.
+   file or a personal organization this device has already replaced), Explorer
+   opens on a new, empty folder until sign-in, and the app says so after the
+   restore. A device that has already recorded a replacement keeps that fence
+   (`superseded_container_bindings`) when restoring an older backup; a
+   brand-new device restoring a pre-replacement backup cannot know about the
+   replacement until its first sign-in.
 
 Selecting a file reads only its 56-byte header to check format, version, and
 whether a password is required. During restore, the SDK authenticates every
