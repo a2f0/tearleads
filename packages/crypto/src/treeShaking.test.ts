@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { deriveOrganizationTrashSystemSlot } from "./index";
+import { deriveOrganizationTrashSystemSlot, sha256Hex } from "./index";
 
 async function bundleSource(
   entrySource: string,
@@ -164,7 +164,7 @@ describe("crypto tree-shaking", () => {
       );
       const largeInput = new Uint8Array(300 * 1024);
       largeInput.fill(0x5a);
-      expect(await mod.toFingerprint(largeInput)).toMatch(/^[0-9a-f]{64}$/u);
+      expect(await mod.toFingerprint(largeInput)).toBe(sha256Hex(largeInput));
       expect(mod.normalizeIdentitySeedPhrase("  Abandon  Art ")).toBe(
         "abandon art",
       );

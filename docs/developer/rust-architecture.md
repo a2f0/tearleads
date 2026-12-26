@@ -44,13 +44,14 @@ options, and 7-effect host runtime specification, see
      `@tearleads/client-sdk` npm package.
    - **Slim page helpers (`pkg/page/tearleads_page_wasm_bg.wasm` /
      `pkg/page/inline.js`, Cargo feature `page-only`)**: routes only the
-     stateless browser/renderer helper RPCs (`DocumentProjectorService`,
-     `SliceViewModelService`, the 7 stateless `RuntimeViewModelService`
-     methods, `ClassifyDatabaseErrorChain`, `ParseBackupFileHeader`,
-     `HashService` SHA-256/streaming/HMAC,
-     `CanonicalService` JSON/framing/signer helpers, seed-phrase
-     normalization/validation, and pairing-token parse/format), stripping PQC,
-     envelope, keying verification, transparency, and stateful ViewModel
+     stateless browser/renderer helper RPCs (`DocumentProjectorService` in
+     `State` mode, `SliceViewModelService`, the 7 stateless
+     `RuntimeViewModelService` methods, `ClassifyDatabaseErrorChain`,
+     `ParseBackupFileHeader`, `HashService/Sha256`, `IdentityService`
+     seed-phrase normalization/validation and `UserIdentityBundleFingerprint`,
+     and `UserDeviceStateService/ParseDevicePairingToken`), stripping PQC,
+     envelope, keying verification, transparency, canonical/HMAC/streaming-hash
+     helpers, non-`State` document extractors, and stateful ViewModel
      sessions. Downloaded as [a file of its
      own](../../packages/app-web/README.md#the-page-core) by the production web
      app and inlined into Capacitor and Electrobun renderer WebViews.

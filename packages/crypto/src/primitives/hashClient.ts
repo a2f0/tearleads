@@ -64,7 +64,12 @@ export function finishSha256(
   }
 }
 
-/** The SHA-256 digest of `data`. */
+/**
+ * The SHA-256 digest of `data`. Inputs larger than `RPC_SLICE_BYTES` (256 KiB)
+ * use streaming SHA-256, which is excluded from the slim `page-only` WASM
+ * build; browser page callers hashing arbitrary-size payloads should use
+ * WebCrypto `toFingerprint` instead.
+ */
 export function sha256(data: Uint8Array): Uint8Array {
   return data.byteLength <= RPC_SLICE_BYTES
     ? hashClient.sha256({ data }).digest

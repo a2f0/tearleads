@@ -115,8 +115,8 @@ now use WebCrypto SHA-256 and HMAC-SHA256 instead of page WASM.
 ### Small UI helpers
 
 Nearly all of these need a synchronous answer: they run in a reducer, a render,
-or a form check. The exceptions are `normalizeUserDeviceDescriptor` and the
-roster and metadata slots, whose callers already wait.
+or a form check. The exceptions are the roster and metadata slots, whose callers
+already wait.
 
 | Group | Entry functions | Reached from | Database | RPC |
 | --- | --- | --- | --- | --- |
@@ -212,15 +212,21 @@ engine also uses. Deleting the Rust copies would be Team A's work.
 4. **Dates, to-do order, field readers and value checks.** The riskiest helpers:
    time zones, recurrence and order keys have many edge cases, and the engine
    computes some of the same dates. Needs shared vectors that both sides run.
-5. **Descriptor and pairing code checks.** Small, but the sealed form must stay
-   byte for byte what Rust accepts.
-6. **Slots and hashes.** Compute each organization's slots once with WebCrypto
-   and keep them in a provider, since renders need them at once. Use WebCrypto
-   for seeding and the identity link too (security incident ids already use
-   WebCrypto). Signed policy members use the link's fingerprint as well, so its
-   framing must match the vector in
-   [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs).
-   Blocked only by the callers becoming asynchronous where they are not.
+5. **Pairing code checks.** Descriptor validation and canonical framing already
+   run in TypeScript
+   ([`userDeviceDescriptor.ts`](../../../packages/crypto/src/keying/userDeviceState/userDeviceDescriptor.ts))
+   matching Rust byte for byte; only `parseDevicePairingToken` still calls page
+   WASM.
+6. **Slots and hashes.** Security incident ids and Continuity seeding
+   ([`continuityAssets.ts`](../../../packages/app-domain/src/document-types/continuity/continuityAssets.ts),
+   [`seedAccount.ts`](../../../packages/app-domain/src/providers/seed/seedAccount.ts))
+   already use WebCrypto. Compute each organization's slots once with WebCrypto
+   and keep them in a provider, since renders need them at once, and move the
+   identity link fingerprint to WebCrypto as well (signed policy members use the
+   link's fingerprint, so its framing must match the vector in
+   [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs)).
+   Blocked only by the remaining callers becoming asynchronous where they are
+   not.
 7. **Two-factor fallback.** [`useTwoFactorPanel.ts`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts)
    is now engine-only (failing explicitly when no `EngineClient` is open), so
    no production page code calls `PqcService/MlDsa87Sign`. Deleting the legacy
