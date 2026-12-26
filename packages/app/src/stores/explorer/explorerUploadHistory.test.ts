@@ -10,10 +10,6 @@ import type { ExplorerUploadItem } from "./explorerUploadItemMachine";
 
 type SyncStatus = "synced" | "pending" | "missing";
 
-function createScope(): DomainScope {
-  return createDomainScope();
-}
-
 function queriesWith(statusByLocalId: Map<string, SyncStatus>) {
   const reads: string[] = [];
   const queries: Pick<ContainerDocumentQueries, "loadDocumentSyncState"> = {
@@ -54,6 +50,21 @@ function addImported(domainScope: DomainScope, localId: string): string {
   return id;
 }
 
+function setupUploadHistoryHarness(
+  localId: string,
+  initialStatuses: ReadonlyArray<readonly [string, SyncStatus]> = [],
+) {
+  const domainScope = createDomainScope();
+  const statuses = new Map<string, SyncStatus>(initialStatuses);
+  const { queries, reads } = queriesWith(statuses);
+  const mockEngine = createMockEngineClient();
+  const history = getOrCreateExplorerUploadHistory(domainScope);
+  history.setDocumentQueries(queries);
+  history.setEngineClient(mockEngine.client);
+  const id = addImported(domainScope, localId);
+  return { domainScope, id, mockEngine, reads, statuses };
+}
+
 function statusOf(domainScope: DomainScope, id: string) {
   return getOrCreateExplorerUploadHistory(domainScope)
     .getSnapshot()
@@ -67,14 +78,8 @@ function settleConfirmations(): Promise<void> {
 }
 
 test("a completed sync cycle confirmed as synced latches the upload, with no view open", async () => {
-  const domainScope = createScope();
-  const statuses = new Map<string, SyncStatus>([["a", "pending"]]);
-  const { queries, reads } = queriesWith(statuses);
-  const mockEngine = createMockEngineClient();
-  const history = getOrCreateExplorerUploadHistory(domainScope);
-  history.setDocumentQueries(queries);
-  history.setEngineClient(mockEngine.client);
-  const id = addImported(domainScope, "a");
+  const { domainScope, id, mockEngine, reads, statuses } =
+    setupUploadHistoryHarness("a", [["a", "pending"]]);
 
   // While the engine still lists `a` as pending, confirmation waits.
   mockEngine.emitSyncStatus({
@@ -104,26 +109,16 @@ test("a completed sync cycle confirmed as synced latches the upload, with no vie
 });
 
 test("a file imported while already synced confirms on the next engine update", async () => {
-  const domainScope = createScope();
-  const { queries } = queriesWith(new Map([["b", "synced"]]));
-  const mockEngine = createMockEngineClient();
-  const history = getOrCreateExplorerUploadHistory(domainScope);
-  history.setDocumentQueries(queries);
-  history.setEngineClient(mockEngine.client);
-  const id = addImported(domainScope, "b");
+  const { domainScope, id, mockEngine } = setupUploadHistoryHarness("b", [
+    ["b", "synced"],
+  ]);
   mockEngine.emitSyncStatus({ pendingDocumentSyncs: [] });
   await settleConfirmations();
   expect(statusOf(domainScope, id)).toBe("uploaded");
 });
 
 test("a document deleted before confirmation ends the upload as removed", async () => {
-  const domainScope = createScope();
-  const { queries, reads } = queriesWith(new Map());
-  const mockEngine = createMockEngineClient();
-  const history = getOrCreateExplorerUploadHistory(domainScope);
-  history.setDocumentQueries(queries);
-  history.setEngineClient(mockEngine.client);
-  const id = addImported(domainScope, "c");
+  const { domainScope, id, mockEngine, reads } = setupUploadHistoryHarness("c");
   mockEngine.emitSyncStatus({ pendingDocumentSyncs: [] });
   await settleConfirmations();
   expect(statusOf(domainScope, id)).toBe("removed");

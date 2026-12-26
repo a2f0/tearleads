@@ -1,62 +1,33 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import {
-  type ContainerContentsStore,
-  syncedContainerDocumentObjectSyncState,
-} from "@tearleads/client-sdk";
 import { cleanup, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import {
+  createContainerNode,
+  createLegacyContainerStoreStub,
+  EXPLORER_TEST_SLOTS,
+} from "../../../test/helpers/explorer-store/containerNodeFixtures";
 import { ExplorerContext, useExplorer } from "./ExplorerProvider";
 
 afterEach(() => cleanup());
 
-const trashSystemSlot = "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc";
-const hiddenSystemSlot = "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
 test("explorer context preserves its exact surface and projected nodes", async () => {
   const refresh = mock(async () => true);
-  const unused = mock(async () => undefined);
-  const root = {
-    id: "root",
-    kind: "container" as const,
-    name: "/",
-    organizationId: "org-1",
-    parentId: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-  };
-  const trash = {
-    ...root,
-    id: "trash",
+  const root = createContainerNode("root", { name: "/", parentId: null });
+  const trash = createContainerNode("trash", {
     name: "Trash",
     parentId: "root",
-    systemSlot: trashSystemSlot,
-  };
-  const hidden = {
-    ...trash,
-    id: "hidden",
+    systemSlot: EXPLORER_TEST_SLOTS.trash,
+  });
+  const hidden = createContainerNode("hidden", {
     name: "Roster Profiles",
-    systemSlot: hiddenSystemSlot,
-  };
+    parentId: "root",
+    systemSlot: EXPLORER_TEST_SLOTS.roster,
+  });
   const snapshot = { nodes: [root, trash, hidden], ready: true };
-  const store = {
-    cancelContainerMove: unused,
-    createChild: unused,
-    deleteContainer: unused,
-    discardBlockedContainerCreate: unused,
-    emptyTrash: unused,
-    ensureSystemContainer: unused,
+  const store = createLegacyContainerStoreStub({
     getSnapshot: () => snapshot,
-    moveContainer: unused,
-    purgeContainer: unused,
     refresh,
-    refreshRootLane: unused,
-    renameContainer: unused,
-    requestSync: unused,
-    setContainerIcon: unused,
-    setContainerPrimaryDocument: unused,
-    shareWithGroup: unused,
-    shareWithUser: unused,
-    subscribe: () => () => undefined,
-  } as unknown as ContainerContentsStore;
+  });
   function ExplorerTestProvider({ children }: PropsWithChildren) {
     return (
       <ExplorerContext.Provider
@@ -68,9 +39,9 @@ test("explorer context preserves its exact surface and projected nodes", async (
           logError: () => undefined,
           reconciler: {} as never,
           store,
-          trashSystemSlot,
+          trashSystemSlot: EXPLORER_TEST_SLOTS.trash,
           view: {} as never,
-          visibleSystemSlots: new Set([trashSystemSlot]),
+          visibleSystemSlots: new Set([EXPLORER_TEST_SLOTS.trash]),
         }}
       >
         {children}

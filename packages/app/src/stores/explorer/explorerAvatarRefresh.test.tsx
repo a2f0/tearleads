@@ -33,6 +33,8 @@ interface SummaryFixture {
   updatedAt: string;
 }
 
+const DEFAULT_UPDATED_AT = "2026-12-25T00:00:00.000Z";
+
 function createPushClient(summaryRef?: { current: SummaryFixture }) {
   const pushRef: { current: EngineTransportPushHandlers | null } = {
     current: null,
@@ -45,7 +47,7 @@ function createPushClient(summaryRef?: { current: SummaryFixture }) {
             accessStateHash: null,
             avatar: summaryRef.current.avatar,
             containerId: "ctr-1",
-            createdAt: "2026-12-25T00:00:00.000Z",
+            createdAt: DEFAULT_UPDATED_AT,
             documentId: "srv-1",
             documentKind: "contact",
             effectiveAccessLevel: "admin",
@@ -118,7 +120,7 @@ function setupDocumentInfoHarness(
   load: (localId: string) => Promise<DocumentInfo>,
 ) {
   const summaryRef: { current: SummaryFixture } = {
-    current: { avatar: null, updatedAt: "2026-12-25T00:00:00.000Z" },
+    current: { avatar: null, updatedAt: DEFAULT_UPDATED_AT },
   };
   const { client, emitSlices } = createPushClient(summaryRef);
   const clientSpy = spyOn(
@@ -130,6 +132,49 @@ function setupDocumentInfoHarness(
     useExplorerDocumentInfo({ load, localId: "loc-1" }),
   );
   return { emitSlices, summaryRef, view };
+}
+
+function setupFailingDocumentInfoHarness(errorMessage: string) {
+  let loadCalls = 0;
+  let shouldFail = true;
+  const harness = setupDocumentInfoHarness(async () => {
+    loadCalls += 1;
+    if (shouldFail) {
+      throw new Error(errorMessage);
+    }
+    return makeDocumentInfo(harness.summaryRef.current);
+  });
+  return {
+    ...harness,
+    getLoadCalls: () => loadCalls,
+    setShouldFail: (next: boolean) => {
+      shouldFail = next;
+    },
+  };
+}
+
+function emitAvatarUpdate(
+  harness: ReturnType<typeof setupDocumentInfoHarness>,
+  avatar: NonNullable<SummaryFixture["avatar"]>,
+  slices: ReadonlyArray<string> = ["explorer", "sync-queues"],
+) {
+  harness.summaryRef.current = { avatar, updatedAt: DEFAULT_UPDATED_AT };
+  act(() => {
+    harness.emitSlices(slices);
+  });
+}
+
+async function recoverWithAvatarUpdate(
+  harness: ReturnType<typeof setupFailingDocumentInfoHarness>,
+  avatar: NonNullable<SummaryFixture["avatar"]>,
+) {
+  harness.setShouldFail(false);
+  emitAvatarUpdate(harness, avatar);
+  await waitFor(() => {
+    expect(
+      harness.view.result.current.documentInfo?.local.avatar?.storageKey,
+    ).toBe(avatar.storageKey);
+  });
 }
 
 async function emitAndWaitCoalesce(
@@ -195,17 +240,15 @@ test("useExplorerDocumentInfo refreshes only when this document's local metadata
   expect(loadCalls).toBe(2);
 
   // Hydrating this document's avatar triggers one live reload.
-  harness.summaryRef.current = {
-    avatar: {
+  emitAvatarUpdate(
+    harness,
+    {
       blobId: "blob-1",
       byteLength: 4096,
       mimeType: "image/webp",
       storageKey: "key-avatar-1",
     },
-    updatedAt: "2026-12-25T00:00:00.000Z",
-  };
-  act(() => {
-    harness.emitSlices([
+    [
       "explorer",
       "favorites",
       "document-session",
@@ -213,8 +256,8 @@ test("useExplorerDocumentInfo refreshes only when this document's local metadata
       "calendar",
       "contacts",
       "sync-queues",
-    ]);
-  });
+    ],
+  );
   await waitFor(() => {
     expect(harness.view.result.current.documentInfo?.local.avatar).toEqual({
       byteLength: 4096,
@@ -226,88 +269,54 @@ test("useExplorerDocumentInfo refreshes only when this document's local metadata
 });
 
 test("useExplorerDocumentInfo ignores unrelated writes while errored and recovers on the first real change to this document", async () => {
-  let loadCalls = 0;
-  let shouldFail = true;
-  const harness = setupDocumentInfoHarness(async () => {
-    loadCalls += 1;
-    if (shouldFail) {
-      throw new Error("remote info unavailable");
-    }
-    return makeDocumentInfo(harness.summaryRef.current);
-  });
+  const harness = setupFailingDocumentInfoHarness("remote info unavailable");
   await waitFor(() => {
     expect(harness.view.result.current.documentInfoError).toBe(
       "remote info unavailable",
     );
   });
-  expect(loadCalls).toBe(1);
+  expect(harness.getLoadCalls()).toBe(1);
 
   // Unrelated writes while errored keep the error without spamming reloads.
   await emitAndWaitCoalesce(harness.emitSlices, [["explorer", "sync-queues"]]);
   await emitAndWaitCoalesce(harness.emitSlices, [["explorer", "sync-queues"]]);
-  expect(loadCalls).toBe(1);
+  expect(harness.getLoadCalls()).toBe(1);
 
   // Once this document's local summary changes, Info retries once and recovers.
-  shouldFail = false;
-  harness.summaryRef.current = {
-    avatar: {
-      blobId: "blob-2",
-      byteLength: 1024,
-      mimeType: "image/png",
-      storageKey: "key-recovered",
-    },
-    updatedAt: "2026-12-25T00:00:00.000Z",
-  };
-  act(() => {
-    harness.emitSlices(["explorer", "sync-queues"]);
+  await recoverWithAvatarUpdate(harness, {
+    blobId: "blob-2",
+    byteLength: 1024,
+    mimeType: "image/png",
+    storageKey: "key-recovered",
   });
-  await waitFor(() => {
-    expect(
-      harness.view.result.current.documentInfo?.local.avatar?.storageKey,
-    ).toBe("key-recovered");
-  });
-  expect(loadCalls).toBe(2);
+  expect(harness.getLoadCalls()).toBe(2);
 
   // A subsequent failed reload after another change also ignores unrelated writes
   // even while the prior loaded local snapshot remains on screen.
-  shouldFail = true;
-  harness.summaryRef.current = {
-    avatar: {
-      blobId: "blob-3",
-      byteLength: 2048,
-      mimeType: "image/webp",
-      storageKey: "key-after-failed-reload",
-    },
-    updatedAt: "2026-12-25T00:00:00.000Z",
-  };
-  act(() => {
-    harness.emitSlices(["explorer", "sync-queues"]);
+  harness.setShouldFail(true);
+  emitAvatarUpdate(harness, {
+    blobId: "blob-3",
+    byteLength: 2048,
+    mimeType: "image/webp",
+    storageKey: "key-after-failed-reload",
   });
   await waitFor(() => {
     expect(harness.view.result.current.documentInfoError).toBe(
       "remote info unavailable",
     );
   });
-  expect(loadCalls).toBe(3);
+  expect(harness.getLoadCalls()).toBe(3);
 
   await emitAndWaitCoalesce(harness.emitSlices, [["explorer", "sync-queues"]]);
   await emitAndWaitCoalesce(harness.emitSlices, [["explorer", "sync-queues"]]);
-  expect(loadCalls).toBe(3);
+  expect(harness.getLoadCalls()).toBe(3);
   expect(harness.view.result.current.documentInfoError).toBe(
     "remote info unavailable",
   );
 });
 
 test("useExplorerDocumentInfo recovers on the very first invalidation after a failed initial load when this document changes", async () => {
-  let loadCalls = 0;
-  let shouldFail = true;
-  const harness = setupDocumentInfoHarness(async () => {
-    loadCalls += 1;
-    if (shouldFail) {
-      throw new Error("initial load failed");
-    }
-    return makeDocumentInfo(harness.summaryRef.current);
-  });
+  const harness = setupFailingDocumentInfoHarness("initial load failed");
   await waitFor(() => {
     expect(harness.view.result.current.documentInfoError).toBe(
       "initial load failed",
@@ -315,25 +324,13 @@ test("useExplorerDocumentInfo recovers on the very first invalidation after a fa
   });
 
   // Very first invalidation after mount baseline is this document's avatar hydration.
-  shouldFail = false;
-  harness.summaryRef.current = {
-    avatar: {
-      blobId: "blob-first",
-      byteLength: 2048,
-      mimeType: "image/webp",
-      storageKey: "key-first-invalidation",
-    },
-    updatedAt: "2026-12-25T00:00:00.000Z",
-  };
-  act(() => {
-    harness.emitSlices(["explorer", "sync-queues"]);
+  await recoverWithAvatarUpdate(harness, {
+    blobId: "blob-first",
+    byteLength: 2048,
+    mimeType: "image/webp",
+    storageKey: "key-first-invalidation",
   });
-  await waitFor(() => {
-    expect(
-      harness.view.result.current.documentInfo?.local.avatar?.storageKey,
-    ).toBe("key-first-invalidation");
-  });
-  expect(loadCalls).toBe(2);
+  expect(harness.getLoadCalls()).toBe(2);
 });
 
 test("useExplorerDocumentSummaryState coalesces workspace-wide refreshes across container switches and ignores thumbnail-only writes", async () => {
