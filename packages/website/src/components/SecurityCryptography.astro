@@ -176,8 +176,9 @@ const tables: readonly {
         Chromium IndexedDB), while keyring manifests live in WebView IndexedDB.
         On mobile, wrapping keys stay inside iOS Keychain
         (<code>kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly</code>,
-        non-synchronizable, with CryptoKit AES-256-GCM) or hardware-backed
-        non-extractable Android Keystore and never cross into the WebView;
+        non-synchronizable, with CryptoKit AES-256-GCM) or non-extractable
+        Android Keystore keys (hardware-backed where the device supports it) and
+        never cross into the WebView;
         keyring manifests also live in backup-excluded native app storage
         (<code>tearleads/keyring/</code>) outside WebView IndexedDB so WebView
         eviction cannot strand local data. The standalone CLI stores encrypted
@@ -188,14 +189,16 @@ const tables: readonly {
         Configuring an optional PIN wraps the host-encrypted root-key envelope
         under a PBKDF2-SHA256 and AES-256-GCM key, requiring both the host
         wrapping key and the PIN to reopen the scope. On iOS and Android,
-        non-synchronizable or hardware-backed OS keystore keys and
-        backup-excluded native files keep an unencrypted filesystem or cloud
-        backup from unwrapping the host layer on its own; by contrast, a copy of
-        a browser profile's storage (or access to an unlocked OS user session
-        and keychain on desktop or mobile) exposes the host wrapping key and can
-        permit offline PIN testing, or direct decryption if no PIN was set. No
-        PIN is set by default, and a local PIN does not alter remote
-        access-plane authorization.
+        non-synchronizable iOS Keychain keys or non-extractable Android Keystore
+        keys and backup-excluded native files keep an unencrypted filesystem or
+        cloud backup from unwrapping the host layer on its own. By contrast, a
+        copy of a browser profile's storage—or of a headless Linux desktop
+        profile running without Secret Service—or access to an unlocked OS user
+        session and credential store on desktop or mobile allows an attacker to
+        use the host wrapping key, leaving protection to offline PIN testing (or
+        permitting direct decryption if no PIN was set). No PIN is set by
+        default, and a local PIN does not alter remote access-plane
+        authorization.
       </p>
     </div>
     <DocsDiagram svg={localStorageSvg} label="Local storage and PIN protection diagram" captionId="local-storage-caption">
