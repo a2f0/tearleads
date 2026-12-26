@@ -136,7 +136,7 @@ class CapacitorNativeLocalKeyringManifestStore
 {
   private legacyState: LegacyManifestBackingState =
     INITIAL_LEGACY_MANIFEST_BACKING_STATE;
-  private readonly cleanedLegacyScopes = new Set<string>();
+  private readonly attemptedLegacyCleanupScopes = new Set<string>();
   private readonly legacyCleanupTimeoutMs: number;
   private readonly plugin: CapacitorNativeManifestPlugin;
   private readonly createLegacyManifestStore:
@@ -177,7 +177,7 @@ class CapacitorNativeLocalKeyringManifestStore
     );
     if (existingNative !== null) {
       const parsed = parseScopedManifest(existingNative, manifest.scope);
-      await this.retryLegacyCleanupOnce(manifest.scope, scopeHash);
+      this.scheduleLegacyCleanupOnce(manifest.scope, scopeHash);
       return { created: false, manifest: parsed };
     }
 
@@ -209,7 +209,7 @@ class CapacitorNativeLocalKeyringManifestStore
     const legacy = this.getLegacyStore();
     if (legacy) {
       await legacy.deleteManifest(scope);
-      this.cleanedLegacyScopes.add(scopeHash);
+      this.attemptedLegacyCleanupScopes.add(scopeHash);
     }
     this.assertNotClosed();
     await this.plugin.manifestDelete({ scopeHash });
@@ -225,7 +225,7 @@ class CapacitorNativeLocalKeyringManifestStore
     );
     if (existingNative !== null) {
       const parsed = parseScopedManifest(existingNative, scope);
-      await this.retryLegacyCleanupOnce(scope, scopeHash);
+      this.scheduleLegacyCleanupOnce(scope, scopeHash);
       return parsed;
     }
     this.assertNotClosed();
@@ -278,18 +278,19 @@ class CapacitorNativeLocalKeyringManifestStore
     return this.legacyState.status === "open" ? this.legacyState.store : null;
   }
 
-  private async retryLegacyCleanupOnce(
+  private scheduleLegacyCleanupOnce(
     scope: LocalKeyringScope,
     scopeHash: string,
-  ): Promise<void> {
+  ): void {
     if (
       this.legacyState.status === "closed" ||
       this.legacyState.status === "unavailable" ||
-      this.cleanedLegacyScopes.has(scopeHash)
+      this.attemptedLegacyCleanupScopes.has(scopeHash)
     ) {
       return;
     }
-    await this.deleteLegacyBestEffort(scope, scopeHash);
+    this.attemptedLegacyCleanupScopes.add(scopeHash);
+    void this.deleteLegacyBestEffort(scope, scopeHash);
   }
 
   private async deleteLegacyBestEffort(
@@ -313,7 +314,7 @@ class CapacitorNativeLocalKeyringManifestStore
       this.legacyCleanupTimeoutMs,
     );
     if (succeeded) {
-      this.cleanedLegacyScopes.add(scopeHash);
+      this.attemptedLegacyCleanupScopes.add(scopeHash);
     }
   }
 
@@ -327,7 +328,16 @@ class CapacitorNativeLocalKeyringManifestStore
     }
     const legacyManifest = await legacy.loadManifest(scope);
     if (!legacyManifest) {
-      this.cleanedLegacyScopes.add(scopeHash);
+      this.assertNotClosed();
+      // A sibling store instance may have migrated this scope to native and
+      // deleted the legacy copy between our initial manifestLoad and this read.
+      const racedNative = readManifestLoadJson(
+        await this.plugin.manifestLoad({ scopeHash }),
+      );
+      if (racedNative !== null) {
+        return parseScopedManifest(racedNative, scope);
+      }
+      this.attemptedLegacyCleanupScopes.add(scopeHash);
       return null;
     }
     this.assertNotClosed();

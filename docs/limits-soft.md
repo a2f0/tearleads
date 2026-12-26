@@ -31,9 +31,12 @@ Native desktop (Electrobun) and mobile (Capacitor iOS and Android) release
 builds ship `libtearleads_native` and store SQLite databases and attachment
 blobs in native OS app-data directories outside WebView OPFS quota and eviction,
 failing closed on mobile if native storage or the OS keystore is unavailable
-([`storageBootRecoveryState.ts`](../packages/app-capacitor/src/native/storageBootRecoveryState.ts)),
-while the IndexedDB keyring and localStorage/sessionStorage preferences remain
-in WebView origin storage.
+([`storageBootRecoveryState.ts`](../packages/app-capacitor/src/native/storageBootRecoveryState.ts)).
+On Capacitor mobile, wrapping keys live in iOS Keychain / Android Keystore and
+keyring manifests live in native app storage (`tearleads/keyring/`) outside
+WebView origin storage, whereas Electrobun desktop currently keeps manifests in
+WebView IndexedDB alongside OS keychain wrapping keys, and both shells keep
+localStorage/sessionStorage preferences in WebView origin storage.
 Values follow MDN's
 [storage quotas and eviction criteria](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria).
 
@@ -45,7 +48,7 @@ Values follow MDN's
 | localStorage and sessionStorage | Platform-set; a few MiB per origin. | Preferences are best-effort and a failed write is ignored ([`storedPreference.ts`](../packages/app/src/utils/storedPreference.ts)). A host without working localStorage opens [read windows](./sync/advisory-op-spans.md#loro-runtime-failures) that count nothing. | The preference reverts on the next load. |
 | Private browsing | Platform-set: storage lasts only for the session, often under a smaller quota. | Nothing detects it. | Closing the window resets the device. |
 | Secure context | Platform rule: OPFS, `crypto.subtle`, Web Locks, `storage.persist()`, and service workers exist only on HTTPS and loopback origins. | [SQLite setup](./developer/client-sdk/sqlite-setup.md) requires one for OPFS. Without OPFS the automatic policy selects in-memory SQLite, and an explicit `"opfs-sahpool"` request fails. | Served over plain HTTP from a LAN address, the app has no durable storage and no Web Crypto. |
-| Storage is per origin | Platform rule: scheme, host, and port together name WebView origin storage. | Electrobun serves the app from a fixed `http://127.0.0.1:3002` ([`index.ts`](../packages/app-electrobun/src/bun/index.ts)); Capacitor fixes `androidScheme` and `iosScheme` to `https` ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). Native SQLite and blob directories live outside WebView origin storage, but the IndexedDB keyring and backend pin still bind to the WebView origin. | A changed origin opens an empty device on browser OPFS (or an empty keyring beside native disk data on desktop/mobile). |
+| Storage is per origin | Platform rule: scheme, host, and port together name WebView origin storage. | Electrobun serves the app from a fixed `http://127.0.0.1:3002` ([`index.ts`](../packages/app-electrobun/src/bun/index.ts)); Capacitor fixes `androidScheme` and `iosScheme` to `https` ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). Native SQLite and blob directories — and Capacitor's native keyring manifests and OS wrapping keys — live outside WebView origin storage; Electrobun's IndexedDB manifests and WebView preferences still bind to the WebView origin. | A changed origin opens an empty device on browser OPFS (or clears WebView preferences on mobile, and WebView manifests on Electrobun). |
 
 ## Client SQLite and OPFS
 
@@ -83,7 +86,7 @@ Values follow MDN's
 | Cross-origin fetch on WKWebView | Platform behavior: requests from the Capacitor origin fail with "Load failed". | `CapacitorHttp` carries every request ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). | — |
 | Native HTTP bridge | Platform-set: the bridge buffers whole bodies and ignores abort. | Upload parts stay at most [32 MiB](./limits-hard.md#blobs). A download without a body stream is buffered whole ([`blobDownloadBody.ts`](../packages/api-client/src/routes/blobs/blobDownloadBody.ts), [blob attachment service](./developer/client-sdk/configuration/services.md#blob-attachment-service)). | Memory grows with the attachment. |
 | Downloads and printing | Platform-set: WebViews have no download destination and no print dialog. | Each WebView shell injects a native file saver, since the browser's download-link click does nothing there ([host ports](../packages/client-sdk/src/client/host/README.md)). | — |
-| Native cache and native storage wipe | Platform-set: the operating system may reclaim staged cache files, while native SQLite and blobs live in non-cache app data (`Application Support` / `noBackupFilesDir` / `userData`). | Decrypted share and preview copies are staged in the cache directory; on device reset, `clearNativeCache` wipes native SQLite, native blobs, staged files, and RevenueCat state ([`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts)) plus the Capacitor backend pin ([`index.tsx`](../packages/app-capacitor/src/index.tsx)), and wipes `native-sqlite` and `native-blobs` on Electrobun ([`renderer/index.tsx`](../packages/app-electrobun/src/renderer/index.tsx)). | A reclaimed staged copy is regenerated when next needed; a full device reset leaves native storage empty. |
+| Native cache and native storage wipe | Platform-set: the operating system may reclaim staged cache files, while native SQLite, blobs, and Capacitor keyring manifests live in non-cache app data (`Application Support` / `noBackupFilesDir` / `userData`). | Decrypted share and preview copies are staged in the cache directory; on device reset, `clearNativeCache` wipes native SQLite, native blobs, native keyring manifests and OS keystore entries (`TearleadsEngine.storageWipe`), staged files, and RevenueCat state ([`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts)) plus the Capacitor backend pin ([`index.tsx`](../packages/app-capacitor/src/index.tsx)), and wipes `native-sqlite` and `native-blobs` on Electrobun ([`renderer/index.tsx`](../packages/app-electrobun/src/renderer/index.tsx)). | A reclaimed staged copy is regenerated when next needed; a full device reset leaves native storage empty. |
 
 ## Cloudflare Workers
 

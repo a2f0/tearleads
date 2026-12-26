@@ -248,17 +248,23 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     // saveManifest succeeds despite legacy delete failure #2.
     await store2.saveManifest(updatedManifest);
     expect(legacyDeleteAttempts).toBe(2);
-    // Native hit retries cleanup (#3), which succeeds and clears legacy.
+    // Native hit schedules non-blocking retry cleanup (#3), which clears legacy.
     expect(await store2.loadManifest(scope)).toEqual(updatedManifest);
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(legacyDeleteAttempts).toBe(3);
     expect(await backing2.loadManifest(scope)).toBeNull();
     // Subsequent native hit does not retry cleanup again for this scope.
     expect(await store2.loadManifest(scope)).toEqual(updatedManifest);
+    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(legacyDeleteAttempts).toBe(3);
 
-    // 3. Hung legacy cleanup is bounded by legacyCleanupTimeoutMs.
+    // 3. Hung legacy cleanup is bounded on saveManifest and never blocks native load hits.
+    let hungDeleteCalls = 0;
     const hungLegacy: LocalKeyringManifestStore = {
-      deleteManifest: () => new Promise<void>(() => {}),
+      deleteManifest: () => {
+        hungDeleteCalls += 1;
+        return new Promise<void>(() => {});
+      },
       loadManifest: async () => null,
       saveManifest: async () => undefined,
     };
@@ -267,9 +273,68 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
       createLegacyManifestStore: () => hungLegacy,
       legacyCleanupTimeoutMs: 25,
     });
-    const startedAt = Date.now();
+    const startedSaveAt = Date.now();
     await store3.saveManifest(updatedManifest);
-    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(Date.now() - startedSaveAt).toBeLessThan(500);
+
+    // A fresh store hitting native must return immediately even when legacy delete hangs,
+    // and attempt background cleanup at most once per scope.
+    const store4 = createCapacitorNativeLocalKeyringManifestStore(plugin3, {
+      createLegacyManifestStore: () => hungLegacy,
+      legacyCleanupTimeoutMs: 25,
+    });
+    const beforeHungCalls = hungDeleteCalls;
+    const startedLoadAt = Date.now();
+    expect(await store4.loadManifest(scope)).toEqual(updatedManifest);
+    expect(Date.now() - startedLoadAt).toBeLessThan(20);
+    expect(await store4.loadManifest(scope)).toEqual(updatedManifest);
+    expect(hungDeleteCalls - beforeHungCalls).toBe(1);
+  });
+
+  test("re-checks native when a concurrent store migrates and deletes the legacy manifest first", async () => {
+    const scope = { namespace: "tearleads.concurrent-migration-race" };
+    const legacyManifest = makeManifest(scope, "CONCURRENTAAAAAAAAAAAA==");
+    const sharedLegacy = createMemoryLocalKeyringManifestStore();
+    await sharedLegacy.saveManifest(legacyManifest);
+    const { plugin } = createInMemoryManifestPlugin();
+
+    let notifyStoreAAtLegacyRead!: () => void;
+    const storeAAtLegacyRead = new Promise<void>((resolve) => {
+      notifyStoreAAtLegacyRead = resolve;
+    });
+    let releaseStoreALegacyRead!: () => void;
+    const storeACanReadLegacy = new Promise<void>((resolve) => {
+      releaseStoreALegacyRead = resolve;
+    });
+
+    const pausedLegacyForA: LocalKeyringManifestStore = {
+      deleteManifest: (s) => sharedLegacy.deleteManifest(s),
+      async loadManifest(s) {
+        notifyStoreAAtLegacyRead();
+        await storeACanReadLegacy;
+        return sharedLegacy.loadManifest(s);
+      },
+      saveManifest: (m) => sharedLegacy.saveManifest(m),
+    };
+
+    const storeA = createCapacitorNativeLocalKeyringManifestStore(plugin, {
+      createLegacyManifestStore: () => pausedLegacyForA,
+    });
+    const storeB = createCapacitorNativeLocalKeyringManifestStore(plugin, {
+      createLegacyManifestStore: () => sharedLegacy,
+    });
+
+    // Store A sees native=null and pauses right before reading legacy.
+    const loadA = storeA.loadManifest(scope);
+    await storeAAtLegacyRead;
+
+    // Store B migrates the manifest to native and removes the legacy copy.
+    expect(await storeB.loadManifest(scope)).toEqual(legacyManifest);
+    expect(await sharedLegacy.loadManifest(scope)).toBeNull();
+
+    // Release Store A: its legacy read sees null, so it must re-check native and return the manifest.
+    releaseStoreALegacyRead();
+    expect(await loadA).toEqual(legacyManifest);
   });
 
   test("never opens a legacy store after close() even while manifestLoad is pending", async () => {
