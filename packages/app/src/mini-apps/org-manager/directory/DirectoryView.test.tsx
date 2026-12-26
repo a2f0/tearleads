@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import {
   createEngineRuntimeShell,
-  type OrganizationDirectory,
   type OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
 import {
@@ -17,9 +16,13 @@ import {
   within,
 } from "@testing-library/react";
 import type { ContextType, PropsWithChildren } from "react";
+import {
+  createDirectoryFixture,
+  createDisabledRosterUserFixture,
+  createUserDetailFixture,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
-import type { NamedUserDetail } from "../grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { DirectoryView } from "./DirectoryView";
 
@@ -49,39 +52,9 @@ afterEach(() => {
   }
 });
 
-const rosterUser: OrganizationDirectoryUser = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  disabledAt: "2026-05-24T12:00:00.000Z",
-  disabledByUserId: "550e8400-e29b-41d4-a716-446655440002",
-  twoFactorRequired: false,
-  encapsulationKeyFingerprint: "encapsulation-fingerprint",
-  isPersonalOrganizationOwner: false,
-  isSelf: false,
-  joinedAt: "2026-05-20T12:00:00.000Z",
-  leaveRequest: null,
-  profileDocumentId: "550e8400-e29b-41d4-a716-446655440001",
-  signingKeyFingerprint: "signing-fingerprint",
-  status: "disabled",
-  updatedAt: "2026-05-24T12:00:00.000Z",
-  userId: "550e8400-e29b-41d4-a716-446655440000",
-};
-
-const directory: OrganizationDirectory = {
-  currentUser: { isOrgAdmin: true },
-  organizationId: "organization-1",
-  profileDocumentId: null,
-  users: [rosterUser],
-};
-
-const detail: NamedUserDetail = {
-  grants: {
-    directGrants: [],
-    groupGrants: [],
-  },
-  groups: [],
-  organizationId: "organization-1",
-  user: rosterUser,
-};
+const rosterUser = createDisabledRosterUserFixture();
+const directory = createDirectoryFixture({ users: [rosterUser] });
+const detail = createUserDetailFixture(rosterUser);
 
 // Resolving no container keeps the hosted editor from mounting a document store.
 const orgManagerActionsStub = {
@@ -161,9 +134,8 @@ function installClipboardWriteMock(): string[] {
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
     value: {
-      writeText: (value: string) => {
+      async writeText(value: string) {
         writes.push(value);
-        return Promise.resolve();
       },
     },
   });

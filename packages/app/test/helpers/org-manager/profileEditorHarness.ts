@@ -7,6 +7,7 @@ import type {
 import { useSyncExternalStore } from "react";
 import * as SdkProvider from "../../../src/providers/sdk/TearleadsProvider";
 import * as OrgManagerProvider from "../../../src/stores/org-manager/OrgManagerProvider";
+import { createRosterUserFixture } from "./directoryFixtures";
 
 export const PROFILE_ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
 const PROFILE_USER_ID = "00000000-0000-4000-8000-000000000002";
@@ -15,22 +16,13 @@ export const PROFILE_CONTAINER_ID = "00000000-0000-4000-8000-000000000003";
 export function profileEditorUser(
   documentId: string,
 ): OrganizationDirectoryUser {
-  return {
+  return createRosterUserFixture({
     createdAt: "2026-11-01T00:00:00.000Z",
-    disabledAt: null,
-    disabledByUserId: null,
-    twoFactorRequired: false,
-    encapsulationKeyFingerprint: "encapsulation-fingerprint",
-    isPersonalOrganizationOwner: false,
-    isSelf: false,
     joinedAt: "2026-11-01T00:00:00.000Z",
-    leaveRequest: null,
     profileDocumentId: documentId,
-    signingKeyFingerprint: "signing-fingerprint",
-    status: "active",
     updatedAt: "2026-11-01T00:00:00.000Z",
     userId: PROFILE_USER_ID,
-  };
+  });
 }
 
 export function installProfileEditorHost(

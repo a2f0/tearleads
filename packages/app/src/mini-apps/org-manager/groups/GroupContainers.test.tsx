@@ -1,33 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
 import type { OrganizationGroupContainer } from "@tearleads/client-sdk";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
 import { cleanup, render, within } from "@testing-library/react";
+import { mockPhoneRoutedLayout } from "../../../../test/helpers/compactTableFold";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GroupContainers } from "./GroupContainers";
 
-const originalMatchMedia = window.matchMedia;
+let restorePhoneLayout: (() => void) | null = null;
 
 afterEach(() => {
   cleanup();
-  document.documentElement.removeAttribute("data-navigation-mode");
+  restorePhoneLayout?.();
+  restorePhoneLayout = null;
   globalThis.localStorage.clear();
-  window.matchMedia = originalMatchMedia;
 });
-
-function usePhoneLayout() {
-  window.matchMedia = ((query: string) => ({
-    addEventListener: () => undefined,
-    addListener: () => undefined,
-    dispatchEvent: () => true,
-    matches: query !== ROUTED_TABLET_QUERY,
-    media: query,
-    onchange: null,
-    removeEventListener: () => undefined,
-    removeListener: () => undefined,
-  })) as unknown as typeof window.matchMedia;
-  document.documentElement.setAttribute("data-navigation-mode", "routed");
-}
 
 const container = {
   accessLevel: "write",
@@ -44,17 +30,20 @@ const container = {
 } satisfies OrganizationGroupContainer;
 
 test("org manager group containers use two-line summaries on phone layouts", () => {
-  usePhoneLayout();
+  restorePhoneLayout = mockPhoneRoutedLayout();
   const view = render(<GroupContainers containers={[container]} />);
   const table = view.getByRole("table", {
     name: ORG_MANAGER_LABELS.directContainerLinks,
   });
-  const summaries = table.querySelectorAll<HTMLElement>(
-    ".mini-app-compact-table-lines",
+  const summaries = Array.from(
+    table.querySelectorAll<HTMLElement>(".mini-app-compact-table-lines"),
   );
-
   expect(summaries).toHaveLength(2);
-  const headerSummary = summaries.item(0);
+  const [headerSummary, rowSummary] = summaries;
+  if (!headerSummary || !rowSummary) {
+    throw new Error("Expected header and row compact summaries.");
+  }
+
   const headerLines = headerSummary.querySelectorAll<HTMLElement>(
     ".mini-app-compact-table-line",
   );
@@ -69,7 +58,6 @@ test("org manager group containers use two-line summaries on phone layouts", () 
     within(headerLines.item(1)).getByText(ORG_MANAGER_LABELS.updated),
   ).toBeTruthy();
 
-  const rowSummary = summaries.item(1);
   const rowLines = rowSummary.querySelectorAll<HTMLElement>(
     ".mini-app-compact-table-line",
   );

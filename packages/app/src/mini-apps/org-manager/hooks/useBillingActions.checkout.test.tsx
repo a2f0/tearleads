@@ -12,6 +12,8 @@ import {
   purchaseTraceEntries,
   renderBillingActions,
 } from "../../../../test/helpers/billingActionsTestKit";
+import { NON_ADMIN_BILLING_SCOPE } from "../../../../test/helpers/org-manager/billingFixtures";
+import { startPresentedPurchaseAndSwitchUser } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { ORG_MANAGER_LABELS } from "../labels";
 
 afterEach(() => cleanup());
@@ -76,28 +78,11 @@ test("server preflight blocks the provider before a native purchase", async () =
 });
 
 test("a scope switch leaves a native purchase running", async () => {
-  const purchaseResolvers: Array<(value: SyncPurchaseResult) => void> = [];
-  const purchaseSync = mock((input: { onProviderPresented?: () => void }) => {
-    input.onProviderPresented?.();
-    return new Promise<SyncPurchaseResult>((resolve) => {
-      purchaseResolvers.push(resolve);
-    });
-  });
-  const purchases: PurchasesCapability = {
-    ...createPurchases({ syncEntitlementActive: true }),
+  const {
     purchaseSync,
-  };
-  const { result, rerender } = renderBillingActions({ purchases });
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-
-  act(() => result.current.subscribe(OPTION));
-  await waitFor(() => expect(purchaseSync).toHaveBeenCalledTimes(1));
-
-  rerender({
-    billingIsActive: false,
-    organizationId: "org-1",
-    userId: "user-2",
-  });
+    resolvers: purchaseResolvers,
+    result,
+  } = await startPresentedPurchaseAndSwitchUser();
   await waitFor(() => expect(result.current.options).toEqual([OPTION]));
   act(() => result.current.subscribe(OPTION));
   await waitFor(() => expect(purchaseSync).toHaveBeenCalledTimes(2));
@@ -121,12 +106,11 @@ test("a scope switch cancels native identification before provider start", async
   let resolvePurchaseIdentify: (() => void) | undefined;
   const identify = mock(() => {
     identifyCalls += 1;
-    if (identifyCalls === 2) {
-      return new Promise<void>((resolve) => {
-        resolvePurchaseIdentify = resolve;
-      });
-    }
-    return Promise.resolve();
+    return identifyCalls === 2
+      ? new Promise<void>((resolve) => {
+          resolvePurchaseIdentify = resolve;
+        })
+      : Promise.resolve();
   });
   const purchases: PurchasesCapability = {
     ...createPurchases({ syncEntitlementActive: true }),
@@ -194,12 +178,7 @@ test("losing eligibility settles the flow even while identification hangs", asyn
     expect(result.current.busy).toBe(`subscribe:${OPTION.packageId}`),
   );
 
-  rerender({
-    billingIsActive: false,
-    isOrgAdmin: false,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  rerender(NON_ADMIN_BILLING_SCOPE);
 
   await waitFor(() => expect(result.current.busy).toBe(null));
   expect(result.current.actionError).toBe(null);
@@ -224,12 +203,7 @@ test("a cancelled flow's late rejection is traced, never surfaced", async () => 
     result.current.subscribe(OPTION);
   });
   await waitFor(() => expect(rejectPurchase).toBeDefined());
-  rerender({
-    billingIsActive: false,
-    isOrgAdmin: false,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  rerender(NON_ADMIN_BILLING_SCOPE);
   await waitFor(() => expect(result.current.busy).toBe(null));
 
   // The abandoned attempt settles on its own as the pre-sheet abort.

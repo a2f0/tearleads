@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
 import {
   cleanup,
   fireEvent,
@@ -8,31 +7,22 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { mockPhoneRoutedLayout } from "../../../../test/helpers/compactTableFold";
 import { compactFingerprint } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GroupMembers } from "./GroupMembers";
 
-const originalMatchMedia = window.matchMedia;
+let restorePhoneLayout: (() => void) | null = null;
 
 afterEach(() => {
   cleanup();
-  document.documentElement.removeAttribute("data-navigation-mode");
+  restorePhoneLayout?.();
+  restorePhoneLayout = null;
   globalThis.localStorage.clear();
-  window.matchMedia = originalMatchMedia;
 });
 
 function usePhoneLayout() {
-  window.matchMedia = ((query: string) => ({
-    addEventListener: () => undefined,
-    addListener: () => undefined,
-    dispatchEvent: () => true,
-    matches: query !== ROUTED_TABLET_QUERY,
-    media: query,
-    onchange: null,
-    removeEventListener: () => undefined,
-    removeListener: () => undefined,
-  })) as unknown as typeof window.matchMedia;
-  document.documentElement.setAttribute("data-navigation-mode", "routed");
+  restorePhoneLayout = mockPhoneRoutedLayout();
 }
 
 test("group members use roster display names before user ids", () => {

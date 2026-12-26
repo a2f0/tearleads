@@ -5,34 +5,29 @@ import type {
   OrganizationGroupPolicyHistory,
   OrganizationGroupSummary,
 } from "@tearleads/client-sdk";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import { mockPhoneRoutedLayout } from "../../../../test/helpers/compactTableFold";
+import {
+  createDirectoryFixture,
+  createRosterUserFixture,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { GroupsView } from "./GroupsView";
 
-const originalMatchMedia = window.matchMedia;
+let restorePhoneLayout: (() => void) | null = null;
 
 afterEach(() => {
   cleanup();
+  restorePhoneLayout?.();
+  restorePhoneLayout = null;
   document.documentElement.removeAttribute("data-navigation-mode");
   globalThis.localStorage.clear();
-  window.matchMedia = originalMatchMedia;
 });
 
 function usePhoneLayout() {
-  window.matchMedia = ((query: string) => ({
-    addEventListener: () => undefined,
-    addListener: () => undefined,
-    dispatchEvent: () => true,
-    matches: query !== ROUTED_TABLET_QUERY,
-    media: query,
-    onchange: null,
-    removeEventListener: () => undefined,
-    removeListener: () => undefined,
-  })) as unknown as typeof window.matchMedia;
-  document.documentElement.setAttribute("data-navigation-mode", "routed");
+  restorePhoneLayout = mockPhoneRoutedLayout();
 }
 
 const group: OrganizationGroupSummary = {
@@ -58,28 +53,8 @@ const customGroup: OrganizationGroupSummary = {
   name: "Operators",
   nameUnreadable: false,
 };
-const rosterUser = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  disabledAt: null,
-  disabledByUserId: null,
-  twoFactorRequired: false,
-  encapsulationKeyFingerprint: "encapsulation-fingerprint",
-  isPersonalOrganizationOwner: false,
-  isSelf: false,
-  joinedAt: "2026-05-20T12:00:00.000Z",
-  leaveRequest: null,
-  profileDocumentId: "550e8400-e29b-41d4-a716-446655440001",
-  signingKeyFingerprint: "signing-fingerprint",
-  status: "active",
-  updatedAt: "2026-05-20T12:00:00.000Z",
-  userId: "550e8400-e29b-41d4-a716-446655440000",
-} satisfies OrganizationDirectory["users"][number];
-const directory: OrganizationDirectory = {
-  currentUser: { isOrgAdmin: true },
-  organizationId: "organization-1",
-  profileDocumentId: null,
-  users: [rosterUser],
-};
+const rosterUser = createRosterUserFixture();
+const directory = createDirectoryFixture({ users: [rosterUser] });
 const groupPolicyHistory: OrganizationGroupPolicyHistory = {
   entries: [
     {
@@ -311,7 +286,7 @@ test("org manager groups view opens new group from the groups area context menu"
   expect(openCreateGroupDialogCount).toBe(1);
 });
 
-test("org manager groups view opens new group from whitespace below groups", () => {
+function renderCustomGroupsContextMenu() {
   let openCreateGroupDialogCount = 0;
   const view = renderGroupsView({
     canCreateGroup: true,
@@ -322,6 +297,11 @@ test("org manager groups view opens new group from whitespace below groups", () 
     selectedGroup: null,
     selectedGroupId: null,
   });
+  return { getOpenCount: () => openCreateGroupDialogCount, view };
+}
+
+test("org manager groups view opens new group from whitespace below groups", () => {
+  const { getOpenCount, view } = renderCustomGroupsContextMenu();
   const groupListSection = view.getByRole("region", {
     name: ORG_MANAGER_LABELS.groups,
   });
@@ -340,20 +320,11 @@ test("org manager groups view opens new group from whitespace below groups", () 
     view.getByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
   );
 
-  expect(openCreateGroupDialogCount).toBe(1);
+  expect(getOpenCount()).toBe(1);
 });
 
 test("org manager groups view exposes new group from group row context menus", () => {
-  let openCreateGroupDialogCount = 0;
-  const view = renderGroupsView({
-    canCreateGroup: true,
-    groups: [customGroup],
-    openCreateGroupDialog: () => {
-      openCreateGroupDialogCount += 1;
-    },
-    selectedGroup: null,
-    selectedGroupId: null,
-  });
+  const { getOpenCount, view } = renderCustomGroupsContextMenu();
 
   fireEvent.contextMenu(view.getByText(customGroup.name));
   expect(
@@ -367,7 +338,7 @@ test("org manager groups view exposes new group from group row context menus", (
     view.getByRole("button", { name: ORG_MANAGER_LABELS.newGroupAction }),
   );
 
-  expect(openCreateGroupDialogCount).toBe(1);
+  expect(getOpenCount()).toBe(1);
 });
 
 const { cancel, deleteGroupAction } = ORG_MANAGER_LABELS;

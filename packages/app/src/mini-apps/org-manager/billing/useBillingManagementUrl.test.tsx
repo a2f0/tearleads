@@ -1,11 +1,10 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, mock, test } from "bun:test";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
+import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
-import * as LogProvider from "../../../providers/logging/LogProvider";
-import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { useBillingHistory } from "./useBillingHistory";
 import {
@@ -13,164 +12,122 @@ import {
   useOpenSubscriptionManagement,
 } from "./useBillingManagementUrl";
 
-const spies: { mockRestore: () => void }[] = [];
+const spyScope = createBillingSpyScope();
 const originalWindowOpen = window.open;
 
 afterEach(() => {
-  cleanup();
   window.open = originalWindowOpen;
-  while (spies.length > 0) {
-    spies.pop()?.mockRestore();
-  }
+  spyScope.restore();
 });
 
-/** Stubs the log actions and records every `logError` call. */
-function stubLog() {
-  const logged: [string | Error, unknown][] = [];
-  spies.push(
-    spyOn(LogProvider, "useLog").mockReturnValue({
-      log: () => undefined,
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-    }),
-  );
-  return logged;
-}
-
-function stubOrganizations(
-  organizations: Record<string, unknown>,
-  online = true,
+function createManagementWrapper(
+  openSubscriptionManagement?: OpenSubscriptionManagementFn,
 ) {
-  spies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      network: { online },
-      organizations,
-    } as never),
-  );
-  return stubLog();
+  const hostConfig = createHostConfigForTest({
+    apiBaseUrl: "http://localhost",
+    openSubscriptionManagement,
+    wsUrl: "ws://localhost",
+  });
+  return function ManagementWrapper({ children }: PropsWithChildren) {
+    return (
+      <AppHostConfigProvider value={hostConfig}>
+        {children}
+      </AppHostConfigProvider>
+    );
+  };
 }
 
 function renderOpenManagementHook(
   openSubscriptionManagement?: OpenSubscriptionManagementFn,
 ) {
   const onNativeManagementClosed = mock(() => undefined);
-  const logged = stubLog();
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost",
-    openSubscriptionManagement,
-    wsUrl: "ws://localhost",
-  });
-  function ManagementWrapper({ children }: PropsWithChildren) {
-    return (
-      <AppHostConfigProvider value={hostConfig}>
-        {children}
-      </AppHostConfigProvider>
-    );
-  }
+  const logged = spyScope.stubLog();
+  const opened = mock(() => null);
+  window.open = opened as unknown as typeof window.open;
   const hook = renderHook(
     () => useOpenSubscriptionManagement(onNativeManagementClosed),
-    { wrapper: ManagementWrapper },
+    { wrapper: createManagementWrapper(openSubscriptionManagement) },
   );
-  return { ...hook, logged, onNativeManagementClosed };
+  return { ...hook, logged, onNativeManagementClosed, opened };
+}
+
+async function expectManagementUrl(
+  loadBillingManagementUrl: () => Promise<{ managementUrl: string | null }>,
+  expected: string | null,
+  online = true,
+) {
+  let pendingLoad: Promise<unknown> | null = null;
+  const loadMock = mock(() => {
+    const result = loadBillingManagementUrl();
+    pendingLoad = result.catch(() => undefined);
+    return result;
+  });
+  const logged = spyScope.stubOrganizations(
+    { loadBillingManagementUrl: loadMock },
+    online,
+  );
+  const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
+  await waitFor(() => expect(loadMock).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    await pendingLoad;
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(result.current).toEqual({ managementUrl: expected }),
+  );
+  return logged;
 }
 
 test("a managed subscription resolves to its provider URL", async () => {
-  stubOrganizations({
-    loadBillingManagementUrl: () =>
-      Promise.resolve({
-        managementUrl: "https://rc.example/manage",
-      }),
-  });
-
-  const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
-
-  await waitFor(() =>
-    expect(result.current).toEqual({
-      managementUrl: "https://rc.example/manage",
-    }),
+  await expectManagementUrl(
+    () => Promise.resolve({ managementUrl: "https://rc.example/manage" }),
+    "https://rc.example/manage",
   );
 });
 
 test("no managed subscription hides the link rather than erroring", async () => {
-  stubOrganizations({
-    loadBillingManagementUrl: () =>
-      Promise.resolve({
-        managementUrl: null,
-      }),
-  });
-
-  const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
-
-  await waitFor(() =>
-    expect(result.current).toEqual({
-      managementUrl: null,
-    }),
+  await expectManagementUrl(
+    () => Promise.resolve({ managementUrl: null }),
+    null,
   );
 });
 
 test("a failed lookup degrades to no link and is reported while online", async () => {
   // The manage link is a convenience; a failure must not break the panel.
   const failure = new Error("500");
-  const logged = stubOrganizations({
-    loadBillingManagementUrl: () => Promise.reject(failure),
-  });
-
-  const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
-
-  await waitFor(() =>
-    expect(result.current).toEqual({
-      managementUrl: null,
-    }),
-  );
+  const logged = await expectManagementUrl(() => Promise.reject(failure), null);
   // The original Error reaches diagnostics; the panel only hides the link.
   expect(logged).toEqual([["Failed to load billing management URL", failure]]);
 });
 
 test("a failed lookup while offline is not reported", async () => {
   // Offline, the background read fails on every visit; that is expected.
-  const logged = stubOrganizations(
-    {
-      loadBillingManagementUrl: () =>
-        Promise.reject(new TypeError("Failed to fetch")),
-    },
+  const logged = await expectManagementUrl(
+    () => Promise.reject(new TypeError("Failed to fetch")),
+    null,
     false,
-  );
-
-  const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
-
-  await waitFor(() =>
-    expect(result.current).toEqual({
-      managementUrl: null,
-    }),
   );
   expect(logged).toEqual([]);
 });
 
 test("a disabled hook never asks", async () => {
   const loadBillingManagementUrl = mock(() =>
-    Promise.resolve({
-      managementUrl: "https://rc.example/manage",
-    }),
+    Promise.resolve({ managementUrl: "https://rc.example/manage" }),
   );
-  stubOrganizations({ loadBillingManagementUrl });
+  spyScope.stubOrganizations({ loadBillingManagementUrl });
 
   const { result } = renderHook(() => useBillingManagementUrl("org-1", false));
 
-  expect(result.current).toEqual({
-    managementUrl: null,
-  });
+  expect(result.current).toEqual({ managementUrl: null });
   expect(loadBillingManagementUrl).not.toHaveBeenCalled();
 });
 
 test("a URL fetched for a previous org never leaks across a switch", async () => {
   // The scope check is what keeps a stale value from showing under a new org
   // before its own fetch resolves.
-  stubOrganizations({
+  spyScope.stubOrganizations({
     loadBillingManagementUrl: () =>
-      Promise.resolve({
-        managementUrl: "https://rc.example/org-1",
-      }),
+      Promise.resolve({ managementUrl: "https://rc.example/org-1" }),
   });
 
   const { result, rerender } = renderHook(
@@ -184,15 +141,12 @@ test("a URL fetched for a previous org never leaks across a switch", async () =>
   );
 
   rerender({ organizationId: "org-2" });
-  expect(result.current).toEqual({
-    managementUrl: null,
-  });
+  expect(result.current).toEqual({ managementUrl: null });
 });
 
 test("management opens the provider URL without a native host", () => {
-  const opened = mock(() => null);
-  window.open = opened as typeof window.open;
-  const { result, onNativeManagementClosed } = renderOpenManagementHook();
+  const { onNativeManagementClosed, opened, result } =
+    renderOpenManagementHook();
   const url = "https://apps.apple.com/account/subscriptions";
 
   act(() => result.current.open(url));
@@ -202,10 +156,8 @@ test("management opens the provider URL without a native host", () => {
 });
 
 test("management refreshes after the native sheet closes", async () => {
-  const opened = mock(() => null);
-  window.open = opened as typeof window.open;
   const openNative = mock(() => Promise.resolve("native-closed" as const));
-  const { result, onNativeManagementClosed } =
+  const { onNativeManagementClosed, opened, result } =
     renderOpenManagementHook(openNative);
   const url = "https://apps.apple.com/account/subscriptions";
 
@@ -219,10 +171,8 @@ test("management refreshes after the native sheet closes", async () => {
 });
 
 test("external management does not trigger a billing refresh", async () => {
-  const opened = mock(() => null);
-  window.open = opened as typeof window.open;
   const openExternal = mock(() => Promise.resolve("external-opened" as const));
-  const { result, onNativeManagementClosed } =
+  const { onNativeManagementClosed, result } =
     renderOpenManagementHook(openExternal);
   const url = "https://play.google.com/store/account/subscriptions";
 
@@ -234,11 +184,9 @@ test("external management does not trigger a billing refresh", async () => {
 });
 
 test("management surfaces a native-sheet failure", async () => {
-  const opened = mock(() => null);
-  window.open = opened as typeof window.open;
   const nativeError = new Error("StoreKit unavailable");
   const openNative = mock(() => Promise.reject(nativeError));
-  const { result, logged, onNativeManagementClosed } =
+  const { logged, onNativeManagementClosed, opened, result } =
     renderOpenManagementHook(openNative);
   const url = "https://apps.apple.com/account/subscriptions";
 
@@ -257,11 +205,9 @@ test("management surfaces a native-sheet failure", async () => {
 });
 
 test("replacing the SDK runtime re-fetches for the same organization", async () => {
-  stubOrganizations({
+  spyScope.stubOrganizations({
     loadBillingManagementUrl: () =>
-      Promise.resolve({
-        managementUrl: "https://rc.example/first",
-      }),
+      Promise.resolve({ managementUrl: "https://rc.example/first" }),
   });
   const { rerender, result } = renderHook(() =>
     useBillingManagementUrl("org-1", true),
@@ -273,11 +219,9 @@ test("replacing the SDK runtime re-fetches for the same organization", async () 
   // A runtime replacement (identity switch / SDK re-init) with the same
   // organization and reload token must re-fetch instead of serving the old
   // runtime's state.
-  stubOrganizations({
+  spyScope.stubOrganizations({
     loadBillingManagementUrl: () =>
-      Promise.resolve({
-        managementUrl: "https://rc.example/second",
-      }),
+      Promise.resolve({ managementUrl: "https://rc.example/second" }),
   });
   rerender();
   // The old runtime's URL must not be visible even while the new runtime's
@@ -293,7 +237,7 @@ test("replacing the SDK runtime re-fetches for the same organization", async () 
 // covers the presentational component) past the file budget.
 test("a failed history load surfaces the error and is reported while online", async () => {
   const failure = new Error("500");
-  const logged = stubOrganizations({
+  const logged = spyScope.stubOrganizations({
     loadBillingHistory: () => Promise.reject(failure),
   });
 
@@ -312,7 +256,7 @@ test("a failed history load surfaces the error and is reported while online", as
 
 test("a failed history load while offline is not reported", async () => {
   // Offline, the background read fails on every visit; that is expected.
-  const logged = stubOrganizations(
+  const logged = spyScope.stubOrganizations(
     {
       loadBillingHistory: () =>
         Promise.reject(new TypeError("Failed to fetch")),
@@ -331,24 +275,18 @@ test("a failed history load while offline is not reported", async () => {
 });
 
 test("filters an invalid loaded billing management URL to null", async () => {
-  stubOrganizations({
-    loadBillingManagementUrl: () =>
-      Promise.resolve({ managementUrl: "javascript:alert(1)" }),
-  });
-
-  const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
-
-  await waitFor(() => expect(result.current).toEqual({ managementUrl: null }));
+  await expectManagementUrl(
+    () => Promise.resolve({ managementUrl: "javascript:alert(1)" }),
+    null,
+  );
 });
 
 test("useOpenSubscriptionManagement refuses invalid URLs without calling window.open", () => {
-  const windowOpen = mock(() => null);
-  window.open = windowOpen as unknown as typeof window.open;
-  const { logged, result } = renderOpenManagementHook();
+  const { logged, opened, result } = renderOpenManagementHook();
 
   act(() => result.current.open("javascript:alert(1)"));
 
-  expect(windowOpen).not.toHaveBeenCalled();
+  expect(opened).not.toHaveBeenCalled();
   expect(result.current.error).toBe(
     ORG_MANAGER_LABELS.billingManageSubscriptionFailed,
   );
@@ -365,7 +303,7 @@ test("forwards explicit organizationId to management URL and billing history loa
       organizationId: organizationId ?? "org-1",
     }),
   );
-  stubOrganizations({ loadBillingHistory, loadBillingManagementUrl });
+  spyScope.stubOrganizations({ loadBillingHistory, loadBillingManagementUrl });
 
   renderHook(() => useBillingManagementUrl("org-explicit", true));
   renderHook(() => useBillingHistory("org-explicit", true));
@@ -385,23 +323,14 @@ test("useOpenSubscriptionManagement clears errors and drops stale callbacks on s
       rejectOpen = reject;
     });
   const onNativeManagementClosed = mock(() => undefined);
-  stubLog();
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost",
-    openSubscriptionManagement,
-    wsUrl: "ws://localhost",
-  });
-  function Wrapper({ children }: PropsWithChildren) {
-    return (
-      <AppHostConfigProvider value={hostConfig}>
-        {children}
-      </AppHostConfigProvider>
-    );
-  }
+  spyScope.stubLog();
   const { result, rerender } = renderHook(
     ({ organizationId }: { organizationId: string }) =>
       useOpenSubscriptionManagement(onNativeManagementClosed, organizationId),
-    { initialProps: { organizationId: "org-1" }, wrapper: Wrapper },
+    {
+      initialProps: { organizationId: "org-1" },
+      wrapper: createManagementWrapper(openSubscriptionManagement),
+    },
   );
 
   act(() =>

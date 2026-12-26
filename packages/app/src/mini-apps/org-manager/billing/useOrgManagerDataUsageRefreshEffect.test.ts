@@ -21,7 +21,7 @@ afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
-test("usage entry paints local data before reconciling once", async () => {
+function createDeferredLocalRefresh() {
   let resolveLocal = () => {};
   const local = new Promise<void>((resolve) => {
     resolveLocal = resolve;
@@ -31,6 +31,11 @@ test("usage entry paints local data before reconciling once", async () => {
       await local;
     }
   });
+  return { refreshDataUsage, resolveLocal };
+}
+
+test("usage entry paints local data before reconciling once", async () => {
+  const { refreshDataUsage, resolveLocal } = createDeferredLocalRefresh();
 
   const entry = refreshDataUsageOnEntry({
     cancelled: () => false,
@@ -90,15 +95,7 @@ test("usage entry lets pending sync own the remote reconcile", async () => {
 
 test("usage entry rechecks pending sync after painting local data", async () => {
   let pending = false;
-  let resolveLocal = () => {};
-  const local = new Promise<void>((resolve) => {
-    resolveLocal = resolve;
-  });
-  const refreshDataUsage = mock(async (options = {}) => {
-    if (Reflect.get(options, "localOnly") === true) {
-      await local;
-    }
-  });
+  const { refreshDataUsage, resolveLocal } = createDeferredLocalRefresh();
 
   const entry = refreshDataUsageOnEntry({
     cancelled: () => false,
