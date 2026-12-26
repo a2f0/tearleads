@@ -15,7 +15,10 @@ use crate::crdt::{create_document, decode_base64, encode_base64, import_snapshot
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
 use super::SeedError;
-use super::document_builder::{apply_file_addition_to_doc, apply_note_addition_to_doc};
+use super::document_builder::{
+    apply_file_addition_to_doc_with_options, apply_note_addition_to_doc,
+};
+use super::documents::resolve_file_addition_for_account;
 use super::spec::{SeedFileAddition, SeedNoteAddition};
 
 pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
@@ -55,9 +58,14 @@ pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
 pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
+    document_id: &str,
+    doc_kind: &str,
     folder_id: &str,
     organization_id: &str,
     additions: &[SeedFileAddition],
+    relative_row_keys: &[String],
+    reference_date: &str,
+    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     signing_private_key: &[u8],
     writer_user_id: &str,
     timestamp_iso: &str,
@@ -67,15 +75,36 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     };
     let doc = create_document(format!("local-file-addition:{local_id}").as_bytes())?;
     import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
+    let mut resolved = Vec::with_capacity(additions.len());
+    for add in additions {
+        resolved.push(resolve_file_addition_for_account(
+            doc_kind,
+            add,
+            document_id,
+            reference_date,
+            resolve_assignee,
+        )?);
+    }
+    let resolved_additions: Vec<SeedFileAddition> =
+        resolved.iter().map(|(a, _)| a.clone()).collect();
     let mut applied = 0_usize;
-    for (idx, add) in additions.iter().enumerate() {
-        let later = additions.get(idx + 1..).unwrap_or(&[]);
+    for (idx, (add, row_ids)) in resolved.iter().enumerate() {
+        let later = resolved_additions.get(idx + 1..).unwrap_or(&[]);
         let attr = DocumentRowAttribution {
             user_id: writer_user_id.to_owned(),
             at: timestamp_iso.to_owned(),
         };
-        if apply_file_addition_to_doc(&doc, add, later, local_id, idx, signing_private_key, &attr)?
-        {
+        if apply_file_addition_to_doc_with_options(
+            &doc,
+            add,
+            later,
+            row_ids,
+            relative_row_keys,
+            local_id,
+            idx,
+            signing_private_key,
+            &attr,
+        )? {
             applied += 1;
         }
     }

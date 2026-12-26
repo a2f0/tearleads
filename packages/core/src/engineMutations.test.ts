@@ -51,7 +51,7 @@ function buildMinimalContinuityAssets(): Record<string, string> {
     identitySeedPhrase:
       "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
     notes: [{ text: "Emergency Plan\n\nKeep flashlight charged." }],
-    schemaVersion: 8,
+    schemaVersion: 9,
   });
   const expectationsJson = JSON.stringify({ schemaVersion: 1 });
   const sampleBytes = new TextEncoder().encode("%PDF-1.7-SAMPLE-TITLE");

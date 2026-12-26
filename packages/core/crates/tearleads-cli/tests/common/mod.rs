@@ -21,8 +21,21 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
     fs::write(dir.join("tearleads/avatar-bob.png"), TINY_PNG).expect("write avatar");
 
     let seed = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "identitySeedPhrase": seed_phrase,
+        "organizationName": "Live Seed Household",
+        "owner": {
+            "id": "live-owner",
+            "avatar": {
+                "file": "avatar-bob.png",
+                "mimeType": "image/png"
+            },
+            "fields": {
+                "firstName": "Maya",
+                "lastName": "Live",
+                "email": "maya@live.example"
+            }
+        },
         "contacts": [
             {
                 "id": "bob-builder",
@@ -53,6 +66,9 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
         "folders": [
             {
                 "name": "Family",
+                "icon": "theme:users",
+                "linkedDocuments": ["bob-builder"],
+                "primaryDocument": "bob-builder",
                 "grants": [
                     {
                         "group": "Family",
@@ -125,6 +141,30 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
         "notes": [
             {
                 "text": "Owner Root Note\nSeeded against live API."
+            }
+        ],
+        "trash": {
+            "notes": [
+                {
+                    "text": "Old Live Draft\nTrashed in v9."
+                }
+            ]
+        },
+        "externalShares": [
+            {
+                "owner": "bob-builder",
+                "organizationName": "Builder Studio",
+                "folders": [
+                    {
+                        "name": "Site Plans",
+                        "access": "read",
+                        "notes": [
+                            {
+                                "text": "Porch Blueprint\nShared from Builder Studio."
+                            }
+                        ]
+                    }
+                ]
             }
         ]
     });

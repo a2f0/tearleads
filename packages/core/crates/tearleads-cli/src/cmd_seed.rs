@@ -4,15 +4,19 @@ use std::path::Path;
 use std::time::Duration;
 
 use tearleads_client::ports::ClockPort;
+use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::calendar_resolve::format_utc_iso_date;
-use tearleads_engine::seed::documents::{ContinuityFolder, continuity_folders};
+use tearleads_engine::seed::documents::{
+    ContinuityFolder, SELF_CONTACT_LOCAL_ID_PREFIX, continuity_folders,
+};
 use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
-use tearleads_engine::seed::spec::load_continuity_assets;
+use tearleads_engine::seed::spec::{LoadedContinuityAssets, load_continuity_assets};
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -20,22 +24,17 @@ use crate::args::GlobalOptions;
 use crate::cmd_seed_additions::{
     MemberAdditionsReport, MemberAdditionsScope, apply_online_member_additions,
 };
+use crate::cmd_seed_report::{SeedRunSummary, report_seed_summary};
 use crate::cmd_seed_roster::{load_roster_recipient_checkpoints, prepare_roster_state};
+use crate::cmd_seed_v9::{SeedV9Params, apply_online_v9_enhancements};
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
-    resolve_credential,
+    CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin, resolve_credential,
 };
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
-use crate::sync_transfer::{api_label, plural, resolve_personal_account};
+use crate::sync_transfer::resolve_personal_account;
 use crate::trace::{Tracer, TracingHttpPort};
-
-struct SeedRunSummary {
-    report: SeedContinuityOnlineReport,
-    additions: MemberAdditionsReport,
-    root_docs_total: usize,
-}
 
 /// `tearleads seed [--roster] [--accept-terms] [--dataset-dir <dir>]`.
 ///
@@ -75,8 +74,15 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let now_iso = env.clock.now_iso();
     let reference_date = format_utc_iso_date(now_ms);
     let folders_spec = continuity_folders(&assets.spec, &reference_date)?;
-    let root_docs_total =
-        assets.spec.contacts.len() + assets.spec.notes.len() + assets.spec.files.len();
+    let root_docs_total = usize::from(assets.spec.owner.is_some())
+        + assets.spec.contacts.len()
+        + assets.spec.notes.len()
+        + assets.spec.files.len()
+        + assets
+            .spec
+            .trash
+            .as_ref()
+            .map_or(0, |t| t.notes.len() + t.files.len());
 
     let mut store = tracer.span("open local store", || {
         open_sync_account_store(env, global, &cred)
@@ -112,10 +118,10 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 accept_terms,
                 now_iso: &now_iso,
                 reference_date: &reference_date,
-                dataset_sha256: &assets.dataset_sha256,
+                assets: &assets,
                 folders_spec: &folders_spec,
             };
-            let report = execute_online_seed(
+            run_seed_session_steps(
                 &mut store,
                 client,
                 rng,
@@ -124,29 +130,86 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 &mut account,
                 &params,
                 &mut asset_source,
-                tracer,
-                inner_io,
-            )?;
-            let additions = maybe_apply_member_additions(
-                &mut store,
-                client,
-                rng,
-                &mut account,
-                http_factory,
-                &params,
-                tracer,
-                inner_io,
-            )?;
-            Ok(SeedRunSummary {
-                report,
-                additions,
                 root_docs_total,
-            })
+                tracer,
+                inner_io,
+            )
         },
     );
     store.close_now();
     let summary = run_res?;
     report_seed_summary(global, &summary, io)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
+    store: &mut tearleads_host::account_store::NativeAccountStore,
+    client: &mut tearleads_engine::sync::http::SyncHttpClient<
+        '_,
+        TracingHttpPort<F::Port>,
+        NativeClock,
+    >,
+    rng: &mut tearleads_host::clock_rng::NativeRng,
+    auth_session: &tearleads_engine::sync::http::SessionContext,
+    http_factory: &F,
+    account: &mut crate::sync_transfer::PersonalAccountContext,
+    params: &SeedSessionParams<'_>,
+    asset_source: &mut FsSeedAssetSource,
+    root_docs_total: usize,
+    tracer: &Tracer,
+    inner_io: &mut I,
+) -> Result<SeedRunSummary, CliError> {
+    let report = execute_online_seed(
+        store,
+        client,
+        rng,
+        auth_session,
+        http_factory,
+        account,
+        params,
+        asset_source,
+        tracer,
+        inner_io,
+    )?;
+    let v9 = apply_online_v9_enhancements(
+        store,
+        client,
+        rng,
+        account,
+        &report,
+        http_factory,
+        &SeedV9Params {
+            target: params.target,
+            api_origin: params.api_origin,
+            derived: params.derived,
+            roster: params.roster,
+            accept_terms: params.accept_terms,
+            now_iso: params.now_iso,
+            reference_date: params.reference_date,
+            assets: params.assets,
+            folders_spec: params.folders_spec,
+        },
+        asset_source,
+        tracer,
+        inner_io,
+    )?;
+    let additions = maybe_apply_member_additions(
+        store,
+        client,
+        rng,
+        account,
+        &report,
+        http_factory,
+        params,
+        tracer,
+        inner_io,
+    )?;
+    Ok(SeedRunSummary {
+        report,
+        v9,
+        additions,
+        root_docs_total,
+    })
 }
 
 struct SeedSessionParams<'a> {
@@ -157,7 +220,7 @@ struct SeedSessionParams<'a> {
     accept_terms: bool,
     now_iso: &'a str,
     reference_date: &'a str,
-    dataset_sha256: &'a str,
+    assets: &'a LoadedContinuityAssets,
     folders_spec: &'a [ContinuityFolder],
 }
 
@@ -237,6 +300,11 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         .sync
         .executor
         .trust_scope_for_org(Some(&account.author.organization_id));
+    let owner_self_local_id = format!(
+        "{SELF_CONTACT_LOCAL_ID_PREFIX}{}",
+        params.derived.signing_fingerprint
+    );
+    let owner_enc_pub_b64 = encode_canonical_base64(&params.derived.keys.encapsulation_public_key);
     let online_input = SeedContinuityOnlineInput {
         organization_id: &account.author.organization_id,
         root_id: &account.root_id,
@@ -252,6 +320,8 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         known_keks,
         existing_grants,
         reference_date: Some(params.reference_date),
+        owner_self_contact_local_id: Some(&owner_self_local_id),
+        owner_encapsulation_public_key_b64: Some(&owner_enc_pub_b64),
     };
 
     let seed_res = invoke_seed_online_engine(
@@ -371,6 +441,7 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
     >,
     rng: &mut tearleads_host::clock_rng::NativeRng,
     account: &mut crate::sync_transfer::PersonalAccountContext,
+    report: &SeedContinuityOnlineReport,
     http_factory: &F,
     params: &SeedSessionParams<'_>,
     tracer: &Tracer,
@@ -379,6 +450,17 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
     if !params.roster {
         return Ok(MemberAdditionsReport::default());
     }
+    let member_user_ids_by_contact_id: StringMap<String> = report
+        .roster
+        .as_ref()
+        .map(|r| {
+            StringMap::from_pairs(
+                r.registered_members
+                    .iter()
+                    .map(|(cid, m)| (cid.clone(), m.user_id.clone())),
+            )
+        })
+        .unwrap_or_default();
     let additions_scope = MemberAdditionsScope {
         target: params.target,
         api_origin: params.api_origin,
@@ -387,7 +469,10 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
         owner_org_id: &account.author.organization_id,
         owner_root_id: &account.root_id,
         owner_signing_sk: &params.derived.keys.signing_secret_key,
-        dataset_sha256: params.dataset_sha256,
+        dataset_sha256: &params.assets.dataset_sha256,
+        reference_date: params.reference_date,
+        owner_contact_id: params.assets.spec.owner.as_ref().map(|o| o.id.as_str()),
+        member_user_ids_by_contact_id: &member_user_ids_by_contact_id,
     };
     tracer.span("apply member additions", || {
         apply_online_member_additions(
@@ -404,86 +489,4 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
             inner_io,
         )
     })
-}
-
-fn report_seed_summary<I: CliIo>(
-    global: &GlobalOptions,
-    summary: &SeedRunSummary,
-    io: &mut I,
-) -> Result<(), CliError> {
-    let purged = summary.report.documents_skipped_purged;
-    let synced = summary
-        .root_docs_total
-        .saturating_sub(summary.report.root_documents_skipped_purged);
-    let purged_note = if purged > 0 {
-        format!(" Skipped {purged} permanently deleted.")
-    } else {
-        String::new()
-    };
-    io.write_stdout_line(&printable(&format!(
-        "Synced {synced} Continuity documents to your {} account.{purged_note}",
-        api_label(global)
-    )))?;
-
-    if let Some(ref roster) = summary.report.roster {
-        io.write_stdout_line(&printable(&format!(
-            "Seeded {} roster members in {}.",
-            roster.members,
-            plural(roster.groups, "group", None)
-        )))?;
-    }
-
-    let seeded_folders = summary.report.folders_created + summary.report.folders_existing;
-    if seeded_folders > 0 {
-        let mut parts = vec![plural(summary.report.folder_notes_seeded, "note", None)];
-        if summary.report.folder_files_seeded > 0 {
-            parts.push(plural(summary.report.folder_files_seeded, "file", None));
-        }
-        if summary.report.folder_calendars_seeded > 0 {
-            parts.push(plural(
-                summary.report.folder_calendars_seeded,
-                "calendar",
-                None,
-            ));
-        }
-        if summary.report.roster.is_some() {
-            parts.push(plural(
-                summary.report.grants_created,
-                "new group grant",
-                None,
-            ));
-            parts.push(plural(
-                summary.additions.note_additions,
-                "new member line",
-                None,
-            ));
-            parts.push(plural(
-                summary.additions.file_edits,
-                "new member edit",
-                None,
-            ));
-        }
-        let joined = match parts.as_slice() {
-            [] => String::new(),
-            [only] => only.clone(),
-            [init @ .., last] => format!("{}, and {last}", init.join(", ")),
-        };
-        io.write_stdout_line(&printable(&format!(
-            "Seeded {} with {joined}.",
-            plural(seeded_folders, "folder", None)
-        )))?;
-    }
-    if summary.additions.moved_docs > 0 {
-        io.write_stdout_line(&printable(&format!(
-            "Skipped member additions for {} moved out of the seeded folder; only that folder is shared.",
-            plural(summary.additions.moved_docs, "document", None)
-        )))?;
-    }
-    if summary.report.folders_left > 0 {
-        io.write_stdout_line(&printable(&format!(
-            "Left {} you moved out of the root unchanged.",
-            plural(summary.report.folders_left, "seeded folder", None)
-        )))?;
-    }
-    Ok(())
 }

@@ -45,6 +45,7 @@ fn roster_profile_document(
         ("isSelf", "0".to_owned()),
     ];
     SeedDocument {
+        id: None,
         key: format!("roster-profile/{}", member.contact_id),
         kind: "contact".to_owned(),
         text: None,
@@ -52,7 +53,9 @@ fn roster_profile_document(
             fields.map(|(key, value)| (key.to_owned(), value)).to_vec(),
         )),
         rows: None,
+        row_ids: Vec::new(),
         attachments: Vec::new(),
+        favorite: false,
         relative_dates: None,
     }
 }

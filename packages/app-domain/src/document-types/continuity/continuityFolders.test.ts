@@ -32,7 +32,7 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
   expect(
     continuityFolders(
       {
-        schemaVersion: 8,
+        schemaVersion: 9,
         identitySeedPhrase: "phrase",
         folders: [
           { name: "Empty" },
@@ -116,52 +116,55 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
       ],
       calendars: [
         {
-          key: "folder/1/calendar/0",
-          kind: "calendar",
-          fields: {
-            calendarName: "Family",
-            color: "teal",
-            description: "",
-            timeZone: "America/Los_Angeles",
-          },
-          relativeDates: {
-            rowKeys: ["startDate", "endDate"],
-            seedTagBasis: {
-              events: [
-                {
-                  title: "Check-in",
-                  start: { kind: "offsetDays", days: 0 },
-                  allDay: true,
-                },
-              ],
-              fields: {
-                calendarName: "Family",
-                color: "teal",
-                description: "",
-                timeZone: "America/Los_Angeles",
-              },
-              key: "folder/1/calendar/0",
-              kind: "calendar",
-            },
-          },
-          rows: [
-            {
-              allDay: "true",
-              endDate: "2026-12-01",
-              endTime: "",
-              exdates: "",
-              location: "",
-              notes: "",
-              repeat: "",
-              repeatInterval: "",
-              repeatUntil: "",
-              startDate: "2026-12-01",
-              startTime: "",
+          document: {
+            key: "folder/1/calendar/0",
+            kind: "calendar",
+            fields: {
+              calendarName: "Family",
+              color: "teal",
+              description: "",
               timeZone: "America/Los_Angeles",
-              title: "Check-in",
             },
-          ],
-          attachments: [],
+            relativeDates: {
+              rowKeys: ["startDate", "endDate", "exdates", "repeatUntil"],
+              seedTagBasis: {
+                events: [
+                  {
+                    title: "Check-in",
+                    start: { kind: "offsetDays", days: 0 },
+                    allDay: true,
+                  },
+                ],
+                fields: {
+                  calendarName: "Family",
+                  color: "teal",
+                  description: "",
+                  timeZone: "America/Los_Angeles",
+                },
+                key: "folder/1/calendar/0",
+                kind: "calendar",
+              },
+            },
+            rows: [
+              {
+                allDay: "true",
+                endDate: "2026-12-01",
+                endTime: "",
+                exdates: "",
+                location: "",
+                notes: "",
+                repeat: "",
+                repeatInterval: "",
+                repeatUntil: "",
+                startDate: "2026-12-01",
+                startTime: "",
+                timeZone: "America/Los_Angeles",
+                title: "Check-in",
+              },
+            ],
+            attachments: [],
+          },
+          additions: [],
         },
       ],
       folders: [],
@@ -171,7 +174,7 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
 
 test("nested folders carry hierarchical document keys", () => {
   const [family] = continuityFolders({
-    schemaVersion: 8,
+    schemaVersion: 9,
     identitySeedPhrase: "phrase",
     folders: [
       {
@@ -211,7 +214,7 @@ test("nested folders carry hierarchical document keys", () => {
 
 test("a folder file keeps each member's additions apart from the owner's document", () => {
   const [folder] = continuityFolders({
-    schemaVersion: 8,
+    schemaVersion: 9,
     identitySeedPhrase: "phrase",
     folders: [
       {

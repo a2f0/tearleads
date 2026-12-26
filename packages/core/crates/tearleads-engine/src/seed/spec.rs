@@ -1,18 +1,16 @@
-//! Continuity schema v8 dataset types, manifest verification, and
+//! Continuity schema v9 dataset types, manifest verification, and
 //! target-neutral [`SeedAssetSource`] trait (no `std::fs` dependency so both
 //! `wasm32` browsers and native CLI hosts share one asset loader).
 
-use tearleads_core::canonical::StringSet;
 use zeroize::Zeroizing;
 
 use super::SeedError;
-use super::deterministic::{seed_digest_bytes, seed_digest_str};
+use super::deterministic::seed_digest_bytes;
 use super::ordered_json::{OrderedFields, OrderedJson};
-use super::spec_decode::{decode_seed_spec, parse_manifest_entries};
-use super::validate::{is_valid_asset_name, validate_seed_spec_json};
+pub use super::spec_load::{load_continuity_assets, parse_seed_spec_json, verify_and_read_asset};
 
 /// Supported Continuity seed specification schema version.
-pub const CONTINUITY_SCHEMA_VERSION: u32 = 8;
+pub const CONTINUITY_SCHEMA_VERSION: u32 = 9;
 
 /// Target-neutral byte reader for Continuity genesis assets (`manifest.json`,
 /// `tearleads/seed.json`, `tearleads/expectations.json`, and fixture files).
@@ -92,7 +90,7 @@ pub struct SeedManifestEntry {
 /// Verified Continuity assets returned by [`load_continuity_assets`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedContinuityAssets {
-    /// Parsed and validated schema-v8 seed specification.
+    /// Parsed and validated schema-v9 seed specification.
     pub spec: SeedSpec,
     /// Verified manifest entries used to validate subsequent attachment reads.
     pub manifest_entries: Vec<SeedManifestEntry>,
@@ -135,6 +133,8 @@ pub struct SeedContact {
     pub id: String,
     /// Optional contact portrait avatar.
     pub avatar: Option<SeedContactAvatar>,
+    /// Additional contact gallery photos stored in `contact-photos:<item>`.
+    pub photos: Vec<SeedContactAvatar>,
     /// Contact structured fields in original JSON key order.
     pub fields: OrderedFields,
     /// Optional contact rows (e.g. `postalAddress`), each preserving key order.
@@ -144,8 +144,14 @@ pub struct SeedContact {
 /// Declarative Continuity note entry (`SeedNote`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeedNote {
+    /// Optional symbolic ID for multi-folder linking and favorites.
+    pub id: Option<String>,
     /// Full note body text (title derived from first non-empty line).
     pub text: String,
+    /// Optional unslotted attachments on the note.
+    pub attachments: Vec<SeedAttachment>,
+    /// Whether this note is pinned as a favorite.
+    pub favorite: bool,
 }
 
 /// Declarative Continuity attachment entry (`SeedAttachment`).
@@ -164,6 +170,8 @@ pub struct SeedAttachment {
 /// Declarative non-note document entry (`SeedFile`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeedFile {
+    /// Optional symbolic ID for multi-folder linking and primary documents.
+    pub id: Option<String>,
     /// Registered non-note document kind.
     pub kind: String,
     /// Optional structured fields in original JSON key order.
@@ -174,6 +182,8 @@ pub struct SeedFile {
     pub rows: Option<Vec<OrderedFields>>,
     /// Optional plain-text body (allowed only for `TEXT_KINDS`, e.g. `json_file`).
     pub text: Option<String>,
+    /// Whether this file is pinned as a favorite.
+    pub favorite: bool,
 }
 
 /// Declarative organization group (`SeedGroup`).
@@ -197,10 +207,16 @@ pub struct SeedNoteAddition {
 /// Folder note (`SeedFolderNote`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeedFolderNote {
+    /// Optional symbolic ID for multi-folder linking and favorites.
+    pub id: Option<String>,
     /// Owner's initial note text.
     pub text: String,
     /// Subsequent member additions in order.
     pub additions: Vec<SeedNoteAddition>,
+    /// Optional unslotted attachments on the note.
+    pub attachments: Vec<SeedAttachment>,
+    /// Whether this note is pinned as a favorite.
+    pub favorite: bool,
 }
 
 /// Collaborative structured field/row addition to a folder file (`SeedFileAddition`).
@@ -299,8 +315,21 @@ pub struct SeedCalendarEvent {
     pub repeat: Option<String>,
     /// Optional recurrence interval (`1..=999`).
     pub repeat_interval: Option<u32>,
+    /// Relative exception dates excluded from a repeating series.
+    pub exdates: Vec<SeedCalendarDateSpec>,
+    /// Relative end date for a repeating series.
+    pub repeat_until: Option<SeedCalendarDateSpec>,
     /// Raw `OrderedJson` event object preserved for bit-exact `continuitySeedTag`.
     pub raw_json: OrderedJson,
+}
+
+/// Collaborative calendar events added by a group member (`SeedCalendarAddition`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeedCalendarAddition {
+    /// Author's Continuity contact ID.
+    pub author: String,
+    /// Events appended under the member's account.
+    pub events: Vec<SeedCalendarEvent>,
 }
 
 /// Declarative calendar document (`SeedCalendar`).
@@ -316,6 +345,8 @@ pub struct SeedCalendar {
     pub time_zone: String,
     /// Non-empty list of declarative events.
     pub events: Vec<SeedCalendarEvent>,
+    /// Optional member additions in order.
+    pub additions: Vec<SeedCalendarAddition>,
 }
 
 /// Declarative folder under the account root or a parent folder (`SeedFolder`).
@@ -323,6 +354,10 @@ pub struct SeedCalendar {
 pub struct SeedFolder {
     /// Plain folder name (trimmed, non-empty, no `'/'`).
     pub name: String,
+    /// Optional Tearleads theme icon ID (`theme:<icon-name>`).
+    pub icon: Option<String>,
+    /// Whether this folder is pinned as a favorite.
+    pub favorite: bool,
     /// Explicit group grants.
     pub grants: Vec<SeedFolderGrant>,
     /// Folder notes.
@@ -331,17 +366,62 @@ pub struct SeedFolder {
     pub files: Vec<SeedFolderFile>,
     /// Folder calendars.
     pub calendars: Vec<SeedCalendar>,
+    /// Symbolic IDs of documents/contacts linked into this folder.
+    pub linked_documents: Vec<String>,
+    /// Symbolic ID of the folder's primary document (`ContactContainerView`, etc.).
+    pub primary_document: Option<String>,
     /// Nested child folders inheriting ancestor grants.
     pub folders: Vec<Self>,
 }
 
-/// Top-level Continuity schema-v8 seed specification (`SeedSpec`).
+/// Soft-deleted documents placed in the organization's Trash system container.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SeedTrash {
+    /// Trashed notes.
+    pub notes: Vec<SeedNote>,
+    /// Trashed files.
+    pub files: Vec<SeedFile>,
+}
+
+/// A folder shared inbound by an external peer organization.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeedExternalShareFolder {
+    /// Folder display name.
+    pub name: String,
+    /// Optional theme icon ID.
+    pub icon: Option<String>,
+    /// Access level granted to the owner (`read` or `write`).
+    pub access: SeedFolderAccess,
+    /// Notes created inside the peer folder.
+    pub notes: Vec<SeedNote>,
+    /// Files created inside the peer folder.
+    pub files: Vec<SeedFile>,
+    /// Calendars created inside the peer folder.
+    pub calendars: Vec<SeedCalendar>,
+}
+
+/// An external peer organization sharing folders inbound with the owner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeedExternalShare {
+    /// Contact ID of the peer who owns this organization.
+    pub owner: String,
+    /// Display name written to the peer's `organization_profile`.
+    pub organization_name: String,
+    /// Shared folders created under the peer's root.
+    pub folders: Vec<SeedExternalShareFolder>,
+}
+
+/// Top-level Continuity schema-v9 seed specification (`SeedSpec`).
 #[derive(Clone, PartialEq)]
 pub struct SeedSpec {
-    /// Must be `8`.
+    /// Must be `9`.
     pub schema_version: u32,
     /// Identity BIP-39 seed phrase for the seeded account (zeroized on drop).
     pub identity_seed_phrase: Zeroizing<String>,
+    /// Optional display name written to the owner's `organization_profile`.
+    pub organization_name: Option<String>,
+    /// Optional owner self-contact seeded into Contacts as `isSelf: "1"`.
+    pub owner: Option<SeedContact>,
     /// Top-level contacts seeded into the Contacts system container.
     pub contacts: Vec<SeedContact>,
     /// Top-level notes seeded into the personal root.
@@ -352,6 +432,10 @@ pub struct SeedSpec {
     pub groups: Vec<SeedGroup>,
     /// Top-level folders created under the personal root.
     pub folders: Vec<SeedFolder>,
+    /// Optional soft-deleted items placed in Trash.
+    pub trash: Option<SeedTrash>,
+    /// Optional external peer organizations sharing folders inbound with the owner.
+    pub external_shares: Vec<SeedExternalShare>,
 }
 
 impl std::fmt::Debug for SeedSpec {
@@ -359,123 +443,15 @@ impl std::fmt::Debug for SeedSpec {
         f.debug_struct("SeedSpec")
             .field("schema_version", &self.schema_version)
             .field("identity_seed_phrase", &"<redacted>")
+            .field("organization_name", &self.organization_name)
+            .field("owner", &self.owner)
             .field("contacts", &self.contacts)
             .field("notes", &self.notes)
             .field("files", &self.files)
             .field("groups", &self.groups)
             .field("folders", &self.folders)
+            .field("trash", &self.trash)
+            .field("external_shares", &self.external_shares)
             .finish()
     }
-}
-
-/// Parses and validates a Continuity schema-v8 `seed.json` UTF-8 string.
-///
-/// # Errors
-/// Returns [`SeedError::InvalidSpec`] on malformed JSON or any schema/semantic violation.
-pub fn parse_seed_spec_json(json_str: &str) -> Result<SeedSpec, SeedError> {
-    let parsed = OrderedJson::parse(json_str)?;
-    validate_seed_spec_json(&parsed)?;
-    decode_seed_spec(&parsed)
-}
-
-/// Loads and verifies `manifest.json`, `tearleads/seed.json`, referenced
-/// attachment digests, and `tearleads/expectations.json` from `source`,
-/// matching `loadContinuityAssetsFromReader` in `continuityAssets.ts`.
-///
-/// # Errors
-/// Returns [`SeedError::Asset`] or [`SeedError::InvalidSpec`] if any manifest
-/// entry is missing, duplicated, size-mismatched, hash-mismatched, or invalid.
-pub fn load_continuity_assets<A: SeedAssetSource + ?Sized>(
-    source: &mut A,
-) -> Result<LoadedContinuityAssets, SeedError> {
-    let manifest_bytes = source.read_path("manifest.json")?;
-    let manifest_text = std::str::from_utf8(&manifest_bytes)
-        .map_err(|err| SeedError::Asset(format!("Invalid UTF-8 in manifest.json: {err}")))?;
-    let manifest_json = OrderedJson::parse(manifest_text)?;
-    let manifest_entries = parse_manifest_entries(&manifest_json)?;
-
-    let seed_bytes = verify_and_read_asset(source, &manifest_entries, "seed.json")?;
-    let seed_text = std::str::from_utf8(&seed_bytes)
-        .map_err(|err| SeedError::InvalidSpec(format!("Invalid UTF-8 in seed.json: {err}")))?;
-    let spec = parse_seed_spec_json(seed_text)?;
-
-    // Preserve exact TS insertion order & scope for `datasetSha256` parity.
-    let mut seen_names = StringSet::new();
-    let mut ordered_names = Vec::new();
-    let mut push_name = |name: &str| {
-        if seen_names.insert(name.to_owned()) {
-            ordered_names.push(name.to_owned());
-        }
-    };
-    for contact in &spec.contacts {
-        if let Some(ref avatar) = contact.avatar {
-            push_name(&avatar.file);
-        }
-    }
-    for file in &spec.files {
-        for att in &file.attachments {
-            push_name(&att.file);
-        }
-    }
-    for folder in &spec.folders {
-        for folder_file in &folder.files {
-            for att in &folder_file.file.attachments {
-                push_name(&att.file);
-            }
-        }
-    }
-
-    let seed_sha256 = seed_digest_bytes(&seed_bytes);
-    let mut digests = Vec::with_capacity(1 + ordered_names.len());
-    digests.push(OrderedJson::String(seed_sha256.clone()));
-    for name in &ordered_names {
-        let bytes = verify_and_read_asset(source, &manifest_entries, name)?;
-        digests.push(OrderedJson::String(seed_digest_bytes(&bytes)));
-    }
-    let expectations_bytes = verify_and_read_asset(source, &manifest_entries, "expectations.json")?;
-
-    Ok(LoadedContinuityAssets {
-        spec,
-        manifest_entries,
-        seed_sha256,
-        dataset_sha256: seed_digest_str(&OrderedJson::Array(digests).to_json_string()),
-        expectations_sha256: seed_digest_bytes(&expectations_bytes),
-    })
-}
-
-/// Reads and verifies `tearleads/<name>` against `manifest_entries`.
-///
-/// # Errors
-/// Returns [`SeedError::Asset`] on invalid filename, missing/duplicate manifest
-/// entry, byte length mismatch, or SHA-256 mismatch.
-pub fn verify_and_read_asset<A: SeedAssetSource + ?Sized>(
-    source: &mut A,
-    manifest_entries: &[SeedManifestEntry],
-    name: &str,
-) -> Result<Vec<u8>, SeedError> {
-    if !is_valid_asset_name(name) {
-        return Err(SeedError::Asset(format!("Invalid seed asset name: {name}")));
-    }
-    let target_path = format!("tearleads/{name}");
-    let matching: Vec<&SeedManifestEntry> = manifest_entries
-        .iter()
-        .filter(|entry| entry.path == target_path)
-        .collect();
-    let Some(entry) = matching.first() else {
-        return Err(SeedError::Asset(format!(
-            "Continuity manifest mismatch: {name}"
-        )));
-    };
-    if matching.len() != 1 {
-        return Err(SeedError::Asset(format!(
-            "Continuity manifest mismatch: {name}"
-        )));
-    }
-    let bytes = source.read_path(&target_path)?;
-    if entry.bytes != (bytes.len() as u64) || entry.sha256 != seed_digest_bytes(&bytes) {
-        return Err(SeedError::Asset(format!(
-            "Continuity manifest mismatch: {name}"
-        )));
-    }
-    Ok(bytes)
 }

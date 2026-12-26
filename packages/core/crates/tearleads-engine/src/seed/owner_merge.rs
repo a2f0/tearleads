@@ -1,0 +1,275 @@
+//! Content-addressed owner self-contact row & attachment merge helpers
+//! backed by synced Loro `content` markers (`seededOwnerRows`,
+//! `seededOwnerSlots`) so user edits, deletions, and fixture reorderings
+//! survive across `seed_tag` updates and across devices (including `--ephemeral`).
+
+use loro::{LoroDoc, LoroValue, ValueOrContainer};
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
+use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::{StringMap, StringSet};
+
+use crate::crdt::document_shape::{
+    DOCUMENT_CONTENT_MAP_KEY, DocumentAttachment, DocumentRowAttribution, add_document_attachments,
+    list_document_attachments, list_document_rows, read_raw_structured_fields, upsert_document_row,
+    write_seed_tag, write_structured_fields,
+};
+use crate::crdt::{
+    EngineCrdtError, encode_base64, encode_version_vector, export_full_history_snapshot,
+};
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+
+use super::SeedError;
+use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid, seed_digest_str};
+use super::documents::{AVATAR_PHOTO_FIELD, PreparedAttachment, SeedDocument};
+use super::ordered_json::{OrderedFields, OrderedJson};
+
+/// Loro `content` map key storing the sorted JSON array of owner contact field
+/// names previously seeded onto this self-contact.
+pub(super) const OWNER_SEEDED_FIELDS_KEY: &str = "seededOwnerFields";
+
+/// Loro `content` map key storing the sorted JSON array of content-derived
+/// owner contact row IDs previously seeded onto this self-contact.
+pub(super) const OWNER_SEEDED_ROWS_KEY: &str = "seededOwnerRows";
+
+/// Loro `content` map key storing the sorted JSON array of attachment slot IDs
+/// previously seeded onto this self-contact.
+pub(super) const OWNER_SEEDED_SLOTS_KEY: &str = "seededOwnerSlots";
+
+/// Derives a deterministic content-addressed row UUID for a Continuity owner
+/// contact row so inserting or reordering fixture rows never collides with or
+/// overwrites an existing row ID.
+///
+/// # Errors
+/// Returns [`SeedError`] if deterministic UUID derivation fails.
+pub(super) fn owner_seed_row_id(
+    signing_private_key: &[u8],
+    local_id: &str,
+    row: &OrderedFields,
+) -> Result<String, SeedError> {
+    let entries: Vec<(String, OrderedJson)> = row
+        .to_string_map()
+        .into_iter()
+        .map(|(k, v)| (k, OrderedJson::String(v)))
+        .collect();
+    let digest = seed_digest_str(&OrderedJson::Object(entries).to_json_string());
+    derive_seed_uuid(
+        signing_private_key,
+        CONTINUITY_NAMESPACE,
+        &format!("{local_id}/owner-row/{digest}"),
+    )
+}
+
+/// Reads a synced JSON-encoded string set from the Loro `content` map.
+pub(super) fn read_owner_seeded_set(doc: &LoroDoc, key: &str) -> StringSet {
+    let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
+    let Some(ValueOrContainer::Value(LoroValue::String(raw))) = content.get(key) else {
+        return StringSet::new();
+    };
+    serde_json::from_str::<Vec<String>>(raw.as_str())
+        .map(StringSet::from_iter)
+        .unwrap_or_default()
+}
+
+/// Writes a sorted JSON-encoded string set into the Loro `content` map.
+pub(super) fn write_owner_seeded_set(
+    doc: &LoroDoc,
+    key: &str,
+    values: &StringSet,
+) -> Result<(), SeedError> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let items: Vec<&str> = values.iter().map(String::as_str).collect();
+    let encoded = serde_json::to_string(&items)
+        .map_err(|err| SeedError::InvalidSpec(format!("encode {key}: {err}")))?;
+    doc.get_map(DOCUMENT_CONTENT_MAP_KEY)
+        .insert(key, encoded.as_str())
+        .map_err(EngineCrdtError::from)?;
+    Ok(())
+}
+
+/// Records the initial seeded field keys, row IDs, and attachment slots on a
+/// freshly built owner self-contact Loro document so future merges across any
+/// device respect subsequent user edits, clears, or removals.
+pub(super) fn record_initial_owner_seeded_markers(
+    doc: &LoroDoc,
+    field_keys: &[String],
+    row_ids: &[String],
+    slot_ids: &[String],
+) -> Result<(), SeedError> {
+    let fields = StringSet::from_iter(field_keys.iter().cloned());
+    let rows = StringSet::from_iter(row_ids.iter().cloned());
+    let slots = StringSet::from_iter(slot_ids.iter().cloned());
+    write_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY, &fields)?;
+    write_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY, &rows)?;
+    write_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY, &slots)?;
+    Ok(())
+}
+
+/// Merges `spec.owner` attachments, fields, rows, and `seedTag` into `doc` in
+/// place without clobbering user edits, cleared fields, deleted rows, or
+/// removed photos (backed by synced `seededOwnerFields`, `seededOwnerRows`,
+/// and `seededOwnerSlots` sets).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_owner_merge_to_loro_doc(
+    doc: &LoroDoc,
+    doc_with_avatar: &SeedDocument,
+    prepared: &[PreparedAttachment],
+    skipped_slots: &StringSet,
+    seed_tag: &str,
+    local_id: &str,
+    signing_private_key: &[u8],
+    writer_user_id: &str,
+    timestamp_iso: &str,
+) -> Result<(), SeedError> {
+    // Merge attachments first so `avatarPhotoSlotId` is only populated when
+    // its target slot is actually live on the document after the merge.
+    let mut seeded_slots = read_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY);
+    let mut live_slots: StringSet = list_document_attachments(doc)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect();
+    let mut missing_intents = Vec::new();
+    for p in prepared {
+        let slot = p.intent.slot_id.as_str();
+        if seeded_slots.contains(slot) || live_slots.contains(slot) || skipped_slots.contains(slot)
+        {
+            seeded_slots.insert(slot.to_owned());
+            continue;
+        }
+        missing_intents.push(p.intent.clone());
+        live_slots.insert(slot.to_owned());
+        seeded_slots.insert(slot.to_owned());
+    }
+    if !missing_intents.is_empty() {
+        let intents: Vec<DocumentAttachment> = missing_intents;
+        add_document_attachments(doc, &intents)?;
+    }
+
+    let mut seeded_fields = read_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY);
+    if let Some(ref fields) = doc_with_avatar.fields {
+        let existing_fields = read_raw_structured_fields(doc);
+        let mut patch = StringMap::new();
+        for (k, v) in fields.iter() {
+            let current = match existing_fields.get(k) {
+                Some(tearleads_client::projectors::RawFieldValue::String(s)) => s.trim(),
+                _ => "",
+            };
+            if k != "isSelf" && seeded_fields.contains(k) {
+                continue;
+            }
+            if k == AVATAR_PHOTO_FIELD && !live_slots.contains(v) {
+                seeded_fields.insert(k.to_owned());
+                continue;
+            }
+            let should_fill =
+                k == "isSelf" || current.is_empty() || (k == "firstName" && current == "You");
+            if should_fill && current != v {
+                patch.insert(k.to_owned(), Some(v.to_owned()));
+            }
+            seeded_fields.insert(k.to_owned());
+        }
+        if !patch.is_empty() {
+            write_structured_fields(doc, &patch)?;
+        }
+    }
+
+    let mut seeded_rows = read_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY);
+    if let Some(ref rows) = doc_with_avatar.rows {
+        let existing_rows = list_document_rows(doc);
+        let mut existing_ids: StringSet = existing_rows.iter().map(|r| r.id.clone()).collect();
+        let attr = DocumentRowAttribution {
+            user_id: writer_user_id.to_owned(),
+            at: timestamp_iso.to_owned(),
+        };
+        for row in rows {
+            let row_id = owner_seed_row_id(signing_private_key, local_id, row)?;
+            if seeded_rows.contains(row_id.as_str()) {
+                continue;
+            }
+            let row_map = row.to_string_map();
+            if existing_ids.contains(row_id.as_str())
+                || existing_rows.iter().any(|r| r.fields == row_map)
+            {
+                seeded_rows.insert(row_id);
+                continue;
+            }
+            upsert_document_row(doc, &row_id, &row_map, &attr)?;
+            existing_ids.insert(row_id.clone());
+            seeded_rows.insert(row_id);
+        }
+    }
+
+    write_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY, &seeded_fields)?;
+    write_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY, &seeded_rows)?;
+    write_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY, &seeded_slots)?;
+    write_seed_tag(doc, seed_tag)?;
+    Ok(())
+}
+
+/// Persists checkpoint, document row metadata, and materialized projections
+/// for an online-merged or remote-pulled owner self-contact.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    existing: &DocumentRecord,
+    local_id: &str,
+    document_id: &str,
+    contacts_container_id: &str,
+    organization_id: &str,
+    doc: &LoroDoc,
+    expected_rev: Option<&str>,
+    manifest_hash: Option<&str>,
+    timestamp_iso: &str,
+) -> Result<(), SeedError> {
+    let snapshot_b64 = encode_base64(&export_full_history_snapshot(doc)?);
+    let end_vv = encode_version_vector(doc);
+    let next_rev = expected_rev.map_or_else(
+        || "seed-owner-merge".to_owned(),
+        |p| format!("{p}+owner-seed"),
+    );
+    run_in_savepoint(storage, "seed_persist_owner_merge_online", |tx| {
+        if !save_history_checkpoint_cas(
+            tx,
+            &DocumentHistoryCheckpoint {
+                app_kind: "documents".to_owned(),
+                local_id: local_id.to_owned(),
+                snapshot: snapshot_b64.clone(),
+                end_version_vector: end_vv.clone(),
+                revision: next_rev.clone(),
+                updated_at: timestamp_iso.to_owned(),
+            },
+            expected_rev,
+        )? {
+            return Err(RepoError::Conflict(format!(
+                "checkpoint CAS conflict persisting merged owner self-contact {local_id}"
+            )));
+        }
+        // Re-read inside the savepoint to keep `committed_version`/`last_commit_lsn`.
+        let mut next_row =
+            get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
+        next_row.snapshot_end_version.clone_from(&end_vv);
+        next_row.pending_base_version = Some(end_vv.clone());
+        next_row.access_state_hash = manifest_hash
+            .map(str::to_owned)
+            .or(next_row.access_state_hash);
+        timestamp_iso.clone_into(&mut next_row.updated_at);
+        upsert_document(tx, &next_row)?;
+        let _ = materialize_document_projections(
+            tx,
+            doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: Some(document_id),
+                container_id: Some(contacts_container_id),
+                organization_id: Some(organization_id),
+                icon: None,
+                updated_at: timestamp_iso,
+            },
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}

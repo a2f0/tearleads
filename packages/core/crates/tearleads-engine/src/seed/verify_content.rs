@@ -7,7 +7,6 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use loro::{
     Container, ContainerID, ContainerType, LoroDoc, LoroValue, TextDelta, ValueOrContainer,
 };
-use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
 
 use crate::crdt::document_shape::{
@@ -17,7 +16,10 @@ use crate::crdt::document_shape::{
 };
 
 use super::SeedError;
-use super::documents::{PreparedAttachment, SeedDocument, continuity_seed_tag};
+use super::documents::{
+    OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument, continuity_seed_tag,
+};
+use super::documents_prepare::row_fields_match;
 use super::ordered_json::OrderedFields;
 
 /// Verifies that `doc` has ONLY allowed Tearleads Loro root containers
@@ -181,10 +183,11 @@ pub fn stored_seed_rows_match(
     doc: &LoroDoc,
     writer_user_id: &str,
 ) -> bool {
-    stored_seed_rows_match_with_relative_keys(expected, &[], doc, writer_user_id)
+    stored_seed_rows_match_with_relative_keys("", expected, &[], doc, writer_user_id)
 }
 
 fn stored_seed_rows_match_with_relative_keys(
+    doc_kind: &str,
     expected: &[OrderedFields],
     relative_row_keys: &[String],
     doc: &LoroDoc,
@@ -246,7 +249,7 @@ fn stored_seed_rows_match_with_relative_keys(
             return false;
         }
         let expected_map = exp_fields.to_string_map();
-        if !row_fields_match(&actual_fields, &expected_map, relative_row_keys) {
+        if !row_fields_match(doc_kind, &actual_fields, &expected_map, relative_row_keys) {
             return false;
         }
         let Some(visible) = projected_rows.get(index) else {
@@ -265,7 +268,7 @@ fn stored_seed_rows_match_with_relative_keys(
     true
 }
 
-fn is_canonical_utc_iso_timestamp(value: &str) -> bool {
+pub(super) fn is_canonical_utc_iso_timestamp(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 24
         || bytes.get(10) != Some(&b'T')
@@ -325,6 +328,14 @@ pub fn check_document_content_with_seed_tag(
     doc: &LoroDoc,
     writer_user_id: &str,
 ) -> Result<(), SeedError> {
+    if fixture.key == OWNER_SEED_DOCUMENT_KEY {
+        return super::verify_owner::check_owner_self_contact_content(
+            fixture,
+            expected_seed_tag,
+            prepared,
+            doc,
+        );
+    }
     check_seed_roots(&fixture.key, doc)?;
     check_stored_attachments(&fixture.key, prepared, doc)?;
 
@@ -335,19 +346,8 @@ pub fn check_document_content_with_seed_tag(
         )));
     }
 
-    // Reject formatting-only edits by checking `text.to_delta()` has no attributes.
     let expected_text = fixture.text.as_deref().unwrap_or("");
-    let delta = doc.get_text(DOCUMENT_TEXT_KEY).to_delta();
-    let delta_matches = if expected_text.is_empty() {
-        delta.is_empty()
-    } else {
-        matches!(
-            delta.as_slice(),
-            [TextDelta::Insert { insert, attributes }]
-                if insert == expected_text && attributes.as_ref().is_none_or(std::collections::HashMap::is_empty)
-        )
-    };
-    if !delta_matches {
+    if !text_delta_matches(expected_text, doc) {
         return Err(SeedError::VerificationFailed(format!(
             "Fixture content differs: {}",
             fixture.key
@@ -385,7 +385,13 @@ pub fn check_document_content_with_seed_tag(
         .relative_dates
         .as_ref()
         .map_or(&[][..], |r| r.row_keys.as_slice());
-    if !stored_seed_rows_match_with_relative_keys(expected_rows, rel_keys, doc, writer_user_id) {
+    if !stored_seed_rows_match_with_relative_keys(
+        &fixture.kind,
+        expected_rows,
+        rel_keys,
+        doc,
+        writer_user_id,
+    ) {
         return Err(SeedError::VerificationFailed(format!(
             "Fixture content differs: {}",
             fixture.key
@@ -429,7 +435,7 @@ pub fn check_document_content_with_seed_tag(
     Ok(())
 }
 
-fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
+pub(super) fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
     let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
     let mut entries = 0_usize;
     let mut kind_ok = false;
@@ -458,28 +464,16 @@ fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
     }
 }
 
-fn row_fields_match(
-    actual: &StringMap<String>,
-    expected: &StringMap<String>,
-    relative_row_keys: &[String],
-) -> bool {
-    if relative_row_keys.is_empty() {
-        return actual == expected;
+fn text_delta_matches(expected_text: &str, doc: &LoroDoc) -> bool {
+    let delta = doc.get_text(DOCUMENT_TEXT_KEY).to_delta();
+    if expected_text.is_empty() {
+        delta.is_empty()
+    } else {
+        matches!(
+            delta.as_slice(),
+            [TextDelta::Insert { insert, attributes }]
+                if insert == expected_text
+                    && attributes.as_ref().is_none_or(std::collections::HashMap::is_empty)
+        )
     }
-    if actual.len() != expected.len() {
-        return false;
-    }
-    for (k, exp_v) in expected {
-        let Some(act_v) = actual.get(k) else {
-            return false;
-        };
-        if relative_row_keys.iter().any(|rk| rk == k) {
-            if !is_valid_iso_calendar_date(act_v) {
-                return false;
-            }
-        } else if act_v != exp_v {
-            return false;
-        }
-    }
-    true
 }

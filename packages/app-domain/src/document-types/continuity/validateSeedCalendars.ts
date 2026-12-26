@@ -81,7 +81,7 @@ function validEventTiming(
 }
 
 function validEventRepeat(event: Record<string, unknown>): boolean {
-  const { repeat, repeatInterval } = event;
+  const { exdates, repeat, repeatInterval, repeatUntil } = event;
   if (
     repeat !== undefined &&
     (typeof repeat !== "string" ||
@@ -90,14 +90,32 @@ function validEventRepeat(event: Record<string, unknown>): boolean {
   ) {
     return false;
   }
-  if (repeatInterval === undefined) return true;
-  return (
-    repeat !== undefined &&
-    typeof repeatInterval === "number" &&
-    Number.isInteger(repeatInterval) &&
-    repeatInterval >= 1 &&
-    repeatInterval <= 999
-  );
+  if (
+    repeatInterval !== undefined &&
+    (repeat === undefined ||
+      typeof repeatInterval !== "number" ||
+      !Number.isInteger(repeatInterval) ||
+      repeatInterval < 1 ||
+      repeatInterval > 999)
+  ) {
+    return false;
+  }
+  if (
+    exdates !== undefined &&
+    (repeat === undefined ||
+      !Array.isArray(exdates) ||
+      exdates.length === 0 ||
+      !exdates.every(validDateSpec))
+  ) {
+    return false;
+  }
+  if (
+    repeatUntil !== undefined &&
+    (repeat === undefined || !validDateSpec(repeatUntil))
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function validEvent(value: unknown): boolean {
@@ -118,11 +136,25 @@ function validEvent(value: unknown): boolean {
   return validEventTiming(value, rawDuration ?? 0) && validEventRepeat(value);
 }
 
-export function validSeedCalendars(calendars: unknown): boolean {
+export function validSeedCalendars(
+  calendars: unknown,
+  authors: ReadonlySet<unknown> = new Set(),
+): boolean {
   return (
     optionalArray(calendars, (calendar) => {
       if (!record(calendar)) return false;
-      const { color, description, events, name, timeZone } = calendar;
+      const { additions, color, description, events, name, timeZone } =
+        calendar;
+      const additionsOk = optionalArray(additions, (addition) => {
+        if (!record(addition)) return false;
+        const { author, events: addedEvents } = addition;
+        return (
+          authors.has(author) &&
+          Array.isArray(addedEvents) &&
+          addedEvents.length > 0 &&
+          addedEvents.every(validEvent)
+        );
+      });
       return (
         nonEmptyString(name) &&
         (description === undefined || typeof description === "string") &&
@@ -132,7 +164,8 @@ export function validSeedCalendars(calendars: unknown): boolean {
         isValidIanaTimeZone(timeZone) &&
         Array.isArray(events) &&
         events.length > 0 &&
-        events.every(validEvent)
+        events.every(validEvent) &&
+        additionsOk
       );
     }) &&
     (!Array.isArray(calendars) ||

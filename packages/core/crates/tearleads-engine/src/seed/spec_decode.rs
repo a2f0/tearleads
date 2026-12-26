@@ -6,13 +6,13 @@ use zeroize::Zeroizing;
 use super::SeedError;
 use super::ordered_json::{OrderedFields, OrderedJson};
 use super::spec::{
-    CONTINUITY_SCHEMA_VERSION, SeedAttachment, SeedCalendar, SeedCalendarDateSpec,
-    SeedCalendarEvent, SeedContact, SeedContactAvatar, SeedFile, SeedFileAddition, SeedFolder,
-    SeedFolderAccess, SeedFolderFile, SeedFolderGrant, SeedFolderNote, SeedGroup,
-    SeedManifestEntry, SeedNote, SeedNoteAddition, SeedSpec,
+    CONTINUITY_SCHEMA_VERSION, SeedAttachment, SeedCalendar, SeedCalendarAddition,
+    SeedCalendarDateSpec, SeedCalendarEvent, SeedContact, SeedContactAvatar, SeedFile, SeedGroup,
+    SeedManifestEntry, SeedNote, SeedSpec, SeedTrash,
 };
+use super::spec_decode_folders::{decode_external_shares, decode_folder};
 
-fn decode_ordered_fields(value: &OrderedJson) -> Result<OrderedFields, SeedError> {
+pub(super) fn decode_ordered_fields(value: &OrderedJson) -> Result<OrderedFields, SeedError> {
     let entries = value
         .as_object()
         .ok_or_else(|| SeedError::InvalidSpec("expected string map object".to_owned()))?;
@@ -26,7 +26,7 @@ fn decode_ordered_fields(value: &OrderedJson) -> Result<OrderedFields, SeedError
     Ok(out)
 }
 
-fn decode_optional_rows(
+pub(super) fn decode_optional_rows(
     value: Option<&OrderedJson>,
 ) -> Result<Option<Vec<OrderedFields>>, SeedError> {
     let Some(arr_val) = value else {
@@ -66,7 +66,89 @@ fn decode_attachment(value: &OrderedJson) -> Result<SeedAttachment, SeedError> {
     })
 }
 
-fn decode_file(value: &OrderedJson) -> Result<SeedFile, SeedError> {
+pub(super) fn decode_attachments_opt(
+    value: Option<&OrderedJson>,
+) -> Result<Vec<SeedAttachment>, SeedError> {
+    let Some(att_arr) = value.and_then(OrderedJson::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut attachments = Vec::with_capacity(att_arr.len());
+    for att in att_arr {
+        attachments.push(decode_attachment(att)?);
+    }
+    Ok(attachments)
+}
+
+pub(super) fn decode_note(value: &OrderedJson) -> Result<SeedNote, SeedError> {
+    Ok(SeedNote {
+        id: value
+            .get("id")
+            .and_then(OrderedJson::as_str)
+            .map(str::to_owned),
+        text: value
+            .get("text")
+            .and_then(OrderedJson::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        attachments: decode_attachments_opt(value.get("attachments"))?,
+        favorite: value.get("favorite").and_then(OrderedJson::as_bool) == Some(true),
+    })
+}
+
+fn decode_contact(c: &OrderedJson) -> Result<SeedContact, SeedError> {
+    let id = c
+        .get("id")
+        .and_then(OrderedJson::as_str)
+        .ok_or_else(|| SeedError::InvalidSpec("contact missing id".to_owned()))?
+        .to_owned();
+    let avatar = c.get("avatar").map(|av| SeedContactAvatar {
+        file: av
+            .get("file")
+            .and_then(OrderedJson::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        mime_type: av
+            .get("mimeType")
+            .and_then(OrderedJson::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    });
+    let mut photos = Vec::new();
+    if let Some(arr) = c.get("photos").and_then(OrderedJson::as_array) {
+        for ph in arr {
+            photos.push(SeedContactAvatar {
+                file: ph
+                    .get("file")
+                    .and_then(OrderedJson::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                mime_type: ph
+                    .get("mimeType")
+                    .and_then(OrderedJson::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            });
+        }
+    }
+    let fields = decode_ordered_fields(
+        c.get("fields")
+            .ok_or_else(|| SeedError::InvalidSpec("contact missing fields".to_owned()))?,
+    )?;
+    let rows = decode_optional_rows(c.get("rows"))?;
+    Ok(SeedContact {
+        id,
+        avatar,
+        photos,
+        fields,
+        rows,
+    })
+}
+
+pub(super) fn decode_file(value: &OrderedJson) -> Result<SeedFile, SeedError> {
+    let id = value
+        .get("id")
+        .and_then(OrderedJson::as_str)
+        .map(str::to_owned);
     let kind = value
         .get("kind")
         .and_then(OrderedJson::as_str)
@@ -89,13 +171,64 @@ fn decode_file(value: &OrderedJson) -> Result<SeedFile, SeedError> {
         .get("text")
         .and_then(OrderedJson::as_str)
         .map(str::to_owned);
+    let favorite = value.get("favorite").and_then(OrderedJson::as_bool) == Some(true);
     Ok(SeedFile {
+        id,
         kind,
         fields,
         attachments,
         rows,
         text,
+        favorite,
     })
+}
+
+fn decode_date_spec(spec_obj: &OrderedJson) -> Result<SeedCalendarDateSpec, SeedError> {
+    let spec_kind = spec_obj
+        .get("kind")
+        .and_then(OrderedJson::as_str)
+        .ok_or_else(|| SeedError::InvalidSpec("calendar date spec missing kind".to_owned()))?;
+    let opt_month_offset = spec_obj
+        .get("monthOffset")
+        .and_then(OrderedJson::as_exact_i64)
+        .and_then(|n| i32::try_from(n).ok());
+    match spec_kind {
+        "offsetDays" => {
+            let days = spec_obj
+                .get("days")
+                .and_then(OrderedJson::as_exact_i64)
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or_else(|| SeedError::InvalidSpec("invalid offsetDays.days".to_owned()))?;
+            Ok(SeedCalendarDateSpec::OffsetDays { days })
+        }
+        "monthDay" => {
+            let day = spec_obj
+                .get("day")
+                .and_then(OrderedJson::as_exact_i64)
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| SeedError::InvalidSpec("invalid monthDay.day".to_owned()))?;
+            Ok(SeedCalendarDateSpec::MonthDay {
+                day,
+                month_offset: opt_month_offset,
+            })
+        }
+        "firstWeekdayOfMonth" => {
+            let weekday = spec_obj
+                .get("weekday")
+                .and_then(OrderedJson::as_exact_i64)
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| {
+                    SeedError::InvalidSpec("invalid firstWeekdayOfMonth.weekday".to_owned())
+                })?;
+            Ok(SeedCalendarDateSpec::FirstWeekdayOfMonth {
+                weekday,
+                month_offset: opt_month_offset,
+            })
+        }
+        other => Err(SeedError::InvalidSpec(format!(
+            "unsupported calendar date spec kind: {other}"
+        ))),
+    }
 }
 
 fn decode_calendar_event(value: &OrderedJson) -> Result<SeedCalendarEvent, SeedError> {
@@ -107,52 +240,16 @@ fn decode_calendar_event(value: &OrderedJson) -> Result<SeedCalendarEvent, SeedE
     let start_obj = value
         .get("start")
         .ok_or_else(|| SeedError::InvalidSpec("calendar event missing start".to_owned()))?;
-    let start_kind = start_obj
-        .get("kind")
-        .and_then(OrderedJson::as_str)
-        .ok_or_else(|| SeedError::InvalidSpec("calendar start missing kind".to_owned()))?;
-    let opt_month_offset = start_obj
-        .get("monthOffset")
-        .and_then(OrderedJson::as_exact_i64)
-        .and_then(|n| i32::try_from(n).ok());
-    let start = match start_kind {
-        "offsetDays" => {
-            let days = start_obj
-                .get("days")
-                .and_then(OrderedJson::as_exact_i64)
-                .and_then(|n| i32::try_from(n).ok())
-                .ok_or_else(|| SeedError::InvalidSpec("invalid offsetDays.days".to_owned()))?;
-            SeedCalendarDateSpec::OffsetDays { days }
+    let start = decode_date_spec(start_obj)?;
+    let mut exdates = Vec::new();
+    if let Some(ex_arr) = value.get("exdates").and_then(OrderedJson::as_array) {
+        for ex in ex_arr {
+            exdates.push(decode_date_spec(ex)?);
         }
-        "monthDay" => {
-            let day = start_obj
-                .get("day")
-                .and_then(OrderedJson::as_exact_i64)
-                .and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(|| SeedError::InvalidSpec("invalid monthDay.day".to_owned()))?;
-            SeedCalendarDateSpec::MonthDay {
-                day,
-                month_offset: opt_month_offset,
-            }
-        }
-        "firstWeekdayOfMonth" => {
-            let weekday = start_obj
-                .get("weekday")
-                .and_then(OrderedJson::as_exact_i64)
-                .and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(|| {
-                    SeedError::InvalidSpec("invalid firstWeekdayOfMonth.weekday".to_owned())
-                })?;
-            SeedCalendarDateSpec::FirstWeekdayOfMonth {
-                weekday,
-                month_offset: opt_month_offset,
-            }
-        }
-        other => {
-            return Err(SeedError::InvalidSpec(format!(
-                "unsupported calendar start kind: {other}"
-            )));
-        }
+    }
+    let repeat_until = match value.get("repeatUntil") {
+        Some(u) => Some(decode_date_spec(u)?),
+        None => None,
     };
     Ok(SeedCalendarEvent {
         title,
@@ -186,147 +283,70 @@ fn decode_calendar_event(value: &OrderedJson) -> Result<SeedCalendarEvent, SeedE
             .get("repeatInterval")
             .and_then(OrderedJson::as_exact_i64)
             .and_then(|n| u32::try_from(n).ok()),
+        exdates,
+        repeat_until,
         raw_json: value.clone(),
     })
 }
 
-fn decode_folder_notes(value: Option<&OrderedJson>) -> Result<Vec<SeedFolderNote>, SeedError> {
-    let mut notes = Vec::new();
-    let Some(arr) = value.and_then(OrderedJson::as_array) else {
-        return Ok(notes);
-    };
-    for n in arr {
-        let text = n
-            .get("text")
-            .and_then(OrderedJson::as_str)
-            .ok_or_else(|| SeedError::InvalidSpec("folder note missing text".to_owned()))?
-            .to_owned();
-        let mut additions = Vec::new();
-        if let Some(adds) = n.get("additions").and_then(OrderedJson::as_array) {
-            for add in adds {
-                additions.push(SeedNoteAddition {
-                    author: add
-                        .get("author")
-                        .and_then(OrderedJson::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    text: add
-                        .get("text")
-                        .and_then(OrderedJson::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                });
-            }
-        }
-        notes.push(SeedFolderNote { text, additions });
-    }
-    Ok(notes)
-}
-
-fn decode_folder_files(value: Option<&OrderedJson>) -> Result<Vec<SeedFolderFile>, SeedError> {
-    let mut files = Vec::new();
-    let Some(arr) = value.and_then(OrderedJson::as_array) else {
-        return Ok(files);
-    };
-    for f in arr {
-        let file = decode_file(f)?;
-        let mut additions = Vec::new();
-        if let Some(adds) = f.get("additions").and_then(OrderedJson::as_array) {
-            for add in adds {
-                additions.push(SeedFileAddition {
-                    author: add
-                        .get("author")
-                        .and_then(OrderedJson::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    fields: match add.get("fields") {
-                        Some(fld) => Some(decode_ordered_fields(fld)?),
-                        None => None,
-                    },
-                    rows: decode_optional_rows(add.get("rows"))?,
-                });
-            }
-        }
-        files.push(SeedFolderFile { file, additions });
-    }
-    Ok(files)
-}
-
-fn decode_folder(value: &OrderedJson) -> Result<SeedFolder, SeedError> {
-    let name = value
-        .get("name")
-        .and_then(OrderedJson::as_str)
-        .ok_or_else(|| SeedError::InvalidSpec("folder missing name".to_owned()))?
-        .to_owned();
-    let mut grants = Vec::new();
-    if let Some(arr) = value.get("grants").and_then(OrderedJson::as_array) {
-        for g in arr {
-            let group = g
-                .get("group")
-                .and_then(OrderedJson::as_str)
-                .ok_or_else(|| SeedError::InvalidSpec("grant missing group".to_owned()))?
-                .to_owned();
-            let access = match g.get("access").and_then(OrderedJson::as_str) {
-                Some("read") => SeedFolderAccess::Read,
-                Some("write") => SeedFolderAccess::Write,
-                _ => {
-                    return Err(SeedError::InvalidSpec(
-                        "invalid folder grant access".to_owned(),
-                    ));
-                }
-            };
-            grants.push(SeedFolderGrant { group, access });
-        }
-    }
-    let notes = decode_folder_notes(value.get("notes"))?;
-    let files = decode_folder_files(value.get("files"))?;
+pub(super) fn decode_calendars_opt(
+    value: Option<&OrderedJson>,
+) -> Result<Vec<SeedCalendar>, SeedError> {
     let mut calendars = Vec::new();
-    if let Some(arr) = value.get("calendars").and_then(OrderedJson::as_array) {
-        for c in arr {
-            let mut events = Vec::new();
-            if let Some(ev_arr) = c.get("events").and_then(OrderedJson::as_array) {
-                for ev in ev_arr {
-                    events.push(decode_calendar_event(ev)?);
-                }
+    let Some(arr) = value.and_then(OrderedJson::as_array) else {
+        return Ok(calendars);
+    };
+    for c in arr {
+        let mut events = Vec::new();
+        if let Some(ev_arr) = c.get("events").and_then(OrderedJson::as_array) {
+            for ev in ev_arr {
+                events.push(decode_calendar_event(ev)?);
             }
-            calendars.push(SeedCalendar {
-                name: c
-                    .get("name")
-                    .and_then(OrderedJson::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                description: c
-                    .get("description")
-                    .and_then(OrderedJson::as_str)
-                    .map(str::to_owned),
-                color: c
-                    .get("color")
-                    .and_then(OrderedJson::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                time_zone: c
-                    .get("timeZone")
-                    .and_then(OrderedJson::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                events,
-            });
         }
-    }
-    let mut folders = Vec::new();
-    if let Some(arr) = value.get("folders").and_then(OrderedJson::as_array) {
-        for child in arr {
-            folders.push(decode_folder(child)?);
+        let mut additions = Vec::new();
+        if let Some(add_arr) = c.get("additions").and_then(OrderedJson::as_array) {
+            for add in add_arr {
+                let mut add_events = Vec::new();
+                if let Some(ev_arr) = add.get("events").and_then(OrderedJson::as_array) {
+                    for ev in ev_arr {
+                        add_events.push(decode_calendar_event(ev)?);
+                    }
+                }
+                additions.push(SeedCalendarAddition {
+                    author: add
+                        .get("author")
+                        .and_then(OrderedJson::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    events: add_events,
+                });
+            }
         }
+        calendars.push(SeedCalendar {
+            name: c
+                .get("name")
+                .and_then(OrderedJson::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            description: c
+                .get("description")
+                .and_then(OrderedJson::as_str)
+                .map(str::to_owned),
+            color: c
+                .get("color")
+                .and_then(OrderedJson::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            time_zone: c
+                .get("timeZone")
+                .and_then(OrderedJson::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            events,
+            additions,
+        });
     }
-    Ok(SeedFolder {
-        name,
-        grants,
-        notes,
-        files,
-        calendars,
-        folders,
-    })
+    Ok(calendars)
 }
 
 pub(super) fn decode_seed_spec(root: &OrderedJson) -> Result<SeedSpec, SeedError> {
@@ -335,49 +355,24 @@ pub(super) fn decode_seed_spec(root: &OrderedJson) -> Result<SeedSpec, SeedError
         .and_then(OrderedJson::as_str)
         .ok_or_else(|| SeedError::InvalidSpec("missing identitySeedPhrase".to_owned()))?
         .to_owned();
+    let organization_name = root
+        .get("organizationName")
+        .and_then(OrderedJson::as_str)
+        .map(str::to_owned);
+    let owner = match root.get("owner") {
+        Some(o) => Some(decode_contact(o)?),
+        None => None,
+    };
     let mut contacts = Vec::new();
     if let Some(arr) = root.get("contacts").and_then(OrderedJson::as_array) {
         for c in arr {
-            let id = c
-                .get("id")
-                .and_then(OrderedJson::as_str)
-                .ok_or_else(|| SeedError::InvalidSpec("contact missing id".to_owned()))?
-                .to_owned();
-            let avatar = c.get("avatar").map(|av| SeedContactAvatar {
-                file: av
-                    .get("file")
-                    .and_then(OrderedJson::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                mime_type: av
-                    .get("mimeType")
-                    .and_then(OrderedJson::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-            });
-            let fields = decode_ordered_fields(
-                c.get("fields")
-                    .ok_or_else(|| SeedError::InvalidSpec("contact missing fields".to_owned()))?,
-            )?;
-            let rows = decode_optional_rows(c.get("rows"))?;
-            contacts.push(SeedContact {
-                id,
-                avatar,
-                fields,
-                rows,
-            });
+            contacts.push(decode_contact(c)?);
         }
     }
     let mut notes = Vec::new();
     if let Some(arr) = root.get("notes").and_then(OrderedJson::as_array) {
         for n in arr {
-            notes.push(SeedNote {
-                text: n
-                    .get("text")
-                    .and_then(OrderedJson::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-            });
+            notes.push(decode_note(n)?);
         }
     }
     let mut files = Vec::new();
@@ -415,14 +410,40 @@ pub(super) fn decode_seed_spec(root: &OrderedJson) -> Result<SeedSpec, SeedError
             folders.push(decode_folder(folder)?);
         }
     }
+    let trash = match root.get("trash") {
+        Some(t) => {
+            let mut t_notes = Vec::new();
+            if let Some(n_arr) = t.get("notes").and_then(OrderedJson::as_array) {
+                for n in n_arr {
+                    t_notes.push(decode_note(n)?);
+                }
+            }
+            let mut t_files = Vec::new();
+            if let Some(f_arr) = t.get("files").and_then(OrderedJson::as_array) {
+                for f in f_arr {
+                    t_files.push(decode_file(f)?);
+                }
+            }
+            Some(SeedTrash {
+                notes: t_notes,
+                files: t_files,
+            })
+        }
+        None => None,
+    };
+    let external_shares = decode_external_shares(root.get("externalShares"))?;
     Ok(SeedSpec {
         schema_version: CONTINUITY_SCHEMA_VERSION,
         identity_seed_phrase: Zeroizing::new(identity_seed_phrase),
+        organization_name,
+        owner,
         contacts,
         notes,
         files,
         groups,
         folders,
+        trash,
+        external_shares,
     })
 }
 

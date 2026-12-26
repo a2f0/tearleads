@@ -212,12 +212,15 @@ where
         return Ok(document_id);
     }
     let doc_spec = SeedDocument {
+        id: None,
         key: format!("refusal-note/{key}"),
         kind: "note".to_owned(),
         text: Some(text.to_owned()),
         fields: None,
         rows: None,
+        row_ids: Vec::new(),
         attachments: Vec::new(),
+        favorite: false,
         relative_dates: None,
     };
     let built = build_seeded_loro_document(&SeedDocumentBuildInput {

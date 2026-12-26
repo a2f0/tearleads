@@ -18,6 +18,7 @@ interface Detail {
   readonly title: string;
   readonly imageCount?: number;
   readonly hasRegistrationPdf?: boolean;
+  readonly hasTitlePdf?: boolean;
   readonly pageCount?: number;
   readonly attributeCount?: number;
   readonly rowCount?: number;
@@ -51,7 +52,11 @@ function expectedAttachmentCount(
   detail: Detail,
 ): number {
   if (kind === "vehicle") {
-    return (detail.imageCount ?? 0) + (detail.hasRegistrationPdf ? 1 : 0);
+    return (
+      (detail.imageCount ?? 0) +
+      (detail.hasRegistrationPdf ? 1 : 0) +
+      (detail.hasTitlePdf ? 1 : 0)
+    );
   }
   return detail.imageCount ?? 0;
 }
@@ -65,7 +70,7 @@ test("pinned Continuity yields all 25 document kinds with valid fields, rows, an
   const expected = JSON.parse(
     new TextDecoder().decode(await readAttachment("expectations.json")),
   );
-  const documents = continuityDocuments(spec);
+  const documents = continuityDocuments(spec, "2026-12-01");
   const folders = continuityFolders(spec, { referenceDate: "2026-12-01" });
   const flatFolders = flattenFolders(folders);
   const folderFiles = flatFolders.flatMap((folder) => folder.files);
@@ -73,7 +78,7 @@ test("pinned Continuity yields all 25 document kinds with valid fields, rows, an
     ...documents,
     ...flatFolders.flatMap((folder) => [
       ...folder.notes.map(({ document }) => document),
-      ...folder.calendars,
+      ...folder.calendars.map(({ document }) => document),
     ]),
     ...folderFiles.map(({ document }) => document),
   ];
@@ -149,8 +154,8 @@ test("pinned Continuity yields all 25 document kinds with valid fields, rows, an
     ...folderFiles.map(({ document }) => document),
   ];
   const promised: [StoredDocumentKind, readonly Detail[]][] = [
-    ["drivers_license", [expected.driversLicense]],
-    ["passport", [expected.passport]],
+    ["drivers_license", expected.driversLicenses],
+    ["passport", expected.passports],
     ["birth_certificate", [expected.birthCertificate]],
     ["credit_card", [expected.creditCard]],
     ["image", expected.photos],
@@ -311,6 +316,8 @@ test("pinned Continuity folders hold notes, files, calendars, and nested subfold
     source: SourceFolder | undefined,
   ): Record<string, unknown> => ({
     name: folder.name,
+    ...(folder.icon ? { icon: folder.icon } : {}),
+    ...(folder.favorite ? { favorite: true } : {}),
     grants: folder.grants,
     notes: folder.notes.map(({ document, additions }) => ({
       title: project(document).title,
@@ -319,6 +326,10 @@ test("pinned Continuity folders hold notes, files, calendars, and nested subfold
         document.text ?? "",
       ),
       authors: additions.map(({ author }) => authors.get(author)),
+      ...(document.attachments.length
+        ? { attachmentCount: document.attachments.length }
+        : {}),
+      ...(document.favorite ? { favorite: true } : {}),
     })),
     ...(folder.files.length
       ? {
@@ -345,16 +356,29 @@ test("pinned Continuity folders hold notes, files, calendars, and nested subfold
       : {}),
     ...(folder.calendars.length
       ? {
-          calendars: folder.calendars.map((calendar) => {
-            const { color, timeZone } = calendar.fields ?? {};
+          calendars: folder.calendars.map(({ document, additions }) => {
+            const { color, timeZone } = document.fields ?? {};
+            const additionRows = additions.flatMap(({ rows }) => rows);
+            const calAuthors = additions.map(({ author }) =>
+              authors.get(author),
+            );
             return {
-              name: project(calendar).title,
+              name: project(document).title,
               color,
               timeZone,
-              eventTitles: (calendar.rows ?? []).map(({ title }) => title),
+              eventTitles: [...(document.rows ?? []), ...additionRows].map(
+                ({ title }) => title,
+              ),
+              ...(calAuthors.length ? { authors: calAuthors } : {}),
             };
           }),
         }
+      : {}),
+    ...(folder.linkedDocuments?.length
+      ? { linkedDocuments: folder.linkedDocuments }
+      : {}),
+    ...(folder.primaryDocument
+      ? { primaryDocument: folder.primaryDocument }
       : {}),
     ...(folder.folders.length
       ? {

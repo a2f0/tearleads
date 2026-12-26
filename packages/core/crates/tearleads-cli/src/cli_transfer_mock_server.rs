@@ -140,6 +140,8 @@ fn build_initial_transfer_state(
         logout_calls: 0,
         omit_device_chain: false,
         misnamed: BTreeMap::new(),
+        fail_next_write_sync: BTreeMap::new(),
+        peer_updates_on_next_push: BTreeMap::new(),
     })
 }
 
@@ -305,6 +307,7 @@ fn build_root_meta_doc(
         container_id: built_meta.container_id,
         manifest_hash: built_meta.manifest_hash,
         bundle: built_meta.bundle,
+        history: Vec::new(),
         kek_targets: built_meta.kek_targets,
         content_key_bundle: built_meta.content_key_bundle,
         updates: vec![built_meta.sync_update],
@@ -420,11 +423,20 @@ fn route(
             Ok(v) => v,
             Err(e) => (400, json!({ "error": e.to_string() })),
         },
+        ("POST", p) if authed && p.starts_with("/documents/") && p.ends_with("/link") => {
+            let doc_id = p
+                .trim_start_matches("/documents/")
+                .trim_end_matches("/link");
+            match st.handle_link_document(doc_id, body) {
+                Ok(v) => v,
+                Err(e) => (400, json!({ "error": e.to_string() })),
+            }
+        }
         ("POST", p) if authed && p.starts_with("/documents/") && p.ends_with("/sync") => {
             let doc_id = p
                 .trim_start_matches("/documents/")
                 .trim_end_matches("/sync");
-            (200, st.handle_doc_sync(doc_id, body))
+            st.handle_doc_sync(doc_id, body)
         }
         _ => (404, json!({ "error": "not found" })),
     }

@@ -139,6 +139,7 @@ export function useSeedPreconditions(state: SeedRunnerState) {
     hostConfig.profile.features.panePeerUserIds && !rustEngineBacked;
 
   const apiBaseUrl = hostConfig.apiBaseUrl;
+  const isAuthenticated = runtime.auth.isAuthenticated;
   return useMemo(
     () => ({
       apiBaseUrl,
@@ -153,6 +154,7 @@ export function useSeedPreconditions(state: SeedRunnerState) {
       continuityAssetsUrl,
       continuityBlockedReason: reasons.continuityBlockedReason,
       disasterRecoveryBlockedReason: reasons.disasterRecoveryBlockedReason,
+      isAuthenticated,
       peerSharingSupported,
       rustEngineBacked,
       signingFingerprint,
@@ -163,6 +165,7 @@ export function useSeedPreconditions(state: SeedRunnerState) {
       apiBaseUrl,
       continuityAssetsAvailable,
       continuityAssetsUrl,
+      isAuthenticated,
       isBusy,
       peerSharingSupported,
       reasons.continuityBlockedReason,

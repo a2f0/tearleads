@@ -449,7 +449,7 @@
     },
   },
   "catalog": {
-    "@a2f0/continuity": "github:a2f0/continuity#c614c5aa8d24f0f5d428850546b6ea6fd26f150e",
+    "@a2f0/continuity": "github:a2f0/continuity#325b561f6a0c77d0b1724ce3720a572f9628b9ec",
     "@types/bun": "1.5.0",
     "@types/invariant": "2.2.37",
     "ajv": "8.20.0",
@@ -475,7 +475,7 @@
   "packages": {
     "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.109", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-t4V2pbhRAXRFrvV4VOGutYiR1urQt2iMMxAdFuyin7m15nl4MWTaTQEDsxKQagpHrT52v3YtBwxr6Ks+DqdwCA=="],
 
-    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#c614c5a", {}, "a2f0-continuity-c614c5a", "sha512-C1JmiKMyRioNuTG54d7N12N3ub2YZ+Q3TRG+qe0tsMQ7MDFZ9mDAEjDDkHnDrL6adFSMhOJBXloR0I7C9fLNvw=="],
+    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#325b561", {}, "a2f0-continuity-325b561", "sha512-+YWlzr+fUUX3kxw0AmZQaPIID34NzMsKW2yVPlqcm/QgxqhD5Vk2MzGfO8wPEDjSV9IEE0PqrK9ZVUNRnhqatw=="],
 
     "@a2f0/ct-client": ["@a2f0/ct-client@0.1.8", "", {}, "sha512-0ZdCE7s9VWwXIo1AjC15GbluWsO9lNpoTs1EU6c2Y2yUu+Jk8dAOLIFhzXJlRhThDq80AxdiW9xQtMBZ796hrg=="],
 

@@ -92,10 +92,25 @@ fn valid_event_repeat(event: &OrderedJson) -> bool {
             return false;
         }
     }
-    match event.get("repeatInterval") {
-        None => true,
-        Some(iv) => repeat.is_some() && iv.as_exact_i64().is_some_and(|n| (1..=999).contains(&n)),
+    if let Some(iv) = event.get("repeatInterval")
+        && (repeat.is_none() || !iv.as_exact_i64().is_some_and(|n| (1..=999).contains(&n)))
+    {
+        return false;
     }
+    if let Some(ex_val) = event.get("exdates") {
+        let Some(arr) = ex_val.as_array() else {
+            return false;
+        };
+        if repeat.is_none() || arr.is_empty() || !arr.iter().all(|v| valid_date_spec(Some(v))) {
+            return false;
+        }
+    }
+    if let Some(until) = event.get("repeatUntil")
+        && (repeat.is_none() || !valid_date_spec(Some(until)))
+    {
+        return false;
+    }
+    true
 }
 
 fn valid_calendar_event(val: &OrderedJson) -> bool {
@@ -120,7 +135,7 @@ fn valid_calendar_event(val: &OrderedJson) -> bool {
     valid_event_timing(val, duration_days) && valid_event_repeat(val)
 }
 
-pub(super) fn valid_seed_calendars(calendars: Option<&OrderedJson>) -> bool {
+pub(super) fn valid_seed_calendars(calendars: Option<&OrderedJson>, authors: &StringSet) -> bool {
     let Some(val) = calendars else {
         return true;
     };
@@ -156,7 +171,23 @@ pub(super) fn valid_seed_calendars(calendars: Option<&OrderedJson>) -> bool {
             .get("events")
             .and_then(OrderedJson::as_array)
             .is_some_and(|evs| !evs.is_empty() && evs.iter().all(valid_calendar_event));
-        if !color_ok || !tz_ok || !events_ok {
+        let additions_ok = match calendar.get("additions") {
+            None => true,
+            Some(adds_val) => adds_val.as_array().is_some_and(|adds| {
+                adds.iter().all(|add| {
+                    let author_ok = add
+                        .get("author")
+                        .and_then(OrderedJson::as_str)
+                        .is_some_and(|a| authors.contains(a));
+                    let add_events_ok = add
+                        .get("events")
+                        .and_then(OrderedJson::as_array)
+                        .is_some_and(|evs| !evs.is_empty() && evs.iter().all(valid_calendar_event));
+                    author_ok && add_events_ok
+                })
+            }),
+        };
+        if !color_ok || !tz_ok || !events_ok || !additions_ok {
             return false;
         }
     }

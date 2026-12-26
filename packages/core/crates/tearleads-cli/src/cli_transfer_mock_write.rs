@@ -17,6 +17,85 @@ use crate::cli_transfer_mock_state::{StoredContainer, StoredDoc};
 use crate::error::CliError;
 use crate::online_sync_mock_crypto::NOW;
 
+pub(crate) fn apply_link_document_req(doc: &mut StoredDoc, req: &Value) -> Result<Value, CliError> {
+    let target_cid = req
+        .pointer("/body/containerId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CliError::Runtime("link request missing body.containerId".to_owned()))?
+        .to_owned();
+    let prev_epoch = doc
+        .bundle
+        .pointer("/state/epoch")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    let mut linked: Vec<String> = doc
+        .bundle
+        .pointer("/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    if !linked.contains(&target_cid) {
+        linked.push(target_cid);
+    }
+    linked.sort_by(|a, b| compare_canonical_strings(a, b));
+    let event = req.get("event").cloned().unwrap_or(Value::Null);
+    let body = req.get("body").cloned().unwrap_or(Value::Null);
+    let event_hash = compute_event_hash(&event)?;
+    let next_state = json!({
+        "version": 1,
+        "documentId": doc.id,
+        "organizationId": doc.org_id,
+        "epoch": prev_epoch + 1,
+        "previousManifestHash": doc.manifest_hash,
+        "eventHash": event_hash,
+        "linkedContainerIds": linked,
+    });
+    let derived = derive_document_link_set_manifest_from_state(&next_state)?;
+    doc.history.push(doc.bundle.clone());
+    doc.manifest_hash.clone_from(&derived.manifest_hash);
+    doc.bundle = json!({
+        "event": { "body": body, "event": event, "eventHash": event_hash },
+        "manifest": derived.manifest,
+        "manifestHash": derived.manifest_hash,
+        "state": derived.state,
+    });
+    if let Some(ckb) = req.get("contentKeyBundle") {
+        let target_hash = ckb
+            .get("targetHash")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let targets = ckb
+            .get("targets")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        doc.kek_targets = json!({
+            "documentId": doc.id,
+            "linkSetManifestHash": derived.manifest_hash,
+            "documentKeyTargetHash": target_hash,
+            "targets": targets,
+        });
+        let mut next_ckb = ckb.clone();
+        if let Some(obj) = next_ckb.as_object_mut() {
+            let _ = obj.insert("documentId".to_owned(), Value::String(doc.id.clone()));
+            if let Some(prev) = doc.content_key_bundle.as_object() {
+                for carry in ["sealedKeyring", "predecessorBridge", "signedBundle"] {
+                    if !obj.contains_key(carry)
+                        && let Some(val) = prev.get(carry)
+                    {
+                        let _ = obj.insert(carry.to_owned(), val.clone());
+                    }
+                }
+            }
+        }
+        doc.content_key_bundle = next_ckb;
+    }
+    Ok(json!({ "manifestHash": doc.manifest_hash }))
+}
+
 fn compute_event_hash(event: &Value) -> Result<String, CliError> {
     let art = artifact_from_json(event)?;
     let hash = read_artifact(Some(&art), "event", |v| {
@@ -256,7 +335,7 @@ pub(crate) fn build_stored_doc_from_req(req: &Value) -> Result<(StoredDoc, Value
         "targets": targets,
     });
 
-    let (updates, initial_sync_ack) = extract_initial_sync(req, &doc_id);
+    let (updates, initial_sync_ack) = extract_initial_sync(req, &doc_id, stored_ckb.get("targets"));
     let mut ack = json!({
         "id": doc_id,
         "bundleDigest": bundle_digest,
@@ -277,6 +356,7 @@ pub(crate) fn build_stored_doc_from_req(req: &Value) -> Result<(StoredDoc, Value
             container_id,
             manifest_hash: derived.manifest_hash,
             bundle,
+            history: Vec::new(),
             kek_targets,
             content_key_bundle: stored_ckb,
             updates,
@@ -285,7 +365,11 @@ pub(crate) fn build_stored_doc_from_req(req: &Value) -> Result<(StoredDoc, Value
     ))
 }
 
-fn extract_initial_sync(req: &Value, doc_id: &str) -> (Vec<Value>, Option<Value>) {
+fn extract_initial_sync(
+    req: &Value,
+    doc_id: &str,
+    auth_targets: Option<&Value>,
+) -> (Vec<Value>, Option<Value>) {
     let mut updates = Vec::new();
     let Some(out_arr) = req
         .get("initialSync")
@@ -298,7 +382,7 @@ fn extract_initial_sync(req: &Value, doc_id: &str) -> (Vec<Value>, Option<Value>
     for upd in out_arr {
         if let Some(id) = upd.get("id").and_then(Value::as_str) {
             accepted_ids.push(Value::String(id.to_owned()));
-            updates.push(normalize_stored_update(doc_id, upd));
+            updates.push(normalize_stored_update(doc_id, upd, auth_targets));
         }
     }
     (
@@ -310,12 +394,16 @@ fn extract_initial_sync(req: &Value, doc_id: &str) -> (Vec<Value>, Option<Value>
     )
 }
 
-pub(crate) fn normalize_stored_update(doc_id: &str, upd: &Value) -> Value {
+pub(crate) fn normalize_stored_update(
+    doc_id: &str,
+    upd: &Value,
+    auth_targets: Option<&Value>,
+) -> Value {
     let author_fp = upd
         .pointer("/writeHeader/writerKeyFingerprint")
         .and_then(Value::as_str)
         .unwrap_or("");
-    json!({
+    let mut out = json!({
         "id": upd.get("id").cloned().unwrap_or(Value::Null),
         "documentId": doc_id,
         "accessEpoch": 1,
@@ -327,5 +415,9 @@ pub(crate) fn normalize_stored_update(doc_id: &str, upd: &Value) -> Value {
         "plaintextHash": upd.get("plaintextHash").cloned().unwrap_or(Value::Null),
         "encryptedData": upd.get("encryptedData").cloned().unwrap_or(Value::Null),
         "writeHeader": upd.get("writeHeader").cloned().unwrap_or(Value::Null),
-    })
+    });
+    if let (Some(targets), Some(obj)) = (auth_targets, out.as_object_mut()) {
+        let _ = obj.insert("authorizationTargets".to_owned(), targets.clone());
+    }
+    out
 }

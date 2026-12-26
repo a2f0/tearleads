@@ -81,6 +81,27 @@ export function resolveSeedCalendarDate(
   }
 }
 
+function resolveRecurrenceBounds(
+  event: SeedCalendarEvent,
+  repeat: string,
+  referenceDate: string,
+): { readonly exdates: string[]; readonly repeatUntil: string } {
+  if (!repeat) return { exdates: [], repeatUntil: "" };
+  const exdates = event.exdates?.length
+    ? Array.from(
+        new Set(
+          event.exdates.map((spec) =>
+            resolveSeedCalendarDate(spec, referenceDate),
+          ),
+        ),
+      ).sort()
+    : [];
+  const repeatUntil = event.repeatUntil
+    ? resolveSeedCalendarDate(event.repeatUntil, referenceDate)
+    : "";
+  return { exdates, repeatUntil };
+}
+
 function resolveSeedCalendarEventRow(
   event: SeedCalendarEvent,
   referenceDate: string,
@@ -91,16 +112,22 @@ function resolveSeedCalendarEventRow(
   const endDate =
     durationDays > 0 ? addDaysIso(startDate, durationDays) : startDate;
   const allDay = event.allDay ?? !event.startTime;
+  const repeat = event.repeat ?? "";
+  const { exdates, repeatUntil } = resolveRecurrenceBounds(
+    event,
+    repeat,
+    referenceDate,
+  );
   return calendarEventDraftToRowFields({
     allDay,
     endDate,
     endTime: allDay ? "" : (event.endTime ?? ""),
-    exdates: [],
+    exdates,
     location: event.location ?? "",
     notes: event.notes ?? "",
-    repeat: event.repeat ?? "",
-    repeatInterval: event.repeat ? (event.repeatInterval ?? 1) : 1,
-    repeatUntil: "",
+    repeat,
+    repeatInterval: repeat ? (event.repeatInterval ?? 1) : 1,
+    repeatUntil,
     startDate,
     startTime: allDay ? "" : (event.startTime ?? ""),
     timeZone: calendarTimeZone,
@@ -127,7 +154,7 @@ export function resolveSeedCalendarDocument(
     key,
     kind: "calendar",
     relativeDates: {
-      rowKeys: ["startDate", "endDate"],
+      rowKeys: ["startDate", "endDate", "exdates", "repeatUntil"],
       seedTagBasis: {
         events: calendar.events,
         fields,
@@ -139,4 +166,22 @@ export function resolveSeedCalendarDocument(
       resolveSeedCalendarEventRow(event, referenceDate, calendar.timeZone),
     ),
   };
+}
+
+/** Resolve collaborative calendar additions for a folder calendar. */
+export function resolveSeedCalendarAdditions(
+  calendar: SeedCalendar,
+  options?: SeedCalendarDateOptions,
+): readonly {
+  readonly author: string;
+  readonly rows: readonly Record<string, string>[];
+}[] {
+  if (!calendar.additions?.length) return [];
+  const referenceDate = resolveReferenceDate(calendar.timeZone, options);
+  return calendar.additions.map((addition) => ({
+    author: addition.author,
+    rows: addition.events.map((event) =>
+      resolveSeedCalendarEventRow(event, referenceDate, calendar.timeZone),
+    ),
+  }));
 }
