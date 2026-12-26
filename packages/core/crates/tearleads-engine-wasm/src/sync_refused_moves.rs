@@ -184,7 +184,10 @@ impl WasmSyncRuntime {
             .get(&key)
             .filter(|(id, _)| id == &intent.id)
             .map_or(0_u8, |(_, r)| r.attempts);
-        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
+        let (base_ms, max_ms) = self.engine.scheduler().backoff_bounds();
+        let delay = base_ms
+            .saturating_mul(1_u64 << u32::from(prev.min(5)))
+            .min(max_ms);
         let retry_at_ms = now_ms.saturating_add(delay);
         self.refused_move_retry_state.insert(
             key,
@@ -257,7 +260,10 @@ impl WasmSyncRuntime {
             .adoption_retry_state
             .get(subject_id)
             .map_or(0_u8, |r| r.attempts);
-        let delay = (2_000_u64 << u32::from(prev.min(5))).min(60_000);
+        let (base_ms, max_ms) = self.engine.scheduler().backoff_bounds();
+        let delay = base_ms
+            .saturating_mul(1_u64 << u32::from(prev.min(5)))
+            .min(max_ms);
         let retry_at_ms = now_ms.saturating_add(delay);
         self.adoption_retry_state.insert(
             subject_id.to_owned(),
@@ -291,7 +297,7 @@ impl WasmSyncRuntime {
         next: Option<&ReplayWorkItem>,
         now_ms: u64,
     ) -> bool {
-        let min_retry = now_ms.saturating_add(2_000);
+        let min_retry = now_ms.saturating_add(self.engine.scheduler().backoff_bounds().0);
         if let Some(work) = next {
             let Some(next_id) = self.adoption_retry_subject_id(work) else {
                 return false;

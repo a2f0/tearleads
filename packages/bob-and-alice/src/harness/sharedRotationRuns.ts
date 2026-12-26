@@ -1,5 +1,6 @@
 import type { Device } from "./device";
 import type { World } from "./world";
+import { createFoldersBatch, shareFoldersWithGroupBatch } from "./worldHelpers";
 import type { Group, User } from "./worldTypes";
 
 /**
@@ -104,14 +105,17 @@ export async function openGroupsWithFolders(
     const team = index + 1;
     const group = await world.createGroup(admin, `Team ${team}`);
     await world.addToGroup(admin, group, member);
-    for (let number = 1; number <= folderCount; number += 1) {
-      const folder = await world.createFolder(
-        admin,
-        world.root(admin),
-        `Team ${team}, folder ${number}`,
-      );
-      await world.shareWithGroup(admin, folder, group, "write");
-    }
+    const names = Array.from(
+      { length: folderCount },
+      (_, i) => `Team ${team}, folder ${i + 1}`,
+    );
+    const folders = await createFoldersBatch(
+      world,
+      admin,
+      world.root(admin),
+      names,
+    );
+    await shareFoldersWithGroupBatch(world, admin, folders, group, "write");
     groups.push(group);
   }
   return groups;

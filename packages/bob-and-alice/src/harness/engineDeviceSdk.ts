@@ -173,6 +173,7 @@ export function assembleEngineSdk(input: {
 export async function openDeviceRuntime(input: {
   readonly existing?: EngineDeviceStorage | undefined;
   readonly fastKeyRotation?: boolean | undefined;
+  readonly fastLaneBackoff?: boolean | undefined;
   readonly keys: Parameters<Tearleads["identity"]["setKeyPairs"]>[0] | null;
   readonly label: string;
   readonly online?: boolean | undefined;
@@ -185,6 +186,7 @@ export async function openDeviceRuntime(input: {
   const {
     existing,
     fastKeyRotation = false,
+    fastLaneBackoff = false,
     keys,
     label,
     online = true,
@@ -196,6 +198,8 @@ export async function openDeviceRuntime(input: {
       origin,
       label,
       (upstream) => new DeviceTransport(upstream, label),
+      undefined,
+      fastLaneBackoff,
     );
   let engine!: EngineClient;
   let shell!: Tearleads;
