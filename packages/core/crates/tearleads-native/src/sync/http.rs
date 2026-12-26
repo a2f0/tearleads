@@ -56,20 +56,21 @@ fn acquire_http_port(
     Some(Ok(port))
 }
 
-pub(crate) fn spawn_http_effect(
-    state: &DriverLoopState,
+fn parse_http_effect_or_fail(
     shared: &Arc<Mutex<DriverShared>>,
     wake: &Arc<Condvar>,
     events: &EpochEventSink,
     generation: u64,
     effect: &pb::SendHttpEffect,
-) {
-    let (request, max_bytes, method_label) = match build_http_request(effect) {
-        Ok(parts) => parts,
+    fallback_method: HttpMethod,
+    fallback_label: &'static str,
+) -> Option<(tearleads_client::ports::HttpRequest, usize, &'static str)> {
+    match build_http_request(effect) {
+        Ok(parts) => Some(parts),
         Err(msg) => {
             events.push(NativePushEvent::HttpMetricStart {
                 request_id: effect.request_id,
-                method: "GET".to_owned(),
+                method: fallback_label.to_owned(),
                 url: effect.url.clone(),
             });
             enqueue_immediate_http_error(
@@ -78,13 +79,34 @@ pub(crate) fn spawn_http_effect(
                 events,
                 generation,
                 effect.request_id,
-                HttpMethod::Get,
-                "GET",
+                fallback_method,
+                fallback_label,
                 effect.url.clone(),
                 PortError::InvalidInput(msg),
             );
-            return;
+            None
         }
+    }
+}
+
+pub(crate) fn spawn_http_effect(
+    state: &DriverLoopState,
+    shared: &Arc<Mutex<DriverShared>>,
+    wake: &Arc<Condvar>,
+    events: &EpochEventSink,
+    generation: u64,
+    effect: &pb::SendHttpEffect,
+) {
+    let Some((request, max_bytes, method_label)) = parse_http_effect_or_fail(
+        shared,
+        wake,
+        events,
+        generation,
+        effect,
+        HttpMethod::Get,
+        "GET",
+    ) else {
+        return;
     };
     let cancel = Arc::new(AtomicBool::new(false));
     let Some(port_res) = acquire_http_port(shared, generation, effect.request_id, &cancel) else {
@@ -255,27 +277,16 @@ pub(crate) fn spawn_logout_http_detached(
     generation: u64,
     effect: &pb::SendHttpEffect,
 ) {
-    let (request, max_bytes, method_label) = match build_http_request(effect) {
-        Ok(parts) => parts,
-        Err(msg) => {
-            events.push(NativePushEvent::HttpMetricStart {
-                request_id: effect.request_id,
-                method: "POST".to_owned(),
-                url: effect.url.clone(),
-            });
-            enqueue_immediate_http_error(
-                shared,
-                wake,
-                events,
-                generation,
-                effect.request_id,
-                HttpMethod::Post,
-                "POST",
-                effect.url.clone(),
-                PortError::InvalidInput(msg),
-            );
-            return;
-        }
+    let Some((request, max_bytes, method_label)) = parse_http_effect_or_fail(
+        shared,
+        wake,
+        events,
+        generation,
+        effect,
+        HttpMethod::Post,
+        "POST",
+    ) else {
+        return;
     };
     events.push(NativePushEvent::HttpMetricStart {
         request_id: effect.request_id,

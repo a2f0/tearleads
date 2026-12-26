@@ -225,24 +225,8 @@ impl QueueInner {
             let _ = self.events.remove(pos);
             return;
         }
-        // 3. Coalesce multiple InvalidateSlices entries into one.
-        let mut merged_slices = BTreeSet::new();
-        let mut inv_count = 0_usize;
-        for ev in &self.events {
-            if let NativePushEvent::InvalidateSlices { slice_keys } = ev {
-                inv_count += 1;
-                merged_slices.extend(slice_keys.iter().cloned());
-            }
-        }
-        if inv_count > 1 {
-            self.events
-                .retain(|e| !matches!(e, NativePushEvent::InvalidateSlices { .. }));
-            self.events.push_back(NativePushEvent::InvalidateSlices {
-                slice_keys: merged_slices.into_iter().collect(),
-            });
-            return;
-        }
-        // 4. Last resort: drop oldest non-protected event.
+        // 3. Last resort: drop oldest non-protected event (InvalidateSlices entries
+        // are already merged eagerly by `push_bounded`).
         if let Some(pos) = self.events.iter().position(|e| {
             !matches!(
                 e,

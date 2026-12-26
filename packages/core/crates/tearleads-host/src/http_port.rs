@@ -149,6 +149,7 @@ impl NativeHttpPort {
         }
         Ok(resolved)
     }
+
     /// Executes one HTTP request using an explicit per-request response body cap.
     ///
     /// Takes `&self` (sharing `ureq::Agent`'s internal connection pool safely

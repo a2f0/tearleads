@@ -452,38 +452,41 @@ fn sync_logout_with_revoke_session_executes_logout_http() {
     stop.store(true, Ordering::Release);
 }
 
+pub(super) fn seed_container_create_intent(handle: u64, id: &str, hold: LocalIntentHold) {
+    let entry = lookup_engine(handle).unwrap();
+    let guard = entry.instance.lock().unwrap();
+    let inst = guard.as_ref().unwrap();
+    let rec = LocalIntentRecord {
+        id: id.to_owned(),
+        lane: LocalIntentLane::ContainerCreate,
+        intent_type: "container.create".to_owned(),
+        subject_id: format!("c-{id}"),
+        local_id: None,
+        target_container_id: "root-1".to_owned(),
+        source_container_id: None,
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: LocalIntentSyncStatus::Pending,
+        hold,
+        failure_code: None,
+        last_error: None,
+        last_attempted_at: None,
+        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
+        updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
+    };
+    inst.host.with_db_for_test(|db| {
+        upsert_local_intent(db, &rec).unwrap();
+    });
+}
+
 #[test]
 #[allow(unsafe_code)]
 fn pending_local_intent_prevents_drain_from_settling() {
     let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "intent");
+    seed_container_create_intent(handle, "intent-pending-1", LocalIntentHold::None);
     let entry = lookup_engine(handle).unwrap();
-    {
-        let guard = entry.instance.lock().unwrap();
-        let inst = guard.as_ref().unwrap();
-        let rec = LocalIntentRecord {
-            id: "intent-pending-1".to_owned(),
-            lane: LocalIntentLane::ContainerCreate,
-            intent_type: "container.create".to_owned(),
-            subject_id: "c-local-1".to_owned(),
-            local_id: None,
-            target_container_id: "root-1".to_owned(),
-            source_container_id: None,
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        };
-        inst.host.with_db_for_test(|db| {
-            upsert_local_intent(db, &rec).unwrap();
-        });
-    }
     assert!(super::background::has_pending_local_intents(&entry));
     let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":600}"#);
     assert_eq!(rc, 0);

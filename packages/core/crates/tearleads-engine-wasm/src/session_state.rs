@@ -277,6 +277,36 @@ impl WasmEngineState {
         self.sync = None;
     }
 
+    /// Returns `true` when an in-memory sync runtime has been initialized on
+    /// this engine instance.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub const fn has_sync_runtime(&self) -> bool {
+        self.sync.is_some()
+    }
+
+    /// Returns `true` when the sync runtime is online (or uninitialized).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn is_sync_online(&self) -> bool {
+        self.sync.as_ref().is_none_or(|rt| rt.online)
+    }
+
+    /// Returns `true` when the active sync runtime has any runnable local
+    /// outbox intent according to the engine's own eligibility selector
+    /// (skipping user-held `slot_taken`/`path_too_deep`, sync-paused org, and
+    /// access-revoked intents that cannot make progress autonomously).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn has_runnable_local_intents<H: EngineHostCallbacks>(&self, host: &H) -> bool {
+        let Some(rt) = self.sync.as_ref() else {
+            return false;
+        };
+        !matches!(
+            crate::sync_intent_eligible::select_next_eligible_intent(rt, host),
+            Ok(crate::sync_intent_eligible::SelectedIntent::None)
+        )
+    }
+
     /// Returns the monotonic revision counter for `slice`.
     #[must_use]
     pub(crate) fn slice_revision(&self, slice: SliceId) -> SliceRevision {

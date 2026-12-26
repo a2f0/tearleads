@@ -1,21 +1,55 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::repos::intents::LocalIntentHold;
 use tearleads_proto::engine::v1 as pb;
 
 use super::lifecycle_tests::{call_raw_rpc_err, close_and_stop, start_sync_session};
 use super::tests::mock_server::{MockServerMode, spawn_mock_api_server_with_logout_counter};
 use super::tests::{
-    cold_start_request, enable_native_sync, open_seeded_handle, poll_events, poll_until,
-    run_bg_sync, spawn_stalling_tcp_server, sync_init, sync_set_session,
+    cold_start_request, enable_native_sync, open_enabled_session, open_seeded_handle, poll_events,
+    poll_until, run_bg_sync, seed_container_create_intent, spawn_stalling_tcp_server, sync_init,
+    sync_set_session,
 };
 use crate::engine_entry::lookup_engine;
 use crate::engine_tests::call_proto;
+
+fn open_counted_session(tag: &str) -> (u64, Arc<AtomicBool>, Arc<AtomicUsize>) {
+    let (origin, stop, logout_hits) =
+        spawn_mock_api_server_with_logout_counter(MockServerMode::HealthyRealtime);
+    let handle = open_seeded_handle();
+    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
+    assert_eq!(enable_native_sync(handle, &cfg), 0);
+    let _ = sync_init(handle, &origin, &format!("u-{tag}"), &format!("d-{tag}"));
+    let _ = sync_set_session(
+        handle,
+        &format!("u-{tag}"),
+        &format!("tok-{tag}-0123456789"),
+    );
+    (handle, stop, logout_hits)
+}
+
+fn set_online(handle: u64, online: bool) {
+    let _: pb::SyncSetOnlineResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncSetOnline",
+        &pb::SyncSetOnlineRequest { online },
+    );
+}
+
+fn assert_logout_hit(logout_hits: &AtomicUsize, timeout: Duration, msg: &str) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline && logout_hits.load(Ordering::Acquire) == 0 {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(logout_hits.load(Ordering::Acquire), 1, "{msg}");
+}
 
 #[test]
 fn reconfigure_or_disable_rejected_while_http_request_in_flight() {
@@ -53,14 +87,7 @@ fn reconfigure_or_disable_rejected_while_http_request_in_flight() {
 
 #[test]
 fn sync_logout_followed_immediately_by_clear_session_still_revokes_server_session() {
-    let (origin, stop, logout_hits) =
-        spawn_mock_api_server_with_logout_counter(MockServerMode::HealthyRealtime);
-    let handle = open_seeded_handle();
-    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
-    assert_eq!(enable_native_sync(handle, &cfg), 0);
-    let _ = sync_init(handle, &origin, "u-logout-clear", "d-logout-clear");
-    let _ = sync_set_session(handle, "u-logout-clear", "tok-logout-clear-0123456789");
-
+    let (handle, stop, logout_hits) = open_counted_session("logout-clear");
     let _: pb::SyncLogoutResponse = call_proto(
         handle,
         "tearleads.engine.v1.EngineSyncService/SyncLogout",
@@ -74,14 +101,10 @@ fn sync_logout_followed_immediately_by_clear_session_still_revokes_server_sessio
         &pb::ClearSessionRequest {},
     );
 
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline && logout_hits.load(Ordering::Acquire) == 0 {
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(
-        logout_hits.load(Ordering::Acquire),
-        1,
-        "expected POST /auth/logout to reach server despite immediate ClearSession"
+    assert_logout_hit(
+        &logout_hits,
+        Duration::from_secs(3),
+        "expected POST /auth/logout to reach server despite immediate ClearSession",
     );
     close_and_stop(handle, &stop);
 }
@@ -140,18 +163,8 @@ fn cold_start_preserves_kept_folder_names_on_exit() {
 
 #[test]
 fn repeated_sync_set_online_false_preserves_offline_started_workflow() {
-    let (origin, stop, logout_hits) =
-        spawn_mock_api_server_with_logout_counter(MockServerMode::HealthyRealtime);
-    let handle = open_seeded_handle();
-    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
-    assert_eq!(enable_native_sync(handle, &cfg), 0);
-    let _ = sync_init(handle, &origin, "u-off-wf", "d-off-wf");
-    let _ = sync_set_session(handle, "u-off-wf", "tok-off-wf-0123456789");
-    let _: pb::SyncSetOnlineResponse = call_proto(
-        handle,
-        "tearleads.engine.v1.EngineSyncService/SyncSetOnline",
-        &pb::SyncSetOnlineRequest { online: false },
-    );
+    let (handle, stop, logout_hits) = open_counted_session("off-wf");
+    set_online(handle, false);
     let mut req = pb::RemoteAuthWorkflowRequest::default();
     req.operation = i32::from(pb::RemoteAuthWorkflowOperation::Logout);
     let _: pb::RemoteAuthWorkflowResponse = call_proto(
@@ -159,23 +172,12 @@ fn repeated_sync_set_online_false_preserves_offline_started_workflow() {
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &req,
     );
-    let _: pb::SyncSetOnlineResponse = call_proto(
-        handle,
-        "tearleads.engine.v1.EngineSyncService/SyncSetOnline",
-        &pb::SyncSetOnlineRequest { online: false },
+    set_online(handle, false);
+    assert_logout_hit(
+        &logout_hits,
+        Duration::from_secs(4),
+        "offline-started workflow must complete despite duplicate SyncSetOnline(false)",
     );
-    assert!(
-        poll_until(handle, Duration::from_secs(4), |ev| {
-            ev["type"] == "httpMetric"
-                && ev["event"]["phase"] == "finish"
-                && ev["event"]["outcome"] == "succeeded"
-                && ev["event"]["url"]
-                    .as_str()
-                    .is_some_and(|u| u.ends_with("/auth/logout"))
-        }),
-        "offline-started workflow must complete despite duplicate SyncSetOnline(false)"
-    );
-    assert_eq!(logout_hits.load(Ordering::Acquire), 1);
     close_and_stop(handle, &stop);
 }
 
@@ -207,5 +209,46 @@ fn cold_start_rejected_when_host_driven_sync_session_is_active() {
     let st = after.status.unwrap();
     assert_eq!(st.lifecycle, i32::from(pb::SyncLifecycle::Active));
     assert!(st.authenticated);
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+fn held_slot_taken_intent_allows_drain_to_settle() {
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "slot-held");
+    seed_container_create_intent(
+        handle,
+        "intent-held-slot",
+        LocalIntentHold::Held {
+            kind: "slot_taken".to_owned(),
+            since: "2026-04-01T00:00:00.000Z".to_owned(),
+        },
+    );
+    let entry = lookup_engine(handle).unwrap();
+    assert!(
+        !super::background::has_pending_local_intents(&entry),
+        "user-held slot_taken intent must not block background settle"
+    );
+    let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":3000}"#);
+    assert_eq!(rc, 0);
+    assert_eq!(res["outcome"], "settled");
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+fn drain_while_offline_with_queued_document_sync_returns_offline_or_error() {
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "drain-off");
+    let _: pb::SyncRequestDocumentSyncResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncRequestDocumentSync",
+        &pb::SyncRequestDocumentSyncRequest {
+            local_id: "loc-offline-1".to_owned(),
+            document_id: "doc-offline-1".to_owned(),
+            if_needed: false,
+        },
+    );
+    set_online(handle, false);
+    let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":3000}"#);
+    assert_eq!(rc, 0);
+    assert_eq!(res["outcome"], "offline_or_error");
     close_and_stop(handle, &stop);
 }

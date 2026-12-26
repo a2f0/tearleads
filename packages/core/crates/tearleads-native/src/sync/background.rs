@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_proto::engine::v1 as pb;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -187,28 +186,12 @@ pub(crate) fn list_revisions(entry: &Arc<NativeEngineEntry>) -> BTreeMap<String,
 }
 
 pub(crate) fn has_pending_local_intents(entry: &Arc<NativeEngineEntry>) -> bool {
-    const LANES: [LocalIntentLane; 3] = [
-        LocalIntentLane::ContainerCreate,
-        LocalIntentLane::ContainerMove,
-        LocalIntentLane::DocumentPlacement,
-    ];
-    for lane in LANES {
-        let req = pb::ListLocalIntentsRequest {
-            lane: Some(lane.as_str().to_owned()),
-            status: Some("pending".to_owned()),
-            limit: Some(1),
-        };
-        if call_proto::<_, pb::ListLocalIntentsResponse>(
-            entry,
-            "tearleads.engine.v1.EngineOrgService/ListLocalIntents",
-            &req,
-        )
-        .is_ok_and(|resp| !resp.intents.is_empty())
-        {
-            return true;
-        }
-    }
-    false
+    let Ok(guard) = entry.instance.lock() else {
+        return false;
+    };
+    guard
+        .as_ref()
+        .is_some_and(|inst| inst.state.has_runnable_local_intents(&inst.host))
 }
 
 pub(crate) fn status_is_idle(status: &pb::SyncStatus) -> bool {
@@ -261,7 +244,7 @@ pub(crate) fn run_background_sync(
     match request {
         BackgroundSyncRequest::Drain { budget } => {
             let run_guard = entry.sync_state.begin_drain()?;
-            Ok(run_drain_mode(entry, &run_guard, budget))
+            run_drain_mode(entry, &run_guard, budget)
         }
         BackgroundSyncRequest::ColdStart(params) => {
             let run_guard = entry.sync_state.begin_cold_start()?;
@@ -270,11 +253,36 @@ pub(crate) fn run_background_sync(
     }
 }
 
+fn query_drain_status(
+    entry: &Arc<NativeEngineEntry>,
+) -> Result<Option<(pb::SyncStatus, bool)>, String> {
+    let encoded = encode_rpc_request(
+        "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
+        &pb::GetSyncStatusRequest {},
+    );
+    let (resp_bytes, online) = {
+        let mut guard = entry
+            .instance
+            .lock()
+            .map_err(|_| "Native engine instance lock poisoned.".to_owned())?;
+        let inst = guard
+            .as_mut()
+            .ok_or_else(|| "Native engine handle is closed.".to_owned())?;
+        if !inst.state.has_sync_runtime() {
+            return Ok(None);
+        }
+        let online = inst.state.is_sync_online();
+        (inst.dispatch_raw(&encoded), online)
+    };
+    let resp = decode_rpc_payload::<pb::GetSyncStatusResponse>(&resp_bytes)?;
+    Ok(resp.status.map(|status| (status, online)))
+}
+
 fn run_drain_mode(
     entry: &Arc<NativeEngineEntry>,
     run_guard: &BackgroundRunGuard,
     budget: Duration,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
     let before = list_revisions(entry);
     let start_http_completed = entry.http_completed_count.load(Ordering::Acquire);
     let deadline = Instant::now() + budget;
@@ -283,14 +291,7 @@ fn run_drain_mode(
         if run_guard.cancel.load(Ordering::Acquire) {
             break BackgroundSyncOutcome::Cancelled;
         }
-        let status = call_proto::<_, pb::GetSyncStatusResponse>(
-            entry,
-            "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
-            &pb::GetSyncStatusRequest {},
-        )
-        .ok()
-        .and_then(|resp| resp.status);
-        let Some(status) = status else {
+        let Some((status, online)) = query_drain_status(entry)? else {
             break BackgroundSyncOutcome::Settled;
         };
         if (status.lifecycle != i32::from(pb::SyncLifecycle::Active) || !status.authenticated)
@@ -300,6 +301,9 @@ fn run_drain_mode(
         }
         if status.session_standing == i32::from(pb::SessionStanding::SignInRequired) {
             break BackgroundSyncOutcome::SignInRequired;
+        }
+        if status.lifecycle == i32::from(pb::SyncLifecycle::Active) && !online {
+            break BackgroundSyncOutcome::OfflineOrError;
         }
         if status_is_idle(&status) && !has_pending_local_intents(entry) {
             let now = Instant::now();
@@ -324,5 +328,11 @@ fn run_drain_mode(
         .http_completed_count
         .load(Ordering::Acquire)
         .saturating_sub(start_http_completed);
-    encode_result_json(outcome, &invalidated, http_completed, None, None)
+    Ok(encode_result_json(
+        outcome,
+        &invalidated,
+        http_completed,
+        None,
+        None,
+    ))
 }
