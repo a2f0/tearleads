@@ -43,8 +43,9 @@ describe("engineContainerShareWorkflow", () => {
   });
 
   // Live sync goes on with these keys, and it is for the organization that the user is in.
-  test("shareWithUser first gives the engine the keys that it lacks, for the open organization", async () => {
-    const { runtime } = await createAuthorRuntime("user-alice");
+  test("shareWithUser first opens the root identity and gives the engine the keys that it lacks, for the open organization", async () => {
+    const { runtime, signingFingerprint } =
+      await createAuthorRuntime("user-alice");
     const harness = createShareWorkflowHarness({
       onWorkflow: () => ({ data: { ack: {} }, ok: true }),
     });
@@ -52,20 +53,35 @@ describe("engineContainerShareWorkflow", () => {
       ...runtime,
       auth: { ...runtime.auth, organizationId: "org-open" },
     });
-    const [first, second] = harness.commands.filter(
+    const [first, second, third] = harness.commands.filter(
       ({ method }) => method !== "getDeviceEnrollment",
     );
-    expect(first).toMatchObject({
+    expect(first).toMatchObject({ method: "openIdentity" });
+    expect(second).toMatchObject({
       credentials: {
-        author: { organizationId: "org-open" },
+        author: {
+          organizationId: "org-open",
+          rootSigningKeyFingerprint: signingFingerprint,
+          useOpenRootIdentity: true,
+        },
         onlyIfMissing: true,
       },
       method: "syncInstallCredentials",
     });
-    expect(second).toMatchObject({
-      input: { author: { organizationId: "org-1" } },
+    expect(second).not.toHaveProperty(
+      "credentials.author.signerSecretKeyBase64",
+    );
+    expect(third).toMatchObject({
+      input: {
+        author: {
+          organizationId: "org-1",
+          rootSigningKeyFingerprint: signingFingerprint,
+          useOpenRootIdentity: true,
+        },
+      },
       method: "remoteContainerMutation",
     });
+    expect(third).not.toHaveProperty("input.author.signerSecretKeyBase64");
   });
 
   test("shareWithUser says whom nobody vouches for, and why somebody was refused", async () => {

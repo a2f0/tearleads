@@ -377,6 +377,16 @@ describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
       assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
         host.remoteOrgWorkflow(input),
       );
+
+      // Closing the open root identity refuses root-backed leaveOrganization and group commits.
+      host.closeIdentity();
+      expect(() =>
+        host.remoteOrgWorkflow({
+          operation: "leaveOrganization",
+          organizationId: ORG_ID,
+          signer: SIGNER,
+        }),
+      ).toThrow(/open root identity/i);
     } finally {
       host.close();
     }

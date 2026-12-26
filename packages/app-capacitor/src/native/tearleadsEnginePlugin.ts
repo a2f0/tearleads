@@ -27,6 +27,15 @@ export interface TearleadsEngineKeystoreUnwrapResponse {
   readonly plaintextBase64: string;
 }
 
+export interface TearleadsEngineManifestLoadResponse {
+  readonly manifestJson: string | null;
+}
+
+export interface TearleadsEngineManifestCreateIfAbsentResponse {
+  readonly created: boolean;
+  readonly manifestJson: string;
+}
+
 export interface TearleadsEnginePlugin {
   engineRpc(options: {
     readonly connectionId: string;
@@ -49,6 +58,18 @@ export interface TearleadsEnginePlugin {
     readonly keyId: string;
     readonly plaintextBase64: string;
   }): Promise<TearleadsEngineKeystoreWrapResponse>;
+  manifestCreateIfAbsent(options: {
+    readonly manifestJson: string;
+    readonly scopeHash: string;
+  }): Promise<TearleadsEngineManifestCreateIfAbsentResponse>;
+  manifestDelete(options: { readonly scopeHash: string }): Promise<void>;
+  manifestLoad(options: {
+    readonly scopeHash: string;
+  }): Promise<TearleadsEngineManifestLoadResponse>;
+  manifestSave(options: {
+    readonly manifestJson: string;
+    readonly scopeHash: string;
+  }): Promise<void>;
   storageWipe(): Promise<void>;
 }
 

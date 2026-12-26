@@ -35,6 +35,8 @@ pub(crate) fn sample_author() -> SyncAuthorCredentials {
         use_enrolled_device_signer: false,
         signer_public_key: Some(vec![1; 4]),
         signer_secret_key: Some(vec![2; 4]),
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
     }
 }
 
@@ -48,7 +50,7 @@ fn container_mutation_decoder_preserves_share_fields() {
     });
     // The engine reads the folder itself, and knows how far it has read the organization.
     assert!(matches!(
-        decode_remote_container_mutation_request(&request).unwrap(),
+        decode_remote_container_mutation_request(&request, None).unwrap(),
         DecodedRemoteContainerMutation::Mutation(ref spec)
             if matches!(
                 spec.op,
@@ -64,14 +66,14 @@ fn container_mutation_decoder_preserves_share_fields() {
 
 #[test]
 fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
-    let revoke = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::Revoke,
-        |r| {
+    let revoke = decode_remote_container_mutation_request(
+        &cm_req(RemoteContainerMutationOperation::Revoke, |r| {
             r.author = Some(sample_author());
             r.container_id = Some("c-1".to_owned());
             r.subject_id = Some("u-2".to_owned());
-        },
-    ))
+        }),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         revoke,
@@ -83,14 +85,17 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
             )
     ));
 
-    let verify = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::VerifyDocumentHistory,
-        |r| {
-            r.local_id = Some("loc-1".to_owned());
-            r.document_id = Some("doc-1".to_owned());
-            r.app_kind = Some("notes".to_owned());
-        },
-    ))
+    let verify = decode_remote_container_mutation_request(
+        &cm_req(
+            RemoteContainerMutationOperation::VerifyDocumentHistory,
+            |r| {
+                r.local_id = Some("loc-1".to_owned());
+                r.document_id = Some("doc-1".to_owned());
+                r.app_kind = Some("notes".to_owned());
+            },
+        ),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         verify,
@@ -101,10 +106,12 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
         } if local_id == "loc-1" && document_id == "doc-1" && app_kind == "notes"
     ));
 
-    let read = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::ReadFolderAccess,
-        |r| r.container_id = Some("c-1".to_owned()),
-    ))
+    let read = decode_remote_container_mutation_request(
+        &cm_req(RemoteContainerMutationOperation::ReadFolderAccess, |r| {
+            r.container_id = Some("c-1".to_owned());
+        }),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         read,
@@ -112,20 +119,23 @@ fn container_mutation_decoder_preserves_revoke_verify_and_recover_fields() {
             if container_id == "c-1"
     ));
 
-    let recover = decode_remote_container_mutation_request(&cm_req(
-        RemoteContainerMutationOperation::RecoverDetachedAttachments,
-        |r| {
-            r.local_id = Some("loc-1".to_owned());
-            r.document_id = Some("doc-1".to_owned());
-            r.attachments = vec![RemoteDetachedAttachmentTarget {
-                slot_id: "slot-1".to_owned(),
-                name: "photo.jpg".to_owned(),
-                mime_type: Some("image/jpeg".to_owned()),
-                byte_length: 4096,
-                content_sha256: HEX64_A.to_owned(),
-            }];
-        },
-    ))
+    let recover = decode_remote_container_mutation_request(
+        &cm_req(
+            RemoteContainerMutationOperation::RecoverDetachedAttachments,
+            |r| {
+                r.local_id = Some("loc-1".to_owned());
+                r.document_id = Some("doc-1".to_owned());
+                r.attachments = vec![RemoteDetachedAttachmentTarget {
+                    slot_id: "slot-1".to_owned(),
+                    name: "photo.jpg".to_owned(),
+                    mime_type: Some("image/jpeg".to_owned()),
+                    byte_length: 4096,
+                    content_sha256: HEX64_A.to_owned(),
+                }];
+            },
+        ),
+        None,
+    )
     .unwrap();
     assert!(matches!(
         recover,
@@ -181,7 +191,7 @@ fn container_mutation_decoder_rejects_invalid_inputs() {
             },
         ),
     ] {
-        let Err(err) = decode_remote_container_mutation_request(&bad_cm) else {
+        let Err(err) = decode_remote_container_mutation_request(&bad_cm, None) else {
             panic!("expected invalid_argument for malformed container mutation");
         };
         assert_eq!(err.code, ErrorCode::InvalidArgument);

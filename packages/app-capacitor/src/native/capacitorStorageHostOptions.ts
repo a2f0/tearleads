@@ -33,6 +33,7 @@ export function resolveCapacitorStorageHostOptions(
 ): Pick<
   AppHostConfigOptions,
   | "createEngineClient"
+  | "createLocalKeyringManifestStore"
   | "createWrappingKeyKeystore"
   | "deleteEngineDatabase"
   | "engineIdentityKeys"

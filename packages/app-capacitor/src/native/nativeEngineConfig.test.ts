@@ -26,6 +26,7 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
     "TearleadsNativeEngineBackend.swift",
     "TearleadsNativeEngineManager.swift",
     "TearleadsNativeKeystore.swift",
+    "TearleadsNativeManifestStore.swift",
   ]) {
     expect(project).toMatch(
       new RegExp(
@@ -46,6 +47,9 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
   );
   expect(project).toContain(
     "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeKeystore.swift;",
+  );
+  expect(project).toContain(
+    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeManifestStore.swift;",
   );
   expect(bridgeController).toContain(
     "bridge?.registerPluginInstance(TearleadsEnginePlugin())",

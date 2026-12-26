@@ -68,24 +68,25 @@ function renderWithReplaceableEngine(
       }),
     sent: (): string[] => fixture.dispatched.map(({ method }) => method),
     sentCommands: fixture.dispatched,
+    signingFingerprint: fixture.signingFingerprint,
     view: render(<LiveSyncHarness input={input} />),
   };
 }
 
-const STARTED = ["syncStart", "syncInstallCredentials"];
+const STARTED = ["syncStart", "openIdentity", "syncInstallCredentials"];
 
 test("a new engine is asked to sync, with the session and the credentials", async () => {
   const { input, replaceEngine, sent, sentCommands, view } =
     renderWithReplaceableEngine();
   await waitFor(() => expect(sent()).toEqual(STARTED));
   view.rerender(<LiveSyncHarness input={{ ...input, authToken: "token-b" }} />);
-  await waitFor(() => expect(sent()).toHaveLength(3));
+  await waitFor(() => expect(sent()).toHaveLength(STARTED.length + 1));
 
   replaceEngine();
   await waitFor(() =>
     expect(sent()).toEqual([...STARTED, "syncSetSession", ...STARTED]),
   );
-  expect(sentCommands[3]).toMatchObject({
+  expect(sentCommands[STARTED.length + 1]).toMatchObject({
     session: { token: "token-b", userId: "user-1" },
   });
 });
@@ -139,8 +140,15 @@ test("a removed device gets no keys when its state cannot be read at once", asyn
 });
 
 test("a device that was removed while the engine was replaced never gets the page's key", async () => {
-  const { device, input, replaceEngine, sent, sentCommands, view } =
-    renderWithReplaceableEngine({ deviceStatus: "enrolled" });
+  const {
+    device,
+    input,
+    replaceEngine,
+    sent,
+    sentCommands,
+    signingFingerprint,
+    view,
+  } = renderWithReplaceableEngine({ deviceStatus: "enrolled" });
   await waitFor(() => expect(sent()).toEqual(STARTED));
   device.status = "removed";
   device.lostReads = 1;
@@ -148,7 +156,7 @@ test("a device that was removed while the engine was replaced never gets the pag
   // Without its device the page syncs under another name, and signs nothing.
   await waitFor(() =>
     expect(sentCommands.at(-1)).toMatchObject({
-      config: { deviceId: "signing-key:fp-user-1" },
+      config: { deviceId: `signing-key:${signingFingerprint}` },
       method: "syncStart",
     }),
   );
@@ -185,9 +193,17 @@ test("live sync starts by itself once the enrollment after a removal is finished
 });
 
 test("a closed page no longer listens", async () => {
-  const { listeners, sent, view } = renderWithReplaceableEngine();
+  const { listeners, replaceEngine, sent, view } =
+    renderWithReplaceableEngine();
   await waitFor(() => expect(sent()).toEqual(STARTED));
-  expect(listeners.size).toBeGreaterThan(0);
+  const beforeUnmountListeners = listeners.size;
+  expect(beforeUnmountListeners).toBeGreaterThan(1);
   view.unmount();
-  expect(listeners.size).toBe(0);
+  // Both hook subscriptions detach; only the client-scoped openIdentity
+  // restart tracker remains, so restarting the engine triggers no live sync.
+  expect(listeners.size).toBeLessThan(beforeUnmountListeners);
+  const beforeRestartSent = sent().length;
+  replaceEngine();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(sent()).toHaveLength(beforeRestartSent);
 });

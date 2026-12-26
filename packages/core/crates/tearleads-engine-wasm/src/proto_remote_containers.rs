@@ -9,6 +9,7 @@ use tearleads_proto::engine::v1::{
 use crate::commands_remote_containers_parse::{ContainerMutationOp, ContainerMutationSpec};
 use crate::commands_remote_recover_attachments::MAX_RECOVER_TARGETS_PER_CALL;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
+use crate::proto_identity::InstalledRootIdentity;
 use crate::proto_remote_auth_shared::{decode_operation_enum, opt_string};
 use crate::proto_sync_creds::decode_author_proto;
 
@@ -92,6 +93,7 @@ fn decode_recover_detached_attachments(
 /// Decodes a typed `RemoteContainerMutationRequest`.
 pub(crate) fn decode_remote_container_mutation_request(
     req: &RemoteContainerMutationRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<DecodedRemoteContainerMutation, EngineProtoError> {
     let op: RemoteContainerMutationOperation =
         decode_operation_enum(req.operation, "RemoteContainerMutationRequest")?;
@@ -121,7 +123,7 @@ pub(crate) fn decode_remote_container_mutation_request(
             let parsed_op = decode_mutation_op(op, req)?;
             Ok(DecodedRemoteContainerMutation::Mutation(Box::new(
                 ContainerMutationSpec {
-                    author: decode_author_proto(req.author.as_ref())?,
+                    author: decode_author_proto(req.author.as_ref(), open_root_identity)?,
                     op: parsed_op,
                 },
             )))

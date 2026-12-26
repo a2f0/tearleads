@@ -73,7 +73,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteContainerMutationRequest,
     ) -> Result<RemoteContainerMutationResponse, Self::Error> {
-        let decoded = decode_remote_container_mutation_request(&request)?;
+        let decoded =
+            decode_remote_container_mutation_request(&request, self.state.open_root_identity())?;
         let raw = start_container_mutation_decoded_raw(
             self.host,
             self.state,

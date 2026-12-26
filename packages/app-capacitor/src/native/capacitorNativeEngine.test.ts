@@ -40,6 +40,14 @@ function createFakeEnginePlugin(): TearleadsEnginePlugin {
         provider: "ios-keychain",
       };
     },
+    async manifestCreateIfAbsent({ manifestJson }) {
+      return { created: true, manifestJson };
+    },
+    async manifestDelete() {},
+    async manifestLoad() {
+      return { manifestJson: null };
+    },
+    async manifestSave() {},
     async storageWipe() {},
   };
 }

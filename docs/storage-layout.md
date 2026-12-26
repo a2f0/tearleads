@@ -7,8 +7,10 @@ private file system (OPFS) for web, shipped Capacitor mobile builds (which do
 not yet link the mobile native library), and Electrobun WebView fallback
 installs, in native OS app-data directories on Electrobun desktop and Capacitor
 builds that link `libtearleads_native`, or in a per-target directory on the CLI
-— alongside either a WebView IndexedDB keyring
-and preferences or the CLI's native OS keychain. Every table in the two
+— alongside browser IndexedDB keyrings on web, OS keychain wrapping keys plus
+native keyring manifest files (`tearleads/keyring/`) on Capacitor mobile (or
+IndexedDB manifests on Electrobun), or the CLI's native OS keychain. Every table
+in the two
 databases is in the [Postgres](../generated/database/postgres.json) and
 [SQLite](../generated/database/sqlite.json) schema references. This page
 covers the rest: which files and objects exist, how they are named, and the
@@ -24,8 +26,9 @@ What stays in plaintext is structure and public release artifacts: object keys,
 envelope headers, each OPFS pool slot's 4096-byte header, unkeyed SHA-256
 filenames on native desktop/mobile shells (confirmable by anyone who knows the
 database name, namespace, or storage key; CLI filenames use a keyed HMAC), the
-device's IndexedDB keyring manifests (and raw wrapping keys on desktop/mobile
-WebViews) plus local and session storage preferences, and the public desktop
+device's keyring manifests (in IndexedDB on web/desktop, or native
+`tearleads/keyring/<scopeHash>.json` on Capacitor mobile) plus local and session
+storage preferences, and the public desktop
 installers, checksums, update archives, and release manifests in the downloads
 bucket.
 
@@ -41,8 +44,8 @@ encrypted blob store. Where those files live depends on the host shell:
 | Browser (default web app / WebView fallback) | OPFS `/tearleads-sqlite/app-identity-<fingerprint>.db/` | OPFS `/tearleads/<fingerprint>/<uri-encoded-key>.blob` | IndexedDB local keyring (`CryptoKey` on web; `raw-bytes` on legacy `"webview"`-pinned mobile / dev WebView fallback) |
 | Browser (co-located Rust engine worker via `createEngineClient`; not opened by shipped app flows yet) | OPFS `/tearleads-sqlite/<segment>/` | OPFS `/tearleads-blobs/scope-<sha256-40hex>/{blobs.active,blobs-{0,1}.pack}` | IndexedDB local keyring + HKDF scope blob key |
 | Electrobun desktop (native Rust host) | `<userData>/native-sqlite/<sha256(dbName)>.sqlite3` (plus `native-engine/` when engine opens) | `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob` (plus `native-engine/<sha256(dbName)>.blobs/` when engine opens) | Native OS Keychain / Credential Manager / Secret Service (`electrobun-os-keychain`, PIN supported; Chromium `CryptoKey` fallback on headless Linux without Secret Service) |
-| Capacitor iOS (release builds link `TearleadsNative.xcframework`) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | iOS Keychain + CryptoKit AES-256-GCM (`ios-keychain`, PIN supported; legacy `"webview"`-pinned installs retain `raw-bytes` until reset) |
-| Capacitor Android (release builds bundle `jniLibs/`) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | Android Keystore non-extractable AES-256-GCM (`android-keystore`, PIN supported; legacy `"webview"`-pinned installs retain `raw-bytes` until reset) |
+| Capacitor iOS (release builds link `TearleadsNative.xcframework`) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | iOS Keychain + CryptoKit AES-256-GCM (`ios-keychain`, PIN supported) and native manifests in `<Application Support>/tearleads/keyring/<scopeHash>.json` (lazy migration from WebView IndexedDB) |
+| Capacitor Android (release builds bundle `jniLibs/`) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | Android Keystore non-extractable AES-256-GCM (`android-keystore`, PIN supported) and native manifests in `<noBackupFilesDir>/tearleads/keyring/<scopeHash>.json` (lazy migration from WebView IndexedDB) |
 | CLI (native Rust `tearleads-cli`) | `<dataDir>/<target>/<fingerprint>/state.db` (+ `lock`) | `<dataDir>/<target>/<fingerprint>/blobs/<hmacSha256>.blob` | Native OS keychain (`com.tearleads.cli.{recovery-key,identities}`) |
 
 ### Browser OPFS storage
@@ -251,17 +254,20 @@ identity's signing private key.
 
 | Storage | Name | What it holds |
 | --- | --- | --- |
-| IndexedDB | `tearleads-local-keyring`, store `wrappingKeys` | Non-extractable wrapping keys on web; raw AES-256 key bytes on desktop/mobile WebViews ([soft limits](./limits-soft.md#keyring-and-indexeddb)) |
-| IndexedDB | `tearleads-local-keyring-manifests`, store `manifests` | Keyring manifests, by scope: each scope's root key wrapped by a wrapping key; in localStorage where IndexedDB is unavailable |
+| IndexedDB | `tearleads-local-keyring`, store `wrappingKeys` | Non-extractable wrapping keys on web; legacy fallback during migration on native shells ([soft limits](./limits-soft.md#keyring-and-indexeddb)) |
+| IndexedDB | `tearleads-local-keyring-manifests`, store `manifests` | Keyring manifests on web and desktop (`localStorage` fallback where IndexedDB is unavailable); lazily migrated to native files on Capacitor mobile |
+| Native app storage (Capacitor iOS/Android) | `tearleads/keyring/<scopeHash>.json` | Encrypted local keyring manifests stored with `0700`/`0600` permissions and excluded from backups (`Application Support/tearleads/keyring/` on iOS, `noBackupFilesDir/tearleads/keyring/` on Android) |
 | localStorage and sessionStorage | Many keys | Preferences, UI state, encrypted identity registry, and Capacitor's storage-backend pin — no user content |
-| Native OS keychain (CLI only) | `com.tearleads.cli.recovery-key`, `com.tearleads.cli.identities` | CLI saved recovery credentials and identity index |
+| Native OS keychain (CLI / native shells) | `com.tearleads.cli.*`, `<bundleId>.local-keyring`, Android Keystore aliases | CLI recovery credentials/identity index and native shell AES-256-GCM wrapping keys |
 
 The [local keyring](./developer/client-sdk/local-keyring.md) describes the
 key hierarchy, and [soft limits](./limits-soft.md#browser-storage) gives each
 platform's quota and eviction rules. In browser OPFS mode, the keyring and OPFS
-files share an origin so browser eviction removes both together; on native
-desktop and mobile shells, SQLite and blobs live outside WebView origin storage
-while the IndexedDB keyring remains bound to the WebView origin.
+files share an origin so browser eviction removes both together; on Capacitor
+mobile shells, SQLite, blobs, wrapping keys, and keyring manifests all live in
+native app storage outside WebView origin storage, whereas Electrobun desktop
+currently keeps manifests in WebView IndexedDB alongside OS keychain wrapping
+keys.
 
 ### When it is removed
 
@@ -269,7 +275,7 @@ while the IndexedDB keyring remains bound to the WebView origin.
 | --- | --- |
 | Log out | The identity's SQLite database (OPFS pool or native `.sqlite3` + sidecars) and its OPFS blob and thumbnail namespaces ([`purgeIdentityBlobStores.ts`](../packages/app/src/providers/identity/purgeIdentityBlobStores.ts); on native Electrobun/Capacitor shells, per-identity native disk blobs are cleared on a full device reset rather than individual logout) |
 | Destroy an identity on this device | The same as logout, then the identity's saved keys |
-| Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite, native engine directories, and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, backend pin in [`index.tsx`](../packages/app-capacitor/src/index.tsx), staged files, and RevenueCat state in [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts); [resetting this device](../packages/app/README.md#resetting-this-device)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
+| Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite, native engine directories, and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, which also deletes native keyring manifests under `tearleads/keyring/` and OS keystore keys, plus staged files and RevenueCat state in [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts); [resetting this device](../packages/app/README.md#resetting-this-device)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
 | An unreadable database | Fails to open (`SQLITE_NOTADB`); wiping the identity database or running device reset removes that database's OPFS pool or native `<sha256(dbName)>.sqlite3` plus `-journal`/`-wal`/`-shm` sidecars so it is recreated empty ([`useEngineProviderActions.ts`](../packages/app/src/providers/engine/useEngineProviderActions.ts)) |
 
 ## In the object store
