@@ -4,8 +4,8 @@
 use super::SeedError;
 use super::calendar_resolve::resolve_seed_todo_rows;
 use super::documents::{
-    AVATAR_PHOTO_FIELD, CONTACT_PHOTOS_SLOT_ID, CONTACT_PORTRAIT_SLOT_ID, SeedDocument,
-    SeedDocumentAttachment, seed_file_document,
+    AVATAR_PHOTO_FIELD, CONTACT_PHOTOS_SLOT_ID, CONTACT_PORTRAIT_SLOT_ID, OWNER_SEED_DOCUMENT_KEY,
+    SeedDocument, SeedDocumentAttachment, seed_file_document,
 };
 use super::spec::{SeedAttachment, SeedContact, SeedFileAddition, SeedNote, SeedSpec};
 
@@ -107,7 +107,11 @@ pub fn owner_seed_document(
     if let Some(pk) = encapsulation_public_key_b64.filter(|s| !s.trim().is_empty()) {
         extra.push(("encapsulationPublicKey", pk.to_owned()));
     }
-    Some(seed_contact_document(owner, "owner", &extra))
+    Some(seed_contact_document(
+        owner,
+        OWNER_SEED_DOCUMENT_KEY,
+        &extra,
+    ))
 }
 
 /// Converts `spec.trash` notes and files into positional [`SeedDocument`] entries.

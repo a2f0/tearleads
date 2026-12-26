@@ -37,6 +37,10 @@ use super::spec::MemoryAssetSource;
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
 
 pub(super) fn minimal_owner_and_todo_source() -> MemoryAssetSource {
+    minimal_owner_and_todo_source_with_email("maya@reyes.example")
+}
+
+pub(super) fn minimal_owner_and_todo_source_with_email(email: &str) -> MemoryAssetSource {
     let seed_json = json!({
         "schemaVersion": 9,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -48,7 +52,7 @@ pub(super) fn minimal_owner_and_todo_source() -> MemoryAssetSource {
             "fields": {
                 "firstName": "Maya",
                 "lastName": "Reyes",
-                "email": "maya@reyes.example"
+                "email": email
             }
         },
         "contacts": [
@@ -101,35 +105,38 @@ fn seed_bootstrapped_you_contact(
     local_id: &str,
     user_id: &str,
     enc_pub_b64: &str,
+    synced: bool,
+    contacts_id: Option<&str>,
 ) {
     let doc = create_document_with_peer_id(99).unwrap();
     initialize_document_kind(&doc, "contact").unwrap();
-    let mut fields = StringMap::new();
-    fields.insert("firstName".to_owned(), Some("You".to_owned()));
-    fields.insert("isSelf".to_owned(), Some("1".to_owned()));
-    fields.insert("userId".to_owned(), Some(user_id.to_owned()));
-    fields.insert(
-        "encapsulationPublicKey".to_owned(),
-        Some(enc_pub_b64.to_owned()),
-    );
+    let fields = StringMap::from_pairs([
+        ("firstName".to_owned(), Some("You".to_owned())),
+        ("isSelf".to_owned(), Some("1".to_owned())),
+        ("userId".to_owned(), Some(user_id.to_owned())),
+        (
+            "encapsulationPublicKey".to_owned(),
+            Some(enc_pub_b64.to_owned()),
+        ),
+    ]);
     write_structured_fields(&doc, &fields).unwrap();
     let snap = export_full_history_snapshot(&doc).unwrap();
     let vv = encode_version_vector(&doc);
-    let doc_id = derive_stable_document_id(local_id);
+    let doc_id = synced.then(|| derive_stable_document_id(local_id));
     upsert_document(
         db,
         &DocumentRecord {
             app_kind: "documents".to_owned(),
             local_id: local_id.to_owned(),
-            document_id: Some(doc_id),
+            document_id: doc_id.clone(),
             access_epoch: 1,
-            access_state_hash: Some("hash-1".to_owned()),
+            access_state_hash: synced.then(|| "hash-1".to_owned()),
             effective_access_level: "admin".to_owned(),
-            last_commit_lsn: Some("1".to_owned()),
+            last_commit_lsn: synced.then(|| "1".to_owned()),
             pending_base_version: Some(vv.clone()),
             pull_continuation: None,
-            peer_salt: Some("boot-salt".to_owned()),
-            committed_version: Some(vv.clone()),
+            peer_salt: synced.then(|| "boot-salt".to_owned()),
+            committed_version: synced.then(|| vv.clone()),
             recovery_generation: 0,
             recovery_document_id: None,
             snapshot_end_version: vv.clone(),
@@ -154,6 +161,21 @@ fn seed_bootstrapped_you_contact(
         )
         .unwrap()
     );
+    if let Some(cid) = contacts_id {
+        let _ = crate::materializer::materialize_document_projections(
+            db,
+            &doc,
+            &crate::materializer::DocumentMaterializationInput {
+                local_id,
+                document_id: doc_id.as_deref(),
+                container_id: Some(cid),
+                organization_id: Some("org-1"),
+                icon: None,
+                updated_at: "2026-04-01T00:00:00.000Z",
+            },
+        )
+        .unwrap();
+    }
 }
 
 #[test]
@@ -168,7 +190,7 @@ fn local_seed_merges_preexisting_app_bootstrapped_self_contact_and_queues_delta(
     let self_local_id = "self_contact_v1_cafebabe";
     let enc_pub_b64 = "QUFB";
     seed_container(&mut db, "root-1", "org-1", None, true);
-    seed_bootstrapped_you_contact(&mut db, self_local_id, "user-maya", enc_pub_b64);
+    seed_bootstrapped_you_contact(&mut db, self_local_id, "user-maya", enc_pub_b64, true, None);
     let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
     replace_document_container_links(
         &mut db,
@@ -371,4 +393,78 @@ fn local_org_profile_rename_queues_delta_and_respects_tail_rename() {
             .len(),
         1
     );
+}
+
+#[test]
+fn local_seed_merges_unsynced_you_contact_queues_uploads_and_verifies() {
+    use tearleads_client::repos::attachments::list_attachment_blob_projections;
+    use tearleads_client::repos::documents::get_document;
+
+    let dir = TempTestDir::new("seed-v9-unsynced-you");
+    let mut db = open_chacha_db(&dir, "unsynced-you.db", 88);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [48_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+
+    // Pre-seed an unsynced device-first `"You"` contact (`document_id: None`).
+    let self_local = "self_contact_v1_unsyncedfp";
+    seed_bootstrapped_you_contact(
+        &mut db,
+        self_local,
+        "user-maya",
+        "enc-1",
+        false,
+        Some(&contacts_id),
+    );
+
+    let mut source = minimal_owner_and_todo_source();
+    let input = SeedContinuityLocalInput {
+        organization_id: "org-1",
+        root_id: "root-1",
+        writer_user_id: "user-maya",
+        signing_private_key: &key,
+        epoch1_user_encryption_secret_key: None,
+        reference_date: Some("2026-04-01"),
+        apply_member_additions: false,
+        owner_self_contact_local_id: Some(self_local),
+        owner_encapsulation_public_key_b64: Some("enc-1"),
+        runtime_peer_seed: Some("device-seed-unsynced"),
+    };
+    let report = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    assert_eq!(report.attachments_written, 2);
+    assert_eq!(
+        get_document(&mut db, "documents", self_local)
+            .unwrap()
+            .unwrap()
+            .document_id,
+        None
+    );
+    let projs = list_attachment_blob_projections(&mut db, self_local).unwrap();
+    assert_eq!(projs.len(), 2);
+    assert!(projs.iter().all(|p| p.blob_id.is_none()));
+    assert_eq!(
+        list_pending_attachments(&mut db, self_local).unwrap().len(),
+        2
+    );
+
+    let verified = verify_seed_local(
+        &mut db,
+        &mut blobs,
+        &mut source,
+        &VerifySeedLocalInput {
+            root_id: "root-1",
+            writer_user_id: "user-maya",
+            signing_private_key: &key,
+            epoch1_user_encryption_secret_key: None,
+            verify_folders_reference_date: Some("2026-04-01"),
+            expect_member_additions: false,
+            owner_self_contact_local_id: Some(self_local),
+            owner_encapsulation_public_key_b64: Some("enc-1"),
+        },
+    )
+    .unwrap();
+    assert_eq!(verified.attachments_verified, 2);
 }

@@ -5,7 +5,6 @@
 //! attachment payloads both locally and online.
 
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
@@ -21,9 +20,9 @@ use super::deterministic::{
     derive_organization_trash_system_slot, derive_stable_document_id, seed_local_id,
 };
 use super::documents::{
-    SeedDocument, continuity_documents, continuity_folders, continuity_seed_tag,
-    owner_seed_document, prepare_continuity_attachments, resolve_seed_document_for_account,
-    trash_seed_documents, with_continuity_avatar,
+    OWNER_SEED_DOCUMENT_KEY, SeedDocument, continuity_documents, continuity_folders,
+    continuity_seed_tag, owner_seed_document, prepare_continuity_attachments,
+    resolve_seed_document_for_account, trash_seed_documents, with_continuity_avatar,
 };
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_assets};
 pub use super::verify_content::{
@@ -426,10 +425,13 @@ where
             resolve_assignee,
         )?
     };
+    let is_owner = founding_spec.key == OWNER_SEED_DOCUMENT_KEY;
     let doc_row = get_document(storage, "documents", &local_id)?.ok_or_else(|| {
         SeedError::VerificationFailed(format!("Missing fixture: {}", founding_spec.key))
     })?;
-    if doc_row.document_id.as_deref() != Some(expected_doc_id.as_str()) {
+    let valid_doc_id = doc_row.document_id.as_deref() == Some(expected_doc_id.as_str())
+        || (is_owner && doc_row.document_id.is_none());
+    if !valid_doc_id {
         return Err(SeedError::VerificationFailed(format!(
             "Document ID mismatch: {}",
             founding_spec.key
@@ -438,9 +440,14 @@ where
     let proj = get_document_projection(storage, &local_id)?.ok_or_else(|| {
         SeedError::VerificationFailed(format!("Missing projection: {}", founding_spec.key))
     })?;
-    let links = list_document_container_links(storage, &expected_doc_id)?;
     let discovered_in = proj.container_id.as_deref().unwrap_or("");
-    if !has_seed_placement(&links, discovered_in, expected_folder) {
+    let placement_ok = if is_owner && doc_row.document_id.is_none() {
+        discovered_in == expected_folder
+    } else {
+        let links = list_document_container_links(storage, &expected_doc_id)?;
+        has_seed_placement(&links, discovered_in, expected_folder)
+    };
+    if !placement_ok {
         return Err(SeedError::VerificationFailed(format!(
             "Could not verify seed creator and placement: {}",
             founding_spec.key
@@ -471,28 +478,16 @@ where
         input.writer_user_id,
     )?;
 
-    let held = list_attachment_blob_projections(storage, &local_id)?;
-    let by_slot = tearleads_core::canonical::StringMap::from_pairs(
-        held.iter()
-            .filter(|r| r.detached_at.is_none())
-            .map(|r| (r.slot_id.clone(), r)),
-    );
-    for att in &prepared {
-        let label = format!("{} / {}", founding_spec.key, att.intent.name);
-        let Some(&rec) = by_slot.get(att.intent.slot_id.as_str()) else {
-            return Err(SeedError::VerificationFailed(format!(
-                "Missing attachment projection: {label}"
-            )));
-        };
-        let Some(source) = blob_store.open_byte_source(&rec.storage_key)? else {
-            return Err(SeedError::VerificationFailed(format!(
-                "Missing attachment bytes: {label}"
-            )));
-        };
-        verify_seed_bytes(&*source, &att.bytes, &label)?;
-        report.attachments_verified += 1;
-        report.plaintext_bytes_verified += att.intent.byte_length;
-    }
+    super::verify_owner::verify_local_document_attachments(
+        storage,
+        blob_store,
+        &local_id,
+        &founding_spec.key,
+        is_owner,
+        &prepared,
+        &stored.doc,
+        report,
+    )?;
     report.documents_verified += 1;
     Ok(expected_doc_id)
 }

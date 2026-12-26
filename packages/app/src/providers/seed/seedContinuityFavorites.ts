@@ -30,8 +30,7 @@ function parseSeededFavoritesMarkers(stored: string | null): string[] {
       return parsed.filter((v): v is string => typeof v === "string");
     }
   } catch {
-    // Legacy single-string marker value before per-root array storage.
-    return [stored];
+    return [];
   }
   return [];
 }

@@ -4,9 +4,12 @@
 //! with `spec.owner`.
 
 use loro::LoroDoc;
+use tearleads_client::ports::StoragePort;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
-use tearleads_core::canonical::StringSet;
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_core::canonical::{StringMap, StringSet};
 
+use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
     list_document_attachments, list_document_rows, read_document_kind, read_document_text,
     read_raw_structured_fields, read_seed_tag, to_projector_rows,
@@ -14,6 +17,7 @@ use crate::crdt::document_shape::{
 
 use super::SeedError;
 use super::documents::{PreparedAttachment, SeedDocument};
+use super::verify::{VerifySeedReport, verify_seed_bytes};
 use super::verify_content::{
     check_seed_roots, is_canonical_utc_iso_timestamp, stored_metadata_matches,
 };
@@ -140,16 +144,76 @@ fn check_owner_attachments(
             )));
         }
     }
+    // Verify metadata for every seeded photo still present on the owner
+    // self-contact; photos deliberately removed by the user are allowed to be
+    // absent while preserving any remaining seeded and user-added photos.
     for att in prepared {
-        if !attachments
+        if let Some(stored) = attachments
             .iter()
-            .any(|stored| stored.slot_id == att.intent.slot_id)
+            .find(|stored| stored.slot_id == att.intent.slot_id)
+            && (stored.name != att.intent.name
+                || stored.mime_type != att.intent.mime_type
+                || stored.byte_length != att.intent.byte_length
+                || stored.content_sha256 != att.intent.content_sha256)
         {
             return Err(SeedError::VerificationFailed(format!(
                 "Attachment metadata differs: {fixture_key} / {}",
                 att.intent.name
             )));
         }
+    }
+    Ok(())
+}
+
+/// Verifies local active attachment blob projections and plaintext bytes for a
+/// seeded document, skipping owner photo slots the user removed from `doc`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_local_document_attachments<S, B>(
+    storage: &mut S,
+    blob_store: &mut B,
+    local_id: &str,
+    fixture_key: &str,
+    is_owner: bool,
+    prepared: &[PreparedAttachment],
+    doc: &LoroDoc,
+    report: &mut VerifySeedReport,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+{
+    let held = list_attachment_blob_projections(storage, local_id)?;
+    let by_slot = StringMap::from_pairs(
+        held.iter()
+            .filter(|r| r.detached_at.is_none())
+            .map(|r| (r.slot_id.clone(), r)),
+    );
+    let doc_slots: StringSet = if is_owner {
+        list_document_attachments(doc)
+            .into_iter()
+            .map(|a| a.slot_id)
+            .collect()
+    } else {
+        StringSet::new()
+    };
+    for att in prepared {
+        if is_owner && !doc_slots.contains(att.intent.slot_id.as_str()) {
+            continue;
+        }
+        let label = format!("{fixture_key} / {}", att.intent.name);
+        let Some(&rec) = by_slot.get(att.intent.slot_id.as_str()) else {
+            return Err(SeedError::VerificationFailed(format!(
+                "Missing attachment projection: {label}"
+            )));
+        };
+        let Some(source) = blob_store.open_byte_source(&rec.storage_key)? else {
+            return Err(SeedError::VerificationFailed(format!(
+                "Missing attachment bytes: {label}"
+            )));
+        };
+        verify_seed_bytes(&*source, &att.bytes, &label)?;
+        report.attachments_verified += 1;
+        report.plaintext_bytes_verified += att.intent.byte_length;
     }
     Ok(())
 }

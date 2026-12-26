@@ -260,6 +260,10 @@ fn online_external_shares_seed_rerun_and_upgrade_access_level() {
     assert_eq!((r2.folders_created, r2.grants_created), (0, 0));
     let r3 = run(&share_write);
     assert_eq!(r3.grants_created, 1);
+    // Reseeding a lower access level (`read`) when recipient already has `write`
+    // must NOT request a downgrade grant.
+    let r4 = run(&share_read);
+    assert_eq!((r4.folders_created, r4.grants_created), (0, 0));
     assert_eq!(
         *granted_levels.borrow(),
         vec!["read".to_owned(), "write".to_owned()]

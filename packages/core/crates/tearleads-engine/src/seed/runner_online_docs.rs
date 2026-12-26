@@ -26,8 +26,8 @@ use super::document_builder::{
 };
 use super::document_online_recovery::{FoundingContentCheck, recover_409_online_document};
 use super::documents::{
-    PreparedAttachment, SeedDocument, continuity_seed_tag, prepare_continuity_attachments,
-    with_continuity_avatar,
+    OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument, continuity_seed_tag,
+    prepare_continuity_attachments, with_continuity_avatar,
 };
 use super::held_containers::current_container_projection;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
@@ -80,7 +80,7 @@ where
                 )));
             }
             report.documents_skipped_existing += 1;
-            if doc_spec.key != "owner" {
+            if doc_spec.key != OWNER_SEED_DOCUMENT_KEY {
                 report.attachments_uploaded += resume_existing_doc_vacant_attachments(
                     storage,
                     blob_store,
@@ -298,7 +298,7 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let founding_check = if doc_with_avatar.key == "owner" {
+    let founding_check = if doc_with_avatar.key == OWNER_SEED_DOCUMENT_KEY {
         FoundingContentCheck::OwnerSelfContact
     } else {
         FoundingContentCheck::Continuity {
@@ -340,7 +340,7 @@ where
         Err(err) => return Err(err),
     };
     report.documents_skipped_existing += 1;
-    if !prepared.is_empty() && doc_with_avatar.key != "owner" {
+    if !prepared.is_empty() && doc_with_avatar.key != OWNER_SEED_DOCUMENT_KEY {
         report.attachments_uploaded += upload_vacant_seed_attachments(
             storage,
             blob_store,

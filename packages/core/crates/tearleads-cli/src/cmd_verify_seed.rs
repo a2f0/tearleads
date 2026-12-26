@@ -124,6 +124,9 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         "Verified {} documents, {} attachments and {} plaintext bytes.",
         summary.documents, summary.attachments, summary.bytes
     )))?;
+    io.write_stdout_line(
+        "Scope: verified owner, root, Contacts, and Trash documents (folder icons, links, primary documents, and external shares are not checked by verify-seed).",
+    )?;
     Ok(())
 }
 

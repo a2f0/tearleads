@@ -263,15 +263,6 @@ export async function runEngineContinuitySeed(
     throw new Error("Rust engine did not complete local Continuity seeding.");
   }
   throwIfSeedAborted(signal);
-  if (sdk.identity.signingFingerprint) {
-    await seedLocalContinuityFavorites({
-      datasetSha256: loadedAssets.datasetSha256,
-      rootId: scope.rootId,
-      signingFingerprint: sdk.identity.signingFingerprint,
-      signingPrivateKey: scope.signingPrivateKey,
-      spec: loadedAssets.spec,
-    });
-  }
   trace?.phase("folders-done");
 
   onProgress?.({
@@ -290,6 +281,15 @@ export async function runEngineContinuitySeed(
     throw new Error("Local Continuity seed verification failed.");
   }
   throwIfSeedAborted(signal);
+  if (sdk.identity.signingFingerprint) {
+    await seedLocalContinuityFavorites({
+      datasetSha256: loadedAssets.datasetSha256,
+      rootId: scope.rootId,
+      signingFingerprint: sdk.identity.signingFingerprint,
+      signingPrivateKey: scope.signingPrivateKey,
+      spec: loadedAssets.spec,
+    });
+  }
 
   if (sdk.session.isAuthenticated && sdk.session.syncEnabled) {
     await engineClient.dispatch({ method: "syncNow" }).catch(() => undefined);

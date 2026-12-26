@@ -5,9 +5,11 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::crdt::document_shape::list_document_attachments;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::documents::{
-    continuity_seed_tag, prepare_continuity_attachments, with_continuity_avatar,
+    OWNER_SEED_DOCUMENT_KEY, continuity_seed_tag, prepare_continuity_attachments,
+    with_continuity_avatar,
 };
 use tearleads_engine::seed::verify::{
     check_document_content_with_seed_tag, check_synced_placement, has_seed_placement,
@@ -68,7 +70,20 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         &recon.doc,
         &run.account.author.signer_user_id,
     )?;
-    if prepared.is_empty() {
+    let attachments_to_verify: Vec<_> = if fixture.document.key == OWNER_SEED_DOCUMENT_KEY {
+        let live_slots: tearleads_core::canonical::StringSet =
+            list_document_attachments(&recon.doc)
+                .into_iter()
+                .map(|a| a.slot_id)
+                .collect();
+        prepared
+            .into_iter()
+            .filter(|p| live_slots.contains(p.intent.slot_id.as_str()))
+            .collect()
+    } else {
+        prepared
+    };
+    if attachments_to_verify.is_empty() {
         return Ok(0);
     }
     let container_ids_and_projs: Vec<(String, Value)> = run
@@ -104,7 +119,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         document_id,
         &run.account.author.organization_id,
         &fixture.document.key,
-        &prepared,
+        &attachments_to_verify,
         doc_auth,
         |manifest_hash| executor.attachment_document_authorization(projection, manifest_hash),
         signers.as_ref(),

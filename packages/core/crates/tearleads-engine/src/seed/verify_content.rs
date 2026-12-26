@@ -16,7 +16,9 @@ use crate::crdt::document_shape::{
 };
 
 use super::SeedError;
-use super::documents::{PreparedAttachment, SeedDocument, continuity_seed_tag};
+use super::documents::{
+    OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument, continuity_seed_tag,
+};
 use super::documents_prepare::row_fields_match;
 use super::ordered_json::OrderedFields;
 
@@ -326,7 +328,7 @@ pub fn check_document_content_with_seed_tag(
     doc: &LoroDoc,
     writer_user_id: &str,
 ) -> Result<(), SeedError> {
-    if fixture.key == "owner" {
+    if fixture.key == OWNER_SEED_DOCUMENT_KEY {
         return super::verify_owner::check_owner_self_contact_content(
             fixture,
             expected_seed_tag,

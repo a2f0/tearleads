@@ -1,8 +1,7 @@
-//! Online owner self-contact seeding (`spec.owner`) supporting both fresh
-//! accounts and accounts where app system bootstrap already created a `"You"`
-//! self-contact at `self_contact_v1_<fingerprint>`.
+//! Online owner self-contact seeding (`spec.owner`) for fresh and `"You"` accounts.
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, find_document_by_server_id, get_document, upsert_document,
 };
@@ -11,6 +10,7 @@ use tearleads_client::repos::history::{
     append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_core::canonical::StringSet;
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::read_seed_tag;
@@ -188,8 +188,6 @@ where
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| SeedError::Sync(SyncError::Protocol(e.to_string())))?;
     let peer_id = derive_peer_id(&peer_seed);
-    // Pull any unpulled remote edits from other devices before deciding which
-    // owner fields are blank or `"You"`, so seed values never clobber newer edits.
     let doc_projection = pull_owner_remote_updates(
         storage,
         sync_client,
@@ -203,11 +201,17 @@ where
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)?;
     let mut has_queued = !list_queued_history_updates(storage, "documents", local_id)?.is_empty();
     if read_seed_tag(&recon.doc).as_deref() != Some(seed_tag) {
+        let detached_slots: StringSet = list_attachment_blob_projections(storage, local_id)?
+            .into_iter()
+            .filter(|r| r.detached_at.is_some())
+            .map(|r| r.slot_id)
+            .collect();
         let before_vv = encode_version_vector(&recon.doc);
         apply_owner_merge_to_loro_doc(
             &recon.doc,
             doc_with_avatar,
             prepared,
+            &detached_slots,
             seed_tag,
             local_id,
             input.signing_private_key,
@@ -347,9 +351,7 @@ where
             "merged owner self-contact update still queued after push for {document_id}"
         ))));
     }
-    // If another device concurrently pushed updates that came back in the sync
-    // response, pull and verify them so the persisted checkpoint and projections
-    // include the remote edits rather than leaving the UI stale.
+    // Pull concurrent updates from the sync response so checkpoint & projections stay current.
     let pulled_recon = if had_remote_updates {
         let _ = pull_owner_remote_updates(
             storage,
@@ -447,12 +449,12 @@ fn persist_owner_merge_online<S: StoragePort + ?Sized>(
 ) -> Result<(), SeedError> {
     let snapshot_b64 = encode_base64(&export_full_history_snapshot(doc)?);
     let end_vv = encode_version_vector(doc);
-    let next_rev = match expected_rev {
-        Some(prev) => format!("{prev}+owner-seed"),
-        None => "seed-owner-merge".to_owned(),
-    };
+    let next_rev = expected_rev.map_or_else(
+        || "seed-owner-merge".to_owned(),
+        |p| format!("{p}+owner-seed"),
+    );
     run_in_savepoint(storage, "seed_persist_owner_merge_online", |tx| {
-        let saved = save_history_checkpoint_cas(
+        if !save_history_checkpoint_cas(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
@@ -463,21 +465,19 @@ fn persist_owner_merge_online<S: StoragePort + ?Sized>(
                 updated_at: timestamp_iso.to_owned(),
             },
             expected_rev,
-        )?;
-        if !saved {
+        )? {
             return Err(RepoError::Conflict(format!(
                 "checkpoint CAS conflict persisting merged owner self-contact {local_id}"
             )));
         }
-        // Re-read the row inside the savepoint so `committed_version` and
-        // `last_commit_lsn` stored by `settle_push_success` are preserved.
+        // Re-read inside the savepoint to keep `committed_version`/`last_commit_lsn`.
         let mut next_row =
             get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
         next_row.snapshot_end_version.clone_from(&end_vv);
         next_row.pending_base_version = Some(end_vv.clone());
-        if let Some(mh) = manifest_hash {
-            next_row.access_state_hash = Some(mh.to_owned());
-        }
+        next_row.access_state_hash = manifest_hash
+            .map(str::to_owned)
+            .or(next_row.access_state_hash);
         timestamp_iso.clone_into(&mut next_row.updated_at);
         upsert_document(tx, &next_row)?;
         let _ = materialize_document_projections(

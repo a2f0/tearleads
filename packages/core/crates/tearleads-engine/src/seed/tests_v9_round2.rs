@@ -359,11 +359,42 @@ fn verify_content_tolerates_absent_todo_assignee_across_non_roster_to_roster_seq
     );
 }
 
-#[test]
-fn local_seed_respects_detached_owner_photo_slot_on_reseed() {
-    use tearleads_client::repos::attachments::{
-        list_attachment_blob_projections, upsert_attachment_blob_projection,
+fn remove_owner_photo_via_session(
+    db: &mut impl tearleads_client::ports::StoragePort,
+    self_local: &str,
+    contacts_id: &str,
+    slot_id: &str,
+) {
+    use crate::editing::{
+        DocumentSessionCommitMode, DocumentSessionEdit, DocumentSessionManager,
+        OpenDocumentSessionOptions,
     };
+    use crate::test_support::TestRng;
+    let mut mgr = DocumentSessionManager::new();
+    let mut rng = TestRng(93);
+    let mut opts =
+        OpenDocumentSessionOptions::new(self_local.to_owned(), 93, "2026-04-02T00:00:00.000Z");
+    opts.container_id = Some(contacts_id.to_owned());
+    opts.organization_id = Some("org-1".to_owned());
+    let _ = mgr.open_session(db, &mut rng, &opts).unwrap();
+    let _ = mgr
+        .apply_edit(
+            db,
+            &mut rng,
+            self_local,
+            &DocumentSessionEdit::RemoveAttachments {
+                slot_ids: vec![slot_id.to_owned()],
+            },
+            DocumentSessionCommitMode::Immediate,
+            "2026-04-02T00:00:01.000Z",
+        )
+        .unwrap();
+}
+
+#[test]
+fn local_seed_respects_removed_owner_photo_across_same_tag_second_device_changed_tag_and_verify() {
+    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+    use tearleads_client::repos::attachments::list_attachment_blob_projections;
 
     let dir = TempTestDir::new("seed-v9-detached-owner-photo");
     let mut db = open_chacha_db(&dir, "detached-owner.db", 93);
@@ -387,24 +418,77 @@ fn local_seed_respects_detached_owner_photo_slot_on_reseed() {
         owner_encapsulation_public_key_b64: Some("enc-1"),
         runtime_peer_seed: Some("device-seed-detach"),
     };
+    let verify_in = VerifySeedLocalInput {
+        root_id: "root-1",
+        writer_user_id: "user-maya",
+        signing_private_key: &key,
+        epoch1_user_encryption_secret_key: None,
+        verify_folders_reference_date: Some("2026-04-01"),
+        expect_member_additions: false,
+        owner_self_contact_local_id: Some(self_local),
+        owner_encapsulation_public_key_b64: Some("enc-1"),
+    };
     let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
 
-    // User deliberately detaches one of the owner's photos.
-    let mut projs = list_attachment_blob_projections(&mut db, self_local).unwrap();
-    assert_eq!(projs.len(), 2);
-    projs[0].detached_at = Some("2026-04-02T00:00:00.000Z".to_owned());
-    upsert_attachment_blob_projection(&mut db, &projs[0]).unwrap();
+    // Remove the non-portrait photo through the real editing session path.
+    let projs_before = list_attachment_blob_projections(&mut db, self_local).unwrap();
+    let removed_slot = projs_before
+        .iter()
+        .find(|p| p.slot_id != "contact-photos:portrait")
+        .unwrap()
+        .slot_id
+        .clone();
+    remove_owner_photo_via_session(&mut db, self_local, &contacts_id, &removed_slot);
 
-    // Reseeding must NOT re-write or re-attach the detached slot.
-    let r2 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
-    assert_eq!(r2.attachments_written, 0);
-    let after = list_attachment_blob_projections(&mut db, self_local).unwrap();
-    assert!(
-        after
-            .iter()
-            .find(|r| r.slot_id == projs[0].slot_id)
-            .and_then(|r| r.detached_at.as_deref())
-            .is_some(),
-        "detached owner photo slot must remain detached across reseeds"
+    // 1. Same-dataset reseed on device 1 preserves removal and passes verify.
+    assert_eq!(
+        seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input)
+            .unwrap()
+            .attachments_written,
+        0
     );
+    assert_eq!(
+        verify_seed_local(&mut db, &mut blobs, &mut source, &verify_in)
+            .unwrap()
+            .attachments_verified,
+        1
+    );
+
+    // 2. Changed seed_tag on device 1 skips detached slot in Loro and blobs, and verifies.
+    let mut updated =
+        super::tests_v9_repairs::minimal_owner_and_todo_source_with_email("maya.v2@reyes.example");
+    assert_eq!(
+        seed_continuity_local(&mut db, &mut blobs, &clock, &mut updated, &input)
+            .unwrap()
+            .attachments_written,
+        0
+    );
+    let recon = reconstruct_document_from_storage(&mut db, "documents", self_local, 1).unwrap();
+    assert_eq!(list_document_attachments(&recon.doc).len(), 1);
+    assert_eq!(
+        verify_seed_local(&mut db, &mut blobs, &mut updated, &verify_in)
+            .unwrap()
+            .attachments_verified,
+        1
+    );
+
+    // 3. Second device (no local detached_at row, matching seed_tag) must not revive it.
+    let _ = db
+        .exec(&SqlQuery {
+            sql: r#"DELETE FROM "document_attachment_blob_projection" WHERE local_id = ?1 AND slot_id = ?2"#
+                .to_owned(),
+            bindings: vec![
+                SqlValue::Text(self_local.to_owned()),
+                SqlValue::Text(removed_slot),
+            ],
+        })
+        .unwrap();
+    assert_eq!(
+        seed_continuity_local(&mut db, &mut blobs, &clock, &mut updated, &input)
+            .unwrap()
+            .attachments_written,
+        0
+    );
+    let recon2 = reconstruct_document_from_storage(&mut db, "documents", self_local, 1).unwrap();
+    assert_eq!(list_document_attachments(&recon2.doc).len(), 1);
 }

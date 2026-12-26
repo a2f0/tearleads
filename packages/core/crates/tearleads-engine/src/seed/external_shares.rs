@@ -37,21 +37,35 @@ pub struct ExternalShareSeedReport {
     pub grants_created: usize,
 }
 
+fn access_level_rank(level: &str) -> u8 {
+    match level {
+        "read" => 1,
+        "write" => 2,
+        "admin" => 3,
+        _ => 0,
+    }
+}
+
 fn projection_already_grants_user(projection: &Value, user_id: &str, access_level: &str) -> bool {
-    projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|leaf| leaf.get("state"))
-        .and_then(|state| state.get("directGrants"))
-        .and_then(Value::as_array)
-        .is_some_and(|grants| {
-            grants.iter().any(|grant| {
-                grant.get("subjectType").and_then(Value::as_str) == Some("user")
-                    && grant.get("subjectId").and_then(Value::as_str) == Some(user_id)
-                    && grant.get("accessLevel").and_then(Value::as_str) == Some(access_level)
+    let required = access_level_rank(access_level);
+    required > 0
+        && projection
+            .get("path")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .and_then(|leaf| leaf.get("state"))
+            .and_then(|state| state.get("directGrants"))
+            .and_then(Value::as_array)
+            .is_some_and(|grants| {
+                grants.iter().any(|grant| {
+                    grant.get("subjectType").and_then(Value::as_str) == Some("user")
+                        && grant.get("subjectId").and_then(Value::as_str) == Some(user_id)
+                        && grant
+                            .get("accessLevel")
+                            .and_then(Value::as_str)
+                            .is_some_and(|lvl| access_level_rank(lvl) >= required)
+                })
             })
-        })
 }
 
 /// Seeds all folders, documents, and direct user grants declared in `share`

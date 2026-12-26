@@ -30,6 +30,9 @@ pub const CONTACT_PORTRAIT_SLOT_ID: &str = "contact-photos:portrait";
 /// Prefix for canonical owner self-contact local document IDs (`SELF_CONTACT_DOCUMENT_ID_PREFIX`).
 pub const SELF_CONTACT_LOCAL_ID_PREFIX: &str = "self_contact_v1_";
 
+/// Canonical fixture key identifying the owner self-contact seed document.
+pub const OWNER_SEED_DOCUMENT_KEY: &str = "owner";
+
 const TRACKER_KINDS: &[&str] = &["weight", "blood_pressure"];
 
 #[derive(Clone, Copy)]
