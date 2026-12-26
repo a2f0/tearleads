@@ -1,5 +1,9 @@
 //! Stateful Protobuf handlers for `EngineSyncService`.
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_sync_state.rs"]
+mod native_sync_state;
+
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
