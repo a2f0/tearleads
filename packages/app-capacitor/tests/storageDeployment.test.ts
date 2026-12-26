@@ -1,73 +1,59 @@
 import { expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
+import {
+  copyRepoFiles,
+  createRealTempDir,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
 async function runStorageScript(
   scriptPath: string,
   args: string[],
   failure = "",
 ) {
-  const root = await realpath(
-    await mkdtemp(resolve(tmpdir(), "tearleads-storage-deploy-")),
-  );
-  async function executable(path: string, source: string) {
-    await mkdir(dirname(path), { recursive: true });
-    await Bun.write(path, source);
-    await chmod(path, 0o755);
-  }
+  const root = await createRealTempDir("tearleads-storage-deploy-");
   try {
-    const script = resolve(root, scriptPath);
-    await mkdir(dirname(script), { recursive: true });
-    await cp(resolve(import.meta.dir, "../../..", scriptPath), script);
-    await executable(
-      resolve(root, "bin/git"),
-      '#!/bin/sh\nprintf "%s\\n" "$STORAGE_TEST_ROOT"\n',
-    );
-    if (scriptPath !== "terraform/scripts/run-storage-stack.sh") {
-      await executable(
-        resolve(root, "terraform/scripts/run-storage-stack.sh"),
-        [
-          "#!/bin/sh",
-          'printf "storage %s\\n" "$*" >> "$STORAGE_TEST_LOG"',
-          '[ "$STORAGE_TEST_FAILURE" != storage ] || exit 8',
-        ].join("\n"),
-      );
-    }
-    await executable(
-      resolve(root, "terraform/scripts/common.sh"),
-      [
+    await copyRepoFiles(root, [scriptPath]);
+    await writeExecutables(root, {
+      "bin/git": '#!/bin/sh\nprintf "%s\\n" "$STORAGE_TEST_ROOT"',
+      ...(scriptPath !== "terraform/scripts/run-storage-stack.sh"
+        ? {
+            "terraform/scripts/run-storage-stack.sh": [
+              "#!/bin/sh",
+              'printf "storage %s\\n" "$*" >> "$STORAGE_TEST_LOG"',
+              '[ "$STORAGE_TEST_FAILURE" != storage ] || exit 8',
+            ],
+          }
+        : {}),
+      "terraform/scripts/common.sh": [
         'load_secrets_env() { echo secrets >> "$STORAGE_TEST_LOG"; }',
         'export_tf_state_env() { echo state >> "$STORAGE_TEST_LOG"; }',
         "validate_cloudflare_env() { :; }",
         "validate_domain_env() { :; }",
-      ].join("\n"),
-    );
-    await executable(
-      resolve(root, "bin/terraform"),
-      '#!/bin/sh\nprintf "terraform %s\\n" "$*" >> "$STORAGE_TEST_LOG"\n',
-    );
-    const log = resolve(root, "calls.log");
-    const child = Bun.spawn(["bash", script, ...args], {
-      env: {
-        PATH: `${root}/bin:/usr/bin:/bin`,
-        STORAGE_TEST_ROOT: root,
-        STORAGE_TEST_LOG: log,
-        STORAGE_TEST_FAILURE: failure,
-      },
-      stdout: "ignore",
-      stderr: "pipe",
+      ],
+      "bin/terraform":
+        '#!/bin/sh\nprintf "terraform %s\\n" "$*" >> "$STORAGE_TEST_LOG"',
     });
-    const [exitCode, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stderr).text(),
-    ]);
-    const calls = (await Bun.file(log).exists())
-      ? (await Bun.file(log).text()).trim().split("\n")
-      : [];
+    const log = resolve(root, "calls.log");
+    const { exitCode, stderr } = await runCapturedProcess(
+      ["bash", resolve(root, scriptPath), ...args],
+      {
+        env: {
+          PATH: `${root}/bin:/usr/bin:/bin`,
+          STORAGE_TEST_ROOT: root,
+          STORAGE_TEST_LOG: log,
+          STORAGE_TEST_FAILURE: failure,
+        },
+        ignoreStdout: true,
+      },
+    );
+    const calls = await readCallLog(log);
     return { exitCode, stderr, calls, root };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeDir(root);
   }
 }
 

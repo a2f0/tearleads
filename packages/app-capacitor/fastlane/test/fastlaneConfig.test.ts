@@ -1,16 +1,11 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
+import {
+  isRecord,
+  packageRoot,
+  recordValue,
+} from "./support/nativeReleaseSnapshot";
 import { requireRubyBundle } from "./support/requireRubyBundle";
-
-const packageRoot = resolve(import.meta.dir, "../..");
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function recordValue(value: Record<string, unknown>, key: string): unknown {
-  return value[key];
-}
 
 function parseStoreIdentity(stdout: string) {
   const value: unknown = JSON.parse(stdout);
@@ -25,33 +20,35 @@ function parseStoreIdentity(stdout: string) {
   return { appIdentifier, packageName };
 }
 
-async function readFastlaneAppIdentifier(tier: string) {
+async function runFastlaneRuby(
+  script: string,
+  environment: Record<string, string | undefined>,
+) {
   await requireRubyBundle();
-  const child = Bun.spawn(
-    [
-      "bundle",
-      "exec",
-      "ruby",
-      "-e",
-      'require "json"; require "credentials_manager"; puts JSON.generate({appIdentifier: CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier), packageName: CredentialsManager::AppfileConfig.try_fetch_value(:package_name)})',
-    ],
-    {
-      cwd: packageRoot,
-      env: {
-        ...process.env,
-        FASTLANE_OPT_OUT_USAGE: "1",
-        FASTLANE_SKIP_UPDATE_CHECK: "1",
-        NATIVE_RELEASE_TIER: tier,
-      },
-      stderr: "pipe",
-      stdout: "pipe",
+  const child = Bun.spawn(["bundle", "exec", "ruby", "-e", script], {
+    cwd: packageRoot,
+    env: {
+      ...process.env,
+      FASTLANE_OPT_OUT_USAGE: "1",
+      FASTLANE_SKIP_UPDATE_CHECK: "1",
+      ...environment,
     },
-  );
+    stderr: "pipe",
+    stdout: "pipe",
+  });
   const [exitCode, stderr, stdout] = await Promise.all([
     child.exited,
     new Response(child.stderr).text(),
     new Response(child.stdout).text(),
   ]);
+  return { exitCode, stderr, stdout };
+}
+
+async function readFastlaneAppIdentifier(tier: string) {
+  const { exitCode, stderr, stdout } = await runFastlaneRuby(
+    'require "json"; require "credentials_manager"; puts JSON.generate({appIdentifier: CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier), packageName: CredentialsManager::AppfileConfig.try_fetch_value(:package_name)})',
+    { NATIVE_RELEASE_TIER: tier },
+  );
   if (exitCode !== 0) {
     throw new Error(`Fastlane failed to load ${tier}: ${stderr}`);
   }
@@ -132,27 +129,10 @@ function parseFastlanePathConstants(stdout: string) {
 async function readFastlanePathConstants(
   environment: Record<string, string | undefined>,
 ) {
-  await requireRubyBundle();
-  const child = Bun.spawn(
-    ["bundle", "exec", "ruby", "-e", fastlanePathConstantsScript],
-    {
-      cwd: packageRoot,
-      env: {
-        ...process.env,
-        FASTLANE_OPT_OUT_USAGE: "1",
-        FASTLANE_SKIP_UPDATE_CHECK: "1",
-        NATIVE_RELEASE_SECRETS_DIR: "",
-        ...environment,
-      },
-      stderr: "pipe",
-      stdout: "pipe",
-    },
+  const { exitCode, stderr, stdout } = await runFastlaneRuby(
+    fastlanePathConstantsScript,
+    { NATIVE_RELEASE_SECRETS_DIR: "", ...environment },
   );
-  const [exitCode, stderr, stdout] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-    new Response(child.stdout).text(),
-  ]);
   if (exitCode !== 0) {
     throw new Error(`Fastlane path constants failed to load: ${stderr}`);
   }
@@ -253,26 +233,10 @@ const fastlaneLanesScript = [
 
 for (const tier of ["production", "staging"]) {
   test(`Fastlane declares the standard ${tier} lanes`, async () => {
-    await requireRubyBundle();
-    const child = Bun.spawn(
-      ["bundle", "exec", "ruby", "-e", fastlaneLanesScript],
-      {
-        cwd: packageRoot,
-        env: {
-          ...process.env,
-          FASTLANE_OPT_OUT_USAGE: "1",
-          FASTLANE_SKIP_UPDATE_CHECK: "1",
-          NATIVE_RELEASE_TIER: tier,
-        },
-        stderr: "pipe",
-        stdout: "pipe",
-      },
+    const { exitCode, stderr, stdout } = await runFastlaneRuby(
+      fastlaneLanesScript,
+      { NATIVE_RELEASE_TIER: tier },
     );
-    const [exitCode, stderr, stdout] = await Promise.all([
-      child.exited,
-      new Response(child.stderr).text(),
-      new Response(child.stdout).text(),
-    ]);
     expect(exitCode, stderr).toBe(0);
     expect(JSON.parse(stdout.trim().split("\n").at(-1) ?? "null")).toEqual(
       expectedLanes,
@@ -294,23 +258,9 @@ const iosXcargsScript = [
 ].join("; ");
 
 test("iOS build flags preserve a keychain path containing whitespace and Unicode", async () => {
-  await requireRubyBundle();
-  const child = Bun.spawn(["bundle", "exec", "ruby", "-e", iosXcargsScript], {
-    cwd: packageRoot,
-    env: {
-      ...process.env,
-      FASTLANE_OPT_OUT_USAGE: "1",
-      FASTLANE_SKIP_UPDATE_CHECK: "1",
-      NATIVE_RELEASE_TIER: "production",
-    },
-    stderr: "pipe",
-    stdout: "pipe",
+  const { exitCode, stderr, stdout } = await runFastlaneRuby(iosXcargsScript, {
+    NATIVE_RELEASE_TIER: "production",
   });
-  const [exitCode, stderr, stdout] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-    new Response(child.stdout).text(),
-  ]);
   expect(exitCode, stderr).toBe(0);
 
   const xcargs = JSON.parse(stdout.trim().split("\n").at(-1) ?? "null");

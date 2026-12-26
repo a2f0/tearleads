@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
+import {
+  copyRepoFiles,
+  createRealTempDir,
+  readCallLog,
+  removeDir,
+  runCapturedProcess,
+  writeExecutables,
+} from "./support/shellScriptTestKit";
 
-const repoRoot = resolve(import.meta.dir, "../../..");
 const script = "packages/api/scripts/deployApiMaintenance.sh";
-
-async function writeExecutable(path: string, source: string) {
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, source);
-  await chmod(path, 0o755);
-}
 
 /**
  * Runs deployApiMaintenance.sh with stubbed Git, Wrangler, curl, and sleep.
@@ -23,75 +22,52 @@ async function runMaintenance(
     readonly answers?: readonly string[];
   } = {},
 ) {
-  const root = await mkdtemp(resolve(tmpdir(), "tearleads-api-maintenance-"));
+  const root = await createRealTempDir("tearleads-api-maintenance-");
   const log = resolve(root, "calls.log");
   const record = (line: string) => `printf '%s\\n' "${line}" >> "$T_LOG"`;
   try {
-    for (const path of [script, "terraform/scripts/teardownGuard.sh"]) {
-      await mkdir(dirname(resolve(root, path)), { recursive: true });
-      await cp(resolve(repoRoot, path), resolve(root, path));
-    }
-    await writeExecutable(
-      resolve(root, "terraform/scripts/common.sh"),
-      [
-        `load_secrets_env() { ${record("secrets|$1")}; TF_VAR_domain=example.test; }`,
-        'validate_domain_env() { [ -n "$TF_VAR_domain" ]; }',
-        `export_wrangler_env() { ${record("wrangler-env")}; }`,
-        'tier_api_hostname() { case "$1" in prod) echo "api.$TF_VAR_domain" ;; *) echo "api-$1.$TF_VAR_domain" ;; esac; }',
-      ].join("\n"),
-    );
-    await writeExecutable(
-      resolve(root, "bin/git"),
-      '#!/bin/sh\nprintf "%s\\n" "$T_ROOT"\n',
-    );
-    await writeExecutable(
-      resolve(root, "bin/bunx"),
-      `#!/bin/sh\n${record('bunx|$(basename "$PWD")|$*')}\n`,
-    );
-    await writeExecutable(
-      resolve(root, "bin/sleep"),
-      `#!/bin/sh\n${record("sleep|$*")}\n`,
-    );
+    await copyRepoFiles(root, [script, "terraform/scripts/teardownGuard.sh"]);
     const answers = options.answers ?? [];
     for (const [index, answer] of answers.entries()) {
       await Bun.write(resolve(root, `answer-${index}`), answer);
     }
-    await writeExecutable(
-      resolve(root, "bin/curl"),
-      [
+    await writeExecutables(root, {
+      "terraform/scripts/common.sh": [
+        `load_secrets_env() { ${record("secrets|$1")}; TF_VAR_domain=example.test; }`,
+        'validate_domain_env() { [ -n "$TF_VAR_domain" ]; }',
+        `export_wrangler_env() { ${record("wrangler-env")}; }`,
+        'tier_api_hostname() { case "$1" in prod) echo "api.$TF_VAR_domain" ;; *) echo "api-$1.$TF_VAR_domain" ;; esac; }',
+      ],
+      "bin/git": '#!/bin/sh\nprintf "%s\\n" "$T_ROOT"',
+      "bin/bunx": `#!/bin/sh\n${record('bunx|$(basename "$PWD")|$*')}`,
+      "bin/sleep": `#!/bin/sh\n${record("sleep|$*")}`,
+      "bin/curl": [
         "#!/bin/sh",
         'n=$(cat "$T_ROOT/curl-count" 2>/dev/null || echo 0)',
         'echo $((n + 1)) > "$T_ROOT/curl-count"',
         `${record("curl|$*")}`,
         '[ -f "$T_ROOT/answer-$n" ] || exit 7',
         'cat "$T_ROOT/answer-$n"',
-      ].join("\n"),
-    );
-    const child = Bun.spawn(["bash", resolve(root, script), tier], {
-      cwd: root,
-      env: {
-        PATH: `${root}/bin:/usr/bin:/bin`,
-        T_ROOT: root,
-        T_LOG: log,
-        ...(options.authorization
-          ? { TEARLEADS_TEARDOWN_TIER: options.authorization }
-          : {}),
-      },
-      stdout: "pipe",
-      stderr: "pipe",
+      ],
     });
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    const calls = (await readFile(log, "utf8").catch(() => ""))
-      .trim()
-      .split("\n")
-      .filter(Boolean);
+    const { exitCode, stdout, stderr } = await runCapturedProcess(
+      ["bash", resolve(root, script), tier],
+      {
+        cwd: root,
+        env: {
+          PATH: `${root}/bin:/usr/bin:/bin`,
+          T_ROOT: root,
+          T_LOG: log,
+          ...(options.authorization
+            ? { TEARLEADS_TEARDOWN_TIER: options.authorization }
+            : {}),
+        },
+      },
+    );
+    const calls = await readCallLog(log);
     return { exitCode, stdout, stderr, calls };
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeDir(root);
   }
 }
 

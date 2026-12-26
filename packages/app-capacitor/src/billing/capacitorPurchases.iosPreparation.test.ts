@@ -1,27 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
-import { PurchaseProviderStalledError } from "@tearleads/client-sdk";
 import {
   createCapacitorPurchases,
+  expectTimedOutPurchase,
   fixture,
   nativePackage,
   resetFixture,
-  setEnv,
+  setupPlatformPurchases,
 } from "../../tests/billing/capacitorPurchasesTestKit";
 
 afterEach(resetFixture);
 
 test("bounds iOS package preparation before opening StoreKit", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.platform = "ios";
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("ios", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
   fixture.nativePreparePromise = new Promise(() => {});
 
-  await expect(
-    createCapacitorPurchases({ operationTimeoutMs: 5 }).purchaseSync({
-      organizationId: "org-1",
-      packageId: "monthly",
-    }),
-  ).rejects.toBeInstanceOf(PurchaseProviderStalledError);
+  await expectTimedOutPurchase();
   expect(fixture.nativePrepareCalls).toEqual([
     { identifier: "monthly", productId: "sync_solo_monthly" },
   ]);
@@ -30,9 +25,9 @@ test("bounds iOS package preparation before opening StoreKit", async () => {
 });
 
 test("reports presentation only after native preparation completes", async () => {
-  setEnv("VITE_REVENUECAT_IOS_API_KEY", "ios-key");
-  fixture.platform = "ios";
-  fixture.packages = [nativePackage("monthly", "sync_solo_monthly")];
+  setupPlatformPurchases("ios", [
+    nativePackage("monthly", "sync_solo_monthly"),
+  ]);
   const events: string[] = [];
   fixture.onNativePrepare = () => events.push("prepare");
   fixture.onNativePurchase = () => events.push("purchase");
