@@ -13,10 +13,11 @@ accepts them only if they hash to the link's fingerprint, before anything is
 pinned. A server that substitutes keys therefore fails verification instead of
 being trusted on first use. The link is only as trustworthy as the channel that
 delivered it: exchange it through one you already trust (in person, or a
-messenger whose contact you know). Once verified, the keys are recorded as an
-[identity pin](#identity-pin) with `link` provenance. A link that disagrees
-with an existing pin fails and changes nothing, and a link for another service
-is refused before any fetch.
+messenger whose contact you know). Once verified, the keys are recorded as a global
+[identity pin](#identity-pin) with `link` provenance, superseding any
+conflicting unverified `observed` pin (global or organization-scoped). A link
+that disagrees with an existing verified (`link` or `self`) pin fails and
+changes nothing, and a link for another service is refused before any fetch.
 
 A `link` or `self` pin directly admits a user. Existing Members can also be
 added to groups or receive read, write, or admin shares through a [roster
@@ -32,15 +33,23 @@ Related docs:
 
 ## Identity Pin
 
-The durable, local record binding `(identityTrustDomain, userId)` to one
-user's signing and encapsulation public keys. Pins are never deleted and their
-keys never change; any later key change is a hard failure before key use. Each
-pin records its provenance: `self` (this device's own keys), `link` (a
-verified [identity link](#identity-link)), or `observed` (the server's first
-answer for a user that signed state already references). Provenance only
-rises. Within a trust domain a signing key is pinned to at most one user.
-Admission through signed Members history authenticates the full bundle for
-that operation but does not change the pin's provenance.
+The durable, local record binding one user to their signing and encapsulation
+public keys. Verified pins (`self`, this device's own keys, and `link`, a
+verified [identity link](#identity-link)) live globally in
+`trusted_user_identity_pins` keyed by `(identityTrustDomain, userId)`: they are
+never deleted, their keys never change, and any later conflict is a hard
+failure before key use. Unverified `observed` pins (the server's first answer
+for a user that signed state already references) learned online with an
+organization context live in `organization_observed_identity_pins` keyed by
+`(identityTrustDomain, organizationId, userId)` (global `observed` rows in
+`trusted_user_identity_pins` still exist from restored backups, pre-upgrade
+installs, or lookups without an organization ID). An `observed` pin rejects
+conflicting `observed` answers, while a verified `link` or `self` pin raises or
+supersedes it and clears superseded organization-observed rows. Provenance only
+rises. Within a trust domain (and per organization for organization-observed
+rows), a signing key is pinned to at most one user. Admission through signed
+Members history authenticates the full bundle for that operation but does not
+change the pin's provenance.
 
 Related docs:
 
@@ -54,14 +63,15 @@ defaults to the canonical absolute `apiBaseUrl`, including its base path; a
 non-browser host with a relative API URL must supply an absolute
 `identityTrustDomain`, and remote identity resolution
 [fails closed](./access.md#fail-closed) when no stable, host-controlled trust
-domain can be established. [Identity pins](#identity-pin) are keyed by
-`(identityTrustDomain, userId)`, and within one trust domain a signing key is
-pinned to at most one user. An [identity link](#identity-link) encodes its
-trust domain; verification always uses the configured API, and a link for
-another service is refused before any fetch. Signed member bundle commitments
-use the same domain. The API's `API_IDENTITY_TRUST_DOMAIN` (falling back to
-`API_PUBLIC_ORIGIN`) must match the SDK's resolved domain, including base paths;
-see [deployment configuration](../developer/client-sdk/trusted-user-identity.md#trust-domain-configuration).
+domain can be established. Global [identity pins](#identity-pin) are keyed by
+`(identityTrustDomain, userId)` (and organization-scoped observed pins by
+`(identityTrustDomain, organizationId, userId)`), and within one scope a
+signing key is pinned to at most one user. An [identity link](#identity-link)
+encodes its trust domain; verification always uses the configured API, and a
+link for another service is refused before any fetch. Signed member bundle
+commitments use the same domain. The API's `API_IDENTITY_TRUST_DOMAIN` (falling
+back to `API_PUBLIC_ORIGIN`) must match the SDK's resolved domain, including
+base paths; see [deployment configuration](../developer/client-sdk/trusted-user-identity.md#trust-domain-configuration).
 
 Related docs:
 

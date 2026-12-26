@@ -69,7 +69,7 @@ This is what it checks before it uses such keys, and what stays open.
   link](../developer/client-sdk/trusted-user-identity.md#identity-links)
   supersedes a conflicting `observed` pin without resetting local data, whereas
   a verified `link` or `self` pin is never replaced.
-- **Per-organization observed pins (and backup-restored global pins):**
+- **Per-organization observed pins (and global observed exceptions):**
   Independently verified pins (`self` and `link`) live globally in
   `trusted_user_identity_pins` (keyed by `(identity_trust_domain, user_id)` with
   a unique signing-key index per trust domain) and take precedence across all
@@ -87,14 +87,20 @@ This is what it checks before it uses such keys, and what stays open.
   block other organizations: groups, shares, and sync in every other
   organization resolve, verify, and wrap keys for the user's real identity
   independently, and refuse cross-organization forgeries signed by the false
-  key. One global `observed` exception remains: restoring a backup writes
-  backup-only `trusted_user_identity_pins` rows into that global table as
-  `observed`
+  key. Global `observed` rows in `trusted_user_identity_pins` remain an
+  exception: restoring a backup writes backup-only global rows as `observed`
   ([`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs)),
-  where `get_effective_user_identity_pin` and `RecipientCheckpoints` give them
-  precedence across every organization, so a false identity brought in from a
-  backup can still block the real identity in every organization until
-  superseded. Checking the user's real [identity
+  an install upgraded from before `organization_observed_identity_pins` retains
+  any global `observed` rows it learned earlier (no migration moves or clears
+  them;
+  [`migrations_registry.rs`](../../packages/core/crates/tearleads-client/src/schema/migrations_registry.rs)),
+  and observed-pin storage falls back to the global table when no organization
+  ID is available
+  ([`executor_peer_warmup_pins.rs`](../../packages/core/crates/tearleads-engine/src/sync/executor_peer_warmup_pins.rs)).
+  Because `get_effective_user_identity_pin` and `RecipientCheckpoints` give
+  global rows precedence across every organization, a false global `observed`
+  pin from any of those sources can still block the real identity in every
+  organization until superseded. Checking the user's real [identity
   link](../developer/client-sdk/trusted-user-identity.md#identity-links) writes
   a global `link` pin in `trusted_user_identity_pins`, supersedes any
   conflicting unverified global `observed` row, deletes all superseded

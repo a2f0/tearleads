@@ -103,19 +103,21 @@ the column when it advances a checkpoint
 ## Pinning
 
 Verified pins (`self`/`link`) live globally in `trusted_user_identity_pins` by
-`(identity_trust_domain, user_id)`, while online unverified `observed` pins live
-in `organization_observed_identity_pins` by
+`(identity_trust_domain, user_id)`, while online unverified `observed` pins
+with an organization context live in `organization_observed_identity_pins` by
 `(identity_trust_domain, organization_id, user_id)`
 ([`identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs),
 [`org_identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs)).
-Backup-only `trusted_user_identity_pins` rows restore as global `observed` pins,
-where `get_effective_user_identity_pin` gives global rows precedence across all
-organizations. Exact repeats leave the row unchanged; verified keys never change
-and provenance only rises (`observed` < `link` < `self`). Conflicting `observed`
-answers or conflicts against a verified pin hard-fail before key use or
-mutations, whereas a verified `link`/`self` pin supersedes any conflicting
-`observed` row and clears superseded org-observed rows for that user or signing
-key. The user's local keypairs seed the global `self` pin on registration/login.
+Global `observed` rows in `trusted_user_identity_pins` (restored from backups,
+retained on installs upgraded from before `organization_observed_identity_pins`,
+or written when no organization ID is available) take precedence across all
+organizations via `get_effective_user_identity_pin`. Exact repeats leave the row
+unchanged; verified keys never change and provenance only rises (`observed` <
+`link` < `self`). Conflicting `observed` answers or conflicts against a verified
+pin hard-fail before key use or mutations, whereas a verified `link`/`self` pin
+supersedes any conflicting `observed` row and clears superseded org-observed
+rows for that user or signing key. The user's local keypairs seed the global
+`self` pin on registration/login.
 
 ### Provenance
 
@@ -145,9 +147,10 @@ obsolete and requires a local reset.
 The binding also holds in reverse: within a
 [trust domain](../../glossary/principals.md#identity-trust-domain) (and per
 organization for org-observed rows), a signing key binds at most one user,
-backed by unique indexes (`identity_pins.rs`, `org_identity_pins.rs`), blocking
-a server from rebinding this device's key to another account (a verified
-`link`/`self` pin may still evict an unverified `observed` holder).
+backed by unique indexes in
+[`identities_and_devices.rs`](../../../packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs),
+blocking a server from rebinding this device's key to another account (a
+verified `link`/`self` pin may still evict an unverified `observed` holder).
 
 Registration therefore pins only once the server has confirmed the new user,
 and before anything is persisted under it. Pinning the requested id first would
