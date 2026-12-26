@@ -75,15 +75,19 @@ fn it_does_so_only_if_it_is_asked_to() {
     assert_eq!(count_leavers(&device.queue(false)), 0);
 }
 
-#[test]
-fn it_is_shown_without_the_name_if_that_cannot_be_read() {
-    let mut device = Device::with_outer_and_inner();
-    device.take_note(NOTE, CTR_ID, INNER);
-    device.move_folder_to(CTR_ID, ARCHIVE);
-    let sql = r#"DROP TABLE "document_intent_link_targets""#;
-    exec_sql(&device.host, sql, Vec::new());
+fn assert_link_target_drop_reports_leavers_error(
+    device: &mut Device,
+    expected_items: Option<usize>,
+) {
+    exec_sql(
+        &device.host,
+        r#"DROP TABLE "document_intent_link_targets""#,
+        Vec::new(),
+    );
     let writes = device.queue(true);
-    assert_eq!(writes.items.len(), 2);
+    if let Some(count) = expected_items {
+        assert_eq!(writes.items.len(), count);
+    }
     assert_eq!(count_leavers(&writes), 0);
     assert!(
         writes
@@ -93,6 +97,14 @@ fn it_is_shown_without_the_name_if_that_cannot_be_read() {
         "expected leavers_error to name the failed table, got {:?}",
         writes.leavers_error
     );
+}
+
+#[test]
+fn it_is_shown_without_the_name_if_that_cannot_be_read() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_link_target_drop_reports_leavers_error(&mut device, Some(2));
     assert_eq!(device.queue(false).leavers_error, None);
     // The sync reports it.
     let sync = device.state.sync.as_ref().unwrap();
@@ -106,18 +118,7 @@ fn it_reports_leavers_error_when_all_folder_moves_wait_for_a_new_folder() {
     let new = device.create_folder_in(ROOT_ID);
     device.move_folder_to(CTR_ID, &new);
     // All folder moves are blocked on `new`, so sync's move selector skips `find_kept_back`.
-    let sql = r#"DROP TABLE "document_intent_link_targets""#;
-    exec_sql(&device.host, sql, Vec::new());
-    let writes = device.queue(true);
-    assert_eq!(count_leavers(&writes), 0);
-    assert!(
-        writes
-            .leavers_error
-            .as_deref()
-            .is_some_and(|err| err.contains("document_intent_link_targets")),
-        "expected leavers_error when all folder moves wait on a new folder, got {:?}",
-        writes.leavers_error
-    );
+    assert_link_target_drop_reports_leavers_error(&mut device, None);
 }
 
 #[test]
