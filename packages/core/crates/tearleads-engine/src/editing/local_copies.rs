@@ -87,6 +87,7 @@ impl LocalCopy {
             container_id: &owner.id,
             organization_id: &owner.organization_id,
             verified: None,
+            root_proof: None,
             place: None,
         };
         fold_local_container(storage, &self.record.id, &into, now_iso)?;

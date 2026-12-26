@@ -360,6 +360,42 @@ const VERIFIED_SESSION_ROOTS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Self-verifying ML-DSA-87-signed epoch-1 `container.create` statements for
+/// personal-organization root folders, carried across local backups so a new
+/// device with the user's own root signing key can verify which restored folder
+/// is the user's personal root offline before its first sign-in.
+///
+/// Nothing in the engine trusts a row in this table without re-verifying the
+/// ML-DSA-87 signature, body hash, root topology (`parentContainerId == null`,
+/// `systemSlot == null`, `previousManifestHash == null`), and personal
+/// organization binding against the active user's own root signing public key.
+///
+/// Columns:
+/// - `organization_id`: Personal organization id derived from `container_id`.
+/// - `container_id`: Root container id created at registration.
+/// - `signer_user_id`: User id recorded in the signed `container.create` event.
+/// - `signer_key_fingerprint`: Hex SHA-256 of the root signing public key that signed the event.
+/// - `event_json`: Canonical JSON of the signed epoch-1 `AccessEvent`.
+/// - `body_json`: Canonical JSON of the epoch-1 `container.create` event body.
+/// - `updated_at`: ISO-8601 timestamp when the proof was stored locally.
+const PERSONAL_ROOT_PROOFS: TableDefinition = TableDefinition {
+    name: "personal_root_proofs",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "personal_root_proofs" (
+  "organization_id" TEXT NOT NULL,
+  "container_id" TEXT NOT NULL,
+  "signer_user_id" TEXT NOT NULL,
+  "signer_key_fingerprint" TEXT NOT NULL,
+  "event_json" TEXT NOT NULL,
+  "body_json" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL,
+  PRIMARY KEY ("organization_id", "container_id")
+)"#,
+    indexes: &[],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
     CONTAINER_DOCUMENT_TOMBSTONE_HOLDS,
     CONTAINER_HYDRATION_TOMBSTONES,
@@ -370,6 +406,7 @@ pub(super) const TABLES: &[TableDefinition] = &[
     CONTAINERS,
     DORMANT_CONTAINER_METADATA,
     DORMANT_METADATA_SWEEP_REQUESTS,
+    PERSONAL_ROOT_PROOFS,
     SUPERSEDED_CONTAINER_BINDINGS,
     VERIFIED_SESSION_ROOTS,
 ];

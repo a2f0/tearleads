@@ -449,6 +449,7 @@ fn reconcile_local_container_rolls_back_atomically_on_mid_fold_storage_error() {
         container_id: &verified.container_id,
         organization_id: &verified.organization_id,
         verified: Some(&verified),
+        root_proof: None,
         place: None,
     };
     let err = super::local_root_reconcile_fold::fold_local_container(

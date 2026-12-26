@@ -129,13 +129,14 @@ fn pin_user(host: &NativeCallbackHost) {
     .unwrap();
 }
 
-fn ask_root(host: &NativeCallbackHost, organization_id: &str) -> GetOrganizationRootResponse {
+fn ask_root(host: &NativeCallbackHost, org_id: &str) -> GetOrganizationRootResponse {
     get_organization_root_core(
         host,
         &GetOrganizationRootRequest {
             identity_trust_domain: ORIGIN.to_owned(),
-            organization_id: organization_id.to_owned(),
+            organization_id: org_id.to_owned(),
             owner_user_id: Some(USER.to_owned()),
+            ..Default::default()
         },
     )
     .unwrap()

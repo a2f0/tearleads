@@ -382,6 +382,12 @@ export interface EngineOrganizationRootInput {
   readonly organizationId: string | null;
   /** Set for the user's own organization: only a root this user signed counts. */
   readonly ownerUserId: string | null;
+  /**
+   * Optional base64 ML-DSA-87 root signing public key of the unlocked local
+   * identity, used offline before the first sign-in to verify a signed
+   * personal-root creation proof carried in a restored backup.
+   */
+  readonly rootSigningPublicKey?: string | null | undefined;
 }
 
 export interface EngineOrganizationRootResult {
