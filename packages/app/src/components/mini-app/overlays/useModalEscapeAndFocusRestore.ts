@@ -3,6 +3,7 @@ import {
   isElementHiddenOrInert,
   isPlainTabKey,
   MODAL_DIALOG_SELECTOR,
+  OVERLAY_POPUP_SELECTOR,
   trapTabInDialog,
 } from "./modalFocusTrap";
 
@@ -34,6 +35,7 @@ function findActiveModalTarget(): ModalEscapeEntry | undefined {
 }
 
 const KEYBOARD_PANE_HOST_SELECTOR = '[data-keyboard-pane-host="true"]';
+const KEYBOARD_CONTENT_PANE_SELECTOR = '[data-keyboard-pane="content"]';
 const VIEWPORT_BACKDROP_SELECTOR = ".mini-app-modal-backdrop--viewport";
 
 function isUsableModalDialog(
@@ -63,12 +65,17 @@ function doesModalCoverActiveElement(
   if (dialog.closest(VIEWPORT_BACKDROP_SELECTOR) !== null) {
     return true;
   }
-  const modalHost = dialog.closest<HTMLElement>(KEYBOARD_PANE_HOST_SELECTOR);
-  return modalHost === null || modalHost.contains(active);
+  if (active instanceof Node && active.contains(dialog)) {
+    return true;
+  }
+  const coveredRegion =
+    dialog.closest<HTMLElement>(KEYBOARD_CONTENT_PANE_SELECTOR) ??
+    dialog.closest<HTMLElement>(KEYBOARD_PANE_HOST_SELECTOR);
+  return coveredRegion === null || coveredRegion.contains(active);
 }
 
 function findCoveredModalDialog(active: Element | null): HTMLElement | null {
-  if (active instanceof Element && active.closest(MODAL_DIALOG_SELECTOR)) {
+  if (active instanceof Element && active.closest(OVERLAY_POPUP_SELECTOR)) {
     return null;
   }
   for (let index = modalEscapeStack.length - 1; index >= 0; index -= 1) {

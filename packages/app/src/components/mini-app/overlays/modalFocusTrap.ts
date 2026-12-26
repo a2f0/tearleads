@@ -1,4 +1,6 @@
 export const MODAL_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+export const OVERLAY_POPUP_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="menubar"], .menu, .routed-pane-sheet';
 
 const TABBABLE_SELECTOR =
   'a[href], area[href], audio[controls], video[controls], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, summary, [tabindex], [contenteditable]';

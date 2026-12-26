@@ -22,7 +22,7 @@ import { classNames } from "../../shared/classNames";
 import "./MiniAppImageViewer.css";
 import {
   isPlainTabKey,
-  MODAL_DIALOG_SELECTOR,
+  OVERLAY_POPUP_SELECTOR,
   trapTabInDialog,
 } from "./modalFocusTrap";
 import { useImageViewerState } from "./useImageViewerState";
@@ -142,7 +142,7 @@ function shouldTrapImageViewerTab(
   if (hostKind !== "screen" || hasRegisteredModalDialog()) {
     return false;
   }
-  if (active instanceof Element && active.closest(MODAL_DIALOG_SELECTOR)) {
+  if (active instanceof Element && active.closest(OVERLAY_POPUP_SELECTOR)) {
     return false;
   }
   return isTopmostScreenImageViewer(viewer);

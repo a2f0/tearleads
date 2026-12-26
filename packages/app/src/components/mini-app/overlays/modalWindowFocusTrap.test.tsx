@@ -5,7 +5,13 @@ import {
   Window,
   WindowStateProvider,
 } from "@tearleads/windowing";
-import { act, cleanup, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  within,
+} from "@testing-library/react";
 import { useEffect, useRef } from "react";
 import {
   MiniAppModalBackdrop,
@@ -69,7 +75,9 @@ function dispatchBubblingTab(
     key: "Tab",
     shiftKey,
   });
-  target.dispatchEvent(event);
+  act(() => {
+    target.dispatchEvent(event);
+  });
   return event;
 }
 
@@ -119,4 +127,104 @@ test("Tab from a window content pane behind a section modal pulls focus into the
   act(() => otherWindowPane.focus());
   dispatchBubblingTab(otherWindowPane);
   expect(document.activeElement).toBe(otherWindowAction);
+
+  // Focusing the modal window's root element (an ancestor of the dialog) still
+  // recovers focus into the modal.
+  const modalWindowRoot = modalDialog.closest<HTMLElement>(
+    '[data-keyboard-pane-host="true"]',
+  );
+  if (!modalWindowRoot) {
+    throw new Error("expected real Window host");
+  }
+  act(() => modalWindowRoot.focus());
+  expect(dispatchBubblingTab(modalWindowRoot).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(modalFirst);
+});
+
+test("Tab from an open window menu, titlebar, or routed nav rail is not hijacked by a section modal", () => {
+  const view = render(
+    <WindowStateProvider>
+      <TwoRealWindowsHarness />
+    </WindowStateProvider>,
+  );
+
+  const modalDialog = view.getByRole("dialog", { name: "Section dialog" });
+  const modalWindowRoot = modalDialog.closest<HTMLElement>(
+    '[data-keyboard-pane-host="true"]',
+  );
+  if (!modalWindowRoot) {
+    throw new Error("expected real Window host");
+  }
+
+  // 1. Open the window's File menu above the section modal: Tab must reach
+  // WindowMenuBar's onKeyDown so the dropdown closes instead of staying stuck open.
+  const fileMenuTrigger = within(modalWindowRoot).getByRole("menuitem", {
+    name: "File",
+  });
+  fireEvent.click(fileMenuTrigger);
+  const dropdown = within(modalWindowRoot).getByRole("menu");
+  const firstMenuItem = within(dropdown).getAllByRole("menuitem")[0];
+  if (!firstMenuItem) {
+    throw new Error("expected a menuitem inside the File dropdown");
+  }
+  act(() => firstMenuItem.focus());
+  const menuTab = dispatchBubblingTab(firstMenuItem);
+  expect(menuTab.defaultPrevented).toBe(false);
+  expect(within(modalWindowRoot).queryByRole("menu")).toBeNull();
+
+  // 2. Titlebar buttons sit outside the covered content pane and keep native Tab.
+  const closeWindowButton = within(modalWindowRoot).getByRole("button", {
+    name: "Close window",
+  });
+  act(() => closeWindowButton.focus());
+  expect(dispatchBubblingTab(closeWindowButton).defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(closeWindowButton);
+
+  // 3. In the routed shell, a pane-scoped modal leaves the nav rail operable
+  // while still pulling Tab back from the covered content pane itself.
+  cleanup();
+  function RoutedPaneModalHarness() {
+    const firstRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(() => undefined, firstRef);
+    return (
+      <div className="routed-pane" data-keyboard-pane-host="true">
+        <nav data-keyboard-nav-rail="true">
+          <a href="#explorer">Explorer</a>
+        </nav>
+        <main
+          className="routed-pane-main"
+          data-keyboard-pane="content"
+          tabIndex={-1}
+        >
+          <button type="button">Covered note button</button>
+          <MiniAppModalBackdrop role="presentation">
+            <MiniAppModalPanel
+              aria-label="Routed preview"
+              aria-modal="true"
+              role="dialog"
+            >
+              <button ref={firstRef} type="button">
+                Preview close
+              </button>
+            </MiniAppModalPanel>
+          </MiniAppModalBackdrop>
+        </main>
+      </div>
+    );
+  }
+
+  const routed = render(<RoutedPaneModalHarness />);
+  const navLink = routed.getByRole("link", { name: "Explorer" });
+  const coveredButton = routed.getByRole("button", {
+    name: "Covered note button",
+  });
+  const previewClose = routed.getByRole("button", { name: "Preview close" });
+
+  act(() => navLink.focus());
+  expect(dispatchBubblingTab(navLink).defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(navLink);
+
+  act(() => coveredButton.focus());
+  expect(dispatchBubblingTab(coveredButton).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(previewClose);
 });
