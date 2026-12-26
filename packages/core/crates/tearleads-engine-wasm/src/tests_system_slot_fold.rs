@@ -487,9 +487,11 @@ fn kept_root_does_not_fold_other_org_or_subfolder_system_copies() {
             let root = verified_root(ORG_ID, ROOT_ID, &actor.author.signer_user_id);
             upsert_verified_session_root(&mut storage, &root).unwrap();
         }
-        let backfills = &mut state.sync.as_mut().unwrap().attempted_root_proof_backfills;
-        let _ = backfills.insert(format!("{ORG_ID}\0{ROOT_ID}"));
-        let selected = select_next_eligible_intent(state.sync.as_ref().unwrap(), &host).unwrap();
+        let sync = state.sync.as_mut().unwrap();
+        sync.attempted_root_proof_backfills
+            .get_mut()
+            .insert(format!("{ORG_ID}\0{ROOT_ID}"));
+        let selected = select_next_eligible_intent(sync, &host).unwrap();
         assert!(
             matches!(selected, SelectedIntent::None),
             "case {label}: ineligible system copy must not be selected for folding"

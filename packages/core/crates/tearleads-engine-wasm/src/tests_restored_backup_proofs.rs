@@ -16,7 +16,7 @@ use tearleads_client::repos::principal_policy::{
 use tearleads_client::repos::verified_manifests::{
     VerifiedAccessManifestBundle, write_verified_manifest_bundles,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
 use tearleads_proto::engine::v1::{GetOrganizationRootRequest, GetOrganizationRootResponse};
 
@@ -122,12 +122,15 @@ fn a_forged_or_invalid_personal_root_proof_in_a_backup_is_refused() {
         ask_root_with_key(&fresh, "", None, Some(&own_pk)).local_root_container_id
     };
 
-    // 1. Tampered ML-DSA-87 signature in event_json.
+    // 1. Tampered ML-DSA-87 signature in event_json (valid canonical length,
+    // one byte flipped so only cryptographic verification rejects it).
     assert_eq!(
         restore_and_ask(&|src| {
             let mut tampered = valid.clone();
             let mut ev: Value = serde_json::from_str(&tampered.event_json).unwrap();
-            ev["signature"] = json!("AAAA");
+            let mut sig = decode_canonical_base64(ev["signature"].as_str().unwrap()).unwrap();
+            sig[0] ^= 0x01;
+            ev["signature"] = json!(encode_canonical_base64(&sig));
             tampered.event_json = serde_json::to_string(&ev).unwrap();
             upsert_personal_root_proof(&mut HostStoragePort::new(src), &tampered).unwrap();
         }),

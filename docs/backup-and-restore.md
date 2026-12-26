@@ -142,13 +142,15 @@ it:
   device that has already synced keeps its own verified pins on restore (so
   shared-organization root pins are never weakened). Instead, a backup carries
   the user's ML-DSA-87-signed epoch-1 `container.create` statement
-  (`personal_root_proofs`), merged monotonically on restore so an older file
-  never removes a valid proof this device already holds; the engine
-  cryptographically verifies it offline against the unlocked local identity's
-  own root signing public key. Upgraded installs backfill `personal_root_proofs`
-  from stored verified manifests or one background root check. If no valid
-  proof matches (or the file lacks the personal root folder), a new device opens
-  a new local folder until the next sign-in verifies the root from the server.
+  (`personal_root_proofs`), merged on restore: on a device that has already
+  signed in, an older or tampered file never removes a valid proof this device
+  already holds (before first sign-in, an existing proof is kept whenever the
+  file lacks one). The engine cryptographically verifies each proof offline
+  against the unlocked local identity's own root signing public key. Upgraded
+  installs backfill `personal_root_proofs` from stored verified manifests or one
+  background root check. If no valid proof matches (or the file lacks the
+  personal root folder), a new device opens a new local folder until the next
+  sign-in verifies the root from the server.
   The content then moves to the real one. A note in it is sent when the user has
   confirmed its new place.
 - **Whom the user has checked:** a file can bring the identities of other people,

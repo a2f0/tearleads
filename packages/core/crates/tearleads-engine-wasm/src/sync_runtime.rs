@@ -121,8 +121,9 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) unused_files: UnusedFilesSchedule,
     /// Requests with a lower ID were sent before the last restore of a backup.
     pub(crate) first_request_since_restore: u64,
-    /// Personal roots whose one-time proof backfill already completed this session.
-    pub(crate) attempted_root_proof_backfills: StringSet,
+    /// Personal roots whose proof backfill outcome (`Stored`, `NotRootKeySigned`,
+    /// or one network check) is already settled for this session.
+    pub(crate) attempted_root_proof_backfills: std::cell::RefCell<StringSet>,
 }
 
 impl WasmSyncRuntime {
@@ -165,7 +166,7 @@ impl WasmSyncRuntime {
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
-            attempted_root_proof_backfills: StringSet::new(),
+            attempted_root_proof_backfills: std::cell::RefCell::new(StringSet::new()),
         }
     }
 
@@ -211,7 +212,7 @@ impl WasmSyncRuntime {
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
-            self.attempted_root_proof_backfills.clear();
+            self.attempted_root_proof_backfills.get_mut().clear();
             self.unsettled_deletion_orgs.clear();
             self.pending_deleted_create_widening.clear();
             self.held_by_moves.clear();
@@ -429,7 +430,7 @@ impl WasmSyncRuntime {
                 && payload.get("outcome").and_then(serde_json::Value::as_str)
                     == Some("verified_root")
             {
-                let _ = self.attempted_root_proof_backfills.insert(
+                let _ = self.attempted_root_proof_backfills.get_mut().insert(
                     crate::sync_intent_roots::root_proof_backfill_key(organization_id, root_id),
                 );
             }

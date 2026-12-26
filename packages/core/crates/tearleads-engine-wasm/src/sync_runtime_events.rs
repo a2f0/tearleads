@@ -240,7 +240,7 @@ impl WasmSyncRuntime {
         self.initiator_pairings.clear();
         self.session_root_binding = None;
         self.rejected_reconcile_targets.clear();
-        self.attempted_root_proof_backfills.clear();
+        self.attempted_root_proof_backfills.get_mut().clear();
         self.unsettled_deletion_orgs.clear();
         self.pending_deleted_create_widening.clear();
         self.claimed_role_ids.clear();

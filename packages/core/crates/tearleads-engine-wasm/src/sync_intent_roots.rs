@@ -199,6 +199,7 @@ fn select_personal_root_proof_backfill<S: StoragePort + ?Sized>(
     let api_origin = &runtime.engine.config().api_origin;
     let now_iso = format_epoch_ms_iso(now_ms);
     for c in all {
+        let key = root_proof_backfill_key(&c.organization_id, &c.id);
         if !is_remote_root(c)
             || names_roots.contains(&c.id)
             || !is_personal_root(&c.organization_id, &c.id)
@@ -208,7 +209,8 @@ fn select_personal_root_proof_backfill<S: StoragePort + ?Sized>(
             || runtime.is_refused_target(&c.organization_id, &c.id, true)
             || runtime
                 .attempted_root_proof_backfills
-                .contains(&root_proof_backfill_key(&c.organization_id, &c.id))
+                .borrow()
+                .contains(&key)
         {
             continue;
         }
@@ -230,6 +232,10 @@ fn select_personal_root_proof_backfill<S: StoragePort + ?Sized>(
             &now_iso,
         )? != PersonalRootProofBackfill::BirthEventMissing
         {
+            let _ = runtime
+                .attempted_root_proof_backfills
+                .borrow_mut()
+                .insert(key);
             continue;
         }
         let waits_until = runtime

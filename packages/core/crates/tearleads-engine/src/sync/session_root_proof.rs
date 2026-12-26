@@ -202,15 +202,16 @@ pub(super) fn verified_personal_root_proof_creator<S: StoragePort + ?Sized>(
     Ok(verify_personal_root_proof(&proof, &pk))
 }
 
-/// Persists a `personal_root_proofs` row when `(event, body)` is a valid
-/// ML-DSA-87 root-key-signed epoch-1 `container.create` statement for the
-/// personal organization root `(organization_id, container_id)`.
+/// Builds and cryptographically verifies a [`PersonalRootProof`] when
+/// `(event, body)` is a valid ML-DSA-87 root-key-signed epoch-1
+/// `container.create` statement for the personal organization root
+/// `(organization_id, container_id)`.
 ///
-/// Non-personal organizations or device-key-signed replacement roots are
-/// ignored without error.
+/// Non-personal organizations or device-key-signed replacement roots return
+/// `Ok(None)`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on SQLite or JSON serialization failure.
+/// Returns [`SyncError`] on JSON serialization failure.
 fn build_verified_personal_root_proof(
     organization_id: &str,
     container_id: &str,
