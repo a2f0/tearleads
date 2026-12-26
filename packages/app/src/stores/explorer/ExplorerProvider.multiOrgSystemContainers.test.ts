@@ -3,7 +3,7 @@ import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import {
   createRootContainerNode,
   createSystemContainerNode,
-  EXPLORER_TEST_ROSTER_SLOT,
+  EXPLORER_TEST_SLOTS,
 } from "../../../test/helpers/explorer-store/containerNodeFixtures";
 import {
   getExplorerSystemContainerId,
@@ -45,23 +45,23 @@ test("explorer resolves same-slot trash by organization when requested", () => {
       "personal-trash",
       "personal-org",
       "personal-root",
-      EXPLORER_TEST_ROSTER_SLOT,
+      EXPLORER_TEST_SLOTS.trash,
     ),
     orgTrashNode(
       "work-trash",
       "work-org",
       "work-root",
-      EXPLORER_TEST_ROSTER_SLOT,
+      EXPLORER_TEST_SLOTS.trash,
     ),
   ];
 
   expect(
-    getExplorerSystemContainerId(nodes, EXPLORER_TEST_ROSTER_SLOT, "work-org"),
+    getExplorerSystemContainerId(nodes, EXPLORER_TEST_SLOTS.trash, "work-org"),
   ).toBe("work-trash");
   expect(
     getExplorerSystemContainerId(
       nodes,
-      EXPLORER_TEST_ROSTER_SLOT,
+      EXPLORER_TEST_SLOTS.trash,
       "personal-org",
     ),
   ).toBe("personal-trash");
@@ -75,16 +75,16 @@ test("explorer resolves the active-root system container before an organization 
           "stale-work-trash",
           "work-org",
           "stale-root",
-          EXPLORER_TEST_ROSTER_SLOT,
+          EXPLORER_TEST_SLOTS.trash,
         ),
         orgTrashNode(
           "active-work-trash",
           "work-org",
           "active-root",
-          EXPLORER_TEST_ROSTER_SLOT,
+          EXPLORER_TEST_SLOTS.trash,
         ),
       ],
-      EXPLORER_TEST_ROSTER_SLOT,
+      EXPLORER_TEST_SLOTS.trash,
       "work-org",
       "active-root",
     ),

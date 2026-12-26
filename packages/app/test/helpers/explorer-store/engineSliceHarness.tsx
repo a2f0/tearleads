@@ -91,17 +91,17 @@ export function renderExplorerEngineSliceHarness(options: {
   containerId: string;
   legacyStore: ContainerContentsStore;
   logError?: () => void;
-  organizationId?: string;
   restorers: Array<() => void>;
-  systemContainers?: ReadonlyArray<unknown>;
+  systemContainers?: ReturnType<
+    typeof UserSystemContainers.useUserSystemContainers
+  >;
   transport: EngineTransport;
   userId?: string;
 }) {
-  const organizationId = options.organizationId ?? "org-1";
   const auth = {
-    defaultOrganizationId: organizationId,
+    defaultOrganizationId: "org-1",
     isAuthenticated: true,
-    organizationId,
+    organizationId: "org-1",
     ...(options.userId !== undefined ? { userId: options.userId } : {}),
   };
   const deviceFirstSpy = spyOn(
@@ -126,7 +126,7 @@ export function renderExplorerEngineSliceHarness(options: {
   const sysContainersSpy = spyOn(
     UserSystemContainers,
     "useUserSystemContainers",
-  ).mockReturnValue((options.systemContainers ?? []) as never);
+  ).mockReturnValue(options.systemContainers ?? []);
   options.restorers.push(
     () => deviceFirstSpy.mockRestore(),
     () => sysContainersSpy.mockRestore(),

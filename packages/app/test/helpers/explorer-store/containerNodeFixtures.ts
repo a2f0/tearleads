@@ -10,7 +10,6 @@ export function createLegacyContainerStoreStub(options: {
   ensureSystemContainer?: ContainerContentsStore["ensureSystemContainer"];
   getSnapshot: () => ContainerContentsSnapshot;
   refresh?: ContainerContentsStore["refresh"];
-  subscribe?: ContainerContentsStore["subscribe"];
 }): ContainerContentsStore {
   const unused = async () => undefined;
   return {
@@ -31,7 +30,7 @@ export function createLegacyContainerStoreStub(options: {
     setContainerPrimaryDocument: unused,
     shareWithGroup: unused,
     shareWithUser: unused,
-    subscribe: options.subscribe ?? (() => () => undefined),
+    subscribe: () => () => undefined,
   } as unknown as ContainerContentsStore;
 }
 
@@ -83,12 +82,8 @@ export function createSystemContainerNode(
   return createContainerNode(id, { name, systemSlot, ...overrides });
 }
 
-export const [
-  EXPLORER_TEST_CONTACTS_SLOT,
-  EXPLORER_TEST_TRASH_SLOT,
-  EXPLORER_TEST_ROSTER_SLOT,
-] = [
-  "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
-  "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-] as const;
+export const EXPLORER_TEST_SLOTS = {
+  contacts: "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  roster: "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  trash: "sys_v1_ccccccccccccccccccccccccccccccccccccccccccc",
+} as const;

@@ -8,7 +8,7 @@ import { act, cleanup, waitFor } from "@testing-library/react";
 import {
   createContainerNode,
   createLegacyContainerStoreStub,
-  EXPLORER_TEST_TRASH_SLOT,
+  EXPLORER_TEST_SLOTS,
 } from "../../../test/helpers/explorer-store/containerNodeFixtures";
 import {
   createExplorerSliceTransport,
@@ -229,7 +229,8 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
         icon: "trash",
         kind: "trash",
         name: "Trash",
-        systemSlot: EXPLORER_TEST_TRASH_SLOT,
+        provisionedAtOrganizationCreation: false,
+        systemSlot: EXPLORER_TEST_SLOTS.trash,
       },
     ],
     transport,
@@ -263,7 +264,7 @@ test("ExplorerProvider enables writes and Trash provisioning through EngineClien
   expect(captured.explorer?.canResolveTrashContainer).toBe(true);
   const ensuredTrash = await captured.explorer?.ensureTrashContainer();
   expect(ensuredTrash?.id).toBe("trash-engine-1");
-  expect(ensuredSlots).toEqual([EXPLORER_TEST_TRASH_SLOT]);
+  expect(ensuredSlots).toEqual([EXPLORER_TEST_SLOTS.trash]);
   expect(ensureCalls).toBe(0);
 
   unmount();

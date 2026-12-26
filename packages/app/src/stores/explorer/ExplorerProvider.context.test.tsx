@@ -4,8 +4,7 @@ import type { PropsWithChildren } from "react";
 import {
   createContainerNode,
   createLegacyContainerStoreStub,
-  EXPLORER_TEST_ROSTER_SLOT,
-  EXPLORER_TEST_TRASH_SLOT,
+  EXPLORER_TEST_SLOTS,
 } from "../../../test/helpers/explorer-store/containerNodeFixtures";
 import { ExplorerContext, useExplorer } from "./ExplorerProvider";
 
@@ -17,12 +16,12 @@ test("explorer context preserves its exact surface and projected nodes", async (
   const trash = createContainerNode("trash", {
     name: "Trash",
     parentId: "root",
-    systemSlot: EXPLORER_TEST_TRASH_SLOT,
+    systemSlot: EXPLORER_TEST_SLOTS.trash,
   });
   const hidden = createContainerNode("hidden", {
     name: "Roster Profiles",
     parentId: "root",
-    systemSlot: EXPLORER_TEST_ROSTER_SLOT,
+    systemSlot: EXPLORER_TEST_SLOTS.roster,
   });
   const snapshot = { nodes: [root, trash, hidden], ready: true };
   const store = createLegacyContainerStoreStub({
@@ -40,9 +39,9 @@ test("explorer context preserves its exact surface and projected nodes", async (
           logError: () => undefined,
           reconciler: {} as never,
           store,
-          trashSystemSlot: EXPLORER_TEST_TRASH_SLOT,
+          trashSystemSlot: EXPLORER_TEST_SLOTS.trash,
           view: {} as never,
-          visibleSystemSlots: new Set([EXPLORER_TEST_TRASH_SLOT]),
+          visibleSystemSlots: new Set([EXPLORER_TEST_SLOTS.trash]),
         }}
       >
         {children}

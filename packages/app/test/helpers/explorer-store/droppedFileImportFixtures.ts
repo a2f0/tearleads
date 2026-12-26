@@ -160,9 +160,7 @@ export function runDroppedFileImport(
     | "loadDocumentSummary"
     | "mergeDocumentSummary"
   > & {
-    containerId?: string;
     createLocalId?: () => string;
-    labels?: ExplorerDroppedFileImportLabels;
     loadDocumentSummary?: (localId: string) => Promise<DocumentSummary | null>;
     mergeDocumentSummary?: (nextDocument: DocumentSummary) => void;
   },
@@ -170,9 +168,9 @@ export function runDroppedFileImport(
   let nextLocalId = 0;
   return importExplorerDroppedFiles({
     ...input,
-    containerId: input.containerId ?? "folder-1",
+    containerId: "folder-1",
     createLocalId: input.createLocalId ?? (() => `local-${++nextLocalId}`),
-    labels: input.labels ?? EXPLORER_TEST_IMPORT_LABELS,
+    labels: EXPLORER_TEST_IMPORT_LABELS,
     loadDocumentSummary: input.loadDocumentSummary ?? (async () => null),
     mergeDocumentSummary: input.mergeDocumentSummary ?? (() => undefined),
   });

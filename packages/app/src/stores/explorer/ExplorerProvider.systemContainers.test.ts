@@ -5,9 +5,7 @@ import {
   createLocalOnlyContainerNode,
   createRootContainerNode,
   createSystemContainerNode,
-  EXPLORER_TEST_CONTACTS_SLOT,
-  EXPLORER_TEST_ROSTER_SLOT,
-  EXPLORER_TEST_TRASH_SLOT,
+  EXPLORER_TEST_SLOTS,
 } from "../../../test/helpers/explorer-store/containerNodeFixtures";
 import {
   canProvisionExplorerSystemContainers,
@@ -20,13 +18,13 @@ const standardOrgNodes = (trashSlot: string) => [
   createSystemContainerNode(
     "contacts-container",
     "Contacts",
-    EXPLORER_TEST_CONTACTS_SLOT,
+    EXPLORER_TEST_SLOTS.contacts,
   ),
   createSystemContainerNode("trash-container", "Trash", trashSlot),
   createSystemContainerNode(
     "roster-profile-container",
     "Roster Profiles",
-    EXPLORER_TEST_ROSTER_SLOT,
+    EXPLORER_TEST_SLOTS.roster,
   ),
 ];
 
@@ -34,14 +32,14 @@ test("explorer only shows user-facing system containers", () => {
   expect(
     getVisibleExplorerNodes(
       [
-        ...standardOrgNodes(EXPLORER_TEST_TRASH_SLOT),
+        ...standardOrgNodes(EXPLORER_TEST_SLOTS.trash),
         createSystemContainerNode(
           "spoofed-contacts-container",
           "Contacts",
           "sys_v1_ddddddddddddddddddddddddddddddddddddddddddd",
         ),
       ],
-      new Set([EXPLORER_TEST_CONTACTS_SLOT, EXPLORER_TEST_TRASH_SLOT]),
+      new Set([EXPLORER_TEST_SLOTS.contacts, EXPLORER_TEST_SLOTS.trash]),
     ).map((node) => node.id),
   ).toEqual(["root-container", "contacts-container", "trash-container"]);
 });
@@ -85,7 +83,7 @@ test("explorer shows shared Contacts by name and shared Trash by organization sl
           },
         ),
       ],
-      new Set([EXPLORER_TEST_CONTACTS_SLOT, EXPLORER_TEST_TRASH_SLOT]),
+      new Set([EXPLORER_TEST_SLOTS.contacts, EXPLORER_TEST_SLOTS.trash]),
       "viewer-org",
     ).map((node) => node.id),
   ).toEqual([
@@ -107,10 +105,10 @@ test("explorer node helpers tolerate nullish node snapshots", () => {
   expect(getVisibleExplorerNodes(null)).toEqual([]);
   expect(getVisibleExplorerNodes(undefined)).toEqual([]);
   expect(
-    getExplorerSystemContainerId(null, EXPLORER_TEST_ROSTER_SLOT),
+    getExplorerSystemContainerId(null, EXPLORER_TEST_SLOTS.trash),
   ).toBeNull();
   expect(
-    getExplorerSystemContainerId(undefined, EXPLORER_TEST_ROSTER_SLOT),
+    getExplorerSystemContainerId(undefined, EXPLORER_TEST_SLOTS.trash),
   ).toBeNull();
 });
 
@@ -184,15 +182,15 @@ test("explorer resolves system containers by slot", () => {
         createSystemContainerNode(
           "contacts-container",
           "Contacts",
-          EXPLORER_TEST_CONTACTS_SLOT,
+          EXPLORER_TEST_SLOTS.contacts,
         ),
         createSystemContainerNode(
           "trash-container",
           "Trash",
-          EXPLORER_TEST_ROSTER_SLOT,
+          EXPLORER_TEST_SLOTS.trash,
         ),
       ],
-      EXPLORER_TEST_CONTACTS_SLOT,
+      EXPLORER_TEST_SLOTS.contacts,
     ),
   ).toBe("contacts-container");
 });
@@ -204,17 +202,17 @@ test("explorer resolves system containers under the active root before org metad
         createSystemContainerNode(
           "personal-contacts",
           "Contacts",
-          EXPLORER_TEST_CONTACTS_SLOT,
+          EXPLORER_TEST_SLOTS.contacts,
           { organizationId: "personal-org", parentId: "personal-root" },
         ),
         createLocalOnlyContainerNode("work-contacts", {
           name: "Contacts",
           organizationId: "local-org",
           parentId: "work-root",
-          systemSlot: EXPLORER_TEST_CONTACTS_SLOT,
+          systemSlot: EXPLORER_TEST_SLOTS.contacts,
         }),
       ],
-      EXPLORER_TEST_CONTACTS_SLOT,
+      EXPLORER_TEST_SLOTS.contacts,
       "work-org",
       "work-root",
     ),
@@ -229,10 +227,10 @@ test("explorer resolves the trash system container from system nodes", () => {
         createSystemContainerNode(
           "trash-container",
           "Trash",
-          EXPLORER_TEST_ROSTER_SLOT,
+          EXPLORER_TEST_SLOTS.trash,
         ),
       ],
-      EXPLORER_TEST_ROSTER_SLOT,
+      EXPLORER_TEST_SLOTS.trash,
     ),
   ).toBe("trash-container");
 });
@@ -243,10 +241,10 @@ test("explorer resolves local-only trash containers", () => {
       [
         createLocalOnlyContainerNode("trash-container", {
           name: "Trash",
-          systemSlot: EXPLORER_TEST_ROSTER_SLOT,
+          systemSlot: EXPLORER_TEST_SLOTS.trash,
         }),
       ],
-      EXPLORER_TEST_ROSTER_SLOT,
+      EXPLORER_TEST_SLOTS.trash,
     ),
   ).toBe("trash-container");
 });
