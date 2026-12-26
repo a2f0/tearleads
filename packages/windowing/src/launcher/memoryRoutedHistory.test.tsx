@@ -11,6 +11,10 @@ import {
   useLauncherNavigationActions,
   useLauncherNavigationState,
 } from "./LauncherNavigationProvider";
+import {
+  resetBrowserLocation,
+  setBrowserPath as setPath,
+} from "./launcher.testUtils";
 import type { LauncherDefinition } from "./launcherDefinition";
 import {
   createInitialMemoryRoutedHistory,
@@ -30,19 +34,9 @@ const TEST_DEFINITION: LauncherDefinition = {
   order: ["explorer", "contacts", "notes"],
 };
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-const initialUrl = window.location.href;
-
-function setPath(path: string) {
-  browser.happyDOM.setURL(`http://localhost${path}`);
-}
-
 afterEach(() => {
   cleanup();
-  browser.happyDOM.setURL(initialUrl);
-  window.history.replaceState(null, "", "/");
+  resetBrowserLocation();
 });
 
 test("memoryRoutedHistory pushes, replaces, steps back/forward, and truncates forward entries", () => {

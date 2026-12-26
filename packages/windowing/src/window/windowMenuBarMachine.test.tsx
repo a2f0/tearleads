@@ -215,14 +215,16 @@ test("WindowMenuBar supports full WAI-ARIA menubar keyboard navigation", async (
 
   const fileTrigger = view.getByRole("menuitem", { name: "File" });
   const viewTrigger = view.getByRole("menuitem", { name: "View" });
-  expect(fileTrigger.tabIndex).toBe(0);
-  expect(viewTrigger.tabIndex).toBe(-1);
+  const expectRovingState = (active: HTMLElement, inactive: HTMLElement) => {
+    expect(active.tabIndex).toBe(0);
+    expect(inactive.tabIndex).toBe(-1);
+  };
+  expectRovingState(fileTrigger, viewTrigger);
 
   fileTrigger.focus();
   fireEvent.keyDown(fileTrigger, { key: "ArrowRight" });
   expect(document.activeElement).toBe(viewTrigger);
-  expect(viewTrigger.tabIndex).toBe(0);
-  expect(fileTrigger.tabIndex).toBe(-1);
+  expectRovingState(viewTrigger, fileTrigger);
 
   fireEvent.keyDown(viewTrigger, { key: "ArrowLeft" });
   expect(document.activeElement).toBe(fileTrigger);
@@ -230,9 +232,7 @@ test("WindowMenuBar supports full WAI-ARIA menubar keyboard navigation", async (
   fireEvent.keyDown(fileTrigger, { key: "ArrowDown" });
   const newItem = await view.findByRole("menuitem", { name: "New" });
   const closeItem = view.getByRole("menuitem", { name: "Close" });
-  await waitFor(() => {
-    expect(document.activeElement).toBe(newItem);
-  });
+  await waitFor(() => expect(document.activeElement).toBe(newItem));
 
   fireEvent.keyDown(newItem, { key: "ArrowDown" });
   expect(document.activeElement).toBe(closeItem);
@@ -241,9 +241,7 @@ test("WindowMenuBar supports full WAI-ARIA menubar keyboard navigation", async (
   const toggleItem = await view.findByRole("menuitem", {
     name: "Toggle Sidebar",
   });
-  await waitFor(() => {
-    expect(document.activeElement).toBe(toggleItem);
-  });
+  await waitFor(() => expect(document.activeElement).toBe(toggleItem));
 
   fireEvent.keyDown(toggleItem, { key: "Escape" });
   expect(view.queryByRole("menu")).toBeNull();

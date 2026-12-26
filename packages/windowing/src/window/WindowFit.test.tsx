@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { type PropsWithChildren, useMemo, useState } from "react";
 import { useCurrentWindow, useWindowContentSize } from "./CurrentWindowContext";
+import { committedGeometry } from "./desktop.testUtils";
 import { captureResizeObservers, stubLayout } from "./layout.testUtils";
 import { Window } from "./Window";
 import {
@@ -35,41 +36,41 @@ const SURFACE_LAYOUT = {
 };
 
 describe("fitWindowGeometry", () => {
-  test("sizes the window to its content, leaving room for a scrollbar", () => {
-    expect(
-      fitWindowGeometry({ height: 400, width: 500 }, METRICS, SURFACE, {
-        x: 100,
-        y: 50,
-      }),
-    ).toEqual({
-      position: { x: 100, y: 50 },
-      size: { height: 492, width: 567 },
-    });
-  });
+  const cases = [
+    {
+      content: { height: 400, width: 500 },
+      expected: {
+        position: { x: 100, y: 50 },
+        size: { height: 492, width: 567 },
+      },
+      label: "sizes the window to its content, leaving room for a scrollbar",
+    },
+    {
+      content: { height: 1000, width: 500 },
+      expected: {
+        position: { x: 100, y: 0 },
+        size: { height: 800, width: 567 },
+      },
+      label: "content taller than the surface fills its height",
+    },
+    {
+      content: { height: 400, width: 1200 },
+      expected: {
+        position: { x: 0, y: 50 },
+        size: { height: 507, width: 1000 },
+      },
+      label:
+        "content wider than the surface makes room for the sideways scrollbar",
+    },
+  ] as const;
 
-  test("content taller than the surface fills its height", () => {
-    expect(
-      fitWindowGeometry({ height: 1000, width: 500 }, METRICS, SURFACE, {
-        x: 100,
-        y: 50,
-      }),
-    ).toEqual({
-      position: { x: 100, y: 0 },
-      size: { height: 800, width: 567 },
+  for (const { content, expected, label } of cases) {
+    test(label, () => {
+      expect(
+        fitWindowGeometry(content, METRICS, SURFACE, { x: 100, y: 50 }),
+      ).toEqual(expected);
     });
-  });
-
-  test("content wider than the surface makes room for the sideways scrollbar", () => {
-    expect(
-      fitWindowGeometry({ height: 400, width: 1200 }, METRICS, SURFACE, {
-        x: 100,
-        y: 50,
-      }),
-    ).toEqual({
-      position: { x: 0, y: 50 },
-      size: { height: 507, width: 1000 },
-    });
-  });
+  }
 
   test("rounds up to whole pixels and keeps the minimum size", () => {
     const fractional = { ...METRICS, chrome: { height: 60.4, width: 20.2 } };
@@ -213,13 +214,6 @@ function openPage(
 
 function openViewMenu(region: HTMLElement) {
   fireEvent.click(within(region).getByRole("menuitem", { name: "View" }));
-}
-
-function committedGeometry(view: ReturnType<typeof render>) {
-  return JSON.parse(
-    view.getByRole("status", { name: "committed geometry" }).textContent ??
-      "{}",
-  );
 }
 
 test("Fit to Content sizes the window to its content and keeps it on the surface", () => {
