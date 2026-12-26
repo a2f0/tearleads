@@ -385,44 +385,46 @@ test("Fastlane selects store identities from one shared release target", async (
   expect(releaseTarget).toContain("ios_scheme: 'App-Staging'");
   expect(releaseTarget).toContain("android_build_variant: 'staging'");
   expect(releaseTarget).toContain("'cap:sync:staging'");
-  expect(scripts["cap:sync:debug"]).toContain("NATIVE_RELEASE_TIER=production");
-  expect(scripts["cap:sync:release"]).toContain(
-    "NATIVE_RELEASE_TIER=production",
-  );
-  for (const scriptName of [
-    "cap:open:android",
-    "cap:open:ios",
-    "cap:run:android",
-    "cap:run:ios",
-  ]) {
-    expect(scripts[scriptName]).toContain("NATIVE_RELEASE_TIER=production");
-  }
-  for (const scriptName of [
-    "android:build-debug-apk",
-    "android:build-release",
-    "android:build-release-apk",
-    "android:install-debug",
-    "android:install-release",
-    "android:sideload",
-    "android:upload-release",
-    "ios:build-release",
-    "ios:fetch-profiles",
-    "ios:profiles",
-    "ios:upload-release",
-    "store:build-numbers",
-  ]) {
-    expect(scripts[scriptName]).toContain("NATIVE_RELEASE_TIER=production");
-  }
-  for (const scriptName of [
-    "android:build-release:staging",
-    "android:upload-release:staging",
-    "ios:build-release:staging",
-    "ios:fetch-profiles:staging",
-    "ios:profiles:staging",
-    "ios:upload-release:staging",
-    "store:build-numbers:staging",
-  ]) {
-    expect(scripts[scriptName]).toContain("NATIVE_RELEASE_TIER=staging");
+  for (const [tier, scriptNames] of [
+    [
+      "production",
+      [
+        "cap:sync:debug",
+        "cap:sync:release",
+        "cap:open:android",
+        "cap:open:ios",
+        "cap:run:android",
+        "cap:run:ios",
+        "android:build-debug-apk",
+        "android:build-release",
+        "android:build-release-apk",
+        "android:install-debug",
+        "android:install-release",
+        "android:sideload",
+        "android:upload-release",
+        "ios:build-release",
+        "ios:fetch-profiles",
+        "ios:profiles",
+        "ios:upload-release",
+        "store:build-numbers",
+      ],
+    ],
+    [
+      "staging",
+      [
+        "android:build-release:staging",
+        "android:upload-release:staging",
+        "ios:build-release:staging",
+        "ios:fetch-profiles:staging",
+        "ios:profiles:staging",
+        "ios:upload-release:staging",
+        "store:build-numbers:staging",
+      ],
+    ],
+  ] as const) {
+    for (const scriptName of scriptNames) {
+      expect(scripts[scriptName]).toContain(`NATIVE_RELEASE_TIER=${tier}`);
+    }
   }
 });
 
