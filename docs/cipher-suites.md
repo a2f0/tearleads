@@ -101,23 +101,24 @@ Three implementations produce the same bytes:
 
 1. **WebCrypto (`crypto.subtle`)** handles browser, WebView, and API JavaScript
    payload encryption at every size (document updates, R2 blob chunks, keyring
-   and predecessor-key seals, default OPFS blobs, Electrobun and Capacitor
-   native disk blobs encrypted inside the WebView before writing through the
-   native backing store, and browser `.tbu` backups).
+   and predecessor-key seals, standalone SDK per-key OPFS blobs, and JS
+   `.tbu` backup helpers).
 2. **Native Rust hardware-accelerated `aes-gcm`** (`libtearleads_native` /
    `NativeBulkCrypto` built with `release-native` at `opt-level = 3`, using
    AES-NI / ARMv8 Crypto;
    [`native_crypto.rs`](../packages/core/crates/tearleads-ffi/src/native_crypto.rs),
    [`core_abi.rs`](../packages/core/crates/tearleads-native/src/core_abi.rs))
-   handles CLI local blob store chunks and CLI `.tbu` v19 backup chunks.
+   handles Electrobun OS-keychain wrapping AEAD, CLI local blob store chunks,
+   and CLI `.tbu` v19 backup chunks.
 3. **Pure-Rust `tearleads-engine` (`PureRustBulkCrypto`)** runs `aes-gcm` for
    local encrypted v2 blobs, `.tbu` v19 backup/restore, and Rust sync document
    and blob records
    ([`blobs/mod.rs`](../packages/core/crates/tearleads-engine/src/blobs/mod.rs),
    [`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs),
    [`crypto_records.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs))
-   — natively in standalone Rust `tearleads-cli` and compiled to WebAssembly in
-   the co-located browser engine worker
+   — natively in Electrobun desktop, Capacitor iOS and Android, and standalone
+   Rust `tearleads-cli`, and compiled to WebAssembly in the co-located browser
+   engine worker
    ([`tearleads-engine-wasm`](../packages/core/crates/tearleads-engine-wasm/src/session_state.rs)).
    Inside the smaller `tearleads-wasm` core, portable WASM `aes-gcm` runs only
    inside [ML-KEM key wraps](#ml-kem-1024-key-encapsulation), where the 32-byte
@@ -198,7 +199,7 @@ PIN-code wrap suite: `pin-code-pbkdf2-sha256-aes-256-gcm`.
 | SHA-1 | Bare SHA-1 for deterministic v5-style document / child-container ids (non-security) | [`packages/client-sdk/src/data/keying/stableUuid.ts`](../packages/client-sdk/src/data/keying/stableUuid.ts) |
 | MD5 (RFC 1321) | S3/R2 multipart `Content-MD5` headers on already-encrypted upload parts (non-security, in-repo) | [`packages/api-client/src/routes/blobs/contentMd5.ts`](../packages/api-client/src/routes/blobs/contentMd5.ts), [`packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs) |
 | HMAC-SHA-1 | RFC 6238 6-digit TOTP codes for two-factor authentication | [`packages/api/src/workflows/auth/twoFactor/totp.ts`](../packages/api/src/workflows/auth/twoFactor/totp.ts) |
-| HMAC-SHA-256 | Deterministic container system-slot ids, document plaintext HMAC, container KEK cache tokens, and opaque CLI local blob filenames | [`packages/client-sdk/src/workflows/container-contents/systemSlot.ts`](../packages/client-sdk/src/workflows/container-contents/systemSlot.ts), [`packages/crypto/src/keying/core/canonical.ts`](../packages/crypto/src/keying/core/canonical.ts), [`containerKekCacheToken.ts`](../packages/crypto/src/keying/containerKek/containerKekCacheToken.ts), [`packages/core/crates/tearleads-host/src/disk_blobs.rs`](../packages/core/crates/tearleads-host/src/disk_blobs.rs) |
+| HMAC-SHA-256 | Deterministic container system-slot ids, document plaintext HMAC, container KEK cache tokens, and opaque native engine and CLI local blob filenames | [`packages/client-sdk/src/workflows/container-contents/systemSlot.ts`](../packages/client-sdk/src/workflows/container-contents/systemSlot.ts), [`packages/crypto/src/keying/core/canonical.ts`](../packages/crypto/src/keying/core/canonical.ts), [`containerKekCacheToken.ts`](../packages/crypto/src/keying/containerKek/containerKekCacheToken.ts), [`engine_blobs.rs`](../packages/core/crates/tearleads-native/src/engine_blobs.rs), [`packages/core/crates/tearleads-host/src/disk_blobs.rs`](../packages/core/crates/tearleads-host/src/disk_blobs.rs) |
 | HMAC-SHA-256 | Signed server pagination cursors, stored manifest verification markers, projection policy history grants, 2FA recovery-code hashes, and Stripe webhook verification | [`packages/api/src/workflows/documents/mutations/syncPullPagination.ts`](../packages/api/src/workflows/documents/mutations/syncPullPagination.ts), [`discoveryCursor.ts`](../packages/api/src/services/containers/discoveryCursor.ts), [`verificationMarkers.ts`](../packages/api/src/workflows/containers/writerProjection/verificationMarkers.ts), [`projectionPolicyHistoryGrant.ts`](../packages/api/src/workflows/principals/projectionPolicyHistoryGrant.ts), [`recoveryCodes.ts`](../packages/api/src/workflows/auth/twoFactor/recoveryCodes.ts), [`stripeWebhook.ts`](../packages/api/src/billing/stripeWebhook.ts) |
 
 ### At-rest database
@@ -236,10 +237,11 @@ PBKDF2-SHA-256 salt and iteration count. Raw 32-byte/AES-GCM keys, including
 the production local-keyring-derived blob key, do not use this PBKDF2 envelope.
 
 On browsers, [SQLite](./developer/client-sdk/sqlite-setup.md) uses the OPFS
-SyncAccessHandle Pool VFS and blobs live either in per-key files under
-`/tearleads/<fingerprint>/` or in the co-located Rust engine worker's dual-pack
-SAHPool under `/tearleads-blobs/scope-<sha256-40hex>/`
-([storage layout](./storage-layout.md#browser-opfs-storage)). The app requests
+SyncAccessHandle Pool VFS and the web app stores blobs in the co-located Rust
+engine worker's dual-pack SAHPool under `/tearleads-blobs/scope-<sha256-40hex>/`
+(while standalone SDK callers can store per-key files under
+`/tearleads/<fingerprint>/`;
+[storage layout](./storage-layout.md#browser-opfs-storage)). The app requests
 durable browser storage before the first persistent database write; a browser
 can still deny it ([soft limits](./limits-soft.md#browser-storage) gives quotas
 and eviction). Without OPFS the automatic storage policy selects in-memory

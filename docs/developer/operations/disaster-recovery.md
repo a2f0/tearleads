@@ -90,7 +90,10 @@ First, try the non-destructive path: ask the person for their real
 a trusted channel and verify it on this device. If the wrong pin was an
 unverified `observed` pin (global or organization-scoped), verifying the real
 identity link supersedes it with a global `link` pin and clears superseded
-organization-scoped rows without deleting local data.
+organization-scoped rows without deleting local data. (The in-app
+[`WRONG_KEYS_GUIDANCE`](../../../packages/app/src/components/security-incidents/securityIncidentGuidance.ts)
+banner currently jumps straight to the destructive steps below, so operators
+should verify the identity link first before following that prompt.)
 
 If verifying the link fails because the wrong keys are already pinned as `link`
 or `self` — or if no verified identity link is available — use the destructive

@@ -218,17 +218,20 @@ A verified local `link`/`self` pin keeps its row, skips conflicting backup
 cross-user signing-key conflicts abort restore. Backup-only global rows enter as
 global `observed` pins (org-observed rows stay scoped to their org), so a new
 device still verifies identity links again and marks its own pin `self` on
-sign-in. Older backup formats without provenance are rejected; purging or
-recreating the database resets this trust store.
+sign-in. Older backup formats without provenance are rejected; deliberately
+purging or recreating the local database resets this security history and
+should be presented to users as a security reset.
 
 Backup restore does not sign in or select the backup author's identity: it opens
 the active destination identity's database before reading or writing (keeping
 attachments out of the startup memory store), and the user signs in afterward to
 resume sync under the restored pins (checkpoint contradictions are recorded and
-sync continues). Password-protected backups use AES-GCM against the password
-(not the author's identity); unencrypted restores ("Restore Unencrypted Backup")
-lack integrity protection and can seed new `observed` pins on a fresh device
-(which admit nobody), so users must trust the backup source in either format.
+sync continues). Password-protected backups authenticate with AES-GCM against
+the password (not the author's identity); unencrypted restores ("Restore
+Unencrypted Backup") lack encryption and integrity protection — anyone with the
+file can read or modify it, and a modified file can seed new `observed` pins on
+a fresh device (which admit nobody) — so users must trust the backup source in
+either format.
 
 ## Identity Links
 
