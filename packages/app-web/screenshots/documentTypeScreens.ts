@@ -65,6 +65,15 @@ function vehicleDetail(expected: VehicleExpectation) {
       }),
       1,
     );
+    const expectedPdfs =
+      (expected.hasRegistrationPdf ? 1 : 0) + (expected.hasTitlePdf ? 1 : 0);
+    if (expectedPdfs > 0) {
+      await expect(
+        scope.locator(".structured-document-slot-placeholder", {
+          hasText: "PDF document",
+        }),
+      ).toHaveCount(expectedPdfs, { timeout: 20_000 });
+    }
     const table = scope.getByRole("table", {
       name: "Service History",
       exact: true,
@@ -78,6 +87,10 @@ function vehicleDetail(expected: VehicleExpectation) {
 function structuredDetail(
   expected: DocumentTypeExpectation,
   fieldKeys: readonly string[],
+  attachments?: {
+    readonly images?: number;
+    readonly pdfs?: number;
+  },
 ) {
   return async (scope: Scope) => {
     await openAtPath(scope, expected.title, expected.folderPath);
@@ -85,6 +98,19 @@ function structuredDetail(
       scope,
       fieldKeys.map((key) => expected.fields[key]),
     );
+    if (attachments?.images) {
+      await assertImagesDecoded(
+        scope.locator("img.structured-document-slot-preview-image"),
+        attachments.images,
+      );
+    }
+    if (attachments?.pdfs) {
+      await expect(
+        scope.locator(".structured-document-slot-placeholder", {
+          hasText: "PDF document",
+        }),
+      ).toHaveCount(attachments.pdfs, { timeout: 20_000 });
+    }
   };
 }
 
@@ -93,6 +119,12 @@ function medicationDetail(expected: DocumentTypeExpectation) {
     const { medicationName, strength, pharmacy } = expected.fields;
     await openAtPath(scope, expected.title, expected.folderPath);
     await expectReadFieldValues(scope, [medicationName, strength, pharmacy]);
+    if (expected.imageCount > 0) {
+      await assertImagesDecoded(
+        scope.locator("img.structured-document-slot-preview-image"),
+        expected.imageCount,
+      );
+    }
     const table = scope.getByRole("table", {
       name: "Intake Log",
       exact: true,
@@ -111,6 +143,14 @@ function personalTodoListDetail(expected: DocumentTypeExpectation) {
       expected.rowCount ?? 0,
       { timeout: 20_000 },
     );
+    await expect
+      .poll(() => scope.locator("li.todo-item--subtask").count(), {
+        timeout: 20_000,
+      })
+      .toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(() => scope.locator(".todo-chip").count(), { timeout: 20_000 })
+      .toBeGreaterThanOrEqual(3);
   };
 }
 
@@ -232,6 +272,7 @@ function findDeepestFolder(
       ...(folder.calendars ?? []).map(({ name }) => name),
     ];
     if (
+      !folder.primaryDocument &&
       path.length >= 2 &&
       itemTitles.length > 0 &&
       (!best || path.length > best.path.length)
@@ -293,15 +334,18 @@ export const DOCUMENT_TYPE_SCREENS = [
   { name: "vehicle-detail", open: vehicleDetail(vehicle) },
   {
     name: "insurance-policy-detail",
-    open: structuredDetail(rootPolicy, ["planName", "memberId", "rxBin"]),
+    open: structuredDetail(rootPolicy, ["planName", "memberId", "rxBin"], {
+      images: 2,
+      pdfs: 1,
+    }),
   },
   {
     name: "license-detail",
-    open: structuredDetail(rootLicense, [
-      "holderName",
-      "issuer",
-      "licenseNumber",
-    ]),
+    open: structuredDetail(
+      rootLicense,
+      ["holderName", "issuer", "licenseNumber"],
+      { images: rootLicense.imageCount },
+    ),
   },
   {
     name: "eyeglass-prescription-detail",

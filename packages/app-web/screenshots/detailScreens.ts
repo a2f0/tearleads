@@ -8,6 +8,7 @@ import { GET_INFO_SCREENS } from "./getInfoScreens";
 import { HOUSEHOLD_SCREENS } from "./householdScreens";
 import { assertImagesDecoded } from "./imageReadiness";
 import { SHARED_RECORD_SCREENS } from "./sharedRecordScreens";
+import { V9_SHOWCASE_SCREENS } from "./v9ShowcaseScreens";
 
 type OpenDetail = (scope: Page | Locator) => Promise<void>;
 
@@ -51,9 +52,11 @@ interface DetailScreen {
   route: string;
   menuLabel: string;
   open: OpenDetail;
+  afterCapture?: (page: Page) => Promise<void>;
 }
 
 export const DETAIL_SCREENS: readonly DetailScreen[] = [
+  ...V9_SHOWCASE_SCREENS,
   ...HOUSEHOLD_SCREENS,
   ...DOCUMENT_TYPE_SCREENS,
   ...GET_INFO_SCREENS,

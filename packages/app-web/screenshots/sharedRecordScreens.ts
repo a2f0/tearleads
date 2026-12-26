@@ -189,6 +189,14 @@ async function expectTodoItems(scope: Scope): Promise<void> {
 async function openSharedTodoList(scope: Scope): Promise<void> {
   await openSharedRecord(scope, TODO_LIST);
   await expectTodoItems(scope);
+  await expect
+    .poll(() => scope.locator("li.todo-item--subtask").count(), {
+      timeout: 20_000,
+    })
+    .toBeGreaterThanOrEqual(2);
+  await expect
+    .poll(() => scope.locator(".todo-chip").count(), { timeout: 20_000 })
+    .toBeGreaterThanOrEqual(4);
 }
 
 /** The list's History at its latest change, with a lane for each writer. */
