@@ -111,7 +111,7 @@ for (const lies of [true, false]) {
 test("a new install makes no second Contacts while the listed one is unproven", async () => {
   world = await World.create();
   const { alice, signed, slot } = await shareFolder(world, "Contacts");
-  const second = await world.newDevice(alice);
+  const second = await world.newDevice(alice, { persistent: true });
   let isWithheld = true;
   let refused = 0;
   second.transport.overrideResponses(

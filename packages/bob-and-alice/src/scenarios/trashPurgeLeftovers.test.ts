@@ -247,7 +247,7 @@ test("a document purged through a group leaves a device that was restarted", asy
   const { alice } = setup;
   const { bob, device: tablet, folder, group } = await shareThroughGroup(setup);
   const document = await world.createDocument(alice, folder, "doomed");
-  const phone = await world.newDevice(bob);
+  const phone = await world.newDevice(bob, { persistent: true });
   for (const device of [tablet, phone]) {
     await device.holdFolder(folder.id);
     expect(await readText(device, world.documentRef(document))).toBe("doomed");

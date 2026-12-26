@@ -40,7 +40,7 @@ interface ScenarioOptions {
 
 async function setupLostCreateWithPeer(opts: ScenarioOptions) {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const root = world.root(alice);
   const folders = new Map<string, Folder>();
   for (const name of opts.folderNames) {

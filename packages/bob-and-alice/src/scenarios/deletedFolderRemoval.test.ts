@@ -24,7 +24,7 @@ afterEach(() => {
 // grant stays, and the user is told.
 test("a group goes on changing after two of its folders were deleted", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await memberOf(world, alice, "bob");
   const carol = await memberOf(world, alice, "carol");
   const dave = await memberOf(world, alice, "dave");

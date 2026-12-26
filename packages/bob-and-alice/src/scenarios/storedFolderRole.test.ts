@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "../harness/device";
 import { readDocument, readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { hasStoredRole, storeFolderRole } from "../harness/storedFolderRole";
 import { until } from "../harness/until";
 import {
@@ -15,6 +16,10 @@ import {
   type SystemSlot,
   shareFolderWithSystemSlot,
 } from "./listedFolder.testUtils";
+
+keepPersistentDeviceBacking(
+  "restarts devices, writes stored folder roles, and checks failedLanes() via SQL",
+);
 
 let world: World | null = null;
 afterEach(() => {

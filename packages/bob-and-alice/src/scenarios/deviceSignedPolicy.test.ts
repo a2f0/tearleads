@@ -1,10 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { parseArtifactSigner } from "@tearleads/crypto";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking("restarts enrolled devices");
 
 let world: World | null = null;
 afterEach(() => {

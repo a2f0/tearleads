@@ -39,7 +39,7 @@ test("a create retried after a peer moved its folder settles under the rotated f
 // land under a content key the revoked member never held.
 test("a create retried after a peer revoked a member of its folder settles without disclosing the queued edit", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
   const drafts = await world.createFolder(alice, world.root(alice), "Drafts");
@@ -60,7 +60,7 @@ async function setupSharedPair(
 ) {
   world = await World.create();
   const alice = await world.register("alice");
-  const bob = await world.register("bob");
+  const bob = await world.register("bob", { persistent: true });
   await world.addToOrganization(alice, bob);
   const root = world.root(alice);
   const first = await world.createFolder(alice, root, firstName);
@@ -183,7 +183,7 @@ test(
 // replaying the move out of Drafts into Archive.
 test("a create retried after a peer linked another folder and the author moved it preserves both", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const root = world.root(alice);
   const drafts = await world.createFolder(alice, root, "Drafts");
   const archive = await world.createFolder(alice, root, "Archive");
@@ -249,7 +249,7 @@ async function createSyncedDocAndHoldMove(
 // 200 OK create response arrives, rather than snapping back to Drafts.
 test("moving an unsent document while its create is in flight settles in the new folder", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const root = world.root(alice);
   const drafts = await world.createFolder(alice, root, "Drafts");
   const archive = await world.createFolder(alice, root, "Archive");
@@ -405,7 +405,7 @@ test("canceling a refused move reconciled to a peer-moved folder does not re-lin
 // [Archive, Drafts] without dropping the peer's Archive link.
 test("canceling a Keep+Unlink move preserves the peer's destination link", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const root = world.root(alice);
   const drafts = await world.createFolder(alice, root, "Drafts");
   const archive = await world.createFolder(alice, root, "Archive");

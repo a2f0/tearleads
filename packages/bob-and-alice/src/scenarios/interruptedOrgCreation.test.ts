@@ -7,10 +7,15 @@ import {
   deriveOrganizationTrashSystemSlot,
 } from "@tearleads/crypto";
 import type { Device } from "../harness/device";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "restarts devices across interrupted organization-creation retries",
+);
 
 let world: World | null = null;
 afterEach(() => {

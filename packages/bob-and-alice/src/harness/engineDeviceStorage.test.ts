@@ -6,11 +6,16 @@ import { fileURLToPath } from "node:url";
 import type { DirectEngineHost } from "@tearleads/client-sdk";
 import { NATIVE_LIBRARY_PATH_ENV } from "@tearleads/core/native";
 import { readDeviceRows, readSecurityIncidentsFromDb } from "./engineDeviceDb";
-import { createNativeDeviceBacking } from "./engineDeviceNativeStorage";
+import {
+  createNativeDeviceBacking,
+  createNativeMemoryDeviceBacking,
+} from "./engineDeviceNativeStorage";
 import {
   createDeviceStorage,
   engineHostForNewDevices,
+  keepPersistentDeviceBacking,
   keepWasmEngineHost,
+  persistentBackingForNewDevices,
 } from "./engineDeviceStorage";
 import { type DeviceSql, DeviceStorageClosedError } from "./engineDeviceTypes";
 import { DeviceTransport } from "./transport";
@@ -43,12 +48,18 @@ function identity(label: string) {
  * What every scenario relies on from the storage a new device gets, on the
  * engine host the file now running opens its devices on.
  */
-async function expectSharedRowsAndRestart(engineHost: "native" | "wasm") {
+async function expectSharedRowsAndRestart(
+  engineHost: "native" | "wasm",
+  persistent = false,
+) {
   expect(engineHostForNewDevices()).toBe(engineHost);
   const storage = createDeviceStorage(
     "http://127.0.0.1:1",
     `${engineHost}-install`,
     (upstream) => new DeviceTransport(upstream),
+    undefined,
+    false,
+    persistent,
   );
   const hosts: DirectEngineHost[] = [];
   const openHost = async () => {
@@ -58,6 +69,7 @@ async function expectSharedRowsAndRestart(engineHost: "native" | "wasm") {
   };
   try {
     expect(storage.engineHost).toBe(engineHost);
+    expect(storage.persistent).toBe(true);
     const first = await openHost();
     first.migrateSchema();
     expect(incidentOperations(storage.sql)).toEqual([]);
@@ -101,8 +113,91 @@ async function expectSharedRowsAndRestart(engineHost: "native" | "wasm") {
   }
 }
 
-test("a device's storage runs on tearleads-native unless a file opts out", async () => {
-  await expectSharedRowsAndRestart("native");
+test("a device's storage defaults to in-memory tearleads-native", async () => {
+  expect(engineHostForNewDevices()).toBe("native");
+  expect(persistentBackingForNewDevices()).toBe(false);
+  const storage = createDeviceStorage(
+    "http://127.0.0.1:1",
+    "native-memory-install",
+    (upstream) => new DeviceTransport(upstream),
+  );
+  let host: DirectEngineHost | null = null;
+  try {
+    expect(storage.engineHost).toBe("native");
+    expect(storage.persistent).toBe(false);
+    expect(storage.listSecurityIncidents?.()).toEqual([]);
+
+    host = await storage.openEngineHost();
+    host.migrateSchema();
+    expect(storage.listSecurityIncidents?.()).toEqual([]);
+
+    host.recordSecurityIncident(INCIDENT);
+    expect(
+      storage.listSecurityIncidents?.().map((row) => row.operation),
+    ).toEqual(["engine wrote this"]);
+
+    expect(() => storage.sql.all("SELECT 1")).toThrow(
+      "Direct SQL inspection is unavailable on in-memory device",
+    );
+    expect(() => storage.sql.run("SELECT 1")).toThrow(
+      "Direct SQL inspection is unavailable on in-memory device",
+    );
+    await expect(storage.openEngineHost()).rejects.toThrow(
+      "Cannot reopen in-memory device",
+    );
+
+    host.close?.();
+    expect(storage.listSecurityIncidents?.()).toEqual([]);
+    await expect(storage.openEngineHost()).rejects.toThrow(
+      "Cannot reopen in-memory device",
+    );
+
+    storage.close();
+    expect(storage.listSecurityIncidents?.()).toEqual([]);
+    expect(() => storage.sql.all("SELECT 1")).toThrow(DeviceStorageClosedError);
+    expect(() => storage.sql.run("SELECT 1")).toThrow(DeviceStorageClosedError);
+    await expect(storage.openEngineHost()).rejects.toThrow(
+      DeviceStorageClosedError,
+    );
+  } finally {
+    host?.close?.();
+    storage.transport.dispose();
+    storage.destroy();
+  }
+});
+
+test("a device can opt into persistent native storage explicitly", async () => {
+  await expectSharedRowsAndRestart("native", true);
+});
+
+describe("a scenario file that keeps persistent native backing", () => {
+  keepPersistentDeviceBacking("this test exercises the opt-in itself");
+
+  test("opens its devices on persistent native vaults over harness SQL", async () => {
+    expect(persistentBackingForNewDevices()).toBe(true);
+    await expectSharedRowsAndRestart("native");
+  });
+
+  describe("a block inside it that opts in again", () => {
+    keepPersistentDeviceBacking("this test exercises a nested opt-in");
+
+    test("keeps persistent native backing", () => {
+      expect(persistentBackingForNewDevices()).toBe(true);
+    });
+  });
+
+  test("stays persistent after that block", () => {
+    expect(persistentBackingForNewDevices()).toBe(true);
+  });
+
+  test("a reason is required", () => {
+    expect(() => keepPersistentDeviceBacking(" ")).toThrow("needs the reason");
+  });
+});
+
+test("the next file's devices are back on in-memory native backing", () => {
+  expect(engineHostForNewDevices()).toBe("native");
+  expect(persistentBackingForNewDevices()).toBe(false);
 });
 
 test("a failed read fails the scenario unless the storage is closed", async () => {
@@ -250,6 +345,25 @@ describe("a scenario file that keeps the WASM engine host", () => {
 
 test("the next file's devices are back on native", () => {
   expect(engineHostForNewDevices()).toBe("native");
+});
+
+test("in-memory native backing opens and closes with fastLaneBackoff", async () => {
+  const backing = createNativeMemoryDeviceBacking(
+    {
+      blobKey: new Uint8Array(32),
+      databaseId: "fast-backoff-memory",
+      runtimePeerSeed: "seed",
+    },
+    { fastLaneBackoff: true },
+  );
+  let host: DirectEngineHost | null = null;
+  try {
+    host = await backing.openEngineHost();
+    host.migrateSchema();
+  } finally {
+    host?.close?.();
+    backing.destroy();
+  }
 });
 
 test("native backing opens, closes, and reopens with fastLaneBackoff", async () => {

@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { readDocument } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { until } from "../harness/until";
 import {
@@ -7,6 +8,10 @@ import {
   mergeVersionVectors,
 } from "../harness/versionVectors";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "restarts an offline writer and forges queued update spans via SQL",
+);
 
 let world: World | null = null;
 afterEach(() => {

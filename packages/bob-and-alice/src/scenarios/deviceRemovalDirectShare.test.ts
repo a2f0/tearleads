@@ -3,6 +3,7 @@ import { unwrapContentKeyFromContainerKek, unwrapDek } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import type { Device } from "../harness/device";
 import { readText } from "../harness/documentReads";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import {
   loadBuiltinGroupIds,
@@ -13,6 +14,10 @@ import { letADayPassSinceKeyLooks } from "../harness/sharedRotationRuns";
 import { until } from "../harness/until";
 import type { Folder, SharedDocument, User } from "../harness/world";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "restarts enrolled devices, inspects heldSecrets, and rewinds key-look timestamps via SQL",
+);
 
 type DirectWrap = Awaited<ReturnType<typeof readDirectWrap>>;
 

@@ -43,7 +43,7 @@ async function hasPendingContainerMove(
 // rotating the folder key a second time.
 test("a lost container move response settles from the verified head without a second rotation", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
+  const alice = await world.register("alice", { persistent: true });
   const bob = await world.register("bob");
   await world.addToOrganization(alice, bob);
 

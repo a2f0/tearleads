@@ -4,8 +4,13 @@ import {
   getOrganizationProfileDocumentLocalId,
 } from "@tearleads/client-sdk";
 import type { Device } from "../harness/device";
+import { keepPersistentDeviceBacking } from "../harness/engineDeviceStorage";
 import { expectNoSecurityIncidents } from "../harness/expectations";
 import { World } from "../harness/world";
+
+keepPersistentDeviceBacking(
+  "inspects device.errors voided updates through harness SQL",
+);
 
 let world: World | null = null;
 afterEach(() => {

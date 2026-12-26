@@ -41,10 +41,11 @@ export type DeviceKeys = Parameters<Tearleads["identity"]["setKeyPairs"]>[0];
 
 /**
  * One installed client backed by the real Rust `EngineClient` on
- * `tearleads-native`, over an encrypted SQLite file and blob directory of
- * its own, and `@tearleads/client-sdk/engine-workflows`. A scenario file
- * that calls `keepWasmEngineHost` runs its devices on the WASM host instead.
- * Apart from `forgeQueuedUpdateSpans`, `relayQueuedUpdate`, and
+ * `tearleads-native` (in-memory SQLite and memory blobs by default, or an
+ * encrypted SQLite file and blob directory when opted in via `{ persistent: true }`
+ * or `keepPersistentDeviceBacking`), and `@tearleads/client-sdk/engine-workflows`.
+ * A scenario file that calls `keepWasmEngineHost` runs its devices on the WASM
+ * host instead. Apart from `forgeQueuedUpdateSpans`, `relayQueuedUpdate`, and
  * `queuedDocumentUpdates`, nothing reaches past the public engine surface.
  */
 export class Device {
@@ -130,6 +131,7 @@ export class Device {
     const options: WorldOptions = {
       fastKeyRotation: opts?.fastKeyRotation === true,
       fastLaneBackoff: opts?.fastLaneBackoff === true,
+      persistent: opts?.persistent === true,
     };
     const { engine, sdk, storage } = await openDeviceRuntime({
       ...opts,
@@ -156,7 +158,8 @@ export class Device {
   get incidents(): readonly unknown[] {
     return [
       ...this.storage.incidents,
-      ...readSecurityIncidentsFromDb(this.storage.sql),
+      ...(this.storage.listSecurityIncidents?.() ??
+        readSecurityIncidentsFromDb(this.storage.sql)),
     ];
   }
 
@@ -263,6 +266,7 @@ export class Device {
         () => transport,
         seed,
         this.options.fastLaneBackoff === true,
+        this.options.persistent === true,
       ),
     );
   }
@@ -464,7 +468,8 @@ export class Device {
 
   /** An error naming `what` failed, with what this device logged meanwhile. */
   failure(what: string): Error {
-    const logged = this.errors.map(({ message, cause }) =>
+    const errors = this.storage.persistent ? this.errors : this.storage.errors;
+    const logged = errors.map(({ message, cause }) =>
       cause === undefined
         ? String(message)
         : `${String(message)}: ${String(cause)}`,

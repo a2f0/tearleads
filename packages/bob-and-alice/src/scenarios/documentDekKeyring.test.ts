@@ -176,7 +176,7 @@ test("cold device opens O(1) sealed DEK keyring across rotations", async () => {
 test("poisoned sealed DEK keyring recovers via WrapBackstop dek-log and self-heals on next honest rotation", async () => {
   world = await World.create();
   const alice = await world.register("alice");
-  const mallory = await world.register("mallory");
+  const mallory = await world.register("mallory", { persistent: true });
   const bob = await world.register("bob");
   const charlie = await world.register("charlie");
   for (const member of [mallory, bob, charlie]) {
