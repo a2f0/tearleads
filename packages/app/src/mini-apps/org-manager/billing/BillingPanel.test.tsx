@@ -7,7 +7,10 @@ import {
   wrapper,
   wrapperWith,
 } from "../../../../test/helpers/billingPanelTestKit";
-import { ORG_MANAGER_LABELS } from "../labels";
+import {
+  getOrgManagerBillingSubscriptionMoveMessage,
+  ORG_MANAGER_LABELS,
+} from "../labels";
 import { BillingPanel } from "./BillingPanel";
 import { CHECKOUT_LABELS } from "./checkoutCopy";
 
@@ -177,7 +180,7 @@ test("native takeover keeps Stripe cancellation when its store URL lookup fails"
   ).toBeDefined();
   fireEvent.click(view.getByText(ORG_MANAGER_LABELS.billingRestore));
   expect(
-    view.getByText(ORG_MANAGER_LABELS.billingSubscriptionMoveMessage),
+    view.getByText(getOrgManagerBillingSubscriptionMoveMessage("test_store")),
   ).toBeDefined();
 });
 
@@ -443,8 +446,51 @@ test("restore subscription move dialog focuses Cancel, closes on Escape, and res
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() =>
     expect(
-      view.queryByText(ORG_MANAGER_LABELS.billingSubscriptionMoveMessage),
+      view.queryByText(
+        getOrgManagerBillingSubscriptionMoveMessage("test_store"),
+      ),
     ).toBeNull(),
   );
   expect(document.activeElement).toBe(restoreButton);
 });
+
+test.each([
+  ["app_store", "App Store account", "Google"],
+  ["play_store", "Google Play account", "Apple"],
+  ["test_store", "store account", "Google"],
+] as const)(
+  "restore dialog uses %s-specific wording without cross-platform mentions",
+  async (nativeStore, expectedAccount, forbiddenPlatform) => {
+    stubEnvironment(true, {
+      canCancelDirectly: false,
+      isActive: true,
+      managementUrl: "https://rc.example/manage",
+      subscriptionSource: "native",
+    });
+    const view = render(
+      <BillingPanel
+        isOrgAdmin
+        isPersonalOrganization
+        organizationId="org-1"
+        userId="user-1"
+      />,
+      {
+        wrapper: wrapperWith(true, {
+          directCheckoutAvailable: false,
+          nativeStore,
+        }),
+      },
+    );
+    fireEvent.click(
+      await view.findByRole("button", {
+        name: ORG_MANAGER_LABELS.billingRestore,
+      }),
+    );
+    const dialog = view.getByRole("dialog");
+    expect(dialog.textContent).toContain(expectedAccount);
+    expect(dialog.textContent).not.toContain(forbiddenPlatform);
+    if (nativeStore === "test_store") {
+      expect(dialog.textContent).not.toContain("Apple");
+    }
+  },
+);

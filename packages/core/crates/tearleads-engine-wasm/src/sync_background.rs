@@ -51,6 +51,10 @@ impl WasmSyncRuntime {
             self.reconcile_wakeup_timer(now_ms, effects);
             return;
         }
+        if self.flush_pending_policy_cache_clear(host) {
+            self.reconcile_wakeup_timer(now_ms, effects);
+            return;
+        }
         if !self.session_renewal.allows_sync() {
             if !self.driver.is_http_in_flight() {
                 self.try_start_session_renewal(host, now_ms, effects);

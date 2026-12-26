@@ -18,11 +18,13 @@ const PRECACHE_EXTENSIONS = new Set([
   ".svg",
   ".ttf",
   ".wasm",
+  ".webmanifest",
   ".woff",
   ".woff2",
 ]);
 const REQUIRED_PRECACHE_URLS = [
   "/boot-recovery.js",
+  "/manifest.webmanifest",
   `/pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `/pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `/pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,

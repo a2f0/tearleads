@@ -1,7 +1,5 @@
 import type {
-  ContainerAccessEventBody,
   ContainerGrantSubjectType,
-  ContainerKeyWrap,
   VerifiedContainerKekState,
 } from "@tearleads/crypto";
 import {
@@ -15,24 +13,26 @@ import type {
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
 import {
-  createRootContainerKeyEpoch,
+  asVerifiedContainerManifest,
+  filterRevokedContainerState,
+  loadPrincipalPoliciesForContainerPaths,
+} from "./containerEventWire";
+import {
   createTestContainerKekKeyring,
   createTestContainerKekMaterial,
   createTestContainerKekPredecessorBridge,
   createTestFillerKeyringEntries,
 } from "./containerKekMaterial";
-import { containerManifestRef } from "./containerManifestRefs";
 import {
-  asVerifiedContainerManifest,
   createContainerKeyWrapForRecipientTarget,
-  createContainerManifestBundle,
-  createSignedAccessEvent,
-  loadPrincipalPoliciesForContainerPath,
   userRecipientKeysFromKekTargets,
   userRecipientKeysFromRecipientTargets,
+} from "./containerKeying";
+import { assembleContainerRotationRequest } from "./containerMutationWire";
+import {
+  createSignedAccessEvent,
   verifyKekState,
 } from "./keyingWriterProjectionKit";
-import { principalPolicyRefs } from "./principalPolicyRefs";
 
 export async function buildRootRevokeRequest(input: {
   readonly previous: AccessManifestBundleWire;
@@ -45,8 +45,8 @@ export async function buildRootRevokeRequest(input: {
   readonly signer: TestUser;
 }): Promise<ContainerMutationRequest> {
   const previous = asVerifiedContainerManifest(input.previous);
-  const principalPolicies = await loadPrincipalPoliciesForContainerPath([
-    input.previous,
+  const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
+    [input.previous],
   ]);
   const nextKeyEpoch = input.previousKekState.containerKeyEpoch + 1;
   const { containerKeyEpochId, plaintextKek } =
@@ -81,98 +81,72 @@ export async function buildRootRevokeRequest(input: {
   if (!revokedGrant.subjectId) {
     throw new Error("buildRootRevokeRequest requires a revoked grant");
   }
-  const body: ContainerAccessEventBody = {
+  const filtered = filterRevokedContainerState(
+    previous.state,
+    input.previousKekState.recipientTargets,
+    {
+      subjectId: revokedGrant.subjectId,
+      subjectType: revokedGrant.subjectType,
+    },
+  );
+  const body = {
     containerKeyPublicKey:
       containerWrappingPublicKeyForTest(containerKeyEpochId),
-    eventType: "container.revoke",
+    eventType: "container.revoke" as const,
     parentManifestHash: null,
     containerKeyEpochId,
     keyringHash: await computeContainerKekKeyringHash(keyring),
     predecessorBridgeHash:
       await computeContainerKekPredecessorBridgeHash(predecessorBridge),
-    referencedUserDeviceHeads:
-      revokedGrant.subjectType === "user"
-        ? previous.state.referencedUserDeviceHeads.filter(
-            (head) => head.userId !== revokedGrant.subjectId,
-          )
-        : previous.state.referencedUserDeviceHeads,
+    referencedUserDeviceHeads: filtered.referencedUserDeviceHeads,
     subjectType: revokedGrant.subjectType,
     subjectId: revokedGrant.subjectId,
   };
-  const event = await createSignedAccessEvent({
-    body,
-    dependencyManifestHashes: [input.previous.manifestHash],
-    objectId: previous.state.containerId,
-    objectKind: "container",
-    organizationId: previous.state.organizationId,
-    previousManifestHash: input.previous.manifestHash,
-    signer: input.signer,
-  });
-  const bundle = await createContainerManifestBundle(
-    {
-      ...previous.state,
-      containerKeyPublicKey: body.containerKeyPublicKey,
-      epoch: previous.state.epoch + 1,
-      previousManifestHash: input.previous.manifestHash,
-      eventHash: event.eventHash,
-      containerKeyEpochId,
-      directGrants: previous.state.directGrants.filter(
-        (grant) =>
-          grant.subjectType !== revokedGrant.subjectType ||
-          grant.subjectId !== revokedGrant.subjectId,
+  const { bundle, keyEpoch, request, wraps } =
+    await assembleContainerRotationRequest({
+      body,
+      buildWraps: (nextBundle) =>
+        filtered.remainingTargets.map((recipientTarget) =>
+          createContainerKeyWrapForRecipientTarget({
+            containerKeyEpochId,
+            recipientTarget,
+            wrapManifestHash: nextBundle.manifestHash,
+          }),
+        ),
+      containerManifestHistory: [input.previous],
+      dependencyManifestHashes: [input.previous.manifestHash],
+      keyring,
+      nextStatePatch: {
+        directGrants: filtered.directGrants,
+        referencedPrincipalHeads: filtered.referencedPrincipalHeads,
+        referencedUserDeviceHeads: filtered.referencedUserDeviceHeads,
+      },
+      parentKekState: null,
+      predecessorBridge,
+      previous: input.previous,
+      previousContainerPath: [input.previous],
+      previousKekState: input.previousKekState,
+      principalPolicies,
+      signEvent: (eventInput) =>
+        createSignedAccessEvent({ ...eventInput, objectKind: "container" }),
+      signer: input.signer,
+      userRecipientKeys: userRecipientKeysFromRecipientTargets(
+        filtered.remainingTargets,
       ),
-      referencedPrincipalHeads: previous.state.referencedPrincipalHeads.filter(
-        (head) =>
-          head.principalType !== revokedGrant.subjectType ||
-          head.principalId !== revokedGrant.subjectId,
-      ),
-      referencedUserDeviceHeads:
-        revokedGrant.subjectType === "user"
-          ? previous.state.referencedUserDeviceHeads.filter(
-              (head) => head.userId !== revokedGrant.subjectId,
-            )
-          : previous.state.referencedUserDeviceHeads,
-    },
-    event,
-  );
-  const keyEpoch = createRootContainerKeyEpoch({
-    containerKeyEpochId,
-    keyEpoch: nextKeyEpoch,
-    manifest: bundle,
-  });
-  const recipientTargets = input.previousKekState.recipientTargets.filter(
-    (target) =>
-      target.recipientKind !== revokedGrant.subjectType ||
-      target.recipientId !== revokedGrant.subjectId,
-  );
-  const wraps: ContainerKeyWrap[] = recipientTargets.map((recipientTarget) =>
-    createContainerKeyWrapForRecipientTarget({
-      containerKeyEpochId,
-      recipientTarget,
-      wrapManifestHash: bundle.manifestHash,
-    }),
-  );
+    });
   const kekState = await verifyKekState({
     bundle,
     keyEpoch,
     principalPolicies,
-    userRecipientKeys: userRecipientKeysFromRecipientTargets(recipientTargets),
+    userRecipientKeys: userRecipientKeysFromRecipientTargets(
+      filtered.remainingTargets,
+    ),
     wraps,
   });
 
   return {
-    event: event.event as unknown as Record<string, unknown>,
-    body: body as unknown,
-    expectedManifestHash: bundle.manifestHash,
-    previousManifestRef: containerManifestRef(input.previous),
-    previousContainerPathRefs: [containerManifestRef(input.previous)],
-    containerManifestHistoryRefs: [containerManifestRef(input.previous)],
-    principalPolicyRefs: principalPolicyRefs(principalPolicies),
-    keyEpoch: keyEpoch as unknown as Record<string, unknown>,
-    predecessorBridge: predecessorBridge as unknown as Record<string, unknown>,
-    keyring: keyring as unknown as Record<string, unknown>,
+    ...request,
     wraps: kekState.wraps as unknown as Record<string, unknown>[],
-    parentKekRef: null,
     userRecipientKeys: userRecipientKeysFromKekTargets(
       kekState,
     ) as unknown as Record<string, unknown>[],

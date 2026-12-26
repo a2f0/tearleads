@@ -324,6 +324,7 @@ export function buildSyncRefreshRootLaneRequest(
   options?: EngineWasmRefreshRootLaneOptions,
 ) {
   return {
+    clearPrincipalPolicyCaches: options?.clearPrincipalPolicyCaches === true,
     confirmRootChildListing: options?.confirmRootChildListing === true,
     includeActiveRootChildLane: options?.includeActiveRootChildLane === true,
     ...(options?.organizationId !== undefined

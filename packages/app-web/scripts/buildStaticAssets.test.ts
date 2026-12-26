@@ -27,6 +27,9 @@ test("buildStaticAssets copies Continuity dataset only for the demo variant", as
     expect(await Bun.file(join(distDir, "sqlite3-licenses.md")).exists()).toBe(
       true,
     );
+    expect(await Bun.file(join(distDir, "manifest.webmanifest")).exists()).toBe(
+      true,
+    );
     expect(
       await Bun.file(join(distDir, "continuity/manifest.json")).exists(),
     ).toBe(false);
@@ -34,6 +37,9 @@ test("buildStaticAssets copies Continuity dataset only for the demo variant", as
 
   await withTempDist(async (distDir, distUrl) => {
     await buildStaticAssets({ distUrl, variant: "demo" });
+    expect(await Bun.file(join(distDir, "manifest.webmanifest")).exists()).toBe(
+      true,
+    );
     expect(
       await Bun.file(join(distDir, "continuity/manifest.json")).exists(),
     ).toBe(true);

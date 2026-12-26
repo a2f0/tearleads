@@ -135,7 +135,10 @@ describe("EngineClient device-first mutations, seed, protocol validators, and di
       {
         id: 13,
         method: "syncRefreshRootLane",
-        options: { confirmRootChildListing: true },
+        options: {
+          clearPrincipalPolicyCaches: true,
+          confirmRootChildListing: true,
+        },
       },
       {
         id: 14,

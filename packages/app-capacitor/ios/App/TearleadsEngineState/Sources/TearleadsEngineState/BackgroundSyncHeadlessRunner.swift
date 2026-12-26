@@ -6,9 +6,10 @@ import Foundation
 ///
 /// Enforces explicit foreground vault reservations (blocking headless opens
 /// while foreground opens, deletes, wipes, or holds a vault), loads profiles
-/// only after entering a cancellable run state, and re-sends cancel signals
-/// until Rust exits so a cancel arriving right before `begin_cold_start` or
-/// `begin_drain` can never be dropped.
+/// only after entering a cancellable run state, differentiates corrupt or
+/// unreadable profiles (`.offlineOrError`) from absent profiles (`.skipped`),
+/// and re-sends cancel signals until Rust exits so a cancel arriving right
+/// before `begin_cold_start` or `begin_drain` can never be dropped.
 final class BackgroundSyncHeadlessRunner {
     private static let cancelRetryIntervalSeconds: TimeInterval = 0.025
 
@@ -197,8 +198,12 @@ final class BackgroundSyncHeadlessRunner {
             finishRun(runId: runId)
         }
 
-        guard let profile = try? store.load() else {
-            return .skipped
+        let profile: BackgroundSyncProfile
+        do {
+            guard let loaded = try store.load() else { return .skipped }
+            profile = loaded
+        } catch {
+            return .error
         }
         if isCancelled(runId: runId) {
             return .cancelled
@@ -213,13 +218,17 @@ final class BackgroundSyncHeadlessRunner {
         guard FileManager.default.fileExists(atPath: dbUrl.path) else {
             return .skipped
         }
-        guard var sqliteKeyBytes = try? deriveNativeSqliteKey(profile.sqliteKey),
-              var blobKeyBytes = try? deriveNativeSqliteKey(profile.blobKeyBase64) else {
-            return .skipped
-        }
+        var sqliteKeyBytes: [UInt8] = []
+        var blobKeyBytes: [UInt8] = []
         defer {
             tearleadsZeroizeBytes(&sqliteKeyBytes)
             tearleadsZeroizeBytes(&blobKeyBytes)
+        }
+        do {
+            sqliteKeyBytes = try deriveNativeSqliteKey(profile.sqliteKey)
+            blobKeyBytes = try deriveNativeSqliteKey(profile.blobKeyBase64)
+        } catch {
+            return .error
         }
 
         let handle: UInt64
@@ -427,23 +436,16 @@ final class BackgroundSyncHeadlessRunner {
     }
 
     private func markHandleStoppedRunning(runId: UInt64) {
-        condition.lock()
-        let transition = transitionBackgroundSyncRunner(
-            state: state,
-            event: .handleStoppedRunning(runId: runId)
-        )
-        state = transition.state
-        if cancelLoopActiveRunId == runId {
-            cancelLoopActiveRunId = nil
-        }
-        condition.broadcast()
-        condition.unlock()
+        applyStoppingEvent(.handleStoppedRunning(runId: runId), runId: runId)
     }
 
     private func finishRun(runId: UInt64) {
+        applyStoppingEvent(.runFinished(runId: runId), runId: runId)
+    }
+
+    private func applyStoppingEvent(_ event: BackgroundSyncRunnerEvent, runId: UInt64) {
         condition.lock()
-        let transition = transitionBackgroundSyncRunner(state: state, event: .runFinished(runId: runId))
-        state = transition.state
+        state = transitionBackgroundSyncRunner(state: state, event: event).state
         if cancelLoopActiveRunId == runId {
             cancelLoopActiveRunId = nil
         }

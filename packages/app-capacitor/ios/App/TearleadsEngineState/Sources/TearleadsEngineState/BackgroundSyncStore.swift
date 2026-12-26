@@ -152,8 +152,9 @@ final class BackgroundSyncStore {
 
     func wipeAll() throws {
         try withLock {
-            try TearleadsPrivateFileIO.wipeDirectoryOrSymlink(bgSyncDir, label: "background sync")
-            try keystore.delete(scopeHash: Self.scopeHash)
+            try deleteKeychainAfter {
+                try TearleadsPrivateFileIO.wipeDirectoryOrSymlink(bgSyncDir, label: "background sync")
+            }
         }
     }
 
@@ -240,12 +241,34 @@ final class BackgroundSyncStore {
     }
 
     private func clearUnlocked() throws {
-        try TearleadsPrivateFileIO.deleteRegularFileNoFollow(
-            profileUrl(),
-            in: bgSyncDir,
-            label: Self.fileLabel
-        )
-        try keystore.delete(scopeHash: Self.scopeHash)
+        try deleteKeychainAfter {
+            try TearleadsPrivateFileIO.deleteRegularFileNoFollow(
+                profileUrl(),
+                in: bgSyncDir,
+                label: Self.fileLabel
+            )
+        }
+    }
+
+    private func deleteKeychainAfter(_ cleanup: () throws -> Void) throws {
+        var firstError: Error?
+        do {
+            try cleanup()
+        } catch {
+            firstError = error
+        }
+        // Always delete the Keychain wrapping key even if file or directory
+        // cleanup threw so sealed credentials cannot be decrypted afterward.
+        do {
+            try keystore.delete(scopeHash: Self.scopeHash)
+        } catch {
+            if firstError == nil {
+                firstError = error
+            }
+        }
+        if let firstError {
+            throw firstError
+        }
     }
 
     private func wipeData(_ data: inout Data) {

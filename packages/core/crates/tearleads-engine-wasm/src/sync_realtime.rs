@@ -160,7 +160,9 @@ impl WasmSyncRuntime {
         }
         // Work that is due but held back starts when what holds it back ends,
         // which a response or the end of the drain lease announces.
-        let blocked = !self.admits_background(BackgroundPass::Other, None, now_ms);
+        let blocked = !self.admits_background(BackgroundPass::Other, None, now_ms)
+            || (!self.pending_policy_cache_clear.is_idle()
+                && self.driver.has_open_policy_consumer());
         let keep = |deadline: u64| !blocked || deadline > now_ms;
         let ws_reconnect = if let RealtimeConnectionState::Disconnected {
             next_reconnect_at_ms,

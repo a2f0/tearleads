@@ -30,6 +30,7 @@ import { groupPolicyPayload } from "./groupPolicyPayload";
 import { registeredProjection } from "./policyProjection";
 import { requestPreparedPrincipalPolicy } from "./principalHistoryRequest";
 import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
+import { signPrincipalPolicyBundle } from "./principalPolicyFixture";
 import {
   createProjectionWithAdminSigner,
   signPrincipalStateBundle,
@@ -104,7 +105,6 @@ export async function createSignedPrincipalState(input: {
     identityBundleFingerprint?: string;
   }>;
 }) {
-  const principalKem = input.principalKem ?? generateKemSeedAndKeyPair();
   const projection = await registeredProjection(
     input.projection ??
       (await createProjectionWithAdminSigner(
@@ -112,24 +112,16 @@ export async function createSignedPrincipalState(input: {
         input.members,
       )),
   );
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: principalKem.secretKey,
-      projection,
-    });
 
-  return signPrincipalStateBundle({
-    principalType: input.principalType,
-    principalId: input.principalId,
-    version: input.version ?? 1,
-    prevStateHash: input.prevStateHash ?? null,
-    keyEpoch: input.keyEpoch ?? 1,
-    encapsulationPublicKey: bytesToBase64(principalKem.publicKey),
-    keyFingerprint: await toFingerprint(principalKem.publicKey),
-    members: stateMembers,
-    projection,
-    grants: [...(input.grants ?? [])],
+  return signPrincipalPolicyBundle({
+    actor: {
+      fingerprint: input.signerUserKeyFingerprint,
+      signing: { signingPrivateKey: input.signingPrivateKey },
+      userId: input.signerUserId,
+    },
     externalAuthority: input.externalAuthority ?? null,
+    grants: input.grants ?? [],
+    keyEpoch: input.keyEpoch ?? 1,
     payloadCiphertext:
       input.payloadCiphertext ??
       (input.principalType === "group"
@@ -141,12 +133,14 @@ export async function createSignedPrincipalState(input: {
         : bytesToBase64(
             new TextEncoder().encode(JSON.stringify(input.members)),
           )),
+    prevStateHash: input.prevStateHash ?? null,
+    principalId: input.principalId,
+    ...(input.principalKem ? { principalKem: input.principalKem } : {}),
+    principalType: input.principalType,
+    projection,
     signedAt:
       input.signedAt ?? new Date("2026-04-08T16:00:00.000Z").toISOString(),
-    signerUserId: input.signerUserId,
-    signerUserKeyFingerprint: input.signerUserKeyFingerprint,
-    signingPrivateKey: input.signingPrivateKey,
-    memberEnvelopes,
+    version: input.version ?? 1,
   });
 }
 

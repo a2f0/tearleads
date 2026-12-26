@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   getOrgManagerBillingEventLabel,
   getOrgManagerBillingStatusLabel,
+  getOrgManagerBillingSubscriptionMoveMessage,
   getOrgManagerEpochLabel,
   getOrgManagerMemberCountLabel,
   getOrgManagerPolicyRoleLabel,
@@ -36,12 +37,26 @@ test("billing status and trial labels format correctly", () => {
   expect(ORG_MANAGER_LABELS.billingManageSubscription).toBe(
     "Manage subscription",
   );
-  expect(ORG_MANAGER_LABELS.billingSubscriptionMoveMessage).toContain(
+  const appStoreMessage =
+    getOrgManagerBillingSubscriptionMoveMessage("app_store");
+  expect(appStoreMessage).toContain("App Store account");
+  expect(appStoreMessage).not.toContain("Google");
+  expect(appStoreMessage).toContain(
     "eligible for permanent deletion after 30 days",
   );
-  expect(ORG_MANAGER_LABELS.billingSubscriptionMoveMessage).toContain(
-    "creates a new organization",
-  );
+  expect(appStoreMessage).toContain("creates a new organization");
+
+  const playStoreMessage =
+    getOrgManagerBillingSubscriptionMoveMessage("play_store");
+  expect(playStoreMessage).toContain("Google Play account");
+  expect(playStoreMessage).not.toContain("Apple");
+
+  for (const store of ["test_store", null] as const) {
+    const fallbackMessage = getOrgManagerBillingSubscriptionMoveMessage(store);
+    expect(fallbackMessage).toContain("store account");
+    expect(fallbackMessage).not.toContain("Apple");
+    expect(fallbackMessage).not.toContain("Google");
+  }
 });
 
 test("billing history labels cover invoice and licensed-seat events", () => {

@@ -132,6 +132,7 @@ impl<H: EngineHostCallbacks> EngineSyncServiceHandler for EngineDispatchCtx<'_, 
                 request.confirm_root_child_listing,
                 request.include_active_root_child_lane,
                 org_id.as_deref(),
+                request.clear_principal_policy_caches,
             )
             .map_err(EngineProtoError::from_cmd_err)?;
         let status = encode_current_status(self.state, &effects, None)?;

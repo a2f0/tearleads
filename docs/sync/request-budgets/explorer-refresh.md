@@ -9,10 +9,11 @@ lane's watermark, lists the root lane from none, lists the documents of every
 folder the server has from each lane's watermark, and reads each document those
 listings [owe](../document-listing-coverage.md#which-lanes-a-catch-up-lists).
 Rebuild Sync State, a toolbar action while Explorer's Sync Lanes view is open,
-runs Refresh and then asks to sync every document the device lists, which leaves
-out organization profiles and the documents that name folders. It is the one
-on-demand action that reads a document no listing owes, so it finds an update
-that the listings missed. Each read starts after the document's processed
+clears saved principal policy and history caches (preserving checkpoints) before
+running Refresh, and then asks to sync every document the device lists, which
+leaves out organization profiles and the documents that name folders. It is the
+one on-demand action that reads a document no listing owes, so it finds an
+update that the listings missed. Each read starts after the document's processed
 cursor. Documents without queued edits are read together, up to 32 to a request.
 Neither action waits for the document reads it asks for. Warm catch-up pairs the
 watermarked root lane with an unwatermarked `idsOnly: true` root-membership lane
@@ -45,9 +46,12 @@ restarted pane with two folders of one note each.
 | **Total** | **3** | **5** | **8** |
 
 A quiet Refresh therefore lists document lanes too, each from its watermark.
-A Rebuild first reads the write projections that the engine does not hold, and
-after a launch it holds none. In the session that created the notes, the same
-Rebuild cost 4 requests when measured: a Refresh and one pull.
+A Rebuild clears cached write projections and derived principal policy/history
+caches (preserving checkpoints) before listing the root lane. On a post-launch
+Rebuild of a personal organization, `PaneRestartRequestVolume.test.tsx` pins
+this at 8 requests. In a warm session, evicting those caches means Rebuild also
+re-reads write projections and group policies rather than reusing the pre-clear
+4-request warm-session cache path (not separately pinned in that test).
 
 The retired legacy TypeScript refresh probe ran both actions through the
 pre-Rust SDK on accounts of 10, 100 and 1,000 notes, ten to a folder, with no

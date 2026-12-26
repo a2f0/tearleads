@@ -1,3 +1,4 @@
+import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import type { OrganizationBillingStatus } from "@tearleads/validators/response";
 
 export const ORG_MANAGER_LABELS = {
@@ -96,8 +97,6 @@ export const ORG_MANAGER_LABELS = {
   billingRestoring: "Restoring...",
   billingRetryOptions: "Retry plans",
   billingSubscriptionMoveTitle: "Restore to a new organization?",
-  billingSubscriptionMoveMessage:
-    "This checks the Apple or Google account on this device, creates a new organization, and moves the Tearleads subscription there. The previous organization will stop syncing, and its remote sync data becomes eligible for permanent deletion after 30 days. Its encrypted data and identity keys are not moved. If you need that data, cancel and recover the original identity in Identity Manager first.",
   billingSubscriptionMoveConfirm: "Restore to new organization",
   billingStartTrial: "Start free trial",
   billingStartingTrial: "Starting trial...",
@@ -273,6 +272,25 @@ export const ORG_MANAGER_LABELS = {
   userId: "User ID",
   userNotFound: "User not found.",
 } as const;
+
+function billingSubscriptionMoveAccountLabel(
+  nativeStore: NativeSubscriptionStore | null,
+): string {
+  switch (nativeStore) {
+    case "app_store":
+      return "App Store account";
+    case "play_store":
+      return "Google Play account";
+    default:
+      return "store account";
+  }
+}
+
+export function getOrgManagerBillingSubscriptionMoveMessage(
+  nativeStore: NativeSubscriptionStore | null,
+): string {
+  return `This checks the ${billingSubscriptionMoveAccountLabel(nativeStore)} on this device, creates a new organization, and moves the Tearleads subscription there. The previous organization will stop syncing, and its remote sync data becomes eligible for permanent deletion after 30 days. Its encrypted data and identity keys are not moved. If you need that data, cancel and recover the original identity in Identity Manager first.`;
+}
 
 export function getOrgManagerBillingStatusLabel(
   status: OrganizationBillingStatus,

@@ -13,7 +13,10 @@ import * as IdentityProvider from "../../../providers/identity/IdentityProvider"
 import { LogProvider } from "../../../providers/logging/LogProvider";
 import { PurchasesProvider } from "../../../providers/purchases/PurchasesProvider";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
-import { ORG_MANAGER_LABELS } from "../labels";
+import {
+  getOrgManagerBillingSubscriptionMoveMessage,
+  ORG_MANAGER_LABELS,
+} from "../labels";
 import { BillingPanel } from "./BillingPanel";
 
 const spies: { mockRestore: () => void }[] = [];
@@ -158,6 +161,6 @@ test.each([
   expect(view.queryByText(ORG_MANAGER_LABELS.billingSubscribe)).toBeNull();
   expect(view.queryByText(ORG_MANAGER_LABELS.billingRestore)).toBeNull();
   expect(
-    view.queryByText(ORG_MANAGER_LABELS.billingSubscriptionMoveMessage),
+    view.queryByText(getOrgManagerBillingSubscriptionMoveMessage("test_store")),
   ).toBeNull();
 });

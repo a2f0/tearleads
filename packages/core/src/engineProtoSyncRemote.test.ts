@@ -161,7 +161,10 @@ function runSyncAndRemoteWorkflows(
 
   expect(engine.syncRequestCrawl().lifecycle).toBe("active");
   expect(
-    engine.syncRefreshRootLane({ confirmRootChildListing: true }).lifecycle,
+    engine.syncRefreshRootLane({
+      clearPrincipalPolicyCaches: true,
+      confirmRootChildListing: true,
+    }).lifecycle,
   ).toBe("active");
   expect(
     engine.syncRequestDocumentSync("doc-sr", "srv-doc-sr", false).lifecycle,

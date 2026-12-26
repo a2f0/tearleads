@@ -1,33 +1,22 @@
 import { chmodSync, writeFileSync } from "node:fs";
-import { db, initializeApiDatabase } from "@tearleads/api-shared/postgres";
-import { organizations } from "@tearleads/api-shared/schema";
+import { initializeApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   authorUserDeviceState,
-  generateKemSeedAndKeyPair,
   generateUserDeviceKeys,
-  toFingerprint,
   type UserDeviceKeys,
   type UserDeviceStateLink,
   verifyUserDeviceChain,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { getPrincipalStatePayloadForState } from "../../src/access/read/principalStateStore";
 import { createIsLiveUserSession } from "../../src/middleware/session";
 import { createRealtimeGateway } from "../../src/realtime/realtimeGateway";
 import { createWebSocketTicketConsumer } from "../../src/realtime/wsTicket";
 import { routeApp } from "../../src/routeApp";
 import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
 import { fetchUserDeviceChain } from "./api";
-import { withGroupMembershipContainerMutations } from "./organizationMembershipGrants";
-import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
-import {
-  loadVerifiedPrincipalPolicy,
-  submitOrganizationGroupPolicyCommit,
-} from "./principalPolicy";
-import { signPrincipalStateBundle } from "./principalState";
+import { submitAddOrganizationMember } from "./organizationGroupPolicyCommit";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";
 
 interface WsSocketData {
@@ -159,73 +148,18 @@ async function admitMemberToOrg(
   member: TestUser,
   organizationId: string,
 ): Promise<string> {
-  const [organization] = await db
-    .select({ memberGroupId: organizations.memberGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  invariant(organization, "expected organization row");
-  const currentPolicy = await loadVerifiedPrincipalPolicy(
-    db,
-    "group",
-    organization.memberGroupId,
-  );
-  const currentState = currentPolicy.state;
-  const currentPayload = await getPrincipalStatePayloadForState(
-    "group",
-    organization.memberGroupId,
-    currentState.stateHash,
-    db,
-  );
-  invariant(currentPayload, "expected current Members payload");
-  const projection = [
-    ...currentPolicy.projection.map((entry) => ({
-      userId: entry.userId,
-      role: entry.role,
-      identityBundleFingerprint: entry.identityBundleFingerprint,
-    })),
-    { userId: member.userId, role: "member" as const },
-  ];
-  const principalKem = generateKemSeedAndKeyPair();
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: principalKem.secretKey,
-      projection,
-    });
-  const signedState = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: organization.memberGroupId,
-    version: currentState.version + 1,
-    prevStateHash: currentState.stateHash,
-    keyEpoch: currentState.keyEpoch + 1,
-    encapsulationPublicKey: bytesToBase64(principalKem.publicKey),
-    keyFingerprint: await toFingerprint(principalKem.publicKey),
-    members: stateMembers,
-    projection,
-    grants: currentPolicy.grants,
-    externalAuthority: null,
-    payloadCiphertext: currentPayload.ciphertext,
-    signedAt: new Date("2026-04-08T16:00:00.000Z").toISOString(),
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-    memberEnvelopes,
-  });
-  const response = await submitOrganizationGroupPolicyCommit({
+  const { memberGroupId, response } = await submitAddOrganizationMember({
     actor,
-    groupId: organization.memberGroupId,
-    groupPolicy: await withGroupMembershipContainerMutations({
-      actor,
-      currentPolicy,
-      signedState,
-    }),
+    member,
     organizationId,
   });
-  invariant(
-    response.status === 200,
-    `admit member failed (${response.status}): ${await response.text()}`,
-  );
-  return organization.memberGroupId;
+  if (response) {
+    invariant(
+      response.status === 200,
+      `admit member failed (${response.status}): ${await response.text()}`,
+    );
+  }
+  return memberGroupId;
 }
 
 function parseProvisionFileArg(argv: readonly string[]): string {

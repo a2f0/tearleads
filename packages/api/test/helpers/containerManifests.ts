@@ -2,20 +2,12 @@ import { db } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
 import {
   type AccessEvent,
-  type ContainerAccessManifestState,
   type ContainerCreateAccessEventBody,
   type ContainerKeyEpoch,
   type ContainerKeyWrap,
   type ContainerUserRecipientKey,
   compareCanonicalStrings,
-  computeAccessEventBodyHash,
-  computeAccessEventHash,
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
   type KeyingCanonicalJson,
-  signAccessEvent,
-  type UnsignedAccessEvent,
-  type VerifiedContainerAccessManifest,
   type VerifiedContainerKekState,
   verifyContainerAccessManifest,
   verifyContainerKekState,
@@ -33,44 +25,13 @@ import { storeVerifiedAccessManifest } from "../../src/access/write/accessManife
 import { storeVerifiedContainerKekState } from "../../src/access/write/containerKekStore";
 import {
   asVerifiedContainerManifest,
+  createManifestBundle,
   loadPrincipalPoliciesForContainerPaths,
-} from "./containerMutationRotations";
+  signAccessEventForTest,
+  toContainerManifestBundleWire,
+} from "./containerEventWire";
 
 const SIGNED_AT = "2026-05-05T00:00:00.000Z";
-
-async function signContainerEvent(input: {
-  body: ContainerCreateAccessEventBody;
-  containerId: string;
-  dependencyManifestHashes: readonly string[];
-  organizationId: string;
-  signerKeyFingerprint: string;
-  signerPrivateKey: Uint8Array;
-  signerUserId: string;
-}): Promise<{ event: AccessEvent; eventHash: string }> {
-  const unsigned: UnsignedAccessEvent = {
-    version: 1,
-    eventId: crypto.randomUUID(),
-    eventType: "container.create",
-    objectKind: "container",
-    objectId: input.containerId,
-    organizationId: input.organizationId,
-    previousManifestHash: null,
-    dependencyManifestHashes: [...input.dependencyManifestHashes],
-    bodyHash: await computeAccessEventBodyHash(
-      input.body as unknown as KeyingCanonicalJson,
-    ),
-    signerUserId: input.signerUserId,
-    signerDeviceId: `signing-key:${input.signerKeyFingerprint}`,
-    signerKeyFingerprint: input.signerKeyFingerprint,
-    signedAt: SIGNED_AT,
-  };
-  const event = await signAccessEvent(unsigned, input.signerPrivateKey);
-
-  return {
-    event,
-    eventHash: await computeAccessEventHash(event),
-  };
-}
 
 export async function storeChildContainerAccessManifest(input: {
   childContainerId: string;
@@ -86,6 +47,8 @@ export async function storeChildContainerAccessManifest(input: {
   systemSlot?: ContainerCreateAccessEventBody["systemSlot"];
 }) {
   const containerKeyEpochId = crypto.randomUUID();
+  const containerKeyPublicKey =
+    containerWrappingPublicKeyForTest(containerKeyEpochId);
   const directGrants = [...(input.directGrants ?? [])].sort((left, right) =>
     compareCanonicalStrings(
       `${left.subjectType}:${left.subjectId}`,
@@ -104,8 +67,7 @@ export async function storeChildContainerAccessManifest(input: {
     ...(input.referencedUserDeviceHeads ?? []),
   ].sort((left, right) => compareCanonicalStrings(left.userId, right.userId));
   const body: ContainerCreateAccessEventBody = {
-    containerKeyPublicKey:
-      containerWrappingPublicKeyForTest(containerKeyEpochId),
+    containerKeyPublicKey,
     systemSlot: input.systemSlot ?? null,
     eventType: "container.create",
     parentContainerId: input.parentContainerId,
@@ -116,48 +78,44 @@ export async function storeChildContainerAccessManifest(input: {
     referencedPrincipalHeads,
     referencedUserDeviceHeads,
   };
-  const { event, eventHash } = await signContainerEvent({
+  const verifiedEvent = await signAccessEventForTest({
     body,
-    containerId: input.childContainerId,
     dependencyManifestHashes: input.dependencyManifestHashes,
+    objectId: input.childContainerId,
+    objectKind: "container",
     organizationId: input.organizationId,
-    signerKeyFingerprint: input.owner.fingerprint,
-    signerPrivateKey: input.owner.signing.signingPrivateKey,
-    signerUserId: input.owner.userId,
-  });
-  const state: ContainerAccessManifestState = {
-    containerKeyPublicKey:
-      containerWrappingPublicKeyForTest(containerKeyEpochId),
-    systemSlot: input.systemSlot ?? null,
-    version: 1,
-    containerId: input.childContainerId,
-    organizationId: input.organizationId,
-    epoch: 1,
     previousManifestHash: null,
-    eventHash,
-    parentContainerId: input.parentContainerId,
-    parentManifestHash: input.parentManifestHash,
-    metadataDocumentId: input.metadataDocumentId,
-    containerKeyEpochId,
-    directGrants: body.directGrants,
-    referencedPrincipalHeads: body.referencedPrincipalHeads,
-    referencedUserDeviceHeads: body.referencedUserDeviceHeads,
-  };
-  const manifest = await deriveContainerAccessManifest(state);
-  const manifestHash = await computeAccessManifestHash(manifest);
-  const verifiedManifest: VerifiedContainerAccessManifest = {
-    event: {
-      event,
-      body: body as unknown as KeyingCanonicalJson,
-      eventHash,
+    signedAt: SIGNED_AT,
+    signer: input.owner,
+    signerDeviceId: `signing-key:${input.owner.fingerprint}`,
+  });
+  invariant(verifiedEvent.ok, "expected valid signed child container event");
+  const bundle = await createManifestBundle(
+    {
+      containerKeyPublicKey,
+      systemSlot: input.systemSlot ?? null,
+      version: 1,
+      containerId: input.childContainerId,
+      organizationId: input.organizationId,
+      epoch: 1,
+      previousManifestHash: null,
+      eventHash: verifiedEvent.value.eventHash,
+      parentContainerId: input.parentContainerId,
+      parentManifestHash: input.parentManifestHash,
+      metadataDocumentId: input.metadataDocumentId,
+      containerKeyEpochId,
+      directGrants,
+      referencedPrincipalHeads,
+      referencedUserDeviceHeads,
     },
-    manifest,
-    manifestHash,
-    state,
-  } as VerifiedContainerAccessManifest;
+    verifiedEvent.value,
+  );
 
-  await storeVerifiedAccessManifest({ verifiedManifest }, db);
-  return manifestHash;
+  await storeVerifiedAccessManifest(
+    { verifiedManifest: asVerifiedContainerManifest(bundle) },
+    db,
+  );
+  return bundle.manifestHash;
 }
 
 export async function organizationIdForContainer(
@@ -248,12 +206,7 @@ export async function storeLegacyDirectUserGrantMutation(input: {
     db,
   );
   return {
-    bundle: {
-      event: verifiedManifest.event as unknown as Record<string, unknown>,
-      manifest: verifiedManifest.manifest as unknown as Record<string, unknown>,
-      manifestHash: verifiedManifest.manifestHash,
-      state: verifiedManifest.state as unknown as Record<string, unknown>,
-    },
+    bundle: toContainerManifestBundleWire(verifiedManifest),
     kekState: verifiedKek.value,
   };
 }

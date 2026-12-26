@@ -118,16 +118,72 @@ final class BackgroundSyncStoreTests: XCTestCase {
         )
         XCTAssertThrowsError(try store.save(badKeyProfile))
 
-        try FileManager.default.createDirectory(at: bgDir, withIntermediateDirectories: true)
+        // Seed a wrapping key, then replace profile.sealed with a symlink:
+        // clear() must refuse to delete the symlink target AND still delete the Keychain key.
+        try store.save(makeTestBackgroundSyncProfile())
+        let sealedPath = bgDir.appendingPathComponent("profile.sealed")
+        try FileManager.default.removeItem(at: sealedPath)
         let outside = tempRoot.appendingPathComponent("outside.sealed")
         try Data("{}".utf8).write(to: outside)
         try FileManager.default.createSymbolicLink(
-            at: bgDir.appendingPathComponent("profile.sealed"),
+            at: sealedPath,
             withDestinationURL: outside
         )
         XCTAssertThrowsError(try store.load())
         XCTAssertThrowsError(try store.save(makeTestBackgroundSyncProfile()))
         XCTAssertThrowsError(try store.clear())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
+        XCTAssertTrue(
+            keychain.entries.isEmpty,
+            "Keychain wrapping key must be deleted even when profile unlink throws"
+        )
+    }
+
+    func testWipeAllDeletesKeychainKeyEvenWhenDirectoryRemovalFails() throws {
+        let keychain = StubKeychainStore()
+        let keystore = TearleadsNativeKeystore(service: "com.tearleads.test.bg-sync-wipe", store: keychain)
+        let lockedParent = tempRoot.appendingPathComponent("locked-parent", isDirectory: true)
+        let bgDir = lockedParent.appendingPathComponent("bg-sync", isDirectory: true)
+        let store = BackgroundSyncStore(bgSyncDir: bgDir, keystore: keystore)
+
+        try store.save(makeTestBackgroundSyncProfile())
+        XCTAssertFalse(keychain.entries.isEmpty)
+
+        // Make bgDir read-only so FileManager.removeItem cannot unlink profile.sealed inside it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: bgDir.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: bgDir.path)
+        }
+
+        XCTAssertThrowsError(try store.wipeAll())
+        XCTAssertTrue(
+            keychain.entries.isEmpty,
+            "Keychain wrapping key must be deleted even when directory wipe throws"
+        )
+
+        // Restore permissions and verify keystore delete failure is still surfaced after cleanup.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: bgDir.path)
+        try store.save(makeTestBackgroundSyncProfile())
+        let expectedDeleteError = TearleadsEngineStorageError.io("simulated keychain delete failure")
+        keychain.deleteError = expectedDeleteError
+        XCTAssertThrowsError(try store.wipeAll()) { error in
+            XCTAssertEqual(error as? TearleadsEngineStorageError, expectedDeleteError)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bgDir.path))
+
+        // When both file cleanup and Keychain deletion fail, clear() attempts both
+        // and preserves the first (file cleanup) error rather than masking it.
+        keychain.deleteError = nil
+        try store.save(makeTestBackgroundSyncProfile())
+        let sealedPath = bgDir.appendingPathComponent("profile.sealed")
+        try FileManager.default.removeItem(at: sealedPath)
+        let outside = tempRoot.appendingPathComponent("outside-dual.sealed")
+        try Data("{}".utf8).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: sealedPath, withDestinationURL: outside)
+        keychain.deleteError = expectedDeleteError
+        XCTAssertThrowsError(try store.clear()) { error in
+            XCTAssertNotEqual(error as? TearleadsEngineStorageError, expectedDeleteError)
+        }
         XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
     }
 }

@@ -1,4 +1,5 @@
 import type { OrganizationBillingView } from "@tearleads/client-sdk";
+import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import { useWindowRefreshMenuItem } from "@tearleads/windowing";
 import { type FormEvent, useCallback, useId, useRef, useState } from "react";
 import {
@@ -12,7 +13,10 @@ import {
 import { useOrganizationBilling } from "../../../providers/billing/BillingProvider";
 import { useBillingActions } from "../hooks/useBillingActions";
 import { usePurgedOrganizationRecovery } from "../hooks/usePurgedOrganizationRecovery";
-import { ORG_MANAGER_LABELS } from "../labels";
+import {
+  getOrgManagerBillingSubscriptionMoveMessage,
+  ORG_MANAGER_LABELS,
+} from "../labels";
 import { BillingCancelSubscription } from "./BillingCancelSubscription";
 import {
   BillingDirectCheckout,
@@ -53,10 +57,12 @@ export function allowsNativePurchase(input: {
 
 function BillingSubscriptionMoveDialog({
   busy,
+  nativeStore,
   onCancel,
   onConfirm,
 }: {
   readonly busy: boolean;
+  readonly nativeStore: NativeSubscriptionStore | null;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
@@ -83,7 +89,7 @@ function BillingSubscriptionMoveDialog({
             {ORG_MANAGER_LABELS.billingSubscriptionMoveTitle}
           </h2>
           <p id={messageId}>
-            {ORG_MANAGER_LABELS.billingSubscriptionMoveMessage}
+            {getOrgManagerBillingSubscriptionMoveMessage(nativeStore)}
           </p>
           <MiniAppActions>
             <MiniAppButton
@@ -245,6 +251,7 @@ function BillingPanelSubscriptionControls(input: BillingPanelControlsInput) {
       {actions.subscriptionMoveOpen ? (
         <BillingSubscriptionMoveDialog
           busy={actions.busy === "restore"}
+          nativeStore={actions.nativeStore}
           onCancel={actions.dismissSubscriptionMove}
           onConfirm={actions.confirmSubscriptionMove}
         />

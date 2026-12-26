@@ -109,7 +109,7 @@ restate the table locally with `unsafe_code = "deny"`:
     `f64::Display` or `f64::clamp` on error/clamp paths). Attribute regressions
     with `bun run perf:wasm-size -- --symbols --top 40 --diff <base.json>`.
   - [buildEngineWasm.sh](../../packages/core/scripts/buildEngineWasm.sh) builds
-    `tearleads-engine-wasm` (`wasm32-wasip1`) for the opt-in co-located browser
+    `tearleads-engine-wasm` (`wasm32-wasip1`) for the co-located browser
     Dedicated Worker and enforces `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES`
     (default `2408000` bytes, covering Loro CRDT, 26 projectors, `.tbu` v19
     streaming backups, PQC `fips203`/`fips204` + `tearleads-core::keying`,

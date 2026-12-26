@@ -160,6 +160,11 @@ message SyncRefreshRootLaneRequest {
   bool confirm_root_child_listing = 1;
   bool include_active_root_child_lane = 2;
   optional string organization_id = 3 [(tearleads.core.v1.require_well_formed) = true];
+  // When true, clears derived principal policy and history caches (preserving
+  // principal_policy_checkpoints and all other security anchors) plus live
+  // in-memory group policies and cited organization directories before
+  // refreshing so Rebuild Sync State can recover from damaged cached histories.
+  bool clear_principal_policy_caches = 4;
 }
 
 message SyncRefreshRootLaneResponse {

@@ -44,6 +44,8 @@ mod repo_org_read_model_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_org_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_principal_cache_clear_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_principal_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_quarantine_moves_tests;

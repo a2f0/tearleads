@@ -47,6 +47,17 @@ test("a missing asset is a non-cacheable 404, never the app shell", async () => 
         "style",
         null,
       ],
+      // The web app manifest, which must never fall back to index.html.
+      [
+        "/manifest.webmanifest",
+        {
+          accept: "application/manifest+json,*/*;q=0.1",
+          "sec-fetch-dest": "manifest",
+          "sec-fetch-mode": "cors",
+        },
+        "manifest",
+        "cors",
+      ],
     ] as const) {
       warn.mockClear();
       const { assetRequests, response } = await serve(path, headers);

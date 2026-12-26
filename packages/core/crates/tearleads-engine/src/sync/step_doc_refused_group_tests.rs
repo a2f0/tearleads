@@ -32,6 +32,9 @@ use crate::sync_container_test_helpers::{
 pub(super) const LOCAL: &str = "local-doc";
 const EDIT_ID: &str = "11111111-2222-4333-8444-5555555555c0";
 
+#[path = "step_doc_rebuild_policy_tests.rs"]
+mod rebuild_policy_tests;
+
 pub(super) fn policies_served(org: &mut Organization) -> StringMap<Value> {
     let policies = [("organization", ORG), ("group", ADMINS)];
     StringMap::from(policies.map(|(kind, id)| (id.to_owned(), org.served(kind, id))))
@@ -119,7 +122,7 @@ fn forge_policy_response(
     resp
 }
 
-fn run_doc_or_attach(
+pub(super) fn run_doc_or_attach(
     lane: &mut super::executor::DefaultSyncLaneExecutor,
     db: &mut tearleads_sqlite::NativeSqliteConnection,
     http: &mut dyn tearleads_client::ports::HttpPort,

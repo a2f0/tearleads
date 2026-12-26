@@ -1,7 +1,5 @@
-import type {
-  ApiDatabase,
-  DatabaseTransaction,
-} from "@tearleads/api-shared/postgres";
+import type { ApiDatabase } from "@tearleads/api-shared/postgres";
+import { gateTransactionMethod } from "./gateDatabaseTransaction";
 
 export function gateTransactionExecuteAfterExecution(input: {
   readonly database: ApiDatabase;
@@ -9,36 +7,21 @@ export function gateTransactionExecuteAfterExecution(input: {
   readonly reached: () => void;
   readonly release: Promise<void>;
 }): ApiDatabase {
-  return new Proxy(input.database, {
-    get(target, property) {
-      const value = Reflect.get(target, property, target);
-      if (property !== "transaction" || typeof value !== "function") {
-        return typeof value === "function" ? value.bind(target) : value;
-      }
-      return (callback: (tx: DatabaseTransaction) => Promise<unknown>) =>
-        value.call(target, (tx: DatabaseTransaction) => {
-          let executeCount = 0;
-          const gatedTx = new Proxy(tx, {
-            get(transaction, txProperty) {
-              const txValue = Reflect.get(transaction, txProperty, transaction);
-              if (txProperty !== "execute" || typeof txValue !== "function") {
-                return typeof txValue === "function"
-                  ? txValue.bind(transaction)
-                  : txValue;
-              }
-              return async (...args: unknown[]) => {
-                const result = await txValue.apply(transaction, args);
-                executeCount += 1;
-                if (executeCount === input.occurrence) {
-                  input.reached();
-                  await input.release;
-                }
-                return result;
-              };
-            },
-          }) as DatabaseTransaction;
-          return callback(gatedTx);
-        });
+  return gateTransactionMethod({
+    database: input.database,
+    methodName: "execute",
+    createMethodWrapper: () => {
+      let executeCount = 0;
+      return (original, transaction) =>
+        async (...args: unknown[]) => {
+          const result = await original.apply(transaction, args);
+          executeCount += 1;
+          if (executeCount === input.occurrence) {
+            input.reached();
+            await input.release;
+          }
+          return result;
+        };
     },
-  }) as ApiDatabase;
+  });
 }
