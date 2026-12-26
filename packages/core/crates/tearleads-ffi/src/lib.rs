@@ -222,6 +222,7 @@ mod tests {
             ErrorCode, Sha256Request, Sha256Response, ValidateSeedPhraseRequest,
             ValidateSeedPhraseResponse,
         };
+        use tearleads_proto::viewmodels::v1::{DocumentProjectionMode, ProjectDocumentRequest};
 
         let sha: Sha256Response = call_page(
             "tearleads.core.v1.HashService/Sha256",
@@ -260,6 +261,11 @@ mod tests {
             "tearleads.core.v1.EnvelopeService/WrapDek",
             "tearleads.core.v1.IdentityService/DeriveIdentityKeyPairs",
             "tearleads.core.v1.ContainerKeyingService/VerifyAccessManifest",
+            "tearleads.core.v1.CanonicalService/CanonicalizeJson",
+            "tearleads.core.v1.HashService/HmacSha256",
+            "tearleads.core.v1.HashService/Sha256StreamUpdate",
+            "tearleads.core.v1.HashService/Sha256StreamFinalize",
+            "tearleads.core.v1.UserDeviceStateService/FormatDevicePairingToken",
             "tearleads.client.v1.ClientEngineService/GetEngineInfo",
             "tearleads.client.v1.ClientSyncService/ClassifySyncRefusal",
             "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
@@ -276,6 +282,27 @@ mod tests {
                 }
                 other => panic!("expected Unimplemented for {excluded}, got {other:?}"),
             }
+        }
+
+        let search_req = ProjectDocumentRequest {
+            mode: i32::from(DocumentProjectionMode::Search),
+            ..ProjectDocumentRequest::default()
+        };
+        let search_envelope = RpcRequest {
+            method: "tearleads.viewmodels.v1.DocumentProjectorService/ProjectDocument".to_owned(),
+            payload: search_req.encode_to_vec(),
+        };
+        let search_raw = dispatch_page_owned_bytes(search_envelope.encode_to_vec());
+        let search_resp = RpcResponse::decode(search_raw.as_slice()).unwrap();
+        match &search_resp.result {
+            Some(rpc_response::Result::Error(err)) => {
+                assert_eq!(
+                    err.code,
+                    i32::from(ErrorCode::Unimplemented),
+                    "non-State ProjectDocument should be Unimplemented on page router"
+                );
+            }
+            other => panic!("expected Unimplemented for Search ProjectDocument, got {other:?}"),
         }
     }
 }

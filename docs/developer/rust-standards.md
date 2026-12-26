@@ -98,7 +98,7 @@ restate the table locally with `unsafe_code = "deny"`:
     (`pkg/tearleads_wasm_bg.wasm`, gzip ceiling `TEARLEADS_WASM_MAX_GZIP_BYTES`,
     default `540000` bytes) and the slim `page-only` browser/renderer helper
     profile (`pkg/page/tearleads_page_wasm_bg.wasm`, gzip ceiling
-    `TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES`, default `155000` bytes), each after
+    `TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES`, default `118000` bytes), each after
     `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
     inlining prevents a single mega-function from breaking gzip's 32 KB window
     and slowing cold compilation, as measured in PR #3756) and remaps local

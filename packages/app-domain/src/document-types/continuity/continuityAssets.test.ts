@@ -61,7 +61,7 @@ async function fixture() {
     files.push({
       path: `tearleads/${name}`,
       bytes: Buffer.byteLength(bytes),
-      sha256: seedDigest(bytes),
+      sha256: await seedDigest(bytes),
     });
   }
   const save = () =>
@@ -93,7 +93,7 @@ test("changing only fixture bytes changes the account seed identity", async () =
   const replacement = "replacement photo";
   await writeFile(join(root, photo.path), replacement);
   photo.bytes = Buffer.byteLength(replacement);
-  photo.sha256 = seedDigest(replacement);
+  photo.sha256 = await seedDigest(replacement);
   await save();
   const after = await loadContinuityAssets(seed);
   expect(after.seedSha256).toBe(before.seedSha256);
@@ -137,11 +137,13 @@ test("loadContinuityAssetsFromReader verifies bytes without filesystem access", 
   };
   raw["manifest.json"] = encoder.encode(
     JSON.stringify({
-      files: Object.entries(raw).map(([path, bytes]) => ({
-        path,
-        bytes: bytes.length,
-        sha256: seedDigest(bytes),
-      })),
+      files: await Promise.all(
+        Object.entries(raw).map(async ([path, bytes]) => ({
+          path,
+          bytes: bytes.length,
+          sha256: await seedDigest(bytes),
+        })),
+      ),
     }),
   );
 

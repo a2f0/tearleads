@@ -63,8 +63,8 @@ describe("seedContinuityFavorites", () => {
     clearLocalFavoritesForScope(SIGNING_FP);
   });
 
-  test("collects favorite root docs, folders, and nested folder items deterministically", () => {
-    const targets = collectContinuityFavoriteTargets({
+  test("collects favorite root docs, folders, and nested folder items deterministically", async () => {
+    const targets = await collectContinuityFavoriteTargets({
       datasetSha256: DATASET_SHA,
       rootId: ROOT_ID,
       signingPrivateKey: SIGNING_KEY,
@@ -78,7 +78,7 @@ describe("seedContinuityFavorites", () => {
       "container",
       "document",
     ]);
-    const repeat = collectContinuityFavoriteTargets({
+    const repeat = await collectContinuityFavoriteTargets({
       datasetSha256: DATASET_SHA,
       rootId: ROOT_ID,
       signingPrivateKey: SIGNING_KEY,
@@ -87,7 +87,7 @@ describe("seedContinuityFavorites", () => {
     expect(repeat).toEqual(targets);
   });
 
-  test("merges into local favorites idempotently without clobbering existing user pins", () => {
+  test("merges into local favorites idempotently without clobbering existing user pins", async () => {
     const storageKey = getFavoritesStorageKey(SIGNING_FP);
     saveLocalFavorites(storageKey, [
       {
@@ -106,8 +106,8 @@ describe("seedContinuityFavorites", () => {
         signingPrivateKey: SIGNING_KEY,
         spec: SPEC,
       });
-    expect(runSeed("2026-10-01T00:00:00.000Z")).toBe(6);
-    expect(runSeed("2026-10-02T00:00:00.000Z")).toBe(0);
+    expect(await runSeed("2026-10-01T00:00:00.000Z")).toBe(6);
+    expect(await runSeed("2026-10-02T00:00:00.000Z")).toBe(0);
 
     const stored = loadLocalFavorites(storageKey);
     expect(stored).toHaveLength(7);

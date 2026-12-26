@@ -1,18 +1,12 @@
 import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  containerMetadataDocuments,
   containerSyncTombstones,
   containers,
   documents,
 } from "@tearleads/api-shared/schema";
-import type { TestUser } from "@tearleads/test-utils";
 import { isContainerDeleteResponse } from "@tearleads/validators/response";
 import { eq, inArray } from "drizzle-orm";
-import {
-  buildCreateRequest,
-  buildMetadataDocumentCreateRequest,
-} from "../../../test/helpers/containerCreateRequests";
 import { deleteContainerAs } from "../../../test/helpers/containerDelete";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
 import { asVerifiedContainerManifest } from "../../../test/helpers/containerMutationRotations";
@@ -21,22 +15,26 @@ import {
   arrangeRootChild,
   createChild,
   kekStateFromResponse,
-  postJson,
   shareWithUser,
   TEST_CONTACTS_SYSTEM_SLOT,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
-import { readSingleContainerParentLane as readLane } from "../../../test/helpers/containerParentLaneQuery";
+import {
+  arrangeOwnerRoot,
+  createCompositeContainer,
+  loadContainerMetadataBinding,
+} from "../../../test/helpers/containers/createFixtures";
+import {
+  expectLaneBaselineContains,
+  expectSingleContainerTombstoneDelta,
+} from "../../../test/helpers/containers/laneFixtures";
+import { createChildUnder } from "../../../test/helpers/containers/mutationFixtures";
 import {
   currentDocumentLinkRows,
   seedCurrentDocumentLink,
 } from "../../../test/helpers/currentDocumentLinks";
 import { expectDocumentAccessHistoryAbsent } from "../../../test/helpers/documentAccessHistory";
 import { shareWithNewGroup } from "../../../test/helpers/groupPolicyContainerCommits";
-import {
-  bootstrapRoot,
-  type StoredRootFixture,
-} from "../../../test/helpers/keyingWriterProjectionKit";
 import * as grants from "../../../test/helpers/organizationGrantChanges";
 import {
   addOrganizationMember,
@@ -44,41 +42,14 @@ import {
 } from "../../../test/helpers/organizationMembership";
 import { registeredUser } from "../../../test/helpers/registerUser";
 
-/** A plain user folder (no systemSlot) under the root, with its metadata document. */
-async function createFolder(owner: TestUser, root: StoredRootFixture) {
-  const containerId = crypto.randomUUID();
-  const containerRequest = await buildCreateRequest({
-    containerId,
+test("POST /containers/:containerId/delete reserves the retired metadata ID", async () => {
+  const { owner, root } = await arrangeOwnerRoot();
+  // A plain user folder (no systemSlot): system containers cannot be deleted.
+  const { containerId, metadataDocumentId } = await createCompositeContainer({
     parent: root.bundle,
     parentKekState: root.kekState,
     signer: owner,
   });
-  const metadataDocumentRequest = await buildMetadataDocumentCreateRequest({
-    containerId,
-    containerRequest,
-    parent: root.bundle,
-    signer: owner,
-  });
-  const created = await postJson({
-    path: "/containers/with-metadata-document",
-    request: {
-      container: containerRequest,
-      metadataDocument: metadataDocumentRequest,
-    },
-    token: owner.token,
-  });
-  expect(created.status).toBe(200);
-  const metadataDocumentId = (
-    containerRequest.body as { readonly metadataDocumentId: string }
-  ).metadataDocumentId;
-  return { containerId, metadataDocumentId };
-}
-
-test("POST /containers/:containerId/delete reserves the retired metadata ID", async () => {
-  const owner = await registeredUser();
-  const root = await bootstrapRoot(owner);
-  // A plain user folder (no systemSlot): system containers cannot be deleted.
-  const { containerId, metadataDocumentId } = await createFolder(owner, root);
 
   // The folder's OWN metadata document must not block deletion of the
   // otherwise-empty folder. Regression: this returned 409 "Container has linked
@@ -97,12 +68,10 @@ test("POST /containers/:containerId/delete reserves the retired metadata ID", as
       .from(containers)
       .where(eq(containers.id, containerId)),
   ).toEqual([]);
-  expect(
-    await db
-      .select({ documentId: containerMetadataDocuments.documentId })
-      .from(containerMetadataDocuments)
-      .where(eq(containerMetadataDocuments.containerId, containerId)),
-  ).toEqual([{ documentId: metadataDocumentId }]);
+  expect(await loadContainerMetadataBinding(containerId)).toEqual({
+    containerId,
+    documentId: metadataDocumentId,
+  });
   expect(await currentDocumentLinkRows(metadataDocumentId)).toEqual([]);
   expect(
     await db
@@ -113,9 +82,12 @@ test("POST /containers/:containerId/delete reserves the retired metadata ID", as
 });
 
 test("POST /containers/:containerId/delete still rejects a metadata folder holding a user document", async () => {
-  const owner = await registeredUser();
-  const root = await bootstrapRoot(owner);
-  const { containerId } = await createFolder(owner, root);
+  const { owner, root } = await arrangeOwnerRoot();
+  const { containerId } = await createCompositeContainer({
+    parent: root.bundle,
+    parentKekState: root.kekState,
+    signer: owner,
+  });
 
   // A real user document linked into the folder must still block deletion — the
   // metadata-document exclusion must not weaken the guard for actual content.
@@ -201,29 +173,15 @@ test("POST /containers/:containerId/delete removes a leaf and stores deleted tom
       eq(containerSyncTombstones.containerId, groupSharedChild.containerId),
     );
   expect(tombstoneRows).toEqual(
-    expect.arrayContaining([
-      {
+    expect.arrayContaining(
+      [owner.userId, recipient.userId, groupMember.userId].map((userId) => ({
         containerId: groupSharedChild.containerId,
         parentId: root.kekState.containerId,
         reason: "deleted",
         rootDiscoveryVisible: true,
-        userId: owner.userId,
-      },
-      {
-        containerId: groupSharedChild.containerId,
-        parentId: root.kekState.containerId,
-        reason: "deleted",
-        rootDiscoveryVisible: true,
-        userId: recipient.userId,
-      },
-      {
-        containerId: groupSharedChild.containerId,
-        parentId: root.kekState.containerId,
-        reason: "deleted",
-        rootDiscoveryVisible: true,
-        userId: groupMember.userId,
-      },
-    ]),
+        userId,
+      })),
+    ),
   );
 });
 
@@ -231,15 +189,15 @@ test("POST /containers/:containerId/delete emits deleted tombstones to direct an
   const { groupMember, groupSharedChild, owner, recipient, root } =
     await arrangeLeafSharedWithUserAndGroup();
 
-  const recipientBaseline = await readLane({ token: recipient.token });
-  expect(
-    recipientBaseline.items.map((container: { id: string }) => container.id),
-  ).toContain(groupSharedChild.containerId);
-
-  const groupMemberBaseline = await readLane({ token: groupMember.token });
-  expect(
-    groupMemberBaseline.items.map((container: { id: string }) => container.id),
-  ).toContain(groupSharedChild.containerId);
+  const readers = [recipient, groupMember];
+  const baselines = await Promise.all(
+    readers.map((reader) =>
+      expectLaneBaselineContains({
+        containerId: groupSharedChild.containerId,
+        token: reader.token,
+      }),
+    ),
+  );
 
   const deleteResponse = await deleteContainerAs(
     groupSharedChild.containerId,
@@ -247,43 +205,24 @@ test("POST /containers/:containerId/delete emits deleted tombstones to direct an
   );
   expect(deleteResponse.status).toBe(200);
 
-  const recipientDelta = await readLane({
-    token: recipient.token,
-    watermark: recipientBaseline.nextWatermark,
-  });
-  expect(recipientDelta.items).toEqual([]);
-  expect(recipientDelta.tombstones).toEqual([
-    {
+  for (const [index, reader] of readers.entries()) {
+    const delta = await expectSingleContainerTombstoneDelta({
       containerId: groupSharedChild.containerId,
       depth: 1,
-      parentId: root.kekState.containerId,
       reason: "deleted",
-      updatedAt: expect.any(String),
-    },
-  ]);
-
-  const groupMemberDelta = await readLane({
-    token: groupMember.token,
-    watermark: groupMemberBaseline.nextWatermark,
-  });
-  expect(groupMemberDelta.items).toEqual([]);
-  expect(groupMemberDelta.tombstones).toEqual([
-    {
-      containerId: groupSharedChild.containerId,
-      depth: 1,
-      parentId: root.kekState.containerId,
-      reason: "deleted",
-      updatedAt: expect.any(String),
-    },
-  ]);
+      token: reader.token,
+      tombstoneParentId: root.kekState.containerId,
+      watermark: baselines[index]?.nextWatermark ?? null,
+    });
+    expect(delta.items).toEqual([]);
+  }
 });
 
 test("POST /containers/:containerId/delete rejects system roots, child-bearing containers, and non-admin users", async () => {
   const { child: parent, owner, recipient, root } = await arrangeRootChild();
-  const child = await createChild({
-    parent: accessManifestFromResponse(parent),
-    parentContainerPath: [root.bundle, accessManifestFromResponse(parent)],
-    parentKekState: kekStateFromResponse(parent),
+  const child = await createChildUnder({
+    ancestors: [root.bundle],
+    parent,
     signer: owner,
   });
   const sharedChild = await shareWithUser({

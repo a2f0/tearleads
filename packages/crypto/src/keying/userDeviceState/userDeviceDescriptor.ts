@@ -2,7 +2,6 @@ import {
   MAX_USER_DEVICE_DESCRIPTOR_BYTES,
   MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES,
 } from "@tearleads/validators/util";
-import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { assertExactKeys, throwVerification } from "../core/shared";
 import {
   decodeUtf8OrNull,
@@ -92,14 +91,16 @@ function isDescriptorOsText(value: unknown): value is string {
   );
 }
 
+function canonicalDescriptorJson(descriptor: UserDeviceDescriptor): string {
+  // Keys are fixed in RFC 8785 lexicographic order (`os` < `platform` <
+  // `version`), and `isDescriptorOsText` rejects control chars and lone
+  // surrogates, so `JSON.stringify` matches `tearleads-core`'s canonical JSON
+  // byte-for-byte without crossing into WASM.
+  return `{"os":${JSON.stringify(descriptor.os)},"platform":${JSON.stringify(descriptor.platform)},"version":1}`;
+}
+
 function serializeDescriptor(descriptor: UserDeviceDescriptor): Uint8Array {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      version: 1,
-      platform: descriptor.platform,
-      os: descriptor.os,
-    }),
-  );
+  return TEXT_ENCODER.encode(canonicalDescriptorJson(descriptor));
 }
 
 type DescriptorCheck =
@@ -182,10 +183,7 @@ export function decodeUserDeviceDescriptor(
       os: record.os,
       platform: record.platform,
     });
-    const canonical = serializeKeyingCanonicalJson({
-      version: 1,
-      ...descriptor,
-    });
+    const canonical = canonicalDescriptorJson(descriptor);
     return canonical === text ? descriptor : null;
   } catch {
     return null;

@@ -48,9 +48,10 @@ Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
   `inline.js`; the module is compiled synchronously on the first call, not on
   import.
 - At the audited commit the full WASM was 1,526,178 B (559,552 B gzip) and
-  `inline.js` was 2,036,836 B (746,644 B gzip). After slice B6c, the shipped
-  `page-only` WASM is 361,847 B (141,542 B gzip, ≤ 155,000 B budget) compared
-  with 1,375,098 B (464,601 B gzip) for the full core WASM (-69.5% gzip).
+  `inline.js` was 2,036,836 B (746,644 B gzip). After pruning unused RPCs and
+  non-`State` document projection modes from `page-only`, the shipped
+  `page-only` WASM is 282,467 B (105,665 B gzip, ≤ 118,000 B budget) compared
+  with 1,283,519 B (436,654 B gzip) for the full core WASM (-75.8% gzip).
 - The worker does not load it. Nor do `website`, `ui` or `windowing`. The
   Capacitor and Electrobun renderers load only the slim `page-only` build while
   their engine is native.
@@ -98,22 +99,24 @@ These run after the database opens and can wait for an answer.
 | Caller | Reached from | RPC |
 | --- | --- | --- |
 | Backup file header | [`BackupRestoreController.ts:261`](../../../packages/app/src/mini-apps/backup-restore/BackupRestoreController.ts) | `InspectBackup`, but it takes the whole archive; the page wants one flag from the header |
-| Seeding digests and ids (demo and development) | [`engineSeedRunner.ts:116` and `:319`](../../../packages/app/src/providers/seed/engineSeedRunner.ts) | none; SHA-256 and HMAC only |
 
 Two-factor setup and enable in
 [`useTwoFactorPanel.ts`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts)
 now require `EngineClient` (failing closed when the local engine is offline
-instead of falling back to page-WASM `PqcService/MlDsa87Sign`), and security
+instead of falling back to page-WASM `PqcService/MlDsa87Sign`), security
 incident ids in
 [`securityIncidents/index.ts`](../../../packages/client-sdk/src/client/securityIncidents/index.ts)
-now use WebCrypto (`toFingerprint`). The two rows above need only a hash or a
-few header bytes. WebCrypto covers the hashes without an RPC.
+use WebCrypto (`toFingerprint`), and Continuity seeding digests/UUIDs in
+[`continuityAssets.ts`](../../../packages/app-domain/src/document-types/continuity/continuityAssets.ts)
+and
+[`seedAccount.ts`](../../../packages/app-domain/src/providers/seed/seedAccount.ts)
+now use WebCrypto SHA-256 and HMAC-SHA256 instead of page WASM.
 
 ### Small UI helpers
 
 Nearly all of these need a synchronous answer: they run in a reducer, a render,
-or a form check. The exceptions are `normalizeUserDeviceDescriptor` and the
-roster and metadata slots, whose callers already wait.
+or a form check. The exceptions are the roster and metadata slots, whose callers
+already wait.
 
 | Group | Entry functions | Reached from | Database | RPC |
 | --- | --- | --- | --- | --- |
@@ -126,7 +129,7 @@ roster and metadata slots, whose callers already wait.
 | File and kind lookups | `inferFileMimeType`, `getDocumentFileImporter`, `isFileBackedDocumentKind` | [`importers.ts:57`](../../../packages/app/src/document-types/importers.ts), [`registry.ts:169`](../../../packages/app/src/document-types/registry.ts) | after | none |
 | Database error class | `isDatabaseUnavailableError`, `isDatabaseTransactionBusyError` | 10 app files through [`databaseUnavailable.ts`](../../../packages/client-sdk/src/data/sqlite/availability/databaseUnavailable.ts), which already has a TypeScript fallback, and 7 more through `retryWhileDatabaseBusy` | both | none |
 | System slots | `deriveOrganizationTrashSystemSlot` and the roster and metadata slots, each one SHA-256 | [`systemContainers.ts:250`](../../../packages/app-domain/src/stores/systemContainers.ts), [`ExplorerSystemContainers.ts:49`](../../../packages/app-domain/src/stores/explorer/ExplorerSystemContainers.ts), [`contactsSlotVersions.ts:23`](../../../packages/app-domain/src/stores/contactsSlotVersions.ts), and six files in [`packages/app/src`](../../../packages/app/src/) | after | none; rows carry `system_slot`, not the slot an organization should have |
-| Device descriptor and pairing code | `userDeviceDescriptorRefusal`, `normalizeUserDeviceDescriptor`, `parseDevicePairingToken` | [`deviceDescriptorText.ts:62`](../../../packages/app/src/components/identity/device-descriptor/deviceDescriptorText.ts), [`deviceDescriptor.ts:63`](../../../packages/app/src/host/deviceDescriptor.ts), [`useApproveDevicePairingActions.ts:22`](../../../packages/app/src/components/identity/device-pairing/useApproveDevicePairingActions.ts) | both | pairing code only: `RemoteAuthWorkflow`, inspect device pairing |
+| Pairing code check | `parseDevicePairingToken` | [`useApproveDevicePairingActions.ts:22`](../../../packages/app/src/components/identity/device-pairing/useApproveDevicePairingActions.ts) | both | `RemoteAuthWorkflow`, inspect device pairing |
 
 ### Phase 4
 
@@ -209,15 +212,21 @@ engine also uses. Deleting the Rust copies would be Team A's work.
 4. **Dates, to-do order, field readers and value checks.** The riskiest helpers:
    time zones, recurrence and order keys have many edge cases, and the engine
    computes some of the same dates. Needs shared vectors that both sides run.
-5. **Descriptor and pairing code checks.** Small, but the sealed form must stay
-   byte for byte what Rust accepts.
-6. **Slots and hashes.** Compute each organization's slots once with WebCrypto
-   and keep them in a provider, since renders need them at once. Use WebCrypto
-   for seeding and the identity link too (security incident ids already use
-   WebCrypto). Signed policy members use the link's fingerprint as well, so its
-   framing must match the vector in
-   [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs).
-   Blocked only by the callers becoming asynchronous where they are not.
+5. **Pairing code checks.** Descriptor validation and canonical framing already
+   run in TypeScript
+   ([`userDeviceDescriptor.ts`](../../../packages/crypto/src/keying/userDeviceState/userDeviceDescriptor.ts))
+   matching Rust byte for byte; only `parseDevicePairingToken` still calls page
+   WASM.
+6. **Slots and hashes.** Security incident ids and Continuity seeding
+   ([`continuityAssets.ts`](../../../packages/app-domain/src/document-types/continuity/continuityAssets.ts),
+   [`seedAccount.ts`](../../../packages/app-domain/src/providers/seed/seedAccount.ts))
+   already use WebCrypto. Compute each organization's slots once with WebCrypto
+   and keep them in a provider, since renders need them at once, and move the
+   identity link fingerprint to WebCrypto as well (signed policy members use the
+   link's fingerprint, so its framing must match the vector in
+   [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs)).
+   Blocked only by the remaining callers becoming asynchronous where they are
+   not.
 7. **Two-factor fallback.** [`useTwoFactorPanel.ts`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts)
    is now engine-only (failing explicitly when no `EngineClient` is open), so
    no production page code calls `PqcService/MlDsa87Sign`. Deleting the legacy
@@ -257,31 +266,33 @@ transparency, and stateful ViewModel sessions.
 
 | Build | Raw bytes | WASM with gzip | Budget |
 | --- | --- | --- | --- |
-| Full core (`tearleads_wasm_bg.wasm`) | 1,375,098 B | 464,601 B | 540,000 B |
-| Slim page helpers (`page/tearleads_page_wasm_bg.wasm`) | 361,847 B | 141,542 B | 155,000 B |
+| Full core (`tearleads_wasm_bg.wasm`) | 1,283,519 B | 436,654 B | 540,000 B |
+| Slim page helpers (`page/tearleads_page_wasm_bg.wasm`) | 282,467 B | 105,665 B | 118,000 B |
 
 These RPCs are routed by `page-only`:
 
 - `CoreService`: `Ping`.
-- `SliceViewModelService` and `DocumentProjectorService`: all.
+- `SliceViewModelService`: all.
+- `DocumentProjectorService`: all methods, with `ProjectDocument` restricted to
+  `DocumentProjectionMode::State` (excluding `Search`, `Calendar`, and
+  `Contact` extractors).
 - `RuntimeViewModelService`: `ResolveAppHostProfile`,
   `TransitionDeviceResetGate`, `TransitionRootBootstrap`,
   `TransitionSeedRunner`, `TransitionProvisionedPull`,
   `TransitionSystemBootstrap`, `TransitionAppRuntime`.
 - `ClientPersistenceService`: `ClassifyDatabaseErrorChain`.
 - `ClientBackupService`: `ParseBackupFileHeader`.
-- `HashService`: `Sha256`, `Sha256StreamUpdate`, `Sha256StreamFinalize`,
-  `HmacSha256`.
-- `CanonicalService`: `CanonicalizeJson`, `KeyingDomainFrame`,
-  `KeyingDomainHash`, `ParseArtifactSigner`, `DeviceSignerName`.
+- `HashService`: `Sha256`.
 - `IdentityService`: `NormalizeSeedPhrase`, `ValidateSeedPhrase`,
   `UserIdentityBundleFingerprint`.
-- `UserDeviceStateService`: `ParseDevicePairingToken`,
-  `FormatDevicePairingToken`.
+- `UserDeviceStateService`: `ParseDevicePairingToken`.
 
-`PqcService`, `EnvelopeService`, `ContainerKeyingService`,
-`DocumentKeyingService`, `PrincipalKeyingService`, `TransparencyService`,
+`PqcService`, `EnvelopeService`, `CanonicalService`,
+`ContainerKeyingService`, `DocumentKeyingService`, `PrincipalKeyingService`,
+`TransparencyService`, `HashService/Sha256StreamUpdate`,
+`HashService/Sha256StreamFinalize`, `HashService/HmacSha256`,
 `IdentityService/DeriveIdentityKeyPairs`, `IdentityService/CreateSeedPhrase`,
-`ClientEngineService`, `ClientStorageSessionService`,
-`ClientSubsystemsService`, `ClientSyncService`, and `ViewModelService` are
-excluded and return `UNIMPLEMENTED` in the slim page build.
+`UserDeviceStateService/FormatDevicePairingToken`, `ClientEngineService`,
+`ClientStorageSessionService`, `ClientSubsystemsService`, `ClientSyncService`,
+`ViewModelService`, and non-`State` `DocumentProjectorService/ProjectDocument`
+modes are excluded and return `UNIMPLEMENTED` in the slim page build.

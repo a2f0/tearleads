@@ -264,7 +264,7 @@ export async function runEngineContinuitySeed(
   }
   throwIfSeedAborted(signal);
   if (sdk.identity.signingFingerprint) {
-    seedLocalContinuityFavorites({
+    await seedLocalContinuityFavorites({
       datasetSha256: loadedAssets.datasetSha256,
       rootId: scope.rootId,
       signingFingerprint: sdk.identity.signingFingerprint,
@@ -326,7 +326,7 @@ export async function runEngineSyncRefusalsSeed(
   throwIfSeedAborted(signal);
   trace?.phase("account-ready");
 
-  const expectedFolderId = deriveSeedUuid(
+  const expectedFolderId = await deriveSeedUuid(
     scope.signingPrivateKey,
     SYNC_REFUSALS_NAMESPACE,
     `${scope.rootId}/folder/sync-refusals`,

@@ -98,54 +98,78 @@ fn fill_calendar_response(resp: &mut ProjectDocumentResponse, req: ProjectDocume
     }
 }
 
+fn handle_project_document_state(
+    req: ProjectDocumentRequest,
+) -> Result<ProjectDocumentResponse, ViewModelError> {
+    let mut resp = ProjectDocumentResponse::default();
+    let raw_fields = decode_raw_fields(req.raw_fields)?;
+    let rows = decode_rows(req.rows);
+    let projected =
+        project_document_state_entries(&req.document_kind, &req.text, &raw_fields, &rows);
+    let attachments: Vec<AvatarAttachment<'_>> = req
+        .attachments
+        .iter()
+        .map(|attachment| AvatarAttachment {
+            slot_id: &attachment.slot_id,
+            name: &attachment.name,
+            mime_type: attachment.mime_type.as_deref(),
+            content_sha256: &attachment.content_sha256,
+        })
+        .collect();
+    // Empty for a gallery kind without an avatar, absent otherwise.
+    resp.avatar_slot_id = avatar_gallery_slot(&req.document_kind).map(|_| {
+        resolve_avatar_slot_id(
+            &req.document_kind,
+            &projected.structured_fields,
+            &attachments,
+        )
+        .unwrap_or_default()
+    });
+    resp.title = projected.title;
+    resp.structured_fields = projected
+        .structured_fields
+        .into_iter()
+        .map(|(key, value)| DocumentSearchStringField { key, value })
+        .collect();
+    resp.field_validation_issues = projected
+        .field_validation_issues
+        .into_iter()
+        .map(|issue| DocumentFieldValidationIssueMessage {
+            field: issue.field,
+            message: issue.message,
+            value: issue.value,
+            is_non_string_value: issue.is_non_string_value,
+        })
+        .collect();
+    Ok(resp)
+}
+
+/// Page-only `ProjectDocument` handler: routes only `DocumentProjectionMode::State`
+/// so search, calendar, and contact extractors are stripped from `page-only` WASM.
+#[inline(never)]
+pub(super) fn handle_project_document_page(
+    req: ProjectDocumentRequest,
+) -> Result<ProjectDocumentResponse, ViewModelError> {
+    match DocumentProjectionMode::try_from(req.mode) {
+        Ok(DocumentProjectionMode::State) => handle_project_document_state(req),
+        Ok(
+            DocumentProjectionMode::Search
+            | DocumentProjectionMode::Calendar
+            | DocumentProjectionMode::Contact,
+        ) => Err(ViewModelError::Unimplemented(
+            "ProjectDocument mode is not supported in page-only builds".to_owned(),
+        )),
+        _ => Err(invalid("invalid DocumentProjectionMode")),
+    }
+}
+
 #[inline(never)]
 pub(super) fn handle_project_document(
     req: ProjectDocumentRequest,
 ) -> Result<ProjectDocumentResponse, ViewModelError> {
     let mut resp = ProjectDocumentResponse::default();
     match DocumentProjectionMode::try_from(req.mode) {
-        Ok(DocumentProjectionMode::State) => {
-            let raw_fields = decode_raw_fields(req.raw_fields)?;
-            let rows = decode_rows(req.rows);
-            let projected =
-                project_document_state_entries(&req.document_kind, &req.text, &raw_fields, &rows);
-            let attachments: Vec<AvatarAttachment<'_>> = req
-                .attachments
-                .iter()
-                .map(|attachment| AvatarAttachment {
-                    slot_id: &attachment.slot_id,
-                    name: &attachment.name,
-                    mime_type: attachment.mime_type.as_deref(),
-                    content_sha256: &attachment.content_sha256,
-                })
-                .collect();
-            // Empty for a gallery kind without an avatar, absent otherwise.
-            resp.avatar_slot_id = avatar_gallery_slot(&req.document_kind).map(|_| {
-                resolve_avatar_slot_id(
-                    &req.document_kind,
-                    &projected.structured_fields,
-                    &attachments,
-                )
-                .unwrap_or_default()
-            });
-            resp.title = projected.title;
-            resp.structured_fields = projected
-                .structured_fields
-                .into_iter()
-                .map(|(key, value)| DocumentSearchStringField { key, value })
-                .collect();
-            resp.field_validation_issues = projected
-                .field_validation_issues
-                .into_iter()
-                .map(|issue| DocumentFieldValidationIssueMessage {
-                    field: issue.field,
-                    message: issue.message,
-                    value: issue.value,
-                    is_non_string_value: issue.is_non_string_value,
-                })
-                .collect();
-            Ok(resp)
-        }
+        Ok(DocumentProjectionMode::State) => handle_project_document_state(req),
         Ok(DocumentProjectionMode::Search) => {
             let state = ProjectedDocumentState {
                 document_kind: req.document_kind,

@@ -38,13 +38,15 @@ use crate::documents::todo::{
     todo_due_status,
 };
 
-pub(crate) struct DocumentProjectorHandler;
+pub(crate) struct DocumentProjectorHandler<const PAGE_ONLY: bool = false>;
 
 fn invalid(msg: &str) -> ViewModelError {
     ViewModelError::InvalidArgument(msg.to_owned())
 }
 
-impl proto::DocumentProjectorServiceHandler for DocumentProjectorHandler {
+impl<const PAGE_ONLY: bool> proto::DocumentProjectorServiceHandler
+    for DocumentProjectorHandler<PAGE_ONLY>
+{
     type Error = ViewModelError;
 
     fn classify_document_kind(
@@ -63,7 +65,11 @@ impl proto::DocumentProjectorServiceHandler for DocumentProjectorHandler {
         &self,
         req: ProjectDocumentRequest,
     ) -> Result<ProjectDocumentResponse, Self::Error> {
-        documents_projectors::handle_project_document(req)
+        if PAGE_ONLY {
+            documents_projectors::handle_project_document_page(req)
+        } else {
+            documents_projectors::handle_project_document(req)
+        }
     }
 
     fn validate_document_value(
