@@ -1,17 +1,22 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizationBillingStripeSeats,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
+import { organizationBillingStripeSeats } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
+import {
+  registerBillingOrg,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
+import {
+  buildNativeWebhookEvent,
+  expectRevenueCatErrorAlert,
+  readOrganizationBillingColumns,
+} from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import {
   expectWebhookEventUnclaimed,
   replaceStripeSeatBinding,
   seedStripeBillingAndSeats,
 } from "../../../test/helpers/billingWorkflowFixtures";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
   expectRevenueCatApplied,
   expectUnclaimedRetry,
@@ -31,8 +36,7 @@ for (const conflict of [
   { name: "item-only", status: "active", subscriptionId: null },
 ] as const) {
   test(`a legacy native purchase retries behind a ${conflict.name} Stripe binding`, async () => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
+    const { organizationId, user: admin } = await registerBillingOrg();
     const subscriptionItemId = `si_${conflict.name.replace("-", "_")}`;
     await seedStripeBillingAndSeats({
       billing: {
@@ -59,35 +63,16 @@ for (const conflict of [
       },
     );
 
-    await withMutedConsoleError(async (errorSpy) => {
-      expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual({
-        reason: STRIPE_CONFLICT_REASON,
-        status: "retry",
-      });
-      expect(errorSpy).toHaveBeenCalledWith(
-        `RevenueCat paid grant ${event.id} was not applied: ${STRIPE_CONFLICT_REASON}`,
-      );
-    });
-    const [billing] = await db
-      .select({
-        providerProductId: organizationBilling.providerProductId,
-        status: organizationBilling.status,
-      })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.organizationId, organizationId));
-    expect(billing).toEqual({
+    await expectRevenueCatErrorAlert(
+      event,
+      { reason: STRIPE_CONFLICT_REASON, status: "retry" },
+      `RevenueCat paid grant ${event.id} was not applied: ${STRIPE_CONFLICT_REASON}`,
+    );
+    expect(await readOrganizationBillingColumns(organizationId)).toMatchObject({
       providerProductId: "price_team_5",
       status: conflict.status,
     });
-    const [retainedBinding] = await db
-      .select({
-        priceId: organizationBillingStripeSeats.priceId,
-        subscriptionId: organizationBillingStripeSeats.subscriptionId,
-        subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-      })
-      .from(organizationBillingStripeSeats)
-      .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-    expect(retainedBinding).toEqual({
+    expect(await readStripeSeatRow(organizationId)).toMatchObject({
       priceId: "price_team_5",
       subscriptionId: conflict.subscriptionId,
       subscriptionItemId,
@@ -97,8 +82,7 @@ for (const conflict of [
 }
 
 test("an applied Stripe expiration releases native purchase and webhook guards", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   const subscriptionId = `sub_expired_${crypto.randomUUID()}`;
   const subscriptionItemId = `si_expired_${crypto.randomUUID()}`;
   const now = Date.now();
@@ -162,29 +146,21 @@ test("an applied Stripe expiration releases native purchase and webhook guards",
     organizationId,
     status: "applied",
   });
-  const [retainedBinding] = await db
-    .select({ organizationId: organizationBillingStripeSeats.organizationId })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  expect(retainedBinding).toBeUndefined();
+  expect(await readStripeSeatRow(organizationId)).toBeUndefined();
 });
 
 for (const eventType of ["INITIAL_PURCHASE", "RENEWAL"] as const) {
   test(`a native ${eventType.toLowerCase()} retries behind a locked Stripe identity without its seat row`, async () => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
+    const { organizationId, user: admin } = await registerBillingOrg();
     const providerSubscriptionId = `sub_missing_binding_${eventType.toLowerCase()}`;
-    await db
-      .update(organizationBilling)
-      .set({
-        provider: "revenuecat",
-        providerCustomerId: admin.userId,
-        providerProductId: "price_team_5",
-        providerSubscriptionId,
-        providerTransactionId: `si_missing_binding_${eventType.toLowerCase()}`,
-        status: "active",
-      })
-      .where(eq(organizationBilling.organizationId, organizationId));
+    await updateOrganizationBillingRow(organizationId, {
+      provider: "revenuecat",
+      providerCustomerId: admin.userId,
+      providerProductId: "price_team_5",
+      providerSubscriptionId,
+      providerTransactionId: `si_missing_binding_${eventType.toLowerCase()}`,
+      status: "active",
+    });
     await db
       .delete(organizationBillingStripeSeats)
       .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
@@ -201,14 +177,7 @@ for (const eventType of ["INITIAL_PURCHASE", "RENEWAL"] as const) {
       },
     );
     await expectUnclaimedRetry(event, STRIPE_CONFLICT_REASON);
-    const [billing] = await db
-      .select({
-        providerProductId: organizationBilling.providerProductId,
-        providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.organizationId, organizationId));
-    expect(billing).toEqual({
+    expect(await readOrganizationBillingColumns(organizationId)).toMatchObject({
       providerProductId: "price_team_5",
       providerSubscriptionId,
     });
@@ -216,18 +185,15 @@ for (const eventType of ["INITIAL_PURCHASE", "RENEWAL"] as const) {
 }
 
 test("an existing native renewal is not mistaken for a new purchase", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   const now = Date.now();
-  const initial = revenuecatPurchaseEvent(
-    { appUserId: admin.userId, at: now, organizationId },
-    {
-      entitlement_ids: ["sync"],
-      original_transaction_id: "native_subscription",
-      product_id: "sync_solo_monthly",
-      store: "APP_STORE",
-    },
-  );
+  const initial = buildNativeWebhookEvent({
+    appUserId: admin.userId,
+    at: now,
+    organizationId,
+    store: "APP_STORE",
+    subscriptionId: "native_subscription",
+  });
   await expectRevenueCatApplied(initial, organizationId);
   await replaceStripeSeatBinding(organizationId, {
     priceId: "price_retained",
@@ -242,22 +208,14 @@ test("an existing native renewal is not mistaken for a new purchase", async () =
       `RevenueCat paid grant ${renewal.id} requires attention: ${STRIPE_CONFLICT_REASON}`,
     );
   });
-  const [binding] = await db
-    .select({
-      priceId: organizationBillingStripeSeats.priceId,
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-    })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  expect(binding).toEqual({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     priceId: null,
     subscriptionId: "sub_renewal_retained",
   });
 });
 
 test("a product-less lifecycle grant cannot invent an unbound tier", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   const event = revenuecatPurchaseEvent(
     { appUserId: admin.userId, at: Date.now(), organizationId },
     {
@@ -267,23 +225,21 @@ test("a product-less lifecycle grant cannot invent an unbound tier", async () =>
       type: "SUBSCRIPTION_EXTENDED",
     },
   );
-  await withMutedConsoleError(async (errorSpy) => {
-    expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual({
+  await expectRevenueCatErrorAlert(
+    event,
+    {
       reason: "Event product is not a configured sync billing tier",
       status: "retry",
-    });
-    expect(errorSpy).toHaveBeenCalledWith(
-      `RevenueCat paid grant ${event.id} was not applied: Event product is not a configured sync billing tier`,
-    );
-  });
+    },
+    `RevenueCat paid grant ${event.id} was not applied: Event product is not a configured sync billing tier`,
+  );
 });
 
 test("a rejected RevenueCat Web Billing grant alerts the operator", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   const eventId = crypto.randomUUID();
-  await withMutedConsoleError(async (errorSpy) => {
-    const outcome = await runRevenueCatWebhookWorkflow(db, {
+  await expectRevenueCatErrorAlert(
+    {
       app_user_id: admin.userId,
       event_timestamp_ms: Date.now(),
       id: eventId,
@@ -291,13 +247,11 @@ test("a rejected RevenueCat Web Billing grant alerts the operator", async () => 
       product_id: "sync_solo_monthly",
       store: "RC_BILLING",
       type: "INITIAL_PURCHASE",
-    });
-    expect(outcome).toEqual({
+    },
+    {
       reason: "RevenueCat Web Billing grants are not supported",
       status: "ignored",
-    });
-    expect(errorSpy).toHaveBeenCalledWith(
-      `RevenueCat paid grant ${eventId} was not applied: RevenueCat Web Billing grants are not supported`,
-    );
-  });
+    },
+    `RevenueCat paid grant ${eventId} was not applied: RevenueCat Web Billing grants are not supported`,
+  );
 });

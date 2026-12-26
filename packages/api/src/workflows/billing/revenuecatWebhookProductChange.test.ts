@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
+import { expectRevenueCatErrorAlert } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
 import {
   applyInitialRevenueCatPurchase,
@@ -19,6 +20,17 @@ import {
 } from "../../billing/revenuecatWebhook";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
+async function expectBillingProduct(
+  organizationId: string,
+  providerProductId: string,
+  seatCount: number,
+) {
+  expect(await readOrganizationBilling(organizationId)).toMatchObject({
+    providerProductId,
+    seatCount,
+  });
+}
+
 test("an old-product renewal preserves a scheduled native downgrade", async () => {
   const { admin, initial, now, organizationId } =
     await applyInitialRevenueCatPurchase({
@@ -35,10 +47,7 @@ test("an old-product renewal preserves a scheduled native downgrade", async () =
     }),
     organizationId,
   );
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
-    providerProductId: "sync_team_10_monthly",
-    seatCount: 10,
-  });
+  await expectBillingProduct(organizationId, "sync_team_10_monthly", 10);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBe(1);
 
   await expectRevenueCatApplied(
@@ -64,10 +73,7 @@ test("an old-product renewal preserves a scheduled native downgrade", async () =
     }),
     organizationId,
   );
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
-    providerProductId: "sync_solo_monthly",
-    seatCount: 1,
-  });
+  await expectBillingProduct(organizationId, "sync_solo_monthly", 1);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
 });
 
@@ -135,17 +141,13 @@ test("an unknown product change is acknowledged with an operator alert", async (
     type: "PRODUCT_CHANGE",
   });
 
-  await withMutedConsoleError(async (errorSpy) => {
-    expect(await runRevenueCatWebhookWorkflow(db, change)).toEqual({
-      reason: UNCONFIGURED_SYNC_BILLING_TIER_REASON,
-      status: "ignored",
-    });
-    expect(await runRevenueCatWebhookWorkflow(db, change)).toEqual({
-      status: "duplicate",
-    });
-    expect(errorSpy).toHaveBeenCalledWith(
-      `RevenueCat paid product change ${change.id} was not applied: ${UNCONFIGURED_SYNC_BILLING_TIER_REASON}`,
-    );
+  await expectRevenueCatErrorAlert(
+    change,
+    { reason: UNCONFIGURED_SYNC_BILLING_TIER_REASON, status: "ignored" },
+    `RevenueCat paid product change ${change.id} was not applied: ${UNCONFIGURED_SYNC_BILLING_TIER_REASON}`,
+  );
+  expect(await runRevenueCatWebhookWorkflow(db, change)).toEqual({
+    status: "duplicate",
   });
 });
 
@@ -174,10 +176,7 @@ test("a Play upgrade settles from its effective purchase event", async () => {
     });
     expect(errorSpy).not.toHaveBeenCalled();
   });
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
-    providerProductId: "sync_solo_monthly",
-    seatCount: 1,
-  });
+  await expectBillingProduct(organizationId, "sync_solo_monthly", 1);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
 
   await expectRevenueCatApplied(
@@ -197,10 +196,7 @@ test("a Play upgrade settles from its effective purchase event", async () => {
       }),
     },
   );
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
-    providerProductId: "sync_team_5_monthly",
-    seatCount: 5,
-  });
+  await expectBillingProduct(organizationId, "sync_team_5_monthly", 5);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
 });
 
@@ -216,15 +212,14 @@ test("an Apple upgrade is not blocked by its newer schedule marker", async () =>
     new_product_id: null,
     type: "PRODUCT_CHANGE",
   });
-  await withMutedConsoleError(async (errorSpy) => {
-    expect(await runRevenueCatWebhookWorkflow(db, missingDestination)).toEqual({
+  await expectRevenueCatErrorAlert(
+    missingDestination,
+    {
       reason: APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
       status: "ignored",
-    });
-    expect(errorSpy).toHaveBeenCalledWith(
-      `RevenueCat paid product change ${missingDestination.id} was not applied: ${APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON}`,
-    );
-  });
+    },
+    `RevenueCat paid product change ${missingDestination.id} was not applied: ${APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON}`,
+  );
   await expectRevenueCatApplied(
     laterRevenueCatEvent(initial, now + 3, {
       new_product_id: "sync_team_5_monthly",
@@ -239,10 +234,7 @@ test("an Apple upgrade is not blocked by its newer schedule marker", async () =>
     }),
     organizationId,
   );
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
-    providerProductId: "sync_team_5_monthly",
-    seatCount: 5,
-  });
+  await expectBillingProduct(organizationId, "sync_team_5_monthly", 5);
 });
 
 test("expiration and a new purchase clear an old scheduled change", async () => {
@@ -270,10 +262,7 @@ test("expiration and a new purchase clear an old scheduled change", async () => 
     }),
     organizationId,
   );
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
-    providerProductId: "sync_team_5_monthly",
-    seatCount: 5,
-  });
+  await expectBillingProduct(organizationId, "sync_team_5_monthly", 5);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
 });
 
@@ -295,8 +284,9 @@ test("a promotional product-less renewal reuses its bound product", async () => 
     }),
     organizationId,
   );
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
-    providerProductId: "promotional:sync_team_5_monthly",
-    seatCount: 5,
-  });
+  await expectBillingProduct(
+    organizationId,
+    "promotional:sync_team_5_monthly",
+    5,
+  );
 });

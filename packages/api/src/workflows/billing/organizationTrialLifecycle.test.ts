@@ -6,12 +6,16 @@ import {
   organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { isOrganizationBillingHistoryResponse } from "@tearleads/validators/response";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import invariant from "invariant";
-import { billingAuthHeader } from "../../../test/helpers/organizationBillingHistory";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import {
+  expectOkBillingHistory,
+  registerBillingOrg,
+  requestBillingRoute,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
+import { readOrganizationBillingColumns } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readProvisionedTrialEndsAt } from "../../../test/helpers/billing/stripeWorkflowFixtures";
+import { withMutedConsoleError } from "../../../test/helpers/revenuecatWebhook";
 import {
   LAPSED_BILLING_PURGE_GRACE_MS,
   organizationCanSync,
@@ -23,15 +27,28 @@ import {
   runExpireOrganizationTrialWorkflow,
 } from "./organizationTrialLifecycle";
 
+function readLifecycleEvents(organizationId: string) {
+  return db
+    .select()
+    .from(organizationBillingLifecycleEvents)
+    .where(
+      eq(organizationBillingLifecycleEvents.organizationId, organizationId),
+    )
+    .orderBy(asc(organizationBillingLifecycleEvents.occurredAt));
+}
+
+function clearLifecycleEvents(organizationId: string) {
+  return db
+    .delete(organizationBillingLifecycleEvents)
+    .where(
+      eq(organizationBillingLifecycleEvents.organizationId, organizationId),
+    );
+}
+
 test("trial inception and expiration remain durable user-facing lifecycle events", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const [trial] = await db
-    .select({ trialEndsAt: organizationBilling.trialEndsAt })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(trial?.trialEndsAt, "expected provisioned trial");
-  const sweepAt = new Date(trial.trialEndsAt.getTime() + 1);
+  const { organizationId, user: admin } = await registerBillingOrg();
+  const trialEndsAt = await readProvisionedTrialEndsAt(organizationId);
+  const sweepAt = new Date(trialEndsAt.getTime() + 1);
 
   expect(
     await runExpireOrganizationTrialWorkflow(db, organizationId, sweepAt),
@@ -40,13 +57,10 @@ test("trial inception and expiration remain durable user-facing lifecycle events
     await runExpireOrganizationTrialWorkflow(db, organizationId, sweepAt),
   ).toBe(false);
 
-  const [billing] = await db
-    .select()
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(billing, "expected billing row");
+  const billing = await readOrganizationBillingColumns(organizationId);
+  if (!billing) throw new Error("expected billing row");
   expect(billing).toMatchObject({
-    disabledAt: trial.trialEndsAt,
+    disabledAt: trialEndsAt,
     seatCount: 0,
     seatPeriodKey: null,
     status: "disabled",
@@ -56,16 +70,10 @@ test("trial inception and expiration remain durable user-facing lifecycle events
     trialExpiryNextAttemptAt: null,
   });
   expect(billing.purgeAfter).toEqual(
-    new Date(trial.trialEndsAt.getTime() + LAPSED_BILLING_PURGE_GRACE_MS),
+    new Date(trialEndsAt.getTime() + LAPSED_BILLING_PURGE_GRACE_MS),
   );
 
-  const lifecycle = await db
-    .select()
-    .from(organizationBillingLifecycleEvents)
-    .where(
-      eq(organizationBillingLifecycleEvents.organizationId, organizationId),
-    )
-    .orderBy(asc(organizationBillingLifecycleEvents.occurredAt));
+  const lifecycle = await readLifecycleEvents(organizationId);
   expect(lifecycle).toHaveLength(2);
   expect(lifecycle[0]).toMatchObject({
     activeSeatCount: 1,
@@ -77,8 +85,8 @@ test("trial inception and expiration remain durable user-facing lifecycle events
     activeSeatCount: 0,
     eventType: "free_trial_expired",
     licensedSeatCount: 0,
-    occurredAt: trial.trialEndsAt,
-    periodEndsAt: trial.trialEndsAt,
+    occurredAt: trialEndsAt,
+    periodEndsAt: trialEndsAt,
     quantityDelta: -10,
   });
   expect(lifecycle[1]?.periodStartsAt).toEqual(lifecycle[0]?.periodStartsAt);
@@ -113,16 +121,14 @@ test("trial inception and expiration remain durable user-facing lifecycle events
       eq(organizationBillingSeatAssignments.organizationId, organizationId),
     );
   expect(assignments).toHaveLength(1);
-  expect(assignments[0]?.releasedAt).toEqual(trial.trialEndsAt);
+  expect(assignments[0]?.releasedAt).toEqual(trialEndsAt);
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: billingAuthHeader(admin) },
-  );
-  const history = await response.json();
-  invariant(
-    isOrganizationBillingHistoryResponse(history),
-    "expected billing history response",
+  const history = await expectOkBillingHistory(
+    await requestBillingRoute(
+      routeApp,
+      `/organizations/${organizationId}/billing/history`,
+      { user: admin },
+    ),
   );
   expect(history.entries.map((entry) => entry.eventType).sort()).toEqual([
     "free_trial_expired",
@@ -158,22 +164,13 @@ test("trial inception and expiration remain durable user-facing lifecycle events
 });
 
 test("expiration stays paired with inception when the deadline is corrected", async () => {
-  const organizationId = await registerAndAuthenticateWithOrganization(
-    createTestUser(),
-  );
-  const [trial] = await db
-    .select({ trialEndsAt: organizationBilling.trialEndsAt })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(trial?.trialEndsAt, "expected provisioned trial");
-  const correctedTrialEndsAt = new Date(trial.trialEndsAt.getTime() + 60_000);
-  await db
-    .update(organizationBilling)
-    .set({
-      trialEndsAt: correctedTrialEndsAt,
-      trialExpiryNextAttemptAt: correctedTrialEndsAt,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  const { organizationId } = await registerBillingOrg();
+  const trialEndsAt = await readProvisionedTrialEndsAt(organizationId);
+  const correctedTrialEndsAt = new Date(trialEndsAt.getTime() + 60_000);
+  await updateOrganizationBillingRow(organizationId, {
+    trialEndsAt: correctedTrialEndsAt,
+    trialExpiryNextAttemptAt: correctedTrialEndsAt,
+  });
 
   expect(
     await runExpireOrganizationTrialWorkflow(
@@ -182,17 +179,7 @@ test("expiration stays paired with inception when the deadline is corrected", as
       new Date(correctedTrialEndsAt.getTime() + 1),
     ),
   ).toBe(true);
-  const lifecycle = await db
-    .select({
-      eventType: organizationBillingLifecycleEvents.eventType,
-      occurredAt: organizationBillingLifecycleEvents.occurredAt,
-      sourceId: organizationBillingLifecycleEvents.sourceId,
-    })
-    .from(organizationBillingLifecycleEvents)
-    .where(
-      eq(organizationBillingLifecycleEvents.organizationId, organizationId),
-    )
-    .orderBy(asc(organizationBillingLifecycleEvents.occurredAt));
+  const lifecycle = await readLifecycleEvents(organizationId);
   expect(lifecycle).toHaveLength(2);
   expect(lifecycle[1]).toMatchObject({
     eventType: "free_trial_expired",
@@ -202,56 +189,35 @@ test("expiration stays paired with inception when the deadline is corrected", as
 });
 
 test("trial expiration fails closed when its durable inception is missing", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const [trial] = await db
-    .select({ trialEndsAt: organizationBilling.trialEndsAt })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(trial?.trialEndsAt, "expected provisioned trial");
-  await db
-    .delete(organizationBillingLifecycleEvents)
-    .where(
-      eq(organizationBillingLifecycleEvents.organizationId, organizationId),
-    );
+  const { organizationId } = await registerBillingOrg();
+  const trialEndsAt = await readProvisionedTrialEndsAt(organizationId);
+  await clearLifecycleEvents(organizationId);
 
   await expect(
     runExpireOrganizationTrialWorkflow(
       db,
       organizationId,
-      new Date(trial.trialEndsAt.getTime() + 1),
+      new Date(trialEndsAt.getTime() + 1),
     ),
   ).rejects.toThrow("Expired free trial has no initialization event");
 
-  const [billing] = await db
-    .select({
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      status: organizationBilling.status,
-      trialEndsAt: organizationBilling.trialEndsAt,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
+  const billing = await readOrganizationBillingColumns(organizationId);
   expect(billing?.status).toBe("trialing");
-  invariant(billing, "expected poison-pill billing row");
+  if (!billing) throw new Error("expected poison-pill billing row");
   expect(
-    organizationCanSync(billing, new Date(trial.trialEndsAt.getTime() + 1)),
+    organizationCanSync(billing, new Date(trialEndsAt.getTime() + 1)),
   ).toBe(false);
-  await db
-    .update(organizationBilling)
-    .set({
-      status: "local",
-      trialEndsAt: null,
-      trialExpiryNextAttemptAt: null,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await updateOrganizationBillingRow(organizationId, {
+    status: "local",
+    trialEndsAt: null,
+    trialExpiryNextAttemptAt: null,
+  });
 });
 
 test("trial sweep backs off failures without starving later expirations", async () => {
   const organizationIds: string[] = [];
   for (let index = 0; index < 3; index += 1) {
-    organizationIds.push(
-      await registerAndAuthenticateWithOrganization(createTestUser()),
-    );
+    organizationIds.push((await registerBillingOrg()).organizationId);
   }
   const trials = await db
     .select({
@@ -263,7 +229,7 @@ test("trial sweep backs off failures without starving later expirations", async 
   expect(trials).toHaveLength(3);
   const ordered = trials
     .map((trial) => {
-      invariant(trial.trialEndsAt, "expected provisioned trial");
+      if (!trial.trialEndsAt) throw new Error("expected provisioned trial");
       return { ...trial, trialEndsAt: trial.trialEndsAt };
     })
     .sort(
@@ -272,20 +238,12 @@ test("trial sweep backs off failures without starving later expirations", async 
         left.organizationId.localeCompare(right.organizationId),
     );
   const failing = ordered[0];
-  invariant(failing, "expected first trial");
-  await db
-    .delete(organizationBillingLifecycleEvents)
-    .where(
-      eq(
-        organizationBillingLifecycleEvents.organizationId,
-        failing.organizationId,
-      ),
-    );
+  if (!failing) throw new Error("expected first trial");
+  await clearLifecycleEvents(failing.organizationId);
   const now = new Date(
     Math.max(...ordered.map((trial) => trial.trialEndsAt.getTime())) + 1,
   );
-  const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-  try {
+  await withMutedConsoleError(async () => {
     expect(
       await runExpireOrganizationTrialsWorkflow(db, {
         limit: 2,
@@ -310,9 +268,7 @@ test("trial sweep backs off failures without starving later expirations", async 
       expired: 1,
       failed: 0,
     });
-  } finally {
-    errorSpy.mockRestore();
-  }
+  });
 
   const billingRows = await db
     .select({
@@ -345,48 +301,37 @@ test("trial sweep backs off failures without starving later expirations", async 
 });
 
 test("trial sweep keeps retrying a repeatedly invalid lifecycle at the hourly cap", async () => {
-  const organizationId = await registerAndAuthenticateWithOrganization(
-    createTestUser(),
-  );
-  const [trial] = await db
-    .select({ trialEndsAt: organizationBilling.trialEndsAt })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(trial?.trialEndsAt, "expected provisioned trial");
-  const now = new Date(trial.trialEndsAt.getTime() + 1);
-  await db
-    .delete(organizationBillingLifecycleEvents)
-    .where(
-      eq(organizationBillingLifecycleEvents.organizationId, organizationId),
-    );
-  await db
-    .update(organizationBilling)
-    .set({
-      trialExpiryAttemptCount: 20,
-      trialExpiryNextAttemptAt: now,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  const { organizationId } = await registerBillingOrg();
+  const trialEndsAt = await readProvisionedTrialEndsAt(organizationId);
+  const now = new Date(trialEndsAt.getTime() + 1);
+  await clearLifecycleEvents(organizationId);
+  await updateOrganizationBillingRow(organizationId, {
+    trialExpiryAttemptCount: 20,
+    trialExpiryNextAttemptAt: now,
+  });
 
-  const errorSpy = spyOn(console, "error").mockImplementation(() => {});
   // Reporting is deliberately tied to this escalation, not to every attempt:
   // the backoff exists because early failures are expected to retry, so
   // reporting each one would bury the candidate that has exhausted it.
   const report = spyOn(background, "reportBackgroundFailure");
-  try {
-    expect(
-      await runExpireOrganizationTrialsWorkflow(db, {
-        now,
-        organizationIds: [organizationId],
-      }),
-    ).toEqual({
-      attentionRequired: 1,
-      examined: 1,
-      expired: 0,
-      failed: 1,
-    });
-    expect(report).toHaveBeenCalledTimes(1);
-    expect(report.mock.calls[0]?.[0]).toBeInstanceOf(Error);
-    report.mockRestore();
+  await withMutedConsoleError(async () => {
+    try {
+      expect(
+        await runExpireOrganizationTrialsWorkflow(db, {
+          now,
+          organizationIds: [organizationId],
+        }),
+      ).toEqual({
+        attentionRequired: 1,
+        examined: 1,
+        expired: 0,
+        failed: 1,
+      });
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    } finally {
+      report.mockRestore();
+    }
     expect(
       await runExpireOrganizationTrialsWorkflow(db, {
         now,
@@ -398,21 +343,11 @@ test("trial sweep keeps retrying a repeatedly invalid lifecycle at the hourly ca
       expired: 0,
       failed: 0,
     });
-  } finally {
-    errorSpy.mockRestore();
-  }
+  });
 
-  const [billing] = await db
-    .select({
-      attemptCount: organizationBilling.trialExpiryAttemptCount,
-      lastError: organizationBilling.trialExpiryLastError,
-      nextAttemptAt: organizationBilling.trialExpiryNextAttemptAt,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  expect(billing).toEqual({
-    attemptCount: 21,
-    lastError: "Expired free trial has no initialization event",
-    nextAttemptAt: new Date(now.getTime() + 60 * 60 * 1000),
+  expect(await readOrganizationBillingColumns(organizationId)).toMatchObject({
+    trialExpiryAttemptCount: 21,
+    trialExpiryLastError: "Expired free trial has no initialization event",
+    trialExpiryNextAttemptAt: new Date(now.getTime() + 60 * 60 * 1000),
   });
 });

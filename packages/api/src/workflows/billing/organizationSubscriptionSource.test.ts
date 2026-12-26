@@ -3,11 +3,11 @@ import { resolveOrganizationSubscriptionOwnership } from "./organizationSubscrip
 
 const STRIPE = { env: { STRIPE_SYNC_SOLO_PRICE_ID: "price_solo" } };
 
-function ownership(
-  overrides: Partial<
-    Parameters<typeof resolveOrganizationSubscriptionOwnership>[0]
-  >,
-) {
+type OwnershipInput = Parameters<
+  typeof resolveOrganizationSubscriptionOwnership
+>[0];
+
+function ownership(overrides: Partial<OwnershipInput>) {
   return resolveOrganizationSubscriptionOwnership({
     provider: null,
     providerCustomerId: null,
@@ -28,51 +28,33 @@ describe("resolveOrganizationSubscriptionOwnership", () => {
   });
 
   test("a native product owns while no priced Stripe binding is live", () => {
-    expect(
-      ownership({
-        provider: "revenuecat",
-        providerCustomerId: "user-1",
-        providerProductId: "sync_team_5_monthly",
-        status: "active",
-      }),
-    ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
-    expect(
-      ownership({
-        provider: "revenuecat",
-        providerCustomerId: "user-1",
-        providerProductId: "sync_team_5_monthly",
-        status: "active",
-        stripeBinding: "quarantined_live",
-      }),
-    ).toEqual({ canCancelDirectly: true, subscriptionSource: "native" });
-    expect(
-      ownership({
-        provider: "revenuecat",
-        providerCustomerId: "user-1",
-        providerProductId: "sync_team_5_monthly",
-        status: "disabled",
-        stripeBinding: "quarantined_live",
-      }),
-    ).toEqual({ canCancelDirectly: true, subscriptionSource: "native" });
-    expect(
-      ownership({
-        provider: "revenuecat",
-        providerCustomerId: "user-1",
-        providerProductId: "sync_team_5_monthly",
-        status: "disabled",
-        stripeBinding: "quarantined_expired",
-      }),
-    ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
-    for (const terminalStatus of ["deleting", "purged"] as const) {
+    const nativeProduct = {
+      provider: "revenuecat",
+      providerCustomerId: "user-1",
+      providerProductId: "sync_team_5_monthly",
+    } as const;
+    const cases: ReadonlyArray<
+      readonly [
+        OwnershipInput["status"],
+        OwnershipInput["stripeBinding"] | undefined,
+        boolean,
+      ]
+    > = [
+      ["active", undefined, false],
+      ["active", "quarantined_live", true],
+      ["disabled", "quarantined_live", true],
+      ["disabled", "quarantined_expired", false],
+      ["deleting", "quarantined_live", false],
+      ["purged", "quarantined_live", false],
+    ];
+    for (const [status, stripeBinding, canCancelDirectly] of cases) {
       expect(
         ownership({
-          provider: "revenuecat",
-          providerCustomerId: "user-1",
-          providerProductId: "sync_team_5_monthly",
-          status: terminalStatus,
-          stripeBinding: "quarantined_live",
+          ...nativeProduct,
+          status,
+          ...(stripeBinding ? { stripeBinding } : {}),
         }),
-      ).toEqual({ canCancelDirectly: false, subscriptionSource: "native" });
+      ).toEqual({ canCancelDirectly, subscriptionSource: "native" });
     }
   });
 
@@ -123,23 +105,23 @@ describe("resolveOrganizationSubscriptionOwnership", () => {
   });
 
   test("a disabled org with no provider still exposes cancel for a live quarantined Stripe row", () => {
-    expect(
-      ownership({
-        status: "disabled",
-        stripeBinding: "quarantined_live",
-      }),
-    ).toEqual({ canCancelDirectly: true, subscriptionSource: "stripe" });
-    expect(
-      ownership({
-        status: "disabled",
-        stripeBinding: "quarantined_expired",
-      }),
-    ).toEqual({ canCancelDirectly: false, subscriptionSource: null });
-    expect(
-      ownership({
-        status: "purged",
-        stripeBinding: "quarantined_live",
-      }),
-    ).toEqual({ canCancelDirectly: false, subscriptionSource: null });
+    const cases: ReadonlyArray<
+      readonly [
+        OwnershipInput["status"],
+        OwnershipInput["stripeBinding"],
+        boolean,
+        "stripe" | null,
+      ]
+    > = [
+      ["disabled", "quarantined_live", true, "stripe"],
+      ["disabled", "quarantined_expired", false, null],
+      ["purged", "quarantined_live", false, null],
+    ];
+    for (const [status, stripeBinding, canCancelDirectly, source] of cases) {
+      expect(ownership({ status, stripeBinding })).toEqual({
+        canCancelDirectly,
+        subscriptionSource: source,
+      });
+    }
   });
 });

@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizationBillingSeatEvents,
-} from "@tearleads/api-shared/schema";
+import { organizationBillingSeatEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
+import {
+  buildNativeWebhookEvent,
+  laterBareRevenueCatEvent,
+  readOrganizationBillingColumns,
+} from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import {
   readBillingStatusValue,
   readOpenSeatAssignmentUserIds,
@@ -27,30 +29,23 @@ test("blank original_transaction_id normalizes to null instead of poisoning uniq
   for (const target of [first, second]) {
     const outcome = await runRevenueCatWebhookWorkflow(
       db,
-      revenuecatPurchaseEvent(
-        {
-          appUserId: target.user.userId,
-          at: now,
-          organizationId: target.organizationId,
-        },
-        {
-          entitlement_ids: ["sync"],
-          original_transaction_id: "",
-          product_id: "sync_solo_monthly",
-          store: "PROMOTIONAL",
-        },
-      ),
+      buildNativeWebhookEvent({
+        appUserId: target.user.userId,
+        at: now,
+        organizationId: target.organizationId,
+        store: "PROMOTIONAL",
+        subscriptionId: "",
+      }),
     );
     expect(outcome).toEqual({
       billingStatus: "active",
       organizationId: target.organizationId,
       status: "applied",
     });
-    const [row] = await db
-      .select({ subId: organizationBilling.providerSubscriptionId })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.organizationId, target.organizationId));
-    expect(row?.subId).toBeNull();
+    expect(
+      (await readOrganizationBillingColumns(target.organizationId))
+        ?.providerSubscriptionId,
+    ).toBeNull();
   }
 });
 
@@ -60,19 +55,13 @@ test("PROMOTIONAL and RC_BILLING revokes cannot disable an unbound or victim org
   const now = Date.now();
   await runRevenueCatWebhookWorkflow(
     db,
-    revenuecatPurchaseEvent(
-      {
-        appUserId: victim.user.userId,
-        at: now,
-        organizationId: victim.organizationId,
-      },
-      {
-        entitlement_ids: ["sync"],
-        original_transaction_id: `sub_${crypto.randomUUID()}`,
-        product_id: "sync_solo_monthly",
-        store: "APP_STORE",
-      },
-    ),
+    buildNativeWebhookEvent({
+      appUserId: victim.user.userId,
+      at: now,
+      organizationId: victim.organizationId,
+      store: "APP_STORE",
+      subscriptionId: `sub_${crypto.randomUUID()}`,
+    }),
   );
 
   for (const store of ["PROMOTIONAL", "RC_BILLING"] as const) {
@@ -90,16 +79,17 @@ test("PROMOTIONAL and RC_BILLING revokes cannot disable an unbound or victim org
     }
   }
 
-  const selfPromoRevoke = await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: victim.user.userId,
-    event_timestamp_ms: now + 6_000,
-    id: crypto.randomUUID(),
-    product_id: "sync_solo_monthly",
-    store: "PROMOTIONAL",
-    subscriber_attributes: { orgId: { value: victim.organizationId } },
-    type: "EXPIRATION",
-  });
-  expect(selfPromoRevoke).toEqual({
+  expect(
+    await runRevenueCatWebhookWorkflow(db, {
+      app_user_id: victim.user.userId,
+      event_timestamp_ms: now + 6_000,
+      id: crypto.randomUUID(),
+      product_id: "sync_solo_monthly",
+      store: "PROMOTIONAL",
+      subscriber_attributes: { orgId: { value: victim.organizationId } },
+      type: "EXPIRATION",
+    }),
+  ).toEqual({
     reason: "Promotional revoke does not match a bound promotional entitlement",
     status: "ignored",
   });
@@ -119,15 +109,16 @@ test("PROMOTIONAL and RC_BILLING revokes cannot disable an unbound or victim org
     },
   );
   await runRevenueCatWebhookWorkflow(db, promoInitial);
-  const promoExpire = await runRevenueCatWebhookWorkflow(
-    db,
-    laterRevenueCatEvent(promoInitial, now + 7_000, {
-      expiration_at_ms: undefined,
-      purchased_at_ms: undefined,
-      type: "EXPIRATION",
-    }),
-  );
-  expect(promoExpire).toEqual({
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      laterRevenueCatEvent(promoInitial, now + 7_000, {
+        expiration_at_ms: undefined,
+        purchased_at_ms: undefined,
+        type: "EXPIRATION",
+      }),
+    ),
+  ).toEqual({
     billingStatus: "disabled",
     organizationId: promoOrg.organizationId,
     status: "applied",
@@ -151,46 +142,41 @@ test("disabled org with prior Play PRODUCT_CHANGE accepts a fresh Play INITIAL_P
   await runRevenueCatWebhookWorkflow(db, initial);
   await runRevenueCatWebhookWorkflow(
     db,
-    laterRevenueCatEvent(initial, now + 1_000, {
-      expiration_at_ms: undefined,
+    laterBareRevenueCatEvent(initial, now + 1_000, {
       new_product_id: "sync_solo_monthly",
-      purchased_at_ms: undefined,
+      subscriber_attributes: initial.subscriber_attributes,
       type: "PRODUCT_CHANGE",
     }),
   );
   await runRevenueCatWebhookWorkflow(
     db,
-    laterRevenueCatEvent(initial, now + 2_000, {
-      expiration_at_ms: undefined,
-      purchased_at_ms: undefined,
-      subscriber_attributes: undefined,
-      type: "EXPIRATION",
-    }),
+    laterBareRevenueCatEvent(initial, now + 2_000, { type: "EXPIRATION" }),
   );
 
-  const resubscribe = await runRevenueCatWebhookWorkflow(
-    db,
-    revenuecatPurchaseEvent(
-      { appUserId: user.userId, at: now + 3_000, organizationId },
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      revenuecatPurchaseEvent(
+        { appUserId: user.userId, at: now + 3_000, organizationId },
+        {
+          expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
+          original_transaction_id: newToken,
+          product_id: "sync_solo_monthly",
+          store: "PLAY_STORE",
+        },
+      ),
+      new Date(now + 3_000),
       {
-        expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
-        original_transaction_id: newToken,
-        product_id: "sync_solo_monthly",
-        store: "PLAY_STORE",
+        revenuecat: playReplacementApiDeps({
+          appUserId: user.userId,
+          predecessorSubscriptionId: oldToken,
+          productId: "sync_solo_monthly",
+          replacementRevenueCatSubscriptionId: "sub_brand_new_distinct",
+          replacementSubscriptionId: newToken,
+        }),
       },
     ),
-    new Date(now + 3_000),
-    {
-      revenuecat: playReplacementApiDeps({
-        appUserId: user.userId,
-        predecessorSubscriptionId: oldToken,
-        productId: "sync_solo_monthly",
-        replacementRevenueCatSubscriptionId: "sub_brand_new_distinct",
-        replacementSubscriptionId: newToken,
-      }),
-    },
-  );
-  expect(resubscribe).toEqual({
+  ).toEqual({
     billingStatus: "active",
     organizationId,
     status: "applied",
@@ -219,64 +205,55 @@ test("continuation grants preserve stored period bounds and paid revoke releases
     new Date(now),
   );
 
-  const uncanceled = await runRevenueCatWebhookWorkflow(
-    db,
-    {
-      app_user_id: user.userId,
-      event_timestamp_ms: now + 1_000,
-      id: crypto.randomUUID(),
-      original_transaction_id: subId,
-      product_id: "sync_solo_monthly",
-      store: "APP_STORE",
-      type: "UNCANCELLATION",
-    },
-    new Date(now + 1_000),
-  );
-  expect(uncanceled).toEqual({
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now + 1_000,
+        id: crypto.randomUUID(),
+        original_transaction_id: subId,
+        product_id: "sync_solo_monthly",
+        store: "APP_STORE",
+        type: "UNCANCELLATION",
+      },
+      new Date(now + 1_000),
+    ),
+  ).toEqual({
     billingStatus: "active",
     organizationId,
     status: "applied",
   });
 
-  const [afterUncancel] = await db
-    .select({
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
-      seatCount: organizationBilling.seatCount,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
+  const afterUncancel = await readOrganizationBillingColumns(organizationId);
   expect(afterUncancel?.currentPeriodStartsAt?.getTime()).toBe(periodStart);
   expect(afterUncancel?.currentPeriodEndsAt?.getTime()).toBe(periodEnd);
   expect(afterUncancel?.seatCount).toBe(1);
 
   const expireEventId = crypto.randomUUID();
-  const expired = await runRevenueCatWebhookWorkflow(
-    db,
-    {
-      app_user_id: user.userId,
-      event_timestamp_ms: now + 2_000,
-      id: expireEventId,
-      original_transaction_id: subId,
-      product_id: "sync_solo_monthly",
-      store: "APP_STORE",
-      type: "EXPIRATION",
-    },
-    new Date(now + 2_000),
-  );
-  expect(expired).toEqual({
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now + 2_000,
+        id: expireEventId,
+        original_transaction_id: subId,
+        product_id: "sync_solo_monthly",
+        store: "APP_STORE",
+        type: "EXPIRATION",
+      },
+      new Date(now + 2_000),
+    ),
+  ).toEqual({
     billingStatus: "disabled",
     organizationId,
     status: "applied",
   });
-  const [afterExpire] = await db
-    .select({
-      seatCount: organizationBilling.seatCount,
-      seatPeriodKey: organizationBilling.seatPeriodKey,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  expect(afterExpire).toEqual({ seatCount: 0, seatPeriodKey: null });
+  expect(await readOrganizationBillingColumns(organizationId)).toMatchObject({
+    seatCount: 0,
+    seatPeriodKey: null,
+  });
   expect(await readOpenSeatAssignmentUserIds(organizationId)).toHaveLength(0);
 
   const resetEvents = await db
@@ -299,21 +276,22 @@ test("continuation grants preserve stored period bounds and paid revoke releases
   );
 
   // A paused/lapsed native org with seatCount = 0 recovers on a product-less continuation.
-  const resumed = await runRevenueCatWebhookWorkflow(
-    db,
-    {
-      app_user_id: user.userId,
-      event_timestamp_ms: now + 3_000,
-      expiration_at_ms: periodEnd + THIRTY_DAYS_MS,
-      id: crypto.randomUUID(),
-      original_transaction_id: subId,
-      purchased_at_ms: now + 3_000,
-      store: "APP_STORE",
-      type: "RENEWAL",
-    },
-    new Date(now + 3_000),
-  );
-  expect(resumed).toEqual({
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now + 3_000,
+        expiration_at_ms: periodEnd + THIRTY_DAYS_MS,
+        id: crypto.randomUUID(),
+        original_transaction_id: subId,
+        purchased_at_ms: now + 3_000,
+        store: "APP_STORE",
+        type: "RENEWAL",
+      },
+      new Date(now + 3_000),
+    ),
+  ).toEqual({
     billingStatus: "active",
     organizationId,
     status: "applied",
@@ -323,20 +301,19 @@ test("continuation grants preserve stored period bounds and paid revoke releases
 test("whitespace original_transaction_id cannot bypass tokenless native purchase guard", async () => {
   const { organizationId, user } = await registerLocalPersonalOrg();
   const now = Date.now();
-  const outcome = await runRevenueCatWebhookWorkflow(
-    db,
-    revenuecatPurchaseEvent(
-      { appUserId: user.userId, at: now, organizationId },
-      {
-        entitlement_ids: ["sync"],
-        original_transaction_id: "   ",
-        product_id: "sync_solo_monthly",
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      buildNativeWebhookEvent({
+        appUserId: user.userId,
+        at: now,
+        organizationId,
         store: "APP_STORE",
-      },
+        subscriptionId: "   ",
+      }),
+      new Date(now),
     ),
-    new Date(now),
-  );
-  expect(outcome).toEqual({
+  ).toEqual({
     reason: "Native purchase is missing a subscription identifier",
     status: "retry",
   });
@@ -380,66 +357,53 @@ test("rotated-price Stripe org recovers after revoke preserving period bounds, a
     stripe: { env: { STRIPE_SYNC_TEAM_5_PRICE_ID: "price_rotated_new" } },
   };
   // Revoke resets seatCount to 0 without wiping an in-flight re-subscription attempt.
-  const revoked = await runRevenueCatWebhookWorkflow(
-    db,
-    {
-      app_user_id: user.userId,
-      event_timestamp_ms: now.getTime(),
-      id: crypto.randomUUID(),
-      original_transaction_id: subId,
-      store: "STRIPE",
-      transaction_id: itemId,
-      type: "EXPIRATION",
-    },
-    now,
-    rotatedStripeDeps,
-  );
-  expect(revoked).toEqual({
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now.getTime(),
+        id: crypto.randomUUID(),
+        original_transaction_id: subId,
+        store: "STRIPE",
+        transaction_id: itemId,
+        type: "EXPIRATION",
+      },
+      now,
+      rotatedStripeDeps,
+    ),
+  ).toEqual({
     billingStatus: "disabled",
     organizationId,
     status: "applied",
   });
-  const [afterRevoke] = await db
-    .select({
-      checkoutAttemptId: organizationBilling.checkoutAttemptId,
-      seatCount: organizationBilling.seatCount,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  expect(afterRevoke).toEqual({
+  expect(await readOrganizationBillingColumns(organizationId)).toMatchObject({
     checkoutAttemptId: inFlightAttemptId,
     seatCount: 0,
   });
 
   // Rotated-price Stripe continuation omitting period bounds recovers capacity & keeps dates.
-  const recovered = await runRevenueCatWebhookWorkflow(
-    db,
-    {
-      app_user_id: user.userId,
-      event_timestamp_ms: now.getTime() + 1_000,
-      id: crypto.randomUUID(),
-      original_transaction_id: subId,
-      store: "STRIPE",
-      transaction_id: itemId,
-      type: "UNCANCELLATION",
-    },
-    new Date(now.getTime() + 1_000),
-    rotatedStripeDeps,
-  );
-  expect(recovered).toEqual({
+  expect(
+    await runRevenueCatWebhookWorkflow(
+      db,
+      {
+        app_user_id: user.userId,
+        event_timestamp_ms: now.getTime() + 1_000,
+        id: crypto.randomUUID(),
+        original_transaction_id: subId,
+        store: "STRIPE",
+        transaction_id: itemId,
+        type: "UNCANCELLATION",
+      },
+      new Date(now.getTime() + 1_000),
+      rotatedStripeDeps,
+    ),
+  ).toEqual({
     billingStatus: "active",
     organizationId,
     status: "applied",
   });
-  const [afterRecover] = await db
-    .select({
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
-      seatCount: organizationBilling.seatCount,
-      seatPeriodKey: organizationBilling.seatPeriodKey,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
+  const afterRecover = await readOrganizationBillingColumns(organizationId);
   expect(afterRecover?.seatCount).toBe(5);
   expect(afterRecover?.seatPeriodKey).not.toBeNull();
   expect(afterRecover?.currentPeriodStartsAt?.getTime()).toBe(

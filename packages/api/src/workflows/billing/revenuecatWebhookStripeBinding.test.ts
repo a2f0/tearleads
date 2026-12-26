@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { registerBillingOrg } from "../../../test/helpers/billing/billingRouteFixtures";
+import { readWebhookEventOutcome } from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import {
-  organizationBilling,
-  organizationBillingStripeSeats,
-  revenuecatWebhookEvents,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
+  expectRevenueCatErrorAlert,
+  readOrganizationBillingColumns,
+  seedMinimalStripeSeatRow,
+} from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import {
   createActiveBillingRow,
   expectWebhookEventUnclaimed,
@@ -14,7 +15,6 @@ import {
   replaceStripeSeatBinding,
   seedStripeBillingAndSeats,
 } from "../../../test/helpers/billingWorkflowFixtures";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
   addSyntheticEffectiveOrganizationMembers,
   revenuecatPurchaseEvent,
@@ -38,26 +38,51 @@ async function expectLockedRetry(
   await expectWebhookEventUnclaimed(eventId);
 }
 
+function stripeWebhookEvent(input: {
+  readonly appUserId?: string;
+  readonly eventId?: string;
+  readonly expirationAtMs?: number;
+  readonly metadata?: Record<string, string>;
+  readonly orgIdAttribute?: string;
+  readonly originalTransactionId: string;
+  readonly productId?: string;
+  readonly type: "EXPIRATION" | "INITIAL_PURCHASE" | "RENEWAL";
+}) {
+  return {
+    app_user_id: input.appUserId ?? crypto.randomUUID(),
+    ...(input.type === "EXPIRATION" ? {} : { entitlement_ids: ["sync"] }),
+    event_timestamp_ms: Date.now(),
+    ...(input.expirationAtMs !== undefined
+      ? { expiration_at_ms: input.expirationAtMs }
+      : {}),
+    id: input.eventId ?? crypto.randomUUID(),
+    ...(input.metadata ? { metadata: input.metadata } : {}),
+    original_transaction_id: input.originalTransactionId,
+    ...(input.productId ? { product_id: input.productId } : {}),
+    store: "STRIPE",
+    ...(input.orgIdAttribute
+      ? { subscriber_attributes: { orgId: { value: input.orgIdAttribute } } }
+      : {}),
+    type: input.type,
+  };
+}
+
 test("a Stripe si_ event uses its durable binding, not mutable orgId", async () => {
   const boundOrganizationId = await createActiveBillingRow();
   const mutableOrganizationId = await createActiveBillingRow();
-  await db.insert(organizationBillingStripeSeats).values({
-    organizationId: boundOrganizationId,
+  await seedMinimalStripeSeatRow(boundOrganizationId, {
     subscriptionId: "sub_bound",
     subscriptionItemId: "si_bound",
   });
 
-  const outcome = await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: crypto.randomUUID(),
-    event_timestamp_ms: Date.now(),
-    id: crypto.randomUUID(),
-    original_transaction_id: "si_bound",
-    store: "STRIPE",
-    subscriber_attributes: {
-      orgId: { value: mutableOrganizationId },
-    },
-    type: "EXPIRATION",
-  });
+  const outcome = await runRevenueCatWebhookWorkflow(
+    db,
+    stripeWebhookEvent({
+      orgIdAttribute: mutableOrganizationId,
+      originalTransactionId: "si_bound",
+      type: "EXPIRATION",
+    }),
+  );
 
   expect(outcome).toEqual({
     billingStatus: "disabled",
@@ -75,8 +100,7 @@ test("exact provider lookup cannot override a newer outbox subscription", async 
     providerSubscriptionId: "sub_new_provider",
   });
   const eventId = crypto.randomUUID();
-  await db.insert(organizationBillingStripeSeats).values({
-    organizationId,
+  await seedMinimalStripeSeatRow(organizationId, {
     subscriptionId: "sub_new_provider",
     subscriptionItemId: "si_new_provider",
   });
@@ -99,14 +123,12 @@ test("exact provider lookup cannot override a newer outbox subscription", async 
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: appUserId,
-      event_timestamp_ms: Date.now(),
-      id: eventId,
-      original_transaction_id: "sub_old_provider",
-      store: "STRIPE",
+    stripeWebhookEvent({
+      appUserId,
+      eventId,
+      originalTransactionId: "sub_old_provider",
       type: "EXPIRATION",
-    },
+    }),
     new Date(),
     {
       stripe: {
@@ -127,18 +149,16 @@ test("unsafe Stripe si_ metadata never falls back to mutable orgId", async () =>
   const mutableOrganizationId = await createActiveBillingRow();
   const eventId = crypto.randomUUID();
 
-  const outcome = await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: crypto.randomUUID(),
-    event_timestamp_ms: Date.now(),
-    id: eventId,
-    metadata: { orgId: "not-a-uuid" },
-    original_transaction_id: "si_unresolved",
-    store: "STRIPE",
-    subscriber_attributes: {
-      orgId: { value: mutableOrganizationId },
-    },
-    type: "EXPIRATION",
-  });
+  const outcome = await runRevenueCatWebhookWorkflow(
+    db,
+    stripeWebhookEvent({
+      eventId,
+      metadata: { orgId: "not-a-uuid" },
+      orgIdAttribute: mutableOrganizationId,
+      originalTransactionId: "si_unresolved",
+      type: "EXPIRATION",
+    }),
+  );
 
   expect(outcome).toEqual({
     reason: "Stripe subscription lookup failed for a Stripe-store event",
@@ -151,24 +171,20 @@ test("unsafe Stripe si_ metadata never falls back to mutable orgId", async () =>
 test("an exact durable binding is authoritative over stale metadata", async () => {
   const boundOrganizationId = await createActiveBillingRow();
   const metadataOrganizationId = await createActiveBillingRow();
-  await db.insert(organizationBillingStripeSeats).values({
-    organizationId: boundOrganizationId,
+  await seedMinimalStripeSeatRow(boundOrganizationId, {
     subscriptionId: "sub_metadata_mismatch",
     subscriptionItemId: "si_metadata_mismatch",
   });
 
-  const outcome = await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: crypto.randomUUID(),
-    event_timestamp_ms: Date.now(),
-    id: crypto.randomUUID(),
-    metadata: { orgId: metadataOrganizationId },
-    original_transaction_id: "si_metadata_mismatch",
-    store: "STRIPE",
-    subscriber_attributes: {
-      orgId: { value: boundOrganizationId },
-    },
-    type: "EXPIRATION",
-  });
+  const outcome = await runRevenueCatWebhookWorkflow(
+    db,
+    stripeWebhookEvent({
+      metadata: { orgId: metadataOrganizationId },
+      orgIdAttribute: boundOrganizationId,
+      originalTransactionId: "si_metadata_mismatch",
+      type: "EXPIRATION",
+    }),
+  );
 
   expect(outcome).toEqual({
     billingStatus: "disabled",
@@ -180,8 +196,7 @@ test("an exact durable binding is authoritative over stale metadata", async () =
 });
 
 test("a promotional grant preserves a live Stripe seat binding", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   const eventNow = new Date("2099-01-01T00:00:00.000Z");
   await replaceStripeSeatBinding(organizationId, {
     nextAttemptAt: eventNow,
@@ -205,14 +220,7 @@ test("a promotional grant preserves a live Stripe seat binding", async () => {
   );
 
   expect(outcome).toMatchObject({ organizationId, status: "applied" });
-  const [binding] = await db
-    .select({
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-      subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-    })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  expect(binding).toEqual({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     subscriptionId: "sub_still_live",
     subscriptionItemId: "si_still_live",
   });
@@ -227,18 +235,17 @@ test("an si_-only event with metadata no longer binds an organization", async ()
   const mutableOrganizationId = await createActiveBillingRow();
   const eventId = crypto.randomUUID();
 
-  const outcome = await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: appUserId,
-    event_timestamp_ms: Date.now(),
-    id: eventId,
-    metadata: { orgId: metadataOrganizationId },
-    original_transaction_id: "si_no_longer_resolved",
-    store: "STRIPE",
-    subscriber_attributes: {
-      orgId: { value: mutableOrganizationId },
-    },
-    type: "EXPIRATION",
-  });
+  const outcome = await runRevenueCatWebhookWorkflow(
+    db,
+    stripeWebhookEvent({
+      appUserId,
+      eventId,
+      metadata: { orgId: metadataOrganizationId },
+      orgIdAttribute: mutableOrganizationId,
+      originalTransactionId: "si_no_longer_resolved",
+      type: "EXPIRATION",
+    }),
+  );
 
   // Post-greenfield there is no metadata-only Stripe resolution: an event
   // whose only identifier is an si_ item must attribute through Stripe
@@ -254,8 +261,7 @@ test("an si_-only event with metadata no longer binds an organization", async ()
 });
 
 test("a Stripe renewal applies while its asynchronous tier update lags the roster", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   await addSyntheticEffectiveOrganizationMembers({
     actor: admin,
     count: 5,
@@ -282,17 +288,13 @@ test("a Stripe renewal applies while its asynchronous tier update lags the roste
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: admin.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: Date.now(),
-      expiration_at_ms: expirationAtMs,
-      id: crypto.randomUUID(),
-      original_transaction_id: "sub_outgrown",
-      product_id: "prod_sync",
-      store: "STRIPE",
+    stripeWebhookEvent({
+      appUserId: admin.userId,
+      expirationAtMs,
+      originalTransactionId: "sub_outgrown",
+      productId: "prod_sync",
       type: "RENEWAL",
-    },
+    }),
     new Date(),
     {
       stripe: {
@@ -309,50 +311,41 @@ test("a Stripe renewal applies while its asynchronous tier update lags the roste
     organizationId,
     status: "applied",
   });
-  const [billing] = await db
-    .select({ currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  expect(billing?.currentPeriodEndsAt?.getTime()).toBe(expirationAtMs);
+  expect(
+    (
+      await readOrganizationBillingColumns(organizationId)
+    )?.currentPeriodEndsAt?.getTime(),
+  ).toBe(expirationAtMs);
 });
 
 test("a new unknown Stripe price retries with an operator alert", async () => {
   const organizationId = await createActiveBillingRow();
   const eventId = crypto.randomUUID();
-  await db.insert(organizationBillingStripeSeats).values({
-    organizationId,
+  await seedMinimalStripeSeatRow(organizationId, {
     priceId: "price_unknown",
     subscriptionId: "sub_unknown_price",
     subscriptionItemId: "si_unknown_price",
   });
 
-  await withMutedConsoleError(async (errorSpy) => {
-    const outcome = await runRevenueCatWebhookWorkflow(db, {
-      app_user_id: crypto.randomUUID(),
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: Date.now(),
-      expiration_at_ms: Date.now() + THIRTY_DAYS_MS,
-      id: eventId,
-      original_transaction_id: "sub_unknown_price",
-      product_id: "prod_sync",
-      store: "STRIPE",
+  await expectRevenueCatErrorAlert(
+    stripeWebhookEvent({
+      eventId,
+      expirationAtMs: Date.now() + THIRTY_DAYS_MS,
+      originalTransactionId: "sub_unknown_price",
+      productId: "prod_sync",
       type: "RENEWAL",
-    });
-
-    expect(outcome).toEqual({
+    }),
+    {
       reason: "Stripe subscription tier could not be resolved",
       status: "retry",
-    });
-    expect(errorSpy).toHaveBeenCalledWith(
-      `RevenueCat paid grant ${eventId} was not applied: Stripe subscription tier could not be resolved`,
-    );
-  });
+    },
+    `RevenueCat paid grant ${eventId} was not applied: Stripe subscription tier could not be resolved`,
+  );
   await expectWebhookEventUnclaimed(eventId);
 });
 
 test("an oversized Stripe grant renews while bounding assignments", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   await addSyntheticEffectiveOrganizationMembers({
     actor: admin,
     count: 10,
@@ -378,17 +371,14 @@ test("an oversized Stripe grant renews while bounding assignments", async () => 
   await withMutedConsoleError(async (errorSpy) => {
     const outcome = await runRevenueCatWebhookWorkflow(
       db,
-      {
-        app_user_id: admin.userId,
-        entitlement_ids: ["sync"],
-        event_timestamp_ms: Date.now(),
-        expiration_at_ms: Date.now() + THIRTY_DAYS_MS,
-        id: eventId,
-        original_transaction_id: "sub_oversized",
-        product_id: "prod_sync",
-        store: "STRIPE",
+      stripeWebhookEvent({
+        appUserId: admin.userId,
+        eventId,
+        expirationAtMs: Date.now() + THIRTY_DAYS_MS,
+        originalTransactionId: "sub_oversized",
+        productId: "prod_sync",
         type: "INITIAL_PURCHASE",
-      },
+      }),
       new Date(),
       {
         stripe: {
@@ -407,11 +397,7 @@ test("an oversized Stripe grant renews while bounding assignments", async () => 
     });
     expect(errorSpy).not.toHaveBeenCalled();
   });
-  const [claimed] = await db
-    .select({ id: revenuecatWebhookEvents.id })
-    .from(revenuecatWebhookEvents)
-    .where(eq(revenuecatWebhookEvents.eventId, eventId));
-  expect(claimed).toBeDefined();
+  expect(await readWebhookEventOutcome(eventId)).toBeDefined();
   expect(await readBillingStatusValue(organizationId)).toBe("active");
   expect(
     await loadOrganizationBillingSeatUsage({
