@@ -16,6 +16,10 @@ import {
   OrganizationPrincipalPolicyRequestSchema,
   VerifyRequestSchema,
 } from "./index";
+import {
+  createPrincipalPolicyRequest,
+  expectRejectedMutations,
+} from "./requestTestFixtures";
 
 const VALID_FINGERPRINT = "a".repeat(64);
 const signatureBytes = (length: number) =>
@@ -24,43 +28,24 @@ const VALID_SIGNATURE = signatureBytes(ML_DSA87_SIGNATURE_BYTES).toString(
   "base64",
 );
 
-test("isUpdateOrganizationRosterEntryRequest", () => {
-  expect(
-    isUpdateOrganizationRosterEntryRequest({
-      profileDocumentId: "550e8400-e29b-41d4-a716-446655440001",
-    }),
-  ).toBe(true);
-  expect(
-    isUpdateOrganizationRosterEntryRequest({
-      profileDocumentId: null,
-    }),
-  ).toBe(true);
-  expect(
-    isUpdateOrganizationRosterEntryRequest({
-      profileDocumentId: "not-a-uuid",
-    }),
-  ).toBe(false);
-  expect(isUpdateOrganizationRosterEntryRequest({})).toBe(false);
-});
-
-test("isUpdateOrganizationProfileRequest", () => {
-  expect(
-    isUpdateOrganizationProfileRequest({
-      profileDocumentId: "550e8400-e29b-41d4-a716-446655440001",
-    }),
-  ).toBe(true);
-  expect(
-    isUpdateOrganizationProfileRequest({
-      profileDocumentId: null,
-    }),
-  ).toBe(true);
-  expect(
-    isUpdateOrganizationProfileRequest({
-      profileDocumentId: "not-a-uuid",
-    }),
-  ).toBe(false);
-  expect(isUpdateOrganizationProfileRequest({})).toBe(false);
-});
+for (const [name, guard] of [
+  [
+    "isUpdateOrganizationRosterEntryRequest",
+    isUpdateOrganizationRosterEntryRequest,
+  ],
+  ["isUpdateOrganizationProfileRequest", isUpdateOrganizationProfileRequest],
+] as const) {
+  test(name, () => {
+    expect(
+      guard({
+        profileDocumentId: "550e8400-e29b-41d4-a716-446655440001",
+      }),
+    ).toBe(true);
+    expect(guard({ profileDocumentId: null })).toBe(true);
+    expect(guard({ profileDocumentId: "not-a-uuid" })).toBe(false);
+    expect(guard({})).toBe(false);
+  });
+}
 
 test("isChallengeRequest", () => {
   const request = { fingerprint: VALID_FINGERPRINT, extension: true };
@@ -161,52 +146,7 @@ test("isInitiateMultipartBlobStageRequest", () => {
 });
 
 test("isPutPrincipalPolicyRequest", () => {
-  const request = {
-    state: {
-      principalType: "group",
-      principalId: "550e8400-e29b-41d4-a716-446655440000",
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: "public-key",
-      keyFingerprint: "fingerprint",
-      grantCount: 0,
-      grantRoot: "grant-root",
-      membershipMode: "projection",
-      membershipRoot: "root",
-      memberEnvelopesRoot: "member-envelopes-root",
-      projectionRoot: "projection-root",
-      payloadCiphertextHash: "ciphertext-hash",
-      memberCount: 1,
-      externalAuthority: null,
-      signedAt: new Date().toISOString(),
-      signerDeviceId: "root",
-      signerUserId: "550e8400-e29b-41d4-a716-446655440001",
-      signerUserKeyFingerprint: "policy-key-fingerprint-1",
-      signature: "signature",
-    },
-    encryptedPayload: {
-      ciphertext: "ciphertext",
-    },
-    projection: [
-      {
-        identityBundleFingerprint: "a".repeat(64),
-        userId: "550e8400-e29b-41d4-a716-446655440001",
-        role: "member",
-      },
-    ],
-    grants: [],
-    memberEnvelopes: [
-      {
-        userId: "550e8400-e29b-41d4-a716-446655440001",
-        userDeviceStateHash: "b".repeat(64),
-        userKeyEpoch: 1,
-        memberKeyFingerprint: "fingerprint",
-        kemCipherText: "cipher",
-        wrappedKey: "wrapped",
-      },
-    ],
-  };
+  const request = createPrincipalPolicyRequest();
 
   expect(isPutPrincipalPolicyRequest(request)).toBe(true);
   expect(
@@ -229,45 +169,17 @@ test("isPutPrincipalPolicyRequest", () => {
       ? []
       : organizationMutation.error.issues.map((issue) => issue.message),
   ).toContain("array exceeds 0 items");
-  expect(
-    isPutPrincipalPolicyRequest({
-      ...request,
-      containerMutations: [{ event: null }],
-    }),
-  ).toBe(false);
-  expect(
-    isPutPrincipalPolicyRequest({
-      ...request,
-      state: { ...request.state, principalType: "team" },
-    }),
-  ).toBe(false);
-  expect(
-    isPutPrincipalPolicyRequest({
-      ...request,
-      memberEnvelopes: [
-        {
-          ...request.memberEnvelopes[0],
-          userId: 42,
-        },
-      ],
-    }),
-  ).toBe(false);
-  expect(
-    isPutPrincipalPolicyRequest({ ...request, memberEnvelopes: undefined }),
-  ).toBe(false);
-  for (const signedAt of [
-    "2026-09-12T00:00:00Z",
-    "0050-01-01T00:00:00.000Z",
-    "+010000-01-01T00:00:00.000Z",
-  ]) {
-    expect(
-      isPutPrincipalPolicyRequest({
-        ...request,
-        state: { ...request.state, signedAt },
-      }),
-    ).toBe(false);
-  }
-  expect(isPutPrincipalPolicyRequest(null)).toBe(false);
+  expectRejectedMutations(isPutPrincipalPolicyRequest, request, [
+    { containerMutations: [{ event: null }] },
+    { state: { ...request.state, principalType: "team" } },
+    { memberEnvelopes: [{ ...request.memberEnvelopes[0], userId: 42 }] },
+    { memberEnvelopes: undefined },
+    ...[
+      "2026-09-12T00:00:00Z",
+      "0050-01-01T00:00:00.000Z",
+      "+010000-01-01T00:00:00.000Z",
+    ].map((signedAt) => ({ state: { ...request.state, signedAt } })),
+  ]);
 });
 
 test("isCreateOrganizationGroupRequest", () => {
@@ -275,69 +187,19 @@ test("isCreateOrganizationGroupRequest", () => {
   const groupId = "550e8400-e29b-41d4-a716-446655440002";
   const request = {
     groupId,
-    initialGroupPolicy: {
-      state: {
-        principalType: "group",
-        principalId: groupId,
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: "public-key",
-        keyFingerprint: "fingerprint",
-        grantCount: 0,
-        grantRoot: "grant-root",
-        membershipMode: "projection",
-        membershipRoot: "root",
-        memberEnvelopesRoot: "member-envelopes-root",
-        projectionRoot: "projection-root",
-        payloadCiphertextHash: "ciphertext-hash",
-        memberCount: 1,
-        externalAuthority: null,
-        signedAt: new Date().toISOString(),
-        signerDeviceId: "root",
-        signerUserId: userId,
-        signerUserKeyFingerprint: "policy-key-fingerprint-1",
-        signature: "signature",
-      },
-      encryptedPayload: {
-        ciphertext: "ciphertext",
-      },
-      projection: [
-        {
-          identityBundleFingerprint: "a".repeat(64),
-          userId: userId,
-          role: "admin",
-        },
-      ],
-      grants: [],
-      memberEnvelopes: [
-        {
-          userId: userId,
-          userDeviceStateHash: "b".repeat(64),
-          userKeyEpoch: 1,
-          memberKeyFingerprint: "fingerprint",
-          kemCipherText: "cipher",
-          wrappedKey: "wrapped",
-        },
-      ],
-    },
+    initialGroupPolicy: createPrincipalPolicyRequest({
+      principalId: groupId,
+      principalType: "group",
+      role: "admin",
+      signerUserId: userId,
+    }),
   };
 
   expect(isCreateOrganizationGroupRequest(request)).toBe(true);
-  expect(isCreateOrganizationGroupRequest({ ...request, name: "" })).toBe(
-    false,
-  );
-  expect(isCreateOrganizationGroupRequest({ ...request, name: "   " })).toBe(
-    false,
-  );
-  expect(isCreateOrganizationGroupRequest({ ...request, groupId: "bad" })).toBe(
-    false,
-  );
-  expect(
-    isCreateOrganizationGroupRequest({
-      ...request,
-      groupId: groupId.toUpperCase(),
-    }),
-  ).toBe(false);
-  expect(isCreateOrganizationGroupRequest(null)).toBe(false);
+  expectRejectedMutations(isCreateOrganizationGroupRequest, request, [
+    { name: "" },
+    { name: "   " },
+    { groupId: "bad" },
+    { groupId: groupId.toUpperCase() },
+  ]);
 });

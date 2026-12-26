@@ -204,7 +204,7 @@
     "packages/test-utils/src": 186,
     "packages/validators/src": 225,
     "packages/validators/src/operation": 1679,
-    "packages/validators/src/request": 813,
+    "packages/validators/src/request": 426,
     "packages/validators/src/response": 1118,
     "packages/validators/src/schemaDescriptions": 1628,
     "packages/validators/src/util": 126,
