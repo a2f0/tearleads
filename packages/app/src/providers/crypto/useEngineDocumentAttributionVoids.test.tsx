@@ -43,7 +43,7 @@ const TEST_FP_FORGER = "b".repeat(64);
 
 afterEach(() => {
   cleanup();
-  for (const restore of restores.splice(0)) restore();
+  while (restores.length > 0) restores.pop()?.();
 });
 
 function setupAttributionHarness() {
@@ -438,21 +438,24 @@ test("engineHost snapshot gating fails closed while opening or mismatched and re
   expect(seenPaths).toEqual([]);
   expect(latestWriter).toBeNull();
 
+  const switchReadyHost = (
+    dbName: string,
+    generation: number,
+    signingFingerprint: string,
+  ) => {
+    engineHostSpy.mockReturnValue(
+      createReadyEngineHost({ client, dbName, generation, signingFingerprint }),
+    );
+    view.rerender(
+      <TearleadsProvider>
+        <HostShell dbId={dbName} dbStatus="ready" />
+      </TearleadsProvider>,
+    );
+  };
+
   // 2. Engine ready for a different identity: resolveReadyEngineClientForIdentity
   // returns null, so even with dbStatus="ready" reads fail closed and hooks stay idle.
-  engineHostSpy.mockReturnValue(
-    createReadyEngineHost({
-      client,
-      dbName: otherDbName,
-      generation: 1,
-      signingFingerprint: TEST_FP_FORGER,
-    }),
-  );
-  view.rerender(
-    <TearleadsProvider>
-      <HostShell dbId={otherDbName} dbStatus="ready" />
-    </TearleadsProvider>,
-  );
+  switchReadyHost(otherDbName, 1, TEST_FP_FORGER);
   expect(
     await tearleads.containerContents.loadDocumentEditAttribution(TEST_DOC_ID),
   ).toBeNull();
@@ -461,19 +464,7 @@ test("engineHost snapshot gating fails closed while opening or mismatched and re
 
   // 3. Engine becomes ready for Alice without rotating domainScope or cycling sync:
   // both row writers and attribution ranges automatically recover with void filtering.
-  engineHostSpy.mockReturnValue(
-    createReadyEngineHost({
-      client,
-      dbName: aliceDbName,
-      generation: 2,
-      signingFingerprint: aliceFp,
-    }),
-  );
-  view.rerender(
-    <TearleadsProvider>
-      <HostShell dbId={aliceDbName} dbStatus="ready" />
-    </TearleadsProvider>,
-  );
+  switchReadyHost(aliceDbName, 2, aliceFp);
 
   await waitFor(() => {
     expect(latestWriter).toBe(TEST_USER_ALICE);

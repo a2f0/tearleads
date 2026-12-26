@@ -1,49 +1,29 @@
 import { expect, test } from "bun:test";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
-import { encryptLocalIdentityPayload } from "../identity/localIdentityPackageCrypto";
-import { localIdentityScope } from "../local-keyring/localKeyringScopes";
 import {
-  type LocalCryptoSessionPersistence,
-  localCryptoSessionStorageKey,
+  createCryptoSessionPersistenceFixture,
+  createPersistedCryptoSessionContext,
+} from "../../../test/helpers/providers/cryptoSessionTestFixtures";
+import { encryptLocalIdentityPayload } from "../identity/localIdentityPackageCrypto";
+import {
   persistableCryptoSessionContext,
   persistCryptoSession,
   restorePersistedCryptoSession,
   restoreReloadCryptoSessionContext,
 } from "./localCryptoSessionPersistence";
 
-async function persistenceFixture() {
-  const namespace = `session-pending-signin-${crypto.randomUUID()}`;
-  const signingFingerprint = "b".repeat(64);
-  const keyring = createSharedMemoryLocalKeyringFactory()();
-  const scope = localIdentityScope(namespace);
-  (await keyring.getOrCreateSession(scope)).dispose();
-  const values = new Map<string, string>();
-  const localPersistence: LocalCryptoSessionPersistence = {
-    keyring,
-    scope,
-    storage: {
-      getItem: (key) => values.get(key) ?? null,
-      removeItem: (key) => {
-        values.delete(key);
-      },
-      setItem: (key, value) => {
-        values.set(key, value);
-      },
-    },
-    storageKey: localCryptoSessionStorageKey(namespace, signingFingerprint),
-  };
-  return { keyring, localPersistence, scope, signingFingerprint, values };
+function persistenceFixture() {
+  return createCryptoSessionPersistenceFixture({
+    namespacePrefix: "session-pending-signin",
+    signingFingerprint: "b".repeat(64),
+  });
 }
 
 test("pendingInitialSignIn survives encrypted persistence alongside root acknowledgements", async () => {
   const { localPersistence, signingFingerprint } = await persistenceFixture();
-  const context = {
+  const context = createPersistedCryptoSessionContext({
     authToken: null,
     containerId: "root-1",
-    defaultOrganizationId: "org-1",
     isAuthenticated: false,
-    isRoot: false,
-    organizationId: "org-1",
     pendingInitialSignIn: true,
     rootAcknowledgments: [
       {
@@ -53,9 +33,7 @@ test("pendingInitialSignIn survives encrypted persistence alongside root acknowl
         userId: "user-1",
       },
     ],
-    twoFactorDeviceToken: null,
-    userId: "user-1",
-  };
+  });
 
   expect(
     await persistCryptoSession({
@@ -85,8 +63,7 @@ test("legacy v1 session records without pendingInitialSignIn restore cleanly as 
       userId: "user-1",
     },
   ];
-  try {
-    // Signed-out legacy record (explicit logout before this field existed).
+  const writeRawAndRestore = async (overrides: Record<string, unknown>) => {
     values.set(
       localPersistence.storageKey,
       await encryptLocalIdentityPayload({
@@ -102,58 +79,39 @@ test("legacy v1 session records without pendingInitialSignIn restore cleanly as 
           rootAcknowledgments,
           signingFingerprint,
           storedAt: new Date().toISOString(),
-          twoFactorDeviceToken: "device-1",
-          userId: "user-1",
-          version: 1,
-        },
-      }),
-    );
-    expect(
-      await restorePersistedCryptoSession({
-        localPersistence,
-        signingFingerprint,
-      }),
-    ).toEqual({
-      authToken: null,
-      containerId: "root-1",
-      defaultOrganizationId: "org-1",
-      isAuthenticated: false,
-      isRoot: false,
-      organizationId: "org-1",
-      pendingInitialSignIn: false,
-      rootAcknowledgments,
-      twoFactorDeviceToken: "device-1",
-      userId: "user-1",
-    });
-
-    // An authenticated record carrying a stale pendingInitialSignIn normalizes
-    // to false rather than discarding the stored session.
-    values.set(
-      localPersistence.storageKey,
-      await encryptLocalIdentityPayload({
-        identityPersistenceKey: session.identityPersistenceKey,
-        payload: {
-          authToken: "token-1",
-          containerId: "root-1",
-          defaultOrganizationId: "org-1",
-          format: "tearleads.app.crypto-session",
-          isAuthenticated: true,
-          isRoot: false,
-          organizationId: "org-1",
-          pendingInitialSignIn: true,
-          rootAcknowledgments,
-          signingFingerprint,
-          storedAt: new Date().toISOString(),
           twoFactorDeviceToken: null,
           userId: "user-1",
           version: 1,
+          ...overrides,
         },
       }),
     );
+    return restorePersistedCryptoSession({
+      localPersistence,
+      signingFingerprint,
+    });
+  };
+  try {
+    // Signed-out legacy record (explicit logout before this field existed).
     expect(
-      await restorePersistedCryptoSession({
-        localPersistence,
-        signingFingerprint,
+      await writeRawAndRestore({ twoFactorDeviceToken: "device-1" }),
+    ).toEqual(
+      createPersistedCryptoSessionContext({
+        authToken: null,
+        containerId: "root-1",
+        isAuthenticated: false,
+        rootAcknowledgments,
+        twoFactorDeviceToken: "device-1",
+      }),
+    );
+
+    // An authenticated record carrying a stale pendingInitialSignIn normalizes
+    // to false rather than discarding the stored session.
+    expect(
+      await writeRawAndRestore({
+        authToken: "token-1",
+        isAuthenticated: true,
+        pendingInitialSignIn: true,
       }),
     ).toMatchObject({
       authToken: "token-1",
@@ -163,33 +121,8 @@ test("legacy v1 session records without pendingInitialSignIn restore cleanly as 
     });
 
     // A non-boolean pendingInitialSignIn is rejected as malformed.
-    values.set(
-      localPersistence.storageKey,
-      await encryptLocalIdentityPayload({
-        identityPersistenceKey: session.identityPersistenceKey,
-        payload: {
-          authToken: null,
-          containerId: "root-1",
-          defaultOrganizationId: "org-1",
-          format: "tearleads.app.crypto-session",
-          isAuthenticated: false,
-          isRoot: false,
-          organizationId: "org-1",
-          pendingInitialSignIn: "yes",
-          rootAcknowledgments,
-          signingFingerprint,
-          storedAt: new Date().toISOString(),
-          twoFactorDeviceToken: null,
-          userId: "user-1",
-          version: 1,
-        },
-      }),
-    );
     expect(
-      await restorePersistedCryptoSession({
-        localPersistence,
-        signingFingerprint,
-      }),
+      await writeRawAndRestore({ pendingInitialSignIn: "yes" }),
     ).toBeNull();
   } finally {
     session.dispose();
@@ -197,18 +130,13 @@ test("legacy v1 session records without pendingInitialSignIn restore cleanly as 
 });
 
 test("persistable and restore-reload helpers clear pendingInitialSignIn when invalid or restoring a backup", () => {
-  const base = {
+  const base = createPersistedCryptoSessionContext({
     authToken: null,
     containerId: "root-1",
-    defaultOrganizationId: "org-1",
     isAuthenticated: false,
-    isRoot: false,
-    organizationId: "org-1",
     pendingInitialSignIn: true,
-    rootAcknowledgments: [],
     twoFactorDeviceToken: "device-1",
-    userId: "user-1",
-  };
+  });
 
   expect(persistableCryptoSessionContext(base, false)).toMatchObject({
     pendingInitialSignIn: false,

@@ -6,6 +6,7 @@ import {
   SEED_FAILURE_REASONS,
   SEED_RUN_PHASES,
   SEED_RUN_TRACE_PATTERN,
+  type SeedFailureReason,
 } from "./seedRunTrace";
 
 test("every emitted seed trace line matches the clipboard-safe pattern", () => {
@@ -74,72 +75,60 @@ test("every emitted seed trace line matches the clipboard-safe pattern", () => {
 });
 
 test("classifySeedFailureReason maps known messages without leaking filenames or free text", () => {
-  expect(classifySeedFailureReason(createSeedAbortError())).toBe("aborted");
-  expect(
-    classifySeedFailureReason(
+  const cases: ReadonlyArray<readonly [unknown, SeedFailureReason]> = [
+    [createSeedAbortError(), "aborted"],
+    [
       new Error(
         "Could not upload seed attachment: household-refrigerator.jpg. Run seed again to resume.",
       ),
-    ),
-  ).toBe("attachment-upload");
-  expect(
-    classifySeedFailureReason(
+      "attachment-upload",
+    ],
+    [
       new Error(
         "The attachment changed during upload: household-refrigerator.jpg. Run seed again to resume.",
       ),
-    ),
-  ).toBe("attachment-changed");
-  expect(
-    classifySeedFailureReason(
+      "attachment-changed",
+    ],
+    [
       new Error(
         "The API did not answer completely, so the result may be partial: POST /blobs/{blobId}/attachment-bindings failed 1 time(s)",
       ),
-    ),
-  ).toBe("api-failure");
-  expect(
-    classifySeedFailureReason(
+      "api-failure",
+    ],
+    [
       new Error("Seed requires the signed-in account's personal organization."),
-    ),
-  ).toBe("wrong-org");
-  expect(
-    classifySeedFailureReason(
-      new Error("Could not add Rosa Reyes to the roster."),
-    ),
-  ).toBe("roster");
-  expect(
-    classifySeedFailureReason(
-      new Error("rosa-reyes could not open family-plan."),
-    ),
-  ).toBe("member-edit");
-  expect(
-    classifySeedFailureReason(
-      new Error("The API did not register a seed account."),
-    ),
-  ).toBe("seed-account");
-  expect(
-    classifySeedFailureReason(
-      new Error("PRIVATE customer note exploded unexpectedly"),
-    ),
-  ).toBe("other");
-  expect(classifySeedFailureReason("not-an-error")).toBe("other");
+      "wrong-org",
+    ],
+    [new Error("Could not add Rosa Reyes to the roster."), "roster"],
+    [new Error("rosa-reyes could not open family-plan."), "member-edit"],
+    [new Error("The API did not register a seed account."), "seed-account"],
+    [new Error("PRIVATE customer note exploded unexpectedly"), "other"],
+    ["not-an-error", "other"],
+  ];
+
+  for (const [input, expected] of cases) {
+    expect(classifySeedFailureReason(input)).toBe(expected);
+  }
 });
 
 test("seed trace pattern is anchored and rejects untrusted tokens", () => {
   const rejected = [
-    "seed run=1 kind=continuity phase=started file=household-refrigerator.jpg",
     "PRIVATE seed run=1 kind=continuity phase=started",
-    "seed run=1 kind=continuity phase=household-refrigerator",
-    "seed run=1 kind=continuity result=failed reason=household-refrigerator durationMs=10",
-    "seed run=1 kind=continuity expected-failure reason=other",
-    "seed run=1 kind=other phase=started",
-    "seed run=1 kind=sync-refusals summary synced=1 purged=0 folders=0 shared=0 left=0",
-    "seed run=1 kind=continuity summary synced=1 purged=0 folders=0 shared=0 left=0 members=rosa additions=0",
-    "seed run=1 kind=sync-refusals summary remote=true fixtures=16",
-    "seed run=1 kind=disaster-recovery summary documents=4",
-    "seed run=1 kind=disaster-recovery summary documents=4 incidents=5 folder=Disaster",
+    ...[
+      "continuity phase=started file=household-refrigerator.jpg",
+      "continuity phase=household-refrigerator",
+      "continuity result=failed reason=household-refrigerator durationMs=10",
+      "continuity expected-failure reason=other",
+      "other phase=started",
+      "sync-refusals summary synced=1 purged=0 folders=0 shared=0 left=0",
+      "continuity summary synced=1 purged=0 folders=0 shared=0 left=0 members=rosa additions=0",
+      "sync-refusals summary remote=true fixtures=16",
+      "disaster-recovery summary documents=4",
+      "disaster-recovery summary documents=4 incidents=5 folder=Disaster",
+    ].map((suffix) => `seed run=1 kind=${suffix}`),
   ];
 
-  for (const line of rejected) {
-    expect(line).not.toMatch(SEED_RUN_TRACE_PATTERN);
-  }
+  expect(rejected.filter((line) => SEED_RUN_TRACE_PATTERN.test(line))).toEqual(
+    [],
+  );
 });

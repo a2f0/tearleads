@@ -1,13 +1,16 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { deriveContainerSystemSlot } from "@tearleads/client-sdk";
-import { deriveUserEncryptionKeyPair, sha256Hex } from "@tearleads/crypto";
+import { deriveUserEncryptionKeyPair } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, waitFor } from "@testing-library/react";
+import {
+  bootSeedRunnerEngineWithProbe,
+  createMinimalContinuityAssetMap,
+} from "../../../test/helpers/providers/seedRunnerTestFixtures";
 import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
 import { runBrowserSyncRefusalsSeed } from "./browserSyncRefusalsSeed";
-import { useSeedRunner } from "./SeedRunnerProvider";
 import { isSeedRunnerBusy } from "./seedRunnerMachine";
 
 afterEach(cleanup);
@@ -76,56 +79,10 @@ function runMinimalContinuitySeed(
   });
 }
 
-function createMinimalContinuityAssetMap(): ReadonlyMap<string, Uint8Array> {
-  const encoder = new TextEncoder();
-  const seedJson = JSON.stringify({
-    contacts: [],
-    files: [],
-    folders: [],
-    groups: [],
-    identitySeedPhrase:
-      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-    notes: [{ text: "Wave 8A Continuity Note\n\nSeeded via Rust WASM" }],
-    schemaVersion: 9,
-  });
-  const expectationsJson = JSON.stringify({ schemaVersion: 1 });
-  const seedBytes = encoder.encode(seedJson);
-  const expectationsBytes = encoder.encode(expectationsJson);
-  const manifestJson = JSON.stringify({
-    files: [
-      {
-        bytes: seedBytes.byteLength,
-        path: "tearleads/seed.json",
-        sha256: sha256Hex(seedBytes),
-      },
-      {
-        bytes: expectationsBytes.byteLength,
-        path: "tearleads/expectations.json",
-        sha256: sha256Hex(expectationsBytes),
-      },
-    ],
-  });
-  return new Map<string, Uint8Array>([
-    ["manifest.json", encoder.encode(manifestJson)],
-    ["tearleads/seed.json", seedBytes],
-    ["tearleads/expectations.json", expectationsBytes],
-  ]);
-}
-
 test("SeedRunnerProvider executes local Continuity + verification and local Sync Refusals via the real Rust engine when opted in", async () => {
-  const captured: { runner: ReturnType<typeof useSeedRunner> | null } = {
-    runner: null,
-  };
-
-  function Probe() {
-    captured.runner = useSeedRunner();
-    return null;
-  }
-
-  const booted = await bootRealEngineAppRuntime({
+  const { booted, captured } = await bootSeedRunnerEngineWithProbe({
     allowLocalSeeding: true,
     authenticated: false,
-    children: <Probe />,
     continuityAssetsUrl: "/continuity",
     runtimePeerSeed: "wave8a-seed-peer",
   });
@@ -224,19 +181,9 @@ test("SeedRunnerProvider executes local Continuity + verification and local Sync
 }, 25_000);
 
 test("SeedRunnerProvider fails closed when Rust engine is opened without allowLocalSeeding opt-in", async () => {
-  const captured: { runner: ReturnType<typeof useSeedRunner> | null } = {
-    runner: null,
-  };
-
-  function Probe() {
-    captured.runner = useSeedRunner();
-    return null;
-  }
-
-  const booted = await bootRealEngineAppRuntime({
+  const { booted, captured } = await bootSeedRunnerEngineWithProbe({
     allowLocalSeeding: false,
     authenticated: true,
-    children: <Probe />,
     continuityAssetsUrl: "/continuity",
     runtimePeerSeed: "wave8a-seed-denied-peer",
   });

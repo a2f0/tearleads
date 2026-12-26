@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
+  BOOTSTRAP_IDLE as idle,
+  BOOTSTRAP_RUN_A as RUN_A,
+  BOOTSTRAP_RUN_B as RUN_B,
+  BOOTSTRAP_READY as ready,
+  BOOTSTRAP_RERUNNING_A as rerunningA,
+  runSystemBootstrapEvents as run,
+  BOOTSTRAP_RUNNING_A as runningA,
+  BOOTSTRAP_WAITING as waiting,
+} from "../../../test/helpers/providers/systemBootstrapMachineFixtures";
+import {
   hasSystemBootstrapCompleted,
   initialSystemBootstrapState,
   type SystemBootstrapEvent,
@@ -7,46 +17,18 @@ import {
   transitionSystemBootstrap,
 } from "./systemBootstrapMachine";
 
-const RUN_A = { name: "run-a" };
-const RUN_B = { name: "run-b" };
 const ERROR = new Error("boom");
 
-const idle: SystemBootstrapState = { status: "idle" };
-const waiting: SystemBootstrapState = {
-  attempt: null,
-  hasCompleted: false,
-  status: "waiting",
-};
 const waitingDone: SystemBootstrapState = {
   attempt: null,
   hasCompleted: true,
   status: "waiting",
 };
-const runningA: SystemBootstrapState = {
-  wakePending: false,
-  hasCompleted: false,
-  run: RUN_A,
-  status: "running",
-};
-const rerunningA: SystemBootstrapState = {
-  wakePending: false,
-  hasCompleted: true,
-  run: RUN_A,
-  status: "running",
-};
-const ready: SystemBootstrapState = { status: "ready" };
 const failed: SystemBootstrapState = {
   error: ERROR,
   hasCompleted: false,
   status: "error",
 };
-
-function run(
-  state: SystemBootstrapState,
-  events: ReadonlyArray<SystemBootstrapEvent>,
-): SystemBootstrapState {
-  return events.reduce(transitionSystemBootstrap, state);
-}
 
 describe("system bootstrap transitions", () => {
   test.each<
