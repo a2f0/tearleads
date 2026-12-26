@@ -35,6 +35,7 @@ use super::{SyncError, validate_path_segment};
 struct HydrateWorkState {
     organization_id: String,
     slots: Vec<DocumentAttachmentSlotIntent>,
+    bindings: Vec<BlobAttachmentSummaryWire>,
     held: HeldSlots,
     pending_slots: VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)>,
 }
@@ -212,8 +213,10 @@ impl HydrateAttachmentsStep {
                     binding,
                 } => {
                     let raw = require_incoming_response(incoming.take(), "hydrate_download_desc")?;
+                    let resp = decode_step_json_response(raw)?;
+                    let desc = parse_download_descriptor(&resp, &binding.blob_id)?;
                     if let Some(req) =
-                        self.handle_download_descriptor(deps, state, slot, binding, raw)?
+                        self.start_or_skip_oversized_download(deps, desc, state, slot, binding)?
                     {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
@@ -264,16 +267,13 @@ impl HydrateAttachmentsStep {
             {
                 let mut fallback_desc = desc;
                 fallback_desc.source = super::attachments::BlobDownloadSourceWire::Api;
-                let (req, next_mode) =
-                    start_blob_download(deps, self.limits, &slot, &binding, &fallback_desc)?;
-                self.phase = HydratePhase::AwaitDownloadBytes {
+                return self.start_or_skip_oversized_download(
+                    deps,
+                    fallback_desc,
                     state,
                     slot,
                     binding,
-                    desc: fallback_desc,
-                    mode: next_mode,
-                };
-                return Ok(Some(req));
+                );
             }
             Err(err) if is_blob_bytes_missing_error(&err) => {
                 // Skip missing-bytes slot so healthy sibling attachments still
@@ -350,7 +350,13 @@ impl HydrateAttachmentsStep {
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let Some((slot, binding)) = state.pending_slots.pop_front() else {
             let msg = self.missing_blob_bytes_message.as_deref();
-            reconcile_missing_blob_failure(deps, &self.local_id, msg, &state.slots)?;
+            reconcile_missing_blob_failure(
+                deps,
+                &self.local_id,
+                msg,
+                &state.slots,
+                &state.bindings,
+            )?;
             return Ok(Some(SyncStepProgress::Done(())));
         };
         self.fetching_lost = state.held.lost.get(&slot.slot_id).cloned();
@@ -428,22 +434,21 @@ impl HydrateAttachmentsStep {
         self.phase = HydratePhase::DriveSlots(Box::new(HydrateWorkState {
             organization_id,
             slots,
+            bindings,
             held,
             pending_slots,
         }));
         Ok(())
     }
 
-    fn handle_download_descriptor<P: StepPorts>(
+    fn start_or_skip_oversized_download<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
+        desc: BlobDownloadDescriptorWire,
         state: Box<HydrateWorkState>,
         slot: DocumentAttachmentSlotIntent,
         binding: Box<BlobAttachmentSummaryWire>,
-        raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let resp = decode_step_json_response(raw)?;
-        let desc = parse_download_descriptor(&resp, &binding.blob_id)?;
         let (req, mode) = match start_blob_download(deps, self.limits, &slot, &binding, &desc) {
             Ok(started) => started,
             Err(SyncError::BlobExceedsHydrationLimit(_)) => {

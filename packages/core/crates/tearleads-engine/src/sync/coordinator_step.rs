@@ -24,7 +24,7 @@ use super::realtime::RealtimeEffects;
 
 /// The documents `d` whose edits may be sent. Those that were refused wait until a
 /// listing gives their user "write" again. It is unsigned, but this only asks.
-const MAY_BE_SENT: &str = "(COALESCE(d.sync_failure_code, '') = ''
+const MAY_BE_SENT: &str = "(COALESCE(d.sync_failure_code, '') IN ('', 'blob_bytes_missing')
                        OR (d.sync_failure_code = 'write_access_denied'
                            AND d.effective_access_level IN ('write', 'admin')))";
 

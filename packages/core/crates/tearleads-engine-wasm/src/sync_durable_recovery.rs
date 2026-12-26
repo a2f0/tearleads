@@ -27,7 +27,9 @@ const RECOVERY_SCAN_LIMIT: i64 = 256;
 
 /// Whether the last sync read the document, also if it could not send anything.
 fn may_be_read(failure: &DocumentSyncFailure) -> bool {
-    matches!(failure, DocumentSyncFailure::None) || failure.is_write_access_denied()
+    matches!(failure, DocumentSyncFailure::None)
+        || failure.is_write_access_denied()
+        || failure.is_blob_bytes_missing()
 }
 
 impl WasmSyncRuntime {

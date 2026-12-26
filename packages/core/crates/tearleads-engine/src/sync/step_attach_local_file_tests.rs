@@ -72,6 +72,7 @@ pub(super) fn local_key(bytes: &[u8]) -> String {
 pub(super) struct World {
     pub(super) db: NativeSqliteConnection,
     pub(super) blobs: MemoryBlobStore,
+    pub(super) download_limits: HydrateDownloadLimits,
     rng: TestRng,
     fx: AttachmentTestFixture,
     exec: DefaultSyncLaneExecutor,
@@ -92,6 +93,7 @@ impl World {
         Self {
             db,
             blobs: MemoryBlobStore::new(),
+            download_limits: HydrateDownloadLimits::default(),
             rng,
             fx,
             exec,
@@ -261,7 +263,7 @@ impl World {
             format!("loc-{name}"),
             format!("doc-{name}"),
             self.projection(name),
-            HydrateDownloadLimits::default(),
+            self.download_limits,
         );
         let mut held = HeldProjectionCitations::default();
         let mut deps = sec_deps(

@@ -11,7 +11,7 @@ use crate::crdt::document_shape::list_document_attachments;
 use super::SyncError;
 use super::attachments::{
     BlobAttachmentSummaryWire, DocumentAttachmentSlotIntent, holds_every_attachment,
-    holds_every_slot_digest, missing_blob_binding_key,
+    missing_blob_binding_key,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::tail_settlement::reconstruct_document_from_storage;
@@ -103,17 +103,32 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
     local_id: &str,
     missing_message: Option<&str>,
     slots: &[DocumentAttachmentSlotIntent],
+    bindings: &[BlobAttachmentSummaryWire],
 ) -> Result<(), SyncError> {
     let app_kind = deps.exec.default_app_kind().to_owned();
-    if let Some(message) = missing_message {
+    let has_missing_binding = slots.iter().any(|slot| {
+        bindings
+            .iter()
+            .find(|b| b.slot_id == slot.slot_id)
+            .is_some_and(|binding| {
+                deps.exec
+                    .rejected_served_bindings_mut()
+                    .contains(&missing_blob_binding_key(
+                        &slot.slot_id,
+                        &binding.binding_id,
+                        &slot.content_sha256,
+                    ))
+            })
+    });
+    if has_missing_binding {
         let should_record = get_document(deps.storage, &app_kind, local_id)?.is_some_and(|doc| {
             matches!(doc.sync_failure, DocumentSyncFailure::None)
-                || doc.sync_failure.is_blob_bytes_missing()
+                || (missing_message.is_some() && doc.sync_failure.is_blob_bytes_missing())
         });
         if should_record {
             let failure = DocumentSyncFailure::Failed {
                 code: Some(BLOB_BYTES_MISSING_REFUSAL_CODE.to_owned()),
-                message: message.to_owned(),
+                message: missing_message.unwrap_or("Blob bytes not found").to_owned(),
                 attempted_at: deps.env.now_iso.to_owned(),
             };
             let _ = set_document_sync_failure(
@@ -126,15 +141,6 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
         }
         return Ok(());
     }
-    if holds_every_slot_digest(
-        deps.storage,
-        deps.blob_store.as_deref_mut(),
-        local_id,
-        slots
-            .iter()
-            .map(|s| (s.slot_id.as_str(), s.content_sha256.as_str())),
-    )? {
-        clear_blob_bytes_missing_if_set(deps, local_id)?;
-    }
+    clear_blob_bytes_missing_if_set(deps, local_id)?;
     Ok(())
 }
