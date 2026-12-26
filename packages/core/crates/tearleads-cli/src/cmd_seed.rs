@@ -234,13 +234,21 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         .unwrap_or_default();
 
     let mut held_citations = std::mem::take(&mut account.sync.held_citations);
+    let trust_scope = account
+        .sync
+        .executor
+        .trust_scope_for_org(Some(&account.author.organization_id));
     let online_input = SeedContinuityOnlineInput {
         organization_id: &account.author.organization_id,
         root_id: &account.root_id,
         root_projection,
         signing_private_key: &params.derived.keys.signing_secret_key,
         epoch1_user_encryption_secret_key: epoch1_user_encryption_secret_key.as_slice(),
-        mutation_ctx: account.sync.executor.mutation_context(params.now_iso),
+        mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
+            &account.sync.executor,
+            &trust_scope,
+            params.now_iso,
+        ),
         container_projections: account.container_projections.clone(),
         known_keks,
         existing_grants,
@@ -263,6 +271,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
         tracer,
         inner_io,
     );
+    drop(trust_scope);
     account.sync.held_citations = held_citations;
     seed_res
 }

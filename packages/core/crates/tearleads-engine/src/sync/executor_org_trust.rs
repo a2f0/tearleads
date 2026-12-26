@@ -453,41 +453,17 @@ impl DefaultSyncLaneExecutor {
             let Some(cur) = self.org_user_trust.get_or_insert_default(org_id) else {
                 continue;
             };
-            for (uid, hist) in &prev_scope.trusted_chain_histories {
-                if self.trusted_chain_histories.contains_key(uid) {
-                    continue;
-                }
-                let cur_h = cur.trusted_chain_histories.get(uid);
-                if let Some(prev_chain) = prev_scope.trusted_user_chains.get(uid) {
-                    if cur_h.is_some_and(|c| c.head_version() > hist.head_version()) {
-                        continue;
-                    }
-                    cur.trusted_chain_histories
-                        .insert(uid.clone(), hist.clone());
-                    cur.trusted_user_chains
-                        .insert(uid.clone(), prev_chain.clone());
-                    if let Some(k) = prev_scope.user_targets.get(uid)
-                        && cur
-                            .user_targets
-                            .get(uid)
-                            .is_none_or(|o| o.user_key_epoch < k.user_key_epoch)
-                    {
-                        cur.user_targets.insert(uid.clone(), k.clone());
-                    }
-                } else if cur_h.is_none() {
-                    cur.trusted_chain_histories
-                        .insert(uid.clone(), hist.clone());
-                }
-            }
-            for (id, pk) in &prev_scope.signer_public_keys {
-                if !self
-                    .trusted_chain_histories
-                    .contains_key(&id.writer_user_id)
-                    && !cur.signer_public_keys.contains_key(id)
-                {
-                    cur.signer_public_keys.insert(id.clone(), pk.clone());
-                }
-            }
+            crate::sync::executor_chains::carry_over_user_trust_maps(
+                &mut cur.trusted_chain_histories,
+                &mut cur.trusted_user_chains,
+                &mut cur.user_targets,
+                &mut cur.signer_public_keys,
+                &prev_scope.trusted_chain_histories,
+                &prev_scope.trusted_user_chains,
+                &prev_scope.user_targets,
+                &prev_scope.signer_public_keys,
+                Some(&self.trusted_chain_histories),
+            );
         }
     }
 }

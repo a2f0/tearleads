@@ -1,14 +1,17 @@
 //! Resumable form of [`super::auth::fetch_and_pin_verified_user_identity`].
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_org_observed_identity_pin,
     upsert_trusted_user_identity_pin,
 };
 
 use super::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_unpinned};
-use super::verified_read::{VerifiedReadProgress, VerifiedReadStep, take_read_response};
+use super::http::SyncHttpClient;
+use super::verified_read::{
+    VerifiedReadProgress, VerifiedReadStep, run_verified_read, take_read_response,
+};
 use super::{SyncError, validate_path_segment};
 
 /// Fetches, checks, and pins one user's root identity.
@@ -112,4 +115,32 @@ impl VerifiedReadStep for UserIdentityReadStep {
         };
         Ok(VerifiedReadProgress::Done(stored))
     }
+}
+
+/// Organization-scoped variant of [`super::auth::fetch_and_pin_user_identity`]:
+/// stores `Observed` pins in `organization_observed_identity_pins` when
+/// `organization_id` is non-empty, and `Link`/`SelfPin` pins globally.
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, invalid keys, or pin equivocation.
+pub fn fetch_and_pin_user_identity_for_org<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: Option<&str>,
+    user_id: &str,
+    provenance: IdentityPinProvenance,
+    now_iso: &str,
+) -> Result<TrustedUserIdentityPin, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let mut step = UserIdentityReadStep::for_organization(
+        organization_id,
+        user_id,
+        provenance,
+        ExpectedUserIdentityFingerprints::default(),
+    );
+    run_verified_read(&mut step, storage, client, now_iso)
 }

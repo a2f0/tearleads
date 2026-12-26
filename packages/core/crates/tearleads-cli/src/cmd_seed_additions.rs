@@ -435,6 +435,7 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                 let _ = session.resolve_signer_key(
                     store.db_mut(),
                     client,
+                    scope.owner_org_id,
                     scope.owner_user_id,
                     &format!("signing-key:{}", scope.owner_signing_fp),
                     scope.owner_signing_fp,

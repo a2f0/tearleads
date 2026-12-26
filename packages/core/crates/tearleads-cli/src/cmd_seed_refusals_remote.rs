@@ -112,6 +112,7 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
     let crypto = PureRustBulkCrypto;
     let owner_res = tracer.span("seed remote sync refusals", || {
         let mut held_citations = std::mem::take(&mut account.sync.held_citations);
+        let trust_scope = account.sync.executor.trust_scope_for_org(Some(&org_id));
         let res = seed_sync_refusals_owner_remote(
             store.db_mut(),
             client,
@@ -125,11 +126,16 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                 trash_projection,
                 signing_private_key: &derived.keys.signing_secret_key,
                 guide_text: None,
-                mutation_ctx: account.sync.executor.mutation_context(now_iso),
+                mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
+                    &account.sync.executor,
+                    &trust_scope,
+                    now_iso,
+                ),
                 known_keks,
             },
         )
         .map_err(CliError::from);
+        drop(trust_scope);
         account.sync.held_citations = held_citations;
         res
     })?;
@@ -281,7 +287,15 @@ where
     let mut known_keks = collab_account.sync.executor.known_container_keks().clone();
     let mut collab_projs = collab_account.container_projections.clone();
     let mut held_citations = std::mem::take(&mut collab_account.sync.held_citations);
-    let mutation_ctx = collab_account.sync.executor.mutation_context(now_iso);
+    let collab_scope = collab_account
+        .sync
+        .executor
+        .trust_scope_for_org(Some(&collab_account.author.organization_id));
+    let mutation_ctx = crate::online_sync_keys::mutation_context_for_scope(
+        &collab_account.sync.executor,
+        &collab_scope,
+        now_iso,
+    );
     let crypto = PureRustBulkCrypto;
     let mut roster_ctx = prepared_roster.as_context(
         &collab_account.author.organization_id,
@@ -329,6 +343,7 @@ where
         &mutation_ctx,
         &mut known_keks,
     )?;
+    drop(collab_scope);
     collab_account.sync.held_citations = held_citations;
     Ok(())
 }

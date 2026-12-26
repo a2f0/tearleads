@@ -83,6 +83,7 @@ pub fn merge_all_security_anchors(
         cur_org_identity,
         res_org_identity,
         merged_identity.as_ref(),
+        res_identity,
     )?;
     let (cur_founder, res_founder) = pair("organization_founders")?;
     let merged_founder = merge_organization_founders(cur_founder, res_founder)?;

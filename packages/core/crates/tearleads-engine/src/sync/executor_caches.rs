@@ -373,10 +373,25 @@ impl DefaultSyncLaneExecutor {
         &self,
         bundle: &Value,
     ) -> Result<Vec<super::principal_sync::PrincipalPolicySignerKey>, super::SyncError> {
+        self.resolve_policy_signers_for_bundle_in(None, bundle)
+    }
+
+    /// Organization-scoped variant of [`Self::resolve_policy_signers_for_bundle`],
+    /// merging `organization_id`'s observed trust beneath global verified pins.
+    ///
+    /// # Errors
+    /// As for [`Self::resolve_policy_signers_for_bundle`].
+    pub fn resolve_policy_signers_for_bundle_in(
+        &self,
+        organization_id: Option<&str>,
+        bundle: &Value,
+    ) -> Result<Vec<super::principal_sync::PrincipalPolicySignerKey>, super::SyncError> {
+        let signers = self.signers_for_org(organization_id);
+        let histories = self.chain_histories_for_org(organization_id);
         super::executor_principal_signers::resolve_policy_signers_for_bundle(
             bundle,
-            &self.signer_public_keys,
-            &self.trusted_chain_histories,
+            signers.as_ref(),
+            histories.as_ref(),
         )
     }
 
@@ -414,40 +429,17 @@ impl DefaultSyncLaneExecutor {
         }
         self.projection_cache_state.trust_commit_epoch = prev.trust_commit_epoch() + 1;
         self.asked_people.clone_from(&prev.asked_people);
-        for (uid, hist) in &prev.trusted_chain_histories {
-            if let Some(prev_chain) = prev.trusted_user_chains.get(uid) {
-                let keep_newer_self = self
-                    .trusted_chain_histories
-                    .get(uid)
-                    .is_some_and(|cur| cur.head_version() > hist.head_version());
-                if !keep_newer_self {
-                    let _ = self
-                        .trusted_chain_histories
-                        .insert(uid.clone(), hist.clone());
-                    let _ = self
-                        .trusted_user_chains
-                        .insert(uid.clone(), prev_chain.clone());
-                    // Reading on from here brings no key again that is known already.
-                    if let Some(key) = prev.user_targets.get(uid)
-                        && self
-                            .user_targets
-                            .get(uid)
-                            .is_none_or(|own| own.user_key_epoch < key.user_key_epoch)
-                    {
-                        let _ = self.user_targets.insert(uid.clone(), key.clone());
-                    }
-                }
-            } else if !self.trusted_chain_histories.contains_key(uid) {
-                let _ = self
-                    .trusted_chain_histories
-                    .insert(uid.clone(), hist.clone());
-            }
-        }
-        for (id, pk) in &prev.signer_public_keys {
-            if !self.signer_public_keys.contains_key(id) {
-                let _ = self.signer_public_keys.insert(id.clone(), pk.clone());
-            }
-        }
+        super::executor_chains::carry_over_user_trust_maps(
+            &mut self.trusted_chain_histories,
+            &mut self.trusted_user_chains,
+            &mut self.user_targets,
+            &mut self.signer_public_keys,
+            &prev.trusted_chain_histories,
+            &prev.trusted_user_chains,
+            &prev.user_targets,
+            &prev.signer_public_keys,
+            None,
+        );
         self.carry_over_org_user_trust_from(prev);
         fill_in(&mut self.group_policies, &prev.group_policies);
         fill_in(

@@ -50,7 +50,8 @@ fn refuse_left_replacement<S: StoragePort + ?Sized>(
 /// queues all surviving local data for republish inside one SQLite `SAVEPOINT`.
 ///
 /// Trust checkpoints (`principal_policy_checkpoints`, `access_manifest_checkpoints`,
-/// `document_purge_checkpoints`, `trusted_user_identity_pins`) survive reset.
+/// `document_purge_checkpoints`, `trusted_user_identity_pins`,
+/// `organization_observed_identity_pins`) survive reset.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the replacement is the organization itself or one that this

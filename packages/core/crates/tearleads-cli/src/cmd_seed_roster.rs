@@ -104,6 +104,18 @@ impl PreparedRosterState {
     }
 }
 
+fn require_policy_snapshot(
+    sync: &CliSyncSession,
+    kind: &str,
+    id: &str,
+    missing_msg: &str,
+) -> Result<CurrentPrincipalPolicySnapshot, CliError> {
+    sync.principal_policy_snapshots
+        .get(&(kind.to_owned(), id.to_owned()))
+        .cloned()
+        .ok_or_else(|| CliError::Runtime(missing_msg.to_owned()))
+}
+
 /// Reconciles organization read-model lanes, extracts verified principal policy
 /// snapshots, resolves the Organization Metadata KEK, and decrypts existing
 /// custom group names for `seed --roster`.
@@ -146,33 +158,27 @@ where
         },
     )?;
 
-    let organization_policy = account
-        .sync
-        .principal_policy_snapshots
-        .get(&("organization".to_owned(), organization_id.clone()))
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing verified personal organization policy snapshot.".to_owned())
-        })?;
+    let organization_policy = require_policy_snapshot(
+        &account.sync,
+        "organization",
+        &organization_id,
+        "Missing verified personal organization policy snapshot.",
+    )?;
     let descriptor =
         parse_organization_authority_descriptor(&organization_policy.payload_ciphertext)?;
 
-    let admin_snap = account
-        .sync
-        .principal_policy_snapshots
-        .get(&("group".to_owned(), descriptor.admin_group_id.clone()))
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing verified Admins group policy snapshot.".to_owned())
-        })?;
-    let member_group_policy = account
-        .sync
-        .principal_policy_snapshots
-        .get(&("group".to_owned(), descriptor.member_group_id.clone()))
-        .cloned()
-        .ok_or_else(|| {
-            CliError::Runtime("Missing verified Members group policy snapshot.".to_owned())
-        })?;
+    let admin_snap = require_policy_snapshot(
+        &account.sync,
+        "group",
+        &descriptor.admin_group_id,
+        "Missing verified Admins group policy snapshot.",
+    )?;
+    let member_group_policy = require_policy_snapshot(
+        &account.sync,
+        "group",
+        &descriptor.member_group_id,
+        "Missing verified Members group policy snapshot.",
+    )?;
 
     let (group_meta_container_id, group_meta_epoch_id, group_meta_kek) =
         resolve_org_metadata_kek(store, sync_client, account, &organization_id, now_iso)?;
@@ -187,6 +193,7 @@ where
             &mut account.sync,
             store.db_mut(),
             sync_client,
+            &organization_id,
             &owner_user_id,
             &organization_policy,
             &member_group_policy,
@@ -202,7 +209,7 @@ where
         &derived.keys.signing_public_key,
         &derived.keys.encapsulation_public_key,
     )?;
-    let known_member_targets = account.sync.member_encryption_targets();
+    let known_member_targets = account.sync.member_encryption_targets(&organization_id);
     let owner_encryption_target = known_member_targets
         .get(&owner_user_id)
         .cloned()
@@ -353,6 +360,7 @@ fn resolve_existing_member_targets<S, H, K>(
     sync: &mut CliSyncSession,
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: &str,
     owner_user_id: &str,
     organization_policy: &CurrentPrincipalPolicySnapshot,
     member_group_policy: &CurrentPrincipalPolicySnapshot,
@@ -380,7 +388,7 @@ where
         }
     }
     for uid in member_ids_to_resolve {
-        sync.ensure_user_chain_resolved(storage, sync_client, &uid, now_iso)?;
+        sync.ensure_user_chain_resolved(storage, sync_client, organization_id, &uid, now_iso)?;
     }
     Ok(())
 }

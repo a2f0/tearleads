@@ -49,12 +49,12 @@ struct Judgement {
 }
 
 impl Judgement {
-    const fn refused(device_chain_version: Option<i64>) -> Self {
+    const fn refused() -> Self {
         Self {
             genuine: false,
             root_signing_key_fingerprint: None,
             root_recovery_key_fingerprint: None,
-            device_chain_version,
+            device_chain_version: None,
         }
     }
 }
@@ -182,13 +182,13 @@ where
         .ok()
         .and_then(|value| OrganizationLeaveRequest::from_json(&value).ok());
     let Some(request) = parsed else {
-        return Ok(Some(Judgement::refused(None)));
+        return Ok(Some(Judgement::refused()));
     };
     let Some(member) = find_projection_member(&members.current_projection, &entry.user_id) else {
-        return Ok(Some(Judgement::refused(None)));
+        return Ok(Some(Judgement::refused()));
     };
     if !belongs_to_current_membership(&request, members, &entry.user_id) {
-        return Ok(Some(Judgement::refused(None)));
+        return Ok(Some(Judgement::refused()));
     }
     let Some(pin) = cache.load_pin(storage, client, &entry.user_id)? else {
         return Ok(None);
