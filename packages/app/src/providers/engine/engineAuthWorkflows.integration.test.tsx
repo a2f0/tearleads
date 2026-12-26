@@ -144,16 +144,18 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
     expect(tearleads.session.snapshot.twoFactorDeviceToken).toBe(
       "claimed-2fa-dev-token",
     );
-    // The engine gets the root keys and what the page knows, and does the rest itself.
+    // Root keys are installed once in the engine (`openIdentity`) and never sent on login.
+    expect(
+      harness.commands.filter((c) => c.method === "openIdentity"),
+    ).toHaveLength(1);
     expect(seenLoginInputs).toMatchObject([
-      { addDevice: false, challengeHex: "chal-hex-1" },
+      {
+        addDevice: false,
+        challengeHex: "chal-hex-1",
+        rootSigningKeyFingerprint: tearleads.identity.signingFingerprint,
+      },
     ]);
-    expect(seenLoginInputs[0]).toHaveProperty(
-      "rootKeys.signingSecretKeyBase64",
-    );
-    expect(seenLoginInputs[0]).toHaveProperty(
-      "rootKeys.recoverySecretKeyBase64",
-    );
+    expect(seenLoginInputs[0]).not.toHaveProperty("rootKeys");
 
     // TwoFactorLoginError translation.
     nextLoginTwoFactorError = true;

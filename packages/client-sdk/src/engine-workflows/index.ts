@@ -64,6 +64,7 @@ export {
   verifyEngineIdentityLink,
 } from "./auth/engineIdentityLinks";
 export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
+export { ensureEngineRootIdentity } from "./auth/engineOpenIdentity";
 export {
   approveEngineDevicePairing,
   cancelEngineDevicePairing,

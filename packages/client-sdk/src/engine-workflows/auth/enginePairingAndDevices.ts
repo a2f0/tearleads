@@ -38,6 +38,7 @@ import {
   isDeviceStillRegistered,
 } from "./engineDevicePairingStart";
 import { updateEngineDeviceDescriptor } from "./engineDevicesAndTwoFactor";
+import { closeEngineRootIdentityIfOpen } from "./engineOpenIdentity";
 import {
   runRustEngineSeedPhraseRecoveryWith,
   type SeedPhraseAccount,
@@ -207,6 +208,9 @@ export async function finishEngineDevicePairing(
       status: "unavailable",
     };
   }
+  await closeEngineRootIdentityIfOpen(client, (error) => {
+    tearleads.logError("Failed to close open engine root identity", error);
+  });
   return {
     deviceId,
     signingFingerprint,
@@ -444,6 +448,9 @@ export async function recoverEngineWithSeedPhrase(
       status: "unavailable",
     };
   }
+  await closeEngineRootIdentityIfOpen(client, (error) => {
+    tearleads.logError("Failed to close open engine root identity", error);
+  });
   const removedDeviceCount = readRecordField(data, "removedDeviceCount");
   return {
     deviceId,

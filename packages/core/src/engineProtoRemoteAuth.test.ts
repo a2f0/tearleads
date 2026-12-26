@@ -115,10 +115,19 @@ const DEVICE_TARGET = {
   userId: USER_ID,
 } as const;
 
-function openAuthedAuthHost(): NativeEngineHost {
+function openAuthedAuthHost(): {
+  readonly host: NativeEngineHost;
+  readonly signingFingerprint: string;
+} {
   const nowMs = Date.now();
   const host = openNativeMemoryEngine();
   host.migrateSchema();
+  const opened = host.openIdentity({
+    encapsulationPublicKey: kem.publicKey,
+    encapsulationSecretKey: kem.secretKey,
+    signingPublicKey: dsa.publicKey,
+    signingSecretKey: dsa.secretKey,
+  });
   host.syncInit({
     apiOrigin: API_ORIGIN,
     deviceId: DEVICE_ID,
@@ -130,7 +139,7 @@ function openAuthedAuthHost(): NativeEngineHost {
     token: "tok-auth-rt",
     userId: USER_ID,
   });
-  return host;
+  return { host, signingFingerprint: opened.signingFingerprint };
 }
 
 function expectSendHttp(
@@ -153,7 +162,7 @@ function expectSendHttp(
 
 describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow operations", () => {
   test("every EngineRemoteAuthWorkflowInput routes cleanly to its Rust executor branch", () => {
-    const host = openAuthedAuthHost();
+    const { host, signingFingerprint } = openAuthedAuthHost();
     try {
       const httpCases: ReadonlyArray<
         readonly [
@@ -167,7 +176,8 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
             claimToken: CLAIM,
             deviceDescriptor: { platform: "web" },
             operation: "login",
-            rootKeys: ROOT_KEYS,
+            rootSigningKeyFingerprint: signingFingerprint,
+            useOpenRootIdentity: true,
           },
           "POST",
           "/auth/challenge",
@@ -187,7 +197,7 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
             deviceDescriptor: { os: "macOS", platform: "desktop" },
             deviceLabel: "Primary",
             operation: "register",
-            rootKeys: ROOT_KEYS,
+            rootSigningKeyFingerprint: signingFingerprint,
             systemContainers: [
               { icon: "users", name: "Contacts", slotNamespace: "contacts" },
             ],
@@ -354,7 +364,7 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
   test("finishDevicePairing round-trips a verified pairingSessionHandoff over typed Protobuf", () => {
     const pairingId = "0123456789abcdef0123456789abcdef";
     const handoff = buildValidPairingSessionHandoff(pairingId);
-    const host = openAuthedAuthHost();
+    const { host } = openAuthedAuthHost();
     try {
       expectSendHttp(
         host.remoteAuthWorkflow({
@@ -373,7 +383,35 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
     }
   });
 
+  test("openIdentity holds root keys for register/login and closeIdentity clears them", () => {
+    const { host, signingFingerprint } = openAuthedAuthHost();
+    try {
+      host.closeIdentity();
+      expect(() =>
+        host.remoteAuthWorkflow({
+          acceptedLegalTermsVersion: "2026-01",
+          operation: "register",
+          rootSigningKeyFingerprint: signingFingerprint,
+        }),
+      ).toThrow(/open root identity/i);
+    } finally {
+      host.close();
+    }
+  });
+
   test("buildRemoteAuthWorkflowRequest collects decoded secret buffers for caller zeroization", () => {
+    const loginBuilt = buildRemoteAuthWorkflowRequest({
+      claimToken: CLAIM,
+      operation: "login",
+      rootSigningKeyFingerprint: "ab".repeat(32),
+    });
+    expect(loginBuilt.secrets).toHaveLength(0);
+    const registerBuilt = buildRemoteAuthWorkflowRequest({
+      acceptedLegalTermsVersion: "2026-01",
+      operation: "register",
+      rootSigningKeyFingerprint: "ab".repeat(32),
+    });
+    expect(registerBuilt.secrets).toHaveLength(0);
     const built = buildRemoteAuthWorkflowRequest({
       ...DEVICE_TARGET,
       actor: DEVICE_ACTOR,

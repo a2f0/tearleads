@@ -19,6 +19,7 @@ use crate::backup_stream_store::BackupStreamSessionStore;
 use crate::commands::req_str;
 use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
+use crate::proto_identity::InstalledRootIdentity;
 use crate::sync_runtime::WasmSyncRuntime;
 
 /// Blob encryption key + namespace installed once per WASM instance.
@@ -196,6 +197,7 @@ pub(crate) struct SyncHostDeps<'a> {
 #[derive(Debug, Default)]
 pub struct WasmEngineState {
     pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
+    pub(crate) open_root_identity: Option<InstalledRootIdentity>,
     pub(crate) sync: Option<WasmSyncRuntime>,
     pub(crate) editing_sessions: DocumentSessionManager,
     pub(crate) backup_sessions: BackupStreamSessionStore,
@@ -266,11 +268,28 @@ impl WasmEngineState {
         self.blob_encryption = Some(InstalledBlobEncryption { key, namespace });
     }
 
+    /// Installs (or replaces) the open identity's root key pairs (zeroized on drop).
+    pub(crate) fn install_root_identity(&mut self, identity: InstalledRootIdentity) {
+        self.open_root_identity = Some(identity);
+    }
+
+    /// Zeroizes and drops any installed open root identity.
+    pub(crate) fn clear_root_identity(&mut self) {
+        self.open_root_identity = None;
+    }
+
+    /// Returns the installed open root identity, if any.
+    #[must_use]
+    pub(crate) const fn open_root_identity(&self) -> Option<&InstalledRootIdentity> {
+        self.open_root_identity.as_ref()
+    }
+
     /// Zeroizes and drops all installed secrets and live sync session state
     /// while preserving strictly monotonic slice revision counters (callers
     /// bump all slices via `dirty_slices_for_command("clearSession", ...)`).
     pub fn clear(&mut self) {
         self.blob_encryption = None;
+        self.open_root_identity = None;
         self.sync = None;
         self.editing_sessions.clear();
         self.backup_sessions.clear_metadata_only();

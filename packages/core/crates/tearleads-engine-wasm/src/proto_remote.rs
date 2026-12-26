@@ -90,7 +90,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteAuthWorkflowRequest,
     ) -> Result<RemoteAuthWorkflowResponse, Self::Error> {
-        let parsed = decode_remote_auth_workflow_request(&request)?;
+        let parsed =
+            decode_remote_auth_workflow_request(&request, self.state.open_root_identity())?;
         let raw = start_auth_spec_raw(
             self.host,
             self.state,
