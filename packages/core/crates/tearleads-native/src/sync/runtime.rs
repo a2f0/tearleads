@@ -19,8 +19,9 @@ use tearleads_proto::engine::v1 as pb;
 use super::events::{EpochEventSink, NativePushEvent, PushEventQueue};
 use super::http::{emit_cancelled_metric, spawn_logout_http_detached};
 use super::proto::{
-    decode_rpc_request, extract_and_strip_sync_status, is_rpc_response_ok, parse_sync_init_origin,
-    parse_sync_set_online,
+    SyncStatusResponseShape, classify_method_sync_shape, decode_rpc_request,
+    extract_and_strip_sync_status, is_rpc_response_ok, parse_sync_init_origin,
+    parse_sync_set_online, peek_rpc_method,
 };
 use super::worker::run_driver_loop;
 use super::ws_state::PanicFallback;
@@ -202,6 +203,12 @@ fn split_status_effects(
     (transport_effects, logout_http_effects, invalidated)
 }
 
+struct ProtoTransitionOutcome {
+    should_wake: bool,
+    logout_launch: Option<(Option<Arc<NativeHttpPort>>, u64)>,
+    init_origin_error: Option<String>,
+}
+
 /// Active in-process native sync driver attached to a [`NativeEngineEntry`].
 pub(crate) struct NativeSyncDriver {
     shared: Arc<Mutex<DriverShared>>,
@@ -252,6 +259,10 @@ impl NativeSyncDriver {
         })
     }
 
+    pub(crate) const fn epoch(&self) -> u64 {
+        self.events.epoch()
+    }
+
     /// Atomically processes a completed `proto_call` while the caller still
     /// holds `entry.instance.lock()`, ensuring lifecycle transitions (`SyncInit`,
     /// `SyncSetOnline(false)`, `SyncLogout`, `ClearSession`) and effect
@@ -262,8 +273,7 @@ impl NativeSyncDriver {
         request_bytes: &[u8],
         response_bytes: &[u8],
     ) -> Option<Vec<u8>> {
-        let decoded = decode_rpc_request(request_bytes)?;
-        let method = decoded.method.as_str();
+        let method = peek_rpc_method(request_bytes)?;
         if method == "tearleads.engine.v1.EngineSystemService/ClearSession" {
             if is_rpc_response_ok(response_bytes)
                 && let Ok(mut guard) = self.shared.lock()
@@ -275,6 +285,9 @@ impl NativeSyncDriver {
             }
             return None;
         }
+        if classify_method_sync_shape(method) == SyncStatusResponseShape::None {
+            return None;
+        }
         let (status, stripped_bytes) = extract_and_strip_sync_status(method, response_bytes)?;
         let workflow_status_push = (status.last_workflow_result.is_some()
             || !status.cancelled_workflow_results.is_empty())
@@ -283,60 +296,25 @@ impl NativeSyncDriver {
         let is_logout = method == "tearleads.engine.v1.EngineSyncService/SyncLogout";
         let (transport_effects, logout_http_effects, invalidated) =
             split_status_effects(is_logout, status.effects);
-
-        let mut should_wake = false;
-        let mut logout_launch: Option<(Option<Arc<NativeHttpPort>>, u64)> = None;
-        {
-            let Ok(mut guard) = self.shared.lock() else {
-                return None;
-            };
-            if guard.shutdown {
-                return None;
-            }
-            match method {
-                "tearleads.engine.v1.EngineSyncService/SyncInit" => {
-                    guard.http_port = parse_sync_init_origin(&decoded.payload)
-                        .and_then(|origin| build_http_port(&origin, guard.http_timeout).ok());
-                    guard.engine_online = true;
-                    let _ = guard.bump_generation_and_reset(&self.events);
-                    should_wake = true;
-                }
-                "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
-                    if status.lifecycle != i32::from(pb::SyncLifecycle::LoggedOut)
-                        && let Some(online) = parse_sync_set_online(&decoded.payload)
-                    {
-                        let was_online = guard.engine_online;
-                        guard.engine_online = online;
-                        if !online && was_online && status.active_http_request_ids.is_empty() {
-                            let _ = guard.bump_generation_and_reset(&self.events);
-                            should_wake = true;
-                        }
-                    }
-                }
-                "tearleads.engine.v1.EngineSyncService/SyncLogout"
-                    if !logout_http_effects.is_empty()
-                        || !transport_effects.is_empty()
-                        || status.active_http_request_ids.is_empty() =>
-                {
-                    let logout_port = guard.http_port.clone();
-                    let next_gen = guard.bump_generation_and_reset(&self.events);
-                    if !logout_http_effects.is_empty() {
-                        logout_launch = Some((logout_port, next_gen));
-                    }
-                    should_wake = true;
-                }
-                _ => {}
-            }
-            if !transport_effects.is_empty() {
-                let current_gen = guard.generation;
-                guard.commands.push_back(DriverCommand::ApplyEffects {
-                    generation: current_gen,
-                    effects: transport_effects,
-                });
-                should_wake = true;
-            }
+        let decoded_req = matches!(
+            method,
+            "tearleads.engine.v1.EngineSyncService/SyncInit"
+                | "tearleads.engine.v1.EngineSyncService/SyncSetOnline"
+        )
+        .then(|| decode_rpc_request(request_bytes))
+        .flatten();
+        let outcome = self.apply_proto_call_transition(
+            method,
+            decoded_req.as_ref().map(|r| r.payload.as_slice()),
+            status.lifecycle,
+            status.active_http_request_ids.is_empty(),
+            transport_effects,
+            !logout_http_effects.is_empty(),
+        )?;
+        if let Some(message) = outcome.init_origin_error {
+            self.events.push(NativePushEvent::SyncError { message });
         }
-        if let Some((logout_port, logout_gen)) = logout_launch {
+        if let Some((logout_port, logout_gen)) = outcome.logout_launch {
             for http_eff in &logout_http_effects {
                 spawn_logout_http_detached(
                     &self.shared,
@@ -348,7 +326,7 @@ impl NativeSyncDriver {
                 );
             }
         }
-        if should_wake {
+        if outcome.should_wake {
             self.wake.notify_all();
         }
         if !invalidated.is_empty() {
@@ -360,6 +338,80 @@ impl NativeSyncDriver {
             self.events.push(ev);
         }
         Some(stripped_bytes)
+    }
+
+    fn apply_proto_call_transition(
+        &self,
+        method: &str,
+        decoded_payload: Option<&[u8]>,
+        lifecycle: i32,
+        no_active_http: bool,
+        transport_effects: Vec<pb::HostEffect>,
+        has_logout_http: bool,
+    ) -> Option<ProtoTransitionOutcome> {
+        let mut guard = self.shared.lock().ok()?;
+        if guard.shutdown {
+            return None;
+        }
+        let mut should_wake = false;
+        let mut logout_launch = None;
+        let mut init_origin_error = None;
+        match method {
+            "tearleads.engine.v1.EngineSyncService/SyncInit" => {
+                guard.http_port =
+                    decoded_payload
+                        .and_then(parse_sync_init_origin)
+                        .and_then(
+                            |origin| match build_http_port(&origin, guard.http_timeout) {
+                                Ok(port) => Some(port),
+                                Err(err) => {
+                                    init_origin_error =
+                                        Some(format!("Invalid SyncInit apiOrigin: {err}"));
+                                    None
+                                }
+                            },
+                        );
+                guard.engine_online = true;
+                let _ = guard.bump_generation_and_reset(&self.events);
+                should_wake = true;
+            }
+            "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
+                if lifecycle != i32::from(pb::SyncLifecycle::LoggedOut)
+                    && let Some(online) = decoded_payload.and_then(parse_sync_set_online)
+                {
+                    let was_online = guard.engine_online;
+                    guard.engine_online = online;
+                    if !online && was_online && no_active_http {
+                        let _ = guard.bump_generation_and_reset(&self.events);
+                        should_wake = true;
+                    }
+                }
+            }
+            "tearleads.engine.v1.EngineSyncService/SyncLogout"
+                if has_logout_http || !transport_effects.is_empty() || no_active_http =>
+            {
+                let logout_port = guard.http_port.clone();
+                let next_gen = guard.bump_generation_and_reset(&self.events);
+                if has_logout_http {
+                    logout_launch = Some((logout_port, next_gen));
+                }
+                should_wake = true;
+            }
+            _ => {}
+        }
+        if !transport_effects.is_empty() {
+            let current_gen = guard.generation;
+            guard.commands.push_back(DriverCommand::ApplyEffects {
+                generation: current_gen,
+                effects: transport_effects,
+            });
+            should_wake = true;
+        }
+        Some(ProtoTransitionOutcome {
+            should_wake,
+            logout_launch,
+            init_origin_error,
+        })
     }
 
     /// Stops the driver loop, cancels in-flight HTTP, closes any active

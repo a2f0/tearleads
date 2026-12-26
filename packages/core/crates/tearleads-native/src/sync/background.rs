@@ -185,13 +185,18 @@ pub(crate) fn list_revisions(entry: &Arc<NativeEngineEntry>) -> BTreeMap<String,
     .unwrap_or_default()
 }
 
-pub(crate) fn has_pending_local_intents(entry: &Arc<NativeEngineEntry>) -> bool {
+pub(crate) fn has_pending_local_intents(
+    entry: &Arc<NativeEngineEntry>,
+    remaining: Duration,
+) -> bool {
     let Ok(guard) = entry.instance.lock() else {
         return false;
     };
-    guard
-        .as_ref()
-        .is_some_and(|inst| inst.state.has_runnable_local_intents(&inst.host))
+    let remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
+    guard.as_ref().is_some_and(|inst| {
+        inst.state
+            .has_runnable_local_intents(&inst.host, remaining_ms)
+    })
 }
 
 pub(crate) fn status_is_idle(status: &pb::SyncStatus) -> bool {
@@ -305,7 +310,8 @@ fn run_drain_mode(
         if status.lifecycle == i32::from(pb::SyncLifecycle::Active) && !online {
             break BackgroundSyncOutcome::OfflineOrError;
         }
-        if status_is_idle(&status) && !has_pending_local_intents(entry) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if status_is_idle(&status) && !has_pending_local_intents(entry, remaining) {
             let now = Instant::now();
             let since = *quiet_since.get_or_insert(now);
             if now.duration_since(since) >= Duration::from_millis(QUIET_SETTLE_MS) {
@@ -314,9 +320,9 @@ fn run_drain_mode(
         } else {
             quiet_since = None;
         }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        if remaining.is_zero() {
             break BackgroundSyncOutcome::BudgetExhausted;
-        };
+        }
         run_guard.state.wait_for_bg_cancel(
             remaining.min(Duration::from_millis(DRAIN_POLL_MS)),
             &run_guard.cancel,

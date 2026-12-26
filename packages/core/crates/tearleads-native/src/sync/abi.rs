@@ -53,7 +53,7 @@ pub(crate) fn assert_no_active_sync_session(
     Ok(())
 }
 
-fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
+fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<u64, String> {
     let config = NativeSyncDriverConfig::parse_json(raw)?;
     let initial_shared = if config.enabled {
         Some(DriverShared::new(&config)?)
@@ -69,7 +69,7 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
     let Some(shared) = initial_shared else {
         entry.events.close();
         reconfig.finish(None).map_err(|(msg, _)| msg)?;
-        return Ok(());
+        return Ok(0);
     };
     let weak = Arc::downgrade(&entry);
     let driver = Arc::new(NativeSyncDriver::start(
@@ -77,13 +77,15 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
         Arc::clone(&entry.events),
         shared,
     )?);
+    let epoch = driver.epoch();
     reconfig.finish(Some(driver)).map_err(|(msg, orphan)| {
         if let Some(d) = orphan {
             d.shutdown();
         }
         entry.events.close();
         msg
-    })
+    })?;
+    Ok(epoch)
 }
 
 /// Enables or disables the in-process Rust `NativeSyncDriver` on an open
@@ -92,15 +94,17 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
 /// `config_ptr`/`config_len` must be a UTF-8 JSON object:
 /// `{ "enabled": true|false, "apiOrigin"?: string, "httpTimeoutMs"?: number, "wsConnectTimeoutMs"?: number }`.
 ///
+/// On `STATUS_OK`, writes UTF-8 JSON `{"ok":true,"epoch":N}` to `(out_ptr, out_len)`
+/// (`epoch >= 1` when enabled, `0` when disabled). Hosts pass `epoch` to
+/// `tearleads_native_engine_poll_events` so stale pollers exit cleanly with
+/// `closed: true` across live reconfigurations without draining a newer epoch.
+///
 /// Disabling or reconfiguring is rejected while a sync session or transport
-/// operation is active (call `SyncLogout` or `ClearSession` first). When idle,
-/// replacing or disabling an active driver shuts down the prior driver and
-/// closes its push-event queue (`poll_events` returns `closed: true`); callers
-/// that re-enable the driver must restart their `poll_events` loop.
+/// operation is active (call `SyncLogout` or `ClearSession` first).
 ///
 /// # Safety
-/// `config_ptr`/`config_len` must reference readable memory; `out_err_ptr` and
-/// `out_err_len` must be valid writable pointers (or null). Because enabling
+/// `config_ptr`/`config_len` must reference readable memory; `out_ptr` and
+/// `out_len` must be valid writable pointers (or null). Because enabling
 /// native sync dispatches engine calls from a dedicated worker thread, any
 /// `guard_fn_addr` installed by `tearleads_native_engine_open_persistent` on
 /// `handle` must be thread-safe (safe to invoke from arbitrary OS threads).
@@ -110,18 +114,25 @@ pub unsafe extern "C" fn tearleads_native_engine_enable_native_sync(
     handle: u64,
     config_ptr: *const u8,
     config_len: u64,
-    out_err_ptr: *mut u64,
-    out_err_len: *mut u64,
+    out_ptr: *mut u64,
+    out_len: *mut u64,
 ) -> i32 {
-    // SAFETY: Guarded FFI entry point reading validated config slice and writing optional error pointers.
+    // SAFETY: Guarded FFI entry point reading validated config slice and writing output pointers.
     unsafe {
-        ffi_guard(out_err_ptr, out_err_len, || {
+        ffi_guard(out_ptr, out_len, || {
             match read_input_slice(config_ptr, config_len)
                 .and_then(|raw| enable_native_sync_inner(handle, raw))
             {
-                Ok(()) => STATUS_OK,
+                Ok(epoch) => {
+                    write_output_buffer(
+                        format!("{{\"ok\":true,\"epoch\":{epoch}}}").into_bytes(),
+                        out_ptr,
+                        out_len,
+                    );
+                    STATUS_OK
+                }
                 Err(msg) => {
-                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
+                    write_error_json("invalid", &msg, None, out_ptr, out_len);
                     STATUS_ERROR
                 }
             }
@@ -130,8 +141,10 @@ pub unsafe extern "C" fn tearleads_native_engine_enable_native_sync(
 }
 
 /// Blocks up to `timeout_ms` (clamped to 30,000 ms) waiting for push events
-/// emitted by the native sync driver on `handle`, draining all queued events
-/// into a UTF-8 JSON buffer `{ "closed": bool, "events": [...] }`.
+/// emitted by the native sync driver epoch `expected_epoch` on `handle`,
+/// draining queued events into UTF-8 JSON `{ "closed": bool, "epoch": u64, "events": [...] }`.
+/// Returns `closed: true` immediately without draining if `expected_epoch` does
+/// not match the active epoch.
 ///
 /// # Safety
 /// `out_ptr` and `out_len` must be valid writable pointers.
@@ -139,6 +152,7 @@ pub unsafe extern "C" fn tearleads_native_engine_enable_native_sync(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_native_engine_poll_events(
     handle: u64,
+    expected_epoch: u64,
     timeout_ms: u32,
     out_ptr: *mut u64,
     out_len: *mut u64,
@@ -147,12 +161,22 @@ pub unsafe extern "C" fn tearleads_native_engine_poll_events(
     unsafe {
         ffi_guard(out_ptr, out_len, || {
             let Ok(entry) = lookup_engine(handle) else {
-                write_output_buffer(encode_poll_response_json(&[], true), out_ptr, out_len);
+                write_output_buffer(
+                    encode_poll_response_json(&[], expected_epoch, true),
+                    out_ptr,
+                    out_len,
+                );
                 return STATUS_OK;
             };
             let clamped = timeout_ms.min(MAX_POLL_TIMEOUT_MS);
-            let (events, closed) = entry.events.poll(Duration::from_millis(u64::from(clamped)));
-            write_output_buffer(encode_poll_response_json(&events, closed), out_ptr, out_len);
+            let (events, closed) = entry
+                .events
+                .poll(expected_epoch, Duration::from_millis(u64::from(clamped)));
+            write_output_buffer(
+                encode_poll_response_json(&events, expected_epoch, closed),
+                out_ptr,
+                out_len,
+            );
             STATUS_OK
         })
     }

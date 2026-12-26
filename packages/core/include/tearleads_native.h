@@ -30,8 +30,8 @@ int32_t tearleads_native_engine_open_memory(uint64_t *out_handle, uint64_t *out_
 int32_t tearleads_native_engine_open_persistent(const uint8_t *db_path_ptr, uint64_t db_path_len, const uint8_t *key_ptr, uint64_t key_len, const uint8_t *blob_dir_ptr, uint64_t blob_dir_len, uint64_t guard_fn_addr, uint64_t *out_handle, uint64_t *out_err_ptr, uint64_t *out_err_len);
 int32_t tearleads_native_engine_proto_call(uint64_t handle, const uint8_t *req_ptr, uint64_t req_len, uint64_t *out_ptr, uint64_t *out_len);
 int32_t tearleads_native_engine_close(uint64_t handle);
-int32_t tearleads_native_engine_enable_native_sync(uint64_t handle, const uint8_t *config_ptr, uint64_t config_len, uint64_t *out_err_ptr, uint64_t *out_err_len);
-int32_t tearleads_native_engine_poll_events(uint64_t handle, uint32_t timeout_ms, uint64_t *out_ptr, uint64_t *out_len);
+int32_t tearleads_native_engine_enable_native_sync(uint64_t handle, const uint8_t *config_ptr, uint64_t config_len, uint64_t *out_ptr, uint64_t *out_len);
+int32_t tearleads_native_engine_poll_events(uint64_t handle, uint64_t expected_epoch, uint32_t timeout_ms, uint64_t *out_ptr, uint64_t *out_len);
 int32_t tearleads_native_engine_run_background_sync(uint64_t handle, const uint8_t *req_ptr, uint64_t req_len, uint64_t *out_ptr, uint64_t *out_len);
 int32_t tearleads_native_engine_cancel_background_sync(uint64_t handle);
 

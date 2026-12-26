@@ -181,7 +181,7 @@ export const NATIVE_SYMBOLS = {
     returns: FFIType.i32,
   },
   tearleads_native_engine_poll_events: {
-    args: [FFIType.u64, FFIType.u32, FFIType.ptr, FFIType.ptr],
+    args: [FFIType.u64, FFIType.u64, FFIType.u32, FFIType.ptr, FFIType.ptr],
     returns: FFIType.i32,
   },
   tearleads_native_engine_run_background_sync: {

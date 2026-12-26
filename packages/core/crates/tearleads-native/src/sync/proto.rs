@@ -90,6 +90,48 @@ pub(crate) fn decode_rpc_request(request_bytes: &[u8]) -> Option<RpcRequest> {
     RpcRequest::decode(request_bytes).ok()
 }
 
+fn read_proto_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut out = 0_u64;
+    for shift in (0_u32..64).step_by(7) {
+        let byte = *buf.get(*pos)?;
+        *pos += 1;
+        out |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// Zero-copy scan for field 1 (`string method`) in a serialized `RpcRequest`,
+/// avoiding copying megabyte-scale `payload` fields on non-sync RPCs.
+pub(crate) fn peek_rpc_method(bytes: &[u8]) -> Option<&str> {
+    let mut pos = 0;
+    let mut last_method: Option<&str> = None;
+    while pos < bytes.len() {
+        let key = read_proto_varint(bytes, &mut pos)?;
+        let field_num = key >> 3;
+        let wire_type = key & 0x7;
+        match wire_type {
+            0 => {
+                let _ = read_proto_varint(bytes, &mut pos)?;
+            }
+            1 => pos = pos.checked_add(8).filter(|&end| end <= bytes.len())?,
+            2 => {
+                let len = usize::try_from(read_proto_varint(bytes, &mut pos)?).ok()?;
+                let end = pos.checked_add(len).filter(|&end| end <= bytes.len())?;
+                if field_num == 1 {
+                    last_method = std::str::from_utf8(bytes.get(pos..end)?).ok();
+                }
+                pos = end;
+            }
+            5 => pos = pos.checked_add(4).filter(|&end| end <= bytes.len())?,
+            _ => return None,
+        }
+    }
+    last_method
+}
+
 /// Encodes one `tearleads.core.v1.RpcRequest` envelope for `method` and `req`.
 pub(crate) fn encode_rpc_request<M: tearleads_proto::Message>(method: &str, req: &M) -> Vec<u8> {
     RpcRequest {

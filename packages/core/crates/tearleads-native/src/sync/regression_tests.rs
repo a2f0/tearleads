@@ -7,15 +7,17 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
-use tearleads_client::repos::intents::LocalIntentHold;
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
+};
 use tearleads_proto::engine::v1 as pb;
 
 use super::lifecycle_tests::{call_raw_rpc_err, close_and_stop, start_sync_session};
 use super::tests::mock_server::{MockServerMode, spawn_mock_api_server_with_logout_counter};
 use super::tests::{
-    cold_start_request, enable_native_sync, open_enabled_session, open_seeded_handle, poll_events,
-    poll_until, run_bg_sync, seed_container_create_intent, spawn_stalling_tcp_server, sync_init,
-    sync_set_session,
+    cold_start_request, enable_native_sync, enable_native_sync_epoch, open_enabled_session,
+    open_seeded_handle, poll_events, poll_events_for_epoch, poll_until, run_bg_sync,
+    spawn_stalling_tcp_server, sync_init, sync_set_session,
 };
 use crate::engine_entry::lookup_engine;
 use crate::engine_tests::call_proto;
@@ -225,7 +227,7 @@ fn held_slot_taken_intent_allows_drain_to_settle() {
     );
     let entry = lookup_engine(handle).unwrap();
     assert!(
-        !super::background::has_pending_local_intents(&entry),
+        !super::background::has_pending_local_intents(&entry, Duration::from_secs(5)),
         "user-held slot_taken intent must not block background settle"
     );
     let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":3000}"#);
@@ -251,4 +253,89 @@ fn drain_while_offline_with_queued_document_sync_returns_offline_or_error() {
     assert_eq!(rc, 0);
     assert_eq!(res["outcome"], "offline_or_error");
     close_and_stop(handle, &stop);
+}
+
+fn seed_container_create_intent(handle: u64, id: &str, hold: LocalIntentHold) {
+    let entry = lookup_engine(handle).unwrap();
+    let guard = entry.instance.lock().unwrap();
+    let inst = guard.as_ref().unwrap();
+    let rec = LocalIntentRecord {
+        id: id.to_owned(),
+        lane: LocalIntentLane::ContainerCreate,
+        intent_type: "container.create".to_owned(),
+        subject_id: format!("c-{id}"),
+        local_id: None,
+        target_container_id: "root-1".to_owned(),
+        source_container_id: None,
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: LocalIntentSyncStatus::Pending,
+        hold,
+        failure_code: None,
+        last_error: None,
+        last_attempted_at: None,
+        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
+        updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
+    };
+    inst.host.with_db_for_test(|db| {
+        upsert_local_intent(db, &rec).unwrap();
+    });
+}
+
+#[test]
+fn pending_local_intent_prevents_drain_from_settling() {
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "intent");
+    seed_container_create_intent(handle, "intent-pending-1", LocalIntentHold::None);
+    let entry = lookup_engine(handle).unwrap();
+    assert!(super::background::has_pending_local_intents(
+        &entry,
+        Duration::from_secs(5),
+    ));
+    let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":600}"#);
+    assert_eq!(rc, 0);
+    assert_eq!(res["outcome"], "budget_exhausted");
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn stale_epoch_poller_between_polls_sees_closed_without_stealing_new_epoch_events() {
+    let handle = open_seeded_handle();
+    let (rc1, epoch1) = enable_native_sync_epoch(handle, r#"{"enabled":true}"#);
+    assert_eq!(rc1, 0);
+    assert!(epoch1 >= 1);
+    assert_eq!(
+        poll_events_for_epoch(handle, epoch1, 0)["closed"],
+        Value::Bool(false)
+    );
+
+    // Reconfigure live while NO poller is blocked in poll_events.
+    let (rc2, epoch2) =
+        enable_native_sync_epoch(handle, r#"{"enabled":true,"httpTimeoutMs":2000}"#);
+    assert_eq!(rc2, 0);
+    assert!(epoch2 > epoch1);
+
+    // Trigger a SyncError event in epoch2 via a rejected non-loopback http:// SyncInit origin.
+    let _ = sync_init(handle, "http://remote.example", "u-ep", "d-ep");
+
+    // Stale epoch1 poller calling poll_events after reconfigure must see closed=true
+    // immediately WITHOUT draining epoch2's event.
+    let stale_batch = poll_events_for_epoch(handle, epoch1, 50);
+    assert_eq!(stale_batch["closed"], Value::Bool(true));
+    assert_eq!(stale_batch["events"].as_array().unwrap().len(), 0);
+
+    // Epoch2 poller must still receive the SyncError event intact.
+    let fresh_batch = poll_events_for_epoch(handle, epoch2, 500);
+    assert_eq!(fresh_batch["closed"], Value::Bool(false));
+    assert!(
+        fresh_batch["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|ev| ev["type"] == "syncError"),
+        "expected epoch2 syncError event to remain intact: {fresh_batch}"
+    );
+    assert_eq!(unsafe { crate::tearleads_native_engine_close(handle) }, 0);
 }

@@ -432,9 +432,10 @@ fn drive_cold_start_loop(
                 && runner.http_completed > 0
                 && crawl_ok
                 && runner.latest_status.last_lane_errors.is_empty());
+        let remaining = deadline.saturating_duration_since(Instant::now());
         if status_is_idle(&runner.latest_status)
             && realtime_satisfied
-            && !has_pending_local_intents(&runner.entry)
+            && !has_pending_local_intents(&runner.entry, remaining)
             && !has_imminent_timer(&runner.timers, Duration::from_millis(QUIET_SETTLE_MS))
         {
             let now = Instant::now();
@@ -446,9 +447,9 @@ fn drive_cold_start_loop(
             quiet_since = None;
         }
 
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        if remaining.is_zero() {
             continue;
-        };
+        }
         let step_wait = remaining.min(Duration::from_millis(LOOP_POLL_MS));
         if let Ok(guard) = runner.inbox.lock()
             && guard.http_done.is_empty()

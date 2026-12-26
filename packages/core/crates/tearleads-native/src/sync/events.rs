@@ -251,7 +251,14 @@ pub(crate) struct PushEventQueue {
 impl PushEventQueue {
     #[cfg(test)]
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            inner: Mutex::new(QueueInner {
+                events: VecDeque::new(),
+                closed: false,
+                epoch: 1,
+            }),
+            ready: Condvar::new(),
+        }
     }
 
     pub(crate) fn new_closed() -> Self {
@@ -314,16 +321,28 @@ impl PushEventQueue {
         }
     }
 
-    /// Blocks up to `timeout` until at least one event is available or the
-    /// queue closes (or transitions across an epoch), returning `(drained_events, closed)`.
-    pub(crate) fn poll(&self, timeout: Duration) -> (Vec<NativePushEvent>, bool) {
+    /// Blocks up to `timeout` waiting for events on `expected_epoch`, returning
+    /// `(drained_events, closed)`. Immediately returns `([], true)` without
+    /// draining when `expected_epoch == 0` or the queue has already advanced to
+    /// a different epoch (preventing stale pollers between polls from stealing
+    /// events belonging to a reconfigured driver).
+    pub(crate) fn poll(
+        &self,
+        expected_epoch: u64,
+        timeout: Duration,
+    ) -> (Vec<NativePushEvent>, bool) {
+        if expected_epoch == 0 {
+            return (Vec::new(), true);
+        }
         let Ok(mut guard) = self.inner.lock() else {
             return (Vec::new(), true);
         };
-        let start_epoch = guard.epoch;
+        if guard.epoch != expected_epoch {
+            return (Vec::new(), true);
+        }
         if guard.events.is_empty() && !guard.closed && !timeout.is_zero() {
             let deadline = Instant::now() + timeout;
-            while guard.events.is_empty() && !guard.closed && guard.epoch == start_epoch {
+            while guard.events.is_empty() && !guard.closed && guard.epoch == expected_epoch {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                     break;
                 };
@@ -336,7 +355,7 @@ impl PushEventQueue {
                 }
             }
         }
-        if guard.epoch != start_epoch {
+        if guard.epoch != expected_epoch {
             return (Vec::new(), true);
         }
         let drained = guard.events.drain(..).collect();
@@ -359,6 +378,10 @@ impl EpochEventSink {
         Self { queue, epoch }
     }
 
+    pub(crate) const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     pub(crate) fn push(&self, event: NativePushEvent) {
         self.queue.push_for_epoch(self.epoch, event);
     }
@@ -370,11 +393,16 @@ impl EpochEventSink {
 
 /// Serializes a drained batch of push events for `tearleads_native_engine_poll_events`.
 #[must_use]
-pub(crate) fn encode_poll_response_json(events: &[NativePushEvent], closed: bool) -> Vec<u8> {
+pub(crate) fn encode_poll_response_json(
+    events: &[NativePushEvent],
+    epoch: u64,
+    closed: bool,
+) -> Vec<u8> {
     let encoded: Vec<Value> = events.iter().map(NativePushEvent::to_json_value).collect();
     serde_json::to_vec(&json!({
         "closed": closed,
+        "epoch": epoch,
         "events": encoded,
     }))
-    .unwrap_or_else(|_| b"{\"closed\":true,\"events\":[]}".to_vec())
+    .unwrap_or_else(|_| b"{\"closed\":true,\"epoch\":0,\"events\":[]}".to_vec())
 }

@@ -5,16 +5,14 @@
     clippy::panic
 )]
 
+use std::collections::BTreeMap;
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
-};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
@@ -24,7 +22,6 @@ pub(super) mod mock_server;
 
 use mock_server::{MockServerMode, spawn_mock_api_server};
 
-use crate::engine_entry::lookup_engine;
 use crate::engine_tests::{call_proto, open_seeded_memory_handle, take_bytes};
 use crate::{
     tearleads_native_engine_cancel_background_sync, tearleads_native_engine_close,
@@ -136,32 +133,65 @@ pub(super) fn cold_start_request(
     .to_string()
 }
 
+fn test_epochs() -> &'static Mutex<BTreeMap<u64, u64>> {
+    static MAP: OnceLock<Mutex<BTreeMap<u64, u64>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
 #[allow(unsafe_code)]
-pub(super) fn enable_native_sync(handle: u64, cfg_json: &str) -> i32 {
-    let mut err_ptr = 0_u64;
-    let mut err_len = 0_u64;
+pub(super) fn enable_native_sync_epoch(handle: u64, cfg_json: &str) -> (i32, u64) {
+    let (mut out_ptr, mut out_len) = (0_u64, 0_u64);
     let rc = unsafe {
         tearleads_native_engine_enable_native_sync(
             handle,
             cfg_json.as_ptr(),
             u64::try_from(cfg_json.len()).unwrap(),
-            &raw mut err_ptr,
-            &raw mut err_len,
+            &raw mut out_ptr,
+            &raw mut out_len,
         )
     };
-    let _ = take_bytes(err_ptr, err_len);
-    rc
+    let bytes = take_bytes(out_ptr, out_len);
+    let epoch = if rc == 0 {
+        serde_json::from_slice::<Value>(&bytes).unwrap()["epoch"]
+            .as_u64()
+            .unwrap()
+    } else {
+        0
+    };
+    if rc == 0 && epoch > 0 {
+        test_epochs().lock().unwrap().insert(handle, epoch);
+    }
+    (rc, epoch)
+}
+
+pub(super) fn enable_native_sync(handle: u64, cfg_json: &str) -> i32 {
+    enable_native_sync_epoch(handle, cfg_json).0
 }
 
 #[allow(unsafe_code)]
-pub(super) fn poll_events(handle: u64, timeout_ms: u32) -> Value {
-    let mut out_ptr = 0_u64;
-    let mut out_len = 0_u64;
+pub(super) fn poll_events_for_epoch(handle: u64, epoch: u64, timeout_ms: u32) -> Value {
+    let (mut out_ptr, mut out_len) = (0_u64, 0_u64);
     let rc = unsafe {
-        tearleads_native_engine_poll_events(handle, timeout_ms, &raw mut out_ptr, &raw mut out_len)
+        tearleads_native_engine_poll_events(
+            handle,
+            epoch,
+            timeout_ms,
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
     };
     assert_eq!(rc, 0);
     serde_json::from_slice(&take_bytes(out_ptr, out_len)).unwrap()
+}
+
+pub(super) fn poll_events(handle: u64, timeout_ms: u32) -> Value {
+    let epoch = test_epochs()
+        .lock()
+        .unwrap()
+        .get(&handle)
+        .copied()
+        .unwrap_or(1);
+    poll_events_for_epoch(handle, epoch, timeout_ms)
 }
 
 #[allow(unsafe_code)]
@@ -448,49 +478,6 @@ fn sync_logout_with_revoke_session_executes_logout_http() {
     let (rc_drain, drain_res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":2000}"#);
     assert_eq!(rc_drain, 0);
     assert_eq!(drain_res["outcome"], "settled");
-    assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
-    stop.store(true, Ordering::Release);
-}
-
-pub(super) fn seed_container_create_intent(handle: u64, id: &str, hold: LocalIntentHold) {
-    let entry = lookup_engine(handle).unwrap();
-    let guard = entry.instance.lock().unwrap();
-    let inst = guard.as_ref().unwrap();
-    let rec = LocalIntentRecord {
-        id: id.to_owned(),
-        lane: LocalIntentLane::ContainerCreate,
-        intent_type: "container.create".to_owned(),
-        subject_id: format!("c-{id}"),
-        local_id: None,
-        target_container_id: "root-1".to_owned(),
-        source_container_id: None,
-        replace_linked_containers: false,
-        remote_container_id: None,
-        remote_metadata_document_id: None,
-        remote_metadata_access_state_hash: None,
-        sync_status: LocalIntentSyncStatus::Pending,
-        hold,
-        failure_code: None,
-        last_error: None,
-        last_attempted_at: None,
-        created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-    };
-    inst.host.with_db_for_test(|db| {
-        upsert_local_intent(db, &rec).unwrap();
-    });
-}
-
-#[test]
-#[allow(unsafe_code)]
-fn pending_local_intent_prevents_drain_from_settling() {
-    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "intent");
-    seed_container_create_intent(handle, "intent-pending-1", LocalIntentHold::None);
-    let entry = lookup_engine(handle).unwrap();
-    assert!(super::background::has_pending_local_intents(&entry));
-    let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":600}"#);
-    assert_eq!(rc, 0);
-    assert_eq!(res["outcome"], "budget_exhausted");
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
 }

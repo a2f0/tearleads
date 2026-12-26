@@ -74,20 +74,22 @@ with output-buffer parameters; `tearleads_native_abi_version`,
    - **In-process native sync & bounded background sync**
      ([`sync/abi.rs`](../../packages/core/crates/tearleads-native/src/sync/abi.rs)):
      - `tearleads_native_engine_enable_native_sync` (taking `handle`, config
-       slice, and `(out_err_ptr, out_err_len)`) enables or disables the
-       in-process Rust `NativeSyncDriver` (driving HTTP, WebSocket, and timer
-       effects directly via `tearleads-host` while stripping
-       `SyncStatus.effects` from `proto_call` responses). Disabling or
-       reconfiguring is rejected while a sync session or transport operation is
-       active (call `SyncLogout` or `ClearSession` first).
-     - `tearleads_native_engine_poll_events` (taking `handle`, `timeout_ms`,
-       and `(out_ptr, out_len)`) blocks up to `timeout_ms` (clamped to `30,000`
-       ms) and returns UTF-8 JSON `{"closed": bool, "events": [...]}`
-       containing `syncStatus`, `invalidateSlices`, `httpMetric`,
-       `paymentRequired`, `syncError`, and `syncTrace` push events. Disabling,
-       reconfiguring, or closing the handle closes the active queue epoch
-       (`closed: true`); callers that re-enable native sync MUST start a fresh
-       `poll_events` loop.
+       slice, and `(out_ptr, out_len)`) enables or disables the in-process Rust
+       `NativeSyncDriver` (driving HTTP, WebSocket, and timer effects directly
+       via `tearleads-host` while stripping `SyncStatus.effects` from
+       `proto_call` responses) and writes `{"ok": true, "epoch": N}` (`N >= 1`
+       when enabled, `0` when disabled). Disabling or reconfiguring is rejected
+       while a sync session or transport operation is active (call `SyncLogout`
+       or `ClearSession` first).
+     - `tearleads_native_engine_poll_events` (taking `handle`,
+       `expected_epoch`, `timeout_ms`, and `(out_ptr, out_len)`) blocks up to
+       `timeout_ms` (clamped to `30,000` ms) and returns UTF-8 JSON
+       `{"closed": bool, "epoch": N, "events": [...]}` containing `syncStatus`,
+       `invalidateSlices`, `httpMetric`, `paymentRequired`, `syncError`, and
+       `syncTrace` push events. Disabling, reconfiguring, or closing the handle
+       advances or closes the queue epoch so callers polling an older
+       `expected_epoch` immediately receive `closed: true` without draining
+       events belonging to a newer epoch.
      - `tearleads_native_engine_run_background_sync` (taking `handle`, request
        slice, and `(out_ptr, out_len)`) runs one bounded, cancellable headless
        sync pass (`mode: "cold_start"` on an idle handle or `mode: "drain"` on

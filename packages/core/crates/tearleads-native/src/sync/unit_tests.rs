@@ -174,7 +174,7 @@ fn push_event_queue_coalesces_under_backpressure_without_dropping_workflows() {
             server_timing: None,
         });
     }
-    let (drained, closed) = queue.poll(Duration::ZERO);
+    let (drained, closed) = queue.poll(1, Duration::ZERO);
     assert!(!closed);
     assert!(drained.len() <= MAX_QUEUED_EVENTS);
     assert_eq!(
@@ -198,15 +198,16 @@ fn push_event_queue_coalesces_under_backpressure_without_dropping_workflows() {
 fn push_event_queue_wakes_blocked_poller_immediately_on_close() {
     let queue = Arc::new(PushEventQueue::new());
     let waiter_q = Arc::clone(&queue);
-    let waiter = thread::spawn(move || waiter_q.poll(Duration::from_secs(10)));
+    let waiter = thread::spawn(move || waiter_q.poll(1, Duration::from_secs(10)));
     thread::sleep(Duration::from_millis(30));
     queue.close();
     let (events, closed) = waiter.join().unwrap();
     assert!(closed);
     assert_eq!(events.len(), 0);
     let json: serde_json::Value =
-        serde_json::from_slice(&encode_poll_response_json(&events, closed)).unwrap();
+        serde_json::from_slice(&encode_poll_response_json(&events, 1, closed)).unwrap();
     assert_eq!(json["closed"], serde_json::Value::Bool(true));
+    assert_eq!(json["epoch"], serde_json::json!(1));
 
     // Events pushed in the same epoch before close must still be drained with closed=true.
     let q2 = PushEventQueue::new();
@@ -214,7 +215,7 @@ fn push_event_queue_wakes_blocked_poller_immediately_on_close() {
         message: "last-event".to_owned(),
     });
     q2.close();
-    let (drained, q2_closed) = q2.poll(Duration::ZERO);
+    let (drained, q2_closed) = q2.poll(1, Duration::ZERO);
     assert!(q2_closed);
     assert_eq!(drained.len(), 1);
 }
@@ -262,17 +263,17 @@ fn validate_ws_url_for_origin_enforces_matching_scheme_and_authority() {
 fn push_event_queue_reports_closed_across_close_and_immediate_reopen_aba() {
     let queue = Arc::new(PushEventQueue::new());
     let waiter_q = Arc::clone(&queue);
-    let waiter = thread::spawn(move || waiter_q.poll(Duration::from_secs(5)));
+    let waiter = thread::spawn(move || waiter_q.poll(1, Duration::from_secs(5)));
     thread::sleep(Duration::from_millis(30));
     queue.close();
-    queue.reopen();
+    let epoch2 = queue.reopen();
     queue.push(NativePushEvent::SyncTrace {
         message: "new-epoch".to_owned(),
     });
     let (events, closed) = waiter.join().unwrap();
     assert!(closed);
     assert_eq!(events.len(), 0);
-    let (next_events, next_closed) = queue.poll(Duration::ZERO);
+    let (next_events, next_closed) = queue.poll(epoch2, Duration::ZERO);
     assert!(!next_closed);
     assert_eq!(next_events.len(), 1);
 }
@@ -296,7 +297,7 @@ fn push_for_epoch_ignores_stale_epoch_after_reopen() {
             message: "live-worker".to_owned(),
         },
     );
-    let (events, closed) = queue.poll(Duration::ZERO);
+    let (events, closed) = queue.poll(new_epoch, Duration::ZERO);
     assert!(!closed);
     assert_eq!(events.len(), 1);
     assert!(matches!(

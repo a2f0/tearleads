@@ -193,11 +193,15 @@ fn persistent_engine_close_drops_sqlite_and_write_guard_with_active_poller() {
         },
         0
     );
-    let _ = super::take_bytes(ep, el);
+    let out: serde_json::Value = serde_json::from_slice(&super::take_bytes(ep, el)).unwrap();
+    let epoch = out["epoch"].as_u64().unwrap();
+    assert!(epoch >= 1);
     let poller = thread::spawn(move || {
         let (mut p, mut l) = (0_u64, 0_u64);
         assert_eq!(
-            unsafe { tearleads_native_engine_poll_events(handle, 5_000, &raw mut p, &raw mut l) },
+            unsafe {
+                tearleads_native_engine_poll_events(handle, epoch, 5_000, &raw mut p, &raw mut l)
+            },
             0
         );
         super::take_bytes(p, l)

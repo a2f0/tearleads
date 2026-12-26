@@ -249,8 +249,8 @@
         { "name": "handle", "type": "u64" },
         { "name": "config_ptr", "type": "const_u8_ptr" },
         { "name": "config_len", "type": "u64" },
-        { "name": "out_err_ptr", "type": "mut_u64_ptr" },
-        { "name": "out_err_len", "type": "mut_u64_ptr" }
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
       ],
       "returns": "i32"
     },
@@ -259,6 +259,7 @@
       "unsafe": true,
       "params": [
         { "name": "handle", "type": "u64" },
+        { "name": "expected_epoch", "type": "u64" },
         { "name": "timeout_ms", "type": "u32" },
         { "name": "out_ptr", "type": "mut_u64_ptr" },
         { "name": "out_len", "type": "mut_u64_ptr" }
