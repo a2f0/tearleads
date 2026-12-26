@@ -14,7 +14,7 @@ import {
 } from "./principalPolicy";
 import {
   loadOrganizationGroups,
-  signGroupPolicyBundle,
+  signPrincipalPolicyBundle,
 } from "./principalPolicyFixture";
 
 const ADMIN_GROUP_SIGNED_AT = "2026-05-05T00:00:00.000Z";
@@ -51,7 +51,7 @@ export async function prepareAdminGroupProjectionUpdate(input: {
     role: member.role,
   }));
   const nextProjection = input.updateProjection(currentProjection);
-  const signedState = await signGroupPolicyBundle({
+  const signedState = await signPrincipalPolicyBundle({
     actor: input.actor,
     grants: currentPolicy.grants,
     keyEpoch: currentState.keyEpoch + 1,
@@ -113,7 +113,7 @@ export async function submitAddOrganizationMember(input: {
       role: "member" as const,
     },
   ];
-  const signedState = await signGroupPolicyBundle({
+  const signedState = await signPrincipalPolicyBundle({
     actor: input.actor,
     externalAuthority: null,
     grants: currentPolicy.grants,

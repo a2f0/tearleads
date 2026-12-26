@@ -38,7 +38,7 @@ export async function loadOrganizationGroups(organizationId: string): Promise<{
   return organization;
 }
 
-export async function signGroupPolicyBundle(input: {
+export async function signPrincipalPolicyBundle(input: {
   readonly actor: PolicySigner;
   readonly externalAuthority?: Parameters<
     typeof signPrincipalStateBundle
@@ -94,10 +94,7 @@ export async function deriveVerifiedSuccessorPolicy(input: {
     PutPrincipalPolicyRequest,
     "grants" | "projection" | "state"
   >;
-}): Promise<{
-  readonly policy: VerifiedPrincipalPolicy;
-  readonly stateHash: string;
-}> {
+}): Promise<VerifiedPrincipalPolicy> {
   const { currentPolicy, signedState } = input;
   const stateHash = await computePrincipalStateHash(signedState.state);
   const nextState = {
@@ -113,7 +110,7 @@ export async function deriveVerifiedSuccessorPolicy(input: {
         grants: currentPolicy.grants,
       },
     ];
-  const policy = makeVerifiedPrincipalPolicy({
+  return makeVerifiedPrincipalPolicy({
     principalType: nextState.principalType,
     principalId: nextState.principalId,
     version: nextState.version,
@@ -137,5 +134,4 @@ export async function deriveVerifiedSuccessorPolicy(input: {
       stateHash,
     },
   });
-  return { policy, stateHash };
 }

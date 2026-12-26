@@ -201,7 +201,7 @@ export async function withGroupMembershipContainerMutations(input: {
   signedState: PutPrincipalPolicyRequest;
 }): Promise<PutPrincipalPolicyRequest> {
   const { currentPolicy, signedState } = input;
-  const { policy: nextPolicy } = await deriveVerifiedSuccessorPolicy({
+  const nextPolicy = await deriveVerifiedSuccessorPolicy({
     currentPolicy,
     previousHistory: [...(currentPolicy.history ?? [])],
     signedState,

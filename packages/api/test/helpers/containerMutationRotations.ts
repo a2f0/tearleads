@@ -25,7 +25,10 @@ import {
   createTestContainerKekPredecessorBridge,
   createTestRotationKeyring,
 } from "./containerKekMaterial";
-import { buildTargetWraps } from "./containerKeying";
+import {
+  buildTargetWraps,
+  userRecipientKeysFromKekTargets,
+} from "./containerKeying";
 import { refreshContainerMutationPrincipal } from "./containerMutationPrincipalRefresh";
 import { assembleContainerRotationRequest } from "./containerMutationWire";
 
@@ -307,12 +310,6 @@ export async function assembleContainerMoveMutation(
 export async function buildMoveRequest(
   input: ContainerMoveRequestInput,
 ): Promise<ContainerMutationRequest> {
-  const previous = asVerifiedContainerManifest(input.previous);
-  const { userRecipientKeys } = refreshContainerMutationPrincipal({
-    currentPrincipalPolicies: [],
-    currentRecipientTargets: input.previousKekState.recipientTargets,
-    currentReferencedPrincipalHeads: previous.state.referencedPrincipalHeads,
-  });
   return assembleContainerMoveMutation({
     ...input,
     buildWraps: (containerKeyEpochId, wrapManifestHash) =>
@@ -323,6 +320,6 @@ export async function buildMoveRequest(
         wrapManifestHash,
       ),
     signEvent: createSignedContainerEvent,
-    userRecipientKeys,
+    userRecipientKeys: userRecipientKeysFromKekTargets(input.previousKekState),
   });
 }

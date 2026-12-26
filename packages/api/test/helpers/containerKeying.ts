@@ -1,4 +1,5 @@
 import type {
+  ContainerKekRecipientTarget,
   ContainerKeyEpoch,
   ContainerKeyWrap,
   ContainerUserRecipientKey,
@@ -11,9 +12,6 @@ import type {
   AccessManifestBundleWire,
   ContainerKekParentRef,
 } from "@tearleads/validators/request";
-
-export type ContainerRecipientTarget =
-  VerifiedContainerKekState["recipientTargets"][number];
 
 export function createContainerKeyEpoch(input: {
   readonly containerKeyEpochId: string;
@@ -57,7 +55,7 @@ export function createContainerKeyWrap(input: {
 
 export function createContainerKeyWrapForRecipientTarget(input: {
   readonly containerKeyEpochId: string;
-  readonly recipientTarget: ContainerRecipientTarget;
+  readonly recipientTarget: ContainerKekRecipientTarget;
   readonly wrapManifestHash: string;
 }): ContainerKeyWrap {
   return createContainerKeyWrap({
@@ -73,7 +71,7 @@ export function createContainerKeyWrapForRecipientTarget(input: {
 export function buildTargetWraps(
   containerKeyEpochId: string,
   parentKekState: VerifiedContainerKekState | null,
-  recipientTargets: readonly ContainerRecipientTarget[],
+  recipientTargets: readonly ContainerKekRecipientTarget[],
   wrapManifestHash: string,
 ): ContainerKeyWrap[] {
   return recipientTargets.map((target) => {
@@ -93,7 +91,7 @@ export function buildTargetWraps(
 
 export function userRecipientKeysFromRecipientTargets(
   recipientTargets: readonly Pick<
-    ContainerRecipientTarget,
+    ContainerKekRecipientTarget,
     | "recipientId"
     | "recipientKeyEpochId"
     | "recipientKeyFingerprint"

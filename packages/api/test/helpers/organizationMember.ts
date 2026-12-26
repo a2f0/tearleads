@@ -10,7 +10,7 @@ import {
 } from "./principalPolicy";
 import {
   loadOrganizationGroups,
-  signGroupPolicyBundle,
+  signPrincipalPolicyBundle,
 } from "./principalPolicyFixture";
 
 interface MemberGroupUsersMutationInput {
@@ -52,7 +52,7 @@ async function updateMemberGroupUsers(
           ),
     ),
   );
-  const signedState = await signGroupPolicyBundle({
+  const signedState = await signPrincipalPolicyBundle({
     actor: input.actor,
     grants: currentPolicy.grants,
     keyEpoch: currentState.keyEpoch + 1,

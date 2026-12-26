@@ -32,7 +32,7 @@ import {
 } from "./principalPolicy";
 import {
   deriveVerifiedSuccessorPolicy,
-  signGroupPolicyBundle,
+  signPrincipalPolicyBundle,
 } from "./principalPolicyFixture";
 import { createProjectionWithAdminSigner } from "./principalState";
 import {
@@ -74,7 +74,7 @@ export async function putGroupPrincipalPolicy(input: {
     : await loadVerifiedPrincipalPolicy(db, "group", input.principalId);
   const policyGrants = input.grants ?? currentPolicy?.grants ?? [];
   const organizationId = await getDefaultOrganizationId(input.actor.userId);
-  const signedState = await signGroupPolicyBundle({
+  const signedState = await signPrincipalPolicyBundle({
     actor: input.actor,
     grants: policyGrants,
     keyEpoch: input.keyEpoch ?? 1,
@@ -101,7 +101,7 @@ export async function putGroupPrincipalPolicy(input: {
       "provide either container mutations or a mutation preparer",
     );
     invariant(currentPolicy, "expected current group policy");
-    const { policy: nextPolicy } = await deriveVerifiedSuccessorPolicy({
+    const nextPolicy = await deriveVerifiedSuccessorPolicy({
       currentPolicy,
       previousHistory: [
         {

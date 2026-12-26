@@ -30,7 +30,7 @@ import { groupPolicyPayload } from "./groupPolicyPayload";
 import { registeredProjection } from "./policyProjection";
 import { requestPreparedPrincipalPolicy } from "./principalHistoryRequest";
 import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
-import { signGroupPolicyBundle } from "./principalPolicyFixture";
+import { signPrincipalPolicyBundle } from "./principalPolicyFixture";
 import {
   createProjectionWithAdminSigner,
   signPrincipalStateBundle,
@@ -113,7 +113,7 @@ export async function createSignedPrincipalState(input: {
       )),
   );
 
-  return signGroupPolicyBundle({
+  return signPrincipalPolicyBundle({
     actor: {
       fingerprint: input.signerUserKeyFingerprint,
       signing: { signingPrivateKey: input.signingPrivateKey },

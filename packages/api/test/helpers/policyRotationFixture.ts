@@ -59,7 +59,7 @@ export async function prepareRotation(
     signerUserKeyFingerprint: owner.fingerprint,
     signingPrivateKey: owner.signing.signingPrivateKey,
   });
-  const { policy: nextPolicy } = await deriveVerifiedSuccessorPolicy({
+  const nextPolicy = await deriveVerifiedSuccessorPolicy({
     currentPolicy,
     previousHistory: [
       {

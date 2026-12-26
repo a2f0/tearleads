@@ -44,7 +44,7 @@ import {
 } from "./principalPolicy";
 import {
   deriveVerifiedSuccessorPolicy,
-  signGroupPolicyBundle,
+  signPrincipalPolicyBundle,
 } from "./principalPolicyFixture";
 import type { DecryptableStoredRootFixture } from "./registeredRootKek";
 
@@ -65,7 +65,7 @@ export async function signGroupSuccessor(input: {
   projection?: VerifiedPrincipalPolicy["projection"];
 }): Promise<SignedGroupSuccessor> {
   const projection = input.projection ?? input.current.projection;
-  const signed = await signGroupPolicyBundle({
+  const signed = await signPrincipalPolicyBundle({
     actor: input.actor,
     grants: input.grants,
     keyEpoch: input.current.keyEpoch + 1,
@@ -81,7 +81,7 @@ export async function signGroupSuccessor(input: {
     ).toISOString(),
     version: input.current.version + 1,
   });
-  const { policy } = await deriveVerifiedSuccessorPolicy({
+  const policy = await deriveVerifiedSuccessorPolicy({
     currentPolicy: input.current,
     signedState: signed,
   });

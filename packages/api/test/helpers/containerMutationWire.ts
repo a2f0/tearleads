@@ -7,7 +7,6 @@ import type {
   ContainerKeyEpoch,
   ContainerKeyWrap,
   ContainerUserRecipientKey,
-  VerifiedAccessEvent,
   VerifiedContainerKekState,
   VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
@@ -243,7 +242,6 @@ export async function assembleContainerRotationRequest(input: {
   readonly userRecipientKeys: readonly ContainerUserRecipientKey[];
 }): Promise<{
   readonly bundle: AccessManifestBundleWire;
-  readonly event: VerifiedAccessEvent;
   readonly keyEpoch: ContainerKeyEpoch;
   readonly request: ContainerMutationRequest;
   readonly wraps: readonly ContainerKeyWrap[];
@@ -283,7 +281,6 @@ export async function assembleContainerRotationRequest(input: {
 
   return {
     bundle,
-    event,
     keyEpoch,
     wraps,
     request: {
