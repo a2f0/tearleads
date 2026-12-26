@@ -380,10 +380,6 @@ fn deliver_http_ok(
         emit_cancelled_metric(events, request_id, method_label, url.to_owned());
         return;
     };
-    if !is_generation_current(shared, generation) {
-        emit_cancelled_metric(events, request_id, method_label, url.to_owned());
-        return;
-    }
     events.push(NativePushEvent::HttpMetricFinish {
         request_id,
         method: method_label.to_owned(),
@@ -392,10 +388,12 @@ fn deliver_http_ok(
         status: Some(status_code),
         server_timing,
     });
-    for org_id in payment_orgs {
-        events.push(NativePushEvent::PaymentRequired {
-            organization_id: org_id,
-        });
+    if is_generation_current(shared, generation) {
+        for org_id in payment_orgs {
+            events.push(NativePushEvent::PaymentRequired {
+                organization_id: org_id,
+            });
+        }
     }
     apply_callback_status(
         entry, state, shared, wake, events, generation, &status, dirty,

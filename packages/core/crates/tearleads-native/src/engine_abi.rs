@@ -344,10 +344,20 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                 }
             };
             let final_resp = {
-                let Ok(mut inst) = entry.instance.lock() else {
+                let Ok(mut guard) = entry.instance.lock() else {
                     write_error_json(
                         "invalid",
                         "Native engine instance lock poisoned.",
+                        None,
+                        out_ptr,
+                        out_len,
+                    );
+                    return STATUS_ERROR;
+                };
+                let Some(inst) = guard.as_mut() else {
+                    write_error_json(
+                        "invalid",
+                        "Native engine handle is closed.",
                         None,
                         out_ptr,
                         out_len,
@@ -383,11 +393,14 @@ pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
             return STATUS_ERROR;
         };
         entry.sync_state.close_and_wait(&entry.events);
-        let mut inst = entry
+        let mut guard = entry
             .instance
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inst.state.clear();
+        if let Some(mut inst) = guard.take() {
+            inst.state.clear();
+            drop(inst);
+        }
         STATUS_OK
     }))
     .unwrap_or(STATUS_ERROR)

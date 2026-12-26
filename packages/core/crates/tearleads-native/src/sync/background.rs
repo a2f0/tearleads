@@ -164,10 +164,13 @@ pub(crate) fn call_proto<
 ) -> Result<Resp, String> {
     let encoded = Zeroizing::new(encode_rpc_request(method, req));
     let resp_bytes = Zeroizing::new({
-        let mut inst = entry
+        let mut guard = entry
             .instance
             .lock()
             .map_err(|_| "Native engine instance lock poisoned.".to_owned())?;
+        let inst = guard
+            .as_mut()
+            .ok_or_else(|| "Native engine handle is closed.".to_owned())?;
         inst.dispatch_raw(&encoded)
     });
     decode_rpc_payload(&resp_bytes)
@@ -289,7 +292,9 @@ fn run_drain_mode(
         let Some(status) = status else {
             break BackgroundSyncOutcome::Settled;
         };
-        if status.lifecycle != i32::from(pb::SyncLifecycle::Active) || !status.authenticated {
+        if (status.lifecycle != i32::from(pb::SyncLifecycle::Active) || !status.authenticated)
+            && status.active_http_request_ids.is_empty()
+        {
             break BackgroundSyncOutcome::Settled;
         }
         if status.session_standing == i32::from(pb::SessionStanding::SignInRequired) {

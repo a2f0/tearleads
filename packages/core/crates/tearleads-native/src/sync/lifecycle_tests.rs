@@ -50,8 +50,8 @@ fn enroll_test_device(handle: u64, trust_domain: &str, user_id: &str, device_id:
         updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
     };
     let entry = lookup_engine(handle).unwrap();
-    let inst = entry.instance.lock().unwrap();
-    inst.host.with_db_for_test(|db| {
+    let guard = entry.instance.lock().unwrap();
+    guard.as_ref().unwrap().host.with_db_for_test(|db| {
         save_user_device_enrollment(db, &row, true).unwrap();
     });
 }
@@ -205,6 +205,24 @@ fn engine_close_waits_for_active_background_sync_to_exit() {
     });
     thread::sleep(Duration::from_millis(80));
     assert_ne!(enable_native_sync(handle, r#"{"enabled":true}"#), 0);
+    // External proto_call must be rejected while cold_start owns the handle.
+    let status_env = RpcRequest {
+        method: "tearleads.engine.v1.EngineSyncService/GetSyncStatus".to_owned(),
+        payload: pb::GetSyncStatusRequest {}.encode_to_vec(),
+    }
+    .encode_to_vec();
+    let (mut p, mut l) = (0_u64, 0_u64);
+    let rpc_rc = unsafe {
+        tearleads_native_engine_proto_call(
+            handle,
+            status_env.as_ptr(),
+            u64::try_from(status_env.len()).unwrap(),
+            &raw mut p,
+            &raw mut l,
+        )
+    };
+    let _ = take_bytes(p, l);
+    assert_ne!(rpc_rc, 0);
 
     let t0 = Instant::now();
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);

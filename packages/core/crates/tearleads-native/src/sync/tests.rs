@@ -450,7 +450,8 @@ fn pending_local_intent_prevents_drain_from_settling() {
     let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "intent");
     let entry = lookup_engine(handle).unwrap();
     {
-        let inst = entry.instance.lock().unwrap();
+        let guard = entry.instance.lock().unwrap();
+        let inst = guard.as_ref().unwrap();
         let rec = LocalIntentRecord {
             id: "intent-pending-1".to_owned(),
             lane: LocalIntentLane::ContainerCreate,

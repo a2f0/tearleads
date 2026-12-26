@@ -51,9 +51,10 @@ pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
     );
     let call_req = Zeroizing::new(encode_rpc_request(method, req));
     let (before_bytes, resp_bytes, after_bytes) = {
-        let Ok(mut inst) = entry.instance.lock() else {
+        let Ok(mut guard) = entry.instance.lock() else {
             return None;
         };
+        let inst = guard.as_mut()?;
         if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
             return None;
         }
@@ -100,11 +101,12 @@ pub(crate) fn apply_callback_status(
     status: &pb::SyncStatus,
     rev_dirty_slices: Vec<String>,
 ) {
-    if !is_generation_current(shared, generation) {
+    if !shared.lock().is_ok_and(|g| !g.shutdown) {
         return;
     }
+    let is_current = is_generation_current(shared, generation);
     let logged_out = status.lifecycle == i32::from(pb::SyncLifecycle::LoggedOut);
-    if logged_out {
+    if logged_out && is_current {
         state.reset_transport();
         if let Ok(mut guard) = shared.lock()
             && !guard.shutdown
@@ -120,7 +122,7 @@ pub(crate) fn apply_callback_status(
             Some(pb::host_effect::Effect::InvalidateSlices(inv)) => {
                 dirty.extend(inv.slice_keys.iter().cloned());
             }
-            Some(_) if !logged_out => follow_up.push(effect.clone()),
+            Some(_) if !logged_out && is_current => follow_up.push(effect.clone()),
             _ => {}
         }
     }

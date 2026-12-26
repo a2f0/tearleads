@@ -23,7 +23,7 @@ impl NativeEngineInstance {
 }
 
 pub(crate) struct NativeEngineEntry {
-    pub(crate) instance: Mutex<NativeEngineInstance>,
+    pub(crate) instance: Mutex<Option<NativeEngineInstance>>,
     pub(crate) sync_state: Arc<HandleSyncState>,
     pub(crate) events: Arc<PushEventQueue>,
 }
@@ -31,7 +31,7 @@ pub(crate) struct NativeEngineEntry {
 impl NativeEngineEntry {
     fn new(instance: NativeEngineInstance) -> Self {
         Self {
-            instance: Mutex::new(instance),
+            instance: Mutex::new(Some(instance)),
             sync_state: Arc::new(HandleSyncState::new()),
             events: Arc::new(PushEventQueue::new_closed()),
         }

@@ -46,7 +46,10 @@ enum HandleSyncMode {
         driver: Arc<NativeSyncDriver>,
         drain_run: Option<ActiveBgRun>,
     },
-    Background {
+    ColdStart {
+        run: ActiveBgRun,
+    },
+    Drain {
         run: ActiveBgRun,
     },
     Closing {
@@ -90,9 +93,11 @@ impl HandleSyncState {
         }
         if matches!(
             guard.mode,
-            HandleSyncMode::Closing { .. } | HandleSyncMode::Closed
+            HandleSyncMode::ColdStart { .. }
+                | HandleSyncMode::Closing { .. }
+                | HandleSyncMode::Closed
         ) {
-            return Err("Native engine handle is closed or closing.".to_owned());
+            return Err("Native engine handle is busy with cold_start sync or closed.".to_owned());
         }
         guard.proto_calls_active = guard.proto_calls_active.saturating_add(1);
         let driver = match &guard.mode {
@@ -140,7 +145,7 @@ impl HandleSyncState {
                         .to_owned(),
                 );
             }
-            other @ HandleSyncMode::Background { .. } => {
+            other @ (HandleSyncMode::ColdStart { .. } | HandleSyncMode::Drain { .. }) => {
                 guard.mode = other;
                 return Err(
                     "Cannot reconfigure native sync while a background sync is running on this handle."
@@ -176,14 +181,11 @@ impl HandleSyncState {
         new_driver: Option<Arc<NativeSyncDriver>>,
     ) -> Result<(), (String, Option<Arc<NativeSyncDriver>>)> {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let close_requested = match &guard.mode {
-            HandleSyncMode::Transitioning { close_requested } => *close_requested,
-            _ => {
-                return Err((
-                    "Native sync reconfiguration state conflict.".to_owned(),
-                    new_driver,
-                ));
-            }
+        let HandleSyncMode::Transitioning { close_requested } = guard.mode else {
+            return Err((
+                "Native sync reconfiguration state conflict.".to_owned(),
+                new_driver,
+            ));
         };
         if close_requested {
             guard.mode = HandleSyncMode::Closing {
@@ -196,13 +198,10 @@ impl HandleSyncState {
                 None,
             ));
         }
-        guard.mode = match new_driver {
-            Some(driver) => HandleSyncMode::Foreground {
-                driver,
-                drain_run: None,
-            },
-            None => HandleSyncMode::Idle,
-        };
+        guard.mode = new_driver.map_or(HandleSyncMode::Idle, |driver| HandleSyncMode::Foreground {
+            driver,
+            drain_run: None,
+        });
         self.wake.notify_all();
         Ok(())
     }
@@ -231,7 +230,7 @@ impl HandleSyncState {
         match &guard.mode {
             HandleSyncMode::Idle => {
                 let (run, cancel) = ActiveBgRun::new();
-                guard.mode = HandleSyncMode::Background { run };
+                guard.mode = HandleSyncMode::ColdStart { run };
                 Ok(BackgroundRunGuard {
                     state: Arc::clone(self),
                     cancel,
@@ -241,7 +240,7 @@ impl HandleSyncState {
                 "Cannot run cold_start background sync while foreground native sync driver is active on this handle; use mode=\"drain\" or a dedicated handle."
                     .to_owned(),
             ),
-            HandleSyncMode::Background { .. } => {
+            HandleSyncMode::ColdStart { .. } | HandleSyncMode::Drain { .. } => {
                 Err("Background sync is already running on this handle.".to_owned())
             }
             HandleSyncMode::Closing { .. } | HandleSyncMode::Closed => {
@@ -260,7 +259,7 @@ impl HandleSyncState {
         match &mut guard.mode {
             HandleSyncMode::Idle => {
                 let (run, cancel) = ActiveBgRun::new();
-                guard.mode = HandleSyncMode::Background { run };
+                guard.mode = HandleSyncMode::Drain { run };
                 Ok(BackgroundRunGuard {
                     state: Arc::clone(self),
                     cancel,
@@ -280,7 +279,8 @@ impl HandleSyncState {
             HandleSyncMode::Foreground {
                 drain_run: Some(_), ..
             }
-            | HandleSyncMode::Background { .. } => {
+            | HandleSyncMode::ColdStart { .. }
+            | HandleSyncMode::Drain { .. } => {
                 Err("Background sync is already running on this handle.".to_owned())
             }
             HandleSyncMode::Transitioning { .. } => {
@@ -295,7 +295,8 @@ impl HandleSyncState {
     pub(crate) fn attach_bg_wake(&self, extra_wake: &Arc<Condvar>) {
         if let Ok(mut guard) = self.inner.lock() {
             let slot = match &mut guard.mode {
-                HandleSyncMode::Background { run }
+                HandleSyncMode::ColdStart { run }
+                | HandleSyncMode::Drain { run }
                 | HandleSyncMode::Foreground {
                     drain_run: Some(run),
                     ..
@@ -320,7 +321,8 @@ impl HandleSyncState {
     pub(crate) fn request_bg_cancel(&self) {
         if let Ok(guard) = self.inner.lock() {
             match &guard.mode {
-                HandleSyncMode::Background { run }
+                HandleSyncMode::ColdStart { run }
+                | HandleSyncMode::Drain { run }
                 | HandleSyncMode::Foreground {
                     drain_run: Some(run),
                     ..
@@ -349,7 +351,7 @@ impl HandleSyncState {
     fn finish_bg_run(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let next = match std::mem::replace(&mut guard.mode, HandleSyncMode::Idle) {
-            HandleSyncMode::Background { run } => {
+            HandleSyncMode::ColdStart { run } | HandleSyncMode::Drain { run } => {
                 run.signal_cancel();
                 HandleSyncMode::Idle
             }
@@ -397,7 +399,9 @@ impl HandleSyncState {
             let (driver, pending_bg) =
                 match std::mem::replace(&mut guard.mode, HandleSyncMode::Closed) {
                     HandleSyncMode::Foreground { driver, drain_run } => (Some(driver), drain_run),
-                    HandleSyncMode::Background { run } => (None, Some(run)),
+                    HandleSyncMode::ColdStart { run } | HandleSyncMode::Drain { run } => {
+                        (None, Some(run))
+                    }
                     HandleSyncMode::Closing {
                         pending_bg,
                         orphan_driver,
