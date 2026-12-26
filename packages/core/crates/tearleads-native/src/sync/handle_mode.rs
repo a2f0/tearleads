@@ -146,12 +146,15 @@ impl HandleSyncState {
         let Ok(mut guard) = self.mode.lock() else {
             return Err(("Handle sync state lock poisoned.".to_owned(), new_driver));
         };
-        let close_requested = matches!(
-            &*guard,
-            HandleSyncMode::Transitioning {
-                close_requested: true
+        let close_requested = match &*guard {
+            HandleSyncMode::Transitioning { close_requested } => *close_requested,
+            _ => {
+                return Err((
+                    "Native sync reconfiguration state conflict.".to_owned(),
+                    new_driver,
+                ));
             }
-        );
+        };
         if close_requested {
             *guard = HandleSyncMode::Closing {
                 pending_bg: None,

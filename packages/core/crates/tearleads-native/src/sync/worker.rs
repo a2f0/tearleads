@@ -109,8 +109,7 @@ pub(crate) fn apply_callback_status(
             && !guard.shutdown
             && guard.generation == generation
         {
-            guard.cancel_in_flight_http();
-            let _ = guard.bump_ws_generation();
+            let _ = guard.bump_generation_and_reset(events);
         }
     }
     let mut dirty: BTreeSet<String> = rev_dirty_slices.into_iter().collect();

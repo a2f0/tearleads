@@ -435,6 +435,11 @@ fn drive_cold_start_loop(
         if runner.latest_status.session_standing == i32::from(pb::SessionStanding::SignInRequired) {
             return BackgroundSyncOutcome::SignInRequired;
         }
+        if runner.latest_status.lifecycle != i32::from(pb::SyncLifecycle::Active)
+            || !runner.latest_status.authenticated
+        {
+            return BackgroundSyncOutcome::Cancelled;
+        }
         if runner.http_completed == 0
             && runner.http_errors >= 1
             && status_is_idle(&runner.latest_status)

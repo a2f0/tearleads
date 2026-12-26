@@ -467,6 +467,8 @@ fn remote_logout_workflow_transitions_to_logged_out_and_tears_down_transport() {
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &req,
     );
+    // Queue concurrent pre-logout step effects that must be discarded once LoggedOut lands.
+    let _ = sync_step(handle);
     assert!(poll_until(handle, Duration::from_secs(5), |ev| {
         ev["type"] == "syncStatus"
             && decode_canonical_base64(ev["statusProtoBase64"].as_str().unwrap())

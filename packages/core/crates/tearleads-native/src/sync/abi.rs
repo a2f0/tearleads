@@ -63,7 +63,10 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
 ///
 /// # Safety
 /// `config_ptr`/`config_len` must reference readable memory; `out_err_ptr` and
-/// `out_err_len` must be valid writable pointers (or null).
+/// `out_err_len` must be valid writable pointers (or null). Because enabling
+/// native sync dispatches engine calls from a dedicated worker thread, any
+/// `guard_fn_addr` installed by `tearleads_native_engine_open_persistent` on
+/// `handle` must be thread-safe (safe to invoke from arbitrary OS threads).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_native_engine_enable_native_sync(
@@ -123,7 +126,9 @@ pub unsafe extern "C" fn tearleads_native_engine_poll_events(
 ///
 /// # Safety
 /// `req_ptr`/`req_len` must reference readable memory; `out_ptr` and `out_len`
-/// must be valid writable pointers.
+/// must be valid writable pointers. Any `guard_fn_addr` installed on `handle`
+/// must remain valid and safe to invoke on the calling thread for the full
+/// duration of this call.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_native_engine_run_background_sync(

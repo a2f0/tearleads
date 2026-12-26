@@ -143,7 +143,7 @@ impl DriverShared {
         self.ws_generation
     }
 
-    fn bump_generation_and_reset(&mut self, events: &PushEventQueue) -> u64 {
+    pub(crate) fn bump_generation_and_reset(&mut self, events: &PushEventQueue) -> u64 {
         self.generation = self.generation.saturating_add(1);
         self.ws_generation = self.ws_generation.saturating_add(1);
         self.cancel_in_flight_http();

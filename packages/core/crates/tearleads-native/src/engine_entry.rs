@@ -33,7 +33,7 @@ impl NativeEngineEntry {
         Self {
             instance: Mutex::new(instance),
             sync_state: Arc::new(HandleSyncState::new()),
-            events: Arc::new(PushEventQueue::new()),
+            events: Arc::new(PushEventQueue::new_closed()),
         }
     }
 }

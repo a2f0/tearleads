@@ -265,8 +265,20 @@ pub(crate) struct PushEventQueue {
 }
 
 impl PushEventQueue {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn new_closed() -> Self {
+        Self {
+            inner: Mutex::new(QueueInner {
+                events: VecDeque::new(),
+                closed: true,
+                epoch: 0,
+            }),
+            ready: Condvar::new(),
+        }
     }
 
     pub(crate) fn push(&self, event: NativePushEvent) {

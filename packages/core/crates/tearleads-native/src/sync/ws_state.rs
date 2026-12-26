@@ -137,6 +137,7 @@ pub(crate) fn spawn_ws_dial(
             if let Ok(mut guard) = worker_shared.lock() {
                 if guard.shutdown || guard.generation != generation || guard.ws_generation != ws_gen
                 {
+                    drop(guard);
                     if let Ok(mut open_port) = result {
                         open_port.close(Some(1000), Some("stale_dial"));
                     }
