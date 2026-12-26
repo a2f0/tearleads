@@ -66,27 +66,47 @@ private func zeroizeBytes(_ bytes: inout [UInt8]) {
 }
 
 /// Manages full native Rust Tearleads engine handles on iOS.
-/// Must be accessed from a single serial queue.
+/// Request methods must be called from a single serial queue; persistent-handle
+/// snapshots use an internal lock so background sync can inspect them without
+/// blocking `engineRpc`.
 final class TearleadsNativeEngineManager {
     private let engineDir: URL
     private let backend: TearleadsEngineBackend
     private let onWipeSiblingStorage: (() throws -> Void)?
+    private let onPushEvents: ((_ connectionId: String, _ payloadJson: String) -> Void)?
+    private let prepareForPersistentOpen: (() -> Void)?
     private var connections: [String: ActiveEngineConnection] = [:]
     private var connectionOrder: [String] = []
     private var lastPersistentTargetByConnection: [String: PersistentEngineTarget] = [:]
+    private let persistentHandlesLock = NSLock()
+    private var persistentHandles: [String: UInt64] = [:]
 
     init(
         engineDir: URL,
         backend: TearleadsEngineBackend,
-        onWipeSiblingStorage: (() throws -> Void)? = nil
+        onWipeSiblingStorage: (() throws -> Void)? = nil,
+        onPushEvents: ((_ connectionId: String, _ payloadJson: String) -> Void)? = nil,
+        prepareForPersistentOpen: (() -> Void)? = nil
     ) {
         self.engineDir = engineDir
         self.backend = backend
         self.onWipeSiblingStorage = onWipeSiblingStorage
+        self.onPushEvents = onPushEvents
+        self.prepareForPersistentOpen = prepareForPersistentOpen
     }
 
     func hasOpenPersistentConnection() -> Bool {
-        connections.values.contains(where: { $0.target != nil })
+        persistentHandlesLock.lock()
+        defer { persistentHandlesLock.unlock() }
+        return !persistentHandles.isEmpty
+    }
+
+    /// Thread-safe lookup of an active foreground persistent engine handle for
+    /// exit-grace `drain` or cancellation.
+    func activePersistentHandle() -> UInt64? {
+        persistentHandlesLock.lock()
+        defer { persistentHandlesLock.unlock() }
+        return persistentHandles.values.first
     }
 
     func closeAll() {
@@ -96,6 +116,9 @@ final class TearleadsNativeEngineManager {
         connections.removeAll()
         connectionOrder.removeAll()
         lastPersistentTargetByConnection.removeAll()
+        persistentHandlesLock.lock()
+        persistentHandles.removeAll()
+        persistentHandlesLock.unlock()
     }
 
     func wipeOwnStorage() throws {
@@ -122,6 +145,10 @@ final class TearleadsNativeEngineManager {
                 return try handleOpen(connectionId: connectionId, paramsJson: paramsJson)
             case "callProto":
                 return try handleCallProto(connectionId: connectionId, paramsJson: paramsJson)
+            case "enableNativeSync":
+                return try handleEnableNativeSync(connectionId: connectionId, paramsJson: paramsJson)
+            case "cancelBackgroundSync":
+                return handleCancelBackgroundSync(connectionId: connectionId)
             case "close":
                 closeConnection(connectionId)
                 return "{\"ok\":true}"
@@ -143,6 +170,12 @@ final class TearleadsNativeEngineManager {
             return nil
         }
         connectionOrder.removeAll { $0 == connectionId }
+        if active.target != nil {
+            persistentHandlesLock.lock()
+            persistentHandles.removeValue(forKey: connectionId)
+            persistentHandlesLock.unlock()
+        }
+        backend.cancelBackgroundSync(handle: active.handle)
         backend.close(handle: active.handle)
         return active
     }
@@ -208,12 +241,9 @@ final class TearleadsNativeEngineManager {
             persistence = "memory"
         }
         let rawNamespace = obj["blobNamespace"] as? String
-        let blobNamespace: String
-        if let ns = rawNamespace, !ns.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            blobNamespace = ns
-        } else {
-            blobNamespace = dbName
-        }
+        let blobNamespace = (rawNamespace?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? rawNamespace!
+            : dbName
 
         if persistence == "memory" {
             try ensureMemoryCapacity(excluding: connectionId)
@@ -223,11 +253,7 @@ final class TearleadsNativeEngineManager {
             lastPersistentTargetByConnection.removeValue(forKey: connectionId)
             let handle = try backend.openMemory()
             do {
-                try installBlobKey(
-                    handle: handle,
-                    blobKeyBytes: memBlobKey,
-                    blobNamespace: blobNamespace
-                )
+                try installBlobKey(handle: handle, blobKeyBytes: memBlobKey, blobNamespace: blobNamespace)
             } catch {
                 backend.close(handle: handle)
                 throw error
@@ -252,6 +278,7 @@ final class TearleadsNativeEngineManager {
         var blobKeyBytes = try deriveNativeSqliteKey(blobKeyBase64)
         defer { zeroizeBytes(&blobKeyBytes) }
 
+        prepareForPersistentOpen?()
         try tearleadsEnsurePrivateDirectory(engineDir)
         let hash = tearleadsSha256Hex(dbName)
         let dbUrl = engineDir.appendingPathComponent("\(hash).sqlite3", isDirectory: false)
@@ -268,11 +295,7 @@ final class TearleadsNativeEngineManager {
             blobDirectory: blobDirUrl.path
         )
         do {
-            try installBlobKey(
-                handle: handle,
-                blobKeyBytes: blobKeyBytes,
-                blobNamespace: blobNamespace
-            )
+            try installBlobKey(handle: handle, blobKeyBytes: blobKeyBytes, blobNamespace: blobNamespace)
         } catch {
             backend.close(handle: handle)
             throw error
@@ -283,6 +306,9 @@ final class TearleadsNativeEngineManager {
         connections[connectionId] = ActiveEngineConnection(handle: handle, target: target)
         connectionOrder.append(connectionId)
         lastPersistentTargetByConnection[connectionId] = target
+        persistentHandlesLock.lock()
+        persistentHandles[connectionId] = handle
+        persistentHandlesLock.unlock()
         return "{\"ok\":true}"
     }
 
@@ -323,6 +349,39 @@ final class TearleadsNativeEngineManager {
             }
         }
         return encodeEngineJson(["ok": true, "responseBase64": responseData.base64EncodedString()])
+    }
+
+    private func handleEnableNativeSync(connectionId: String, paramsJson: String?) throws -> String {
+        guard let active = connections[connectionId] else {
+            return encodeEngineJsonError(engineNotOpenMessage)
+        }
+        _ = try parseEngineJsonObject(paramsJson, label: "Engine enableNativeSync params")
+        let configData = Data((paramsJson ?? "{}").utf8)
+        let responseData = try backend.enableNativeSync(handle: active.handle, configJson: configData)
+        guard let responseText = String(data: responseData, encoding: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
+            throw TearleadsEngineStorageError.io("Native sync configuration returned invalid JSON.")
+        }
+        if let epochNum = parsed["epoch"] as? NSNumber,
+           epochNum.uint64Value > 0,
+           let onPushEvents {
+            startNativeSyncEventPoller(
+                backend: backend,
+                connectionId: connectionId,
+                handle: active.handle,
+                expectedEpoch: epochNum.uint64Value,
+                onPushEvents: onPushEvents
+            )
+        }
+        return responseText
+    }
+
+    private func handleCancelBackgroundSync(connectionId: String) -> String {
+        guard let active = connections[connectionId] else {
+            return encodeEngineJsonError(engineNotOpenMessage)
+        }
+        let cancelled = backend.cancelBackgroundSync(handle: active.handle)
+        return encodeEngineJson(["ok": true, "cancelled": cancelled])
     }
 
     private func parseDeleteDbName(_ paramsJson: String?) throws -> String? {
