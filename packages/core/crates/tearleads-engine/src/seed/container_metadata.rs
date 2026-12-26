@@ -31,6 +31,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use super::SeedError;
 pub(super) use super::container_metadata_retry::ensure_container_metadata_committed;
 use super::container_metadata_retry::upsert_committed_container_display;
+pub(super) use super::container_metadata_trash::ensure_trash_container_online;
 use super::deterministic::{
     CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
     derive_contacts_system_slot_v2, seed_system_container_id, unique_folder_name,

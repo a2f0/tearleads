@@ -38,7 +38,7 @@ const SAM_LOCAL: &str = "org-profile:org-1:user-member-2";
 
 pub(super) fn build_multi_member_multi_grant_source() -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } },
@@ -220,6 +220,8 @@ impl ProfilesFixture {
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
             reference_date: None,
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         };
         let mut report = RosterSeedReport {
             registered_members: self.members.clone(),

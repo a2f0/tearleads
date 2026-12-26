@@ -3,33 +3,28 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
-use tearleads_client::repos::documents::{find_document_by_server_id, get_document};
+use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::deterministic::{
-    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2, derive_stable_document_id,
-    seed_local_id,
+    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2,
+    derive_organization_trash_system_slot, derive_stable_document_id, seed_local_id,
 };
 use tearleads_engine::seed::documents::{
-    SeedDocument, continuity_documents, continuity_seed_tag, prepare_continuity_attachments,
-    with_continuity_avatar,
+    SELF_CONTACT_LOCAL_ID_PREFIX, SeedDocument, continuity_documents, owner_seed_document,
+    resolve_seed_document_for_account, trash_seed_documents,
 };
 use tearleads_engine::seed::spec::{LoadedContinuityAssets, load_continuity_assets};
-use tearleads_engine::seed::verify::{
-    check_document_content_with_seed_tag, check_synced_placement, has_seed_placement,
-    verify_document_attachments_online,
-};
 use tearleads_engine::sync::containers::crawl_container_document_lane;
-use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, SyncError};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
+use crate::cmd_verify_seed_content::{check_projection_placement, verify_pulled_fixture_content};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, printable, resolve_api_origin, resolve_credential,
@@ -39,12 +34,12 @@ use crate::seed_assets::FsSeedAssetSource;
 use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
 use crate::trace::Tracer;
 
-const DOCUMENTS_APP_KIND: &str = "documents";
+pub(crate) const DOCUMENTS_APP_KIND: &str = "documents";
 
-struct ExpectedFixture {
-    local_id: String,
-    expected_folder: String,
-    document: SeedDocument,
+pub(crate) struct ExpectedFixture {
+    pub(crate) local_id: String,
+    pub(crate) expected_folder: String,
+    pub(crate) document: SeedDocument,
 }
 
 struct VerifySummary {
@@ -53,12 +48,12 @@ struct VerifySummary {
     bytes: u64,
 }
 
-struct VerifyRun<'a> {
-    store: &'a mut NativeAccountStore,
-    account: &'a mut PersonalAccountContext,
-    asset_source: &'a mut FsSeedAssetSource,
-    assets: &'a LoadedContinuityAssets,
-    now_iso: &'a str,
+pub(crate) struct VerifyRun<'a> {
+    pub(crate) store: &'a mut NativeAccountStore,
+    pub(crate) account: &'a mut PersonalAccountContext,
+    pub(crate) asset_source: &'a mut FsSeedAssetSource,
+    pub(crate) assets: &'a LoadedContinuityAssets,
+    pub(crate) now_iso: &'a str,
 }
 
 /// `tearleads verify-seed [--dataset-dir <dir>]`.
@@ -118,13 +113,7 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 assets: &assets,
                 now_iso: &now_iso,
             };
-            verify_all_fixtures(
-                &mut run,
-                client,
-                rng,
-                &cred.derived.keys.signing_secret_key,
-                tracer,
-            )
+            verify_all_fixtures(&mut run, client, rng, &cred.derived, tracer)
         },
     );
     store.close_now();
@@ -140,17 +129,33 @@ fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort +
     run: &mut VerifyRun<'_>,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    signing_sk: &[u8],
+    derived: &crate::io_ctx::DerivedIdentity,
     tracer: &Tracer,
 ) -> Result<VerifySummary, CliError> {
+    let signing_sk = &derived.keys.signing_secret_key;
     let contacts_id = find_contacts_container(run.account, signing_sk)?;
-    let mut expected =
-        build_expected_fixtures(run.assets, signing_sk, &run.account.root_id, &contacts_id)?;
+    let trash_docs = trash_seed_documents(&run.assets.spec)?;
+    let trash_id = if trash_docs.is_empty() {
+        None
+    } else {
+        Some(find_trash_container(run.account)?)
+    };
+    let mut expected = build_expected_fixtures(
+        run.assets,
+        derived,
+        &run.account.author.signer_user_id,
+        &run.account.root_id,
+        &contacts_id,
+        trash_id.as_deref(),
+    )?;
     let total_documents = expected.len();
     let mut verified_attachments = 0_usize;
     let mut verified_bytes = 0_u64;
 
-    let discover_containers = [run.account.root_id.clone(), contacts_id];
+    let mut discover_containers = vec![run.account.root_id.clone(), contacts_id];
+    if let Some(tid) = trash_id {
+        discover_containers.push(tid);
+    }
     for container_id in &discover_containers {
         let discovered = tracer.span(&format!("discover {container_id}"), || {
             let outcome = crawl_container_document_lane(
@@ -237,17 +242,69 @@ fn find_contacts_container(
         })
 }
 
+fn find_trash_container(account: &PersonalAccountContext) -> Result<String, CliError> {
+    let trash_slot = derive_organization_trash_system_slot(&account.author.organization_id);
+    account
+        .containers
+        .iter()
+        .find(|c| {
+            c.parent_id.as_deref() == Some(account.root_id.as_str())
+                && c.system_slot.as_deref() == Some(trash_slot.as_str())
+        })
+        .map(|c| c.id.clone())
+        .ok_or_else(|| {
+            CliError::Seed(SeedError::VerificationFailed(
+                "Missing seeded Trash folder.".to_owned(),
+            ))
+        })
+}
+
 fn build_expected_fixtures(
     assets: &LoadedContinuityAssets,
-    signing_sk: &[u8],
+    derived: &crate::io_ctx::DerivedIdentity,
+    owner_user_id: &str,
     root_id: &str,
     contacts_id: &str,
+    trash_id: Option<&str>,
 ) -> Result<BTreeMap<String, ExpectedFixture>, CliError> {
+    let signing_sk = &derived.keys.signing_secret_key;
+    let owner_contact_id = assets.spec.owner.as_ref().map(|o| o.id.as_str());
+    let resolve_assignee = |contact_id: &str| -> Option<String> {
+        if owner_contact_id == Some(contact_id) {
+            Some(owner_user_id.to_owned())
+        } else {
+            None
+        }
+    };
     let mut expected = BTreeMap::new();
+    let enc_pub_b64 = encode_canonical_base64(&derived.keys.encapsulation_public_key);
+    if let Some(owner_doc) =
+        owner_seed_document(&assets.spec, Some(owner_user_id), Some(&enc_pub_b64))
+    {
+        let local_id = format!(
+            "{SELF_CONTACT_LOCAL_ID_PREFIX}{}",
+            derived.signing_fingerprint
+        );
+        let document_id = derive_stable_document_id(&local_id);
+        let _ = expected.insert(
+            document_id,
+            ExpectedFixture {
+                local_id,
+                expected_folder: contacts_id.to_owned(),
+                document: owner_doc,
+            },
+        );
+    }
     for document in continuity_documents(&assets.spec)? {
         let local_id = seed_local_id(signing_sk, root_id, &assets.dataset_sha256, &document.key)?;
         let document_id = derive_stable_document_id(&local_id);
-        let expected_folder = if document.kind == "contact" {
+        let resolved = resolve_seed_document_for_account(
+            &document,
+            &document_id,
+            "2026-01-01",
+            &resolve_assignee,
+        )?;
+        let expected_folder = if resolved.kind == "contact" {
             contacts_id.to_owned()
         } else {
             root_id.to_owned()
@@ -257,9 +314,30 @@ fn build_expected_fixtures(
             ExpectedFixture {
                 local_id,
                 expected_folder,
-                document,
+                document: resolved,
             },
         );
+    }
+    if let Some(tid) = trash_id {
+        for document in trash_seed_documents(&assets.spec)? {
+            let local_id =
+                seed_local_id(signing_sk, root_id, &assets.dataset_sha256, &document.key)?;
+            let document_id = derive_stable_document_id(&local_id);
+            let resolved = resolve_seed_document_for_account(
+                &document,
+                &document_id,
+                "2026-01-01",
+                &resolve_assignee,
+            )?;
+            let _ = expected.insert(
+                document_id,
+                ExpectedFixture {
+                    local_id,
+                    expected_folder: tid.to_owned(),
+                    document: resolved,
+                },
+            );
+        }
     }
     Ok(expected)
 }
@@ -326,126 +404,4 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
         &doc_auth,
         fixture,
     )
-}
-
-fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    run: &mut VerifyRun<'_>,
-    client: &mut SyncHttpClient<'_, H, K>,
-    document_id: &str,
-    stored_local_id: &str,
-    placement_head: &str,
-    doc_auth: &DocumentWriteAuthorizationEvidence,
-    fixture: &ExpectedFixture,
-) -> Result<u64, CliError> {
-    let crypto = PureRustBulkCrypto;
-    let stored_doc = get_document(run.store.db_mut(), DOCUMENTS_APP_KIND, stored_local_id)?;
-    let doc = stored_doc.as_ref();
-    check_synced_placement(
-        &fixture.document.key,
-        document_id,
-        placement_head,
-        doc.and_then(|d| d.document_id.as_deref()),
-        doc.and_then(|d| d.access_state_hash.as_deref()),
-    )?;
-    let recon = reconstruct_document_from_storage(
-        run.store.db_mut(),
-        DOCUMENTS_APP_KIND,
-        stored_local_id,
-        run.account.own_peer_id,
-    )?;
-    if recon.checkpoint.is_none() && recon.tail_rows.is_empty() {
-        return Err(CliError::Seed(SeedError::VerificationFailed(format!(
-            "Missing stored content: {}",
-            fixture.document.key
-        ))));
-    }
-    let prepared = prepare_continuity_attachments(
-        &fixture.local_id,
-        &fixture.document,
-        &run.assets.manifest_entries,
-        run.asset_source,
-    )?;
-    let doc_with_avatar = with_continuity_avatar(&fixture.document, &prepared);
-    let expected_seed_tag = continuity_seed_tag(&doc_with_avatar, &prepared);
-    check_document_content_with_seed_tag(
-        &doc_with_avatar,
-        &expected_seed_tag,
-        &prepared,
-        &recon.doc,
-        &run.account.author.signer_user_id,
-    )?;
-    if prepared.is_empty() {
-        return Ok(0);
-    }
-    let container_ids_and_projs: Vec<(String, Value)> = run
-        .account
-        .container_projections
-        .iter()
-        .map(|(cid, proj)| (cid.clone(), proj.clone()))
-        .collect();
-    for (cid, proj) in &container_ids_and_projs {
-        run.account.sync.ensure_container_kek_history(
-            run.store.db_mut(),
-            client,
-            &crypto,
-            cid,
-            proj,
-            run.now_iso,
-        )?;
-    }
-    let keks_flat = run.account.sync.executor.known_container_keks().clone();
-    let signers = run
-        .account
-        .sync
-        .executor
-        .signers_for_org(Some(&run.account.author.organization_id));
-    let (db, blobs) = run.store.split_mut();
-    let verified_bytes = verify_document_attachments_online(
-        db,
-        blobs,
-        client,
-        &crypto,
-        stored_local_id,
-        document_id,
-        &run.account.author.organization_id,
-        &fixture.document.key,
-        &prepared,
-        doc_auth,
-        signers.as_ref(),
-        &keks_flat,
-        run.now_iso,
-    )?;
-    Ok(verified_bytes)
-}
-
-fn check_projection_placement(
-    doc_manifest: &Value,
-    expected_org_id: &str,
-    discovered_in: &str,
-    expected_folder: &str,
-    fixture_key: &str,
-) -> Result<String, CliError> {
-    let manifest_hash = doc_manifest
-        .get("manifestHash")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    let org_ok = doc_manifest
-        .pointer("/state/organizationId")
-        .and_then(Value::as_str)
-        == Some(expected_org_id);
-    let links: Vec<String> = doc_manifest
-        .pointer("/state/linkedContainerIds")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
-    manifest_hash
-        .filter(|_| org_ok && has_seed_placement(&links, discovered_in, expected_folder))
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            CliError::Seed(SeedError::VerificationFailed(format!(
-                "Could not verify seed creator and placement: {fixture_key}"
-            )))
-        })
 }

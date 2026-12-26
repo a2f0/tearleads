@@ -118,6 +118,8 @@ impl ContactsSlotFixture {
                 container_projections,
                 known_keks: StringMap::new(),
                 existing_grants: Vec::new(),
+                owner_self_contact_local_id: None,
+                owner_encapsulation_public_key_b64: None,
             },
             roster,
         )

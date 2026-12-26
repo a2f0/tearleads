@@ -21,7 +21,7 @@ pub(crate) fn write_live_seed_dataset(dir: &Path, seed_phrase: &str) {
     fs::write(dir.join("tearleads/avatar-bob.png"), TINY_PNG).expect("write avatar");
 
     let seed = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "identitySeedPhrase": seed_phrase,
         "contacts": [
             {

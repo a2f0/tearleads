@@ -17,7 +17,9 @@ use super::SeedError;
 use super::deterministic::{
     CONTINUITY_NAMESPACE, derive_seed_uuid, seed_folder_id, unique_folder_name,
 };
-use super::documents::{ContinuityFolder, append_note_addition, pending_file_addition};
+use super::documents::{
+    ContinuityFolder, append_note_addition, pending_file_addition_with_relative_keys,
+};
 use super::spec::SeedFileAddition;
 
 /// Summary of idempotent local folder tree creation.
@@ -99,7 +101,7 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                     metadata_document_id: None,
                     effective_access_level: "admin".to_owned(),
                     display_name: Some(display_name),
-                    icon: None,
+                    icon: folder.icon.clone(),
                     root_lane_member: false,
                     local_created_at: timestamp_iso.to_owned(),
                     local_updated_at: timestamp_iso.to_owned(),
@@ -154,6 +156,36 @@ pub fn apply_file_addition_to_doc(
     signing_private_key: &[u8],
     attribution: &DocumentRowAttribution,
 ) -> Result<bool, SeedError> {
+    apply_file_addition_to_doc_with_options(
+        doc,
+        addition,
+        later,
+        &[],
+        &[],
+        local_id,
+        addition_index,
+        signing_private_key,
+        attribution,
+    )
+}
+
+/// Extended variant of [`apply_file_addition_to_doc`] supporting explicit
+/// symbolic row IDs (`row_ids`) and relative-date row keys (`relative_row_keys`).
+///
+/// # Errors
+/// Returns [`SeedError`] on Loro write or deterministic row UUID failure.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_file_addition_to_doc_with_options(
+    doc: &LoroDoc,
+    addition: &SeedFileAddition,
+    later: &[SeedFileAddition],
+    row_ids: &[Option<String>],
+    relative_row_keys: &[String],
+    local_id: &str,
+    addition_index: usize,
+    signing_private_key: &[u8],
+    attribution: &DocumentRowAttribution,
+) -> Result<bool, SeedError> {
     let raw_fields = read_raw_structured_fields(doc);
     let current_fields =
         StringMap::from_pairs(raw_fields.into_sorted_vec().into_iter().filter_map(
@@ -166,8 +198,13 @@ pub fn apply_file_addition_to_doc(
         .into_iter()
         .map(|r| r.fields)
         .collect();
-    let Some(pending) = pending_file_addition(&current_fields, &current_rows, addition, later)
-    else {
+    let Some(pending) = pending_file_addition_with_relative_keys(
+        &current_fields,
+        &current_rows,
+        addition,
+        later,
+        relative_row_keys,
+    ) else {
         return Ok(false);
     };
     if !pending.fields.is_empty() {
@@ -179,12 +216,21 @@ pub fn apply_file_addition_to_doc(
         );
         write_structured_fields(doc, &patch)?;
     }
+    let source_rows = addition.rows.as_deref().unwrap_or(&[]);
     for (row_idx, row) in pending.rows.iter().enumerate() {
-        let row_id = derive_seed_uuid(
-            signing_private_key,
-            CONTINUITY_NAMESPACE,
-            &format!("{local_id}/addition/{addition_index}/row/{row_idx}"),
-        )?;
+        let explicit_id = source_rows
+            .iter()
+            .position(|src| src == row)
+            .and_then(|pos| row_ids.get(pos))
+            .and_then(Option::as_deref);
+        let row_id = match explicit_id {
+            Some(id) => id.to_owned(),
+            None => derive_seed_uuid(
+                signing_private_key,
+                CONTINUITY_NAMESPACE,
+                &format!("{local_id}/addition/{addition_index}/row/{row_idx}"),
+            )?,
+        };
         upsert_document_row(doc, &row_id, &row.to_string_map(), attribution)?;
     }
     Ok(true)

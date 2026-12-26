@@ -18,7 +18,8 @@ use crate::sync::http::SyncHttpClient;
 
 use super::SeedError;
 use super::documents::{
-    PreparedAttachment, SeedDocument, append_note_addition, pending_file_addition,
+    PreparedAttachment, SeedDocument, append_note_addition,
+    pending_file_addition_with_relative_keys,
 };
 use super::ordered_json::OrderedFields;
 use super::spec::{SeedFileAddition, SeedNoteAddition};
@@ -188,6 +189,7 @@ pub(super) fn apply_expected_note_additions(
 pub(super) fn apply_expected_file_additions(
     base: &SeedDocument,
     additions: &[SeedFileAddition],
+    relative_row_keys: &[String],
 ) -> SeedDocument {
     let mut expected = base.clone();
     let mut fields: StringMap<String> = expected
@@ -204,7 +206,9 @@ pub(super) fn apply_expected_file_additions(
         .collect();
     for (idx, add) in additions.iter().enumerate() {
         let later = additions.get(idx + 1..).unwrap_or(&[]);
-        if let Some(pending) = pending_file_addition(&fields, &rows, add, later) {
+        if let Some(pending) =
+            pending_file_addition_with_relative_keys(&fields, &rows, add, later, relative_row_keys)
+        {
             for (k, v) in pending.fields.iter() {
                 fields.insert(k.to_owned(), v.to_owned());
             }

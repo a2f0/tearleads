@@ -49,7 +49,7 @@ use super::tests_refusals::seed_owner_trash_container;
 
 fn folder_only_source(folder_name: &str) -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "folders": [{ "name": folder_name }]
     })
@@ -171,12 +171,15 @@ fn preload_tampered_file_server(
     let mut tampered_fields = OrderedFields::new();
     tampered_fields.insert("title".to_owned(), "Tampered Receipt".to_owned());
     let tampered_spec = SeedDocument {
+        id: None,
         key: "file/0".to_owned(),
         kind: "pdf".to_owned(),
         text: None,
         fields: Some(tampered_fields),
         rows: None,
+        row_ids: Vec::new(),
         attachments: Vec::new(),
+        favorite: false,
         relative_dates: None,
     };
     let tampered_built = build_seeded_loro_document(&SeedDocumentBuildInput {
@@ -235,7 +238,7 @@ fn online_409_rejects_tampered_remote_doc_and_rolls_back_history() {
     let signing_key = [63_u8; 32];
 
     let seed_json = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "files": [{
             "kind": "pdf",

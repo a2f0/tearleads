@@ -7,7 +7,6 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use loro::{
     Container, ContainerID, ContainerType, LoroDoc, LoroValue, TextDelta, ValueOrContainer,
 };
-use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
 use tearleads_client::projectors::{RawFieldValue, project_document_state};
 
 use crate::crdt::document_shape::{
@@ -17,6 +16,7 @@ use crate::crdt::document_shape::{
 };
 
 use super::SeedError;
+use super::calendar_resolve::is_valid_relative_row_value;
 use super::documents::{PreparedAttachment, SeedDocument, continuity_seed_tag};
 use super::ordered_json::OrderedFields;
 
@@ -474,7 +474,7 @@ fn row_fields_match(
             return false;
         };
         if relative_row_keys.iter().any(|rk| rk == k) {
-            if !is_valid_iso_calendar_date(act_v) {
+            if !is_valid_relative_row_value(k, act_v) {
                 return false;
             }
         } else if act_v != exp_v {

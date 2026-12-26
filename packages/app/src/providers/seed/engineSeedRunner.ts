@@ -1,6 +1,7 @@
 import {
   type ContinuityAssetReader,
   loadContinuityAssetsFromReader,
+  type SeedSpec,
 } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
 import { deriveSeedUuid } from "@tearleads/app-domain/providers/seed/seedAccount";
 import {
@@ -13,6 +14,7 @@ import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflow
 import { bytesToBase64 } from "@tearleads/encoding";
 import { type BrowserSeedOutcome, plural } from "./browserSeedOutcome";
 import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
+import { seedLocalContinuityFavorites } from "./seedContinuityFavorites";
 import type { SeedRunTraceEmitter } from "./seedRunTrace";
 
 function encodeSecretBytesZeroizingCopy(secret: Uint8Array): string {
@@ -96,7 +98,11 @@ async function resolveEngineSeedScope(
 async function loadRawContinuityAssetsForEngine(
   reader: ContinuityAssetReader,
   signal: AbortSignal,
-): Promise<Readonly<Record<string, string>>> {
+): Promise<{
+  readonly datasetSha256: string;
+  readonly rawAssets: Readonly<Record<string, string>>;
+  readonly spec: SeedSpec;
+}> {
   const rawAssets: Record<string, string> = {};
   const capturingReader: ContinuityAssetReader = async (relativePath) => {
     throwIfSeedAborted(signal);
@@ -104,8 +110,12 @@ async function loadRawContinuityAssetsForEngine(
     rawAssets[relativePath] = bytesToBase64(bytes);
     return bytes;
   };
-  await loadContinuityAssetsFromReader(capturingReader);
-  return rawAssets;
+  const loaded = await loadContinuityAssetsFromReader(capturingReader);
+  return {
+    datasetSha256: loaded.datasetSha256,
+    rawAssets,
+    spec: loaded.spec,
+  };
 }
 
 export interface RunEngineContinuitySeedInput {
@@ -208,7 +218,7 @@ export async function runEngineContinuitySeed(
   const reader =
     input.assetReader ??
     createContinuityAssetFetcher(input.continuityAssetsUrl, signal);
-  const rawAssets = await loadRawContinuityAssetsForEngine(reader, signal);
+  const loadedAssets = await loadRawContinuityAssetsForEngine(reader, signal);
   throwIfSeedAborted(signal);
   trace?.phase("assets-loaded");
 
@@ -228,7 +238,7 @@ export async function runEngineContinuitySeed(
   });
   throwIfSeedAborted(signal);
   const sharedSeedParams = {
-    assets: rawAssets,
+    assets: loadedAssets.rawAssets,
     ...(scope.epoch1UserEncryptionSecretKeyBase64
       ? {
           epoch1UserEncryptionSecretKeyBase64:
@@ -253,6 +263,15 @@ export async function runEngineContinuitySeed(
     throw new Error("Rust engine did not complete local Continuity seeding.");
   }
   throwIfSeedAborted(signal);
+  if (sdk.identity.signingFingerprint) {
+    seedLocalContinuityFavorites({
+      datasetSha256: loadedAssets.datasetSha256,
+      rootId: scope.rootId,
+      signingFingerprint: sdk.identity.signingFingerprint,
+      signingPrivateKey: scope.signingPrivateKey,
+      spec: loadedAssets.spec,
+    });
+  }
   trace?.phase("folders-done");
 
   onProgress?.({

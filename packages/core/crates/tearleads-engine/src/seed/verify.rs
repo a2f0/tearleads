@@ -10,25 +10,29 @@ use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::documents::{
     get_document, get_document_projection, list_document_container_links,
 };
+use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{BlobByteSource, BlobStorePort};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::deterministic::{
-    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2, derive_stable_document_id,
-    seed_folder_id, seed_local_id,
+    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2,
+    derive_organization_trash_system_slot, derive_stable_document_id, seed_local_id,
 };
 use super::documents::{
-    ContinuityFolder, SeedDocument, continuity_documents, continuity_folders, continuity_seed_tag,
-    prepare_continuity_attachments, with_continuity_avatar,
+    SeedDocument, continuity_documents, continuity_folders, continuity_seed_tag,
+    owner_seed_document, prepare_continuity_attachments, resolve_seed_document_for_account,
+    trash_seed_documents, with_continuity_avatar,
 };
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_assets};
 pub use super::verify_content::{
     check_document_content, check_document_content_with_seed_tag, check_seed_roots,
     check_stored_attachments, stored_seed_rows_match,
 };
-use super::verify_online::{apply_expected_file_additions, apply_expected_note_additions};
+use super::verify_local_folders::{
+    verify_folder_links_and_primary_docs_local, verify_folders_local,
+};
 pub use super::verify_online::{verified_seed_storage_keys, verify_document_attachments_online};
 
 const VERIFY_CHUNK_BYTES: usize = 256 * 1024;
@@ -126,11 +130,15 @@ pub struct VerifySeedLocalInput<'a> {
     /// Optional explicit `YYYY-MM-DD` anchor date for verifying folder calendars
     /// (when `Some`, also verifies folder hierarchy and folder documents).
     pub verify_folders_reference_date: Option<&'a str>,
-    /// When `true`, expects collaborative folder note/file additions seeded with
+    /// When `true`, expects collaborative folder note/file/calendar additions seeded with
     /// `SeedContinuityLocalInput::apply_member_additions = true` while still
     /// verifying the founding `seedTag`. Leave `false` to match owner-only CLI
     /// `verify-seed`.
     pub expect_member_additions: bool,
+    /// Optional canonical self-contact local ID (`self_contact_v1_<signing_fingerprint>`) for `spec.owner`.
+    pub owner_self_contact_local_id: Option<&'a str>,
+    /// Optional base64 ML-KEM-1024 root encapsulation public key stamped on `spec.owner`.
+    pub owner_encapsulation_public_key_b64: Option<&'a str>,
 }
 
 impl std::fmt::Debug for VerifySeedLocalInput<'_> {
@@ -182,24 +190,28 @@ where
         plaintext_bytes_verified: 0,
     };
 
-    for doc_spec in continuity_documents(&assets.spec)? {
-        let expected_folder = if doc_spec.kind == "contact" {
-            contacts_id.as_str()
+    let ref_date_for_todos = input.verify_folders_reference_date.unwrap_or("2026-01-01");
+    let owner_contact_id = assets.spec.owner.as_ref().map(|o| o.id.as_str());
+    let resolve_assignee = |contact_id: &str| -> Option<String> {
+        if owner_contact_id == Some(contact_id) {
+            Some(input.writer_user_id.to_owned())
         } else {
-            input.root_id
-        };
-        verify_one_document_local(
-            storage,
-            blob_store,
-            asset_source,
-            &assets,
-            &doc_spec,
-            &doc_spec,
-            expected_folder,
-            input,
-            &mut report,
-        )?;
-    }
+            None
+        }
+    };
+    let mut doc_ids_by_symbolic_id: StringMap<String> = StringMap::new();
+    verify_root_and_trash_local(
+        storage,
+        blob_store,
+        asset_source,
+        &assets,
+        &contacts_id,
+        ref_date_for_todos,
+        &resolve_assignee,
+        &mut doc_ids_by_symbolic_id,
+        input,
+        &mut report,
+    )?;
 
     if let Some(ref_date) = input.verify_folders_reference_date {
         let folders = continuity_folders(&assets.spec, ref_date)?;
@@ -210,11 +222,135 @@ where
             &assets,
             &folders,
             input.root_id,
+            ref_date,
+            &resolve_assignee,
+            &mut doc_ids_by_symbolic_id,
             input,
             &mut report,
         )?;
+        verify_folder_links_and_primary_docs_local(
+            storage,
+            &folders,
+            input.root_id,
+            &doc_ids_by_symbolic_id,
+            input.signing_private_key,
+        )?;
     }
     Ok(report)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_root_and_trash_local<S, B, A>(
+    storage: &mut S,
+    blob_store: &mut B,
+    asset_source: &mut A,
+    assets: &LoadedContinuityAssets,
+    contacts_id: &str,
+    ref_date_for_todos: &str,
+    resolve_assignee: &dyn Fn(&str) -> Option<String>,
+    doc_ids_by_symbolic_id: &mut StringMap<String>,
+    input: &VerifySeedLocalInput<'_>,
+    report: &mut VerifySeedReport,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    A: SeedAssetSource + ?Sized,
+{
+    if let Some(owner_doc) = owner_seed_document(
+        &assets.spec,
+        Some(input.writer_user_id),
+        input.owner_encapsulation_public_key_b64,
+    ) {
+        let doc_id = verify_one_document_local(
+            storage,
+            blob_store,
+            asset_source,
+            assets,
+            &owner_doc,
+            &owner_doc,
+            input.owner_self_contact_local_id,
+            contacts_id,
+            ref_date_for_todos,
+            resolve_assignee,
+            input,
+            report,
+        )?;
+        if let Some(ref sym_id) = owner_doc.id {
+            doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
+        }
+    }
+
+    for doc_spec in continuity_documents(&assets.spec)? {
+        let expected_folder = if doc_spec.kind == "contact" {
+            contacts_id
+        } else {
+            input.root_id
+        };
+        let doc_id = verify_one_document_local(
+            storage,
+            blob_store,
+            asset_source,
+            assets,
+            &doc_spec,
+            &doc_spec,
+            None,
+            expected_folder,
+            ref_date_for_todos,
+            resolve_assignee,
+            input,
+            report,
+        )?;
+        if let Some(ref sym_id) = doc_spec.id {
+            doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
+        }
+    }
+
+    let trash_docs = trash_seed_documents(&assets.spec)?;
+    if !trash_docs.is_empty() {
+        let root_ctr = get_container(storage, input.root_id)?;
+        let org_id = root_ctr.as_ref().map(|c| c.organization_id.as_str());
+        let trash_id = find_seeded_trash_container(storage, input.root_id, org_id)?;
+        for doc_spec in &trash_docs {
+            let _ = verify_one_document_local(
+                storage,
+                blob_store,
+                asset_source,
+                assets,
+                doc_spec,
+                doc_spec,
+                None,
+                &trash_id,
+                ref_date_for_todos,
+                resolve_assignee,
+                input,
+                report,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn find_seeded_trash_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    root_id: &str,
+    organization_id: Option<&str>,
+) -> Result<String, SeedError> {
+    let children = list_child_containers(storage, root_id)?;
+    if let Some(org_id) = organization_id {
+        let slot = derive_organization_trash_system_slot(org_id);
+        if let Some(ctr) = children
+            .iter()
+            .find(|c| c.system_slot.as_deref() == Some(slot.as_str()))
+        {
+            return Ok(ctr.id.clone());
+        }
+    }
+    children
+        .iter()
+        .find(|c| c.display_name.as_deref() == Some("Trash") && c.system_slot.is_some())
+        .map(|c| c.id.clone())
+        .ok_or_else(|| SeedError::VerificationFailed("Missing seeded Trash folder.".to_owned()))
 }
 
 fn find_seeded_contacts_container<S: StoragePort + ?Sized>(
@@ -242,29 +378,51 @@ fn find_seeded_contacts_container<S: StoragePort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn verify_one_document_local<S, B, A>(
+pub(super) fn verify_one_document_local<S, B, A>(
     storage: &mut S,
     blob_store: &mut B,
     asset_source: &mut A,
     assets: &LoadedContinuityAssets,
     founding_spec: &SeedDocument,
     content_spec: &SeedDocument,
+    local_id_override: Option<&str>,
     expected_folder: &str,
+    reference_date: &str,
+    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
-) -> Result<(), SeedError>
+) -> Result<String, SeedError>
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    let local_id = seed_local_id(
-        input.signing_private_key,
-        input.root_id,
-        &assets.dataset_sha256,
-        &founding_spec.key,
-    )?;
+    let local_id = match local_id_override {
+        Some(explicit) => explicit.to_owned(),
+        None => seed_local_id(
+            input.signing_private_key,
+            input.root_id,
+            &assets.dataset_sha256,
+            &founding_spec.key,
+        )?,
+    };
     let expected_doc_id = derive_stable_document_id(&local_id);
+    let resolved_founding = resolve_seed_document_for_account(
+        founding_spec,
+        &expected_doc_id,
+        reference_date,
+        resolve_assignee,
+    )?;
+    let resolved_content = if std::ptr::eq(founding_spec, content_spec) {
+        resolved_founding.clone()
+    } else {
+        resolve_seed_document_for_account(
+            content_spec,
+            &expected_doc_id,
+            reference_date,
+            resolve_assignee,
+        )?
+    };
     let doc_row = get_document(storage, "documents", &local_id)?.ok_or_else(|| {
         SeedError::VerificationFailed(format!("Missing fixture: {}", founding_spec.key))
     })?;
@@ -295,13 +453,13 @@ where
     }
     let prepared = prepare_continuity_attachments(
         &local_id,
-        founding_spec,
+        &resolved_founding,
         &assets.manifest_entries,
         asset_source,
     )?;
-    let founding_with_avatar = with_continuity_avatar(founding_spec, &prepared);
+    let founding_with_avatar = with_continuity_avatar(&resolved_founding, &prepared);
     let expected_seed_tag = continuity_seed_tag(&founding_with_avatar, &prepared);
-    let content_with_avatar = with_continuity_avatar(content_spec, &prepared);
+    let content_with_avatar = with_continuity_avatar(&resolved_content, &prepared);
     check_document_content_with_seed_tag(
         &content_with_avatar,
         &expected_seed_tag,
@@ -333,96 +491,5 @@ where
         report.plaintext_bytes_verified += att.intent.byte_length;
     }
     report.documents_verified += 1;
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn verify_folders_local<S, B, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    asset_source: &mut A,
-    assets: &LoadedContinuityAssets,
-    folders: &[ContinuityFolder],
-    parent_id: &str,
-    input: &VerifySeedLocalInput<'_>,
-    report: &mut VerifySeedReport,
-) -> Result<(), SeedError>
-where
-    S: StoragePort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    A: SeedAssetSource + ?Sized,
-{
-    for folder in folders {
-        let folder_id = seed_folder_id(input.signing_private_key, parent_id, &folder.name)?;
-        let ctr = get_container(storage, &folder_id)?.ok_or_else(|| {
-            SeedError::VerificationFailed(format!("Missing seeded folder: {}", folder.name))
-        })?;
-        if ctr.parent_id.as_deref() != Some(parent_id) {
-            return Err(SeedError::VerificationFailed(format!(
-                "Seeded folder parent mismatch: {}",
-                folder.name
-            )));
-        }
-        report.folders_verified += 1;
-        for note in &folder.notes {
-            let expected_content = if input.expect_member_additions && !note.additions.is_empty() {
-                apply_expected_note_additions(&note.document, &note.additions)
-            } else {
-                note.document.clone()
-            };
-            verify_one_document_local(
-                storage,
-                blob_store,
-                asset_source,
-                assets,
-                &note.document,
-                &expected_content,
-                &folder_id,
-                input,
-                report,
-            )?;
-        }
-        for file in &folder.files {
-            let expected_content = if input.expect_member_additions && !file.additions.is_empty() {
-                apply_expected_file_additions(&file.document, &file.additions)
-            } else {
-                file.document.clone()
-            };
-            verify_one_document_local(
-                storage,
-                blob_store,
-                asset_source,
-                assets,
-                &file.document,
-                &expected_content,
-                &folder_id,
-                input,
-                report,
-            )?;
-        }
-        for cal in &folder.calendars {
-            verify_one_document_local(
-                storage,
-                blob_store,
-                asset_source,
-                assets,
-                cal,
-                cal,
-                &folder_id,
-                input,
-                report,
-            )?;
-        }
-        verify_folders_local(
-            storage,
-            blob_store,
-            asset_source,
-            assets,
-            &folder.folders,
-            &folder_id,
-            input,
-            report,
-        )?;
-    }
-    Ok(())
+    Ok(expected_doc_id)
 }

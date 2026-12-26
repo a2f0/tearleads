@@ -16,7 +16,7 @@ async function fixture() {
   await mkdir(join(root, "tearleads"));
   const contents = {
     "seed.json": JSON.stringify({
-      schemaVersion: 8,
+      schemaVersion: 9,
       identitySeedPhrase: "fixture",
       contacts: [
         {
@@ -35,12 +35,25 @@ async function fixture() {
               attachments: [{ file: "album.jpg", mimeType: "image/jpeg" }],
             },
           ],
+          folders: [
+            {
+              name: "Nested",
+              files: [
+                {
+                  kind: "image",
+                  fields: { fileName: "Nested.jpg" },
+                  attachments: [{ file: "nested.jpg", mimeType: "image/jpeg" }],
+                },
+              ],
+            },
+          ],
         },
       ],
     }),
     "expectations.json": "{}",
     "photo.jpg": "photo bytes",
     "album.jpg": "album bytes",
+    "nested.jpg": "nested bytes",
   };
   const files: Array<{ path: string; bytes: number; sha256: string }> = [];
   for (const [name, bytes] of Object.entries(contents)) {
@@ -108,7 +121,7 @@ test("loadContinuityAssetsFromReader verifies bytes without filesystem access", 
   const raw: Record<string, Uint8Array<ArrayBuffer>> = {
     "tearleads/seed.json": encoder.encode(
       JSON.stringify({
-        schemaVersion: 8,
+        schemaVersion: 9,
         identitySeedPhrase: "fixture",
         contacts: [
           {

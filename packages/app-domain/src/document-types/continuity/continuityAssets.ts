@@ -1,9 +1,10 @@
 import type { BlobBytes } from "@tearleads/client-sdk";
 import { sha256Hex } from "@tearleads/crypto";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
-import type { SeedSpec } from "./seedTypes";
+import type { SeedContact, SeedFolder, SeedSpec } from "./seedTypes";
 import { validateSeedSpec } from "./validateSeedSpec";
 
+export type { SeedFolder, SeedSpec } from "./seedTypes";
 export type ContinuityAssetReader = (
   relativePath: string,
 ) => Promise<BlobBytes>;
@@ -18,6 +19,63 @@ export interface ContinuityAssets {
 
 export function seedDigest(bytes: string | Uint8Array): string {
   return sha256Hex(bytes);
+}
+
+function collectContactAttachmentNames(
+  contact: SeedContact,
+  out: Set<string>,
+): void {
+  if (contact.avatar) out.add(contact.avatar.file);
+  for (const photo of contact.photos ?? []) {
+    out.add(photo.file);
+  }
+}
+
+function addAttachmentList(
+  items:
+    | readonly { readonly attachments?: readonly { readonly file: string }[] }[]
+    | undefined,
+  out: Set<string>,
+): void {
+  for (const item of items ?? []) {
+    for (const att of item.attachments ?? []) out.add(att.file);
+  }
+}
+
+function collectFolderAttachmentNames(
+  folders: readonly SeedFolder[],
+  out: Set<string>,
+): void {
+  for (const folder of folders) {
+    addAttachmentList(folder.notes, out);
+    addAttachmentList(folder.files, out);
+    collectFolderAttachmentNames(folder.folders ?? [], out);
+  }
+}
+
+/**
+ * Collects every attachment filename referenced anywhere in `spec` (including
+ * owner, contact galleries, note attachments, nested folders, trash, and
+ * external shares) in deterministic order matching Rust `load_continuity_assets`.
+ */
+export function collectContinuityAttachmentNames(spec: SeedSpec): Set<string> {
+  const out = new Set<string>();
+  if (spec.owner) collectContactAttachmentNames(spec.owner, out);
+  for (const contact of spec.contacts ?? []) {
+    collectContactAttachmentNames(contact, out);
+  }
+  addAttachmentList(spec.notes, out);
+  addAttachmentList(spec.files, out);
+  collectFolderAttachmentNames(spec.folders ?? [], out);
+  addAttachmentList(spec.trash?.notes, out);
+  addAttachmentList(spec.trash?.files, out);
+  for (const share of spec.externalShares ?? []) {
+    for (const folder of share.folders) {
+      addAttachmentList(folder.notes, out);
+      addAttachmentList(folder.files, out);
+    }
+  }
+  return out;
 }
 
 /**
@@ -53,19 +111,7 @@ export async function loadContinuityAssetsFromReader(
   const seedBytes = await read("seed.json");
   const spec: unknown = JSON.parse(new TextDecoder().decode(seedBytes));
   validateSeedSpec(spec);
-  const attachmentNames = new Set([
-    ...(spec.contacts ?? []).flatMap((contact) =>
-      contact.avatar ? [contact.avatar.file] : [],
-    ),
-    ...(spec.files ?? []).flatMap((file) =>
-      file.attachments.map((attachment) => attachment.file),
-    ),
-    ...(spec.folders ?? []).flatMap((folder) =>
-      (folder.files ?? []).flatMap((file) =>
-        file.attachments.map((attachment) => attachment.file),
-      ),
-    ),
-  ]);
+  const attachmentNames = collectContinuityAttachmentNames(spec);
   const seedSha256 = seedDigest(seedBytes);
   const digests = [seedSha256];
   for (const name of attachmentNames) {

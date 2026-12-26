@@ -26,7 +26,7 @@ function buildMinimalAssets(): Record<string, string> {
     identitySeedPhrase:
       "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
     notes: [{ text: "SDK Seed Note\n\nBody" }],
-    schemaVersion: 8,
+    schemaVersion: 9,
   });
   const expectationsJson = JSON.stringify({ schemaVersion: 1 });
   const manifestJson = JSON.stringify({

@@ -7,6 +7,7 @@ use tearleads_core::canonical::StringSet;
 use super::SeedError;
 use super::ordered_json::OrderedJson;
 use super::validate_calendar::valid_seed_calendars;
+use super::validate_folders::valid_seed_folders;
 
 /// Document kinds allowed to carry structured `rows` in a Continuity seed spec.
 pub(crate) const ROW_KINDS: &[&str] = &[
@@ -41,7 +42,7 @@ pub fn photo_gallery_slot_id(kind: &str) -> Option<&'static str> {
     avatar_gallery_slot(kind)
 }
 
-/// Validates a parsed [`OrderedJson`] value against the Continuity schema v8
+/// Validates a parsed [`OrderedJson`] value against the Continuity schema v9
 /// specification.
 ///
 /// # Errors
@@ -55,20 +56,32 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
     let schema_ok = value
         .get("schemaVersion")
         .and_then(OrderedJson::as_exact_i64)
-        == Some(8);
+        == Some(9);
     let phrase_ok = value
         .get("identitySeedPhrase")
         .is_some_and(is_non_empty_string);
     if !schema_ok || !phrase_ok {
         return Err(SeedError::InvalidSpec(
-            "Unsupported or invalid Continuity seed: expected schemaVersion 8 and an identity seed phrase"
+            "Unsupported or invalid Continuity seed: expected schemaVersion 9 and an identity seed phrase"
                 .to_owned(),
         ));
     }
+    if value
+        .get("organizationName")
+        .is_some_and(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
+    {
+        return Err(SeedError::InvalidSpec(
+            "Invalid Continuity seed organizationName".to_owned(),
+        ));
+    }
 
+    let owner = value.get("owner");
     let contacts = value.get("contacts");
     let notes = value.get("notes");
-    if !optional_array(contacts, valid_contact) || !optional_array(notes, valid_note) {
+    if owner.is_some_and(|v| !valid_contact(v))
+        || !optional_array(contacts, valid_contact)
+        || !optional_array(notes, valid_note)
+    {
         return Err(SeedError::InvalidSpec(
             "Invalid seed contacts or notes".to_owned(),
         ));
@@ -113,9 +126,27 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
         ));
     }
     let groups_slice = groups_val.and_then(OrderedJson::as_array).unwrap_or(&[]);
-    if !valid_seed_folders(value.get("folders"), groups_slice) {
+    let linkable_ids = collect_linkable_ids(value);
+    if !valid_seed_folders(value.get("folders"), groups_slice, &linkable_ids) {
         return Err(SeedError::InvalidSpec(
             "Invalid seed folders, grants, files, calendars, or notes".to_owned(),
+        ));
+    }
+    let mut grouped_contact_ids: StringSet = StringSet::new();
+    for group in groups_slice {
+        if let Some(members) = group.get("members").and_then(OrderedJson::as_array) {
+            for member in members {
+                if let Some(cid) = member.as_str() {
+                    grouped_contact_ids.insert(cid.to_owned());
+                }
+            }
+        }
+    }
+    if !valid_trash(value.get("trash"))
+        || !valid_external_shares(value.get("externalShares"), &grouped_contact_ids)
+    {
+        return Err(SeedError::InvalidSpec(
+            "Invalid seed trash or external shares".to_owned(),
         ));
     }
     Ok(())
@@ -125,12 +156,15 @@ pub(super) fn is_non_empty_string(val: &OrderedJson) -> bool {
     val.as_str().is_some_and(|s| !s.is_empty())
 }
 
-fn is_string_record(val: &OrderedJson) -> bool {
+pub(super) fn is_string_record(val: &OrderedJson) -> bool {
     val.as_object()
         .is_some_and(|entries| entries.iter().all(|(_, v)| v.as_str().is_some()))
 }
 
-fn optional_array(val: Option<&OrderedJson>, predicate: impl Fn(&OrderedJson) -> bool) -> bool {
+pub(super) fn optional_array(
+    val: Option<&OrderedJson>,
+    predicate: impl Fn(&OrderedJson) -> bool,
+) -> bool {
     match val {
         None => true,
         Some(v) => v
@@ -184,20 +218,31 @@ fn valid_contact(val: &OrderedJson) -> bool {
     let id_ok = val.get("id").is_some_and(is_non_empty_string);
     let fields_ok = val.get("fields").is_some_and(is_string_record);
     let avatar_ok = val.get("avatar").is_none_or(valid_attachment);
+    let photos_ok = optional_array(val.get("photos"), valid_attachment);
     let rows_ok = optional_array(val.get("rows"), |row| {
         is_string_record(row) && row.get("recordType").is_some_and(is_non_empty_string)
     });
-    id_ok && fields_ok && avatar_ok && rows_ok
+    id_ok && fields_ok && avatar_ok && photos_ok && rows_ok
 }
 
-fn valid_note(val: &OrderedJson) -> bool {
-    val.as_object().is_some() && val.get("text").is_some_and(is_non_empty_string)
+pub(super) fn valid_note(val: &OrderedJson) -> bool {
+    val.as_object().is_some()
+        && val.get("id").is_none_or(is_non_empty_string)
+        && val
+            .get("favorite")
+            .is_none_or(|v| v.as_bool() == Some(true))
+        && optional_array(val.get("attachments"), valid_attachment)
+        && val.get("text").is_some_and(is_non_empty_string)
 }
 
-fn valid_seed_file(val: &OrderedJson) -> bool {
+pub(super) fn valid_seed_file(val: &OrderedJson) -> bool {
     if val.as_object().is_none() {
         return false;
     }
+    let id_ok = val.get("id").is_none_or(is_non_empty_string);
+    let fav_ok = val
+        .get("favorite")
+        .is_none_or(|v| v.as_bool() == Some(true));
     let Some(kind) = val.get("kind").and_then(OrderedJson::as_str) else {
         return false;
     };
@@ -217,7 +262,86 @@ fn valid_seed_file(val: &OrderedJson) -> bool {
         None => true,
         Some(t) => t.as_str().is_some() && TEXT_KINDS.contains(&kind),
     };
-    fields_ok && attachments_ok && rows_ok && text_ok
+    id_ok && fav_ok && fields_ok && attachments_ok && rows_ok && text_ok
+}
+
+pub(super) fn valid_folder_icon(val: Option<&OrderedJson>) -> bool {
+    val.is_none_or(|v| {
+        v.as_str()
+            .is_some_and(|s| s.starts_with("theme:") && s.len() > "theme:".len())
+    })
+}
+
+fn valid_trash(trash: Option<&OrderedJson>) -> bool {
+    let Some(val) = trash else {
+        return true;
+    };
+    if val.as_object().is_none() {
+        return false;
+    }
+    optional_array(val.get("notes"), valid_note)
+        && optional_array(val.get("files"), valid_seed_file)
+}
+
+fn valid_external_shares(shares: Option<&OrderedJson>, grouped_contact_ids: &StringSet) -> bool {
+    let Some(val) = shares else {
+        return true;
+    };
+    let Some(arr) = val.as_array() else {
+        return false;
+    };
+    let empty_authors = StringSet::new();
+    let mut seen_owners = StringSet::new();
+    let mut seen_orgs = StringSet::new();
+    for share in arr {
+        if share.as_object().is_none() {
+            return false;
+        }
+        let Some(owner) = share.get("owner").and_then(OrderedJson::as_str) else {
+            return false;
+        };
+        let Some(org_name) = share.get("organizationName").and_then(OrderedJson::as_str) else {
+            return false;
+        };
+        if !grouped_contact_ids.contains(owner)
+            || org_name.trim().is_empty()
+            || !seen_owners.insert(owner.to_owned())
+            || !seen_orgs.insert(org_name.to_owned())
+        {
+            return false;
+        }
+        let Some(folders) = share.get("folders").and_then(OrderedJson::as_array) else {
+            return false;
+        };
+        if folders.is_empty() {
+            return false;
+        }
+        let mut seen_folders = StringSet::new();
+        for folder in folders {
+            if folder.as_object().is_none() {
+                return false;
+            }
+            let Some(name) = folder.get("name").and_then(OrderedJson::as_str) else {
+                return false;
+            };
+            let Some(access) = folder.get("access").and_then(OrderedJson::as_str) else {
+                return false;
+            };
+            if name.is_empty()
+                || name.trim() != name
+                || name.contains('/')
+                || !seen_folders.insert(name.to_owned())
+                || !matches!(access, "read" | "write")
+                || !valid_folder_icon(folder.get("icon"))
+                || !optional_array(folder.get("notes"), valid_note)
+                || !optional_array(folder.get("files"), valid_seed_file)
+                || !valid_seed_calendars(folder.get("calendars"), &empty_authors)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &StringSet) -> bool {
@@ -259,207 +383,47 @@ fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &StringSet) -> 
     true
 }
 
-fn valid_seed_folders(folders: Option<&OrderedJson>, groups: &[OrderedJson]) -> bool {
-    let mut group_names: StringSet = StringSet::new();
-    for g in groups {
-        if let Some(name) = g.get("name").and_then(OrderedJson::as_str) {
-            group_names.insert(name.to_owned());
+fn collect_folder_linkable_ids(folders: Option<&OrderedJson>, out: &mut StringSet) {
+    let Some(arr) = folders.and_then(OrderedJson::as_array) else {
+        return;
+    };
+    for folder in arr {
+        for list_key in ["notes", "files"] {
+            if let Some(items) = folder.get(list_key).and_then(OrderedJson::as_array) {
+                for item in items {
+                    if let Some(id) = item.get("id").and_then(OrderedJson::as_str)
+                        && !id.is_empty()
+                    {
+                        out.insert(id.to_owned());
+                    }
+                }
+            }
         }
+        collect_folder_linkable_ids(folder.get("folders"), out);
     }
-    valid_folder_level(folders, groups, &group_names, &StringSet::new())
 }
 
-fn folder_writers(grants: &[OrderedJson], groups: &[OrderedJson]) -> StringSet {
-    let mut writing_groups: StringSet = StringSet::new();
-    for grant in grants {
-        if grant.get("access").and_then(OrderedJson::as_str) == Some("write")
-            && let Some(gname) = grant.get("group").and_then(OrderedJson::as_str)
-        {
-            writing_groups.insert(gname.to_owned());
-        }
+fn collect_linkable_ids(spec: &OrderedJson) -> StringSet {
+    let mut out = StringSet::new();
+    if let Some(id) = spec
+        .get("owner")
+        .and_then(|o| o.get("id"))
+        .and_then(OrderedJson::as_str)
+        && !id.is_empty()
+    {
+        out.insert(id.to_owned());
     }
-    let mut authors: StringSet = StringSet::new();
-    for group in groups {
-        if let Some(name) = group.get("name").and_then(OrderedJson::as_str)
-            && writing_groups.contains(name)
-            && let Some(members) = group.get("members").and_then(OrderedJson::as_array)
-        {
-            for member in members {
-                if let Some(cid) = member.as_str() {
-                    authors.insert(cid.to_owned());
+    for list_key in ["contacts", "notes", "files"] {
+        if let Some(items) = spec.get(list_key).and_then(OrderedJson::as_array) {
+            for item in items {
+                if let Some(id) = item.get("id").and_then(OrderedJson::as_str)
+                    && !id.is_empty()
+                {
+                    out.insert(id.to_owned());
                 }
             }
         }
     }
-    authors
-}
-
-fn valid_grants(grants: Option<&OrderedJson>, group_names: &StringSet) -> bool {
-    let Some(val) = grants else {
-        return true;
-    };
-    let Some(arr) = val.as_array() else {
-        return false;
-    };
-    let mut seen: StringSet = StringSet::new();
-    for grant in arr {
-        let Some(group) = grant.get("group").and_then(OrderedJson::as_str) else {
-            return false;
-        };
-        let Some(access) = grant.get("access").and_then(OrderedJson::as_str) else {
-            return false;
-        };
-        if !group_names.contains(group)
-            || !matches!(access, "read" | "write")
-            || !seen.insert(group.to_owned())
-        {
-            return false;
-        }
-    }
-    true
-}
-
-fn valid_folder_notes(notes: Option<&OrderedJson>, authors: &StringSet) -> bool {
-    optional_array(notes, |note| {
-        if note.as_object().is_none() || !note.get("text").is_some_and(is_non_empty_string) {
-            return false;
-        }
-        let Some(adds_val) = note.get("additions") else {
-            return true;
-        };
-        let Some(adds) = adds_val.as_array() else {
-            return false;
-        };
-        let mut added: StringSet = StringSet::new();
-        for addition in adds {
-            let Some(author) = addition.get("author").and_then(OrderedJson::as_str) else {
-                return false;
-            };
-            let Some(line) = addition.get("text").and_then(OrderedJson::as_str) else {
-                return false;
-            };
-            if !added.insert(author.to_owned())
-                || !authors.contains(author)
-                || line.trim().is_empty()
-            {
-                return false;
-            }
-        }
-        true
-    })
-}
-
-fn take_fresh_fields(
-    held: &mut tearleads_core::canonical::StringMap<StringSet>,
-    fields_opt: Option<&OrderedJson>,
-) -> bool {
-    let Some(entries) = fields_opt.and_then(OrderedJson::as_object) else {
-        return true;
-    };
-    for (k, v) in entries {
-        let Some(s) = v.as_str() else {
-            return false;
-        };
-        if !held
-            .get_or_insert_default(k)
-            .is_some_and(|set| set.insert(s.to_owned()))
-        {
-            return false;
-        }
-    }
-    true
-}
-
-fn fresh_field_values(owner_fields: Option<&OrderedJson>, additions: &[OrderedJson]) -> bool {
-    let mut held: tearleads_core::canonical::StringMap<StringSet> =
-        tearleads_core::canonical::StringMap::new();
-    take_fresh_fields(&mut held, owner_fields)
-        && additions
-            .iter()
-            .all(|add| take_fresh_fields(&mut held, add.get("fields")))
-}
-
-fn valid_folder_files(files: Option<&OrderedJson>, authors: &StringSet) -> bool {
-    optional_array(files, |file| {
-        if !valid_seed_file(file) {
-            return false;
-        }
-        let kind = file
-            .get("kind")
-            .and_then(OrderedJson::as_str)
-            .unwrap_or_default();
-        if let Some(adds) = file.get("additions").and_then(OrderedJson::as_array)
-            && !fresh_field_values(file.get("fields"), adds)
-        {
-            return false;
-        }
-        optional_array(file.get("additions"), |addition| {
-            let Some(author) = addition.get("author").and_then(OrderedJson::as_str) else {
-                return false;
-            };
-            let fields = addition.get("fields");
-            let rows = addition.get("rows");
-            let fields_ok = fields.is_none_or(is_string_record);
-            let rows_allowed = rows.is_none() || ROW_KINDS.contains(&kind);
-            let rows_ok = optional_array(rows, |row| {
-                is_string_record(row) && row.as_object().is_some_and(|e| !e.is_empty())
-            });
-            let has_fields = fields
-                .and_then(OrderedJson::as_object)
-                .is_some_and(|e| !e.is_empty());
-            let has_rows = rows
-                .and_then(OrderedJson::as_array)
-                .is_some_and(|items| !items.is_empty());
-            authors.contains(author)
-                && fields_ok
-                && rows_allowed
-                && rows_ok
-                && (has_fields || has_rows)
-        })
-    })
-}
-
-fn valid_folder_level(
-    folders: Option<&OrderedJson>,
-    groups: &[OrderedJson],
-    group_names: &StringSet,
-    inherited_authors: &StringSet,
-) -> bool {
-    let Some(val) = folders else {
-        return true;
-    };
-    let Some(arr) = val.as_array() else {
-        return false;
-    };
-    let mut seen_names: StringSet = StringSet::new();
-    for folder in arr {
-        if folder.as_object().is_none() {
-            return false;
-        }
-        let Some(name) = folder.get("name").and_then(OrderedJson::as_str) else {
-            return false;
-        };
-        if name.is_empty()
-            || name.trim() != name
-            || name.contains('/')
-            || !seen_names.insert(name.to_owned())
-            || !valid_grants(folder.get("grants"), group_names)
-        {
-            return false;
-        }
-        let mut authors = inherited_authors.clone();
-        if let Some(grants_arr) = folder.get("grants").and_then(OrderedJson::as_array) {
-            for writer in folder_writers(grants_arr, groups) {
-                authors.insert(writer);
-            }
-        }
-        if !valid_folder_notes(folder.get("notes"), &authors)
-            || !valid_folder_files(folder.get("files"), &authors)
-            || !valid_seed_calendars(folder.get("calendars"))
-            || !valid_folder_level(folder.get("folders"), groups, group_names, &authors)
-        {
-            return false;
-        }
-    }
-    true
+    collect_folder_linkable_ids(spec.get("folders"), &mut out);
+    out
 }

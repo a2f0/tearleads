@@ -4,7 +4,6 @@
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::LoroDoc;
-use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
 use tearleads_client::projectors::RawFieldValue;
 
 use crate::crdt::document_shape::{
@@ -13,12 +12,15 @@ use crate::crdt::document_shape::{
 };
 
 use super::SeedError;
-use super::calendar_resolve::resolve_seed_calendar_document;
+use super::calendar_resolve::{
+    is_valid_relative_row_value, resolve_seed_calendar_additions, resolve_seed_calendar_document,
+};
 use super::deterministic::{derive_stable_document_id, seed_digest_bytes, seed_digest_str};
 use super::documents::{
-    AVATAR_PHOTO_FIELD, ContinuityFolder, ContinuityFolderFile, ContinuityFolderNote,
-    ContinuityGroup, ContinuityGroupMember, PendingFileAddition, PreparedAttachment, SeedDocument,
-    seed_file_document, seed_file_rows,
+    AVATAR_PHOTO_FIELD, ContinuityFolder, ContinuityFolderCalendar, ContinuityFolderFile,
+    ContinuityFolderNote, ContinuityGroup, ContinuityGroupMember, PendingFileAddition,
+    PreparedAttachment, SeedDocument, seed_file_document, seed_file_rows,
+    unslotted_seed_attachments,
 };
 use super::ordered_json::{OrderedFields, OrderedJson};
 use super::spec::{
@@ -38,12 +40,15 @@ fn map_continuity_folders(
         for (note_idx, note) in folder.notes.iter().enumerate() {
             notes.push(ContinuityFolderNote {
                 document: SeedDocument {
+                    id: note.id.clone(),
                     key: format!("{folder_prefix}/note/{note_idx}"),
                     kind: "note".to_owned(),
                     text: Some(note.text.clone()),
                     fields: None,
                     rows: None,
-                    attachments: Vec::new(),
+                    row_ids: Vec::new(),
+                    attachments: unslotted_seed_attachments(&note.attachments),
+                    favorite: note.favorite,
                     relative_dates: None,
                 },
                 additions: note.additions.clone(),
@@ -71,11 +76,16 @@ fn map_continuity_folders(
         }
         let mut calendars = Vec::with_capacity(folder.calendars.len());
         for (cal_idx, calendar) in folder.calendars.iter().enumerate() {
-            calendars.push(resolve_seed_calendar_document(
+            let document = resolve_seed_calendar_document(
                 calendar,
                 &format!("{folder_prefix}/calendar/{cal_idx}"),
                 reference_date,
-            )?);
+            )?;
+            let additions = resolve_seed_calendar_additions(calendar, reference_date)?;
+            calendars.push(ContinuityFolderCalendar {
+                document,
+                additions,
+            });
         }
         let children = map_continuity_folders(
             &folder.folders,
@@ -84,10 +94,14 @@ fn map_continuity_folders(
         )?;
         out.push(ContinuityFolder {
             name: folder.name.clone(),
+            icon: folder.icon.clone(),
+            favorite: folder.favorite,
             grants: folder.grants.clone(),
             notes,
             files,
             calendars,
+            linked_documents: folder.linked_documents.clone(),
+            primary_document: folder.primary_document.clone(),
             folders: children,
         });
     }
@@ -327,6 +341,20 @@ pub fn pending_file_addition(
     addition: &SeedFileAddition,
     later: &[SeedFileAddition],
 ) -> Option<PendingFileAddition> {
+    pending_file_addition_with_relative_keys(current_fields, current_rows, addition, later, &[])
+}
+
+/// Variant of [`pending_file_addition`] that treats `relative_row_keys` (such as
+/// `dueDate`, `startDate`, `endDate`, `exdates`, `repeatUntil`) as satisfied by
+/// any valid ISO calendar date representation so multi-day reruns remain idempotent.
+#[must_use]
+pub fn pending_file_addition_with_relative_keys(
+    current_fields: &StringMap<String>,
+    current_rows: &[StringMap<String>],
+    addition: &SeedFileAddition,
+    later: &[SeedFileAddition],
+    relative_row_keys: &[String],
+) -> Option<PendingFileAddition> {
     let mut fields = OrderedFields::new();
     if let Some(ref add_fields) = addition.fields {
         for (key, value) in add_fields.iter() {
@@ -347,8 +375,16 @@ pub fn pending_file_addition(
     if let Some(ref add_rows) = addition.rows {
         for row in add_rows {
             let already_stored = current_rows.iter().any(|stored| {
-                row.iter()
-                    .all(|(cell, value)| stored.get(cell).map(String::as_str) == Some(value))
+                row.iter().all(|(cell, value)| {
+                    let Some(actual) = stored.get(cell).map(String::as_str) else {
+                        return false;
+                    };
+                    if relative_row_keys.iter().any(|rk| rk == cell) {
+                        is_valid_relative_row_value(cell, actual)
+                    } else {
+                        actual == value
+                    }
+                })
             });
             if !already_stored {
                 rows.push(row.clone());
@@ -414,7 +450,7 @@ pub fn founding_seed_matches(
                 return false;
             };
             if dynamic_keys.contains(k) {
-                if !is_valid_iso_calendar_date(actual) {
+                if !is_valid_relative_row_value(k, actual) {
                     return false;
                 }
             } else if actual != v {

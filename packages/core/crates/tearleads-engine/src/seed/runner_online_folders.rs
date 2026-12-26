@@ -16,8 +16,8 @@ use super::container_metadata::{
     NamedContainerOutcome, create_or_fetch_named_container, ensure_container_metadata_committed,
     unique_child_folder_name,
 };
-use super::deterministic::{seed_folder_id, seed_local_id};
-use super::documents::ContinuityFolder;
+use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local_id};
+use super::documents::{ContinuityFolder, resolve_seed_document_for_account};
 use super::held_containers::current_container_projection;
 use super::roster::RosterProvisioningContext;
 use super::roster_commit::grant_folder_groups_with_policy_commit;
@@ -37,7 +37,10 @@ pub(super) fn seed_folders_online<S, B, H, HA, C, R, K, A>(
     held_citations: &mut HeldProjectionCitations,
     assets: &LoadedContinuityAssets,
     folders: &[ContinuityFolder],
+    prefix: &str,
     parent_id: &str,
+    reference_date: &str,
+    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     mut roster_opt: Option<&mut (
         &mut AdminHttpClient<'_, HA, K>,
@@ -58,7 +61,8 @@ where
     K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    for folder in folders {
+    for (folder_idx, folder) in folders.iter().enumerate() {
+        let path_key = format!("{prefix}folder/{folder_idx}");
         let folder_doc_total = folder.notes.len() + folder.files.len() + folder.calendars.len();
         on_progress(&format!(
             "seed folder \"{}\" ({folder_doc_total} document(s))",
@@ -78,6 +82,9 @@ where
         else {
             continue;
         };
+        report
+            .seeded_folder_ids_by_path
+            .insert(path_key.clone(), folder_id.clone());
 
         if !group_policies_by_name.is_empty()
             && !folder.grants.is_empty()
@@ -104,42 +111,25 @@ where
         report.folder_notes_seeded += folder.notes.len();
         report.folder_files_seeded += folder.files.len();
         report.folder_calendars_seeded += folder.calendars.len();
-        let docs_iter = folder
-            .notes
-            .iter()
-            .map(|n| &n.document)
-            .chain(folder.files.iter().map(|f| &f.document))
-            .chain(folder.calendars.iter());
-        for (idx, doc_spec) in docs_iter.enumerate() {
-            on_progress(&format!(
-                "seed folder \"{}\" document {}/{folder_doc_total}: {}",
-                folder.name,
-                idx + 1,
-                doc_spec.key
-            ));
-            let local_id = seed_local_id(
-                input.signing_private_key,
-                input.root_id,
-                &assets.dataset_sha256,
-                &doc_spec.key,
-            )?;
-            seed_one_document_online(
-                storage,
-                blob_store,
-                sync_client,
-                crypto,
-                rng,
-                asset_source,
-                held_citations,
-                assets,
-                &local_id,
-                doc_spec,
-                &folder_id,
-                input,
-                timestamp_iso,
-                report,
-            )?;
-        }
+        seed_folder_documents_online(
+            storage,
+            blob_store,
+            sync_client,
+            crypto,
+            rng,
+            asset_source,
+            held_citations,
+            assets,
+            folder,
+            &folder_id,
+            folder_doc_total,
+            reference_date,
+            resolve_assignee,
+            input,
+            timestamp_iso,
+            report,
+            on_progress,
+        )?;
         seed_folders_online(
             storage,
             blob_store,
@@ -150,7 +140,10 @@ where
             held_citations,
             assets,
             &folder.folders,
+            &format!("{path_key}/"),
             &folder_id,
+            reference_date,
+            resolve_assignee,
             group_policies_by_name,
             roster_opt.as_deref_mut(),
             input,
@@ -158,6 +151,85 @@ where
             report,
             on_progress,
         )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn seed_folder_documents_online<S, B, H, C, R, K, A>(
+    storage: &mut S,
+    blob_store: &mut B,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    asset_source: &mut A,
+    held_citations: &mut HeldProjectionCitations,
+    assets: &LoadedContinuityAssets,
+    folder: &ContinuityFolder,
+    folder_id: &str,
+    folder_doc_total: usize,
+    reference_date: &str,
+    resolve_assignee: &dyn Fn(&str) -> Option<String>,
+    input: &mut SeedContinuityOnlineInput<'_>,
+    timestamp_iso: &str,
+    report: &mut SeedContinuityOnlineReport,
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    K: ClockPort + ?Sized,
+    A: SeedAssetSource + ?Sized,
+{
+    let docs_iter = folder
+        .notes
+        .iter()
+        .map(|n| &n.document)
+        .chain(folder.files.iter().map(|f| &f.document))
+        .chain(folder.calendars.iter().map(|c| &c.document));
+    for (idx, doc_spec) in docs_iter.enumerate() {
+        on_progress(&format!(
+            "seed folder \"{}\" document {}/{folder_doc_total}: {}",
+            folder.name,
+            idx + 1,
+            doc_spec.key
+        ));
+        let local_id = seed_local_id(
+            input.signing_private_key,
+            input.root_id,
+            &assets.dataset_sha256,
+            &doc_spec.key,
+        )?;
+        let doc_id = derive_stable_document_id(&local_id);
+        let resolved_doc =
+            resolve_seed_document_for_account(doc_spec, &doc_id, reference_date, resolve_assignee)?;
+        let purged_before = report.documents_skipped_purged;
+        seed_one_document_online(
+            storage,
+            blob_store,
+            sync_client,
+            crypto,
+            rng,
+            asset_source,
+            held_citations,
+            assets,
+            &local_id,
+            &resolved_doc,
+            folder_id,
+            input,
+            timestamp_iso,
+            report,
+        )?;
+        if report.documents_skipped_purged == purged_before
+            && let Some(ref sym_id) = doc_spec.id
+        {
+            report
+                .seeded_document_ids_by_symbolic_id
+                .insert(sym_id.clone(), doc_id);
+        }
     }
     Ok(())
 }
@@ -275,7 +347,7 @@ where
             &folder_id,
             &proj,
             &display_name,
-            None,
+            folder.icon.as_deref(),
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;
@@ -301,7 +373,7 @@ where
         &folder_id,
         None,
         &display_name,
-        None,
+        folder.icon.as_deref(),
         &input.mutation_ctx,
         &mut input.known_keks,
     )? {

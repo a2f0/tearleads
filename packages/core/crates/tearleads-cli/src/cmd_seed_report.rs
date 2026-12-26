@@ -1,0 +1,97 @@
+//! Human-readable stdout summary printer for `tearleads seed`.
+
+use tearleads_engine::seed::runner::SeedContinuityOnlineReport;
+
+use crate::args::GlobalOptions;
+use crate::cmd_seed_additions::MemberAdditionsReport;
+use crate::error::CliError;
+use crate::io_ctx::{CliIo, printable};
+use crate::sync_transfer::{api_label, plural};
+
+pub(crate) struct SeedRunSummary {
+    pub(crate) report: SeedContinuityOnlineReport,
+    pub(crate) additions: MemberAdditionsReport,
+    pub(crate) root_docs_total: usize,
+}
+
+pub(crate) fn report_seed_summary<I: CliIo>(
+    global: &GlobalOptions,
+    summary: &SeedRunSummary,
+    io: &mut I,
+) -> Result<(), CliError> {
+    let purged = summary.report.documents_skipped_purged;
+    let synced = summary
+        .root_docs_total
+        .saturating_sub(summary.report.root_documents_skipped_purged);
+    let purged_note = if purged > 0 {
+        format!(" Skipped {purged} permanently deleted.")
+    } else {
+        String::new()
+    };
+    io.write_stdout_line(&printable(&format!(
+        "Synced {synced} Continuity documents to your {} account.{purged_note}",
+        api_label(global)
+    )))?;
+
+    if let Some(ref roster) = summary.report.roster {
+        io.write_stdout_line(&printable(&format!(
+            "Seeded {} roster members in {}.",
+            roster.members,
+            plural(roster.groups, "group", None)
+        )))?;
+    }
+
+    let seeded_folders = summary.report.folders_created + summary.report.folders_existing;
+    if seeded_folders > 0 {
+        let mut parts = vec![plural(summary.report.folder_notes_seeded, "note", None)];
+        if summary.report.folder_files_seeded > 0 {
+            parts.push(plural(summary.report.folder_files_seeded, "file", None));
+        }
+        if summary.report.folder_calendars_seeded > 0 {
+            parts.push(plural(
+                summary.report.folder_calendars_seeded,
+                "calendar",
+                None,
+            ));
+        }
+        if summary.report.roster.is_some() {
+            parts.push(plural(
+                summary.report.grants_created,
+                "new group grant",
+                None,
+            ));
+            parts.push(plural(
+                summary.additions.note_additions,
+                "new member line",
+                None,
+            ));
+            parts.push(plural(
+                summary.additions.file_edits,
+                "new member edit",
+                None,
+            ));
+        }
+        let joined = match parts.as_slice() {
+            [] => String::new(),
+            [only] => only.clone(),
+            [init @ .., last] => format!("{}, and {last}", init.join(", ")),
+        };
+        io.write_stdout_line(&printable(&format!(
+            "Seeded {} with {joined}.",
+            plural(seeded_folders, "folder", None)
+        )))?;
+    }
+    if summary.additions.moved_docs > 0 {
+        io.write_stdout_line(&printable(&format!(
+            "Skipped member additions for {} moved out of the seeded folder; only that folder is shared.",
+            plural(summary.additions.moved_docs, "document", None)
+        )))?;
+    }
+    if summary.report.folders_left > 0 {
+        io.write_stdout_line(&printable(&format!(
+            "Left {} you moved out of the root unchanged.",
+            plural(summary.report.folders_left, "seeded folder", None)
+        )))?;
+    }
+    Ok(())
+}

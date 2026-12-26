@@ -10,7 +10,8 @@ import {
   strings,
 } from "./seedSpecValues";
 import type { SeedSpec } from "./seedTypes";
-import { validSeedFolders } from "./validateSeedFolders";
+import { validSeedCalendars } from "./validateSeedCalendars";
+import { validFolderIcon, validSeedFolders } from "./validateSeedFolders";
 
 // Rows are tracker readings, service/intake logs, calendar events, to-do
 // items, .env variables, or a passcode's extra attributes.
@@ -63,8 +64,10 @@ const TEXT_KINDS = new Set(["json_file"]);
 
 function validSeedFile(value: unknown): boolean {
   if (!record(value)) return false;
-  const { kind, fields, attachments, rows, text } = value;
+  const { attachments, favorite, fields, id, kind, rows, text } = value;
   return (
+    (id === undefined || nonEmptyString(id)) &&
+    (favorite === undefined || favorite === true) &&
     APP_DOCUMENT_PROJECTOR_DEFINITIONS.some(
       (definition) => definition.kind === kind,
     ) &&
@@ -77,6 +80,97 @@ function validSeedFile(value: unknown): boolean {
     (rows === undefined || ROW_KINDS.has(String(kind))) &&
     (text === undefined ||
       (typeof text === "string" && TEXT_KINDS.has(String(kind))))
+  );
+}
+
+function validContact(item: unknown): boolean {
+  if (!record(item)) return false;
+  const { avatar, fields, id, photos, rows } = item;
+  return (
+    nonEmptyString(id) &&
+    strings(fields) &&
+    (avatar === undefined || attachment(avatar)) &&
+    optionalArray(photos, attachment) &&
+    optionalArray(rows, (row) => {
+      if (!record(row) || !strings(row)) return false;
+      const { recordType } = row;
+      return nonEmptyString(recordType);
+    })
+  );
+}
+
+function validNote(item: unknown): boolean {
+  if (!record(item)) return false;
+  const { attachments, favorite, id, text } = item;
+  return (
+    (id === undefined || nonEmptyString(id)) &&
+    (favorite === undefined || favorite === true) &&
+    optionalArray(attachments, attachment) &&
+    typeof text === "string" &&
+    text.length > 0
+  );
+}
+
+function validTrash(trash: unknown): boolean {
+  if (trash === undefined) return true;
+  if (!record(trash)) return false;
+  const { files, notes } = trash;
+  return optionalArray(notes, validNote) && optionalArray(files, validSeedFile);
+}
+
+const SHARE_ACCESS = new Set(["read", "write"]);
+
+function validExternalShares(
+  shares: unknown,
+  groupedContactIds: ReadonlySet<unknown>,
+): boolean {
+  return (
+    optionalArray(shares, (share) => {
+      if (!record(share)) return false;
+      const { folders, organizationName, owner } = share;
+      return (
+        groupedContactIds.has(owner) &&
+        nonEmptyString(organizationName) &&
+        Array.isArray(folders) &&
+        folders.length > 0 &&
+        distinct(
+          folders.map((folder) => {
+            if (!record(folder)) return undefined;
+            const { name } = folder;
+            return name;
+          }),
+        ) &&
+        folders.every((folder) => {
+          if (!record(folder)) return false;
+          const { access, calendars, files, icon, name, notes } = folder;
+          return (
+            nonEmptyString(name) &&
+            name.trim() === name &&
+            !name.includes("/") &&
+            validFolderIcon(icon) &&
+            SHARE_ACCESS.has(String(access)) &&
+            optionalArray(notes, validNote) &&
+            optionalArray(files, validSeedFile) &&
+            validSeedCalendars(calendars)
+          );
+        })
+      );
+    }) &&
+    (!Array.isArray(shares) ||
+      (distinct(
+        shares.map((s) => {
+          if (!record(s)) return undefined;
+          const { owner } = s;
+          return owner;
+        }),
+      ) &&
+        distinct(
+          shares.map((s) => {
+            if (!record(s)) return undefined;
+            const { organizationName } = s;
+            return organizationName;
+          }),
+        )))
   );
 }
 
@@ -105,41 +199,79 @@ function validGroups(groups: unknown, contactIds: ReadonlySet<unknown>) {
   );
 }
 
+function addItemIds(items: unknown, out: Set<unknown>): void {
+  if (!Array.isArray(items)) return;
+  for (const item of items) {
+    if (!record(item)) continue;
+    const { id } = item;
+    if (nonEmptyString(id)) out.add(id);
+  }
+}
+
+function collectFolderItemIds(folders: unknown, out: Set<unknown>): void {
+  if (!Array.isArray(folders)) return;
+  for (const folder of folders) {
+    if (!record(folder)) continue;
+    const { files, folders: children, notes } = folder;
+    addItemIds(notes, out);
+    addItemIds(files, out);
+    collectFolderItemIds(children, out);
+  }
+}
+
+function collectLinkableIds(value: Record<string, unknown>): Set<unknown> {
+  const out = new Set<unknown>();
+  const { contacts, files, folders, notes, owner } = value;
+  if (record(owner)) {
+    const { id } = owner;
+    if (nonEmptyString(id)) out.add(id);
+  }
+  addItemIds(contacts, out);
+  addItemIds(notes, out);
+  addItemIds(files, out);
+  collectFolderItemIds(folders, out);
+  return out;
+}
+
+function collectGroupedContactIds(groupList: readonly unknown[]): Set<unknown> {
+  const ids = new Set<unknown>();
+  for (const group of groupList) {
+    if (!record(group)) continue;
+    const { members } = group;
+    if (!Array.isArray(members)) continue;
+    for (const member of members) ids.add(member);
+  }
+  return ids;
+}
+
+function validateSeedHeader(value: Record<string, unknown>): void {
+  const { identitySeedPhrase, organizationName, schemaVersion } = value;
+  if (schemaVersion !== 9 || !nonEmptyString(identitySeedPhrase))
+    throw new Error(
+      "Unsupported or invalid Continuity seed: expected schemaVersion 9 and an identity seed phrase",
+    );
+  if (organizationName !== undefined && !nonEmptyString(organizationName)) {
+    throw new Error("Invalid Continuity seed organizationName");
+  }
+}
+
 export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
   if (!record(value)) throw new Error("Invalid Continuity seed object");
+  validateSeedHeader(value);
   const {
-    schemaVersion,
-    identitySeedPhrase,
     contacts,
-    notes,
+    externalShares,
     files,
-    groups,
     folders,
+    groups,
+    notes,
+    owner,
+    trash,
   } = value;
-  if (schemaVersion !== 8 || !nonEmptyString(identitySeedPhrase))
-    throw new Error(
-      "Unsupported or invalid Continuity seed: expected schemaVersion 8 and an identity seed phrase",
-    );
   if (
-    !optionalArray(contacts, (item) => {
-      if (!record(item)) return false;
-      const { id, fields, avatar, rows } = item;
-      return (
-        nonEmptyString(id) &&
-        strings(fields) &&
-        (avatar === undefined || attachment(avatar)) &&
-        optionalArray(rows, (row) => {
-          if (!record(row) || !strings(row)) return false;
-          const { recordType } = row;
-          return nonEmptyString(recordType);
-        })
-      );
-    }) ||
-    !optionalArray(notes, (item) => {
-      if (!record(item)) return false;
-      const { text } = item;
-      return typeof text === "string" && text.length > 0;
-    })
+    (owner !== undefined && !validContact(owner)) ||
+    !optionalArray(contacts, validContact) ||
+    !optionalArray(notes, validNote)
   )
     throw new Error("Invalid seed contacts or notes");
   if (!optionalArray(files, validSeedFile))
@@ -162,11 +294,21 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
   );
   if (!distinct(contactIds) || !validGroups(groups, namedContactIds))
     throw new Error("Invalid seed contact ids or groups");
+  const groupList = Array.isArray(groups) ? groups : [];
+  const linkableIds = collectLinkableIds(value);
   if (
-    !validSeedFolders(folders, Array.isArray(groups) ? groups : [], {
+    !validSeedFolders(folders, groupList, {
+      attachment,
       file: validSeedFile,
+      linkableIds,
       rows: (kind) => ROW_KINDS.has(String(kind)),
     })
   )
     throw new Error("Invalid seed folders, grants, files, calendars, or notes");
+  const groupedContactIds = collectGroupedContactIds(groupList);
+  if (
+    !validTrash(trash) ||
+    !validExternalShares(externalShares, groupedContactIds)
+  )
+    throw new Error("Invalid seed trash or external shares");
 }

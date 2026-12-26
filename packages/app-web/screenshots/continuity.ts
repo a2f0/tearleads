@@ -221,7 +221,7 @@ const hasNestedFolders = seedExpectations.folders.some(
 );
 
 if (
-  seedExpectations.schemaVersion !== 8 ||
+  seedExpectations.schemaVersion !== 9 ||
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
   !galleryMatches ||
   !sharedNote ||

@@ -8,7 +8,12 @@ use super::SeedError;
 use super::calendar_resolve::seed_tracker_row;
 pub use super::documents_prepare::{
     append_note_addition, continuity_folders, continuity_groups, continuity_seed_tag,
-    pending_file_addition, prepare_continuity_attachments, with_continuity_avatar,
+    pending_file_addition, pending_file_addition_with_relative_keys,
+    prepare_continuity_attachments, with_continuity_avatar,
+};
+pub use super::documents_v9::{
+    owner_seed_document, resolve_file_addition_for_account, resolve_seed_document_for_account,
+    seed_contact_document, seed_note_document, trash_seed_documents, unslotted_seed_attachments,
 };
 use super::ordered_json::{OrderedFields, OrderedJson};
 use super::spec::{SeedFile, SeedFileAddition, SeedFolderGrant, SeedNoteAddition, SeedSpec};
@@ -16,8 +21,14 @@ use super::spec::{SeedFile, SeedFileAddition, SeedFolderGrant, SeedNoteAddition,
 /// Structured field storing the selected avatar gallery photo slot ID.
 pub const AVATAR_PHOTO_FIELD: &str = "avatarPhotoSlotId";
 
+/// Multi-item gallery slot ID for contact photos (`CONTACT_PHOTOS.slotId`).
+pub const CONTACT_PHOTOS_SLOT_ID: &str = "contact-photos";
+
 /// Fixed slot ID used for seeded contact portraits (`${CONTACT_PHOTOS.slotId}:portrait`).
 pub const CONTACT_PORTRAIT_SLOT_ID: &str = "contact-photos:portrait";
+
+/// Prefix for canonical owner self-contact local document IDs (`SELF_CONTACT_DOCUMENT_ID_PREFIX`).
+pub const SELF_CONTACT_LOCAL_ID_PREFIX: &str = "self_contact_v1_";
 
 const TRACKER_KINDS: &[&str] = &["weight", "blood_pressure"];
 
@@ -190,6 +201,8 @@ pub struct SeedRelativeDates {
 /// Resolved Continuity document ready to build into a Loro CRDT snapshot (`SeedDocument`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeedDocument {
+    /// Optional symbolic Continuity v9 ID for multi-folder linking and primary documents.
+    pub id: Option<String>,
     /// Positional fixture key (e.g. `"contact/0"`, `"note/0"`, `"folder/0/file/1"`).
     pub key: String,
     /// Registered document kind.
@@ -200,9 +213,13 @@ pub struct SeedDocument {
     pub fields: Option<OrderedFields>,
     /// Optional structured rows preserving JSON key order.
     pub rows: Option<Vec<OrderedFields>>,
+    /// Optional explicit deterministic `@id` per row (parallel to `rows`).
+    pub row_ids: Vec<Option<String>>,
     /// Resolved attachment specifications.
     pub attachments: Vec<SeedDocumentAttachment>,
-    /// Relative-date metadata for calendar documents.
+    /// Whether this document is pinned as a favorite.
+    pub favorite: bool,
+    /// Relative-date metadata for calendar or todo documents.
     pub relative_dates: Option<SeedRelativeDates>,
 }
 
@@ -233,11 +250,24 @@ pub struct ContinuityFolderFile {
     pub additions: Vec<SeedFileAddition>,
 }
 
+/// Folder calendar with its owner fixture and ordered member event additions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContinuityFolderCalendar {
+    /// Owner's calendar fixture resolved against the seed reference date.
+    pub document: SeedDocument,
+    /// Resolved member calendar event additions (shape identical to `SeedFileAddition`).
+    pub additions: Vec<SeedFileAddition>,
+}
+
 /// Resolved Continuity folder subtree with positional keys (`ContinuityFolder`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContinuityFolder {
     /// Folder display name.
     pub name: String,
+    /// Optional Tearleads theme icon slug (`theme:<icon-name>`).
+    pub icon: Option<String>,
+    /// Whether this folder is pinned as a favorite.
+    pub favorite: bool,
     /// Explicit group grants declared on this folder.
     pub grants: Vec<SeedFolderGrant>,
     /// Folder notes.
@@ -245,7 +275,11 @@ pub struct ContinuityFolder {
     /// Folder files.
     pub files: Vec<ContinuityFolderFile>,
     /// Folder calendars resolved against the seed reference date.
-    pub calendars: Vec<SeedDocument>,
+    pub calendars: Vec<ContinuityFolderCalendar>,
+    /// Symbolic IDs of documents/contacts linked into this folder.
+    pub linked_documents: Vec<String>,
+    /// Symbolic ID of this folder's designated primary document.
+    pub primary_document: Option<String>,
     /// Nested child folders.
     pub folders: Vec<Self>,
 }
@@ -336,14 +370,46 @@ pub fn seed_file_document(file: &SeedFile, key: &str) -> Result<SeedDocument, Se
             });
         }
     }
+    let rows = seed_file_rows(&file.kind, file.rows.as_deref())?;
+    let has_relative_todo = file.kind == "todo_list"
+        && rows
+            .as_ref()
+            .is_some_and(|list| list.iter().any(|row| row.get("dueOffsetDays").is_some()));
+    let relative_dates = has_relative_todo.then(|| {
+        let mut basis_entries = vec![
+            ("key".to_owned(), OrderedJson::String(key.to_owned())),
+            ("kind".to_owned(), OrderedJson::String(file.kind.clone())),
+        ];
+        if let Some(ref fields) = file.fields {
+            basis_entries.push(("fields".to_owned(), fields.to_ordered_json()));
+        }
+        if let Some(ref raw_rows) = rows {
+            basis_entries.push((
+                "rows".to_owned(),
+                OrderedJson::Array(
+                    raw_rows
+                        .iter()
+                        .map(OrderedFields::to_ordered_json)
+                        .collect(),
+                ),
+            ));
+        }
+        SeedRelativeDates {
+            seed_tag_basis: OrderedJson::Object(basis_entries),
+            row_keys: vec!["dueDate".to_owned()],
+        }
+    });
     Ok(SeedDocument {
+        id: file.id.clone(),
         key: key.to_owned(),
         kind: file.kind.clone(),
         text: file.text.clone(),
         fields: file.fields.clone(),
-        rows: seed_file_rows(&file.kind, file.rows.as_deref())?,
+        rows,
+        row_ids: Vec::new(),
         attachments,
-        relative_dates: None,
+        favorite: file.favorite,
+        relative_dates,
     })
 }
 
@@ -355,42 +421,14 @@ pub fn seed_file_document(file: &SeedFile, key: &str) -> Result<SeedDocument, Se
 pub fn continuity_documents(spec: &SeedSpec) -> Result<Vec<SeedDocument>, SeedError> {
     let mut docs = Vec::with_capacity(spec.contacts.len() + spec.notes.len() + spec.files.len());
     for (idx, contact) in spec.contacts.iter().enumerate() {
-        let mut fields = contact.fields.clone();
-        let attachments = if let Some(ref avatar) = contact.avatar {
-            fields.insert(
-                AVATAR_PHOTO_FIELD.to_owned(),
-                CONTACT_PORTRAIT_SLOT_ID.to_owned(),
-            );
-            vec![SeedDocumentAttachment {
-                file: avatar.file.clone(),
-                mime_type: avatar.mime_type.clone(),
-                slot: Some(CONTACT_PORTRAIT_SLOT_ID.to_owned()),
-                avatar: false,
-                multiple: None,
-            }]
-        } else {
-            Vec::new()
-        };
-        docs.push(SeedDocument {
-            key: format!("contact/{idx}"),
-            kind: "contact".to_owned(),
-            text: None,
-            fields: Some(fields),
-            rows: contact.rows.clone(),
-            attachments,
-            relative_dates: None,
-        });
+        docs.push(seed_contact_document(
+            contact,
+            &format!("contact/{idx}"),
+            &[],
+        ));
     }
     for (idx, note) in spec.notes.iter().enumerate() {
-        docs.push(SeedDocument {
-            key: format!("note/{idx}"),
-            kind: "note".to_owned(),
-            text: Some(note.text.clone()),
-            fields: None,
-            rows: None,
-            attachments: Vec::new(),
-            relative_dates: None,
-        });
+        docs.push(seed_note_document(note, &format!("note/{idx}")));
     }
     for (idx, file) in spec.files.iter().enumerate() {
         docs.push(seed_file_document(file, &format!("file/{idx}"))?);

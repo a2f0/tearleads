@@ -156,7 +156,7 @@ fn fs_seed_asset_source_discovers_pinned_and_custom_datasets_and_rejects_travers
     )?;
     fs::write(
         genesis.join("tearleads/seed.json"),
-        r#"{"schemaVersion":8}"#,
+        r#"{"schemaVersion":9}"#,
     )?;
     fs::write(genesis.join("tearleads/sample.txt"), b"hello-continuity")?;
 
@@ -169,7 +169,7 @@ fn fs_seed_asset_source_discovers_pinned_and_custom_datasets_and_rejects_travers
     let mut from_genesis = FsSeedAssetSource::discover(Some(&genesis))?;
     assert_eq!(
         from_genesis.read_path("tearleads/seed.json")?,
-        br#"{"schemaVersion":8}"#
+        br#"{"schemaVersion":9}"#
     );
 
     // Rejects path traversal, absolute paths, and symlinks escaping the dataset root.
@@ -194,7 +194,7 @@ fn fs_seed_asset_source_discovers_pinned_and_custom_datasets_and_rejects_travers
 fn fs_seed_asset_source_discovers_pinned_workspace_continuity_package() -> Result<(), CliError> {
     let mut pinned = FsSeedAssetSource::discover(None)?;
     let assets = load_continuity_assets(&mut pinned)?;
-    assert_eq!(assets.spec.schema_version, 8);
+    assert_eq!(assets.spec.schema_version, 9);
     assert_ne!(assets.spec.contacts.len(), 0);
     assert_ne!(assets.spec.notes.len(), 0);
     assert_ne!(assets.spec.files.len(), 0);
@@ -204,7 +204,7 @@ fn fs_seed_asset_source_discovers_pinned_workspace_continuity_package() -> Resul
 pub(crate) fn write_mini_continuity_dataset(dir: &std::path::Path) -> Result<(), CliError> {
     fs::create_dir_all(dir.join("tearleads"))?;
     let seed = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "contacts": [
             {
                 "id": "bob",

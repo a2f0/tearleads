@@ -86,7 +86,7 @@ function createMinimalContinuityAssetMap(): ReadonlyMap<string, Uint8Array> {
     identitySeedPhrase:
       "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
     notes: [{ text: "Wave 8A Continuity Note\n\nSeeded via Rust WASM" }],
-    schemaVersion: 8,
+    schemaVersion: 9,
   });
   const expectationsJson = JSON.stringify({ schemaVersion: 1 });
   const seedBytes = encoder.encode(seedJson);

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { validateSeedSpec } from "./validateSeedSpec";
 
 const seed = {
-  schemaVersion: 8,
+  schemaVersion: 9,
   identitySeedPhrase: "validated by the SDK",
 };
 
@@ -79,6 +79,28 @@ test("schema v8 accepts contact rows, file text, new row kinds, and nested folde
   };
   expect(() => validateSeedSpec(valid)).not.toThrow();
   for (const invalid of [
+    {
+      ...valid,
+      organizationName: "",
+    },
+    {
+      ...valid,
+      folders: [{ name: "BadIcon", icon: "plain-icon" }],
+    },
+    {
+      ...valid,
+      folders: [{ name: "EmptyLinks", linkedDocuments: [] }],
+    },
+    {
+      ...valid,
+      externalShares: [
+        {
+          owner: "unknown",
+          organizationName: "Org",
+          folders: [{ name: "Shared", access: "read" }],
+        },
+      ],
+    },
     {
       ...valid,
       contacts: [{ id: "rosa", fields: { firstName: "Rosa" }, rows: [1] }],

@@ -37,8 +37,8 @@ pub use super::document_create_plan::{
     SeededDocumentCreatePlan, build_seeded_document_create_plan,
 };
 pub use super::document_local_helpers::{
-    LocalSeedContainersReport, apply_file_addition_to_doc, apply_note_addition_to_doc,
-    create_seeded_containers_local,
+    LocalSeedContainersReport, apply_file_addition_to_doc, apply_file_addition_to_doc_with_options,
+    apply_note_addition_to_doc, create_seeded_containers_local,
 };
 use super::documents::{PreparedAttachment, SeedDocument};
 
@@ -147,11 +147,14 @@ pub fn build_seeded_loro_document(
             at: input.timestamp_iso.to_owned(),
         };
         for (idx, row) in rows.iter().enumerate() {
-            let row_id = derive_seed_uuid(
-                input.signing_private_key,
-                CONTINUITY_NAMESPACE,
-                &format!("{}/row/{idx}", input.local_id),
-            )?;
+            let row_id = match input.document.row_ids.get(idx).and_then(Option::as_deref) {
+                Some(explicit) => explicit.to_owned(),
+                None => derive_seed_uuid(
+                    input.signing_private_key,
+                    CONTINUITY_NAMESPACE,
+                    &format!("{}/row/{idx}", input.local_id),
+                )?,
+            };
             let row_map = row.to_string_map();
             upsert_document_row(&doc, &row_id, &row_map, &attribution)?;
         }

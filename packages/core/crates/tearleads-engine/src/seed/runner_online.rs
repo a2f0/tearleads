@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
+use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
@@ -20,16 +21,14 @@ use super::calendar_resolve::format_utc_iso_date;
 use super::container_metadata::{
     ensure_contacts_container_online, validate_online_epoch1_contacts_key,
 };
-use super::deterministic::seed_local_id;
-use super::documents::{continuity_documents, continuity_folders, continuity_groups};
-use super::roster::{
-    MemberRegistrar, RosterProvisioningContext, RosterSeedReport,
-    provision_roster_groups_with_remat,
-};
-use super::roster_profiles::seed_roster_profiles_online;
-use super::roster_rematerialize::{RosterRematContext, pin_roster_group_owners};
-use super::runner_online_docs::seed_one_document_online;
+use super::documents::{continuity_documents, continuity_folders};
+use super::roster::{MemberRegistrar, RosterProvisioningContext, RosterSeedReport};
+use super::roster_rematerialize::pin_roster_group_owners;
 use super::runner_online_folders::seed_folders_online;
+use super::runner_online_steps::{
+    seed_owner_contact_online, seed_root_documents_online, seed_roster_online,
+    seed_trash_documents_online,
+};
 use super::spec::{SeedAssetSource, load_continuity_assets};
 
 /// Configuration for [`seed_continuity_online_with_progress`] and
@@ -56,6 +55,10 @@ pub struct SeedContinuityOnlineInput<'a> {
     pub existing_grants: Vec<OrgContainerGrantRow>,
     /// Optional explicit `YYYY-MM-DD` anchor date for relative calendar events.
     pub reference_date: Option<&'a str>,
+    /// Optional canonical self-contact local ID (`self_contact_v1_<signing_fingerprint>`) for `spec.owner`.
+    pub owner_self_contact_local_id: Option<&'a str>,
+    /// Optional base64 ML-KEM-1024 root encapsulation public key stamped on `spec.owner`.
+    pub owner_encapsulation_public_key_b64: Option<&'a str>,
 }
 
 impl std::fmt::Debug for SeedContinuityOnlineInput<'_> {
@@ -77,6 +80,12 @@ pub struct SeedContinuityOnlineReport {
     pub dataset_sha256: String,
     /// Contacts system container ID.
     pub contacts_container_id: String,
+    /// Optional Trash system container ID when `spec.trash` was seeded.
+    pub trash_container_id: Option<String>,
+    /// Map of Continuity symbolic document/contact ID -> server `document_id`.
+    pub seeded_document_ids_by_symbolic_id: StringMap<String>,
+    /// Map of positional folder path (e.g. `"folder/0/folder/0/folder/0"`) -> server `container_id`.
+    pub seeded_folder_ids_by_path: StringMap<String>,
     /// Newly created documents on the API.
     pub documents_created: usize,
     /// Existing documents skipped.
@@ -201,8 +210,7 @@ where
         ..SeedContinuityOnlineReport::default()
     };
 
-    let root_docs = continuity_documents(&assets.spec)?;
-    seed_root_documents_online(
+    seed_owner_root_and_trash_online(
         storage,
         blob_store,
         sync_client,
@@ -211,32 +219,10 @@ where
         asset_source,
         held_citations,
         &assets,
-        &root_docs,
         &contacts_container_id,
-        &mut input,
-        &timestamp_iso,
-        &mut report,
-        on_progress,
-    )?;
-    report.root_documents_skipped_purged = report.documents_skipped_purged;
-
-    let folders = continuity_folders(&assets.spec, &reference_date)?;
-    let mut folder_roster_opt = roster_opt
-        .as_mut()
-        .map(|(admin_client, _, roster_ctx)| (&mut **admin_client, &mut **roster_ctx));
-    seed_folders_online(
-        storage,
-        blob_store,
-        sync_client,
-        crypto,
-        rng,
-        asset_source,
-        held_citations,
-        &assets,
-        &folders,
-        input.root_id,
+        &reference_date,
         &mut group_policies_by_name,
-        folder_roster_opt.as_mut(),
+        roster_opt.as_mut(),
         &mut input,
         &timestamp_iso,
         &mut report,
@@ -246,25 +232,29 @@ where
     Ok(report)
 }
 
-/// Gives each group member an account, a roster entry, and a name on it, and
-/// creates the groups.
 #[allow(clippy::too_many_arguments)]
-fn seed_roster_online<S, B, H, HA, C, R, K, A, M>(
+fn seed_owner_root_and_trash_online<S, B, H, HA, C, R, K, A, M>(
     storage: &mut S,
     blob_store: &mut B,
     sync_client: &mut SyncHttpClient<'_, H, K>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
     crypto: &C,
     rng: &mut R,
     asset_source: &mut A,
     held_citations: &mut HeldProjectionCitations,
-    registrar: &mut M,
     assets: &super::spec::LoadedContinuityAssets,
-    roster_ctx: &mut RosterProvisioningContext<'_>,
+    contacts_container_id: &str,
+    reference_date: &str,
+    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    roster_opt: Option<&mut (
+        &mut AdminHttpClient<'_, HA, K>,
+        &mut M,
+        &mut RosterProvisioningContext<'_>,
+    )>,
     input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
+    report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
-) -> Result<RosterSeedReport, SeedError>
+) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
@@ -276,105 +266,103 @@ where
     A: SeedAssetSource + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
-    let groups = continuity_groups(&assets.spec)?;
-    on_progress(&format!("seed roster: {} group(s)", groups.len()));
-    let mut remat = RosterRematContext {
-        storage,
-        sync_client,
-        held: held_citations,
-        mutation_ctx: &input.mutation_ctx,
-        container_projections: &mut input.container_projections,
-        known_keks: &mut input.known_keks,
+    let owner_contact_id = assets.spec.owner.as_ref().map(|o| o.id.as_str());
+    let owner_user_id = input.mutation_ctx.author.signer_user_id.clone();
+    let registered_member_uids: StringMap<String> = report
+        .roster
+        .as_ref()
+        .map(|r| {
+            StringMap::from_pairs(
+                r.registered_members
+                    .iter()
+                    .map(|(cid, m)| (cid.clone(), m.user_id.clone())),
+            )
+        })
+        .unwrap_or_default();
+    let resolve_assignee = |contact_id: &str| -> Option<String> {
+        if owner_contact_id == Some(contact_id) {
+            Some(owner_user_id.clone())
+        } else {
+            registered_member_uids.get(contact_id).cloned()
+        }
     };
-    let mut report = provision_roster_groups_with_remat(
-        admin_client,
-        Some(&mut remat),
-        crypto,
-        rng,
-        registrar,
-        &groups,
-        roster_ctx,
-    )?;
-    seed_roster_profiles_online(
+
+    seed_owner_contact_online(
         storage,
         blob_store,
         sync_client,
-        admin_client,
         crypto,
         rng,
         asset_source,
         held_citations,
         assets,
-        &groups,
-        roster_ctx,
+        &owner_user_id,
+        contacts_container_id,
         input,
         timestamp_iso,
-        &mut report,
+        report,
         on_progress,
     )?;
-    Ok(report)
-}
 
-#[allow(clippy::too_many_arguments)]
-fn seed_root_documents_online<S, B, H, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &super::spec::LoadedContinuityAssets,
-    root_docs: &[super::documents::SeedDocument],
-    contacts_container_id: &str,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
-    report: &mut SeedContinuityOnlineReport,
-    on_progress: &mut dyn FnMut(&str),
-) -> Result<(), SeedError>
-where
-    S: StoragePort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
-    A: SeedAssetSource + ?Sized,
-{
-    let root_total = root_docs.len();
-    for (idx, doc_spec) in root_docs.iter().enumerate() {
-        on_progress(&format!(
-            "seed root document {}/{root_total}: {}",
-            idx + 1,
-            doc_spec.key
-        ));
-        let container_id = if doc_spec.kind == "contact" {
-            contacts_container_id
-        } else {
-            input.root_id
-        };
-        let local_id = seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
-            &doc_spec.key,
-        )?;
-        seed_one_document_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
-            &local_id,
-            doc_spec,
-            container_id,
-            input,
-            timestamp_iso,
-            report,
-        )?;
-    }
-    Ok(())
+    let root_docs = continuity_documents(&assets.spec)?;
+    seed_root_documents_online(
+        storage,
+        blob_store,
+        sync_client,
+        crypto,
+        rng,
+        asset_source,
+        held_citations,
+        assets,
+        &root_docs,
+        contacts_container_id,
+        reference_date,
+        &resolve_assignee,
+        input,
+        timestamp_iso,
+        report,
+        on_progress,
+    )?;
+    seed_trash_documents_online(
+        storage,
+        blob_store,
+        sync_client,
+        crypto,
+        rng,
+        asset_source,
+        held_citations,
+        assets,
+        reference_date,
+        &resolve_assignee,
+        input,
+        timestamp_iso,
+        report,
+        on_progress,
+    )?;
+    report.root_documents_skipped_purged = report.documents_skipped_purged;
+
+    let folders = continuity_folders(&assets.spec, reference_date)?;
+    let mut folder_roster_opt =
+        roster_opt.map(|(admin_client, _, roster_ctx)| (&mut **admin_client, &mut **roster_ctx));
+    seed_folders_online(
+        storage,
+        blob_store,
+        sync_client,
+        crypto,
+        rng,
+        asset_source,
+        held_citations,
+        assets,
+        &folders,
+        "",
+        input.root_id,
+        reference_date,
+        &resolve_assignee,
+        group_policies_by_name,
+        folder_roster_opt.as_mut(),
+        input,
+        timestamp_iso,
+        report,
+        on_progress,
+    )
 }

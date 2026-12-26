@@ -355,6 +355,8 @@ fn online_seeding_with_roster_group_share_documents_and_attachments_succeeds() {
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
             reference_date: Some("2026-04-01"),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
         Some((&mut admin_client, &mut registrar, &mut roster_ctx)),
     )

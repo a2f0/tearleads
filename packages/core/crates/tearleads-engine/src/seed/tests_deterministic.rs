@@ -118,11 +118,13 @@ fn continuity_seed_tag_matches_typescript_with_unsorted_json_keys() {
     row.insert("street".to_owned(), "123 Oak St".to_owned());
 
     let doc = SeedDocument {
+        id: None,
         key: "contact/0".to_owned(),
         kind: "contact".to_owned(),
         text: None,
         fields: Some(fields),
         rows: Some(vec![row]),
+        row_ids: Vec::new(),
         attachments: vec![SeedDocumentAttachment {
             file: "rosa.jpg".to_owned(),
             mime_type: "image/jpeg".to_owned(),
@@ -130,6 +132,7 @@ fn continuity_seed_tag_matches_typescript_with_unsorted_json_keys() {
             avatar: false,
             multiple: None,
         }],
+        favorite: false,
         relative_dates: None,
     };
 
@@ -178,6 +181,8 @@ fn calendar_seed_tag_and_relative_dates_match_typescript() {
                 location: None,
                 repeat: None,
                 repeat_interval: None,
+                exdates: Vec::new(),
+                repeat_until: None,
                 raw_json: ev1_raw,
             },
             SeedCalendarEvent {
@@ -194,9 +199,12 @@ fn calendar_seed_tag_and_relative_dates_match_typescript() {
                 location: None,
                 repeat: Some("monthly".to_owned()),
                 repeat_interval: None,
+                exdates: Vec::new(),
+                repeat_until: None,
                 raw_json: ev2_raw,
             },
         ],
+        additions: Vec::new(),
     };
 
     let resolved_a =
@@ -240,11 +248,14 @@ fn calendar_seed_tag_and_relative_dates_match_typescript() {
             location: None,
             repeat: None,
             repeat_interval: None,
+            exdates: Vec::new(),
+            repeat_until: None,
             raw_json: OrderedJson::parse(
                 r#"{"title":"New Year Check","start":{"kind":"monthDay","day":15,"monthOffset":1},"allDay":true,"durationDays":2}"#,
             )
             .unwrap(),
         }],
+        additions: Vec::new(),
     };
     let roll_doc = resolve_seed_calendar_document(&rollover_cal, "cal/0", "2026-12-10").unwrap();
     let roll_row = roll_doc.rows.as_ref().unwrap().first().unwrap();

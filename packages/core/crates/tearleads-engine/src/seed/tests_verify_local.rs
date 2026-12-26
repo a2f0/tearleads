@@ -195,6 +195,8 @@ fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
             epoch1_user_encryption_secret_key: Some(&enc_key),
             reference_date: Some("2026-04-01"),
             apply_member_additions: false,
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
     )
     .unwrap();
@@ -206,6 +208,8 @@ fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
         epoch1_user_encryption_secret_key: Some(&enc_key),
         verify_folders_reference_date: Some("2026-04-01"),
         expect_member_additions: false,
+        owner_self_contact_local_id: None,
+        owner_encapsulation_public_key_b64: None,
     };
     let report = verify_seed_local(&mut db, &mut blobs, &mut source, &verify_input).unwrap();
     assert_eq!(report.documents_verified, 10);
@@ -409,6 +413,8 @@ fn verify_seed_local_supports_applied_member_additions_flag() {
             epoch1_user_encryption_secret_key: Some(&enc_key),
             reference_date: Some("2026-04-01"),
             apply_member_additions: true,
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
     )
     .unwrap();
@@ -423,6 +429,8 @@ fn verify_seed_local_supports_applied_member_additions_flag() {
         epoch1_user_encryption_secret_key: Some(&enc_key),
         verify_folders_reference_date: Some("2026-04-01"),
         expect_member_additions: false,
+        owner_self_contact_local_id: None,
+        owner_encapsulation_public_key_b64: None,
     };
     assert!(matches!(
         verify_seed_local(&mut db, &mut blobs, &mut source, &owner_only),
