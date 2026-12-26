@@ -406,6 +406,7 @@ impl WasmSyncRuntime {
                 "syncRefreshRootLane requires an authenticated sync session".to_owned(),
             ));
         }
+        self.engine.clear_lane_failure("policy_cache_clear");
         if clear_policy_caches {
             self.clear_or_defer_policy_caches(host, organization_id)?;
         }

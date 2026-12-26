@@ -196,7 +196,10 @@ pub fn clear_org_principal_history_and_archive<S: StoragePort + ?Sized>(
 /// `principal_key_envelope_archive`, `principal_policy_bundles`, and
 /// `principal_policy_bundle_references`) in one savepoint while strictly
 /// preserving `principal_policy_checkpoints`, `principal_grant_retirements`,
-/// `principal_mutation_journal`, and all other security anchors.
+/// `principal_mutation_journal`, and all other security anchors. (If an
+/// unresolved `principal_mutation_journal` group change is later refused before
+/// the group's prior bundle is re-read, its user notice falls back to a generic
+/// `GroupChangeKind::Other` summary.)
 ///
 /// When `organization_id` is `None`, clears all rows across every organization
 /// (including any orphaned bundle rows without a checkpoint) and returns `None`.

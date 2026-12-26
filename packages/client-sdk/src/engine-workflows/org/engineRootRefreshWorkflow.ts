@@ -4,6 +4,7 @@ import type { EngineRemoteWorkflowOptions } from "../engineRemoteWorkflow";
 import { readEngineSyncStatus, watchForStatus } from "../engineStatusWait";
 
 const DEFAULT_ROOT_REFRESH_TIMEOUT_MS = 30_000;
+const POLICY_CACHE_CLEAR_LANE = "policy_cache_clear";
 
 const generationOf = (status: EngineWasmSyncStatus) =>
   status.rootListingConfirmedGeneration ?? 0;
@@ -55,6 +56,8 @@ export async function runEngineRefreshRootLane(
     }
     return false;
   }
+  let ended: EngineWasmSyncStatus | "gave-up";
+  let before: number;
   try {
     if (
       begun.kind !== "syncStatus" ||
@@ -62,7 +65,7 @@ export async function runEngineRefreshRootLane(
     ) {
       return false;
     }
-    const before = generationOf(begun.status);
+    before = generationOf(begun.status);
     const hasEnded = (status: EngineWasmSyncStatus) =>
       generationOf(status) > before || status.rootRefreshInProgress !== true;
     const watch = watchForStatus(client, hasEnded, timeoutMs, signal);
@@ -73,12 +76,19 @@ export async function runEngineRefreshRootLane(
         (now) => (now ? watch.see(now) : watch.giveUp()),
         watch.giveUp,
       );
-      const ended = await watch.promise;
-      return ended !== "gave-up" && generationOf(ended) > before;
+      ended = await watch.promise;
     } finally {
       watch.stop();
     }
   } catch {
     return false;
   }
+  if (ended === "gave-up") {
+    return false;
+  }
+  const clearError = ended.lastLaneErrors?.[POLICY_CACHE_CLEAR_LANE];
+  if (refresh.clearPrincipalPolicyCaches && clearError) {
+    throw new Error(`[policy_cache_clear] ${clearError}`);
+  }
+  return generationOf(ended) > before;
 }
