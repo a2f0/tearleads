@@ -13,7 +13,6 @@ use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
 use tearleads_engine::seed::spec::load_continuity_assets;
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -21,7 +20,7 @@ use crate::args::GlobalOptions;
 use crate::cmd_seed_additions::{
     MemberAdditionsReport, MemberAdditionsScope, apply_online_member_additions,
 };
-use crate::cmd_seed_roster::prepare_roster_state;
+use crate::cmd_seed_roster::{load_roster_recipient_checkpoints, prepare_roster_state};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
@@ -315,7 +314,7 @@ fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
                 params.api_origin,
                 account,
                 params.derived,
-                RecipientCheckpoints::load_with_identities(db)?,
+                load_roster_recipient_checkpoints(db, &account.author.organization_id)?,
                 params.now_iso,
             );
             seed_continuity_online_with_progress(

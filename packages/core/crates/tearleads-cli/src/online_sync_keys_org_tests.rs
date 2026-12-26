@@ -13,12 +13,23 @@ use std::collections::BTreeMap;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::org_identity_pins::get_org_observed_identity_pin;
-use tearleads_core::pqc::ml_kem1024_keygen;
-use tearleads_engine::sync::SyncError;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::user_identity_bundle_fingerprint;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_engine::admin::policy_mutations_ops::{
+    AddGroupMemberInput, GroupPolicyUpdateContext, build_add_group_member_policy,
+};
+use tearleads_engine::admin::policy_types::{
+    CurrentPrincipalPolicySnapshot, PrincipalHeadRef, PrincipalMemberEnvelope,
+    PrincipalProjectionEntry, PrincipalSigner,
+};
+use tearleads_engine::sync::{SyncError, hex_lower};
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::clock_rng::NativeClock;
+use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
 
+use crate::cmd_seed_roster::load_roster_recipient_checkpoints;
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_keys_tests::{
@@ -246,4 +257,182 @@ fn sync_principal_and_unwrap_isolates_org_observed_identities_across_orgs() {
     assert!(
         matches!(good_pin, PrincipalPolicyPin::Pinned { version: 1, state_hash: ref sh, .. } if sh == &good_hash)
     );
+}
+
+#[test]
+fn add_group_member_rotates_group_with_org_observed_outdated_member() {
+    let fx_member = build_three_step_chain(0xa1);
+    let mut store = NativeAccountStore::open_ephemeral(
+        TargetName::Development,
+        &fx_member.root_fp,
+        1_775_520_000_000,
+    )
+    .unwrap();
+    let mut session = CliSyncSession::empty_for_test();
+    let clock = NativeClock;
+    let mut http = ScriptedHttp::ok_routes(peer_routes(&fx_member));
+    {
+        let mut client = make_authed_client(&mut http, &clock);
+        session
+            .ensure_user_chain_resolved(store.db_mut(), &mut client, ORG_GOOD, PEER_UID, NOW_ISO)
+            .unwrap();
+    }
+    assert!(
+        get_trusted_user_identity_pin(store.db_mut(), TEST_ORIGIN, PEER_UID)
+            .unwrap()
+            .is_none(),
+        "existing member must be pinned only in organization_observed_identity_pins"
+    );
+
+    let existing_target = session
+        .member_encryption_targets(ORG_GOOD)
+        .remove(PEER_UID)
+        .expect("resolved org-observed member target");
+    assert_eq!(existing_target.user_key_epoch, 2);
+
+    let (signer_pub, signer_priv) = ml_dsa87_keygen(&[0xb1; 32]).unwrap();
+    let (group_kem_pk, _) = ml_kem1024_keygen(&[0xb2; 64]).unwrap();
+    let (carol_sig_pk, _) = ml_dsa87_keygen(&[0xb3; 32]).unwrap();
+    let (carol_enc_pk, _) = ml_kem1024_keygen(&[0xb4; 64]).unwrap();
+    let member_root_enc = decode_canonical_base64(
+        fx_member.identity_resp["encapsulationPublicKey"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let member_bundle_fp = user_identity_bundle_fingerprint(
+        TEST_ORIGIN,
+        PEER_UID,
+        &fx_member.root_pk,
+        &member_root_enc,
+    );
+    let carol_uid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    let carol_sig_fp = hex_lower(&sha256_bytes(&carol_sig_pk));
+    let carol_enc_fp = hex_lower(&sha256_bytes(&carol_enc_pk));
+    let carol_bundle_fp =
+        user_identity_bundle_fingerprint(TEST_ORIGIN, carol_uid, &carol_sig_pk, &carol_enc_pk);
+    let carol_state_hash = "d".repeat(64);
+    let _ = tearleads_client::repos::identity_pins::upsert_trusted_user_identity_pin(
+        store.db_mut(),
+        &tearleads_client::repos::identity_pins::TrustedUserIdentityPin {
+            identity_trust_domain: TEST_ORIGIN.to_owned(),
+            user_id: carol_uid.to_owned(),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: encode_canonical_base64(&carol_sig_pk),
+            signing_key_fingerprint: carol_sig_fp.clone(),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: encode_canonical_base64(&carol_enc_pk),
+            encapsulation_key_fingerprint: carol_enc_fp.clone(),
+            first_seen_at: NOW_ISO.to_owned(),
+            provenance: tearleads_client::repos::identity_pins::IdentityPinProvenance::SelfPin,
+        },
+    )
+    .unwrap();
+    let _ = tearleads_client::repos::identity_pins::advance_user_device_chain_checkpoint(
+        store.db_mut(),
+        &tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint {
+            identity_trust_domain: TEST_ORIGIN.to_owned(),
+            user_id: carol_uid.to_owned(),
+            root_signing_key_fingerprint: carol_sig_fp,
+            root_recovery_key_fingerprint: carol_enc_fp,
+            version: 1,
+            state_hash: carol_state_hash.clone(),
+            updated_at: NOW_ISO.to_owned(),
+        },
+    )
+    .unwrap();
+    let current = CurrentPrincipalPolicySnapshot {
+        head: PrincipalHeadRef {
+            principal_type: "group".to_owned(),
+            principal_id: "grp-1".to_owned(),
+            version: 1,
+            state_hash: "1".repeat(64),
+            key_epoch: 1,
+            key_fingerprint: hex_lower(&sha256_bytes(&group_kem_pk)),
+        },
+        encapsulation_public_key: encode_canonical_base64(&group_kem_pk),
+        payload_ciphertext: "group-meta".to_owned(),
+        projection: vec![PrincipalProjectionEntry {
+            user_id: PEER_UID.to_owned(),
+            role: "member".to_owned(),
+            identity_bundle_fingerprint: member_bundle_fp,
+        }],
+        grants: Vec::new(),
+        // Outdated epoch-1 envelope forces `build_rotated_group_policy` -> `check_member`.
+        member_envelopes: vec![PrincipalMemberEnvelope {
+            user_id: PEER_UID.to_owned(),
+            user_key_epoch: 1,
+            user_device_state_hash: fx_member.hashes[0].clone(),
+            member_key_fingerprint: "e".repeat(64),
+            kem_cipher_text: encode_canonical_base64(&[0x01_u8; 1568]),
+            wrapped_key: encode_canonical_base64(&[0x02_u8; 3184]),
+        }],
+    };
+    let carol_entry = PrincipalProjectionEntry {
+        user_id: carol_uid.to_owned(),
+        role: "member".to_owned(),
+        identity_bundle_fingerprint: carol_bundle_fp,
+    };
+    let carol_target = tearleads_engine::admin::policy_types::MemberEncryptionTarget {
+        user_id: carol_uid.to_owned(),
+        user_device_state_hash: carol_state_hash,
+        user_key_epoch: 1,
+        public_key: carol_enc_pk,
+    };
+    let ext_auth = PrincipalHeadRef {
+        principal_type: "group".to_owned(),
+        principal_id: "admins-1".to_owned(),
+        version: 1,
+        state_hash: "2".repeat(64),
+        key_epoch: 1,
+        key_fingerprint: "3".repeat(64),
+    };
+    let input = AddGroupMemberInput {
+        context: GroupPolicyUpdateContext {
+            current: &current,
+            external_authority: Some(&ext_auth),
+            signed_at: NOW_ISO,
+            container_mutations: None,
+        },
+        target_member: &carol_entry,
+        target_encryption: &carol_target,
+        current_member_targets: std::slice::from_ref(&existing_target),
+        signer_encryption_secret_key: None,
+    };
+
+    let signer_device = format!("signing-key:{}", hex_lower(&sha256_bytes(&signer_pub)));
+    let checkpoints_good = load_roster_recipient_checkpoints(store.db_mut(), ORG_GOOD).unwrap();
+    let signer_good = PrincipalSigner {
+        user_id: "00000000-0000-4000-8000-000000000000",
+        device_id: &signer_device,
+        signing_public_key: &signer_pub,
+        signing_secret_key: &signer_priv,
+        checkpoints: checkpoints_good,
+    };
+    let mut rng = NativeRng;
+    let rotated = build_add_group_member_policy(&mut rng, &signer_good, &input).expect(
+        "org-scoped roster checkpoints must verify org-observed existing member on rotation",
+    );
+    assert_eq!(rotated.head.key_epoch, 2);
+    assert_eq!(
+        rotated.request_json["memberEnvelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Cross-org isolation: checkpoints loaded for ORG_EVIL must NOT see ORG_GOOD's observed member.
+    let checkpoints_evil = load_roster_recipient_checkpoints(store.db_mut(), ORG_EVIL).unwrap();
+    let signer_evil = PrincipalSigner {
+        user_id: "00000000-0000-4000-8000-000000000000",
+        device_id: &signer_device,
+        signing_public_key: &signer_pub,
+        signing_secret_key: &signer_priv,
+        checkpoints: checkpoints_evil,
+    };
+    let err = build_add_group_member_policy(&mut rng, &signer_evil, &input)
+        .expect_err("ORG_EVIL checkpoints must not see ORG_GOOD's observed member");
+    assert!(err.to_string().contains("has not verified the devices of"));
 }

@@ -55,7 +55,7 @@ pub enum RosterRecipientAdmission {
         pin: TrustedUserIdentityPin,
     },
     /// Transitively vouched through verified `Members` history; staged pins
-    /// have been committed to `trusted_user_identity_pins` as `Observed`.
+    /// have been committed to `organization_observed_identity_pins` as `Observed`.
     RosterVouched {
         /// Recipient identity pin committed as `Observed`.
         pin: TrustedUserIdentityPin,

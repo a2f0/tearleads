@@ -4,7 +4,8 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, device_chain_scope, get_user_device_chain_checkpoint,
+    TrustedUserIdentityPin, UserDeviceChainCheckpoint, device_chain_scope,
+    get_user_device_chain_checkpoint,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
@@ -87,25 +88,27 @@ pub(crate) fn prepare_device_chain_sync<S: StoragePort + ?Sized>(
 }
 
 #[inline(never)]
-fn verify_root_identity_pin<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn check_root_pin_match(
+    looked_up: Option<(TrustedUserIdentityPin, PinScope)>,
     api_origin: &str,
-    organization_id: Option<&str>,
     user_id: &str,
     root_signing_fp: &str,
     root_recovery_fp: &str,
 ) -> Result<PinScope, SyncError> {
-    let Some((pin, scope)) = lookup_stored_pin(storage, api_origin, organization_id, user_id)?
-    else {
+    let Some((pin, scope)) = looked_up else {
         return Err(SyncError::Protocol(format!(
-            "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
+            "user root identity for {user_id} is not pinned in trusted_user_identity_pins or organization_observed_identity_pins; pin identity before syncing device chain"
         )));
     };
     if pin.signing_key_fingerprint != root_signing_fp
         || pin.encapsulation_key_fingerprint != root_recovery_fp
     {
+        let table = match scope {
+            PinScope::Global => "trusted_user_identity_pins",
+            PinScope::Org(_) => "organization_observed_identity_pins",
+        };
         return Err(RepoError::EquivocationDetected {
-            scope: format!("trusted_user_identity_pins:{api_origin}/{user_id}"),
+            scope: format!("{table}:{api_origin}/{user_id}"),
             detail: format!(
                 "supplied root keys ({root_signing_fp}:{root_recovery_fp}) disagree with pinned identity ({}:{})",
                 pin.signing_key_fingerprint, pin.encapsulation_key_fingerprint
@@ -114,6 +117,25 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
         .into());
     }
     Ok(scope)
+}
+
+#[inline(never)]
+fn verify_root_identity_pin<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: Option<&str>,
+    user_id: &str,
+    root_signing_fp: &str,
+    root_recovery_fp: &str,
+) -> Result<PinScope, SyncError> {
+    let looked_up = lookup_stored_pin(storage, api_origin, organization_id, user_id)?;
+    check_root_pin_match(
+        looked_up,
+        api_origin,
+        user_id,
+        root_signing_fp,
+        root_recovery_fp,
+    )
 }
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::verified_read::{

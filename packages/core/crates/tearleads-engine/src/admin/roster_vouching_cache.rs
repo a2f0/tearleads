@@ -60,7 +60,8 @@ impl StagedAdmissionCache {
     }
 
     /// Loads `user_id`'s durable pin if present; otherwise fetches & stages it
-    /// in memory (without writing `trusted_user_identity_pins`).
+    /// in memory (without writing `trusted_user_identity_pins` or
+    /// `organization_observed_identity_pins`).
     pub(super) fn load_pin<S, H, K>(
         &mut self,
         storage: &mut S,

@@ -104,6 +104,17 @@ impl PreparedRosterState {
     }
 }
 
+/// Loads recipient checkpoints scoped to `organization_id` so org-observed
+/// existing members can be re-wrapped when a roster mutation rotates a group key.
+pub(crate) fn load_roster_recipient_checkpoints<
+    S: tearleads_client::ports::StoragePort + ?Sized,
+>(
+    storage: &mut S,
+    organization_id: &str,
+) -> Result<RecipientCheckpoints, tearleads_engine::sync::SyncError> {
+    RecipientCheckpoints::load_with_identities_for_org(storage, organization_id)
+}
+
 fn require_policy_snapshot(
     sync: &CliSyncSession,
     kind: &str,

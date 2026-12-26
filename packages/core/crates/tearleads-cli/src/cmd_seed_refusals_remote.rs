@@ -18,12 +18,11 @@ use tearleads_engine::seed::roster::{
 };
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
-use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
 
-use crate::cmd_seed_roster::prepare_roster_state;
+use crate::cmd_seed_roster::{load_roster_recipient_checkpoints, prepare_roster_state};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
@@ -302,7 +301,10 @@ where
         api_origin,
         &collab_account,
         collab_derived,
-        RecipientCheckpoints::load_with_identities(collab_store.db_mut())?,
+        load_roster_recipient_checkpoints(
+            collab_store.db_mut(),
+            &collab_account.author.organization_id,
+        )?,
         now_iso,
     );
     let _ = tracer.span("admit owner to collaborator organization", || {
