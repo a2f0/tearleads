@@ -323,7 +323,7 @@ async function openContactContainerMomDetail(scope: Scope): Promise<void> {
   ).toBeVisible({ timeout: 30_000 });
   await expect(
     scope
-      .locator(".structured-document-read-fields")
+      .locator(".contact-document-fields")
       .getByText("Rosa", { exact: true })
       .first(),
   ).toBeVisible({ timeout: 30_000 });
@@ -339,7 +339,12 @@ async function openContactContainerMomDetail(scope: Scope): Promise<void> {
   const firstNote = contactContainerFolder.folder.notes[0];
   if (firstNote) {
     await expect(
-      scope.getByText(firstNote.title, { exact: true }).first(),
+      scope
+        .getByRole("region", { name: "Container notes", exact: true })
+        .getByRole("button", {
+          name: `Open ${firstNote.title}`,
+          exact: true,
+        }),
     ).toBeVisible({ timeout: 30_000 });
   }
 }
