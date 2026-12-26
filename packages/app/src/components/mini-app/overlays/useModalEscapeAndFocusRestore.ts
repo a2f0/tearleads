@@ -194,7 +194,15 @@ interface ModalEscapeOptions {
   readonly escapeDisabled?: boolean | undefined;
 }
 
+const DEFERRED_FOCUS_RESTORE_TIMEOUT_MS = 250;
+let cancelPendingFocusRestore: (() => void) | null = null;
+
+function cancelDeferredFocusRestore(): void {
+  cancelPendingFocusRestore?.();
+}
+
 function restoreOpenerFocus(previouslyFocused: HTMLElement): void {
+  cancelDeferredFocusRestore();
   if (!previouslyFocused.isConnected) {
     return;
   }
@@ -205,20 +213,81 @@ function restoreOpenerFocus(previouslyFocused: HTMLElement): void {
   ) {
     return;
   }
+
   // A triggering toolbar action may re-enable in a sibling passive effect
-  // (e.g. `useWindowTitleBarAction`) after this dialog unmounts. Retry once
-  // after that commit settles, only when focus is still on the document
-  // fallback and no newer modal has taken over.
-  queueMicrotask(() => {
+  // (e.g. `useWindowTitleBarAction`), which React schedules in a later task
+  // after this unmount cleanup runs. Watch for `disabled` to clear within a
+  // bounded window and cancel immediately if focus moves, the user interacts,
+  // or another modal opens.
+  const doc = previouslyFocused.ownerDocument;
+  const view = doc.defaultView;
+  let settled = false;
+  let observer: MutationObserver | null = null;
+  let timerId: number | undefined;
+
+  const cleanup = () => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (cancelPendingFocusRestore === cleanup) {
+      cancelPendingFocusRestore = null;
+    }
+    observer?.disconnect();
+    observer = null;
+    doc.removeEventListener("focusin", cleanup, true);
+    doc.removeEventListener("pointerdown", cleanup, true);
+    if (timerId !== undefined && view) {
+      view.clearTimeout(timerId);
+    }
+  };
+
+  const tryRestore = () => {
+    if (settled) {
+      return;
+    }
     if (
-      previouslyFocused.isConnected &&
-      !isDisabledControl(previouslyFocused) &&
-      !hasRegisteredModalDialog() &&
-      isDocumentFallbackFocus(previouslyFocused.ownerDocument.activeElement)
+      !previouslyFocused.isConnected ||
+      hasRegisteredModalDialog() ||
+      !isDocumentFallbackFocus(doc.activeElement)
     ) {
+      cleanup();
+      return;
+    }
+    if (!isDisabledControl(previouslyFocused)) {
+      cleanup();
       previouslyFocused.focus();
     }
-  });
+  };
+
+  cancelPendingFocusRestore = cleanup;
+  doc.addEventListener("focusin", cleanup, true);
+  doc.addEventListener("pointerdown", cleanup, true);
+
+  if (typeof MutationObserver === "function") {
+    observer = new MutationObserver(tryRestore);
+    observer.observe(previouslyFocused, {
+      attributeFilter: ["disabled"],
+      attributes: true,
+    });
+    let ancestor = previouslyFocused.parentElement;
+    while (ancestor) {
+      if (ancestor.tagName === "FIELDSET") {
+        observer.observe(ancestor, {
+          attributeFilter: ["disabled"],
+          attributes: true,
+        });
+      }
+      ancestor = ancestor.parentElement;
+    }
+  }
+
+  if (view) {
+    timerId = view.setTimeout(() => {
+      tryRestore();
+      cleanup();
+    }, DEFERRED_FOCUS_RESTORE_TIMEOUT_MS);
+  }
 }
 
 /**
@@ -287,6 +356,7 @@ export function useModalEscapeAndFocusRestore(
   }, [initialFocusRef]);
 
   useEffect(() => {
+    cancelDeferredFocusRestore();
     const previouslyFocused = document.activeElement;
     initialFocusRef.current?.focus();
     return () => {

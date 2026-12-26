@@ -12,7 +12,7 @@ import {
   render,
   within,
 } from "@testing-library/react";
-import { type ComponentType, useEffect, useRef, useState } from "react";
+import { type ComponentType, useEffect, useRef } from "react";
 import {
   MiniAppImageViewer,
   MiniAppModalBackdrop,
@@ -393,63 +393,76 @@ test("escapeDisabled intercepts Escape without invoking onClose until cleared", 
   expect(closeCount).toBe(1);
 });
 
-test("deferred focus restore re-focuses a re-enabled opener unless focus moved elsewhere", async () => {
-  function DeferredOpenerDialog() {
+test("deferred focus restore waits for a later macrotask re-enable and cancels if focus moves or a modal opens", async () => {
+  function Dialog({ label }: { label: string }) {
     const closeRef = useRef<HTMLButtonElement>(null);
     useModalEscapeAndFocusRestore(() => undefined, closeRef);
     return (
-      <div aria-modal="true" role="dialog">
+      <div aria-label={label} aria-modal="true" role="dialog">
         <button ref={closeRef} type="button">
-          Close
+          Close {label}
         </button>
       </div>
     );
   }
 
   function Harness({
-    moveFocusOnClose = false,
     open,
+    openerDisabled,
+    secondOpen = false,
   }: {
-    moveFocusOnClose?: boolean;
     open: boolean;
+    openerDisabled: boolean;
+    secondOpen?: boolean;
   }) {
-    const [disabled, setDisabled] = useState(false);
-    const otherRef = useRef<HTMLButtonElement>(null);
-    useEffect(() => {
-      setDisabled(open);
-      if (!open && moveFocusOnClose) {
-        otherRef.current?.focus();
-      }
-    }, [moveFocusOnClose, open]);
     return (
       <>
-        <button disabled={disabled} type="button">
+        <button disabled={openerDisabled} type="button">
           Trigger
         </button>
-        <button ref={otherRef} type="button">
-          Other
-        </button>
-        {open && <DeferredOpenerDialog />}
+        <button type="button">Other</button>
+        {open && <Dialog label="First" />}
+        {secondOpen && <Dialog label="Second" />}
       </>
     );
   }
 
-  const view = render(<Harness open={false} />);
+  const view = render(<Harness open={false} openerDisabled={false} />);
   const trigger = view.getByRole("button", { name: "Trigger" });
   const other = view.getByRole("button", { name: "Other" });
   act(() => {
     trigger.focus();
   });
 
-  // Trigger disables while open and re-enables in a sibling effect on close.
-  view.rerender(<Harness open />);
-  view.rerender(<Harness open={false} />);
-  await act(async () => Promise.resolve());
+  // Close while disabled; re-enable only in a later macrotask (after microtasks).
+  view.rerender(<Harness open openerDisabled />);
+  view.rerender(<Harness open={false} openerDisabled />);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  view.rerender(<Harness open={false} openerDisabled={false} />);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   expect(document.activeElement).toBe(trigger);
 
-  // If a sibling effect moves focus elsewhere on close, the retry yields.
-  view.rerender(<Harness open />);
-  view.rerender(<Harness moveFocusOnClose open={false} />);
-  await act(async () => Promise.resolve());
+  // Moving focus to another control before the macrotask re-enable cancels restore.
+  view.rerender(<Harness open openerDisabled />);
+  view.rerender(<Harness open={false} openerDisabled />);
+  act(() => {
+    other.focus();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  view.rerender(<Harness open={false} openerDisabled={false} />);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   expect(document.activeElement).toBe(other);
+
+  // Opening a newer modal before re-enable cancels restore so it never steals focus.
+  act(() => {
+    trigger.focus();
+  });
+  view.rerender(<Harness open openerDisabled />);
+  view.rerender(<Harness open={false} openerDisabled secondOpen />);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  view.rerender(<Harness open={false} openerDisabled={false} secondOpen />);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(
+    view.getByRole("button", { name: "Close Second" }),
+  );
 });
