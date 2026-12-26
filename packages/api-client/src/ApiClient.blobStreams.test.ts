@@ -20,7 +20,7 @@ const descriptorHandler = http.get(
     }),
 );
 
-testApiClient("exposes streamed blob download responses", async () => {
+function stubStreamedBlobBytes() {
   server.use(
     descriptorHandler,
     http.get(`${apiBaseUrl}/blobs/${blobId}/bytes`, () => {
@@ -44,6 +44,28 @@ testApiClient("exposes streamed blob download responses", async () => {
       );
     }),
   );
+}
+
+async function expectMalformedBlobBytesHeaders(bytesResponse: () => Response) {
+  server.use(
+    descriptorHandler,
+    http.get(`${apiBaseUrl}/blobs/${blobId}/bytes`, bytesResponse),
+  );
+
+  const client = new ApiClient(apiBaseUrl);
+  const errors: string[] = [];
+  client.setOnError((message) => {
+    errors.push(message);
+  });
+
+  await expect(client.getBlobBytes(blobId)).resolves.toBeNull();
+  expect(errors).toEqual([
+    `Invalid response headers for /blobs/${blobId}/bytes`,
+  ]);
+}
+
+testApiClient("exposes streamed blob download responses", async () => {
+  stubStreamedBlobBytes();
 
   const client = new ApiClient(apiBaseUrl);
   const blob = await client.getBlobBytes(blobId);
@@ -59,29 +81,7 @@ testApiClient("exposes streamed blob download responses", async () => {
 testApiClient(
   "uses blob byte length header when content-length is unavailable",
   async () => {
-    server.use(
-      descriptorHandler,
-      http.get(`${apiBaseUrl}/blobs/${blobId}/bytes`, () => {
-        const encryptedBytes = new TextEncoder().encode("encrypted-blob-bytes");
-
-        return new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(encryptedBytes);
-              controller.close();
-            },
-          }),
-          {
-            headers: {
-              "X-Tearleads-Blob-Byte-Length":
-                encryptedBytes.byteLength.toString(),
-              "X-Tearleads-Blob-Id": blobId,
-              "X-Tearleads-Blob-Sha256": "sha256-1",
-            },
-          },
-        );
-      }),
-    );
+    stubStreamedBlobBytes();
 
     const client = new ApiClient(apiBaseUrl);
     const blob = await client.getBlobBytes(blobId);
@@ -94,44 +94,16 @@ testApiClient(
 );
 
 testApiClient("reports malformed blob byte responses", async () => {
-  server.use(
-    descriptorHandler,
-    http.get(`${apiBaseUrl}/blobs/${blobId}/bytes`, () => {
-      return HttpResponse.text("encrypted-blob-bytes");
-    }),
+  await expectMalformedBlobBytesHeaders(() =>
+    HttpResponse.text("encrypted-blob-bytes"),
   );
-
-  const client = new ApiClient(apiBaseUrl);
-  const errors: string[] = [];
-  client.setOnError((message) => {
-    errors.push(message);
-  });
-
-  await expect(client.getBlobBytes(blobId)).resolves.toBeNull();
-  expect(errors).toEqual([
-    `Invalid response headers for /blobs/${blobId}/bytes`,
-  ]);
 });
 
 testApiClient(
   "groups alternative blob byte length headers in malformed responses",
   async () => {
-    server.use(
-      descriptorHandler,
-      http.get(`${apiBaseUrl}/blobs/${blobId}/bytes`, () => {
-        return new Response(textStream("encrypted-blob-bytes"));
-      }),
+    await expectMalformedBlobBytesHeaders(
+      () => new Response(textStream("encrypted-blob-bytes")),
     );
-
-    const client = new ApiClient(apiBaseUrl);
-    const errors: string[] = [];
-    client.setOnError((message) => {
-      errors.push(message);
-    });
-
-    await expect(client.getBlobBytes(blobId)).resolves.toBeNull();
-    expect(errors).toEqual([
-      `Invalid response headers for /blobs/${blobId}/bytes`,
-    ]);
   },
 );

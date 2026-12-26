@@ -1,4 +1,4 @@
-import { bytesToBase64 } from "@tearleads/encoding";
+import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
 import type {
   CreateOrganizationRequest,
@@ -10,6 +10,7 @@ import {
   ML_KEM1024_PUBLIC_KEY_BYTES,
   USER_DEVICE_STATE_SUITE,
 } from "@tearleads/validators/util";
+import type { ApiClient } from "../../src/ApiClient";
 
 const userId = "550e8400-e29b-41d4-a716-446655440001";
 const organizationId = "550e8400-e29b-41d4-a716-446655440002";
@@ -252,4 +253,34 @@ export function createOrganizationRequestFixture(): CreateOrganizationRequest {
     ...request
   } = createRegistrationRequestFixture();
   return request;
+}
+
+export function registerUserWithFixture(
+  client: ApiClient,
+  registration: RegistrationRequest,
+  overrides?: {
+    readonly acceptedLegalTermsVersion?: string;
+  },
+) {
+  const args: Parameters<ApiClient["registerUser"]> = [
+    registration.userId,
+    registration.organizationId,
+    registration.rootContainerId,
+    base64ToBytes(registration.signingPublicKey),
+    base64ToBytes(registration.encapsulationPublicKey),
+    registration.initialAdminGroup,
+    registration.initialMemberGroup,
+    registration.initialOrganizationPolicy,
+    registration.initialRootContainer,
+    registration.initialRootMetadataDocument,
+    registration.initialRosterProfileContainer,
+    registration.initialRosterProfileDocument,
+    registration.initialOrganizationMetadataContainer,
+    registration.initialOrganizationProfileDocument,
+    registration.initialSystemContainers,
+    overrides?.acceptedLegalTermsVersion ??
+      registration.acceptedLegalTermsVersion,
+    registration.initialUserDeviceState,
+  ];
+  return client.registerUser(...args);
 }

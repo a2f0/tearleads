@@ -21,6 +21,37 @@ function syncResponseFor(documentId: string) {
   };
 }
 
+async function pullPairExpectingStatus(
+  client: ApiClient,
+  ids: readonly [string, string],
+  status: number,
+  error: string,
+) {
+  server.use(
+    http.post(`${apiBaseUrl}/documents/pulls/query`, () =>
+      HttpResponse.json({ error }, { status }),
+    ),
+  );
+  const [first, second] = await Promise.all(
+    ids.map((id) =>
+      client.syncDocumentResult(id, createDocumentSyncRequest(), {
+        reportErrors: false,
+      }),
+    ),
+  );
+  expect(first).toMatchObject({
+    ok: false,
+    path: `/documents/${ids[0]}/sync`,
+    status,
+  });
+  expect(second).toMatchObject({
+    ok: false,
+    path: `/documents/${ids[1]}/sync`,
+    status,
+  });
+  return [first, second] as const;
+}
+
 testApiClient(
   "single pulls stay on POST /documents/:id/sync while concurrent read-only pulls coalesce onto POST /documents/pulls/query",
   async () => {
@@ -307,57 +338,23 @@ testApiClient(
     expect(singleCalls.sort()).toEqual(["doc-a", "doc-b"]);
 
     singleCalls.length = 0;
-    server.use(
-      http.post(`${apiBaseUrl}/documents/pulls/query`, () =>
-        HttpResponse.json({ error: "Not Found" }, { status: 404 }),
-      ),
+    await pullPairExpectingStatus(
+      client,
+      ["doc-404-1", "doc-404-2"],
+      404,
+      "Not Found",
     );
-    const [n1, n2] = await Promise.all([
-      client.syncDocumentResult("doc-404-1", createDocumentSyncRequest(), {
-        reportErrors: false,
-      }),
-      client.syncDocumentResult("doc-404-2", createDocumentSyncRequest(), {
-        reportErrors: false,
-      }),
-    ]);
-    expect(n1).toMatchObject({
-      ok: false,
-      path: "/documents/doc-404-1/sync",
-      status: 404,
-    });
-    expect(n2).toMatchObject({
-      ok: false,
-      path: "/documents/doc-404-2/sync",
-      status: 404,
-    });
     expect(singleCalls).toEqual([]);
 
-    server.use(
-      http.post(`${apiBaseUrl}/documents/pulls/query`, () =>
-        HttpResponse.json({ error: "Internal Server Error" }, { status: 500 }),
-      ),
+    const [e1] = await pullPairExpectingStatus(
+      client,
+      ["doc-1", "doc-2"],
+      500,
+      "Internal Server Error",
     );
-    const [e1, e2] = await Promise.all([
-      client.syncDocumentResult("doc-1", createDocumentSyncRequest(), {
-        reportErrors: false,
-      }),
-      client.syncDocumentResult("doc-2", createDocumentSyncRequest(), {
-        reportErrors: false,
-      }),
-    ]);
-    expect(e1).toMatchObject({
-      ok: false,
-      path: "/documents/doc-1/sync",
-      status: 500,
-    });
-    if (!e1.ok) {
+    if (e1 && !e1.ok) {
       expect(e1.message).not.toContain("/documents/pulls/query");
     }
-    expect(e2).toMatchObject({
-      ok: false,
-      path: "/documents/doc-2/sync",
-      status: 500,
-    });
   },
 );
 

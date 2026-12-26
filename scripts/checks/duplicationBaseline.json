@@ -5,10 +5,10 @@
   "directories": {
     ".": 218,
     "packages/api-cli/src": 175,
-    "packages/api-client/src": 1970,
+    "packages/api-client/src": 1252,
     "packages/api-client/src/client": 358,
     "packages/api-client/src/routes/containers": 132,
-    "packages/api-client/test/helpers": 185,
+    "packages/api-client/test/helpers": 157,
     "packages/api-shared/src/adapters": 229,
     "packages/api-shared/src/schema": 246,
     "packages/api/src": 373,
