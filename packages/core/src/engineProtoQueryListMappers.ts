@@ -1,14 +1,23 @@
 import type { EngineContactSummary } from "./engineCommandTypes";
+import type {
+  EngineDocumentSyncState,
+  EngineDocumentSyncStatus,
+  EngineListPendingWritesInput,
+  EnginePendingHeldPlace,
+  EnginePendingLeaver,
+  EnginePendingWriteItem,
+  EnginePendingWriteItemStatus,
+  EnginePendingWriteObjectKind,
+  EnginePendingWriteOperation,
+  EnginePendingWriteOperationKind,
+  EnginePendingWriteOperationStatus,
+  EnginePendingWritesResult,
+} from "./enginePendingWritesTypes";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { mapDocumentAvatarSummary } from "./engineProtoDocumentShared";
-import { mapLocalIntent } from "./engineProtoOrgMappers";
 import type {
   EngineContactIdentityCandidate,
-  EngineFailedTry,
   EngineListContactIdentityCandidatesOptions,
-  EngineListPendingWritesInput,
-  EnginePendingLeaver,
-  EnginePendingWritesResult,
 } from "./engineQueryTypes";
 import type {
   EngineCompletedDownloadItem,
@@ -19,19 +28,22 @@ import {
   type ContactIdentityCandidate,
   type ContactSummary,
   type ListPendingWritesResponse,
+  type LoadDocumentSyncStateResponse,
   type PendingContentDownloadItem,
   type PendingDownloadItem,
   PendingDownloadObjectKind,
   PendingDownloadReason,
 } from "./generated/tearleads/engine/v1/queries_pb";
-import type {
-  FailedTry,
-  PendingLeaver,
+import {
+  DocumentSyncStatus,
+  type PendingHeldPlace,
+  type PendingLeaver,
+  type PendingWriteItem,
+  PendingWriteObjectKind,
+  type PendingWriteOperation,
+  PendingWriteOperationKind,
+  PendingWriteStatus,
 } from "./generated/tearleads/engine/v1/queries_types_pb";
-
-function mapFailedTry(failed: FailedTry | undefined): EngineFailedTry | null {
-  return failed ? { error: failed.error, failedAt: failed.failedAt } : null;
-}
 
 function mapPendingLeaver(
   leaver: PendingLeaver | undefined,
@@ -43,6 +55,137 @@ function mapPendingLeaver(
         others: Number(leaver.others),
       }
     : null;
+}
+
+function mapPendingHeldPlace(
+  held: PendingHeldPlace | undefined,
+): EnginePendingHeldPlace | undefined {
+  if (!held) return undefined;
+  return {
+    containerIds: [...held.containerIds],
+    containerNames: [...held.containerNames],
+    heldPath: held.heldPath,
+  };
+}
+
+function decodePendingWriteObjectKind(
+  raw: PendingWriteObjectKind,
+): EnginePendingWriteObjectKind {
+  switch (raw) {
+    case PendingWriteObjectKind.CONTAINER:
+      return "container";
+    case PendingWriteObjectKind.DOCUMENT:
+      return "document";
+    case PendingWriteObjectKind.UNKNOWN:
+      return "unknown";
+    default:
+      throw new Error(`Invalid pending write objectKind: ${String(raw)}`);
+  }
+}
+
+function decodePendingWriteOperationKind(
+  raw: PendingWriteOperationKind,
+): EnginePendingWriteOperationKind {
+  switch (raw) {
+    case PendingWriteOperationKind.ATTACHMENT:
+      return "attachment";
+    case PendingWriteOperationKind.CREATE:
+      return "create";
+    case PendingWriteOperationKind.DEFERRED_UPDATE:
+      return "deferred-update";
+    case PendingWriteOperationKind.MOVE:
+      return "move";
+    case PendingWriteOperationKind.REVALIDATION:
+      return "revalidation";
+    case PendingWriteOperationKind.UPDATE:
+      return "update";
+    default:
+      throw new Error(`Invalid pending write operationKind: ${String(raw)}`);
+  }
+}
+
+function decodePendingWriteOperationStatus(
+  raw: PendingWriteStatus,
+): EnginePendingWriteOperationStatus {
+  if (raw === PendingWriteStatus.PENDING) return "pending";
+  if (raw === PendingWriteStatus.BLOCKED) return "blocked";
+  throw new Error(`Invalid pending write operation status: ${String(raw)}`);
+}
+
+function decodePendingWriteItemStatus(
+  raw: PendingWriteStatus,
+): EnginePendingWriteItemStatus {
+  if (raw === PendingWriteStatus.PENDING) return "pending";
+  if (raw === PendingWriteStatus.BLOCKED) return "blocked";
+  if (raw === PendingWriteStatus.ERROR) return "error";
+  throw new Error(`Invalid pending write item status: ${String(raw)}`);
+}
+
+function decodeDocumentSyncStatus(
+  raw: DocumentSyncStatus,
+): EngineDocumentSyncStatus {
+  switch (raw) {
+    case DocumentSyncStatus.SYNCED:
+      return "synced";
+    case DocumentSyncStatus.LOCAL_ONLY:
+      return "local-only";
+    case DocumentSyncStatus.PENDING:
+      return "pending";
+    case DocumentSyncStatus.BLOCKED:
+      return "blocked";
+    case DocumentSyncStatus.ERROR:
+      return "error";
+    default:
+      throw new Error(`Invalid document sync status: ${String(raw)}`);
+  }
+}
+
+function mapPendingWriteOperation(
+  op: PendingWriteOperation,
+): EnginePendingWriteOperation {
+  const kind = decodePendingWriteOperationKind(op.kind);
+  return {
+    byteLength: Number(op.byteLength),
+    category: op.category ?? null,
+    count: Number(op.count),
+    createdAt: op.createdAt ?? null,
+    kind,
+    lastAttemptedAt: op.lastAttemptedAt ?? null,
+    lastError: op.lastError ?? null,
+    ...(op.lastTryError !== undefined
+      ? { lastTryError: op.lastTryError }
+      : { lastTryError: null }),
+    ...(kind === "move"
+      ? {
+          leaver: mapPendingLeaver(op.leaver),
+          returnContainerId: op.returnContainerId ?? null,
+        }
+      : {}),
+    refusalCode: op.refusalCode ?? null,
+    status: decodePendingWriteOperationStatus(op.status),
+    targetContainerId: op.targetContainerId ?? null,
+    updatedAt: op.updatedAt ?? null,
+  };
+}
+
+function mapPendingWriteItem(item: PendingWriteItem): EnginePendingWriteItem {
+  const heldPlace = mapPendingHeldPlace(item.heldPlace);
+  return {
+    category: item.category ?? null,
+    containerId: item.containerId ?? null,
+    createdAt: item.createdAt ?? null,
+    ...(heldPlace !== undefined ? { heldPlace } : {}),
+    localId: item.localId,
+    name: item.name ?? null,
+    namespace: item.namespace ?? null,
+    objectKind: decodePendingWriteObjectKind(item.objectKind),
+    operations: item.operations.map(mapPendingWriteOperation),
+    organizationId: item.organizationId ?? null,
+    primaryRefusalCode: item.primaryRefusalCode ?? null,
+    remoteId: item.remoteId ?? null,
+    status: decodePendingWriteItemStatus(item.status),
+    updatedAt: item.updatedAt ?? null,
+  };
 }
 
 export function encodeStringListFilter(values?: ReadonlyArray<string>) {
@@ -117,56 +260,37 @@ export function mapPendingWritesResponse(
   res: ListPendingWritesResponse,
 ): EnginePendingWritesResult {
   return {
-    heldPlaces: res.heldPlaces.map((h) => ({
-      appKind: h.appKind,
-      containerIds: [...h.containerIds],
-      containerNames: [...h.containerNames],
-      heldPath: h.heldPath,
-      localId: h.localId,
-    })),
+    items: res.items.map(mapPendingWriteItem),
     leaversError: res.leaversError ?? null,
-    localIntents: res.localIntents.map((intent) => ({
-      ...mapLocalIntent(intent),
-      lastTry: mapFailedTry(res.intentLastTries[intent.id]),
-      leaver: mapPendingLeaver(res.intentLeavers[intent.id]),
-      organizationId: res.intentOrganizationIds[intent.id] ?? null,
-    })),
     orphanedDocumentCount: Number(res.orphanedDocumentCount),
     orphanedDocumentIds: [...res.orphanedDocumentIds],
-    pendingAttachments: res.pendingAttachments.map((a) => ({
-      byteLength: Number(a.byteLength),
-      containerId: a.containerId ?? null,
-      createdAt: a.createdAt,
-      documentId: a.documentId ?? null,
-      lastTry: mapFailedTry(a.lastTry),
-      localId: a.localId,
-      mimeType: a.mimeType ?? null,
-      name: a.name,
-      organizationId: a.organizationId ?? null,
-      requeued: a.requeued,
-      slotId: a.slotId,
-      syncFailureCode: a.syncFailureCode ?? null,
-      title: a.title ?? null,
-    })),
-    queuedUpdates: res.queuedUpdates.map((u) => ({
-      appKind: u.appKind,
-      containerId: u.containerId ?? null,
-      documentId: u.documentId ?? null,
-      documentKind: u.documentKind ?? null,
-      lastTry: mapFailedTry(u.lastTry),
-      localId: u.localId,
-      newestCreatedAt: u.newestCreatedAt ?? null,
-      oldestCreatedAt: u.oldestCreatedAt ?? null,
-      organizationId: u.organizationId ?? null,
-      syncFailureAttemptedAt: u.syncFailureAttemptedAt ?? null,
-      syncFailureCode: u.syncFailureCode ?? null,
-      syncFailureMessage: u.syncFailureMessage ?? null,
-      title: u.title ?? null,
-      updateCount: Number(u.updateCount),
-    })),
     retainedRecoveryFolderCount: Number(res.retainedRecoveryFolderCount),
     retainedRecoveryFolderIds: [...res.retainedRecoveryFolderIds],
     totalCount: Number(res.totalCount),
+  };
+}
+
+export function mapDocumentSyncStateResponse(
+  res: LoadDocumentSyncStateResponse,
+): EngineDocumentSyncState {
+  const heldPlace = mapPendingHeldPlace(res.heldPlace);
+  return {
+    category: res.category ?? null,
+    ...(heldPlace !== undefined ? { heldPlace } : {}),
+    lastError: res.lastError ?? null,
+    pendingAttachmentBytes: Number(res.pendingAttachmentBytes),
+    pendingAttachmentCount: res.pendingAttachmentCount,
+    pendingUpdateCount: Number(res.pendingUpdateCount),
+    refusalCode: res.refusalCode ?? null,
+    ...(res.refusedMove !== undefined
+      ? {
+          refusedMove: {
+            returnContainerId: res.refusedMove.returnContainerId ?? null,
+          },
+        }
+      : {}),
+    status: decodeDocumentSyncStatus(res.status),
+    syncFailureAttemptedAt: res.syncFailureAttemptedAt ?? null,
   };
 }
 

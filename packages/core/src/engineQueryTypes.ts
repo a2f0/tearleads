@@ -3,7 +3,13 @@ import type {
   EngineListItemWindowResult,
 } from "./engineItemWindow";
 import type {
-  EngineLocalIntentSummary,
+  EngineConfirmHeldPlaceInput,
+  EngineConfirmHeldPlaceResult,
+  EngineDocumentSyncState,
+  EngineListPendingWritesInput,
+  EnginePendingWritesResult,
+} from "./enginePendingWritesTypes";
+import type {
   EngineWasmCalendarItem,
   EngineWasmDocumentSummary,
 } from "./engineWasmTypes";
@@ -217,100 +223,6 @@ export interface EngineQueryCalendarDetailedResult {
   readonly unhydratedDocumentCount: number;
 }
 
-/** A try that failed and is simply repeated, as after a 5xx. It is no refusal. */
-export interface EngineFailedTry {
-  readonly error: string;
-  readonly failedAt: string;
-}
-
-export interface EnginePendingQueuedUpdateItem {
-  readonly appKind: string;
-  readonly localId: string;
-  readonly documentId: string | null;
-  readonly containerId: string | null;
-  readonly documentKind: string | null;
-  readonly title: string | null;
-  readonly updateCount: number;
-  readonly oldestCreatedAt: string | null;
-  readonly newestCreatedAt: string | null;
-  readonly syncFailureCode: string | null;
-  readonly syncFailureMessage: string | null;
-  /** When the last attempt failed. */
-  readonly syncFailureAttemptedAt: string | null;
-  readonly lastTry: EngineFailedTry | null;
-  readonly organizationId: string | null;
-}
-
-export interface EnginePendingAttachmentUploadItem {
-  readonly localId: string;
-  readonly slotId: string;
-  readonly name: string;
-  readonly mimeType: string | null;
-  readonly byteLength: number;
-  readonly createdAt: string;
-  readonly requeued: boolean;
-  readonly documentId: string | null;
-  readonly containerId: string | null;
-  readonly title: string | null;
-  readonly syncFailureCode: string | null;
-  readonly lastTry: EngineFailedTry | null;
-  readonly organizationId: string | null;
-}
-
-/** Something that has to leave a folder on the server before that folder is moved. */
-export interface EnginePendingLeaver {
-  readonly isFolder: boolean;
-  /** Its name on this device, if there is one. */
-  readonly name: string | null;
-  /** How many more have to leave. */
-  readonly others: number;
-}
-
-export interface EnginePendingLocalIntentItem extends EngineLocalIntentSummary {
-  readonly lastTry: EngineFailedTry | null;
-  /** Of a folder's move that is kept back: what it waits for. */
-  readonly leaver: EnginePendingLeaver | null;
-  /** The organization of the target folder. */
-  readonly organizationId: string | null;
-}
-
-export interface EnginePendingHeldPlace {
-  readonly appKind: string;
-  readonly localId: string;
-  readonly heldPath: string;
-  readonly containerIds: ReadonlyArray<string>;
-  readonly containerNames: ReadonlyArray<string>;
-}
-
-export interface EngineConfirmHeldPlaceInput {
-  readonly appKind: string;
-  readonly localId: string;
-  readonly heldPath: string;
-}
-
-export interface EngineConfirmHeldPlaceResult {
-  readonly confirmed: boolean;
-}
-
-export interface EngineListPendingWritesInput {
-  readonly limit?: number;
-  /** Whether to work out what each folder waits for that is not moved yet. */
-  readonly withLeavers?: boolean;
-}
-
-export interface EnginePendingWritesResult {
-  readonly queuedUpdates: ReadonlyArray<EnginePendingQueuedUpdateItem>;
-  readonly pendingAttachments: ReadonlyArray<EnginePendingAttachmentUploadItem>;
-  readonly localIntents: ReadonlyArray<EnginePendingLocalIntentItem>;
-  readonly orphanedDocumentCount: number;
-  readonly orphanedDocumentIds: ReadonlyArray<string>;
-  readonly retainedRecoveryFolderCount: number;
-  readonly retainedRecoveryFolderIds: ReadonlyArray<string>;
-  readonly totalCount: number;
-  readonly heldPlaces: ReadonlyArray<EnginePendingHeldPlace>;
-  readonly leaversError?: string | null;
-}
-
 export interface EngineDismissLocalSyncNoticeResult {
   readonly id: string;
   readonly dismissed: boolean;
@@ -443,6 +355,7 @@ export interface EngineQueryMethods {
   listPendingWrites(
     options?: EngineListPendingWritesInput,
   ): EnginePendingWritesResult;
+  loadDocumentSyncState(localId: string): EngineDocumentSyncState;
   confirmHeldPlace(
     input: EngineConfirmHeldPlaceInput,
   ): EngineConfirmHeldPlaceResult;

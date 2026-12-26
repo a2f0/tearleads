@@ -23,6 +23,25 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{EngineProtoError, require_non_empty};
 use crate::session_state::WasmEngineState;
 
+/// Internal held-place row before grouping onto its owning item or document.
+pub(crate) struct HeldPlaceRow {
+    pub(crate) app_kind: String,
+    pub(crate) local_id: String,
+    pub(crate) held_path: String,
+    pub(crate) container_ids: Vec<String>,
+    pub(crate) container_names: Vec<String>,
+}
+
+impl HeldPlaceRow {
+    pub(crate) fn into_proto(self) -> PendingHeldPlace {
+        PendingHeldPlace {
+            held_path: self.held_path,
+            container_ids: self.container_ids,
+            container_names: self.container_names,
+        }
+    }
+}
+
 const CONFIRM_PLACE_SLICES: &[SliceId] = &[
     SliceId::Explorer,
     SliceId::DocumentSession,
@@ -59,7 +78,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
     updates: &mut [QueuedUpdateRow],
     attachments: &mut [PendingAttachmentRow],
     intents: &mut [LocalIntentRecord],
-) -> Result<(Vec<PendingHeldPlace>, usize), (&'static str, String)> {
+) -> Result<(Vec<HeldPlaceRow>, usize), (&'static str, String)> {
     let found = storage
         .exec(&SqlQuery {
             sql: "SELECT t.app_kind,t.local_id,t.held_path,d.document_id,(d.local_id IS NOT NULL AND d.document_id IS NULL) lo,(EXISTS(SELECT 1 FROM document_history_updates u WHERE u.app_kind=t.app_kind AND u.local_id=t.local_id AND u.update_id IS NOT NULL) OR EXISTS(SELECT 1 FROM document_pending_attachments a WHERE t.app_kind<>'container-metadata' AND a.local_id=t.local_id) OR EXISTS(SELECT 1 FROM local_intents i WHERE i.sync_status<>'synced' AND ((t.app_kind<>'container-metadata' AND i.lane='document.placement' AND (i.local_id=t.local_id OR (NULLIF(i.local_id,'') IS NULL AND d.document_id IS NOT NULL AND i.subject_id=d.document_id))) OR (t.app_kind='container-metadata' AND i.lane IN ('container.create','container.move') AND i.subject_id=t.local_id)))) hp FROM document_typed_places t LEFT JOIN documents d ON d.app_kind=t.app_kind AND d.local_id=t.local_id WHERE t.held_path IS NOT NULL AND (?1 IS NULL OR t.local_id IN (SELECT value FROM json_each(?1))) AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
@@ -145,7 +164,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
             container_names.push(container_display_name(storage, cid)?);
             container_ids.push(cid.to_owned());
         }
-        infos.push(PendingHeldPlace {
+        infos.push(HeldPlaceRow {
             app_kind,
             local_id,
             held_path,
@@ -228,7 +247,7 @@ pub(crate) fn confirm_held_place_proto<H: EngineHostCallbacks>(
 
 #[cfg(test)]
 #[inline(never)]
-pub(crate) fn held_places_json(items: Vec<PendingHeldPlace>) -> Vec<Value> {
+pub(crate) fn held_places_json(items: Vec<HeldPlaceRow>) -> Vec<Value> {
     items
         .into_iter()
         .map(|h| {

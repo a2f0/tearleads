@@ -60,6 +60,7 @@ export const ENGINE_READ_ONLY_METHODS: ReadonlySet<
   "queryCalendarDetailed",
   "listCalendarSources",
   "listPendingWrites",
+  "loadDocumentSyncState",
   "getBlobThumbnail",
   "listBlobsNeedingThumbnails",
   "listContactIdentityCandidates",

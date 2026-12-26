@@ -18,6 +18,7 @@ export const QUERY_AND_SYNC_EXTRA_METHODS = new Set<string>([
   "queryCalendarDetailed",
   "listCalendarSources",
   "listPendingWrites",
+  "loadDocumentSyncState",
   "confirmHeldPlace",
   "dismissLocalSyncNotice",
   "getBlobThumbnail",
@@ -321,6 +322,7 @@ const QUERY_AND_SYNC_VALIDATORS: ReadonlyMap<
     (obj) =>
       isOptPosInt(prop(obj, "limit")) && isOptBool(prop(obj, "withLeavers")),
   ],
+  ["loadDocumentSyncState", (obj) => isNonEmptyString(prop(obj, "localId"))],
   [
     "confirmHeldPlace",
     (obj) => isValidConfirmHeldPlaceInput(prop(obj, "input")),

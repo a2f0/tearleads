@@ -1,0 +1,269 @@
+//! Per-document sync-state resolution (`LoadDocumentSyncState`).
+
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus};
+use tearleads_client::sync::attention::{SyncAttentionCategory, SyncRefusalCode};
+use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
+use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
+use tearleads_proto::engine::v1::{
+    DocumentSyncStatus, LoadDocumentSyncStateRequest, LoadDocumentSyncStateResponse,
+    PendingWriteOperationKind, RefusedDocumentMove,
+};
+
+use super::{intent_operation_kind, return_container_id_of_move};
+use crate::commands_held_places::HeldPlaceRow;
+use crate::commands_pending_writes::list_waiting_writes;
+use crate::commands_queries::{load_document_summary_core, sql_str};
+use crate::document_placements::orphaned_documents_from_where;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::proto_dispatch::{EngineProtoError, require_non_empty};
+use crate::read_transaction::ReadTransaction;
+
+/// A refusal of the entry itself is shown before one that it only waits for.
+pub(crate) fn leading_refusal_code(
+    codes: impl IntoIterator<Item = Option<SyncRefusalCode>>,
+) -> Option<SyncRefusalCode> {
+    let mut waiting_fallback = None;
+    for code in codes.into_iter().flatten() {
+        if code != SyncRefusalCode::FolderMoveRefused {
+            return Some(code);
+        }
+        let _ = waiting_fallback.get_or_insert(code);
+    }
+    waiting_fallback
+}
+
+/// The reason that is shown, with the error of that same reason. An error that
+/// belongs to another reason is left out.
+pub(crate) fn leading_refusal(
+    refusals: &[(Option<&str>, Option<&str>)],
+) -> (Option<SyncRefusalCode>, Option<String>) {
+    let parsed: Vec<(Option<SyncRefusalCode>, Option<&str>)> = refusals
+        .iter()
+        .map(|&(code, error)| (code.and_then(SyncRefusalCode::parse), error))
+        .collect();
+    let code = leading_refusal_code(parsed.iter().map(|it| it.0));
+    let last_error = parsed
+        .iter()
+        .find(|it| it.0 == code && it.1.is_some())
+        .and_then(|it| it.1)
+        .map(str::to_owned);
+    (code, last_error)
+}
+
+fn query_document_sync_ref<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+) -> Result<(Option<String>, bool), (&'static str, String)> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: r#"SELECT document_id, sync_failure_code FROM "documents"
+                    WHERE app_kind = 'documents' AND local_id = ?1 LIMIT 1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(local_id.to_owned())],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    let Some(row) = res.rows.first() else {
+        return Ok((None, false));
+    };
+    let document_id = sql_str(row, "document_id");
+    let is_purged = sql_str(row, "sync_failure_code").as_deref()
+        == Some(SyncRefusalCode::RemotelyPurged.as_str());
+    Ok((document_id, is_purged))
+}
+
+/// The document's own move that the server refused, until the user ends it.
+fn find_refused_document_move<'a>(
+    intents: &'a [LocalIntentRecord],
+    local_id: &str,
+    document_id: Option<&str>,
+) -> Option<(SyncRefusalCode, &'a LocalIntentRecord)> {
+    let intent = intents.iter().find(|intent| {
+        intent.lane == LocalIntentLane::DocumentPlacement
+            && (intent.local_id.as_deref() == Some(local_id)
+                || (intent.local_id.is_none()
+                    && document_id.is_some_and(|did| intent.subject_id == did)))
+            && intent.sync_status != LocalIntentSyncStatus::Synced
+            && intent_operation_kind(&intent.intent_type) == PendingWriteOperationKind::Move
+    })?;
+    let code = intent
+        .failure_code
+        .as_deref()
+        .and_then(SyncRefusalCode::parse)?;
+    let ends_by_itself = code != SyncRefusalCode::TwoFactorRequired
+        && code.category() == SyncAttentionCategory::Waiting;
+    if ends_by_itself {
+        return None;
+    }
+    // Of the document itself `write_access_denied` says that it can only be read.
+    let effective = if code == SyncRefusalCode::WriteAccessDenied {
+        SyncRefusalCode::MoveAccessDenied
+    } else {
+        code
+    };
+    Some((effective, intent))
+}
+
+fn is_orphaned_document<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+) -> Result<bool, (&'static str, String)> {
+    let res = storage
+        .exec(&SqlQuery {
+            sql: format!(
+                "SELECT 1 {} AND d.local_id = ?2 LIMIT 1",
+                orphaned_documents_from_where()
+            ),
+            bindings: vec![
+                SqlValue::Text(ORGANIZATION_PROFILE_DOCUMENT_KIND.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+            ],
+        })
+        .map_err(crate::cmd_errors::repo_err)?;
+    Ok(!res.rows.is_empty())
+}
+
+pub(crate) fn load_document_sync_state_proto<H: EngineHostCallbacks>(
+    host: &H,
+    request: &LoadDocumentSyncStateRequest,
+) -> Result<LoadDocumentSyncStateResponse, EngineProtoError> {
+    let local_id = require_non_empty(&request.local_id, "localId")?;
+    let _read = ReadTransaction::begin(host);
+    load_document_sync_state(host, local_id).map_err(EngineProtoError::from_cmd_err)
+}
+
+fn load_empty_queue_sync_state<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+    is_remotely_purged: bool,
+    is_local_only: bool,
+) -> Result<LoadDocumentSyncStateResponse, (&'static str, String)> {
+    if is_remotely_purged && is_orphaned_document(storage, local_id)? {
+        return Ok(LoadDocumentSyncStateResponse {
+            status: DocumentSyncStatus::Blocked.into(),
+            category: Some(
+                SyncRefusalCode::RemotelyPurged
+                    .category()
+                    .as_str()
+                    .to_owned(),
+            ),
+            refusal_code: Some(SyncRefusalCode::RemotelyPurged.as_str().to_owned()),
+            last_error: Some("Document was terminally purged on the server".to_owned()),
+            ..LoadDocumentSyncStateResponse::default()
+        });
+    }
+    Ok(LoadDocumentSyncStateResponse {
+        status: if is_local_only {
+            DocumentSyncStatus::LocalOnly
+        } else {
+            DocumentSyncStatus::Synced
+        }
+        .into(),
+        ..LoadDocumentSyncStateResponse::default()
+    })
+}
+
+#[inline(never)]
+fn load_document_sync_state<H: EngineHostCallbacks>(
+    host: &H,
+    local_id: &str,
+) -> Result<LoadDocumentSyncStateResponse, (&'static str, String)> {
+    let summary = load_document_summary_core(host, local_id, false)?;
+    let mut storage = HostStoragePort::new(host);
+    let (doc_row_id, is_remotely_purged) = query_document_sync_ref(&mut storage, local_id)?;
+    let doc_id = summary
+        .as_ref()
+        .and_then(|s| s.document_id.as_deref())
+        .or(doc_row_id.as_deref());
+    let mut only_ids = vec![local_id.to_owned()];
+    if let Some(id) = doc_id
+        && id != local_id
+    {
+        only_ids.push(id.to_owned());
+    }
+    let only_json = serde_json::Value::from(only_ids).to_string();
+    let waiting = list_waiting_writes(&mut storage, usize::MAX, Some(&only_json))?;
+    let update = waiting
+        .queued_updates
+        .iter()
+        .find(|u| u.app_kind == DOCUMENTS_APP_KIND && u.local_id == local_id)
+        .or_else(|| {
+            waiting
+                .queued_updates
+                .iter()
+                .find(|u| u.app_kind != CONTAINER_METADATA_APP_KIND && u.local_id == local_id)
+        });
+    let mut att_count = 0_u32;
+    let mut att_bytes = 0_u64;
+    let mut first_att_code: Option<&str> = None;
+    for att in waiting
+        .pending_attachments
+        .iter()
+        .filter(|a| a.local_id == local_id)
+    {
+        if att_count == 0 {
+            first_att_code = att.sync_failure_code.as_deref();
+        }
+        att_count = att_count.saturating_add(1);
+        att_bytes = att_bytes.saturating_add(att.byte_length);
+    }
+    let refused = find_refused_document_move(&waiting.local_intents, local_id, doc_id);
+    let held_place = waiting
+        .held_places
+        .into_iter()
+        .find(|h| h.app_kind == DOCUMENTS_APP_KIND && h.local_id == local_id)
+        .map(HeldPlaceRow::into_proto);
+    if update.is_none() && att_count == 0 && refused.is_none() && held_place.is_none() {
+        let is_local_only = summary.as_ref().is_some_and(|s| s.document_id.is_none());
+        return load_empty_queue_sync_state(
+            &mut storage,
+            local_id,
+            is_remotely_purged,
+            is_local_only,
+        );
+    }
+    let (code, last_error) = leading_refusal(&[
+        (
+            held_place
+                .as_ref()
+                .map(|_| SyncRefusalCode::FolderPlaceChanged.as_str()),
+            None,
+        ),
+        (
+            update.and_then(|u| u.sync_failure_code.as_deref()),
+            update.and_then(|u| u.sync_failure_message.as_deref()),
+        ),
+        (first_att_code, None),
+        (
+            refused.map(|(c, _)| c.as_str()),
+            refused.and_then(|(_, i)| i.last_error.as_deref()),
+        ),
+    ]);
+    let refused_move = refused.map(|(_, intent)| RefusedDocumentMove {
+        return_container_id: return_container_id_of_move(
+            intent,
+            summary.as_ref().and_then(|s| s.container_id.as_deref()),
+        ),
+    });
+    Ok(LoadDocumentSyncStateResponse {
+        status: if code.is_some() {
+            DocumentSyncStatus::Blocked
+        } else {
+            DocumentSyncStatus::Pending
+        }
+        .into(),
+        category: code.map(|c| c.category().as_str().to_owned()),
+        refusal_code: code.map(|c| c.as_str().to_owned()),
+        last_error,
+        pending_update_count: update.map_or(0, |u| u.update_count),
+        pending_attachment_count: att_count,
+        pending_attachment_bytes: att_bytes,
+        held_place,
+        refused_move,
+        sync_failure_attempted_at: update.and_then(|u| u.sync_failure_attempted_at.clone()),
+    })
+}
+
+#[cfg(test)]
+#[path = "tests_document_sync_state.rs"]
+mod tests;

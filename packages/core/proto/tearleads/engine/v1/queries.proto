@@ -5,7 +5,6 @@ package tearleads.engine.v1;
 import "tearleads/core/v1/rpc.proto";
 import "tearleads/engine/v1/documents.proto";
 import "tearleads/engine/v1/item_window.proto";
-import "tearleads/engine/v1/org.proto";
 import "tearleads/engine/v1/queries_types.proto";
 
 // Stateful local read/query commands: cross-container document listings,
@@ -26,6 +25,7 @@ service EngineQueryService {
   rpc ListContacts(ListContactsRequest) returns (ListContactsResponse);
   rpc ListContactIdentityCandidates(ListContactIdentityCandidatesRequest) returns (ListContactIdentityCandidatesResponse);
   rpc ListPendingWrites(ListPendingWritesRequest) returns (ListPendingWritesResponse);
+  rpc LoadDocumentSyncState(LoadDocumentSyncStateRequest) returns (LoadDocumentSyncStateResponse);
   rpc ListPendingDownloads(ListPendingDownloadsRequest) returns (ListPendingDownloadsResponse);
   rpc ListDownloadHistory(ListDownloadHistoryRequest) returns (ListDownloadHistoryResponse);
   rpc ClearDownloadHistory(ClearDownloadHistoryRequest) returns (ClearDownloadHistoryResponse);
@@ -371,28 +371,37 @@ message ListContactIdentityCandidatesResponse {
 
 message ListPendingWritesRequest {
   optional uint32 limit = 1;
-  // Whether to work out `intent_leavers`.
+  // Whether to work out what each kept-back folder move waits for.
   bool with_leavers = 2;
 }
 
 message ListPendingWritesResponse {
-  repeated PendingQueuedUpdateItem queued_updates = 1;
-  repeated PendingAttachmentUploadItem pending_attachments = 2;
-  repeated LocalIntentSummary local_intents = 3;
-  uint64 orphaned_document_count = 4;
-  repeated string orphaned_document_ids = 5;
-  uint64 retained_recovery_folder_count = 6;
-  repeated string retained_recovery_folder_ids = 7;
-  uint64 total_count = 8;
-  repeated PendingHeldPlace held_places = 9;
-  // The organization of each local intent's target folder, by intent id.
-  map<string, string> intent_organization_ids = 10;
-  // How the last try of a local intent ended, by intent id.
-  map<string, FailedTry> intent_last_tries = 11;
-  // What has to leave a folder before it is moved, by the ID of the folder's move.
-  map<string, PendingLeaver> intent_leavers = 12;
-  // Why `intent_leavers` could not be worked out, if it was asked for and failed.
-  optional string leavers_error = 13;
+  repeated PendingWriteItem items = 1;
+  uint64 orphaned_document_count = 2;
+  repeated string orphaned_document_ids = 3;
+  uint64 retained_recovery_folder_count = 4;
+  repeated string retained_recovery_folder_ids = 5;
+  uint64 total_count = 6;
+  // Why folder move blockers could not be worked out, if asked for and failed.
+  optional string leavers_error = 7;
+}
+
+message LoadDocumentSyncStateRequest {
+  string local_id = 1 [(tearleads.core.v1.require_well_formed) = true];
+}
+
+message LoadDocumentSyncStateResponse {
+  DocumentSyncStatus status = 1;
+  optional string category = 2;
+  optional string refusal_code = 3;
+  optional string last_error = 4;
+  uint64 pending_update_count = 5;
+  uint32 pending_attachment_count = 6;
+  uint64 pending_attachment_bytes = 7;
+  optional PendingHeldPlace held_place = 8;
+  optional RefusedDocumentMove refused_move = 9;
+  // When the document's queued text edit last failed, if recorded.
+  optional string sync_failure_attempted_at = 10;
 }
 
 message ListPendingDownloadsRequest {}

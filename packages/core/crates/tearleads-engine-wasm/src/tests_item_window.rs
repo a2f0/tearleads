@@ -315,7 +315,7 @@ fn the_error_belongs_to_the_reason_that_is_shown() {
         ),
     ] {
         let expected = (code, error.map(str::to_owned));
-        assert_eq!(leading_refusal(refusals), expected, "{refusals:?}");
+        assert_eq!(leading_refusal(&refusals), expected, "{refusals:?}");
     }
 }
 

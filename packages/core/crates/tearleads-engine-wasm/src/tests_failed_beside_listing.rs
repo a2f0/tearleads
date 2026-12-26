@@ -62,6 +62,6 @@ fn an_empty_listing_sends_the_folder_after_the_failed_note_went_out() {
             device.step = call_ok(&device.host, &mut device.state, "syncStep", &json!({}));
         }
     }
-    let queue = device.queue().local_intents;
+    let queue = device.queue().items;
     panic!("the folder is never sent: {asked:?} {queue:?}");
 }
