@@ -5,6 +5,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -24,21 +25,25 @@ class TearleadsEnginePlugin : Plugin() {
     private lateinit var rootDir: File
     private lateinit var legacyBlobsDir: File
     private lateinit var engineDir: File
+    private lateinit var keyringDir: File
     private lateinit var legacySqliteDir: File
     private var initializedOnIo = false
     private lateinit var keystore: TearleadsNativeKeystore
+    private lateinit var manifestStore: TearleadsNativeManifestStore
     private var engineManager: TearleadsNativeEngineManager? = null
 
     override fun load() {
         rootDir = File(context.noBackupFilesDir, "tearleads")
         legacyBlobsDir = File(rootDir, "blobs")
         engineDir = File(rootDir, "engine")
+        keyringDir = File(rootDir, "keyring")
         legacySqliteDir = File(rootDir, "sqlite")
     }
 
     private fun ensureInitializedOnIo() {
         if (initializedOnIo) return
         keystore = TearleadsNativeKeystore()
+        manifestStore = TearleadsNativeManifestStore(keyringDir)
         engineManager = if (TearleadsNativeEngineBridge.isAvailable) {
             TearleadsNativeEngineManager(
                 engineDir = engineDir,
@@ -46,6 +51,7 @@ class TearleadsEnginePlugin : Plugin() {
                 onWipeSiblingStorage = {
                     tearleadsDeleteDirectoryRecursively(legacySqliteDir)
                     tearleadsDeleteDirectoryRecursively(legacyBlobsDir)
+                    manifestStore.wipeAll()
                     keystore.wipeAll()
                 },
             )
@@ -176,12 +182,71 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun manifestLoad(call: PluginCall) {
+        val scopeHash = call.getString("scopeHash")
+        if (scopeHash == null) {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            val manifestJson = manifestStore.load(scopeHash)
+            call.resolve(JSObject().put("manifestJson", manifestJson ?: JSONObject.NULL))
+        }
+    }
+
+    @PluginMethod
+    fun manifestCreateIfAbsent(call: PluginCall) {
+        val scopeHash = call.getString("scopeHash")
+        val manifestJson = call.getString("manifestJson")
+        if (scopeHash == null || manifestJson == null) {
+            call.reject("scopeHash and manifestJson are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            val result = manifestStore.createIfAbsent(scopeHash, manifestJson)
+            call.resolve(
+                JSObject()
+                    .put("created", result.created)
+                    .put("manifestJson", result.manifestJson),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun manifestSave(call: PluginCall) {
+        val scopeHash = call.getString("scopeHash")
+        val manifestJson = call.getString("manifestJson")
+        if (scopeHash == null || manifestJson == null) {
+            call.reject("scopeHash and manifestJson are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            manifestStore.save(scopeHash, manifestJson)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun manifestDelete(call: PluginCall) {
+        val scopeHash = call.getString("scopeHash")
+        if (scopeHash == null) {
+            call.reject("scopeHash is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            manifestStore.delete(scopeHash)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun storageWipe(call: PluginCall) {
         runOnIo(call) {
             engineManager?.wipeOwnStorage()
                 ?: tearleadsDeleteDirectoryRecursively(engineDir)
             tearleadsDeleteDirectoryRecursively(legacySqliteDir)
             tearleadsDeleteDirectoryRecursively(legacyBlobsDir)
+            manifestStore.wipeAll()
             keystore.wipeAll()
             call.resolve()
         }

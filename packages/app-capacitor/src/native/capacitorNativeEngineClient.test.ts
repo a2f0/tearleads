@@ -193,6 +193,17 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed or missing capa
       keyId: "k",
       provider: "ios-keychain",
     }),
+    manifestCreateIfAbsent: async ({
+      manifestJson,
+    }: {
+      readonly manifestJson: string;
+    }) => ({
+      created: true,
+      manifestJson,
+    }),
+    manifestDelete: async () => undefined,
+    manifestLoad: async () => ({ manifestJson: null }),
+    manifestSave: async () => undefined,
     storageWipe: async () => undefined,
   };
 
