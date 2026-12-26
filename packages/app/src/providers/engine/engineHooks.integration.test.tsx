@@ -246,12 +246,9 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
         return {
           kind: "pendingWrites",
           result: {
-            heldPlaces: [],
-            localIntents: [],
+            items: [],
             orphanedDocumentCount: 2,
             orphanedDocumentIds: ["doc-1", "doc-2"],
-            pendingAttachments: [],
-            queuedUpdates: [],
             retainedRecoveryFolderCount: 1,
             retainedRecoveryFolderIds: ["c-rec"],
             totalCount: 3,

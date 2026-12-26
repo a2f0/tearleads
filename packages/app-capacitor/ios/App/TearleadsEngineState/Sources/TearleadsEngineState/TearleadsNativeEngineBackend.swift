@@ -124,7 +124,7 @@ protocol TearleadsEngineBackend: AnyObject {
     func close(handle: UInt64)
 }
 
-private let expectedNativeEngineAbiVersion: UInt32 = 6
+private let expectedNativeEngineAbiVersion: UInt32 = 7
 
 /// Dynamic C-ABI adapter over `libtearleads_native` (`TearleadsNative.xcframework`
 /// or `libtearleads_native.dylib`) for the full Rust Tearleads engine command bus.

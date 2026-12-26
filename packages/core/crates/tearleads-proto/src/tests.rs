@@ -200,8 +200,9 @@ fn proto_zeroize_option_generates_zeroize_on_drop_for_engine_messages() {
     assert_zeroize_on_drop::<engine_v1::CalendarSourceSummary>();
     assert_zeroize_on_drop::<engine_v1::ContactSummary>();
     assert_zeroize_on_drop::<engine_v1::ContactIdentityCandidate>();
-    assert_zeroize_on_drop::<engine_v1::PendingQueuedUpdateItem>();
-    assert_zeroize_on_drop::<engine_v1::PendingAttachmentUploadItem>();
+    assert_zeroize_on_drop::<engine_v1::PendingLeaver>();
+    assert_zeroize_on_drop::<engine_v1::PendingHeldPlace>();
+    assert_zeroize_on_drop::<engine_v1::PendingWriteItem>();
     assert_zeroize_on_drop::<engine_v1::PendingContentDownloadItem>();
     assert_zeroize_on_drop::<engine_v1::PendingAttachmentDownloadItem>();
     assert_zeroize_on_drop::<engine_v1::CompletedDocumentDownloadItem>();

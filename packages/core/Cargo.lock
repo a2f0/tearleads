@@ -2406,6 +2406,7 @@ dependencies = [
  "tearleads-engine",
  "tearleads-engine-wasm",
  "tearleads-ffi",
+ "tearleads-host",
  "tearleads-proto",
  "tearleads-sqlite",
  "tungstenite",

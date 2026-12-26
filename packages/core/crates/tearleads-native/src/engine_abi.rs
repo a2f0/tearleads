@@ -3,16 +3,13 @@
 //! [`NativeSqliteConnection`] and [`NativeBlobBackend`] with zero per-statement
 //! JSON round-tripping.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort as _};
 use tearleads_engine::blobs::BlobError;
-use tearleads_engine_wasm::{
-    EngineHostCallbacks, WasmEngineState, dispatch_engine_proto_with_state,
-};
+use tearleads_engine_wasm::{EngineHostCallbacks, WasmEngineState};
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
@@ -20,11 +17,12 @@ use crate::buffer::{
     STATUS_ERROR, STATUS_OK, ffi_guard, read_input_slice, write_error_json, write_output_buffer,
 };
 use crate::engine_blobs::NativeBlobBackend;
+use crate::engine_entry::{NativeEngineInstance, lookup_engine, register_engine, remove_engine};
 use crate::sqlite_abi::decode_guard_fn;
 
 /// Native [`EngineHostCallbacks`] adapter bypassing JSON SQL/blob shims via
 /// direct overrides over `NativeSqliteConnection` and `NativeBlobBackend`.
-struct NativeEngineHost {
+pub(crate) struct NativeEngineHost {
     db: Mutex<NativeSqliteConnection>,
     blobs: Mutex<NativeBlobBackend>,
     /// Whether `db` is a file, whose lock SQLite takes around each statement.
@@ -90,60 +88,16 @@ impl EngineHostCallbacks for NativeEngineHost {
     }
 }
 
-struct NativeEngineInstance {
-    host: NativeEngineHost,
-    state: WasmEngineState,
-}
-
-struct EngineTable {
-    next_id: u64,
-    handles: BTreeMap<u64, Arc<Mutex<NativeEngineInstance>>>,
-}
-
-impl EngineTable {
-    const fn new() -> Self {
-        Self {
-            next_id: 1,
-            handles: BTreeMap::new(),
-        }
+#[cfg(test)]
+impl NativeEngineHost {
+    pub(crate) fn with_db_for_test<R>(
+        &self,
+        f: impl FnOnce(&mut NativeSqliteConnection) -> R,
+    ) -> R {
+        #[allow(clippy::expect_used)]
+        let mut guard = self.db.lock().expect("test db lock");
+        f(&mut guard)
     }
-
-    fn insert(&mut self, inst: NativeEngineInstance) -> u64 {
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        self.handles.insert(id, Arc::new(Mutex::new(inst)));
-        id
-    }
-
-    fn get(&self, handle: u64) -> Option<Arc<Mutex<NativeEngineInstance>>> {
-        self.handles.get(&handle).cloned()
-    }
-
-    fn remove(&mut self, handle: u64) -> Option<Arc<Mutex<NativeEngineInstance>>> {
-        self.handles.remove(&handle)
-    }
-}
-
-static ENGINES: OnceLock<Mutex<EngineTable>> = OnceLock::new();
-
-fn table() -> &'static Mutex<EngineTable> {
-    ENGINES.get_or_init(|| Mutex::new(EngineTable::new()))
-}
-
-fn register_engine(inst: NativeEngineInstance) -> Result<u64, String> {
-    let mut guard = table()
-        .lock()
-        .map_err(|_| "Native engine registry lock poisoned.".to_owned())?;
-    Ok(guard.insert(inst))
-}
-
-fn lookup_engine(handle: u64) -> Result<Arc<Mutex<NativeEngineInstance>>, String> {
-    let guard = table()
-        .lock()
-        .map_err(|_| "Native engine registry lock poisoned.".to_owned())?;
-    guard
-        .get(handle)
-        .ok_or_else(|| "Native engine handle is closed or invalid.".to_owned())
 }
 
 /// Opens an ephemeral in-memory Tearleads native Rust engine handle.
@@ -375,33 +329,59 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 }
             };
-            let arc = match lookup_engine(handle) {
-                Ok(arc) => arc,
+            let entry = match lookup_engine(handle) {
+                Ok(entry) => entry,
                 Err(msg) => {
                     write_error_json("invalid", &msg, None, out_ptr, out_len);
                     return STATUS_ERROR;
                 }
             };
-            let Ok(mut inst) = arc.lock() else {
-                write_error_json(
-                    "invalid",
-                    "Native engine instance lock poisoned.",
-                    None,
-                    out_ptr,
-                    out_len,
-                );
-                return STATUS_ERROR;
+            let proto_guard = match entry.sync_state.begin_proto_call() {
+                Ok(g) => g,
+                Err(msg) => {
+                    write_error_json("invalid", &msg, None, out_ptr, out_len);
+                    return STATUS_ERROR;
+                }
             };
-            let NativeEngineInstance { host, state } = &mut *inst;
-            let resp = dispatch_engine_proto_with_state(host, state, req);
-            write_output_buffer(resp, out_ptr, out_len);
+            let final_resp = {
+                let Ok(mut guard) = entry.instance.lock() else {
+                    write_error_json(
+                        "invalid",
+                        "Native engine instance lock poisoned.",
+                        None,
+                        out_ptr,
+                        out_len,
+                    );
+                    return STATUS_ERROR;
+                };
+                let Some(inst) = guard.as_mut() else {
+                    write_error_json(
+                        "invalid",
+                        "Native engine handle is closed.",
+                        None,
+                        out_ptr,
+                        out_len,
+                    );
+                    return STATUS_ERROR;
+                };
+                let mut resp = Zeroizing::new(inst.dispatch_raw(req));
+                if let Some(driver) = proto_guard.driver.as_ref()
+                    && let Some(stripped) = driver.on_proto_call_completed(req, &resp)
+                {
+                    stripped
+                } else {
+                    std::mem::take(&mut *resp)
+                }
+            };
+            write_output_buffer(final_resp, out_ptr, out_len);
             STATUS_OK
         })
     }
 }
 
-/// Closes a native engine handle, zeroizing installed session secrets and
-/// dropping its SQLite connection and blob backend.
+/// Closes a native engine handle, cancelling and awaiting any active background
+/// sync pass, shutting down any active native sync driver, zeroizing installed
+/// session secrets, and dropping its SQLite connection and blob backend.
 ///
 /// # Safety
 /// Safe to call with any handle value; closing an unknown handle returns an error.
@@ -409,17 +389,18 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(mut guard) = table().lock() else {
+        let Ok(Some(entry)) = remove_engine(handle) else {
             return STATUS_ERROR;
         };
-        let Some(arc) = guard.remove(handle) else {
-            return STATUS_ERROR;
-        };
-        drop(guard);
-        let mut inst = arc
+        entry.sync_state.close_and_wait(&entry.events);
+        let mut guard = entry
+            .instance
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inst.state.clear();
+        if let Some(mut inst) = guard.take() {
+            inst.state.clear();
+            drop(inst);
+        }
         STATUS_OK
     }))
     .unwrap_or(STATUS_ERROR)

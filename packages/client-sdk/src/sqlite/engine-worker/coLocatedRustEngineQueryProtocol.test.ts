@@ -110,6 +110,7 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
       },
       { id: 11, limit: 100, method: "listPendingWrites" },
       { id: 110, method: "listPendingWrites", withLeavers: true },
+      { id: 111, localId: "doc-1", method: "loadDocumentSyncState" },
       { id: 12, method: "dismissLocalSyncNotice", noticeId: "notice-1" },
       {
         id: 120,
@@ -264,6 +265,7 @@ describe("Engine query, sync, auth, and org worker protocol validators", () => {
       },
       { id: 103, method: "dismissLocalSyncNotice", noticeId: "" },
       { id: 104, method: "listPendingWrites", withLeavers: "yes" },
+      { id: 105, localId: "", method: "loadDocumentSyncState" },
       { id: 123, method: "syncWantGroupNames", organizationId: "" },
       {
         id: 121,
