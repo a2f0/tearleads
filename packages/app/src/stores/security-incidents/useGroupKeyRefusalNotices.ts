@@ -1,15 +1,12 @@
 import type { EngineClient } from "@tearleads/client-sdk";
-import {
-  type GroupKeyRefusal,
-  getGroupKeyRefusals,
-} from "@tearleads/client-sdk/engine-workflows";
-import { useEffect, useState } from "react";
+import type { GroupKeyRefusal } from "@tearleads/client-sdk/engine-workflows";
+import { useEffect, useRef, useState } from "react";
+import { useOptionalEngineSlice } from "../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
-import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import {
   describeGroupKeyRefusalsByIds,
   type GroupKeyRefusalNotice,
@@ -18,20 +15,53 @@ import {
 
 const NO_REFUSALS: ReadonlyArray<GroupKeyRefusal> = [];
 const NO_NOTICES: ReadonlyArray<GroupKeyRefusalNotice> = [];
-const NO_SOURCE: ReturnType<typeof getGroupKeyRefusals> = {
-  getSnapshot: () => NO_REFUSALS,
-  subscribe: () => () => undefined,
-};
+const REFUSAL_SLICE_PARAMS = { incidentLimit: 1, intentLimit: 1 } as const;
 
-/** Follows `source` and names its groups and members. */
+function refusalsEqual(
+  left: ReadonlyArray<GroupKeyRefusal>,
+  right: ReadonlyArray<GroupKeyRefusal>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (
+      !a ||
+      !b ||
+      a.organizationId !== b.organizationId ||
+      a.groupId !== b.groupId ||
+      a.userId !== b.userId ||
+      a.reason !== b.reason
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Keeps the prior array reference while the refusal contents are unchanged. */
+function useStableGroupKeyRefusals(
+  raw: ReadonlyArray<GroupKeyRefusal>,
+): ReadonlyArray<GroupKeyRefusal> {
+  const ref = useRef<ReadonlyArray<GroupKeyRefusal>>(NO_REFUSALS);
+  if (raw.length === 0) {
+    ref.current = NO_REFUSALS;
+  } else if (!refusalsEqual(ref.current, raw)) {
+    ref.current = raw;
+  }
+  return ref.current;
+}
+
+/** Follows `refusals` and names their groups and members from local projections. */
 export function useNamedGroupKeyRefusals(input: {
   readonly client: EngineClient | null;
   readonly logError: (message: string, error: unknown) => void;
-  readonly source: ReturnType<typeof getGroupKeyRefusals>;
+  readonly refusals: ReadonlyArray<GroupKeyRefusal>;
   readonly userId: string | null;
 }): ReadonlyArray<GroupKeyRefusalNotice> {
-  const { client, logError, source, userId } = input;
-  const refusals = useTearleadsExternalStoreSnapshot(source);
+  const { client, logError, userId } = input;
+  const refusals = useStableGroupKeyRefusals(input.refusals);
   // Notices belong to the refusals, client, and user that they were named for.
   const [named, setNamed] = useState<{
     readonly client: EngineClient | null;
@@ -88,10 +118,19 @@ export function useGroupKeyRefusalNotices(): ReadonlyArray<GroupKeyRefusalNotice
   const { logError } = useTearleads();
   const { auth } = useTearleadsRuntime();
   const userId = auth.isAuthenticated ? (auth.userId ?? null) : null;
+  const monitorSlice = useOptionalEngineSlice(
+    "system-monitor",
+    REFUSAL_SLICE_PARAMS,
+    { enabled: userId !== null },
+  );
+  const refusals =
+    userId !== null
+      ? (monitorSlice?.state?.groupKeyRefusals ?? NO_REFUSALS)
+      : NO_REFUSALS;
   return useNamedGroupKeyRefusals({
     client,
     logError,
-    source: client ? getGroupKeyRefusals(client) : NO_SOURCE,
+    refusals,
     userId,
   });
 }

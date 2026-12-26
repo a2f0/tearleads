@@ -34,6 +34,10 @@ use crate::sync_state::{
 
 #[path = "sync_after_restore.rs"]
 mod after_restore;
+#[path = "shared_org_rotation_retry.rs"]
+pub(crate) mod shared_org_rotation_retry;
+
+use shared_org_rotation_retry::SharedOrgRotationRetry;
 
 /// Explicit per-intent completion-time backoff state for recoverable
 /// `container.create` adoption read refusals and for refused moves.
@@ -118,6 +122,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) enrollment_retry: EnrollmentRetry,
     /// Engine-driven personal-organization key rotation retries and stale-key checks.
     pub(crate) personal_org_rotation: PersonalOrgRotationRetry,
+    /// Engine-driven shared-organization key looks and retained group key refusals.
+    pub(crate) shared_org_rotation: SharedOrgRotationRetry,
     /// Reset on logout, so that a fresh sign-in wakes once.
     pub(crate) launch_move_wake: LaunchMoveWakeState,
     /// When unused attachment files are deleted next.
@@ -167,6 +173,7 @@ impl WasmSyncRuntime {
             session_renewal: SessionRenewal::default(),
             enrollment_retry: EnrollmentRetry::Idle,
             personal_org_rotation: PersonalOrgRotationRetry::default(),
+            shared_org_rotation: SharedOrgRotationRetry::default(),
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
@@ -214,6 +221,7 @@ impl WasmSyncRuntime {
         if switched_authenticated_user {
             self.end_enrollment_retry();
             self.end_personal_org_rotation();
+            let _ = self.end_shared_org_rotation();
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();

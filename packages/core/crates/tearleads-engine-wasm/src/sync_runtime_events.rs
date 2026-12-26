@@ -22,6 +22,7 @@ use crate::session_state::SyncHostDeps;
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_runtime::shared_org_rotation_retry::SharedOrgRotationEvent;
 use crate::sync_state::{DriverEvent, IntentReplayWaitState, RootListingRefreshEvent};
 
 /// Both ways to log out call this. Neither fails because of it.
@@ -177,6 +178,15 @@ impl WasmSyncRuntime {
         if rt_effects.outcome == RealtimeOutcomeKind::InitialAcknowledged {
             self.personal_org_rotation
                 .apply(PersonalOrgRotationEvent::LocalCheckWanted);
+            if let Some(user_id) = self.engine.session().map(|s| s.user_id.clone()) {
+                let _ = self.apply_shared_org_rotation_event(
+                    SharedOrgRotationEvent::Connected {
+                        user_id,
+                        now_ms: host.now_ms(),
+                    },
+                    Some(effects),
+                );
+            }
             let mut ack_storage = HostStoragePort::new(host);
             let mut ack_rng = HostRng::new(host);
             self.enqueue_durable_outbound_syncs(&mut ack_storage, &mut ack_rng, false);
@@ -218,6 +228,10 @@ impl WasmSyncRuntime {
             return effects;
         }
         self.engine.on_ws_close(now_ms);
+        let _ = self.apply_shared_org_rotation_event(
+            SharedOrgRotationEvent::Disconnected,
+            Some(&mut effects),
+        );
         if std::mem::take(&mut self.pending_ack_discovery_recovery) {
             let mut storage = HostStoragePort::new(host);
             self.enqueue_durable_discovery_syncs(&mut storage);
@@ -240,6 +254,7 @@ impl WasmSyncRuntime {
         self.session_renewal = SessionRenewal::default();
         self.enrollment_retry = EnrollmentRetry::Idle;
         self.personal_org_rotation = PersonalOrgRotationRetry::default();
+        let _ = self.end_shared_org_rotation();
         self.launch_move_wake = crate::sync_runtime::LaunchMoveWakeState::Pending;
         self.initiator_pairings.clear();
         self.session_root_binding = None;
@@ -277,6 +292,10 @@ impl WasmSyncRuntime {
             .apply(PersonalOrgRotationEvent::RetryNow);
         let mut effects = Vec::new();
         if !online {
+            let _ = self.apply_shared_org_rotation_event(
+                SharedOrgRotationEvent::Disconnected,
+                Some(&mut effects),
+            );
             self.settle_logins_for_offline(host, &mut effects);
             self.settle_removals_for_offline(host, &mut effects);
             self.cancel_inflight_http(host, &mut effects);

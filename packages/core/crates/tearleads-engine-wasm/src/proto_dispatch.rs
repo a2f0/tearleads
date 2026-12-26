@@ -21,14 +21,13 @@ use tearleads_proto::{DecodeError, Message as _};
 use zeroize::Zeroize as _;
 
 use crate::host_bridge::EngineHostCallbacks;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "proto_test_control.rs"]
+pub(crate) mod test_control;
 use crate::session_state::WasmEngineState;
 
 /// Package prefix owned by stateful `tearleads-engine-wasm` Protobuf services.
 pub const ENGINE_METHOD_PREFIX: &str = "tearleads.engine.";
-
-/// Native-only test control RPC adjusting sync lane and refused-move backoff.
-#[cfg(not(target_arch = "wasm32"))]
-const TEST_SET_LANE_BACKOFF_METHOD: &str = "tearleads.engine.v1.EngineTestControl/SetLaneBackoff";
 
 /// Structured error converted into `tearleads.core.v1.ErrorResponse`.
 #[derive(Debug)]
@@ -229,8 +228,8 @@ fn dispatch_decoded_request<H: EngineHostCallbacks>(
     let payload = request.payload.as_slice();
     state.begin_command();
     #[cfg(not(target_arch = "wasm32"))]
-    if method == TEST_SET_LANE_BACKOFF_METHOD {
-        return handle_set_lane_backoff(state, payload);
+    if let Some(resp) = test_control::dispatch_test_control(state, method, payload) {
+        return resp;
     }
     let mut ctx = EngineDispatchCtx { host, state };
     let dispatchers: &[EngineServiceDispatcher<'_, H>] = &[
@@ -274,176 +273,5 @@ fn error_response(code: ErrorCode, message: String) -> RpcResponse {
             code: code.into(),
             message,
         })),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn handle_set_lane_backoff(state: &mut WasmEngineState, payload: &[u8]) -> RpcResponse {
-    if !state.local_seeding_enabled() {
-        return error_response(
-            ErrorCode::InvalidArgument,
-            "[local_seeding_disabled] SetLaneBackoff requires allowLocalSeeding: true".to_owned(),
-        );
-    }
-    let Some((base_slice, max_slice)) = payload.split_at_checked(8) else {
-        return error_response(
-            ErrorCode::InvalidArgument,
-            "SetLaneBackoff payload must be 16 little-endian bytes (base_ms, max_ms)".to_owned(),
-        );
-    };
-    let (Ok(base_bytes), Ok(max_bytes)) = (
-        <[u8; 8]>::try_from(base_slice),
-        <[u8; 8]>::try_from(max_slice),
-    ) else {
-        return error_response(
-            ErrorCode::InvalidArgument,
-            "SetLaneBackoff payload must be 16 little-endian bytes (base_ms, max_ms)".to_owned(),
-        );
-    };
-    let base_ms = u64::from_le_bytes(base_bytes);
-    let max_ms = u64::from_le_bytes(max_bytes);
-    if base_ms == 0 || max_ms < base_ms {
-        return error_response(
-            ErrorCode::InvalidArgument,
-            "SetLaneBackoff requires base_ms >= 1 and max_ms >= base_ms".to_owned(),
-        );
-    }
-    state.set_lane_backoff_ms(base_ms, max_ms);
-    RpcResponse {
-        result: Some(rpc_response::Result::Payload(Vec::new())),
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::*;
-    use tearleads_engine::sync::coordinator::SyncEngineConfig;
-    use tearleads_proto::engine::v1::SyncInitRequest;
-
-    struct DummyHost;
-
-    impl EngineHostCallbacks for DummyHost {
-        fn sql_exec(&self, _request: &[u8]) -> Vec<u8> {
-            Vec::new()
-        }
-        fn blob_op(&self, _request: &[u8]) -> Vec<u8> {
-            Vec::new()
-        }
-        fn now_ms(&self) -> u64 {
-            1_000
-        }
-        fn fill_random(&self, dst: &mut [u8]) -> Result<(), tearleads_client::ports::PortError> {
-            dst.fill(0);
-            Ok(())
-        }
-    }
-
-    fn call_set_backoff(
-        state: &mut WasmEngineState,
-        payload: Vec<u8>,
-    ) -> Result<RpcResponse, String> {
-        let req = RpcRequest {
-            method: TEST_SET_LANE_BACKOFF_METHOD.to_owned(),
-            payload,
-        };
-        let bytes = dispatch_engine_proto_with_state(&DummyHost, state, &req.encode_to_vec());
-        RpcResponse::decode(bytes.as_slice()).map_err(|err| err.to_string())
-    }
-
-    fn encode_bounds(base_ms: u64, max_ms: u64) -> Vec<u8> {
-        [base_ms.to_le_bytes(), max_ms.to_le_bytes()].concat()
-    }
-
-    #[test]
-    fn set_lane_backoff_requires_local_seeding_and_valid_bounds() -> Result<(), String> {
-        let mut uninit = WasmEngineState::new();
-        assert!(matches!(
-            call_set_backoff(&mut uninit, encode_bounds(100, 1_000))?.result,
-            Some(rpc_response::Result::Error(_))
-        ));
-        let mut latched_false = WasmEngineState::new();
-        latched_false
-            .latch_local_seeding_policy(false)
-            .map_err(|(_, m)| m)?;
-        assert!(matches!(
-            call_set_backoff(&mut latched_false, encode_bounds(100, 1_000))?.result,
-            Some(rpc_response::Result::Error(_))
-        ));
-
-        let mut state = WasmEngineState::new();
-        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
-        for bad in [vec![0; 8], encode_bounds(0, 500), encode_bounds(500, 100)] {
-            assert!(matches!(
-                call_set_backoff(&mut state, bad)?.result,
-                Some(rpc_response::Result::Error(_))
-            ));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn set_lane_backoff_applies_across_sync_init_and_refused_moves() -> Result<(), String> {
-        let mut state = WasmEngineState::new();
-        state.latch_local_seeding_policy(true).map_err(|(_, m)| m)?;
-        assert!(matches!(
-            call_set_backoff(&mut state, encode_bounds(100, 1_000))?.result,
-            Some(rpc_response::Result::Payload(_))
-        ));
-
-        let init_req = RpcRequest {
-            method: "tearleads.engine.v1.EngineSyncService/SyncInit".to_owned(),
-            payload: SyncInitRequest {
-                api_origin: "https://api.tearleads.test".to_owned(),
-                app_kind: Some("documents".to_owned()),
-                user_id: "u1".to_owned(),
-                device_id: "d1".to_owned(),
-            }
-            .encode_to_vec(),
-        };
-        let _ = dispatch_engine_proto_with_state(&DummyHost, &mut state, &init_req.encode_to_vec());
-        let rt = state.sync.as_mut().ok_or("sync initialized")?;
-        assert_eq!(rt.engine.scheduler().backoff_bounds(), (100, 1_000));
-        assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_000), 10_100);
-        assert_eq!(rt.record_adoption_retry_backoff("ctr-1", 10_100), 10_300);
-        let move_intent = tearleads_client::repos::intents::LocalIntentRecord {
-            id: "intent-1".to_owned(),
-            lane: tearleads_client::repos::intents::LocalIntentLane::ContainerMove,
-            subject_id: "ctr-move".to_owned(),
-            intent_type: "container.move".to_owned(),
-            local_id: None,
-            source_container_id: None,
-            target_container_id: "target-a".to_owned(),
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: tearleads_client::repos::intents::LocalIntentSyncStatus::Pending,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            hold: tearleads_client::repos::intents::LocalIntentHold::None,
-            created_at: "2026-01-01T00:00:00Z".to_owned(),
-            updated_at: "2026-01-01T00:00:00Z".to_owned(),
-        };
-        assert_eq!(rt.record_refused_move_retry(&move_intent, 20_000), 20_100);
-        assert_eq!(rt.record_refused_move_retry(&move_intent, 20_100), 20_300);
-
-        assert!(matches!(
-            call_set_backoff(&mut state, encode_bounds(50, 250))?.result,
-            Some(rpc_response::Result::Payload(_))
-        ));
-        let rt_after = state.sync.as_ref().ok_or("sync present")?;
-        assert_eq!(rt_after.engine.scheduler().backoff_bounds(), (50, 250));
-        let default_rt = crate::sync_runtime::WasmSyncRuntime::new(SyncEngineConfig {
-            api_origin: "https://api.tearleads.test".to_owned(),
-            app_kind: "documents".to_owned(),
-            user_id: "u1".to_owned(),
-            device_id: "d1".to_owned(),
-        });
-        assert_eq!(
-            default_rt.engine.scheduler().backoff_bounds(),
-            (2_000, 60_000)
-        );
-        Ok(())
     }
 }

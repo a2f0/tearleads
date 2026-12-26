@@ -76,8 +76,51 @@ function toRecords(rows: ReadonlyArray<unknown>): Record<string, unknown>[] {
 const TEST_LANE_BACKOFF_METHOD = new TextEncoder().encode(
   "tearleads.engine.v1.EngineTestControl/SetLaneBackoff",
 );
+const TEST_SHARED_KEY_ROTATION_TIMING_METHOD = new TextEncoder().encode(
+  "tearleads.engine.v1.EngineTestControl/SetSharedKeyRotationTiming",
+);
 const TEST_LANE_BACKOFF_BASE_MS = 100n;
 const TEST_LANE_BACKOFF_MAX_MS = 1_000n;
+
+// Shorten idle shared-org key-rotation timers in opt-in key-rotation scenarios
+// while keeping `repeatMs` long (10 min) so periodic polling cannot mask
+// event-driven triggers.
+export const TEST_SHARED_KEY_ROTATION_TIMING = {
+  afterConnectMs: 50,
+  maxQuietWaitMs: 500,
+  maxRetryMs: 2_000,
+  minIntervalMs: 250,
+  repeatMs: 10 * 60_000,
+} as const;
+
+function callEngineTestControl(
+  host: NativeEngineHost,
+  methodBytes: Uint8Array,
+  methodLabel: string,
+  payload: Uint8Array,
+): void {
+  // Encode tearleads.core.v1.RpcRequest { method = 1, payload = 2 }.
+  const req = new Uint8Array(
+    2 + methodBytes.byteLength + 2 + payload.byteLength,
+  );
+  let pos = 0;
+  req[pos++] = 0x0a;
+  req[pos++] = methodBytes.byteLength;
+  req.set(methodBytes, pos);
+  pos += methodBytes.byteLength;
+  req[pos++] = 0x12;
+  req[pos++] = payload.byteLength;
+  req.set(payload, pos);
+  const resp = host.callRawProto(req);
+  if (resp[0] !== 0x0a) {
+    const detail = new TextDecoder()
+      .decode(resp)
+      .replace(/[^\x20-\x7e]+/gu, " ");
+    throw new Error(
+      `EngineTestControl/${methodLabel} failed${detail.trim() ? `: ${detail.trim()}` : ""}`,
+    );
+  }
+}
 
 function applyTestLaneBackoff(
   host: NativeEngineHost,
@@ -88,35 +131,58 @@ function applyTestLaneBackoff(
   const view = new DataView(payload.buffer);
   view.setBigUint64(0, baseMs, true);
   view.setBigUint64(8, maxMs, true);
-  // Encode tearleads.core.v1.RpcRequest { method = 1, payload = 2 }.
-  const req = new Uint8Array(
-    2 + TEST_LANE_BACKOFF_METHOD.byteLength + 2 + payload.byteLength,
+  callEngineTestControl(
+    host,
+    TEST_LANE_BACKOFF_METHOD,
+    "SetLaneBackoff",
+    payload,
   );
-  let pos = 0;
-  req[pos++] = 0x0a;
-  req[pos++] = TEST_LANE_BACKOFF_METHOD.byteLength;
-  req.set(TEST_LANE_BACKOFF_METHOD, pos);
-  pos += TEST_LANE_BACKOFF_METHOD.byteLength;
-  req[pos++] = 0x12;
-  req[pos++] = payload.byteLength;
-  req.set(payload, pos);
-  const resp = host.callRawProto(req);
-  if (resp[0] !== 0x0a) {
-    const detail = new TextDecoder()
-      .decode(resp)
-      .replace(/[^\x20-\x7e]+/gu, " ");
-    throw new Error(
-      `EngineTestControl/SetLaneBackoff failed${detail.trim() ? `: ${detail.trim()}` : ""}`,
-    );
-  }
+}
+
+function applyTestSharedKeyRotationTiming(host: NativeEngineHost): void {
+  const payload = new Uint8Array(40);
+  const view = new DataView(payload.buffer);
+  view.setBigUint64(
+    0,
+    BigInt(TEST_SHARED_KEY_ROTATION_TIMING.afterConnectMs),
+    true,
+  );
+  view.setBigUint64(
+    8,
+    BigInt(TEST_SHARED_KEY_ROTATION_TIMING.minIntervalMs),
+    true,
+  );
+  view.setBigUint64(
+    16,
+    BigInt(TEST_SHARED_KEY_ROTATION_TIMING.maxRetryMs),
+    true,
+  );
+  view.setBigUint64(
+    24,
+    BigInt(TEST_SHARED_KEY_ROTATION_TIMING.maxQuietWaitMs),
+    true,
+  );
+  view.setBigUint64(32, BigInt(TEST_SHARED_KEY_ROTATION_TIMING.repeatMs), true);
+  callEngineTestControl(
+    host,
+    TEST_SHARED_KEY_ROTATION_TIMING_METHOD,
+    "SetSharedKeyRotationTiming",
+    payload,
+  );
+}
+
+interface NativeTimingOptions {
+  readonly fastKeyRotation?: boolean | undefined;
+  readonly fastLaneBackoff?: boolean | undefined;
 }
 
 function buildNativeEngineOptions(
   identity: DeviceStorageIdentity,
-  fastLaneBackoff: boolean,
+  timing: NativeTimingOptions,
 ) {
   return {
-    allowLocalSeeding: fastLaneBackoff,
+    allowLocalSeeding:
+      timing.fastLaneBackoff === true || timing.fastKeyRotation === true,
     blobEncryption: {
       key: identity.blobKey,
       namespace: identity.databaseId,
@@ -125,17 +191,22 @@ function buildNativeEngineOptions(
   };
 }
 
-function configureOptionalTestLaneBackoff(
+function configureOptionalTestTiming(
   host: NativeEngineHost,
-  fastLaneBackoff: boolean,
+  timing: NativeTimingOptions,
 ): NativeEngineHost {
-  if (!fastLaneBackoff) return host;
+  if (!timing.fastLaneBackoff && !timing.fastKeyRotation) return host;
   try {
-    applyTestLaneBackoff(
-      host,
-      TEST_LANE_BACKOFF_BASE_MS,
-      TEST_LANE_BACKOFF_MAX_MS,
-    );
+    if (timing.fastLaneBackoff) {
+      applyTestLaneBackoff(
+        host,
+        TEST_LANE_BACKOFF_BASE_MS,
+        TEST_LANE_BACKOFF_MAX_MS,
+      );
+    }
+    if (timing.fastKeyRotation) {
+      applyTestSharedKeyRotationTiming(host);
+    }
   } catch (error) {
     host.close();
     throw error;
@@ -148,16 +219,16 @@ function openNativeVaultEngine(
   databaseKey: Uint8Array,
   blobDirectory: string,
   identity: DeviceStorageIdentity,
-  fastLaneBackoff: boolean,
+  timing: NativeTimingOptions,
 ): NativeEngineHost {
-  return configureOptionalTestLaneBackoff(
+  return configureOptionalTestTiming(
     openNativePersistentEngine(
       databaseFile,
       databaseKey,
       blobDirectory,
-      buildNativeEngineOptions(identity, fastLaneBackoff),
+      buildNativeEngineOptions(identity, timing),
     ),
-    fastLaneBackoff,
+    timing,
   );
 }
 
@@ -176,7 +247,7 @@ function openNativeVaultEngine(
  */
 export function createNativeDeviceBacking(
   identity: DeviceStorageIdentity,
-  options?: { readonly fastLaneBackoff?: boolean | undefined },
+  options?: NativeTimingOptions,
 ): DeviceBacking & { readonly directory: string } {
   const root = realpathSync(tmpdir());
   sweepStaleVaults(root);
@@ -275,7 +346,7 @@ export function createNativeDeviceBacking(
         databaseKey,
         blobDirectory,
         identity,
-        options?.fastLaneBackoff === true,
+        options ?? {},
       );
     },
     sql,
@@ -298,7 +369,7 @@ type MemoryBackingState =
  */
 export function createNativeMemoryDeviceBacking(
   identity: DeviceStorageIdentity,
-  options?: { readonly fastLaneBackoff?: boolean | undefined },
+  options?: NativeTimingOptions,
 ): DeviceBacking {
   let state: MemoryBackingState = { status: "idle" };
   const refuseSql = (): never => {
@@ -339,12 +410,10 @@ export function createNativeMemoryDeviceBacking(
           `Cannot reopen in-memory device "${identity.databaseId}"; pass \`persistent: true\` or call \`keepPersistentDeviceBacking\`.`,
         );
       }
-      const fastLaneBackoff = options?.fastLaneBackoff === true;
-      const host = configureOptionalTestLaneBackoff(
-        openNativeMemoryEngine(
-          buildNativeEngineOptions(identity, fastLaneBackoff),
-        ),
-        fastLaneBackoff,
+      const timing = options ?? {};
+      const host = configureOptionalTestTiming(
+        openNativeMemoryEngine(buildNativeEngineOptions(identity, timing)),
+        timing,
       );
       state = { host, status: "open" };
       return {
