@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { HttpResponse, http } from "msw";
+import { HttpResponse } from "msw";
 import {
   createDocumentLinkSetMutationRequest,
   createDocumentLinkSetMutationResponse,
@@ -8,33 +8,21 @@ import {
 import {
   apiBaseUrl,
   type CapturedHttpCall,
-  captureHttpCall,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import { encodeSingleDocumentProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
+import { projectionQueryRoute } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 testApiClient(
   "serves a primed document writer projection without a network fetch",
   async () => {
     const calls: CapturedHttpCall[] = [];
-    server.use(
-      http.post(
-        `${apiBaseUrl}/documents/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(
-            encodeSingleDocumentProjectionBatch(
-              createDocumentWriterProjectionResponse(),
-            ),
-          );
-        },
-      ),
-    );
+    const projection = createDocumentWriterProjectionResponse();
+    server.use(projectionQueryRoute("document", calls, projection));
 
     const client = new ApiClient(apiBaseUrl);
-    const projection = createDocumentWriterProjectionResponse();
 
     // A mutation workflow primes the cache from the response it just authored.
     client.primeDocumentWriterProjection(projection.documentId, projection);
@@ -55,29 +43,15 @@ testApiClient(
   "re-priming after a link mutation avoids the post-link projection fetch",
   async () => {
     const calls: CapturedHttpCall[] = [];
+    const projection = createDocumentWriterProjectionResponse();
     server.use(
-      http.post(
-        `${apiBaseUrl}/documents/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(
-            encodeSingleDocumentProjectionBatch(
-              createDocumentWriterProjectionResponse(),
-            ),
-          );
-        },
-      ),
-      http.post(
-        `${apiBaseUrl}/documents/:documentId/link`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(createDocumentLinkSetMutationResponse());
-        },
+      projectionQueryRoute("document", calls, projection),
+      recordedRoute("post", "/documents/:documentId/link", calls, () =>
+        HttpResponse.json(createDocumentLinkSetMutationResponse()),
       ),
     );
 
     const client = new ApiClient(apiBaseUrl);
-    const projection = createDocumentWriterProjectionResponse();
 
     // linkDocument invalidates the cached projection (its authorizing paths
     // changed); the relink workflow re-primes from the reconstructed

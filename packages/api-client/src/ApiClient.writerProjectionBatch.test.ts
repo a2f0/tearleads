@@ -7,6 +7,7 @@ import {
 import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
+  type CapturedHttpCall,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
@@ -15,10 +16,21 @@ import {
   createDocumentProjectionFixture,
   encodeContainerProjectionBatchForIds,
   encodeSingleContainerProjectionBatch,
+  projectionQueryRoute,
   serveMalformedProjectionBatchWithSingleFallback,
   serveProjectionBatchStatus,
 } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
+
+function createContainerFixturePair(firstId: string, secondId: string) {
+  const first = createContainerProjectionFixture(firstId);
+  const second = createContainerProjectionFixture(secondId);
+  const byId = new Map([
+    [first.containerId, first],
+    [second.containerId, second],
+  ]);
+  return { byId, first, second };
+}
 
 testApiClient(
   "concurrent container projection result reads coalesce onto POST /containers/writer-projections/query and single reads send 1-item POSTs",
@@ -153,12 +165,14 @@ testApiClient(
 testApiClient(
   "queryContainerWriterProjections falls back per target to 1-item POST on shape failure and does not fall back on 404",
   async () => {
-    const c1 = createContainerProjectionFixture("container-fallback-1");
-    const c2 = createContainerProjectionFixture("container-fallback-2");
-    const byId = new Map([
-      [c1.containerId, c1],
-      [c2.containerId, c2],
-    ]);
+    const {
+      byId,
+      first: c1,
+      second: c2,
+    } = createContainerFixturePair(
+      "container-fallback-1",
+      "container-fallback-2",
+    );
     const fallbackIds: string[] = [];
 
     serveMalformedProjectionBatchWithSingleFallback("container", byId, (id) =>
@@ -305,34 +319,28 @@ testApiClient(
   "a projection a verifier refused is read again instead of served from cache",
   async () => {
     const served = createContainerProjectionFixture("refused-c-1");
-    let reads = 0;
-    server.use(
-      http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
-        reads += 1;
-        return HttpResponse.json(encodeSingleContainerProjectionBatch(served));
-      }),
-    );
+    const calls: CapturedHttpCall[] = [];
+    server.use(projectionQueryRoute("container", calls, served));
     const client = new ApiClient(apiBaseUrl);
     const read = () => client.getContainerWriterProjection(served.containerId);
     const first = await read();
     if (!first) throw new Error("projection did not load");
     expect(await read()).toBe(first);
-    expect(reads).toBe(1);
+    expect(calls).toHaveLength(1);
     rejectDecodedProjection(first);
     expect(await read()).toEqual(first);
-    expect(reads).toBe(2);
+    expect(calls).toHaveLength(2);
   },
 );
 
 testApiClient(
   "coalescer falls back per entry to 1-item POST on multi-item shape failure and surfaces 404 without fallback",
   async () => {
-    const c1 = createContainerProjectionFixture("fallback-c-1");
-    const c2 = createContainerProjectionFixture("fallback-c-2");
-    const byId = new Map([
-      [c1.containerId, c1],
-      [c2.containerId, c2],
-    ]);
+    const {
+      byId,
+      first: c1,
+      second: c2,
+    } = createContainerFixturePair("fallback-c-1", "fallback-c-2");
     let singleFallbackCount = 0;
 
     serveProjectionBatchStatus("container", 404, "Not Found", () => {

@@ -3,6 +3,27 @@ import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { shouldRetryAfterSessionExpired } from "./sessionRefresh";
 import { SessionRenewalTracker } from "./sessionRenewal";
 
+type SessionExpiryInput = Parameters<typeof shouldRetryAfterSessionExpired>[0];
+
+function createSessionExpiryInput(
+  overrides: Partial<SessionExpiryInput> & {
+    readonly refreshSession: SessionExpiryInput["refreshSession"];
+  },
+): SessionExpiryInput {
+  return {
+    authToken: "identity-a",
+    body: undefined,
+    code: SESSION_ERROR_CODES.refreshRequired,
+    getCurrentAuthToken: () => "identity-a",
+    isKnownSessionRenewal: () => false,
+    options: {},
+    pendingSessionRenewal: () => null,
+    reportError: () => undefined,
+    responseStatus: 401,
+    ...overrides,
+  };
+}
+
 for (const installed of [false, true]) {
   for (const switchIdentity of [false, true]) {
     test(`concurrent expired requests join one verified renewal: installed=${installed}, switch=${switchIdentity}`, async () => {
@@ -16,24 +37,19 @@ for (const installed of [false, true]) {
       let renewals = 0;
       let pendingJoins = 0;
       let notifications = 0;
-      const input = {
-        authToken: "identity-a",
-        body: undefined,
-        code: SESSION_ERROR_CODES.refreshRequired,
-        responseStatus: 401,
+      const input = createSessionExpiryInput({
         getCurrentAuthToken: () => token,
         isKnownSessionRenewal: (from: string, to: string) =>
           tracker.isKnown(from, to),
-        pendingSessionRenewal: (from: string) => {
-          pendingJoins += 1;
-          return tracker.pending(from);
-        },
         options: {
           onSessionRenewed: () => {
             notifications += 1;
           },
         },
-        reportError: () => undefined,
+        pendingSessionRenewal: (from: string) => {
+          pendingJoins += 1;
+          return tracker.pending(from);
+        },
         refreshSession: () =>
           tracker.renew(async () => {
             renewals += 1;
@@ -43,7 +59,7 @@ for (const installed of [false, true]) {
             // A same-identity handler refuses a switch before token installation.
             return installed || !switchIdentity;
           }),
-      };
+      });
       const first = shouldRetryAfterSessionExpired(input);
       const second = shouldRetryAfterSessionExpired(input);
       expect(renewals).toBe(1);
@@ -70,26 +86,22 @@ test("an aborted request stops waiting for a shared renewal without cancelling i
   const tracker = new SessionRenewalTracker(() => token);
   const release = Promise.withResolvers<void>();
   let renewals = 0;
-  const input = (signal?: AbortSignal) => ({
-    authToken: "identity-a",
-    body: undefined,
-    code: SESSION_ERROR_CODES.refreshRequired,
-    responseStatus: 401,
-    getCurrentAuthToken: () => token,
-    isKnownSessionRenewal: (from: string, to: string) =>
-      tracker.isKnown(from, to),
-    pendingSessionRenewal: (from: string) => tracker.pending(from),
-    options: { signal },
-    reportError: () => undefined,
-    refreshSession: () =>
-      tracker.renew(async () => {
-        renewals += 1;
-        await release.promise;
-        token = "identity-a-renewed";
-        tracker.tokenChanged();
-        return true;
-      }),
-  });
+  const input = (signal?: AbortSignal) =>
+    createSessionExpiryInput({
+      getCurrentAuthToken: () => token,
+      isKnownSessionRenewal: (from: string, to: string) =>
+        tracker.isKnown(from, to),
+      options: { signal },
+      pendingSessionRenewal: (from: string) => tracker.pending(from),
+      refreshSession: () =>
+        tracker.renew(async () => {
+          renewals += 1;
+          await release.promise;
+          token = "identity-a-renewed";
+          tracker.tokenChanged();
+          return true;
+        }),
+    });
   const controller = new AbortController();
   const abandoned = shouldRetryAfterSessionExpired(input(controller.signal));
   const waiting = shouldRetryAfterSessionExpired(input());
@@ -106,21 +118,15 @@ test("an already aborted request starts no renewal", async () => {
   controller.abort();
   let renewals = 0;
   await expect(
-    shouldRetryAfterSessionExpired({
-      authToken: "identity-a",
-      body: undefined,
-      code: SESSION_ERROR_CODES.refreshRequired,
-      responseStatus: 401,
-      getCurrentAuthToken: () => "identity-a",
-      isKnownSessionRenewal: () => false,
-      pendingSessionRenewal: () => null,
-      options: { signal: controller.signal },
-      reportError: () => undefined,
-      refreshSession: () => {
-        renewals += 1;
-        return true;
-      },
-    }),
+    shouldRetryAfterSessionExpired(
+      createSessionExpiryInput({
+        options: { signal: controller.signal },
+        refreshSession: () => {
+          renewals += 1;
+          return true;
+        },
+      }),
+    ),
   ).resolves.toBe(false);
   expect(renewals).toBe(0);
 });
@@ -130,21 +136,15 @@ test("an already aborted request starts no renewal", async () => {
 test("a renewal that aborts its request while starting still ends the wait", async () => {
   const controller = new AbortController();
   const pendingRenewal = Promise.withResolvers<boolean>();
-  const wait = shouldRetryAfterSessionExpired({
-    authToken: "identity-a",
-    body: undefined,
-    code: SESSION_ERROR_CODES.refreshRequired,
-    responseStatus: 401,
-    getCurrentAuthToken: () => "identity-a",
-    isKnownSessionRenewal: () => false,
-    pendingSessionRenewal: () => null,
-    options: { signal: controller.signal },
-    reportError: () => undefined,
-    refreshSession: () => {
-      controller.abort();
-      return pendingRenewal.promise;
-    },
-  });
+  const wait = shouldRetryAfterSessionExpired(
+    createSessionExpiryInput({
+      options: { signal: controller.signal },
+      refreshSession: () => {
+        controller.abort();
+        return pendingRenewal.promise;
+      },
+    }),
+  );
   // Bound the wait: a regression hangs on the never-settled renewal.
   const hang = Promise.withResolvers<"hung">();
   const guard = setTimeout(() => hang.resolve("hung"), 2_000);

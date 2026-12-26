@@ -8,6 +8,10 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  emptyLanePage,
+  stubDeferredPost,
+} from "../test/helpers/client/laneAndProjectionTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 const DOCUMENT_LANE_CONTAINER_ID = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
@@ -24,41 +28,17 @@ const documentLaneRequest = {
 testApiClient(
   "coalesces in-flight container document lanes without caching settled responses",
   async () => {
-    const calls: CapturedHttpCall[] = [];
-    const firstDocumentsRequestStarted = createDeferred<void>();
-    const finishDocumentsRequest = createDeferred<void>();
     const listContainerDocumentLanesResponse = {
-      results: [
-        {
-          laneId: "lane-0",
-          page: {
-            hasMore: false,
-            items: [],
-            nextWatermark: null,
-            tombstones: [],
-          },
-        },
-      ],
+      results: [{ laneId: "lane-0", page: emptyLanePage() }],
     };
-
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/documents/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          if (calls.length === 1) {
-            firstDocumentsRequestStarted.resolve();
-            await finishDocumentsRequest.promise;
-          }
-          return HttpResponse.json(listContainerDocumentLanesResponse);
-        },
-      ),
+    const stub = stubDeferredPost("/containers/documents/query", () =>
+      HttpResponse.json(listContainerDocumentLanesResponse),
     );
 
     const client = new ApiClient(apiBaseUrl);
     const firstDocumentsRequest =
       client.listContainerDocumentLanes(documentLaneRequest);
-    await firstDocumentsRequestStarted.promise;
+    await stub.started;
     const secondDocumentsRequest =
       client.listContainerDocumentLanes(documentLaneRequest);
     const stricter = client.listContainerDocumentLanes({
@@ -81,7 +61,7 @@ testApiClient(
         },
       },
     });
-    finishDocumentsRequest.resolve();
+    stub.finish();
     await Promise.all([stricter, older]);
     await expect(
       Promise.all([firstDocumentsRequest, secondDocumentsRequest]),
@@ -94,7 +74,7 @@ testApiClient(
       client.listContainerDocumentLanes(documentLaneRequest),
     ).resolves.toEqual(listContainerDocumentLanesResponse);
 
-    expect(calls.map((call) => call.method)).toEqual([
+    expect(stub.calls.map((call) => call.method)).toEqual([
       "POST",
       "POST",
       "POST",
@@ -180,17 +160,7 @@ testApiClient(
     server.use(
       http.post(`${apiBaseUrl}/containers/documents/query`, () =>
         HttpResponse.json({
-          results: [
-            {
-              laneId: "unexpected",
-              page: {
-                hasMore: false,
-                items: [],
-                nextWatermark: null,
-                tombstones: [],
-              },
-            },
-          ],
+          results: [{ laneId: "unexpected", page: emptyLanePage() }],
         }),
       ),
     );
@@ -204,12 +174,7 @@ testApiClient(
   },
 );
 
-const emptyPage = {
-  hasMore: false,
-  items: [],
-  nextWatermark: null,
-  tombstones: [],
-};
+const emptyPage = emptyLanePage();
 const emptyHeadsPage = { ...emptyPage, heads: [] };
 const headsOnlyLaneRequest = {
   lanes: documentLaneRequest.lanes.map((lane) => ({
