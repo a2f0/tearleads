@@ -107,7 +107,7 @@ fn verify_projections_batch<H: EngineHostCallbacks>(
         &proj_refs,
         None,
         signers,
-        warmed_chains,
+        Some(warmed_chains),
         now_iso,
     )?;
     let mut unread_signers = Vec::new();

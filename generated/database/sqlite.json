@@ -31,7 +31,8 @@
     "add_device_chain_progress",
     "add_document_create_target_container_ids",
     "add_directory_user_key_epoch",
-    "add_blob_thumbnail_retry_budget"
+    "add_blob_thumbnail_retry_budget",
+    "add_leave_request_check_root_keys"
   ],
   "tables": [
     {

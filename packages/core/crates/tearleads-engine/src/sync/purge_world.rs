@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
-use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
@@ -16,7 +15,7 @@ use tearleads_client::repos::identity_pins::{
     upsert_trusted_user_identity_pin,
 };
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin_roster_vouching_fixtures::{

@@ -47,8 +47,7 @@ impl std::fmt::Debug for OrgTrustScope<'_> {
     }
 }
 
-/// Inserts a verified [`SyncedUserDeviceChain`] and its latest encryption target
-/// into one trust scope (global or per-organization).
+/// Inserts a verified [`SyncedUserDeviceChain`] and its latest encryption target.
 #[inline(never)]
 pub(super) fn insert_synced_chain_into(
     histories: &mut StringMap<TrustedUserChainHistory>,
@@ -185,40 +184,46 @@ impl DefaultSyncLaneExecutor {
         verified_root_signing_fp: &str,
     ) {
         self.clear_org_observed_user(user_id);
-        let mut aliased = Vec::new();
-        for scope in self.org_user_trust.values_mut_unordered() {
-            for (id, _) in &scope.signer_public_keys {
-                if id.writer_user_id != user_id
+        let aliased: Vec<String> = self
+            .org_user_trust
+            .values_mut_unordered()
+            .flat_map(|s| s.signer_public_keys.iter())
+            .filter(|(id, _)| {
+                id.writer_user_id != user_id
                     && id.writer_key_fingerprint == verified_root_signing_fp
-                {
-                    aliased.push(id.writer_user_id.clone());
-                }
-            }
-        }
+            })
+            .map(|(id, _)| id.writer_user_id.clone())
+            .collect();
         for other in aliased {
             self.clear_org_observed_user(&other);
         }
-        if self.signer_public_keys.iter().any(|(id, _)| {
-            id.writer_user_id == user_id
-                && id.writer_device_id == "root"
-                && id.writer_key_fingerprint != verified_root_signing_fp
-        }) {
-            let _ = evict_user_from_maps(
+        let global_evict: Vec<String> = self
+            .signer_public_keys
+            .iter()
+            .filter(|(id, _)| {
+                id.writer_device_id == "root"
+                    && (id.writer_user_id == user_id)
+                        != (id.writer_key_fingerprint == verified_root_signing_fp)
+            })
+            .map(|(id, _)| id.writer_user_id.clone())
+            .collect();
+        for uid in global_evict {
+            if evict_user_from_maps(
                 &mut self.signer_public_keys,
                 &mut self.trusted_chain_histories,
                 &mut self.trusted_user_chains,
                 &mut self.user_targets,
-                user_id,
-            );
-            self.change_asked_people(AskedPeopleEvent::ClearUser(user_id.to_owned()));
+                &uid,
+            ) {
+                self.change_asked_people(AskedPeopleEvent::ClearUser(uid));
+            }
         }
     }
 
-    /// Registers an organization-scoped observed signer key that stays isolated
-    /// to `organization_id` unless superseded by a global pin.
+    /// Registers an org-scoped observed signer key (overridden by global pins).
     ///
     /// # Errors
-    /// Returns [`SyncError::Crypto`] if `public_key` disagrees with `identity.writer_key_fingerprint`.
+    /// Returns [`SyncError::Crypto`] on fingerprint mismatch.
     #[inline(never)]
     pub fn register_org_trusted_signer_key(
         &mut self,
@@ -243,11 +248,10 @@ impl DefaultSyncLaneExecutor {
         Ok(())
     }
 
-    /// Registers a verified device chain for an organization-scoped observed pin,
-    /// isolating its signing keys, history, and encryption target to `organization_id`.
+    /// Registers a verified device chain for an org-scoped observed pin.
     ///
     /// # Errors
-    /// Returns [`SyncError`] if keys mismatch or the chain rolls back / equivocates.
+    /// Returns [`SyncError`] on key mismatch, rollback, or equivocation.
     #[inline(never)]
     pub fn register_org_synced_user_chain(
         &mut self,
@@ -271,8 +275,7 @@ impl DefaultSyncLaneExecutor {
         )
     }
 
-    /// Effective writer/policy signing keys for `organization_id`, with global
-    /// verified keys taking precedence over organization-observed keys per user.
+    /// Effective writer/policy signing keys for `organization_id` (global wins).
     #[inline(never)]
     #[must_use]
     pub fn signers_for_org(&self, organization_id: Option<&str>) -> Cow<'_, WriterKeyMap> {
@@ -332,8 +335,7 @@ impl DefaultSyncLaneExecutor {
         })
     }
 
-    /// Effective verified device-chain histories for `organization_id`, with
-    /// global verified histories taking precedence per user.
+    /// Effective verified device-chain histories for `organization_id` (global wins).
     #[must_use]
     pub fn chain_histories_for_org(
         &self,
@@ -366,10 +368,11 @@ impl DefaultSyncLaneExecutor {
         &self,
         organization_id: Option<&str>,
     ) -> Cow<'_, StringMap<UserDeviceChain>> {
-        let org = self
-            .org_scope(organization_id)
-            .map(|s| &s.trusted_user_chains);
-        Self::merge_org_map(&self.trusted_user_chains, org)
+        Self::merge_org_map(
+            &self.trusted_user_chains,
+            self.org_scope(organization_id)
+                .map(|s| &s.trusted_user_chains),
+        )
     }
 
     /// Effective user encryption target for `user_id` inside `organization_id`.
@@ -393,8 +396,10 @@ impl DefaultSyncLaneExecutor {
         &self,
         organization_id: Option<&str>,
     ) -> Cow<'_, StringMap<UserEncryptionTarget>> {
-        let org = self.org_scope(organization_id).map(|s| &s.user_targets);
-        Self::merge_org_map(&self.user_targets, org)
+        Self::merge_org_map(
+            &self.user_targets,
+            self.org_scope(organization_id).map(|s| &s.user_targets),
+        )
     }
 
     /// Snapshots all effective user trust maps for `organization_id`.
@@ -408,8 +413,7 @@ impl DefaultSyncLaneExecutor {
         }
     }
 
-    /// Runs `f` with an organization-scoped [`ContainerMutationContext`] and
-    /// mutable access to `known_container_keks` without cloning cached keys.
+    /// Runs `f` with an org-scoped [`ContainerMutationContext`] and mutable cached KEKs.
     pub(in crate::sync) fn with_org_mutation_context<T>(
         &mut self,
         author: &ContainerMutationAuthor,
@@ -435,8 +439,7 @@ impl DefaultSyncLaneExecutor {
         result
     }
 
-    /// Drops any kept key-look chains behind `reasons` or this session's
-    /// effective chains for `organization_id`.
+    /// Drops kept key-look chains behind `reasons` or `organization_id`'s effective chains.
     #[inline(never)]
     pub fn evict_stale_key_look_chains_for_org(
         &mut self,
@@ -459,30 +462,25 @@ impl DefaultSyncLaneExecutor {
                 if self.trusted_chain_histories.contains_key(uid) {
                     continue;
                 }
+                let cur_h = cur.trusted_chain_histories.get(uid);
                 if let Some(prev_chain) = prev_scope.trusted_user_chains.get(uid) {
-                    let newer = cur
-                        .trusted_chain_histories
-                        .get(uid)
-                        .is_some_and(|c| c.head_version() > hist.head_version());
-                    if !newer {
-                        let _ = cur
-                            .trusted_chain_histories
-                            .insert(uid.clone(), hist.clone());
-                        let _ = cur
-                            .trusted_user_chains
-                            .insert(uid.clone(), prev_chain.clone());
-                        if let Some(k) = prev_scope.user_targets.get(uid)
-                            && cur
-                                .user_targets
-                                .get(uid)
-                                .is_none_or(|o| o.user_key_epoch < k.user_key_epoch)
-                        {
-                            let _ = cur.user_targets.insert(uid.clone(), k.clone());
-                        }
+                    if cur_h.is_some_and(|c| c.head_version() > hist.head_version()) {
+                        continue;
                     }
-                } else if !cur.trusted_chain_histories.contains_key(uid) {
-                    let _ = cur
-                        .trusted_chain_histories
+                    cur.trusted_chain_histories
+                        .insert(uid.clone(), hist.clone());
+                    cur.trusted_user_chains
+                        .insert(uid.clone(), prev_chain.clone());
+                    if let Some(k) = prev_scope.user_targets.get(uid)
+                        && cur
+                            .user_targets
+                            .get(uid)
+                            .is_none_or(|o| o.user_key_epoch < k.user_key_epoch)
+                    {
+                        cur.user_targets.insert(uid.clone(), k.clone());
+                    }
+                } else if cur_h.is_none() {
+                    cur.trusted_chain_histories
                         .insert(uid.clone(), hist.clone());
                 }
             }
@@ -492,7 +490,7 @@ impl DefaultSyncLaneExecutor {
                     .contains_key(&id.writer_user_id)
                     && !cur.signer_public_keys.contains_key(id)
                 {
-                    let _ = cur.signer_public_keys.insert(id.clone(), pk.clone());
+                    cur.signer_public_keys.insert(id.clone(), pk.clone());
                 }
             }
         }

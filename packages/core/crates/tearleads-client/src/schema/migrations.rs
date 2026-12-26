@@ -291,7 +291,7 @@ pub fn assert_restorable_local_schema_ledger(rows: &[SqlRow]) -> Result<(), Sche
     Ok(())
 }
 
-/// Migrates `storage` to [`super::LOCAL_SCHEMA_LATEST_VERSION`] (`30`) using
+/// Migrates `storage` to [`super::LOCAL_SCHEMA_LATEST_VERSION`] (`31`) using
 /// the canonical append-only migrations list.
 ///
 /// # Errors
@@ -342,6 +342,19 @@ where
     S: StoragePort + ?Sized,
     V: FnOnce(&mut S) -> Result<(), SchemaError>,
 {
+    let mut verify_once = Some(verify);
+    migrate_local_schema_subset_dyn(storage, specs, now_ms, &mut |tx| {
+        verify_once.take().map_or(Ok(()), |f| f(tx))
+    })
+}
+
+#[inline(never)]
+fn migrate_local_schema_subset_dyn<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    specs: &[LocalMigrationSpec],
+    now_ms: i64,
+    verify: &mut dyn FnMut(&mut S) -> Result<(), SchemaError>,
+) -> Result<LocalSchemaState, SchemaError> {
     let declared: Vec<(f64, &str)> = specs
         .iter()
         .map(|spec| (f64::from(spec.version), spec.name))

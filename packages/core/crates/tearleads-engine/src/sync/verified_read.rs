@@ -74,12 +74,39 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let mut output: Option<M::Output> = None;
+    run_verified_read_loop(storage, client, &mut |tx, origin, incoming| match step
+        .step(tx, origin, now_iso, incoming)?
+    {
+        VerifiedReadProgress::Get(path) => Ok(Some(path)),
+        VerifiedReadProgress::Done(val) => {
+            output = Some(val);
+            Ok(None)
+        }
+    })?;
+    output.ok_or_else(|| SyncError::protocol("verified read exited without output"))
+}
+
+type VerifiedReadStepFn<'a, S> = dyn FnMut(&mut S, &str, Option<Result<Value, SyncError>>) -> Result<Option<String>, SyncError>
+    + 'a;
+
+#[inline(never)]
+fn run_verified_read_loop<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    step: &mut VerifiedReadStepFn<'_, S>,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let api_origin = client.api_origin().to_owned();
     let mut incoming = None;
     loop {
-        match step.step(storage, &api_origin, now_iso, incoming.take())? {
-            VerifiedReadProgress::Get(path) => incoming = Some(client.get_json(&path, true)),
-            VerifiedReadProgress::Done(output) => return Ok(output),
+        match step(storage, &api_origin, incoming.take())? {
+            Some(path) => incoming = Some(client.get_json(&path, true)),
+            None => return Ok(()),
         }
     }
 }

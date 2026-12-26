@@ -87,3 +87,30 @@ pub(super) fn step_30_add_blob_thumbnail_retry_budget<S: StoragePort + ?Sized>(
     )?;
     add_column_if_missing(storage, "blob_thumbnails", "next_retry_at_ms", "INTEGER")
 }
+
+pub(super) fn step_31_add_leave_request_check_root_keys<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    if !has_table(storage, "organization_leave_request_checks")? {
+        return Ok(());
+    }
+    add_column_if_missing(
+        storage,
+        "organization_leave_request_checks",
+        "root_signing_key_fingerprint",
+        "TEXT",
+    )?;
+    add_column_if_missing(
+        storage,
+        "organization_leave_request_checks",
+        "root_recovery_key_fingerprint",
+        "TEXT",
+    )?;
+    // Pre-v31 device-chain checks lack root-key fingerprints and must be re-checked.
+    exec_plain(
+        storage,
+        r#"DELETE FROM "organization_leave_request_checks"
+           WHERE "device_chain_version" IS NOT NULL
+             AND ("root_signing_key_fingerprint" IS NULL OR "root_recovery_key_fingerprint" IS NULL)"#,
+    )
+}

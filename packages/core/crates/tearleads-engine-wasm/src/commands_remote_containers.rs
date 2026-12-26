@@ -191,7 +191,7 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
         &[folder],
         None,
         &mut signers,
-        &mut warmed_chains,
+        Some(&mut warmed_chains),
         now_iso,
     )?;
     for (scope_org, root_sig, synced) in &warmed_chains {

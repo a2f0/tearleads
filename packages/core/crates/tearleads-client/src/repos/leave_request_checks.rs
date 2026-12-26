@@ -11,11 +11,13 @@ pub(super) const CURRENT_CHECK_SQL: &str = concat!(
     r#"JOIN "organization_read_model_state" s ON s.organization_id = c.organization_id "#,
     "WHERE c.organization_id = u.organization_id AND c.user_id = u.user_id ",
     "AND c.request = u.leave_request AND c.members_state_hash = s.member_group_state_hash ",
+    "AND (c.device_chain_version IS NULL OR (",
+    "c.root_signing_key_fingerprint IS NOT NULL AND c.root_recovery_key_fingerprint IS NOT NULL ",
     r#"AND NOT EXISTS (SELECT 1 FROM "user_device_chain_checkpoints" k "#,
     "WHERE k.identity_trust_domain = c.identity_trust_domain AND k.user_id = c.user_id ",
     "AND k.root_signing_key_fingerprint = c.root_signing_key_fingerprint ",
     "AND k.root_recovery_key_fingerprint = c.root_recovery_key_fingerprint ",
-    "AND k.version > c.device_chain_version)",
+    "AND k.version > c.device_chain_version)))",
 );
 
 /// A leave request as the directory holds it, not checked yet.

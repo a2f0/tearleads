@@ -96,6 +96,21 @@ where
         now_iso: &str,
         mut change: impl FnMut(&mut Self, &Value) -> Result<T, SyncError>,
     ) -> Result<T, SyncError> {
+        let mut output: Option<T> = None;
+        self.change_current_folder_loop(container_id, now_iso, &mut |ports, folder| {
+            output = Some(change(ports, folder)?);
+            Ok(())
+        })?;
+        output.ok_or_else(|| SyncError::protocol("folder change loop exited without output"))
+    }
+
+    #[inline(never)]
+    fn change_current_folder_loop(
+        &mut self,
+        container_id: &str,
+        now_iso: &str,
+        change: &mut dyn FnMut(&mut Self, &Value) -> Result<(), SyncError>,
+    ) -> Result<(), SyncError> {
         let mut conflicts = 0;
         loop {
             let mut reads = super::step_recipient_refresh::RecipientReads::default();
@@ -106,7 +121,7 @@ where
                 };
                 let org_id = projection_org_id(&folder).map(str::to_owned);
                 match change(self, &folder) {
-                    Ok(val) => break Ok(val),
+                    Ok(()) => break Ok(()),
                     Err(err) => {
                         if !self.refresh_named_by_in(
                             org_id.as_deref(),

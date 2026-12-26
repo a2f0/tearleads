@@ -22,10 +22,10 @@ use super::{SyncError, WriterKeyMap};
 /// device signer appears in `projections` and is not yet present in `signers`,
 /// or for those in `only` if the caller trusts nobody else's signature.
 ///
-/// Performs zero I/O when every cited device signer is already known. Any newly
-/// synced `(root_signing_public_key, SyncedUserDeviceChain)` pairs are appended
-/// to `warmed_chains` so callers running under a replay-tape HTTP port can
-/// register them on the live executor only after the whole command succeeds.
+/// Performs zero I/O when every cited device signer is already known. Callers
+/// needing the warmed chains (with their org scopes) to register on a live
+/// executor after a replay-tape command succeeds should call
+/// [`warm_missing_projection_device_signers_for_org`].
 ///
 /// # Errors
 /// Propagates storage, HTTP transport/replay-pause, keying, rollback,
@@ -39,7 +39,6 @@ pub fn warm_missing_projection_device_signers<S, H, K>(
     projections: &[&Value],
     only: Option<&StringSet>,
     signers: &mut WriterKeyMap,
-    warmed_chains: &mut Vec<(Vec<u8>, SyncedUserDeviceChain)>,
     now_iso: &str,
 ) -> Result<(), SyncError>
 where
@@ -47,7 +46,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut scoped = Vec::new();
     let org_id = projections.iter().find_map(|p| projection_org_id(p));
     warm_missing_projection_device_signers_for_org(
         storage,
@@ -56,18 +54,19 @@ where
         projections,
         only,
         signers,
-        &mut scoped,
+        None,
         now_iso,
-    )?;
-    for (_, root_sig, synced) in scoped {
-        warmed_chains.push((root_sig, synced));
-    }
-    Ok(())
+    )
 }
+
+/// One warmed peer device chain alongside its optional organization pin scope
+/// (`None` for a global pin, `Some(organization_id)` for an org-observed pin).
+pub type WarmedScopedChain = (Option<String>, Vec<u8>, SyncedUserDeviceChain);
 
 /// Like [`warm_missing_projection_device_signers`], honoring organization-scoped
 /// observed pins for `organization_id` and recording each warmed chain's scope
-/// (`None` for a global pin, `Some(organization_id)` for an org-observed pin).
+/// (`None` for a global pin, `Some(organization_id)` for an org-observed pin) in
+/// `warmed_chains` when supplied.
 ///
 /// # Errors
 /// As for [`warm_missing_projection_device_signers`].
@@ -79,7 +78,7 @@ pub fn warm_missing_projection_device_signers_for_org<S, H, K>(
     projections: &[&Value],
     only: Option<&StringSet>,
     signers: &mut WriterKeyMap,
-    warmed_chains: &mut Vec<(Option<String>, Vec<u8>, SyncedUserDeviceChain)>,
+    mut warmed_chains: Option<&mut Vec<WarmedScopedChain>>,
     now_iso: &str,
 ) -> Result<(), SyncError>
 where
@@ -131,7 +130,9 @@ where
             Err(err) => return Err(err),
         };
         register_synced_chain_signers(&mut scratch_histories, signers, &root_sig, &synced)?;
-        warmed_chains.push((scope_org, root_sig, synced));
+        if let Some(out) = warmed_chains.as_deref_mut() {
+            out.push((scope_org, root_sig, synced));
+        }
     }
     Ok(())
 }

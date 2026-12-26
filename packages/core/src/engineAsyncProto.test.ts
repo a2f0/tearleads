@@ -46,7 +46,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
       );
 
       expect((await asyncHost.version()).tableCount).toBe(90);
-      expect((await asyncHost.migrateSchema()).schemaVersion).toBe(30);
+      expect((await asyncHost.migrateSchema()).schemaVersion).toBe(31);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,
       );

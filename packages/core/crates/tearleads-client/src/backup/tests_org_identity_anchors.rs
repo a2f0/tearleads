@@ -178,3 +178,54 @@ fn org_observed_pins_isolate_orgs_enforce_same_org_immutability_and_yield_to_ver
         merge_organization_observed_identity_pins(None, Some(&org_evil), Some(&alice_obs)).is_err()
     );
 }
+
+#[test]
+fn verified_local_global_pin_skips_stale_backup_observed_global_pins() {
+    let fp_real = "a".repeat(64);
+    let fp_fake = "b".repeat(64);
+    let fp_enc = "c".repeat(64);
+    let global_tbl = |user: &str, pk: &str, fp: &str, prov: &str| {
+        make_table(
+            "trusted_user_identity_pins",
+            GLOBAL_PIN_COLS,
+            vec![global_pin_row(user, pk, fp, &fp_enc, prov)],
+        )
+    };
+
+    let local_bob_link = global_tbl("bob", "pk-real", &fp_real, "link");
+    let local_alice_self = global_tbl("alice", "pk-real", &fp_real, "self");
+    let backup_fake_bob_obs = global_tbl("bob", "pk-fake", &fp_fake, "observed");
+
+    // 1. Same user: older backup holds false global `observed` pin, local holds `link`.
+    let merged_same =
+        merge_trusted_identity_pins(Some(&local_bob_link), Some(&backup_fake_bob_obs))
+            .unwrap()
+            .unwrap();
+    assert_eq!(merged_same.rows.len(), 1);
+    assert_eq!(
+        merged_same.rows[0].get("signing_key_fingerprint"),
+        Some(&str_val(&fp_real))
+    );
+    assert_eq!(
+        merged_same.rows[0].get("provenance"),
+        Some(&str_val("link"))
+    );
+
+    // 2. Cross-user key uniqueness: older backup's `observed` alias for Alice's verified key.
+    let backup_eve_obs = global_tbl("eve", "pk-real", &fp_real, "observed");
+    let merged_cross = merge_trusted_identity_pins(Some(&local_alice_self), Some(&backup_eve_obs))
+        .unwrap()
+        .unwrap();
+    assert_eq!(merged_cross.rows.len(), 1);
+    assert_eq!(merged_cross.rows[0].get("user_id"), Some(&str_val("alice")));
+
+    // 3. Negative controls: backup `link` conflicts and local `observed` conflicts stay refused.
+    let backup_fake_bob_link = global_tbl("bob", "pk-fake", &fp_fake, "link");
+    let backup_eve_link = global_tbl("eve", "pk-real", &fp_real, "link");
+    let local_bob_obs = global_tbl("bob", "pk-real", &fp_real, "observed");
+    assert!(
+        merge_trusted_identity_pins(Some(&local_bob_link), Some(&backup_fake_bob_link)).is_err()
+    );
+    assert!(merge_trusted_identity_pins(Some(&local_alice_self), Some(&backup_eve_link)).is_err());
+    assert!(merge_trusted_identity_pins(Some(&local_bob_obs), Some(&backup_fake_bob_obs)).is_err());
+}

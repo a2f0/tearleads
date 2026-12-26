@@ -54,7 +54,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       if (!openResp.ok || openResp.payload.kind !== "opened") {
         throw new Error("expected opened payload");
       }
-      expect(openResp.payload.version.schemaVersion).toBe(30);
+      expect(openResp.payload.version.schemaVersion).toBe(31);
       expect(openResp.payload.version.tableCount).toBe(90);
 
       const migResp = await worker.send({ method: "migrateSchema" });

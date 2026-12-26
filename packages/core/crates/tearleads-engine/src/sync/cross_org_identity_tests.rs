@@ -359,3 +359,125 @@ fn injected_document_manifest_on_container_cannot_select_evil_org_signers() {
         "ORG must never pin Fake Dana via an injected documentManifest"
     );
 }
+
+fn synced_chain_at(
+    user_id: &str,
+    root_sign_pk: &[u8],
+    head_version: u32,
+    fill: u8,
+) -> crate::sync::device_chain::SyncedUserDeviceChain {
+    use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
+    use tearleads_core::keying::device::progress::{ChainAdvance, UserDeviceChain};
+    let root_sig_fp = hex_lower(&sha256_bytes(root_sign_pk));
+    let state_hashes: Vec<[u8; 32]> = (0..head_version)
+        .map(|i| [fill.wrapping_add(u8::try_from(i).unwrap()); 32])
+        .collect();
+    let head_hash = hex_lower(state_hashes.last().unwrap());
+    crate::sync::device_chain::SyncedUserDeviceChain {
+        chain: UserDeviceChain {
+            user_id: user_id.to_owned(),
+            root_signing_key_fingerprint: root_sig_fp.clone(),
+            root_recovery_key_fingerprint: "b".repeat(64),
+            head_version: f64::from(head_version),
+            head_key_epoch: 1.0,
+            head_user_encryption_key_fingerprint: "c".repeat(64),
+            head_state_hash: Some(head_hash.clone()),
+            devices: Vec::new(),
+            key_epoch_fingerprints: vec!["c".repeat(64)],
+        },
+        advance: ChainAdvance {
+            state_hashes,
+            ..ChainAdvance::default()
+        },
+        checkpoint: UserDeviceChainCheckpoint {
+            identity_trust_domain: ORIGIN.to_owned(),
+            user_id: user_id.to_owned(),
+            root_signing_key_fingerprint: root_sig_fp,
+            root_recovery_key_fingerprint: "b".repeat(64),
+            version: i64::from(head_version),
+            state_hash: head_hash,
+            updated_at: SIGNED_AT.to_owned(),
+        },
+    }
+}
+
+/// Verifies `carry_over_org_user_trust_from`:
+/// 1. One org's signers and chains stay isolated from other orgs and global scope.
+/// 2. Global trust already on the replacement executor overrides org-scoped trust.
+/// 3. An older org-scoped chain in `prev` never replaces a newer one in `next`,
+///    while a newer one in `prev` replaces an older one in `next`.
+#[test]
+fn carry_over_org_user_trust_isolates_orgs_honors_global_and_preserves_newer_chains() {
+    let [real_dana, fake_dana] = two_danas(ORG);
+    let dana_id = real_dana.id().to_owned();
+    let bob_id = "user-bob";
+
+    let mut prev = Here::new();
+    let mut next = Here::new();
+
+    let evil_v1 = synced_chain_at(&dana_id, &fake_dana.who.root_sign_pk, 1, 0x11);
+    let evil_v2 = synced_chain_at(&dana_id, &fake_dana.who.root_sign_pk, 2, 0x22);
+    let good_v1 = synced_chain_at(&dana_id, &real_dana.who.root_sign_pk, 1, 0x33);
+    let bob_v1 = synced_chain_at(bob_id, &real_dana.who.root_sign_pk, 1, 0x44);
+    let bob_v2 = synced_chain_at(bob_id, &real_dana.who.root_sign_pk, 2, 0x55);
+
+    // Prev holds Fake Dana at v1 in ORG_EVIL, Real Dana at v1 in ORG, and Bob at v2 in ORG.
+    prev.lane
+        .register_org_synced_user_chain(ORG_EVIL, &fake_dana.who.root_sign_pk, &evil_v1)
+        .unwrap();
+    prev.lane
+        .register_org_synced_user_chain(ORG, &real_dana.who.root_sign_pk, &good_v1)
+        .unwrap();
+    prev.lane
+        .register_org_synced_user_chain(ORG, &real_dana.who.root_sign_pk, &bob_v2)
+        .unwrap();
+
+    // Next already has a NEWER v2 chain for Dana in ORG_EVIL, an OLDER v1 chain for Bob in ORG,
+    // and a GLOBAL verified chain for "user-global".
+    next.lane
+        .register_org_synced_user_chain(ORG_EVIL, &fake_dana.who.root_sign_pk, &evil_v2)
+        .unwrap();
+    next.lane
+        .register_org_synced_user_chain(ORG, &real_dana.who.root_sign_pk, &bob_v1)
+        .unwrap();
+    let global_evil = synced_chain_at("user-global", &fake_dana.who.root_sign_pk, 1, 0x66);
+    let global_real = synced_chain_at("user-global", &real_dana.who.root_sign_pk, 1, 0x77);
+    prev.lane
+        .register_org_synced_user_chain(ORG_EVIL, &fake_dana.who.root_sign_pk, &global_evil)
+        .unwrap();
+    next.lane
+        .register_synced_user_chain(&real_dana.who.root_sign_pk, &global_real)
+        .unwrap();
+
+    next.lane.carry_over_org_user_trust_from(&prev.lane);
+
+    // 1. Isolation & 2. Global trust precedence.
+    let evil_fp = hex_lower(&sha256_bytes(&fake_dana.who.root_sign_pk));
+    let real_fp = hex_lower(&sha256_bytes(&real_dana.who.root_sign_pk));
+    let has_signer = |org: Option<&str>, uid: &str, fp: Option<&str>| {
+        next.lane.signers_for_org(org).iter().any(|(id, _)| {
+            id.writer_user_id == uid && fp.is_none_or(|f| id.writer_key_fingerprint == f)
+        })
+    };
+    assert!(has_signer(Some(ORG), &dana_id, Some(&real_fp)));
+    assert!(!has_signer(Some(ORG), &dana_id, Some(&evil_fp)));
+    assert!(!has_signer(None, &dana_id, None));
+    assert!(has_signer(Some(ORG_EVIL), "user-global", Some(&real_fp)));
+    assert!(!has_signer(Some(ORG_EVIL), "user-global", Some(&evil_fp)));
+
+    // 3. Monotonicity: ORG_EVIL keeps newer v2 over prev's older v1; ORG upgrades v1 -> v2 for Bob.
+    assert_eq!(
+        next.lane
+            .trusted_user_chain_for_org(Some(ORG_EVIL), &dana_id)
+            .unwrap()
+            .head_version,
+        2.0
+    );
+    assert_eq!(
+        next.lane
+            .trusted_user_chain_for_org(Some(ORG), bob_id)
+            .unwrap()
+            .head_version,
+        2.0
+    );
+}

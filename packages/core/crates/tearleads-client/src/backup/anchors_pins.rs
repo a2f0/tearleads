@@ -1,7 +1,7 @@
 //! Monotonic security-anchor restore merges for trusted identity pins,
 //! organization founders, and principal grant retirements.
 
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::BackupError;
 use super::table::{
@@ -171,16 +171,13 @@ fn bind_unique_signing_key(
     Ok(())
 }
 
-/// Merges `trusted_user_identity_pins` tables without changing pinned keys,
-/// enforcing one user per signing key per trust domain.
-///
-/// How a pin was established is what this device did itself: it holds the keys, or it
-/// checked an identity link. A file proves neither, and `self` decides which root
-/// folder is the user's. So a pin keeps its provenance, whatever the file says, and one
-/// that only the file has becomes `observed`.
+/// Merges `trusted_user_identity_pins` without changing pinned keys, enforcing
+/// one user per signing key per trust domain. Provenance stays what this device
+/// established (backup-only rows become `observed`), and a verified local `link`
+/// or `self` pin supersedes a conflicting backup `observed` row for the same user
+/// or signing key.
 ///
 /// # Errors
-///
 /// Returns [`BackupError::Invalid`] on malformed data, identity pin conflict,
 /// or cross-user signing key binding conflict.
 #[inline(never)]
@@ -203,14 +200,32 @@ pub fn merge_trusted_identity_pins(
     };
 
     let mut current_rows = read_rows(current)?;
+    let mut verified_keys = StringSet::new();
+    for row in current_rows.values() {
+        if matches!(col_str(row, "provenance"), "link" | "self") {
+            let _ = verified_keys.insert(format!(
+                "{}\0{}",
+                col_str(row, "identity_trust_domain"),
+                col_str(row, "signing_key_fingerprint")
+            ));
+        }
+    }
     for (key, restored_row) in read_rows(restored)?.into_entries() {
+        let restored_observed = col_str(&restored_row, "provenance") == FROM_A_FILE;
+        let domain = col_str(&restored_row, "identity_trust_domain");
+        let signing_key = col_str(&restored_row, "signing_key_fingerprint");
         if let Some(current_row) = current_rows.get(&key) {
+            if restored_observed && matches!(col_str(current_row, "provenance"), "link" | "self") {
+                continue;
+            }
             ensure_immutable_pin_match(
                 current_row,
                 &restored_row,
                 "Backup conflicts with a trusted identity pin",
             )?;
-        } else {
+        } else if !(restored_observed
+            && verified_keys.contains(&format!("{domain}\0{signing_key}")))
+        {
             let mut row = project_backup_row(&template.columns, &restored_row, None);
             row.set("provenance", BackupSqlValue::String(FROM_A_FILE.to_owned()));
             current_rows.insert(key, row);
@@ -219,9 +234,9 @@ pub fn merge_trusted_identity_pins(
 
     let mut user_by_signing_key: StringMap<String> = StringMap::new();
     for row in current_rows.values() {
-        let domain = require_string(row, "identity_trust_domain", IDENTITY_PIN_LABEL)?;
-        let signing_key = require_hash(row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
-        let user_id = require_string(row, "user_id", IDENTITY_PIN_LABEL)?;
+        let domain = col_str(row, "identity_trust_domain");
+        let signing_key = col_str(row, "signing_key_fingerprint");
+        let user_id = col_str(row, "user_id");
         bind_unique_signing_key(
             &mut user_by_signing_key,
             format!("{domain}\0{signing_key}"),
@@ -371,11 +386,10 @@ pub fn merge_organization_observed_identity_pins(
     }))
 }
 
-/// Monotonically merges `organization_founders` tables: restores may add new
-/// founder pins, never erase or replace an existing one.
+/// Monotonically merges `organization_founders`: restores may add new founder
+/// pins, never erase or replace an existing one.
 ///
 /// # Errors
-///
 /// Returns [`BackupError::Invalid`] on malformed data or founder disagreement.
 pub fn merge_organization_founders(
     current: Option<&BackupTable>,
@@ -425,12 +439,10 @@ pub fn merge_organization_founders(
     }))
 }
 
-/// Monotonically unions `principal_grant_retirements`, preserving the first
-/// local observation when both sides record the same `(organization_id,
-/// container_id)` retirement.
+/// Monotonically unions `principal_grant_retirements`, preserving the first local
+/// observation for each `(organization_id, container_id)` retirement.
 ///
 /// # Errors
-///
 /// Returns [`BackupError::Invalid`] on malformed columns or rows.
 pub fn merge_principal_grant_retirements(
     current: Option<&BackupTable>,

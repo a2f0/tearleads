@@ -161,10 +161,14 @@ impl UnstoredIdentity {
         if pages.links.is_empty() {
             return Ok(());
         }
+        let pin_scope = match self.organization_id.as_ref() {
+            Some(org) => super::device_chain_step::PinScope::Org(org.clone()),
+            None => super::device_chain_step::PinScope::Global,
+        };
         let prep = PreparedDeviceChainSync {
             root_signing_fp: self.pin.signing_key_fingerprint.clone(),
             root_recovery_fp: self.pin.encapsulation_key_fingerprint.clone(),
-            pin_is_global: self.organization_id.is_none(),
+            pin_scope,
             stored_cp: None,
             start_version: 0,
             starting_head_hash: None,

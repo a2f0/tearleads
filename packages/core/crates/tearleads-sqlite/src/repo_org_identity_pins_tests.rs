@@ -220,4 +220,153 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
         upsert_trusted_user_identity_pin(&mut conn, &third_link),
         Err(RepoError::EquivocationDetected { .. })
     ));
+
+    // A checked `Link` evicts another user's stale global `Observed` pin binding the
+    // same signing key, while an `Observed` pin is still refused.
+    let eve_steals_carol_obs = pin(
+        "eve",
+        "carol-real-s",
+        "eve-e",
+        IdentityPinProvenance::Observed,
+    );
+    upsert_trusted_user_identity_pin(&mut conn, &eve_steals_carol_obs).unwrap();
+
+    let carol_obs = pin(
+        "carol",
+        "carol-real-s",
+        "carol-e",
+        IdentityPinProvenance::Observed,
+    );
+    assert!(matches!(
+        upsert_trusted_user_identity_pin(&mut conn, &carol_obs),
+        Err(RepoError::EquivocationDetected { .. })
+    ));
+
+    let carol_link = TrustedUserIdentityPin {
+        provenance: IdentityPinProvenance::Link,
+        ..carol_obs
+    };
+    assert_eq!(
+        upsert_trusted_user_identity_pin(&mut conn, &carol_link).unwrap(),
+        carol_link
+    );
+    assert_eq!(
+        get_trusted_user_identity_pin(&mut conn, DOMAIN, "eve").unwrap(),
+        None
+    );
+    assert_eq!(
+        get_trusted_user_identity_pin(&mut conn, DOMAIN, "carol").unwrap(),
+        Some(carol_link)
+    );
+}
+
+#[test]
+fn step_31_upgrades_v30_leave_request_checks_and_drops_unscoped_device_chain_rows() {
+    use tearleads_client::persistence::migrations::LocalSchemaState;
+    use tearleads_client::ports::{SqlQuery, StoragePort as _};
+    use tearleads_client::repos::leave_request_checks::{
+        LeaveRequestCheck, list_unchecked_leave_requests, load_verified_leave_request,
+        save_leave_request_check,
+    };
+    use tearleads_client::schema::{
+        CANONICAL_LOCAL_SCHEMA_MIGRATIONS, LOCAL_SCHEMA_LATEST_VERSION, ensure_all_client_tables,
+        migrate_local_schema, migrate_local_schema_subset,
+    };
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    let prefix_v30 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..29];
+    assert_eq!(prefix_v30.last().unwrap().version, 30);
+    migrate_local_schema_subset(&mut conn, prefix_v30, 1000, |_| Ok(())).unwrap();
+
+    let exec = |db: &mut NativeSqliteConnection, sql: &str| {
+        let _ = db
+            .exec(&SqlQuery {
+                sql: sql.to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    };
+    // Create v30 shape of organization_leave_request_checks (no root key columns).
+    exec(
+        &mut conn,
+        r#"CREATE TABLE "organization_leave_request_checks" (
+            "organization_id" TEXT NOT NULL,
+            "user_id" TEXT NOT NULL,
+            "request" TEXT NOT NULL,
+            "members_state_hash" TEXT NOT NULL,
+            "identity_trust_domain" TEXT NOT NULL,
+            "device_chain_version" INTEGER,
+            "genuine" INTEGER NOT NULL,
+            PRIMARY KEY ("organization_id", "user_id")
+        )"#,
+    );
+    exec(
+        &mut conn,
+        r#"INSERT INTO "organization_leave_request_checks" VALUES
+           ('org-1', 'u-device', '{"r":1}', 'm-hash', 'https://api.tearleads.test', 1, 1),
+           ('org-1', 'u-root', '{"r":2}', 'm-hash', 'https://api.tearleads.test', NULL, 1)"#,
+    );
+
+    let state = migrate_local_schema(&mut conn, 2000).unwrap();
+    assert!(matches!(
+        state,
+        LocalSchemaState::Behind { version: 30, .. }
+    ));
+    ensure_all_client_tables(&mut conn, 2001).unwrap();
+    assert_eq!(
+        migrate_local_schema(&mut conn, 2002).unwrap(),
+        LocalSchemaState::Current {
+            version: LOCAL_SCHEMA_LATEST_VERSION
+        }
+    );
+
+    // Seed read-model tables and verify queries and saves work against the upgraded table.
+    exec(
+        &mut conn,
+        r#"INSERT INTO "organization_read_model_state"
+           ("organization_id", "cursor", "member_group_id", "member_group_state_hash",
+            "organization_state_hash", "organization_state_version", "organization_key_epoch",
+            "organization_key_fingerprint", "organization_member_count", "updated_at")
+           VALUES ('org-1', 'c1', 'grp-m', 'm-hash', 'o-hash', 1, 1, 'o-fp', 2, '2026-07-01T00:00:00Z')"#,
+    );
+    exec(
+        &mut conn,
+        r#"INSERT INTO "organization_read_model_directory_users"
+           ("organization_id", "user_id", "sort_order", "signing_key_fingerprint",
+            "encapsulation_key_fingerprint", "is_personal_organization_owner",
+            "created_at", "status", "joined_at", "updated_at", "leave_request")
+           VALUES
+           ('org-1', 'u-device', 0, 'fp-sig', 'fp-rec', 0, '2026-07-01T00:00:00Z', 'active', '2026-07-01T00:00:00Z', '2026-07-01T00:00:00Z', '{"r":1}'),
+           ('org-1', 'u-root', 1, 'fp-sig2', 'fp-rec2', 0, '2026-07-01T00:00:00Z', 'active', '2026-07-01T00:00:00Z', '2026-07-01T00:00:00Z', '{"r":2}')"#,
+    );
+
+    // Legacy device-chain check was dropped (so it re-checks); root-signed check survived.
+    let unchecked = list_unchecked_leave_requests(&mut conn, "org-1").unwrap();
+    assert_eq!(unchecked.len(), 1);
+    assert_eq!(unchecked[0].user_id, "u-device");
+    assert_eq!(
+        load_verified_leave_request(&mut conn, "org-1", "u-root").unwrap(),
+        Some(r#"{"r":2}"#.to_owned())
+    );
+
+    // Saving a new scoped check succeeds on the upgraded table.
+    save_leave_request_check(
+        &mut conn,
+        &LeaveRequestCheck {
+            organization_id: "org-1",
+            user_id: "u-device",
+            request: r#"{"r":1}"#,
+            members_state_hash: "m-hash",
+            identity_trust_domain: DOMAIN,
+            root_signing_key_fingerprint: Some("fp-sig"),
+            root_recovery_key_fingerprint: Some("fp-rec"),
+            device_chain_version: Some(1),
+            genuine: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        list_unchecked_leave_requests(&mut conn, "org-1").unwrap(),
+        Vec::new()
+    );
 }

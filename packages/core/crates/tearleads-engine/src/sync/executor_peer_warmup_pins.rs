@@ -15,6 +15,7 @@ use crate::sync::auth::{
     ExpectedUserIdentityFingerprints, verify_and_pin_user_identity_response,
     verify_user_identity_response_unpinned,
 };
+use crate::sync::device_chain_step::PinScope;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::named_identity::root_signers;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
@@ -22,28 +23,28 @@ use crate::sync::step_projection_checkpoints::record_keying_security_incident;
 use crate::sync::vouched_users::of_devices;
 
 /// Resolves an already-stored pin for `(api_origin, organization_id, user_id)`
-/// alongside whether it came from global `trusted_user_identity_pins`.
+/// alongside its [`PinScope`].
 #[inline(never)]
 pub(super) fn lookup_stored_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     organization_id: Option<&str>,
     user_id: &str,
-) -> Result<Option<(TrustedUserIdentityPin, bool)>, SyncError> {
+) -> Result<Option<(TrustedUserIdentityPin, PinScope)>, SyncError> {
     if let Some(pin) = get_trusted_user_identity_pin(storage, api_origin, user_id)? {
-        return Ok(Some((pin, true)));
+        return Ok(Some((pin, PinScope::Global)));
     }
     if let Some(org_id) = organization_id.filter(|id| !id.is_empty())
         && let Some(pin) = get_org_observed_identity_pin(storage, api_origin, org_id, user_id)?
     {
-        return Ok(Some((pin, false)));
+        return Ok(Some((pin, PinScope::Org(org_id.to_owned()))));
     }
     Ok(None)
 }
 
 /// Verifies and stores a newly fetched `Observed` pin in either
 /// `organization_observed_identity_pins` (when `organization_id` is `Some`) or
-/// `trusted_user_identity_pins` (when `None`), returning `(pin, pin_is_global)`.
+/// `trusted_user_identity_pins` (when `None`), returning `(pin, PinScope)`.
 #[inline(never)]
 pub(super) fn store_fetched_observed_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -52,7 +53,7 @@ pub(super) fn store_fetched_observed_pin<S: StoragePort + ?Sized>(
     user_id: &str,
     response: &Value,
     now_iso: &str,
-) -> Result<(TrustedUserIdentityPin, bool), SyncError> {
+) -> Result<(TrustedUserIdentityPin, PinScope), SyncError> {
     if let Some(org_id) = organization_id.filter(|id| !id.is_empty()) {
         let verified = verify_user_identity_response_unpinned(
             api_origin,
@@ -63,8 +64,12 @@ pub(super) fn store_fetched_observed_pin<S: StoragePort + ?Sized>(
             ExpectedUserIdentityFingerprints::default(),
         )?;
         let stored = upsert_org_observed_identity_pin(storage, org_id, &verified)?;
-        let is_global = get_trusted_user_identity_pin(storage, api_origin, user_id)?.is_some();
-        return Ok((stored, is_global));
+        let scope = if get_trusted_user_identity_pin(storage, api_origin, user_id)?.is_some() {
+            PinScope::Global
+        } else {
+            PinScope::Org(org_id.to_owned())
+        };
+        return Ok((stored, scope));
     }
     let stored = verify_and_pin_user_identity_response(
         storage,
@@ -74,7 +79,7 @@ pub(super) fn store_fetched_observed_pin<S: StoragePort + ?Sized>(
         IdentityPinProvenance::Observed,
         now_iso,
     )?;
-    Ok((stored, true))
+    Ok((stored, PinScope::Global))
 }
 
 /// Records why the devices that the server gave for `user_id` were refused. Whoever records
@@ -109,12 +114,11 @@ pub(in crate::sync) fn warm_pinned_root_signers_from_storage<P: StepPorts>(
 ) -> Result<(), SyncError> {
     let org_id = organization_id.filter(|id| !id.is_empty());
     for uid in candidates {
-        if let Some((pin, pin_is_global)) =
+        if let Some((pin, pin_scope)) =
             lookup_stored_pin(deps.storage, deps.env.api_origin, org_id, uid)?
             && let Ok((root_sig, _)) = decode_pin_public_keys(&pin)
         {
-            let scope = (!pin_is_global).then_some(org_id).flatten();
-            let _ = register_root_signer_keys(deps.exec, scope, uid, &root_sig);
+            let _ = register_root_signer_keys(deps.exec, pin_scope.as_org(), uid, &root_sig);
         }
     }
     Ok(())

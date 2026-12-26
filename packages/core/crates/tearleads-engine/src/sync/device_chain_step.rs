@@ -17,10 +17,28 @@ use super::device_chain::{
 };
 use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 
+/// Trust scope of a resolved user root identity pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PinScope {
+    /// Global pin from `trusted_user_identity_pins`.
+    Global,
+    /// Organization-scoped observed pin from `organization_observed_identity_pins`.
+    Org(String),
+}
+
+impl PinScope {
+    pub(crate) fn as_org(&self) -> Option<&str> {
+        match self {
+            Self::Global => None,
+            Self::Org(org_id) => Some(org_id.as_str()),
+        }
+    }
+}
+
 pub(crate) struct PreparedDeviceChainSync {
     pub(crate) root_signing_fp: String,
     pub(crate) root_recovery_fp: String,
-    pub(crate) pin_is_global: bool,
+    pub(crate) pin_scope: PinScope,
     pub(crate) stored_cp: Option<UserDeviceChainCheckpoint>,
     pub(crate) start_version: u64,
     pub(crate) starting_head_hash: Option<String>,
@@ -38,7 +56,7 @@ pub(crate) fn prepare_device_chain_sync<S: StoragePort + ?Sized>(
     validate_path_segment(user_id, "userId")?;
     let root_signing_fp = hex_lower(&sha256_bytes(root_signing_public_key));
     let root_recovery_fp = hex_lower(&sha256_bytes(root_recovery_public_key));
-    let pin_is_global = verify_root_identity_pin(
+    let pin_scope = verify_root_identity_pin(
         storage,
         api_origin,
         organization_id,
@@ -61,7 +79,7 @@ pub(crate) fn prepare_device_chain_sync<S: StoragePort + ?Sized>(
     Ok(PreparedDeviceChainSync {
         root_signing_fp,
         root_recovery_fp,
-        pin_is_global,
+        pin_scope,
         stored_cp,
         start_version,
         starting_head_hash,
@@ -75,15 +93,15 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     user_id: &str,
     root_signing_fp: &str,
     root_recovery_fp: &str,
-) -> Result<bool, SyncError> {
-    let (pin, is_global) = if let Some(pin) =
+) -> Result<PinScope, SyncError> {
+    let (pin, scope) = if let Some(pin) =
         get_trusted_user_identity_pin(storage, api_origin, user_id)?
     {
-        (pin, true)
+        (pin, PinScope::Global)
     } else if let Some(org_id) = organization_id.filter(|id| !id.is_empty())
         && let Some(pin) = get_org_observed_identity_pin(storage, api_origin, org_id, user_id)?
     {
-        (pin, false)
+        (pin, PinScope::Org(org_id.to_owned()))
     } else {
         return Err(SyncError::Protocol(format!(
             "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
@@ -101,7 +119,7 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
         }
         .into());
     }
-    Ok(is_global)
+    Ok(scope)
 }
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::verified_read::{
@@ -193,6 +211,10 @@ impl DeviceChainSyncStep {
             restarts: 0,
             is_overtaken: false,
         }
+    }
+
+    pub(super) const fn target(&self) -> &DeviceChainTarget {
+        &self.target
     }
 
     fn prepare<S: StoragePort + ?Sized>(
@@ -294,7 +316,7 @@ impl DeviceChainSyncStep {
             refuse_no_chain(&prep)?;
             return Ok(ChainSyncProgress::NoChain);
         }
-        let pin_is_global = prep.pin_is_global;
+        let pin_scope = prep.pin_scope.clone();
         let verified = self.verify(
             deps.storage,
             deps.env.api_origin,
@@ -309,15 +331,15 @@ impl DeviceChainSyncStep {
             as_contradiction
         })?;
         deps.exec.note_trust_commit();
-        if !pin_is_global && let Some(org_id) = self.target.organization_id.as_deref() {
-            deps.exec.register_org_synced_user_chain(
-                org_id,
+        match pin_scope {
+            PinScope::Org(org_id) => deps.exec.register_org_synced_user_chain(
+                &org_id,
                 &self.target.root_signing_public_key,
                 &synced,
-            )?;
-        } else {
-            deps.exec
-                .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
+            )?,
+            PinScope::Global => deps
+                .exec
+                .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?,
         }
         Ok(ChainSyncProgress::Synced(Box::new(synced)))
     }

@@ -251,9 +251,20 @@ impl DefaultSyncLaneExecutor {
         paths: impl IntoIterator<Item = &'p Value>,
         now_ms: u64,
     ) -> Result<Vec<PersonToRead>, SyncError> {
+        let paths: Vec<&'p Value> = paths.into_iter().collect();
+        self.people_to_read_slice(storage, &paths, now_ms)
+    }
+
+    #[inline(never)]
+    fn people_to_read_slice<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        paths: &[&Value],
+        now_ms: u64,
+    ) -> Result<Vec<PersonToRead>, SyncError> {
         let own_id = self.author().signer_user_id.as_str();
         let mut found: Vec<PersonToRead> = Vec::new();
-        for path in paths {
+        for &path in paths {
             let leaf = path_states(path).last();
             let organization_id = leaf.and_then(|state| state.get("organizationId")?.as_str());
             let mut others: Vec<&str> = path_states(path)

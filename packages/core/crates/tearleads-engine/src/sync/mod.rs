@@ -74,7 +74,8 @@ pub mod device_chain_history;
 pub(crate) mod device_chain_step;
 mod device_chain_warmup;
 pub use device_chain_warmup::{
-    warm_missing_projection_device_signers, warm_missing_projection_device_signers_for_org,
+    WarmedScopedChain, warm_missing_projection_device_signers,
+    warm_missing_projection_device_signers_for_org,
 };
 pub mod current_folder;
 #[cfg(test)]

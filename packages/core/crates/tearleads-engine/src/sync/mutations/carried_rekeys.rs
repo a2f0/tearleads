@@ -257,9 +257,20 @@ pub fn check_unread_people_of_folders<'a>(
     user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
     checkpoints: &RecipientCheckpoints,
 ) -> Result<(), SyncError> {
+    let list: Vec<&'a Value> = projections.into_iter().collect();
+    check_unread_people_of_folders_slice(&list, author_user_id, user_targets, checkpoints)
+}
+
+#[inline(never)]
+fn check_unread_people_of_folders_slice(
+    projections: &[&Value],
+    author_user_id: &str,
+    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    checkpoints: &RecipientCheckpoints,
+) -> Result<(), SyncError> {
     let mut unread: tearleads_core::canonical::StringMap<Vec<String>> =
         tearleads_core::canonical::StringMap::new();
-    for projection in projections {
+    for &projection in projections {
         let state = read_projection_leaf(projection)?.state;
         let grants = state.get("directGrants").and_then(Value::as_array);
         match refresh_user_device_heads(
