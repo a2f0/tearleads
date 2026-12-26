@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
@@ -10,85 +9,53 @@ import type {
   ContainerAccessManifestState,
   ContainerDirectGrant,
 } from "../index";
+import { deriveContainerAccessManifest } from "../index";
 import {
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
-  verifyContainerAccessManifest,
-} from "../index";
-import {
-  createContainerManifestFixture,
   KEYRING_HASH,
   PREDECESSOR_BRIDGE_HASH,
 } from "./containerAccess.testFixtures";
+import {
+  createGrantBody,
+  createSingleUserContainerFixture,
+  userGrant,
+  verifyContainerNextTransition,
+} from "./containerAccessScenario.testFixtures";
 
 test("verifyContainerAccessManifest rejects a forged API-only grant row", async () => {
   const adminUserId = "admin-user";
   const aliceUserId = "alice-user";
   const bobUserId = "bob-user";
-  const adminSigning = generateSigningSeedAndKeyPair();
-  const previous = await createContainerManifestFixture({
-    containerId: "container-1",
-    containerKeyEpochId: "container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: adminUserId,
-        accessLevel: "admin",
-      },
-    ],
-    signer: adminSigning,
-    signerUserId: adminUserId,
-  });
+  const { container: previous, signer: adminSigning } =
+    await createSingleUserContainerFixture({
+      containerId: "container-1",
+      containerKeyEpochId: "container-key-epoch-1",
+      userId: adminUserId,
+      accessLevel: "admin",
+    });
   const aliceHead = await createReferencedUserDeviceHead(aliceUserId);
   const bobHead = await createReferencedUserDeviceHead(bobUserId);
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: previous.state.containerKeyPublicKey,
-    eventType: "container.grant",
-    containerKeyEpochId: previous.state.containerKeyEpochId,
-    grant: {
-      subjectType: "user",
-      subjectId: aliceUserId,
-      accessLevel: "read",
-    },
-    referencedPrincipalHead: null,
-    referencedUserDeviceHead: aliceHead,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  const body = createGrantBody(
+    previous,
+    userGrant(aliceUserId, "read"),
+    aliceHead,
+  );
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
     signer: adminSigning,
     signerUserId: adminUserId,
-  });
-  const forgedState: ContainerAccessManifestState = {
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    directGrants: [
-      ...previous.state.directGrants,
-      body.grant,
-      {
-        subjectType: "user",
-        subjectId: bobUserId,
-        accessLevel: "read",
-      },
-    ],
-    referencedUserDeviceHeads: [
-      ...previous.state.referencedUserDeviceHeads,
-      aliceHead,
-      bobHead,
-    ],
-  };
-  const forgedManifest = await deriveContainerAccessManifest(forgedState);
-
-  const result = await verifyContainerAccessManifest({
-    manifest: forgedManifest,
-    expectedManifestHash: await computeAccessManifestHash(forgedManifest),
-    event,
-    previousManifest: previous,
-    previousContainerPath: [previous],
+    stateOverrides: {
+      directGrants: [
+        ...previous.state.directGrants,
+        body.grant,
+        userGrant(bobUserId, "read"),
+      ],
+      referencedUserDeviceHeads: [
+        ...previous.state.referencedUserDeviceHeads,
+        aliceHead,
+        bobHead,
+      ],
+    },
   });
 
   expectVerificationError(result, "hash_mismatch");
@@ -98,65 +65,32 @@ test("verifyContainerAccessManifest rejects container grants signed by non-admin
   const adminUserId = "admin-user";
   const writerUserId = "writer-user";
   const aliceUserId = "alice-user";
-  const adminSigning = generateSigningSeedAndKeyPair();
   const writerSigning = generateSigningSeedAndKeyPair();
-  const previous = await createContainerManifestFixture({
+  const { container: previous } = await createSingleUserContainerFixture({
     containerId: "container-1",
     containerKeyEpochId: "container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: adminUserId,
-        accessLevel: "admin",
-      },
-      {
-        subjectType: "user",
-        subjectId: writerUserId,
-        accessLevel: "write",
-      },
-    ],
-    signer: adminSigning,
-    signerUserId: adminUserId,
+    userId: adminUserId,
+    accessLevel: "admin",
+    extraGrants: [userGrant(writerUserId, "write")],
   });
   const aliceHead = await createReferencedUserDeviceHead(aliceUserId);
-  const body: ContainerAccessEventBody = {
-    containerKeyPublicKey: previous.state.containerKeyPublicKey,
-    eventType: "container.grant",
-    containerKeyEpochId: previous.state.containerKeyEpochId,
-    grant: {
-      subjectType: "user",
-      subjectId: aliceUserId,
-      accessLevel: "read",
-    },
-    referencedPrincipalHead: null,
-    referencedUserDeviceHead: aliceHead,
-  };
-  const event = await createVerifiedContainerAccessEvent({
+  const body = createGrantBody(
+    previous,
+    userGrant(aliceUserId, "read"),
+    aliceHead,
+  );
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
     signer: writerSigning,
     signerUserId: writerUserId,
-  });
-  const manifest = await deriveContainerAccessManifest({
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    directGrants: [...previous.state.directGrants, body.grant],
-    referencedUserDeviceHeads: [
-      ...previous.state.referencedUserDeviceHeads,
-      aliceHead,
-    ],
-  });
-
-  const result = await verifyContainerAccessManifest({
-    manifest,
-    expectedManifestHash: await computeAccessManifestHash(manifest),
-    event,
-    previousManifest: previous,
-    previousContainerPath: [previous],
+    stateOverrides: {
+      directGrants: [...previous.state.directGrants, body.grant],
+      referencedUserDeviceHeads: [
+        ...previous.state.referencedUserDeviceHeads,
+        aliceHead,
+      ],
+    },
   });
 
   expectVerificationError(result, "unauthorized");
@@ -213,25 +147,14 @@ test("container managed-principal grants commit matching principal heads", async
 });
 
 test("verifyContainerAccessManifest requires revokes to advance the KEK epoch", async () => {
-  const adminSigning = generateSigningSeedAndKeyPair();
-  const previous = await createContainerManifestFixture({
-    containerId: "revoke-container",
-    containerKeyEpochId: "container-key-epoch-1",
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: "admin-user",
-        accessLevel: "admin",
-      },
-      {
-        subjectType: "user",
-        subjectId: "revoked-user",
-        accessLevel: "read",
-      },
-    ],
-    signer: adminSigning,
-    signerUserId: "admin-user",
-  });
+  const { container: previous, signer: adminSigning } =
+    await createSingleUserContainerFixture({
+      containerId: "revoke-container",
+      containerKeyEpochId: "container-key-epoch-1",
+      userId: "admin-user",
+      accessLevel: "admin",
+      extraGrants: [userGrant("revoked-user", "read")],
+    });
   const body: ContainerAccessEventBody = {
     containerKeyPublicKey: previous.state.containerKeyPublicKey,
     eventType: "container.revoke",
@@ -245,23 +168,13 @@ test("verifyContainerAccessManifest requires revokes to advance the KEK epoch", 
     subjectType: "user",
     subjectId: "revoked-user",
   };
-  const event = await createVerifiedContainerAccessEvent({
+  const { result } = await verifyContainerNextTransition({
+    previous,
     body,
-    objectId: previous.state.containerId,
-    organizationId: previous.state.organizationId,
-    previousManifestHash: previous.manifestHash,
     signer: adminSigning,
     signerUserId: "admin-user",
+    reusePreviousManifest: true,
   });
 
-  expectVerificationError(
-    await verifyContainerAccessManifest({
-      manifest: previous.manifest,
-      expectedManifestHash: previous.manifestHash,
-      event,
-      previousManifest: previous,
-      previousContainerPath: [previous],
-    }),
-    "key_epoch_reuse",
-  );
+  expectVerificationError(result, "key_epoch_reuse");
 });

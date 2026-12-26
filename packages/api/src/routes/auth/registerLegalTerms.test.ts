@@ -2,43 +2,23 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
 import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import {
   LEGAL_TERMS_OUTDATED_ERROR_CODE,
   LEGAL_TERMS_VERSION,
 } from "@tearleads/validators/legalTerms";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
-  createRegistrationRequestBody,
-  submitRegistration,
-} from "../../../test/helpers/api";
-import { routeApp } from "../../routeApp";
+  buildRegistrationRequest,
+  expectRegistrationRejected,
+  postRegistration,
+  registerFreshKeys,
+} from "../../../test/helpers/auth/registrationFixtures";
 import { LEGAL_TERMS_OUTDATED_MESSAGE } from "../../workflows/auth/registration";
 
-async function postRegistration(body: unknown): Promise<Response> {
-  return routeApp.request("/auth/register", {
-    body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json" },
-    method: "POST",
-  });
-}
-
 test("POST /auth/register records the legal terms revision and when it was agreed to", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-
-  const res = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-  expect(res.status).toBe(200);
-  const { userId } = await res.json();
+  const {
+    body: { userId },
+  } = await registerFreshKeys();
 
   const [user] = await db
     .select({
@@ -56,24 +36,18 @@ test("POST /auth/register records the legal terms revision and when it was agree
 });
 
 test("POST /auth/register refuses a revision other than the current one and creates no identity", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const fingerprint = await toFingerprint(signingPublicKey);
-  const body = await createRegistrationRequestBody(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
+  const { body, fingerprint } = await buildRegistrationRequest();
 
   for (const acceptedLegalTermsVersion of ["2000-01-01", "9999-12-31"]) {
-    const res = await postRegistration({ ...body, acceptedLegalTermsVersion });
-    expect(res.status).toBe(409);
     // Its own code tells it from a key that is already registered.
-    expect(await res.json()).toEqual({
-      code: LEGAL_TERMS_OUTDATED_ERROR_CODE,
-      error: LEGAL_TERMS_OUTDATED_MESSAGE,
-    });
+    await expectRegistrationRejected(
+      { ...body, acceptedLegalTermsVersion },
+      409,
+      {
+        code: LEGAL_TERMS_OUTDATED_ERROR_CODE,
+        error: LEGAL_TERMS_OUTDATED_MESSAGE,
+      },
+    );
   }
   const { acceptedLegalTermsVersion: _omitted, ...withoutAgreement } = body;
   expect((await postRegistration(withoutAgreement)).status).toBe(400);

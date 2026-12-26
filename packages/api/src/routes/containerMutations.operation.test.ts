@@ -3,12 +3,15 @@ import {
   createContainerWithMetadataDocumentOperation,
   deleteContainerOperation,
   moveContainerOperation,
-  operationRoutePath,
   rekeyContainerOperation,
   revokeContainerOperation,
   shareContainerOperation,
 } from "@tearleads/validators/operation";
 import { Hono, type MiddlewareHandler } from "hono";
+import {
+  expectRoutesRegisterOperations,
+  expectRoutesRejectUnauthenticated,
+} from "../../test/helpers/routes/operationRouteFixtures";
 import type { SessionEnv } from "../middleware/session";
 import type { ApiServiceRuntime } from "../services/runtime";
 import { createContainerDeleteRoute } from "./containers/delete";
@@ -36,15 +39,9 @@ function createRoute(requireAuth: MiddlewareHandler<SessionEnv>) {
 
 test("container mutation routes register from shared operations", () => {
   const route = createRoute((_c, next) => next());
-
-  for (const operation of containerOperations) {
-    expect(
-      route.routes.some(
-        ({ method, path }) =>
-          method === operation.method && path === operationRoutePath(operation),
-      ),
-    ).toBe(true);
-  }
+  expectRoutesRegisterOperations(
+    containerOperations.map((operation) => ({ operation, route })),
+  );
 });
 
 /** Sends `body`, by default one without any field, to a route that takes JSON. */
@@ -62,13 +59,19 @@ test("container mutations authenticate before boundary parsing", async () => {
   const route = createRoute(async (c) =>
     c.json({ error: "Unauthorized" }, 401),
   );
-  for (const response of [
-    await send(route, "not-a-container/share", shareContainerOperation),
-    await send(route, "not-a-container/delete", deleteContainerOperation),
-  ]) {
-    expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "Unauthorized" });
-  }
+  const headers = { "Content-Type": "application/json" };
+  await expectRoutesRejectUnauthenticated([
+    {
+      init: { body: "{}", headers, method: shareContainerOperation.method },
+      path: "/containers/not-a-container/share",
+      route,
+    },
+    {
+      init: { body: "{}", headers, method: deleteContainerOperation.method },
+      path: "/containers/not-a-container/delete",
+      route,
+    },
+  ]);
 });
 
 test("container mutations reject invalid bodies at the HTTP boundary", async () => {

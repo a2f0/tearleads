@@ -1,16 +1,11 @@
 import { expect, test } from "bun:test";
-import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import { createReferencedUserDeviceHead } from "../containerKek/containerUserRecipientKey.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import type {
-  ContainerAccessEventBody,
-  ContainerAccessManifestState,
   ContainerGrantPrincipalHead,
   VerifiedPrincipalPolicy,
 } from "../index";
 import {
-  computeAccessManifestHash,
-  deriveContainerAccessManifest,
   resolveContainerPathUserAccessLevel,
   resolveContainerStatePathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
@@ -24,6 +19,11 @@ import {
   createContainerManifestFixture,
   createPrincipalPolicyFixture,
 } from "./containerAccess.testFixtures";
+import {
+  createGrantBody,
+  userGrant,
+  verifyContainerNextTransition,
+} from "./containerAccessScenario.testFixtures";
 
 function policyState(
   reference: ContainerGrantPrincipalHead,
@@ -38,24 +38,32 @@ function policyState(
   } as VerifiedPrincipalPolicy["state"];
 }
 
-test("historical access resolves membership at the manifest's exact policy head", async () => {
+async function createHistoricalGroupPolicy(input: {
+  readonly principalId: string;
+  readonly hashPrefix: string;
+  readonly formerUserId: string;
+  readonly laterUserId: string;
+  readonly role?: "member" | "admin";
+}) {
   const historicalHead: ContainerGrantPrincipalHead = {
     principalType: "group",
-    principalId: "historical-group",
+    principalId: input.principalId,
     version: 1,
     keyEpoch: 1,
-    stateHash: await fixtureHash("historical-group-state-1"),
-    keyFingerprint: await fixtureHash("historical-group-key-1"),
+    stateHash: await fixtureHash(`${input.hashPrefix}-state-1`),
+    keyFingerprint: await fixtureHash(`${input.hashPrefix}-key-1`),
   };
   const currentHead: ContainerGrantPrincipalHead = {
     ...historicalHead,
     version: 2,
     keyEpoch: 2,
-    stateHash: await fixtureHash("historical-group-state-2"),
-    keyFingerprint: await fixtureHash("historical-group-key-2"),
+    stateHash: await fixtureHash(`${input.hashPrefix}-state-2`),
+    keyFingerprint: await fixtureHash(`${input.hashPrefix}-key-2`),
   };
-  const formerMember = policyMember(await createPolicySigner("former-member"));
-  const laterMember = policyMember(await createPolicySigner("later-member"));
+  const formerIdentity = await createPolicySigner(input.formerUserId);
+  const laterIdentity = await createPolicySigner(input.laterUserId);
+  const formerMember = policyMember(formerIdentity, input.role);
+  const laterMember = policyMember(laterIdentity, input.role);
   const currentPolicy = createPrincipalPolicyFixture(currentHead);
   const policy = {
     ...currentPolicy,
@@ -73,6 +81,24 @@ test("historical access resolves membership at the manifest's exact policy head"
       },
     ],
   } as unknown as VerifiedPrincipalPolicy;
+  return {
+    historicalHead,
+    formerIdentity,
+    laterIdentity,
+    formerMember,
+    laterMember,
+    policy,
+  };
+}
+
+test("historical access resolves membership at the manifest's exact policy head", async () => {
+  const { historicalHead, formerMember, laterMember, policy } =
+    await createHistoricalGroupPolicy({
+      principalId: "historical-group",
+      hashPrefix: "historical-group",
+      formerUserId: "former-member",
+      laterUserId: "later-member",
+    });
   const historicalManifest = await createContainerManifestFixture({
     containerId: "historical-membership-container",
     directGrants: [
@@ -131,42 +157,16 @@ test("historical access resolves membership at the manifest's exact policy head"
 });
 
 test("historical manifest verification uses membership at the referenced policy head", async () => {
-  const historicalHead: ContainerGrantPrincipalHead = {
-    principalType: "group",
-    principalId: "historical-verification-group",
-    version: 1,
-    keyEpoch: 1,
-    stateHash: await fixtureHash("historical-verification-state-1"),
-    keyFingerprint: await fixtureHash("historical-verification-key-1"),
-  };
-  const currentHead: ContainerGrantPrincipalHead = {
-    ...historicalHead,
-    version: 2,
-    keyEpoch: 2,
-    stateHash: await fixtureHash("historical-verification-state-2"),
-    keyFingerprint: await fixtureHash("historical-verification-key-2"),
-  };
-  const formerIdentity = await createPolicySigner("former-admin");
-  const laterIdentity = await createPolicySigner("later-admin");
+  const { historicalHead, formerIdentity, laterIdentity, policy } =
+    await createHistoricalGroupPolicy({
+      principalId: "historical-verification-group",
+      hashPrefix: "historical-verification",
+      formerUserId: "former-admin",
+      laterUserId: "later-admin",
+      role: "admin",
+    });
   const formerMember = formerIdentity.userId;
   const laterMember = laterIdentity.userId;
-  const currentPolicy = createPrincipalPolicyFixture(currentHead);
-  const policy = {
-    ...currentPolicy,
-    projection: [policyMember(laterIdentity, "admin")],
-    history: [
-      {
-        grants: [],
-        projection: [policyMember(formerIdentity, "admin")],
-        state: policyState(historicalHead),
-      },
-      {
-        grants: [],
-        projection: [policyMember(laterIdentity, "admin")],
-        state: policyState(currentHead),
-      },
-    ],
-  } as unknown as VerifiedPrincipalPolicy;
   const previous = await createContainerManifestFixture({
     containerId: "historical-verification-container",
     containerKeyEpochId: "historical-verification-key-epoch",
@@ -184,50 +184,39 @@ test("historical manifest verification uses membership at the referenced policy 
     const readerHead = await createReferencedUserDeviceHead(
       `reader-${signerUserId}`,
     );
-    const body: ContainerAccessEventBody = {
-      containerKeyPublicKey: previous.state.containerKeyPublicKey,
-      containerKeyEpochId: previous.state.containerKeyEpochId,
-      eventType: "container.grant",
-      grant: {
-        accessLevel: "read",
-        subjectId: `reader-${signerUserId}`,
-        subjectType: "user",
-      },
-      referencedPrincipalHead: null,
-      referencedUserDeviceHead: readerHead,
-    };
-    const event = await createVerifiedContainerAccessEvent({
+    const body = createGrantBody(
+      previous,
+      userGrant(`reader-${signerUserId}`, "read"),
+      readerHead,
+    );
+    const {
+      event,
+      manifest,
+      manifestHash,
+      result: current,
+    } = await verifyContainerNextTransition({
+      previous,
       body,
-      objectId: previous.state.containerId,
-      organizationId: previous.state.organizationId,
-      previousManifestHash: previous.manifestHash,
       signer: signerUserId === formerMember ? formerIdentity : laterIdentity,
       signerUserId,
-    });
-    const state: ContainerAccessManifestState = {
-      ...previous.state,
-      directGrants: [...previous.state.directGrants, body.grant],
-      epoch: previous.state.epoch + 1,
-      eventHash: event.eventHash,
-      previousManifestHash: previous.manifestHash,
-      referencedUserDeviceHeads: [
-        ...previous.state.referencedUserDeviceHeads,
-        readerHead,
-      ],
-    };
-    const manifest = await deriveContainerAccessManifest(state);
-    const base = {
-      event,
-      expectedManifestHash: await computeAccessManifestHash(manifest),
-      manifest,
-      previousContainerPath: [previous],
-      previousManifest: previous,
       principalPolicies: [policy],
-    };
+      stateOverrides: {
+        directGrants: [...previous.state.directGrants, body.grant],
+        referencedUserDeviceHeads: [
+          ...previous.state.referencedUserDeviceHeads,
+          readerHead,
+        ],
+      },
+    });
     return {
-      current: await verifyContainerAccessManifest(base),
+      current,
       historical: await verifyContainerAccessManifest({
-        ...base,
+        event,
+        expectedManifestHash: manifestHash,
+        manifest,
+        previousContainerPath: [previous],
+        previousManifest: previous,
+        principalPolicies: [policy],
         authorizationMembership: "referenced",
       }),
     };

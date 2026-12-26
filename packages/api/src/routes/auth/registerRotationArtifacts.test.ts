@@ -1,89 +1,72 @@
-import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
+import { test } from "bun:test";
 import type { RegistrationRequest } from "@tearleads/validators/request";
-import { createRegistrationRequestBody } from "../../../test/helpers/api";
+import {
+  buildRegistrationRequest,
+  expectRegistrationRejected,
+} from "../../../test/helpers/auth/registrationFixtures";
 import {
   createTestContainerKekKeyring,
   createTestContainerKekMaterial,
   createTestContainerKekPredecessorBridge,
 } from "../../../test/helpers/containerKekMaterial";
-import { routeApp } from "../../routeApp";
-
-async function createRegistrationBody(): Promise<RegistrationRequest> {
-  const user = createTestUser();
-  return createRegistrationRequestBody(
-    user.signing.signingPublicKey,
-    user.signing.signingPrivateKey,
-    user.kem.publicKey,
-  );
-}
-
-async function submitRegistration(
-  body: RegistrationRequest,
-): Promise<Response> {
-  return routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
 
 function initialRootKeyEpochId(body: RegistrationRequest): string {
   return String(Reflect.get(body.initialRootContainer.keyEpoch, "id"));
 }
 
-test("an initial root container cannot attach a predecessor bridge", async () => {
-  const body = await createRegistrationBody();
+async function createRegistrationWithEpoch2Successor() {
+  const { body } = await buildRegistrationRequest();
   const successor = await createTestContainerKekMaterial({
     containerId: body.rootContainerId,
     keyEpoch: 2,
   });
+  return {
+    body,
+    initialKeyEpochId: initialRootKeyEpochId(body),
+    successorKeyEpochId: successor.containerKeyEpochId,
+  };
+}
+
+test("an initial root container cannot attach a predecessor bridge", async () => {
+  const { body, initialKeyEpochId, successorKeyEpochId } =
+    await createRegistrationWithEpoch2Successor();
   body.initialRootContainer.predecessorBridge =
     (await createTestContainerKekPredecessorBridge({
       containerId: body.rootContainerId,
-      predecessorContainerKeyEpochId: initialRootKeyEpochId(body),
-      successorContainerKeyEpochId: successor.containerKeyEpochId,
+      predecessorContainerKeyEpochId: initialKeyEpochId,
+      successorContainerKeyEpochId: successorKeyEpochId,
     })) as unknown as Record<string, unknown>;
 
-  const response = await submitRegistration(body);
-  expect(response.status).toBe(400);
-  await expect(response.json()).resolves.toEqual({
+  await expectRegistrationRejected(body, 400, {
     error: "Initial root container KEK cannot have a predecessor bridge",
   });
 });
 
 test("an initial root container cannot attach a keyring", async () => {
-  const body = await createRegistrationBody();
-  const successor = await createTestContainerKekMaterial({
-    containerId: body.rootContainerId,
-    keyEpoch: 2,
-  });
+  const { body, initialKeyEpochId, successorKeyEpochId } =
+    await createRegistrationWithEpoch2Successor();
   body.initialRootContainer.keyring = (await createTestContainerKekKeyring({
     containerId: body.rootContainerId,
     keyEpoch: 2,
     retiringContainerKey: crypto.getRandomValues(new Uint8Array(32)),
-    retiringContainerKeyEpochId: initialRootKeyEpochId(body),
+    retiringContainerKeyEpochId: initialKeyEpochId,
     successorContainerKey: crypto.getRandomValues(new Uint8Array(32)),
-    successorContainerKeyEpochId: successor.containerKeyEpochId,
+    successorContainerKeyEpochId: successorKeyEpochId,
   })) as unknown as Record<string, unknown>;
 
-  const response = await submitRegistration(body);
-  expect(response.status).toBe(400);
-  await expect(response.json()).resolves.toEqual({
+  await expectRegistrationRejected(body, 400, {
     error: "Initial root container KEK cannot have a keyring",
   });
 });
 
 test("an initial root container KEK must start at epoch 1", async () => {
-  const body = await createRegistrationBody();
+  const { body } = await buildRegistrationRequest();
   body.initialRootContainer.keyEpoch = {
     ...body.initialRootContainer.keyEpoch,
     keyEpoch: 7,
   };
 
-  const response = await submitRegistration(body);
-  expect(response.status).toBe(400);
-  await expect(response.json()).resolves.toEqual({
+  await expectRegistrationRejected(body, 400, {
     error: "Initial root container KEK must start at epoch 1",
   });
 });

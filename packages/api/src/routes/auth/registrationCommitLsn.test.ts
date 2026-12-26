@@ -13,8 +13,9 @@ import {
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { createRegistrationRequestBody } from "../../../test/helpers/api/submitRegistration";
+import { postRegistration } from "../../../test/helpers/auth/registrationFixtures";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { routeApp } from "../../routeApp";
+import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 
 interface SeededDocument {
   readonly documentId: string;
@@ -82,14 +83,7 @@ async function firstRead(input: {
     outgoingUpdates: [],
     supportsPullPagination: true,
   } satisfies DocumentSyncRequest;
-  return routeApp.request(`/documents/${input.document.documentId}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.user.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  return postDocumentSync(input.user, input.document.documentId, request);
 }
 
 test("the registration response's commit position covers every seeded document", async () => {
@@ -105,11 +99,7 @@ test("the registration response's commit position covers every seeded document",
       includeTrashSystemContainer: true,
     },
   );
-  const response = await routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await postRegistration(body);
   expect(response.status).toBe(200);
   const registered = await response.json();
   invariant(isRegistrationResponse(registered), "expected registration");

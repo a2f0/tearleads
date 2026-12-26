@@ -1,33 +1,32 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
 import {
   type AccessEvent,
   type ContainerAccessManifestState,
   computeAccessEventHash,
   deriveContainerAccessManifest,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
-import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
-import { authenticate } from "../../test/helpers/authenticate";
+import {
+  type DocumentLinkSetMutationResponse,
+  isDocumentLinkSetMutationResponse,
+} from "@tearleads/validators/response";
 import { buildRekeyRequest } from "../../test/helpers/containerMutationRotations";
+import { postJson } from "../../test/helpers/containerMutationRoutes";
 import { withDocumentMutationArtifacts } from "../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  rootDocumentWithChild,
 } from "../../test/helpers/documentLinkMutation";
-import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
-  bootstrapRoot,
-  createDocument,
   kekStateFromContainerResponse,
+  type StoredRootFixture,
 } from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
+import { expectCurrentContainerKeyEpochId } from "../../test/helpers/routes/writerProjectionFixtures";
 import type { StoredContainerMutation } from "../../test/helpers/storedContainerMutation";
-import { getCurrentContainerKeyEpoch } from "../access/read/containerKekStore";
-import { routeApp } from "../routeApp";
 
 async function rekeyedChildFixture(
   previous: StoredContainerMutation,
@@ -76,24 +75,49 @@ async function rekeyedChildFixture(
   };
 }
 
-test("document link-set mutations can rekey their changed child container", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const created = await createDocument({ owner, root });
-  const linkRekeyRequest = await buildRekeyRequest({
+async function prepareChildInlineRekey(
+  owner: TestUser,
+  root: StoredRootFixture,
+  currentChild: StoredContainerMutation,
+) {
+  const previous = await accessManifestFromContainerResponse(currentChild);
+  const rekeyRequest = await buildRekeyRequest({
     parentKekState: root.kekState,
-    previous: await accessManifestFromContainerResponse(child),
-    previousContainerPath: [
-      root.bundle,
-      await accessManifestFromContainerResponse(child),
-    ],
-    previousKekState: await kekStateFromContainerResponse(child),
+    previous,
+    previousContainerPath: [root.bundle, previous],
+    previousKekState: await kekStateFromContainerResponse(currentChild),
     signer: owner,
   });
-  const linkChild = await rekeyedChildFixture(child, linkRekeyRequest);
+  const nextChild = await rekeyedChildFixture(currentChild, rekeyRequest);
+  return { nextChild, rekeyRequest };
+}
+
+async function commitLinkSetMutation(input: {
+  readonly action: "link" | "unlink";
+  readonly documentId: string;
+  readonly owner: TestUser;
+  readonly request: unknown;
+}): Promise<DocumentLinkSetMutationResponse> {
+  const response = await postJson({
+    path: `/documents/${input.documentId}/${input.action}`,
+    request: input.request,
+    token: input.owner.token,
+  });
+  const body = await response.json();
+  expect({ body, status: response.status }).toMatchObject({ status: 200 });
+  expect(isDocumentLinkSetMutationResponse(body)).toBe(true);
+  return body as DocumentLinkSetMutationResponse;
+}
+
+test("document link-set mutations can rekey their changed child container", async () => {
+  const {
+    child,
+    createdDocument: created,
+    owner,
+    root,
+  } = await rootDocumentWithChild();
+  const { nextChild: linkChild, rekeyRequest: linkRekeyRequest } =
+    await prepareChildInlineRekey(owner, root, child);
   const linkRequest = await buildDocumentLinkRequest({
     child: linkChild,
     createdDocument: created,
@@ -101,32 +125,15 @@ test("document link-set mutations can rekey their changed child container", asyn
     root,
   });
   linkRequest.containerRekeys = [linkRekeyRequest];
+  const linked = await commitLinkSetMutation({
+    action: "link",
+    documentId: created.id,
+    owner,
+    request: linkRequest,
+  });
 
-  const linkResponse = await routeApp.request(`/documents/${created.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(linkRequest),
-  });
-  const linked = await linkResponse.json();
-  expect({ body: linked, status: linkResponse.status }).toMatchObject({
-    status: 200,
-  });
-  expect(isDocumentLinkSetMutationResponse(linked)).toBe(true);
-
-  const unlinkRekeyRequest = await buildRekeyRequest({
-    parentKekState: root.kekState,
-    previous: await accessManifestFromContainerResponse(linkChild),
-    previousContainerPath: [
-      root.bundle,
-      await accessManifestFromContainerResponse(linkChild),
-    ],
-    previousKekState: await kekStateFromContainerResponse(linkChild),
-    signer: owner,
-  });
-  const unlinkChild = await rekeyedChildFixture(linkChild, unlinkRekeyRequest);
+  const { nextChild: unlinkChild, rekeyRequest: unlinkRekeyRequest } =
+    await prepareChildInlineRekey(owner, root, linkChild);
   const unlinkRequest = await buildDocumentUnlinkRequest({
     child: unlinkChild,
     linkedDocument: withDocumentMutationArtifacts(linkRequest, linked),
@@ -134,24 +141,15 @@ test("document link-set mutations can rekey their changed child container", asyn
     root,
   });
   unlinkRequest.containerRekeys = [unlinkRekeyRequest];
-  const unlinkResponse = await routeApp.request(
-    `/documents/${created.id}/unlink`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(unlinkRequest),
-    },
-  );
-
-  const unlinked = await unlinkResponse.json();
-  expect({ body: unlinked, status: unlinkResponse.status }).toMatchObject({
-    status: 200,
+  await commitLinkSetMutation({
+    action: "unlink",
+    documentId: created.id,
+    owner,
+    request: unlinkRequest,
   });
-  expect(isDocumentLinkSetMutationResponse(unlinked)).toBe(true);
-  expect((await getCurrentContainerKeyEpoch(child.containerId, db))?.id).toBe(
+
+  await expectCurrentContainerKeyEpochId(
+    child.containerId,
     (await kekStateFromContainerResponse(unlinkChild)).containerKeyEpochId,
   );
 });

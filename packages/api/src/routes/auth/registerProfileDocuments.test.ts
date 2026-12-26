@@ -6,30 +6,17 @@ import {
   organizationRosterEntries,
   organizations,
 } from "@tearleads/api-shared/schema";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-} from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
-  createRegistrationRequestBody,
-  submitRegistration,
-} from "../../../test/helpers/api";
-import { routeApp } from "../../routeApp";
+  buildRegistrationRequest,
+  expectRegistrationRejected,
+  postRegistration,
+  registerFreshKeys,
+} from "../../../test/helpers/auth/registrationFixtures";
 
 test("POST /auth/register provisions root metadata", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-
-  const response = await submitRegistration(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
-  expect(response.status, await response.clone().text()).toBe(200);
-  const body = await response.json();
+  const { body } = await registerFreshKeys();
   expect(body.rootMetadataDocument.id).toBe(body.rootMetadataDocumentId);
   expect(body.rootMetadataDocument.contentKeyEpoch).toBe(1);
 
@@ -54,18 +41,10 @@ test("POST /auth/register provisions root metadata", async () => {
 });
 
 test("POST /auth/register binds an optional roster profile document", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const body = await createRegistrationRequestBody(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-    {
-      includeOrganizationProfileDocument: true,
-      includeRosterProfileDocument: true,
-    },
-  );
+  const { body } = await buildRegistrationRequest({
+    includeOrganizationProfileDocument: true,
+    includeRosterProfileDocument: true,
+  });
   const rosterProfileDocumentId = body.initialRosterProfileDocument
     ? Reflect.get(body.initialRosterProfileDocument.event, "objectId")
     : undefined;
@@ -106,11 +85,7 @@ test("POST /auth/register binds an optional roster profile document", async () =
     "expected organization metadata container request",
   );
 
-  const response = await routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await postRegistration(body);
   expect(response.status, await response.clone().text()).toBe(200);
   const responseBody = await response.json();
   expect(responseBody.rosterProfileContainerId).toBe(rosterProfileContainerId);
@@ -186,51 +161,25 @@ test("POST /auth/register binds an optional roster profile document", async () =
 });
 
 test("POST /auth/register rejects an initial roster profile document without its container", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const body = await createRegistrationRequestBody(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-    { includeRosterProfileDocument: true },
-  );
+  const { body } = await buildRegistrationRequest({
+    includeRosterProfileDocument: true,
+  });
   const requestBody = { ...body };
   delete requestBody.initialRosterProfileContainer;
 
-  const response = await routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(requestBody),
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
+  await expectRegistrationRejected(requestBody, 400, {
     error: "Initial roster profile document requires a profile container",
   });
 });
 
 test("POST /auth/register rejects an initial organization profile document without its container", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const body = await createRegistrationRequestBody(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-    { includeOrganizationProfileDocument: true },
-  );
+  const { body } = await buildRegistrationRequest({
+    includeOrganizationProfileDocument: true,
+  });
   const requestBody = { ...body };
   Reflect.deleteProperty(requestBody, "initialOrganizationMetadataContainer");
 
-  const response = await routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(requestBody),
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
+  await expectRegistrationRejected(requestBody, 400, {
     error: "Invalid request",
   });
 });

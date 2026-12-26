@@ -1,8 +1,6 @@
 import { beforeAll, expect, test } from "bun:test";
-import { authChallengeSigningBytes, sign } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import invariant from "invariant";
-import { requestChallenge, submitVerify } from "../../../test/helpers/api";
+import { requestAndVerifyChallenge } from "../../../test/helpers/auth/sessionAuthFixtures";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   grantTestRootAccess,
@@ -12,18 +10,10 @@ import {
 const user = createTestUser();
 
 async function verifyAndReadIsRoot(): Promise<boolean> {
-  const challengeRes = await requestChallenge(user.fingerprint);
-  const { challenge } = await challengeRes.json();
-  invariant(typeof challenge === "string", "expected challenge string");
-  const signature = sign(
-    authChallengeSigningBytes({
-      apiOrigin: "http://localhost",
-      challengeHex: challenge,
-      fingerprint: user.fingerprint,
-    }),
-    user.signing.signingPrivateKey,
-  );
-  const res = await submitVerify(user.fingerprint, signature);
+  const res = await requestAndVerifyChallenge({
+    fingerprint: user.fingerprint,
+    signingPrivateKey: user.signing.signingPrivateKey,
+  });
   expect(res.status).toBe(200);
   const body = await res.json();
   expect(body.authenticated).toBe(true);
