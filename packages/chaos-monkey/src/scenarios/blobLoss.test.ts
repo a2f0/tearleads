@@ -156,44 +156,29 @@ test("lost attachment bytes self-heal automatically from online writable holders
 // fleet automatically without needing the missed WebSocket hint.
 test("missing blob bytes stay coded while only read-only holders are online, then self-heal when an offline writer reconnects", async () => {
   world = await World.create();
-  const alice = await world.register("alice");
-  const carol = await world.register("carol");
-  await world.addToOrganization(alice, carol);
-  const folder = await world.createFolder(alice, world.root(alice), "Shared");
-  const document = await world.createDocument(alice, folder, "seed\n");
+  const { bob, folder, document, aliceDevice, bobDevice } =
+    await sharedFolder(world);
+  await attachNotesAndVerifyPeer(world, aliceDevice, bobDevice, document);
 
-  const [aliceDevice] = alice.devices;
-  const [carolDevice] = carol.devices;
-  if (!aliceDevice || !carolDevice) {
-    throw new Error("expected primary devices for alice and carol");
-  }
-  const carolLink = await carolDevice.sdk.userIdentities.createLink(
-    "https://app.example.test",
-  );
-  await aliceDevice.sdk.userIdentities.verifyLink(carolLink);
+  // Downgrade Bob to read-only and take Alice (the only remaining writable
+  // holder) offline before the blob store outage so Alice misses the real-time
+  // `attachmentRepair` WebSocket hint.
   expect(
     await (await aliceDevice.tree()).shareWithUser(
       folder.id,
-      carol.userId,
+      bob.userId,
       "read",
     ),
   ).toBe(true);
   await aliceDevice.idle();
-  expect(await readText(carolDevice, world.documentRef(document))).toBe(
-    "seed\n",
-  );
-  await attachNotesAndVerifyPeer(world, aliceDevice, carolDevice, document);
-
-  // Take the only writable holder offline before the blob store outage so she
-  // misses the real-time `attachmentRepair` WebSocket hint.
-  await aliceDevice.idle();
+  await bobDevice.idle();
   aliceDevice.sdk.network.setMode("offline");
 
   const lost = await loseEveryBlobWithRepair();
   repairBlobs = lost.repair;
   expect(lost.count).toBeGreaterThan(0);
 
-  const fresh = await world.newDevice(carol);
+  const fresh = await world.newDevice(bob);
   await expect(
     readAttachmentText(fresh, world, document, "notes.txt", 3_000),
   ).rejects.toThrow("attachment notes.txt to hydrate");
@@ -202,20 +187,18 @@ test("missing blob bytes stay coded while only read-only holders are online, the
     "blob_bytes_missing",
   );
 
-  // Carol (read-only online holder) must not attempt uploads or record
-  // `write_access_denied`, and keeps her intact local copy.
-  await carolDevice.idle();
+  // Bob (read-only online holder) must not attempt uploads or record
+  // `write_access_denied`, and keeps his intact local copy.
+  await bobDevice.idle();
   expect(
-    carolDevice.transport.history.filter(
+    bobDevice.transport.history.filter(
       ({ method, path }) =>
         method === "POST" && path === "/blobs/stages/multipart",
     ),
   ).toEqual([]);
+  expect(await documentRefusalCode(bobDevice, document.documentId)).toBeNull();
   expect(
-    await documentRefusalCode(carolDevice, document.documentId),
-  ).toBeNull();
-  expect(
-    await readAttachmentText(carolDevice, world, document, "notes.txt"),
+    await readAttachmentText(bobDevice, world, document, "notes.txt"),
   ).toBe("attachment bytes");
 
   // Bring Alice back online: incremental container discovery reports

@@ -124,22 +124,20 @@ test("getBlobBytes reports not-found and forbidden cases", async () => {
   expect(forbidden.message).toBe("Forbidden");
 });
 
-test("getBlobBytes codes missing bytes, marks repair wakeup, and clears on restored bytes", async () => {
-  const { blob, document, objectStore, registration } =
-    await createReadableCommittedBlobFixture({
-      encryptedBytes: "missing-service-blob-bytes",
-      slotId: "missing-service-slot",
-      uploadToStore: true,
-    });
+function createToggleableBlobRuntime(
+  objectStore: Awaited<
+    ReturnType<typeof createReadableCommittedBlobFixture>
+  >["objectStore"],
+  isBytesAbsent: () => boolean,
+) {
   const published: PublishedRealtimeEvent[] = [];
-  let bytesAbsent = true;
   const baseRuntime = createServiceTestRuntime();
   const runtime = {
     ...baseRuntime,
     blobObjectStore: {
       ...objectStore,
       getObjectStream: async (key: string) =>
-        bytesAbsent ? null : objectStore.getObjectStream(key),
+        isBytesAbsent() ? null : objectStore.getObjectStream(key),
     },
     eventPublisher: {
       ...baseRuntime.eventPublisher,
@@ -148,6 +146,21 @@ test("getBlobBytes codes missing bytes, marks repair wakeup, and clears on resto
       },
     },
   };
+  return { published, runtime };
+}
+
+test("getBlobBytes codes missing bytes, marks repair wakeup, and clears on restored bytes", async () => {
+  const { blob, document, objectStore, registration } =
+    await createReadableCommittedBlobFixture({
+      encryptedBytes: "missing-service-blob-bytes",
+      slotId: "missing-service-slot",
+      uploadToStore: true,
+    });
+  let bytesAbsent = true;
+  const { published, runtime } = createToggleableBlobRuntime(
+    objectStore,
+    () => bytesAbsent,
+  );
 
   const missingBytes = await expectErrorInstance(
     getBlobBytes(runtime, {
@@ -220,23 +233,11 @@ test("reportMissingBlobBytes verifies object-store absence before marking", asyn
       uploadToStore: true,
     });
   const other = await registerServiceUser();
-  const published: PublishedRealtimeEvent[] = [];
   let bytesAbsent = false;
-  const baseRuntime = createServiceTestRuntime();
-  const runtime = {
-    ...baseRuntime,
-    blobObjectStore: {
-      ...objectStore,
-      getObjectStream: async (key: string) =>
-        bytesAbsent ? null : objectStore.getObjectStream(key),
-    },
-    eventPublisher: {
-      ...baseRuntime.eventPublisher,
-      publish: async (event: PublishedRealtimeEvent) => {
-        published.push(event);
-      },
-    },
-  };
+  const { published, runtime } = createToggleableBlobRuntime(
+    objectStore,
+    () => bytesAbsent,
+  );
 
   // Unauthorized callers are rejected before touching object storage.
   const forbidden = await expectErrorInstance(

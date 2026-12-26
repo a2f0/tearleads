@@ -195,6 +195,26 @@ pub fn rekey_intent_link_targets<S: StoragePort + ?Sized>(
     Ok(res.rows_affected)
 }
 
+fn is_document_bound<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) -> Result<bool, RepoError> {
+    let bound = exec_sql(
+        tx,
+        r#"SELECT 1 FROM "documents"
+           WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3
+           LIMIT 1"#,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(document_id.to_owned()),
+        ],
+    )?;
+    Ok(!bound.rows.is_empty())
+}
+
 /// Records attachment slot sightings in `document_recorded_attachment_slots`
 /// ONLY while `documents` still binds `(app_kind, local_id)` to `document_id`.
 ///
@@ -215,18 +235,7 @@ pub fn record_attachment_slots<S: StoragePort + ?Sized>(
         return Ok(true);
     }
     run_in_savepoint(storage, "record_att_slots", |tx| {
-        let bound = exec_sql(
-            tx,
-            r#"SELECT 1 FROM "documents"
-               WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3
-               LIMIT 1"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(document_id.to_owned()),
-            ],
-        )?;
-        if bound.rows.is_empty() {
+        if !is_document_bound(tx, app_kind, local_id, document_id)? {
             return Ok(false);
         }
         let unique: tearleads_core::canonical::StringSet =
@@ -305,46 +314,56 @@ pub fn restore_attachment_slots<S: StoragePort + ?Sized>(
     document_id: &str,
 ) -> Result<Vec<String>, RepoError> {
     run_in_savepoint(storage, "restore_att_slots", |tx| {
-        let bound = exec_sql(
-            tx,
-            r#"SELECT 1 FROM "documents"
-               WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3
-               LIMIT 1"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(document_id.to_owned()),
-            ],
-        )?;
-        if bound.rows.is_empty() {
+        if !is_document_bound(tx, app_kind, local_id, document_id)? {
             return Ok(Vec::new());
         }
+        let scope = vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(document_id.to_owned()),
+        ];
         let _ = exec_sql(
             tx,
             r#"DELETE FROM "document_recorded_attachment_slots"
                WHERE app_kind = ?1 AND local_id = ?2 AND document_id != ?3"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(document_id.to_owned()),
-            ],
+            scope.clone(),
         )?;
         let res = exec_sql(
             tx,
             r#"SELECT slot_id FROM "document_recorded_attachment_slots"
                WHERE app_kind = ?1 AND local_id = ?2 AND document_id = ?3
                ORDER BY slot_id ASC"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(document_id.to_owned()),
-            ],
+            scope,
         )?;
         res.rows
             .iter()
             .map(|r| req_text(r, "document_recorded_attachment_slots", "slot_id"))
             .collect()
     })
+}
+
+fn set_attachment_repair_requested_at<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    requested_at: Option<&str>,
+) -> Result<(), RepoError> {
+    let mut bindings = vec![
+        SqlValue::Text(app_kind.to_owned()),
+        SqlValue::Text(local_id.to_owned()),
+    ];
+    let sql = if let Some(ts) = requested_at {
+        bindings.push(SqlValue::Text(ts.to_owned()));
+        r#"UPDATE "documents"
+           SET attachment_repair_requested_at = COALESCE(attachment_repair_requested_at, ?3)
+           WHERE app_kind = ?1 AND local_id = ?2"#
+    } else {
+        r#"UPDATE "documents"
+           SET attachment_repair_requested_at = NULL
+           WHERE app_kind = ?1 AND local_id = ?2 AND attachment_repair_requested_at IS NOT NULL"#
+    };
+    let _ = exec_sql(storage, sql, bindings)?;
+    Ok(())
 }
 
 /// Durably marks `(app_kind, local_id)` as owing a holder-side missing-blob
@@ -359,18 +378,7 @@ pub fn mark_document_attachment_repair_requested<S: StoragePort + ?Sized>(
     local_id: &str,
     requested_at: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"UPDATE "documents"
-           SET attachment_repair_requested_at = COALESCE(attachment_repair_requested_at, ?3)
-           WHERE app_kind = ?1 AND local_id = ?2"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(requested_at.to_owned()),
-        ],
-    )?;
-    Ok(())
+    set_attachment_repair_requested_at(storage, app_kind, local_id, Some(requested_at))
 }
 
 /// Clears the durable holder-side missing-blob repair obligation for
@@ -383,19 +391,7 @@ pub fn clear_document_attachment_repair_requested<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"UPDATE "documents"
-           SET attachment_repair_requested_at = NULL
-           WHERE app_kind = ?1
-             AND local_id = ?2
-             AND attachment_repair_requested_at IS NOT NULL"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-        ],
-    )?;
-    Ok(())
+    set_attachment_repair_requested_at(storage, app_kind, local_id, None)
 }
 
 /// Lists `(local_id, document_id)` pairs that durably owe a holder-side

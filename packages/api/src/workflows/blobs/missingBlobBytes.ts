@@ -29,35 +29,33 @@ async function loadDocumentContainers(
   const linkRows = await tx
     .select({
       containerId: accessManifestDocumentLinkProjection.containerId,
-      documentId: accessManifestHeads.objectId,
+      documentId: accessManifestDocumentLinkProjection.documentId,
     })
-    .from(accessManifestHeads)
+    .from(accessManifestDocumentLinkProjection)
     .innerJoin(
-      accessManifestDocumentLinkProjection,
+      accessManifestHeads,
       and(
+        eq(accessManifestHeads.objectKind, "document"),
         eq(
-          accessManifestDocumentLinkProjection.manifestHash,
-          accessManifestHeads.manifestHash,
+          accessManifestHeads.objectId,
+          accessManifestDocumentLinkProjection.documentId,
         ),
         eq(
-          accessManifestDocumentLinkProjection.documentId,
-          accessManifestHeads.objectId,
+          accessManifestHeads.manifestHash,
+          accessManifestDocumentLinkProjection.manifestHash,
         ),
       ),
     )
     .where(
-      and(
-        eq(accessManifestHeads.objectKind, "document"),
-        inArray(accessManifestHeads.objectId, documentIds),
-      ),
+      inArray(accessManifestDocumentLinkProjection.documentId, documentIds),
     );
   const containersByDocumentId = new Map<string, string[]>();
   const allContainerIds = new Set<string>();
-  for (const row of linkRows) {
-    const existing = containersByDocumentId.get(row.documentId) ?? [];
-    existing.push(row.containerId);
-    containersByDocumentId.set(row.documentId, existing);
-    allContainerIds.add(row.containerId);
+  for (const { containerId, documentId } of linkRows) {
+    const list = containersByDocumentId.get(documentId);
+    if (list) list.push(containerId);
+    else containersByDocumentId.set(documentId, [containerId]);
+    allContainerIds.add(containerId);
   }
   return {
     allContainerIds: uniqueSortedStrings([...allContainerIds]),
