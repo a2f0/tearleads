@@ -1,4 +1,4 @@
-import { beforeAll, expect, mock, spyOn, test } from "bun:test";
+import { beforeAll, expect, jest, mock, spyOn, test } from "bun:test";
 import type {
   OrganizationDirectoryAndGroups,
   OrganizationDirectoryUser,
@@ -227,6 +227,7 @@ test("the contributor cap survives disablement and projection changes", async ()
 // spend all three attempts at once and keep the profile reserved for the
 // rest of the scope, so its attribution never resolved.
 test("a profile refused as busy spends no attempt and is requested again", async () => {
+  jest.useFakeTimers();
   const pulls = new Map<string, number>();
   const harness = installAttributionHarness(async (documentId) => {
     pulls.set(documentId, (pulls.get(documentId) ?? 0) + 1);
@@ -247,27 +248,34 @@ test("a profile refused as busy spends no attempt and is requested again", async
         readModelRevision: 1,
       }),
     );
-    act(() =>
-      view.result.current({
-        contributorUserIds: ["profile-user-0", "profile-user-1"],
-        documentId: "document-a",
-      }),
-    );
+    try {
+      act(() =>
+        view.result.current({
+          contributorUserIds: ["profile-user-0", "profile-user-1"],
+          documentId: "document-a",
+        }),
+      );
 
-    await waitFor(
-      () => expect(pulls.get("profile-1")).toBe(DATABASE_BUSY_RUN_LIMIT),
-      { timeout: 3_000 },
-    );
-    // Nothing requests it again: the pause after the refusals does.
-    await waitFor(
-      () => expect(pulls.get("profile-1")).toBe(2 * DATABASE_BUSY_RUN_LIMIT),
-      { timeout: 3_000 },
-    );
-    expect(pulls.get("profile-0")).toBe(1);
-    // Refusals stay in the local log and out of diagnostics.
-    expect(harness.logged).toHaveLength(2);
-    expect(harness.reported).toEqual([]);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(DATABASE_BUSY_RUN_LIMIT * 100);
+      });
+      expect(pulls.get("profile-1")).toBe(DATABASE_BUSY_RUN_LIMIT);
+      // Nothing requests it again: the pause after the refusals does.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(
+          1_000 + DATABASE_BUSY_RUN_LIMIT * 100,
+        );
+      });
+      expect(pulls.get("profile-1")).toBe(2 * DATABASE_BUSY_RUN_LIMIT);
+      expect(pulls.get("profile-0")).toBe(1);
+      // Refusals stay in the local log and out of diagnostics.
+      expect(harness.logged).toHaveLength(2);
+      expect(harness.reported).toEqual([]);
+    } finally {
+      view.unmount();
+    }
   } finally {
+    jest.useRealTimers();
     harness.restore();
   }
 });
