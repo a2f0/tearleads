@@ -20,11 +20,8 @@ import {
 } from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppImageViewer.css";
-import {
-  isPlainTabKey,
-  OVERLAY_POPUP_SELECTOR,
-  trapTabInDialog,
-} from "./modalFocusTrap";
+import { isPlainTabKey, trapTabInDialog } from "./modalFocusTrap";
+import { OVERLAY_POPUP_SELECTOR } from "./tabbableElements";
 import { useImageViewerState } from "./useImageViewerState";
 import { hasRegisteredModalDialog } from "./useModalEscapeAndFocusRestore";
 

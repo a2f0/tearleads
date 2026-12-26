@@ -1,11 +1,10 @@
 import { type RefObject, useEffect, useEffectEvent } from "react";
+import { isPlainTabKey, trapTabInDialog } from "./modalFocusTrap";
 import {
   isElementHiddenOrInert,
-  isPlainTabKey,
   MODAL_DIALOG_SELECTOR,
   OVERLAY_POPUP_SELECTOR,
-  trapTabInDialog,
-} from "./modalFocusTrap";
+} from "./tabbableElements";
 
 interface ModalEscapeEntry {
   readonly getDialog: () => HTMLElement | null;

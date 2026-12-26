@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { getTabbableElements, trapTabInDialog } from "./modalFocusTrap";
+import { trapTabInDialog } from "./modalFocusTrap";
+import { getTabbableElements } from "./tabbableElements";
 
 const mounted: HTMLElement[] = [];
 
@@ -138,4 +139,94 @@ test("trapTabInDialog makes an empty dialog container focusable with tabIndex=-1
   expect(event.defaultPrevented).toBe(true);
   expect(dialog.getAttribute("tabindex")).toBe("-1");
   expect(document.activeElement).toBe(dialog);
+});
+
+test("trapTabInDialog lets Tab reach an overflowing scroller after the last button and recovers if focus skips it", () => {
+  const outside = document.createElement("button");
+  outside.textContent = "Outside";
+  document.body.append(outside);
+  mounted.push(outside);
+
+  const dialog = createDialog(`
+    <button id="download">Download</button>
+    <button id="close">Close</button>
+    <div id="scroller" style="overflow: auto"><pre>Long preview text</pre></div>
+  `);
+  const download = dialog.querySelector<HTMLElement>("#download");
+  const close = dialog.querySelector<HTMLElement>("#close");
+  const scroller = dialog.querySelector<HTMLElement>("#scroller");
+  if (!download || !close || !scroller) {
+    throw new Error("expected preview elements");
+  }
+  Object.defineProperty(scroller, "scrollHeight", {
+    configurable: true,
+    value: 600,
+  });
+  Object.defineProperty(scroller, "clientHeight", {
+    configurable: true,
+    value: 200,
+  });
+
+  // Tab from the last toolbar button is left native so Chromium/Firefox can focus the scroller.
+  close.focus();
+  const toScroller = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  trapTabInDialog(dialog, toScroller);
+  expect(toScroller.defaultPrevented).toBe(false);
+
+  // If the browser focuses the scroller, a subsequent Tab wraps cleanly to the first button.
+  scroller.focus();
+  const fromScroller = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  trapTabInDialog(dialog, fromScroller);
+  expect(fromScroller.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(download);
+
+  // If a browser skips plain scrollers (Safari) and Tab exits the dialog, recovery wraps to first.
+  close.focus();
+  const skippedScroller = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  trapTabInDialog(dialog, skippedScroller);
+  expect(skippedScroller.defaultPrevented).toBe(false);
+  outside.focus();
+  expect(document.activeElement).toBe(download);
+});
+
+test("trapTabInDialog recovers when an unprevented middle Tab skips controls and exits the dialog", () => {
+  const outside = document.createElement("button");
+  outside.textContent = "Outside";
+  document.body.append(outside);
+  mounted.push(outside);
+
+  const dialog = createDialog(`
+    <input id="phrase" type="text" />
+    <button id="cancel">Cancel</button>
+    <button id="confirm">Confirm</button>
+  `);
+  const phrase = dialog.querySelector<HTMLElement>("#phrase");
+  if (!phrase) {
+    throw new Error("expected input");
+  }
+
+  phrase.focus();
+  const middleTab = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  trapTabInDialog(dialog, middleTab);
+  expect(middleTab.defaultPrevented).toBe(false);
+
+  // Simulates Safari/WKWebView skipping buttons and dropping focus outside the modal.
+  outside.focus();
+  expect(document.activeElement).toBe(phrase);
 });
