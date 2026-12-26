@@ -51,7 +51,9 @@ function findActiveModalTarget(): ModalEscapeEntry | undefined {
 }
 
 const KEYBOARD_PANE_HOST_SELECTOR = '[data-keyboard-pane-host="true"]';
-const KEYBOARD_CONTENT_PANE_SELECTOR = '[data-keyboard-pane="content"]';
+const WINDOW_CONTENT_PANE_SELECTOR =
+  ".window-body-content, .window-sidebar-content";
+const ROUTED_PANE_MAIN_SELECTOR = ".routed-pane-main";
 const VIEWPORT_BACKDROP_SELECTOR = ".mini-app-modal-backdrop--viewport";
 
 function isUsableModalDialog(
@@ -63,6 +65,43 @@ function isUsableModalDialog(
   return !isElementHiddenOrInert(dialog, dialog.ownerDocument.documentElement);
 }
 
+function isPanePinnedBackdrop(
+  dialog: HTMLElement,
+  routedMain: HTMLElement,
+): boolean {
+  const backdrop = dialog.closest<HTMLElement>(".mini-app-modal-backdrop");
+  if (!backdrop) {
+    return false;
+  }
+  if (backdrop.classList.contains("mini-app-modal-backdrop--floating")) {
+    return true;
+  }
+  const position =
+    backdrop.ownerDocument.defaultView?.getComputedStyle(backdrop).position;
+  if (position === "sticky") {
+    return true;
+  }
+  const offsetParent = backdrop.offsetParent;
+  return offsetParent instanceof Element && routedMain.contains(offsetParent);
+}
+
+function resolveModalCoveredRegion(dialog: HTMLElement): HTMLElement | null {
+  if (dialog.closest(VIEWPORT_BACKDROP_SELECTOR) !== null) {
+    return null;
+  }
+  const windowContentPane = dialog.closest<HTMLElement>(
+    WINDOW_CONTENT_PANE_SELECTOR,
+  );
+  if (windowContentPane) {
+    return windowContentPane;
+  }
+  const routedMain = dialog.closest<HTMLElement>(ROUTED_PANE_MAIN_SELECTOR);
+  if (routedMain && isPanePinnedBackdrop(dialog, routedMain)) {
+    return routedMain;
+  }
+  return dialog.closest<HTMLElement>(KEYBOARD_PANE_HOST_SELECTOR);
+}
+
 function doesModalCoverActiveElement(
   dialog: HTMLElement,
   active: Element | null,
@@ -70,15 +109,10 @@ function doesModalCoverActiveElement(
   if (isDocumentFallbackFocus(active)) {
     return true;
   }
-  if (dialog.closest(VIEWPORT_BACKDROP_SELECTOR) !== null) {
-    return true;
-  }
   if (active instanceof Node && active.contains(dialog)) {
     return true;
   }
-  const coveredRegion =
-    dialog.closest<HTMLElement>(KEYBOARD_CONTENT_PANE_SELECTOR) ??
-    dialog.closest<HTMLElement>(KEYBOARD_PANE_HOST_SELECTOR);
+  const coveredRegion = resolveModalCoveredRegion(dialog);
   return coveredRegion === null || coveredRegion.contains(active);
 }
 

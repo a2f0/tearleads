@@ -61,6 +61,25 @@ test("getTabbableElements respects radio groups, details/summary, fieldset legen
   ]);
 });
 
+function createOutsideButton(): HTMLElement {
+  const outside = document.createElement("button");
+  outside.textContent = "Outside";
+  document.body.append(outside);
+  mounted.push(outside);
+  return outside;
+}
+
+function triggerTab(dialog: HTMLElement, shiftKey = false): boolean {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+    shiftKey,
+  });
+  trapTabInDialog(dialog, event);
+  return event.defaultPrevented;
+}
+
 test("trapTabInDialog wraps from an active unchecked radio when the radio group ends the dialog", () => {
   const dialog = createDialog(`
     <button id="first">First</button>
@@ -74,22 +93,12 @@ test("trapTabInDialog wraps from an active unchecked radio when the radio group 
   }
 
   r1.focus();
-  const event = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, event);
-  expect(event.defaultPrevented).toBe(true);
+  expect(triggerTab(dialog)).toBe(true);
   expect(document.activeElement).toBe(first);
 });
 
 test("trapTabInDialog lets Tab advance inside native media controls and recovers if focus exits dialog", async () => {
-  const outside = document.createElement("button");
-  outside.textContent = "Outside";
-  document.body.append(outside);
-  mounted.push(outside);
-
+  const outside = createOutsideButton();
   // Happy DOM's default UA stylesheet applies `display: none` to `<audio>`
   // even with `controls`; real browsers render `audio[controls]` visible.
   const dialog = createDialog(`
@@ -104,24 +113,12 @@ test("trapTabInDialog lets Tab advance inside native media controls and recovers
 
   // Forward Tab on last media control is not prevented so native shadow controls remain reachable.
   player.focus();
-  const internalTab = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, internalTab);
-  expect(internalTab.defaultPrevented).toBe(false);
+  expect(triggerTab(dialog)).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(document.activeElement).toBe(player);
 
   // When native Tab past the last internal media control exits the dialog, focus wraps to Close.
-  const exitTab = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, exitTab);
-  expect(exitTab.defaultPrevented).toBe(false);
+  expect(triggerTab(dialog)).toBe(false);
   outside.focus();
   expect(document.activeElement).toBe(close);
 });
@@ -130,23 +127,13 @@ test("trapTabInDialog makes an empty dialog container focusable with tabIndex=-1
   const dialog = createDialog("<p>Working...</p>");
   expect(dialog.hasAttribute("tabindex")).toBe(false);
 
-  const event = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, event);
-  expect(event.defaultPrevented).toBe(true);
+  expect(triggerTab(dialog)).toBe(true);
   expect(dialog.getAttribute("tabindex")).toBe("-1");
   expect(document.activeElement).toBe(dialog);
 });
 
 test("trapTabInDialog lets Tab reach an overflowing scroller after the last button and recovers if focus skips it", () => {
-  const outside = document.createElement("button");
-  outside.textContent = "Outside";
-  document.body.append(outside);
-  mounted.push(outside);
-
+  const outside = createOutsideButton();
   const dialog = createDialog(`
     <button id="download">Download</button>
     <button id="close">Close</button>
@@ -169,44 +156,22 @@ test("trapTabInDialog lets Tab reach an overflowing scroller after the last butt
 
   // Tab from the last toolbar button is left native so Chromium/Firefox can focus the scroller.
   close.focus();
-  const toScroller = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, toScroller);
-  expect(toScroller.defaultPrevented).toBe(false);
+  expect(triggerTab(dialog)).toBe(false);
 
   // If the browser focuses the scroller, a subsequent Tab wraps cleanly to the first button.
   scroller.focus();
-  const fromScroller = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, fromScroller);
-  expect(fromScroller.defaultPrevented).toBe(true);
+  expect(triggerTab(dialog)).toBe(true);
   expect(document.activeElement).toBe(download);
 
   // If a browser skips plain scrollers (Safari) and Tab exits the dialog, recovery wraps to first.
   close.focus();
-  const skippedScroller = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, skippedScroller);
-  expect(skippedScroller.defaultPrevented).toBe(false);
+  expect(triggerTab(dialog)).toBe(false);
   outside.focus();
   expect(document.activeElement).toBe(download);
 });
 
 test("trapTabInDialog recovers when an unprevented middle Tab skips controls and exits the dialog", () => {
-  const outside = document.createElement("button");
-  outside.textContent = "Outside";
-  document.body.append(outside);
-  mounted.push(outside);
-
+  const outside = createOutsideButton();
   const dialog = createDialog(`
     <input id="phrase" type="text" />
     <button id="cancel">Cancel</button>
@@ -218,13 +183,7 @@ test("trapTabInDialog recovers when an unprevented middle Tab skips controls and
   }
 
   phrase.focus();
-  const middleTab = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  trapTabInDialog(dialog, middleTab);
-  expect(middleTab.defaultPrevented).toBe(false);
+  expect(triggerTab(dialog)).toBe(false);
 
   // Simulates Safari/WKWebView skipping buttons and dropping focus outside the modal.
   outside.focus();

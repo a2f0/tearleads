@@ -301,6 +301,10 @@ function sortByTabOrder(elements: HTMLElement[]): HTMLElement[] {
  * focus order, respecting HTML disabled/fieldset, hidden/inert, computed
  * display/visibility, closed `<details>`, named radio groups, nested dialogs,
  * active `MiniAppModalBusyOverlay` covers, and positive `tabindex` order.
+ *
+ * Kept separate from `@tearleads/windowing`'s `findTabbableElements`, which
+ * targets pane/composite focus hand-off and omits media controls, `<details>`,
+ * radio-group collapsing, computed styles, and `MiniAppModalBusyOverlay`.
  */
 export function getTabbableElements(dialog: HTMLElement): HTMLElement[] {
   if (hasActiveBusyOverlay(dialog)) {

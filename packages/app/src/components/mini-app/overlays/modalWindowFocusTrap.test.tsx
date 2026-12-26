@@ -12,7 +12,7 @@ import {
   render,
   within,
 } from "@testing-library/react";
-import { useEffect, useRef } from "react";
+import { type ComponentType, useEffect, useRef } from "react";
 import {
   MiniAppImageViewer,
   MiniAppModalBackdrop,
@@ -48,32 +48,41 @@ function PlainWindowContent() {
   return <button type="button">Other window action</button>;
 }
 
-function TwoRealWindowsHarness() {
-  const { windows } = useWindowStateData();
-  const { create } = useWindowActions();
-
-  useEffect(() => {
-    create("Modal Window", 0, 0, ModalWindowContent);
-    create("Plain Window", 40, 40, PlainWindowContent);
-  }, [create]);
-
-  return (
-    <div>
-      {windows.map((entry) => (
-        <Window key={entry.id} windowId={entry.id} />
-      ))}
-    </div>
+function renderTwoWindows(
+  firstContent: ComponentType,
+  secondContent: ComponentType,
+) {
+  function Harness() {
+    const { windows } = useWindowStateData();
+    const { create } = useWindowActions();
+    useEffect(() => {
+      create("Window A", 0, 0, firstContent);
+      create("Window B", 40, 40, secondContent);
+    }, [create]);
+    return (
+      <div>
+        {windows.map((entry) => (
+          <Window key={entry.id} windowId={entry.id} />
+        ))}
+      </div>
+    );
+  }
+  return render(
+    <WindowStateProvider>
+      <Harness />
+    </WindowStateProvider>,
   );
 }
 
-function dispatchBubblingTab(
+function dispatchBubblingKey(
   target: HTMLElement,
+  key: "Tab" | "Escape",
   shiftKey = false,
 ): KeyboardEvent {
   const event = new KeyboardEvent("keydown", {
     bubbles: true,
     cancelable: true,
-    key: "Tab",
+    key,
     shiftKey,
   });
   act(() => {
@@ -82,12 +91,11 @@ function dispatchBubblingTab(
   return event;
 }
 
+const dispatchBubblingTab = (target: HTMLElement, shiftKey = false) =>
+  dispatchBubblingKey(target, "Tab", shiftKey);
+
 test("Tab from a window content pane behind a section modal pulls focus into the modal instead of covered background controls", () => {
-  const view = render(
-    <WindowStateProvider>
-      <TwoRealWindowsHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderTwoWindows(ModalWindowContent, PlainWindowContent);
 
   const modalFirst = view.getByRole("button", { name: "Modal first" });
   const modalLast = view.getByRole("button", { name: "Modal last" });
@@ -143,11 +151,7 @@ test("Tab from a window content pane behind a section modal pulls focus into the
 });
 
 test("Tab from an open window menu, titlebar, or routed nav rail is not hijacked by a section modal", () => {
-  const view = render(
-    <WindowStateProvider>
-      <TwoRealWindowsHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderTwoWindows(ModalWindowContent, PlainWindowContent);
 
   const modalDialog = view.getByRole("dialog", { name: "Section dialog" });
   const modalWindowRoot = modalDialog.closest<HTMLElement>(
@@ -181,12 +185,16 @@ test("Tab from an open window menu, titlebar, or routed nav rail is not hijacked
   expect(dispatchBubblingTab(closeWindowButton).defaultPrevented).toBe(false);
   expect(document.activeElement).toBe(closeWindowButton);
 
-  // 3. In the routed shell, a pane-scoped modal leaves the nav rail operable
-  // while still pulling Tab back from the covered content pane itself.
+  // 3. In the routed shell, a pane-pinned floating preview leaves the nav rail
+  // operable, whereas a takeover modal covers the entire `.routed-pane` (rail
+  // included) and pulls Tab/Escape back from the covered rail.
   cleanup();
-  function RoutedPaneModalHarness() {
+  let routedCloses = 0;
+  function RoutedPaneModalHarness(props: { floating?: boolean }) {
     const firstRef = useRef<HTMLButtonElement>(null);
-    useModalEscapeAndFocusRestore(() => undefined, firstRef);
+    useModalEscapeAndFocusRestore(() => {
+      routedCloses += 1;
+    }, firstRef);
     return (
       <div className="routed-pane" data-keyboard-pane-host="true">
         <nav data-keyboard-nav-rail="true">
@@ -198,14 +206,18 @@ test("Tab from an open window menu, titlebar, or routed nav rail is not hijacked
           tabIndex={-1}
         >
           <button type="button">Covered note button</button>
-          <MiniAppModalBackdrop role="presentation">
+          <MiniAppModalBackdrop
+            floating={props.floating ?? false}
+            role="presentation"
+          >
             <MiniAppModalPanel
-              aria-label="Routed preview"
+              aria-label="Routed modal"
               aria-modal="true"
+              floating={props.floating ?? false}
               role="dialog"
             >
               <button ref={firstRef} type="button">
-                Preview close
+                Modal close
               </button>
             </MiniAppModalPanel>
           </MiniAppModalBackdrop>
@@ -214,12 +226,12 @@ test("Tab from an open window menu, titlebar, or routed nav rail is not hijacked
     );
   }
 
-  const routed = render(<RoutedPaneModalHarness />);
+  const routed = render(<RoutedPaneModalHarness floating />);
   const navLink = routed.getByRole("link", { name: "Explorer" });
   const coveredButton = routed.getByRole("button", {
     name: "Covered note button",
   });
-  const previewClose = routed.getByRole("button", { name: "Preview close" });
+  const modalClose = routed.getByRole("button", { name: "Modal close" });
 
   act(() => navLink.focus());
   expect(dispatchBubblingTab(navLink).defaultPrevented).toBe(false);
@@ -227,18 +239,22 @@ test("Tab from an open window menu, titlebar, or routed nav rail is not hijacked
 
   act(() => coveredButton.focus());
   expect(dispatchBubblingTab(coveredButton).defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(previewClose);
+  expect(document.activeElement).toBe(modalClose);
+
+  // Takeover modal anchors to `.routed-pane` and covers the nav rail too.
+  routed.rerender(<RoutedPaneModalHarness />);
+  act(() => navLink.focus());
+  expect(dispatchBubblingTab(navLink).defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(modalClose);
+  act(() => navLink.focus());
+  dispatchBubblingKey(navLink, "Escape");
+  expect(routedCloses).toBe(1);
 });
 
-test("Escape closes a focused image viewer in window B without dismissing a section modal in window A", () => {
-  let modalCloses = 0;
-  let viewerCloses = 0;
-
-  function WindowAModal() {
+function createCountingWindowModal(onClose: () => void) {
+  return function CountingWindowModal() {
     const firstRef = useRef<HTMLButtonElement>(null);
-    useModalEscapeAndFocusRestore(() => {
-      modalCloses += 1;
-    }, firstRef);
+    useModalEscapeAndFocusRestore(onClose, firstRef);
     return (
       <MiniAppModalBackdrop role="presentation">
         <MiniAppModalPanel
@@ -252,7 +268,41 @@ test("Escape closes a focused image viewer in window B without dismissing a sect
         </MiniAppModalPanel>
       </MiniAppModalBackdrop>
     );
+  };
+}
+
+test("Escape from a plain uncovered control in another window or titlebar does not close a section modal", () => {
+  let modalCloses = 0;
+  const view = renderTwoWindows(
+    createCountingWindowModal(() => {
+      modalCloses += 1;
+    }),
+    PlainWindowContent,
+  );
+
+  const otherWindowAction = view.getByRole("button", {
+    name: "Other window action",
+  });
+  const modalWindowRoot = view
+    .getByRole("dialog", { name: "Window A modal" })
+    .closest<HTMLElement>('[data-keyboard-pane-host="true"]');
+  if (!modalWindowRoot) {
+    throw new Error("expected Window A host");
   }
+  const titlebarClose = within(modalWindowRoot).getByRole("button", {
+    name: "Close window",
+  });
+
+  for (const control of [otherWindowAction, titlebarClose]) {
+    act(() => control.focus());
+    expect(dispatchBubblingKey(control, "Escape").defaultPrevented).toBe(false);
+  }
+  expect(modalCloses).toBe(0);
+});
+
+test("Escape closes a focused image viewer in window B without dismissing a section modal in window A", () => {
+  let modalCloses = 0;
+  let viewerCloses = 0;
 
   function WindowBViewer() {
     return (
@@ -266,40 +316,16 @@ test("Escape closes a focused image viewer in window B without dismissing a sect
     );
   }
 
-  function TwoWindowsModalAndViewer() {
-    const { windows } = useWindowStateData();
-    const { create } = useWindowActions();
-    useEffect(() => {
-      create("Window A", 0, 0, WindowAModal);
-      create("Window B", 40, 40, WindowBViewer);
-    }, [create]);
-    return (
-      <div>
-        {windows.map((entry) => (
-          <Window key={entry.id} windowId={entry.id} />
-        ))}
-      </div>
-    );
-  }
-
-  const view = render(
-    <WindowStateProvider>
-      <TwoWindowsModalAndViewer />
-    </WindowStateProvider>,
+  const view = renderTwoWindows(
+    createCountingWindowModal(() => {
+      modalCloses += 1;
+    }),
+    WindowBViewer,
   );
 
   const viewerClose = view.getByRole("button", { name: "Close" });
   expect(document.activeElement).toBe(viewerClose);
-
-  act(() => {
-    viewerClose.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        bubbles: true,
-        cancelable: true,
-        key: "Escape",
-      }),
-    );
-  });
+  dispatchBubblingKey(viewerClose, "Escape");
 
   expect(viewerCloses).toBe(1);
   expect(modalCloses).toBe(0);
