@@ -19,6 +19,7 @@ import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
+import { createAuthenticatedEngineTearleads } from "../../../test/helpers/providers/engineTestFixtures";
 import { runConfirmedLogout } from "../../components/shared/useLogoutConfirmation";
 
 test("registerViaEngine refuses locally bound key before network dispatch and aborted workflow IDs stay consumed", async () => {
@@ -121,11 +122,7 @@ test("registerViaEngine refuses locally bound key before network dispatch and ab
 });
 
 test("logoutRemoteViaEngine preserves current() for runConfirmedLogout, skips remote call without authToken, and never wipes a switched identity", async () => {
-  const tearleads = await createTestTearleads({
-    authenticated: true,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  const tearleads = await createAuthenticatedEngineTearleads();
   let logoutShouldFail = false;
   let remoteLogoutCalls = 0;
   const harness = createWorkflowTransportHarness({
@@ -141,26 +138,37 @@ test("logoutRemoteViaEngine preserves current() for runConfirmedLogout, skips re
   });
 
   try {
+    const fp = tearleads.identity.signingFingerprint;
+    const runEngineLogout = (options?: {
+      readonly log?: (msg: string) => void;
+      readonly onRemoteLogoutFailure?: () => void;
+    }) =>
+      runConfirmedLogout({
+        getSigningFingerprint: () => tearleads.identity.signingFingerprint,
+        keepLocalData: true,
+        log: options?.log ?? (() => undefined),
+        logError: () => undefined,
+        ...(options?.onRemoteLogoutFailure
+          ? { onRemoteLogoutFailure: options.onRemoteLogoutFailure }
+          : {}),
+        purgeWorker: async () => undefined,
+        session: {
+          logoutRemote: (cb) =>
+            logoutRemoteViaEngine(harness.client, tearleads, async (cur) => {
+              await cb?.(cur);
+            }),
+        },
+        signingFingerprint: fp,
+      });
+
     // 1. Successful logout: current() remains true after return so "Logged out" logs.
     const logs: string[] = [];
     let remoteFailures = 0;
-    const fp = tearleads.identity.signingFingerprint;
-    const ok = await runConfirmedLogout({
-      getSigningFingerprint: () => tearleads.identity.signingFingerprint,
-      keepLocalData: true,
+    const ok = await runEngineLogout({
       log: (msg) => logs.push(msg),
-      logError: () => undefined,
       onRemoteLogoutFailure: () => {
         remoteFailures += 1;
       },
-      purgeWorker: async () => undefined,
-      session: {
-        logoutRemote: (cb) =>
-          logoutRemoteViaEngine(harness.client, tearleads, async (cur) => {
-            await cb?.(cur);
-          }),
-      },
-      signingFingerprint: fp,
     });
     expect(ok).toBe(true);
     expect(logs).toContain("Logged out");
@@ -169,19 +177,8 @@ test("logoutRemoteViaEngine preserves current() for runConfirmedLogout, skips re
 
     // 2. Without authToken: skips network logout and still reports success.
     const noTokenLogs: string[] = [];
-    const noTokenOk = await runConfirmedLogout({
-      getSigningFingerprint: () => tearleads.identity.signingFingerprint,
-      keepLocalData: true,
+    const noTokenOk = await runEngineLogout({
       log: (msg) => noTokenLogs.push(msg),
-      logError: () => undefined,
-      purgeWorker: async () => undefined,
-      session: {
-        logoutRemote: (cb) =>
-          logoutRemoteViaEngine(harness.client, tearleads, async (cur) => {
-            await cb?.(cur);
-          }),
-      },
-      signingFingerprint: fp,
     });
     expect(noTokenOk).toBe(true);
     expect(noTokenLogs).toContain("Logged out");
@@ -194,22 +191,10 @@ test("logoutRemoteViaEngine preserves current() for runConfirmedLogout, skips re
       userId: "user-1",
     });
     logoutShouldFail = true;
-    const failOk = await runConfirmedLogout({
-      getSigningFingerprint: () => tearleads.identity.signingFingerprint,
-      keepLocalData: true,
-      log: () => undefined,
-      logError: () => undefined,
+    const failOk = await runEngineLogout({
       onRemoteLogoutFailure: () => {
         remoteFailures += 1;
       },
-      purgeWorker: async () => undefined,
-      session: {
-        logoutRemote: (cb) =>
-          logoutRemoteViaEngine(harness.client, tearleads, async (cur) => {
-            await cb?.(cur);
-          }),
-      },
-      signingFingerprint: fp,
     });
     expect(failOk).toBe(false);
     expect(remoteFailures).toBe(1);

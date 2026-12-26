@@ -1,9 +1,10 @@
-import { expect, mock, spyOn, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
+import { mockCryptoSessionPersistenceSpies } from "../../../test/helpers/providers/cryptoSessionTestFixtures";
 import type * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import { mockProviderSurroundings } from "./cryptoSessionProvider.testFixtures";
-import * as SessionPersistence from "./localCryptoSessionPersistence";
+import type * as SessionPersistence from "./localCryptoSessionPersistence";
 
 test("a persisted session cannot bind to an identity switched before React cleanup", async () => {
   const setContext = mock(() => undefined);
@@ -56,24 +57,14 @@ test("a persisted session cannot bind to an identity switched before React clean
       },
     },
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>;
-  const undo = mockProviderSurroundings({
-    client: null,
-    database: "idle",
-    identity: { signingFingerprint: "old-fingerprint", signingKeyPair: {} },
-    tearleads,
-  });
-  const spies = [
-    spyOn(
-      SessionPersistence,
-      "useLocalCryptoSessionPersistence",
-    ).mockReturnValue({} as SessionPersistence.LocalCryptoSessionPersistence),
-    spyOn(SessionPersistence, "restorePersistedCryptoSession").mockReturnValue(
-      restored,
-    ),
-    spyOn(
-      SessionPersistence,
-      "queueCryptoSessionPersistence",
-    ).mockImplementation(async () => true),
+  const restorers = [
+    ...mockProviderSurroundings({
+      client: null,
+      database: "idle",
+      identity: { signingFingerprint: "old-fingerprint", signingKeyPair: {} },
+      tearleads,
+    }),
+    ...mockCryptoSessionPersistenceSpies(restored),
   ];
   try {
     render(
@@ -102,7 +93,6 @@ test("a persisted session cannot bind to an identity switched before React clean
     expect(setContext).not.toHaveBeenCalled();
   } finally {
     cleanup();
-    for (const spy of spies) spy.mockRestore();
-    for (const undoOne of undo) undoOne();
+    while (restorers.length > 0) restorers.pop()?.();
   }
 });

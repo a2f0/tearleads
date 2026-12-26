@@ -136,6 +136,61 @@ function insertPersistedDocument(
   ).run(LOCAL_ID, DOCUMENT_ID, snapshotEndVersion);
 }
 
+type ProbeAction = ReturnType<
+  RestartProbeTraceRecorder["trace"]
+>["steps"][number]["action"];
+
+function finishProbeAndPersistTrace(
+  lane: LaneKernel,
+  recorder: RestartProbeTraceRecorder,
+  expectedActions: ReadonlyArray<ProbeAction>,
+): void {
+  const token = lane.beginProbe(recorder);
+  lane.finishProbe(recorder, token);
+  expect(lane.isRequested()).toBe(false);
+  expect(recorder.trace().steps.map((step) => step.action)).toEqual([
+    ...expectedActions,
+  ]);
+  persistRestartProbeTrace(recorder.trace());
+}
+
+function recordTriggerAndFinishProbe(
+  lane: LaneKernel,
+  recorder: RestartProbeTraceRecorder,
+  action: ProbeAction,
+  expectedActions: ReadonlyArray<ProbeAction>,
+): void {
+  lane.requestProbe();
+  recorder.record({
+    action,
+    observed: { probeRequested: lane.isRequested() },
+  });
+  expect(lane.isRequested()).toBe(true);
+  finishProbeAndPersistTrace(lane, recorder, expectedActions);
+}
+
+async function withRestartProbeHost(
+  traceName: string,
+  run: (ctx: {
+    readonly db: ReturnType<typeof openRestartProbeEngineHost>["db"];
+    readonly host: ReturnType<typeof openRestartProbeEngineHost>["host"];
+    readonly lane: LaneKernel;
+    readonly nowMs: number;
+    readonly recorder: RestartProbeTraceRecorder;
+  }) => Promise<void> | void,
+): Promise<void> {
+  const lane = await createLaneKernel();
+  const recorder = createRestartProbeTraceRecorder(traceName);
+  const nowMs = 1_700_000_000_000;
+  const { db, host } = openRestartProbeEngineHost(() => nowMs);
+  try {
+    await run({ db, host, lane, nowMs, recorder });
+  } finally {
+    host.dispose();
+    db.close();
+  }
+}
+
 test("probe signal kernels replay onto the RestartProbeConvergence model", async () => {
   const recorder = createRestartProbeTraceRecorder("probe-signal-kernels");
   const lane = await createLaneKernel();
@@ -194,11 +249,7 @@ test("probe signal kernels replay onto the RestartProbeConvergence model", async
     action: "AcknowledgeKnownContainers",
     observed: { probeRequested: lane.isRequested() },
   });
-  token = lane.beginProbe(recorder);
-  lane.finishProbe(recorder, token);
-  expect(lane.isRequested()).toBe(false);
-
-  expect(recorder.trace().steps.map((step) => step.action)).toEqual([
+  finishProbeAndPersistTrace(lane, recorder, [
     "RemoteBodyAdvance",
     "BeginProbe",
     "RemoteSlotAdvance",
@@ -216,140 +267,112 @@ test("probe signal kernels replay onto the RestartProbeConvergence model", async
     "BeginProbe",
     "FinishProbe",
   ]);
-  persistRestartProbeTrace(recorder.trace());
 });
 
 test("startup probe deferral replays onto the RestartProbeConvergence model", async () => {
   const transport = await loadLocalWasmTransport();
   const subsystems = createClientSubsystemsServiceClient(transport);
-  const lane = await createLaneKernel();
-  const recorder = createRestartProbeTraceRecorder("startup-probe-deferral");
-  const nowMs = 1_700_000_000_000;
-  const { db, host } = openRestartProbeEngineHost(() => nowMs);
-  try {
-    // Persist an unhydrated remote document row that needs startup discovery.
-    insertPersistedDocument(db, "");
+  await withRestartProbeHost(
+    "startup-probe-deferral",
+    ({ db, host, lane, nowMs, recorder }) => {
+      // Persist an unhydrated remote document row that needs startup discovery.
+      insertPersistedDocument(db, "");
 
-    recorder.record({ action: "Restart" });
+      recorder.record({ action: "Restart" });
 
-    // Credentials installed while online & unacknowledged: WasmSyncRuntime
-    // sets pending_ack_discovery_recovery = true and defers the document probe
-    // behind the in-flight connect attempt, matching transitionConnectAttemptWait.
-    initRestartProbeSession(host, nowMs);
-    const stepConnecting = host.syncStep();
-    expect(
-      stepConnecting.effects.some((e) => e.type === "connectWebSocket"),
-    ).toBe(true);
-    expect(hasDocumentProjectionRequest(stepConnecting.effects)).toBe(false);
+      // Credentials installed while online & unacknowledged: WasmSyncRuntime
+      // sets pending_ack_discovery_recovery = true and defers the document probe
+      // behind the in-flight connect attempt, matching transitionConnectAttemptWait.
+      initRestartProbeSession(host, nowMs);
+      const stepConnecting = host.syncStep();
+      expect(
+        stepConnecting.effects.some((e) => e.type === "connectWebSocket"),
+      ).toBe(true);
+      expect(hasDocumentProjectionRequest(stepConnecting.effects)).toBe(false);
 
-    const held = subsystems.transitionConnectAttemptWait({
-      acknowledged: false,
-      currentAttempt: 0,
-      eventKind: ConnectAttemptWaitEventKind.HOLD,
-      pendingConnectAttempt: 3,
-      status: ConnectAttemptWaitStatus.NONE,
-    });
-    expect(held.status).toBe(ConnectAttemptWaitStatus.WAITING);
-    expect(held.releaseSource).toBe(ConnectAttemptReleaseSource.NONE);
-    recorder.record({
-      action: "InitializeOpenedPersistedDocument",
-      observed: { probeRequested: lane.isRequested() },
-    });
-    expect(lane.isRequested()).toBe(false);
+      const held = subsystems.transitionConnectAttemptWait({
+        acknowledged: false,
+        currentAttempt: 0,
+        eventKind: ConnectAttemptWaitEventKind.HOLD,
+        pendingConnectAttempt: 3,
+        status: ConnectAttemptWaitStatus.NONE,
+      });
+      expect(held.status).toBe(ConnectAttemptWaitStatus.WAITING);
+      expect(held.releaseSource).toBe(ConnectAttemptReleaseSource.NONE);
+      recorder.record({
+        action: "InitializeOpenedPersistedDocument",
+        observed: { probeRequested: lane.isRequested() },
+      });
+      expect(lane.isRequested()).toBe(false);
 
-    // Socket opens, then closes before known_containers_ack arrives.
-    recorder.record({ action: "OpenEventsSocket" });
-    host.syncOnWsOpen();
-    host.syncOnWsClose(1006);
+      // Socket opens, then closes before known_containers_ack arrives.
+      recorder.record({ action: "OpenEventsSocket" });
+      host.syncOnWsOpen();
+      host.syncOnWsClose(1006);
 
-    // Abandoning the attempt releases WasmSyncRuntime's deferred discovery probe
-    // AND releases transitionConnectAttemptWait's held state request.
-    const releasedStep = host.syncStep();
-    expect(hasDocumentProjectionRequest(releasedStep.effects)).toBe(true);
-    const abandoned = subsystems.transitionConnectAttemptWait({
-      acknowledged: false,
-      currentAttempt: held.attempt,
-      eventKind: ConnectAttemptWaitEventKind.OBSERVE,
-      status: held.status,
-    });
-    expect(abandoned.status).toBe(ConnectAttemptWaitStatus.NONE);
-    expect(abandoned.releaseSource).toBe(
-      ConnectAttemptReleaseSource.STATE_REQUEST,
-    );
-    lane.requestProbe();
-    recorder.record({
-      action: "AbandonEventsConnect",
-      observed: { probeRequested: lane.isRequested() },
-    });
-    expect(lane.isRequested()).toBe(true);
-
-    const token = lane.beginProbe(recorder);
-    lane.finishProbe(recorder, token);
-    expect(lane.isRequested()).toBe(false);
-
-    expect(recorder.trace().steps.map((step) => step.action)).toEqual([
-      "Restart",
-      "InitializeOpenedPersistedDocument",
-      "OpenEventsSocket",
-      "AbandonEventsConnect",
-      "BeginProbe",
-      "FinishProbe",
-    ]);
-    persistRestartProbeTrace(recorder.trace());
-  } finally {
-    host.dispose();
-    db.close();
-  }
+      // Abandoning the attempt releases WasmSyncRuntime's deferred discovery probe
+      // AND releases transitionConnectAttemptWait's held state request.
+      const releasedStep = host.syncStep();
+      expect(hasDocumentProjectionRequest(releasedStep.effects)).toBe(true);
+      const abandoned = subsystems.transitionConnectAttemptWait({
+        acknowledged: false,
+        currentAttempt: held.attempt,
+        eventKind: ConnectAttemptWaitEventKind.OBSERVE,
+        status: held.status,
+      });
+      expect(abandoned.status).toBe(ConnectAttemptWaitStatus.NONE);
+      expect(abandoned.releaseSource).toBe(
+        ConnectAttemptReleaseSource.STATE_REQUEST,
+      );
+      recordTriggerAndFinishProbe(lane, recorder, "AbandonEventsConnect", [
+        "Restart",
+        "InitializeOpenedPersistedDocument",
+        "OpenEventsSocket",
+        "AbandonEventsConnect",
+        "BeginProbe",
+        "FinishProbe",
+      ]);
+    },
+  );
 });
 
 test("a startup open joining an on-demand store replays onto the RestartProbeConvergence model", async () => {
-  const lane = await createLaneKernel();
-  const recorder = createRestartProbeTraceRecorder("startup-probe-join");
-  const nowMs = 1_700_000_000_000;
-  const { db, host } = openRestartProbeEngineHost(() => nowMs);
-  try {
-    // Hydrated persisted document with no acknowledged listing coverage yet.
-    insertPersistedDocument(db, "v1");
-    db.query(
-      `INSERT INTO "document_container_projection" (
-        document_id, container_id, updated_at
-      ) VALUES (?1, ?2, '2026-04-07T00:00:00.000Z')`,
-    ).run(LOCAL_ID, CONTAINER_ID);
+  await withRestartProbeHost(
+    "startup-probe-join",
+    ({ db, host, lane, nowMs, recorder }) => {
+      // Hydrated persisted document with no acknowledged listing coverage yet.
+      insertPersistedDocument(db, "v1");
+      db.query(
+        `INSERT INTO "document_container_projection" (
+          document_id, container_id, updated_at
+        ) VALUES (?1, ?2, '2026-04-07T00:00:00.000Z')`,
+      ).run(LOCAL_ID, CONTAINER_ID);
 
-    recorder.record({ action: "Restart" });
+      recorder.record({ action: "Restart" });
 
-    // Hydrated document does not auto-enqueue a probe on startup before open.
-    initRestartProbeSession(host, nowMs);
-    const beforeOpen = host.syncStep();
-    expect(hasDocumentProjectionRequest(beforeOpen.effects)).toBe(false);
-    expect(lane.isRequested()).toBe(false);
+      // Hydrated document does not auto-enqueue a probe on startup before open.
+      initRestartProbeSession(host, nowMs);
+      const beforeOpen = host.syncStep();
+      expect(hasDocumentProjectionRequest(beforeOpen.effects)).toBe(false);
+      expect(lane.isRequested()).toBe(false);
 
-    // Opening the view calls request_document_sync_if_needed (`ifNeeded: true`);
-    // because the document is not covered by an acknowledged listing, Rust
-    // WasmSyncRuntime arms the probe and syncStep dispatches it.
-    host.syncRequestDocumentSync(LOCAL_ID, DOCUMENT_ID, true);
-    const afterOpen = host.syncStep();
-    expect(hasDocumentProjectionRequest(afterOpen.effects)).toBe(true);
-    lane.requestProbe();
-    recorder.record({
-      action: "InitializeOpenedPersistedDocument",
-      observed: { probeRequested: lane.isRequested() },
-    });
-    expect(lane.isRequested()).toBe(true);
-
-    const token = lane.beginProbe(recorder);
-    lane.finishProbe(recorder, token);
-    expect(lane.isRequested()).toBe(false);
-
-    expect(recorder.trace().steps.map((step) => step.action)).toEqual([
-      "Restart",
-      "InitializeOpenedPersistedDocument",
-      "BeginProbe",
-      "FinishProbe",
-    ]);
-    persistRestartProbeTrace(recorder.trace());
-  } finally {
-    host.dispose();
-    db.close();
-  }
+      // Opening the view calls request_document_sync_if_needed (`ifNeeded: true`);
+      // because the document is not covered by an acknowledged listing, Rust
+      // WasmSyncRuntime arms the probe and syncStep dispatches it.
+      host.syncRequestDocumentSync(LOCAL_ID, DOCUMENT_ID, true);
+      const afterOpen = host.syncStep();
+      expect(hasDocumentProjectionRequest(afterOpen.effects)).toBe(true);
+      recordTriggerAndFinishProbe(
+        lane,
+        recorder,
+        "InitializeOpenedPersistedDocument",
+        [
+          "Restart",
+          "InitializeOpenedPersistedDocument",
+          "BeginProbe",
+          "FinishProbe",
+        ],
+      );
+    },
+  );
 });

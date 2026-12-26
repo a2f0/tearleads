@@ -34,6 +34,7 @@ import {
   makeBaseSyncStatus,
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
+import { createAuthenticatedEngineTearleads } from "../../../test/helpers/providers/engineTestFixtures";
 import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy retries, claim tokens, enrolled devices, and auth errors", async () => {
@@ -191,11 +192,7 @@ test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy r
 });
 
 test("device pairing, seed recovery, device management, 2FA, and sessions route through remoteAuthWorkflow", async () => {
-  const tearleads = await createTestTearleads({
-    authenticated: true,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  const tearleads = await createAuthenticatedEngineTearleads();
   const seedPhrase = createIdentitySeedPhrase();
   const rootIdentity = await testEngineIdentityKeys.derivePublic(seedPhrase);
   const expectedRoots: unknown[] = [];

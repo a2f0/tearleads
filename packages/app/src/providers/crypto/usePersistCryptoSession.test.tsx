@@ -1,12 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
-import { localIdentityScope } from "../local-keyring/localKeyringScopes";
 import {
-  type LocalCryptoSessionPersistence,
-  localCryptoSessionStorageKey,
-  restorePersistedCryptoSession,
-} from "./localCryptoSessionPersistence";
+  createCryptoSessionPersistenceFixture,
+  createPersistedCryptoSessionContext,
+} from "../../../test/helpers/providers/cryptoSessionTestFixtures";
+import { restorePersistedCryptoSession } from "./localCryptoSessionPersistence";
 import {
   type PersistableCryptoSessionState,
   usePersistCryptoSession,
@@ -18,53 +16,35 @@ const signingFingerprint = "e".repeat(64);
 
 // The session pairing commits: authenticated, before the identity is stored.
 const PAIRED_SESSION: PersistableCryptoSessionState = {
-  authToken: "paired-token",
-  containerId: "root-1",
-  defaultOrganizationId: "org-1",
-  isAuthenticated: true,
-  isRoot: false,
-  organizationId: "org-1",
-  pendingInitialSignIn: false,
-  rootAcknowledgments: [],
-  twoFactorDeviceToken: null,
-  userId: "user-1",
+  ...createPersistedCryptoSessionContext({
+    authToken: "paired-token",
+    containerId: "root-1",
+  }),
   userIdAcknowledged: true,
 };
 
-function persistenceFixture() {
-  const namespace = `persist-session-${crypto.randomUUID()}`;
-  const keyring = createSharedMemoryLocalKeyringFactory()();
-  const scope = localIdentityScope(namespace);
-  const values = new Map<string, string>();
-  const localPersistence: LocalCryptoSessionPersistence = {
-    keyring,
-    scope,
-    storage: {
-      getItem: (key) => values.get(key) ?? null,
-      removeItem: (key) => {
-        values.delete(key);
-      },
-      setItem: (key, value) => {
-        values.set(key, value);
-      },
-    },
-    storageKey: localCryptoSessionStorageKey(namespace, signingFingerprint),
-  };
+async function persistenceFixture() {
+  const base = await createCryptoSessionPersistenceFixture({
+    namespacePrefix: "persist-session",
+    seedKeyringSession: false,
+    signingFingerprint,
+  });
   return {
-    localPersistence,
+    localPersistence: base.localPersistence,
     /** What storing the identity does: creates the scope's keyring session. */
-    storeIdentity: async () => {
-      (await keyring.getOrCreateSession(scope)).dispose();
-    },
+    storeIdentity: base.storeIdentity,
     stored: () =>
-      restorePersistedCryptoSession({ localPersistence, signingFingerprint }),
-    values,
+      restorePersistedCryptoSession({
+        localPersistence: base.localPersistence,
+        signingFingerprint,
+      }),
+    values: base.values,
   };
 }
 
 test("a session committed before its identity is stored is persisted once the identity is", async () => {
   const { localPersistence, storeIdentity, stored, values } =
-    persistenceFixture();
+    await persistenceFixture();
   const errors: unknown[] = [];
   // Stable across renders, as the app's is: only the identity being stored
   // may ask for the write again.
@@ -101,7 +81,8 @@ test("a session committed before its identity is stored is persisted once the id
 });
 
 test("a stored identity's session is persisted as it changes", async () => {
-  const { localPersistence, storeIdentity, stored } = persistenceFixture();
+  const { localPersistence, storeIdentity, stored } =
+    await persistenceFixture();
   await storeIdentity();
   const logError = () => undefined;
   const view = renderHook(

@@ -1,110 +1,108 @@
 import { expect, test } from "bun:test";
 import {
+  type AppRuntimeEffect,
+  type AppRuntimeEvent,
+  type AppRuntimeState,
   initialAppRuntimeState,
   transitionAppRuntimeState,
 } from "./appRuntimeMachine";
+
+function expectTransition(
+  state: AppRuntimeState,
+  event: AppRuntimeEvent,
+  expected: {
+    readonly effect: AppRuntimeEffect;
+    readonly state: AppRuntimeState;
+  },
+): AppRuntimeState {
+  const next = transitionAppRuntimeState(state, event);
+  expect(next).toEqual({ changed: true, ...expected });
+  return next.state;
+}
 
 test("transitionAppRuntimeState enforces Rust lifecycle order, stale generation rejection, switch, lock, and retry", () => {
   const s0 = initialAppRuntimeState(true);
   expect(s0).toEqual({ generation: 0, status: "locked" });
 
-  const unlocked = transitionAppRuntimeState(s0, {
-    hasIdentity: false,
-    type: "unlock",
-  });
-  expect(unlocked).toEqual({
-    changed: true,
-    effect: "none",
-    state: { generation: 0, status: "keyless" },
-  });
-
-  const opening1 = transitionAppRuntimeState(unlocked.state, {
-    type: "identity-selected",
-  });
-  expect(opening1).toEqual({
-    changed: true,
-    effect: "open_engine",
-    state: { generation: 1, status: "opening_engine" },
-  });
+  const keyless = expectTransition(
+    s0,
+    { hasIdentity: false, type: "unlock" },
+    { effect: "none", state: { generation: 0, status: "keyless" } },
+  );
+  const opening1 = expectTransition(
+    keyless,
+    { type: "identity-selected" },
+    {
+      effect: "open_engine",
+      state: { generation: 1, status: "opening_engine" },
+    },
+  );
 
   // Identity switch mid-open bumps generation to 2 and rejects stale gen=1 open.
-  const opening2 = transitionAppRuntimeState(opening1.state, {
-    type: "identity-switched",
-  });
-  expect(opening2).toEqual({
-    changed: true,
-    effect: "open_engine",
-    state: { generation: 2, status: "opening_engine" },
-  });
+  const opening2 = expectTransition(
+    opening1,
+    { type: "identity-switched" },
+    {
+      effect: "open_engine",
+      state: { generation: 2, status: "opening_engine" },
+    },
+  );
 
-  const staleOpen = transitionAppRuntimeState(opening2.state, {
+  const staleOpen = transitionAppRuntimeState(opening2, {
     generation: 1,
     type: "engine-opened",
   });
   expect(staleOpen.changed).toBe(false);
-  expect(staleOpen.state).toBe(opening2.state);
+  expect(staleOpen.state).toBe(opening2);
 
-  const restoring = transitionAppRuntimeState(opening2.state, {
-    generation: 2,
-    type: "engine-opened",
-  });
-  expect(restoring).toEqual({
-    changed: true,
-    effect: "restore_session",
-    state: { generation: 2, status: "restoring_session" },
-  });
+  const restoring = expectTransition(
+    opening2,
+    { generation: 2, type: "engine-opened" },
+    {
+      effect: "restore_session",
+      state: { generation: 2, status: "restoring_session" },
+    },
+  );
+  const bootstrapping = expectTransition(
+    restoring,
+    { generation: 2, type: "session-restored" },
+    {
+      effect: "bootstrap_system",
+      state: { generation: 2, status: "bootstrapping" },
+    },
+  );
+  const failed = expectTransition(
+    bootstrapping,
+    { error: "bootstrap failed", generation: 2, type: "bootstrap-failed" },
+    {
+      effect: "close_engine",
+      state: { error: "bootstrap failed", generation: 2, status: "error" },
+    },
+  );
+  const retried = expectTransition(
+    failed,
+    { hasIdentity: true, type: "retry" },
+    {
+      effect: "open_engine",
+      state: { generation: 3, status: "opening_engine" },
+    },
+  );
 
-  const bootstrapping = transitionAppRuntimeState(restoring.state, {
-    generation: 2,
-    type: "session-restored",
-  });
-  expect(bootstrapping).toEqual({
-    changed: true,
-    effect: "bootstrap_system",
-    state: { generation: 2, status: "bootstrapping" },
-  });
-
-  const failed = transitionAppRuntimeState(bootstrapping.state, {
-    error: "bootstrap failed",
-    generation: 2,
-    type: "bootstrap-failed",
-  });
-  expect(failed).toEqual({
-    changed: true,
-    effect: "close_engine",
-    state: { error: "bootstrap failed", generation: 2, status: "error" },
-  });
-
-  const retried = transitionAppRuntimeState(failed.state, {
-    hasIdentity: true,
-    type: "retry",
-  });
-  expect(retried).toEqual({
-    changed: true,
-    effect: "open_engine",
-    state: { generation: 3, status: "opening_engine" },
-  });
-
-  const ready = transitionAppRuntimeState(
+  const ready = expectTransition(
     transitionAppRuntimeState(
-      transitionAppRuntimeState(retried.state, {
+      transitionAppRuntimeState(retried, {
         generation: 3,
         type: "engine-opened",
       }).state,
       { generation: 3, type: "session-restored" },
     ).state,
     { generation: 3, type: "bootstrap-completed" },
+    { effect: "none", state: { generation: 3, status: "ready" } },
   );
-  expect(ready).toEqual({
-    changed: true,
-    effect: "none",
-    state: { generation: 3, status: "ready" },
-  });
 
-  const locked = transitionAppRuntimeState(ready.state, { type: "lock" });
-  expect(locked).toEqual({
-    changed: true,
-    effect: "close_engine",
-    state: { generation: 4, status: "locked" },
-  });
+  expectTransition(
+    ready,
+    { type: "lock" },
+    { effect: "close_engine", state: { generation: 4, status: "locked" } },
+  );
 });

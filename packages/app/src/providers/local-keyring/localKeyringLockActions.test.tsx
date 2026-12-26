@@ -6,6 +6,10 @@ import {
 import { cleanup, renderHook } from "@testing-library/react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import {
+  createRecordingLocalKeyring,
+  withTestIndexedDb,
+} from "../../../test/helpers/providers/localKeyringLockTestFixtures";
+import {
   useDynamicLocalKeyringFactory,
   useUnlockAction,
   useVerifyPinCodeAction,
@@ -42,95 +46,87 @@ interface HostKeyringHookProps extends DynamicKeyringHookProps {
 afterEach(cleanup);
 
 test("verify-only respects cancellation and reports only live storage failures", async () => {
-  const originalIndexedDB = globalThis.indexedDB;
-  const hadIndexedDB = "indexedDB" in globalThis;
-  Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-  const manifestStore = createLocalStorageLocalKeyringManifestStore();
-  const failure = new Error("Manifest store unavailable");
-  const load = spyOn(manifestStore, "loadManifest").mockRejectedValue(failure);
-  const captureError = mock(() => {});
-  const view = renderHook(() =>
-    useVerifyPinCodeAction({
-      ...ENVIRONMENT,
-      diagnostics: { addBreadcrumb: () => {}, captureError },
-      manifestStore,
-    }),
-  );
-  try {
-    const alreadyAborted = new AbortController();
-    alreadyAborted.abort();
-    await expect(
-      view.result.current("824913", alreadyAborted.signal),
-    ).resolves.toBe(false);
-    await expect(view.result.current("")).resolves.toBe(false);
-    expect(load).not.toHaveBeenCalled();
-    expect(captureError).not.toHaveBeenCalled();
-
-    await expect(view.result.current("824913")).rejects.toBe(failure);
-    expect(load).toHaveBeenCalledTimes(1);
-    expect(captureError).toHaveBeenCalledWith(failure, {
-      area: "app",
-      source: "log",
-    });
-    expect(captureError).toHaveBeenCalledTimes(1);
-
-    const deferred = Promise.withResolvers<never>();
-    load.mockReturnValueOnce(deferred.promise);
-    const cancelled = new AbortController();
-    const verification = view.result.current("824913", cancelled.signal);
-    cancelled.abort();
-    deferred.reject(failure);
-    await expect(verification).resolves.toBe(false);
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(captureError).toHaveBeenCalledTimes(1);
-
-    const setLockState = mock(() => {});
-    const setUnlockedPinCode = mock(() => {});
-    const unlock = renderHook(() =>
-      useUnlockAction({
-        environment: {
+  await withTestIndexedDb(
+    createFakeIndexedDb(),
+    async () => {
+      const manifestStore = createLocalStorageLocalKeyringManifestStore();
+      const failure = new Error("Manifest store unavailable");
+      const load = spyOn(manifestStore, "loadManifest").mockRejectedValue(
+        failure,
+      );
+      const captureError = mock(() => {});
+      const view = renderHook(() =>
+        useVerifyPinCodeAction({
           ...ENVIRONMENT,
           diagnostics: { addBreadcrumb: () => {}, captureError },
           manifestStore,
-        },
-        setLockState,
-        setUnlockedPinCode,
-      }),
-    );
-    await expect(unlock.result.current("824913")).resolves.toBe(false);
-    expect(load).toHaveBeenCalledTimes(3);
-    expect(captureError).toHaveBeenCalledTimes(2);
-    expect(setLockState).not.toHaveBeenCalled();
-    expect(setUnlockedPinCode).not.toHaveBeenCalled();
-  } finally {
-    load.mockRestore();
-    if (hadIndexedDB) Reflect.set(globalThis, "indexedDB", originalIndexedDB);
-    else Reflect.deleteProperty(globalThis, "indexedDB");
-  }
+        }),
+      );
+      try {
+        const alreadyAborted = new AbortController();
+        alreadyAborted.abort();
+        await expect(
+          view.result.current("824913", alreadyAborted.signal),
+        ).resolves.toBe(false);
+        await expect(view.result.current("")).resolves.toBe(false);
+        expect(load).not.toHaveBeenCalled();
+        expect(captureError).not.toHaveBeenCalled();
+
+        await expect(view.result.current("824913")).rejects.toBe(failure);
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(captureError).toHaveBeenCalledWith(failure, {
+          area: "app",
+          source: "log",
+        });
+        expect(captureError).toHaveBeenCalledTimes(1);
+
+        const deferred = Promise.withResolvers<never>();
+        load.mockReturnValueOnce(deferred.promise);
+        const cancelled = new AbortController();
+        const verification = view.result.current("824913", cancelled.signal);
+        cancelled.abort();
+        deferred.reject(failure);
+        await expect(verification).resolves.toBe(false);
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(captureError).toHaveBeenCalledTimes(1);
+
+        const setLockState = mock(() => {});
+        const setUnlockedPinCode = mock(() => {});
+        const unlock = renderHook(() =>
+          useUnlockAction({
+            environment: {
+              ...ENVIRONMENT,
+              diagnostics: { addBreadcrumb: () => {}, captureError },
+              manifestStore,
+            },
+            setLockState,
+            setUnlockedPinCode,
+          }),
+        );
+        await expect(unlock.result.current("824913")).resolves.toBe(false);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(captureError).toHaveBeenCalledTimes(2);
+        expect(setLockState).not.toHaveBeenCalled();
+        expect(setUnlockedPinCode).not.toHaveBeenCalled();
+      } finally {
+        load.mockRestore();
+      }
+    },
+    { clearStorage: false },
+  );
 });
 
 test("reuses a config and remints after same-PIN unlock, factory, or capability changes", async () => {
   const closedKeyrings: number[] = [];
   const usedKeyrings: number[] = [];
   let createdKeyrings = 0;
-  const createFactory = () => {
-    return (_pinCode: string | null): LocalKeyring => {
-      const keyringId = ++createdKeyrings;
-      return {
-        close: () => {
-          closedKeyrings.push(keyringId);
-        },
-        deleteSession: async () => {},
-        getOrCreateSession: async () => {
-          throw new Error("Unexpected getOrCreateSession call.");
-        },
-        loadSession: async () => {
-          usedKeyrings.push(keyringId);
-          return null;
-        },
-      };
-    };
-  };
+  const createFactory =
+    () =>
+    (_pinCode: string | null): LocalKeyring =>
+      createRecordingLocalKeyring(++createdKeyrings, {
+        closed: closedKeyrings,
+        used: usedKeyrings,
+      });
   const createBrowserLocalKeyring = createFactory();
   const unlocked = (revision: number): LockState => ({
     pinCodeEnabled: true,
@@ -209,24 +205,13 @@ test("reuses a host keyring and remints only when its factory changes", async ()
   const createdKeyrings: string[] = [];
   const usedKeyrings: string[] = [];
   let nextKeyringId = 0;
-  const createHostFactory = (host: string) => {
-    return (): LocalKeyring => {
-      const keyringId = `${host}-${++nextKeyringId}`;
-      createdKeyrings.push(keyringId);
-      return {
-        close: () => {
-          closedKeyrings.push(keyringId);
-        },
-        deleteSession: async () => {},
-        getOrCreateSession: async () => {
-          throw new Error("Unexpected getOrCreateSession call.");
-        },
-        loadSession: async () => {
-          usedKeyrings.push(keyringId);
-          return null;
-        },
-      };
-    };
+  const createHostFactory = (host: string) => (): LocalKeyring => {
+    const keyringId = `${host}-${++nextKeyringId}`;
+    createdKeyrings.push(keyringId);
+    return createRecordingLocalKeyring(keyringId, {
+      closed: closedKeyrings,
+      used: usedKeyrings,
+    });
   };
   const createBrowserLocalKeyring = (_pinCode: string | null): LocalKeyring => {
     throw new Error("The browser keyring factory must not run in host mode.");

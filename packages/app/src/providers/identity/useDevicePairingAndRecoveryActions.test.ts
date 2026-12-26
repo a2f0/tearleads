@@ -3,73 +3,37 @@ import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { renderPairingAndRecoveryActions } from "../../../test/helpers/renderPairingAndRecoveryActions";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
-test("rejects pairing and recovery when another transition is in flight without touching the database", async () => {
+const SEED_PHRASE_55 = createIdentitySeedPhraseFromEntropy(
+  new Uint8Array(32).fill(0x55),
+);
+
+function renderGuardActions(options: {
+  readonly signingFingerprint: string | null;
+  readonly transitionInFlight: boolean;
+}) {
   const ensureIdentityDatabaseReady = mock(async () => undefined);
   const persistLocalIdentity = mock(async () => undefined);
   const setTransitionInFlight = mock(() => undefined);
-  const finishPairing = mock(async () => ({
-    deviceId: "d1",
-    signingFingerprint: "a".repeat(64),
-    status: "paired" as const,
-    userId: "u1",
-  }));
-  const recoverWithSeedPhrase = mock(async () => ({
-    deviceId: "d1",
-    removedDeviceCount: 0,
-    signingFingerprint: "a".repeat(64),
-    status: "recovered" as const,
-    userId: "u1",
-  }));
-  const tearleads = {
-    devices: { finishPairing, recoverWithSeedPhrase },
-    identity: { signingFingerprint: null as string | null },
-  } as unknown as ReturnType<typeof useTearleads>;
-  const transitionInFlightRef = { current: true };
-
-  const { result } = renderPairingAndRecoveryActions({
-    ensureIdentityDatabaseReady,
-    persistLocalIdentity,
-    setTransitionInFlight,
-    tearleads,
-    transitionInFlightRef,
-  });
-
-  const paired = await result.current.completeDevicePairing(
-    "pairing-1",
-    "a".repeat(64),
-  );
-  expect(paired.status).toBe("unavailable");
-  expect(ensureIdentityDatabaseReady).not.toHaveBeenCalled();
-  expect(transitionInFlightRef.current).toBe(true);
-
-  const seedPhrase = createIdentitySeedPhraseFromEntropy(
-    new Uint8Array(32).fill(0x55),
-  );
-  const recovered = await result.current.recoverWithSeedPhrase(seedPhrase);
-  expect(recovered.status).toBe("unavailable");
-  expect(ensureIdentityDatabaseReady).not.toHaveBeenCalled();
-  expect(transitionInFlightRef.current).toBe(true);
-});
-
-test("refuses active-identity mismatch before switching the database", async () => {
-  const ensureIdentityDatabaseReady = mock(async () => undefined);
-  const persistLocalIdentity = mock(async () => undefined);
-  const setTransitionInFlight = mock(() => undefined);
+  const transitionInFlightRef = { current: options.transitionInFlight };
+  const generationIdRef = { current: 1 };
   const tearleads = {
     devices: {
       finishPairing: mock(async () => ({
-        reason: "unexpected",
-        status: "unavailable" as const,
+        deviceId: "d1",
+        signingFingerprint: "a".repeat(64),
+        status: "paired" as const,
+        userId: "u1",
       })),
       recoverWithSeedPhrase: mock(async () => ({
-        reason: "unexpected",
-        status: "unavailable" as const,
+        deviceId: "d1",
+        removedDeviceCount: 0,
+        signingFingerprint: "a".repeat(64),
+        status: "recovered" as const,
+        userId: "u1",
       })),
     },
-    identity: { signingFingerprint: "9".repeat(64) },
+    identity: { signingFingerprint: options.signingFingerprint },
   } as unknown as ReturnType<typeof useTearleads>;
-  const transitionInFlightRef = { current: false };
-  const generationIdRef = { current: 1 };
 
   const { result } = renderPairingAndRecoveryActions({
     ensureIdentityDatabaseReady,
@@ -80,56 +44,77 @@ test("refuses active-identity mismatch before switching the database", async () 
     transitionInFlightRef,
   });
 
-  const paired = await result.current.completeDevicePairing(
+  return {
+    actions: result.current,
+    ensureIdentityDatabaseReady,
+    generationIdRef,
+    transitionInFlightRef,
+  };
+}
+
+async function expectBothActionsRefused(
+  harness: ReturnType<typeof renderGuardActions>,
+  assertUnchanged: () => void,
+) {
+  const paired = await harness.actions.completeDevicePairing(
     "pairing-1",
     "a".repeat(64),
   );
   expect(paired.status).toBe("unavailable");
-  expect(ensureIdentityDatabaseReady).not.toHaveBeenCalled();
-  expect(generationIdRef.current).toBe(1);
+  expect(harness.ensureIdentityDatabaseReady).not.toHaveBeenCalled();
+  assertUnchanged();
 
-  const seedPhrase = createIdentitySeedPhraseFromEntropy(
-    new Uint8Array(32).fill(0x55),
-  );
-  const recovered = await result.current.recoverWithSeedPhrase(seedPhrase);
+  const recovered = await harness.actions.recoverWithSeedPhrase(SEED_PHRASE_55);
   expect(recovered.status).toBe("unavailable");
-  expect(ensureIdentityDatabaseReady).not.toHaveBeenCalled();
-  expect(generationIdRef.current).toBe(1);
+  expect(harness.ensureIdentityDatabaseReady).not.toHaveBeenCalled();
+  assertUnchanged();
+}
+
+test("rejects pairing and recovery when another transition is in flight without touching the database", async () => {
+  const harness = renderGuardActions({
+    signingFingerprint: null,
+    transitionInFlight: true,
+  });
+  await expectBothActionsRefused(harness, () => {
+    expect(harness.transitionInFlightRef.current).toBe(true);
+  });
+});
+
+test("refuses active-identity mismatch before switching the database", async () => {
+  const harness = renderGuardActions({
+    signingFingerprint: "9".repeat(64),
+    transitionInFlight: false,
+  });
+  await expectBothActionsRefused(harness, () => {
+    expect(harness.generationIdRef.current).toBe(1);
+  });
 });
 
 test("runs database preparation, SDK completion, and local persistence in order on success", async () => {
   const order: string[] = [];
   const targetFingerprint = "a".repeat(64);
-  const ensureIdentityDatabaseReady = mock(async (fp: string) => {
-    order.push(`db:${fp}`);
-  });
-  const persistLocalIdentity = mock(async () => {
-    order.push("persist");
-  });
-  const setTransitionInFlight = mock((inFlight: boolean) => {
-    order.push(`transition:${inFlight}`);
-  });
-  const finishPairing = mock(async (pairingId: string) => {
-    order.push(`finish:${pairingId}`);
-    return {
-      deviceId: "d1",
-      signingFingerprint: targetFingerprint,
-      status: "paired" as const,
-      userId: "u1",
-    };
-  });
-  const recoverWithSeedPhrase = mock(async () => {
-    order.push("recover");
-    return {
-      deviceId: "d2",
-      removedDeviceCount: 1,
-      signingFingerprint: targetFingerprint,
-      status: "recovered" as const,
-      userId: "u1",
-    };
-  });
   const tearleads = {
-    devices: { finishPairing, recoverWithSeedPhrase },
+    devices: {
+      finishPairing: mock(async (pairingId: string) => {
+        order.push(`finish:${pairingId}`);
+        return {
+          deviceId: "d1",
+          signingFingerprint: targetFingerprint,
+          status: "paired" as const,
+          userId: "u1",
+        };
+      }),
+      recoverWithSeedPhrase: mock(async () => {
+        order.push("recover");
+        return {
+          deviceId: "d2",
+          removedDeviceCount: 1,
+          signingFingerprint: targetFingerprint,
+          status: "recovered" as const,
+          userId: "u1",
+        };
+      }),
+    },
     identity: { signingFingerprint: null as string | null },
     logError: mock(() => undefined),
   } as unknown as ReturnType<typeof useTearleads>;
@@ -137,10 +122,16 @@ test("runs database preparation, SDK completion, and local persistence in order 
   const generationIdRef = { current: 1 };
 
   const { result } = renderPairingAndRecoveryActions({
-    ensureIdentityDatabaseReady,
+    ensureIdentityDatabaseReady: mock(async (fp: string) => {
+      order.push(`db:${fp}`);
+    }),
     generationIdRef,
-    persistLocalIdentity,
-    setTransitionInFlight,
+    persistLocalIdentity: mock(async () => {
+      order.push("persist");
+    }),
+    setTransitionInFlight: mock((inFlight: boolean) => {
+      order.push(`transition:${inFlight}`);
+    }),
     tearleads,
     transitionInFlightRef,
   });
@@ -149,7 +140,7 @@ test("runs database preparation, SDK completion, and local persistence in order 
     "pairing-1",
     targetFingerprint,
   );
-  expect(paired).toMatchObject({ status: "paired", deviceId: "d1" });
+  expect(paired).toMatchObject({ deviceId: "d1", status: "paired" });
   expect(order).toEqual([
     "transition:true",
     `db:${targetFingerprint}`,
@@ -161,11 +152,8 @@ test("runs database preparation, SDK completion, and local persistence in order 
   expect(generationIdRef.current).toBe(2);
 
   order.length = 0;
-  const seedPhrase = createIdentitySeedPhraseFromEntropy(
-    new Uint8Array(32).fill(0x55),
-  );
-  const recovered = await result.current.recoverWithSeedPhrase(seedPhrase);
-  expect(recovered).toMatchObject({ status: "recovered", deviceId: "d2" });
+  const recovered = await result.current.recoverWithSeedPhrase(SEED_PHRASE_55);
+  expect(recovered).toMatchObject({ deviceId: "d2", status: "recovered" });
   expect(order[0]).toBe("transition:true");
   expect(order[1]?.startsWith("db:")).toBe(true);
   expect(order.slice(2)).toEqual(["recover", "persist", "transition:false"]);
