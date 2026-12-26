@@ -98,10 +98,26 @@ fn is_asked_for(work: Work, level: &str, code: Option<&str>) -> bool {
     }
 
     let runtime = state.sync.as_mut().unwrap();
-    runtime.enqueue_durable_outbound_syncs(&mut storage, &mut HostRng::new(&host), false);
-    runtime.enqueue_durable_discovery_syncs(&mut storage);
+    let expected_lane = match work {
+        Work::SendEdit => {
+            runtime.enqueue_durable_outbound_syncs(&mut storage, &mut HostRng::new(&host), false);
+            format!("DocumentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+        Work::SendFile => {
+            runtime.enqueue_durable_outbound_syncs(&mut storage, &mut HostRng::new(&host), false);
+            format!("AttachmentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+        Work::ReadText => {
+            runtime.enqueue_durable_discovery_syncs(&mut storage);
+            format!("DocumentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+        Work::FetchFile => {
+            runtime.enqueue_durable_discovery_syncs(&mut storage);
+            format!("AttachmentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}")
+        }
+    };
     let queued = format!("{:?}", runtime.engine.scheduler());
-    queued.contains(&format!("document_id: \"{DOCUMENT}\""))
+    queued.contains(&expected_lane)
 }
 
 const REFUSED: Option<&str> = Some(WRITE_ACCESS_DENIED_REFUSAL_CODE);

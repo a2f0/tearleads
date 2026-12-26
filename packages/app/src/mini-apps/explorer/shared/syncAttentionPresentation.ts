@@ -328,7 +328,9 @@ function buildSyncProblemActions(
     ...(input.hasDiscardableLocalEdits && !isBlobBytesMissing
       ? (["discard-local-edits"] as const)
       : []),
-    "inspect-outgoing",
+    ...(!isBlobBytesMissing || hasPendingWrites
+      ? (["inspect-outgoing"] as const)
+      : []),
   ];
 }
 

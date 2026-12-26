@@ -133,45 +133,36 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
     },
   );
 
-  test("blob_bytes_missing omits discard-local-edits and keeps retry-sync only while writes are pending", () => {
-    const emptyQueueBanner = resolveDocumentAttentionBanner({
-      canMove: true,
-      canSaveCopy: true,
-      hasDiscardableLocalEdits: true,
-      hasPendingMove: false,
-      inTrash: false,
-      isDetachedOrganization: false,
-      isOrphaned: false,
-      syncState: {
-        ...syncedContainerDocumentObjectSyncState,
-        category: "sync-problem",
-        refusalCode: "blob_bytes_missing",
-        status: "blocked",
-      },
-    });
+  test("blob_bytes_missing omits discard-local-edits and gates retry-sync and inspect-outgoing on pending writes", () => {
+    const bannerFor = (pendingUpdateCount: number) =>
+      resolveDocumentAttentionBanner({
+        canMove: true,
+        canSaveCopy: true,
+        hasDiscardableLocalEdits: true,
+        hasPendingMove: false,
+        inTrash: false,
+        isDetachedOrganization: false,
+        isOrphaned: false,
+        syncState: {
+          ...syncedContainerDocumentObjectSyncState,
+          category: "sync-problem",
+          pendingUpdateCount,
+          refusalCode: "blob_bytes_missing",
+          status: "blocked",
+        },
+      });
+
+    const emptyQueueBanner = bannerFor(0);
     expect(emptyQueueBanner?.actions).not.toContain("retry-sync");
     expect(emptyQueueBanner?.actions).not.toContain("discard-local-edits");
+    expect(emptyQueueBanner?.actions).not.toContain("inspect-outgoing");
     expect(emptyQueueBanner?.description).toBe(
       EXPLORER_LABELS.writeQueueRefusalBlobBytesMissing,
     );
 
-    const pendingEditBanner = resolveDocumentAttentionBanner({
-      canMove: true,
-      canSaveCopy: true,
-      hasDiscardableLocalEdits: true,
-      hasPendingMove: false,
-      inTrash: false,
-      isDetachedOrganization: false,
-      isOrphaned: false,
-      syncState: {
-        ...syncedContainerDocumentObjectSyncState,
-        category: "sync-problem",
-        pendingUpdateCount: 1,
-        refusalCode: "blob_bytes_missing",
-        status: "blocked",
-      },
-    });
+    const pendingEditBanner = bannerFor(1);
     expect(pendingEditBanner?.actions).toContain("retry-sync");
+    expect(pendingEditBanner?.actions).toContain("inspect-outgoing");
     expect(pendingEditBanner?.actions).not.toContain("discard-local-edits");
   });
 
