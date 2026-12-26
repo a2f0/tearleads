@@ -1,44 +1,32 @@
 import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
-import { readKeyingCanonicalJson } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  rootDocumentWithChild,
 } from "../../../test/helpers/documentLinkMutation";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
-  createDocument,
-  kekStateFromContainerResponse,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+  buildChildBlobWrapTarget,
+  canonicalizeBlobWrapTarget,
+  stageAndBindDocumentBlob,
+} from "../../../test/helpers/documents/blobRewrapFixtures";
+import { kekStateFromContainerResponse } from "../../../test/helpers/keyingWriterProjectionKit";
 import { routeApp } from "../../routeApp";
 
 test("a warm client moves an uploaded attachment on its first attempt", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const { request } = await buildBind({
-    blobId,
+  const {
+    child,
+    createdDocument: document,
+    owner,
+    root,
+  } = await rootDocumentWithChild();
+  const { blobId } = await stageAndBindDocumentBlob({
     document,
     owner,
     root,
-    stagedBlob: await stageBlob(owner, blobId),
   });
-  await bindForTest({ blobId, owner, request });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -51,23 +39,14 @@ test("a warm client moves an uploaded attachment on its first attempt", async ()
     const sourceTarget = original?.contentKeyBundle.targets[0];
     if (!original || !sourceTarget)
       throw new Error("Expected uploaded attachment");
-    const target = {
-      ...sourceTarget,
-      wrappingMetadata: readKeyingCanonicalJson(
-        sourceTarget.wrappingMetadata,
-        "source wrap",
-      ),
-    };
+    const target = canonicalizeBlobWrapTarget(sourceTarget, "source wrap");
     const childKek = await kekStateFromContainerResponse(child);
-    const destinationTarget = {
-      ...target,
-      containerId: child.containerId,
-      containerManifestHash: childKek.accessManifestHash,
-      containerKeyEpochId: childKek.containerKeyEpochId,
-      containerKeyEpoch: childKek.containerKeyEpoch,
-      wrappedKey: contentKeyEnvelopeFixture("Blob", "first-destination-wrap")
-        .wrappedKey,
-    };
+    const destinationTarget = buildChildBlobWrapTarget({
+      baseTarget: target,
+      child,
+      childKek,
+      wrapSeed: "first-destination-wrap",
+    });
     const linkRequest = await buildDocumentLinkRequest({
       child,
       createdDocument: document,
@@ -100,13 +79,7 @@ test("a warm client moves an uploaded attachment on its first attempt", async ()
       (envelope) => envelope.containerId === child.containerId,
     );
     const remainingTarget = retained
-      ? {
-          ...retained,
-          wrappingMetadata: readKeyingCanonicalJson(
-            retained.wrappingMetadata,
-            "retained wrap",
-          ),
-        }
+      ? canonicalizeBlobWrapTarget(retained, "retained wrap")
       : {
           ...destinationTarget,
           wrappedKey: contentKeyEnvelopeFixture(

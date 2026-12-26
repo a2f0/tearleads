@@ -1,42 +1,33 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { readKeyingCanonicalJson } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   bindForTest,
   buildBind,
-  stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import {
+  buildChildBlobWrapTarget,
+  stageAndBindDocumentBlob,
+} from "../../../test/helpers/documents/blobRewrapFixtures";
+import { postDocumentRouteJson } from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { getLatestBlobContentKeyBundle } from "../../access/read/blobContentKeyStore";
-import { routeApp } from "../../routeApp";
 
 test("linking one document preserves another document's wraps for their shared blob", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const child = await createChildContainer({ parent: root, signer: owner });
   const first = await createDocument({ owner, root });
   const second = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const initial = await buildBind({
-    blobId,
+  const { blobId, rootTarget: target } = await stageAndBindDocumentBlob({
     document: first,
     owner,
     root,
-    stagedBlob: await stageBlob(owner, blobId),
   });
-  await bindForTest({ blobId, owner, request: initial.request });
   const shared = await buildBind({
     blobId,
     document: second,
@@ -45,16 +36,14 @@ test("linking one document preserves another document's wraps for their shared b
   });
   await bindForTest({ blobId, owner, request: shared.request });
   const before = await getLatestBlobContentKeyBundle(blobId, db);
-  const rawTarget = initial.request.contentKeyBundle.targets[0];
-  if (!before || !rawTarget) throw new Error("Expected shared blob wraps");
-  const target = {
-    ...rawTarget,
-    wrappingMetadata: readKeyingCanonicalJson(
-      rawTarget.wrappingMetadata,
-      "test wrap",
-    ),
-  };
+  if (!before) throw new Error("Expected shared blob wraps");
   const childKek = await kekStateFromContainerResponse(child);
+  const childTarget = buildChildBlobWrapTarget({
+    baseTarget: target,
+    child,
+    childKek,
+    wrapSeed: "first-document-child-wrap",
+  });
   const link = await buildDocumentLinkRequest({
     child,
     createdDocument: first,
@@ -64,37 +53,17 @@ test("linking one document preserves another document's wraps for their shared b
       {
         blobId,
         contentKeyEpoch: 1,
-        targets: [
-          target,
-          {
-            ...target,
-            containerId: child.containerId,
-            containerManifestHash: childKek.accessManifestHash,
-            containerKeyEpochId: childKek.containerKeyEpochId,
-            containerKeyEpoch: childKek.containerKeyEpoch,
-            wrappedKey: contentKeyEnvelopeFixture(
-              "Blob",
-              "first-document-child-wrap",
-            ).wrappedKey,
-          },
-        ],
+        targets: [target, childTarget],
       },
     ],
   });
-  const response = await routeApp.request(`/documents/${first.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(link),
-  });
-  expect({
-    status: response.status,
-    body: await response.json(),
-  }).toMatchObject({
-    status: 200,
-  });
+  const linked = await postDocumentRouteJson(
+    owner.token,
+    first.id,
+    "link",
+    link,
+  );
+  expect(linked).toMatchObject({ status: 200 });
   const after = await getLatestBlobContentKeyBundle(blobId, db);
   expect(
     before.targets.filter((wrap) => wrap.documentId === second.id),

@@ -1,48 +1,25 @@
 import { expect, test } from "bun:test";
-import { readKeyingCanonicalJson } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+import { buildBind } from "../../../test/helpers/blobAttachmentKit";
 import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import {
+  buildChildBlobWrapTarget,
+  stageAndBindDocumentBlob,
+} from "../../../test/helpers/documents/blobRewrapFixtures";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
-import { routeApp } from "../../routeApp";
-
-async function postAuthedJson(
-  path: string,
-  signer: ReturnType<typeof createTestUser>,
-  body: unknown,
-) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${signer.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
 
 test("own-document container with stale parent KEK edge is still refused on bind and link", async () => {
-  const alice = createTestUser();
-  await registerUser(alice);
-  await authenticate(alice);
-
-  const root = await bootstrapRoot(alice);
+  const { owner: alice, root } = await registeredRoot();
   const parentRaw = await createChildContainer({ parent: root, signer: alice });
   const parentBundle1 = await accessManifestFromContainerResponse(parentRaw);
   const parentKek1 = await kekStateFromContainerResponse(parentRaw);
@@ -60,7 +37,6 @@ test("own-document container with stale parent KEK edge is still refused on bind
     kekState: childKek,
     principalPolicies: root.principalPolicies,
   };
-  const otherBundle = await accessManifestFromContainerResponse(other);
   const otherKek = await kekStateFromContainerResponse(other);
 
   const doc = await createDocument({
@@ -70,29 +46,25 @@ test("own-document container with stale parent KEK edge is still refused on bind
   });
 
   // Bind a blob while parent -> child parent edge is still current.
-  const blobId = crypto.randomUUID();
-  const initialBind = await buildBind({
-    blobId,
+  const { blobId, rootTarget: childTarget } = await stageAndBindDocumentBlob({
     containerPath: [root.bundle, parentBundle1, childBundle],
     document: doc,
     owner: alice,
     root: childFixture,
-    stagedBlob: await stageBlob(alice, blobId),
   });
-  await bindForTest({ blobId, owner: alice, request: initialBind.request });
 
   // Rekey parent so doc's OWN container `child` now has a stale parent KEK edge.
-  const rekeyRes = await postAuthedJson(
-    `/containers/${parentRaw.containerId}/rekey`,
-    alice,
-    await buildRekeyRequest({
+  const rekeyRes = await postJson({
+    path: `/containers/${parentRaw.containerId}/rekey`,
+    request: await buildRekeyRequest({
       parentKekState: root.kekState,
       previous: parentBundle1,
       previousContainerPath: [root.bundle, parentBundle1],
       previousKekState: parentKek1,
       signer: alice,
     }),
-  );
+    token: alice.token,
+  });
   expect(rekeyRes.status).toBe(200);
   const parentBundle2 = await accessManifestFromContainerResponse(
     await withStoredContainerMutation(await rekeyRes.json()),
@@ -107,43 +79,29 @@ test("own-document container with stale parent KEK edge is still refused on bind
     root: childFixture,
     slotId: "stale-own-container-slot",
   });
-  const staleBindRes = await postAuthedJson(
-    `/blobs/${blobId}/attachment-bindings`,
-    alice,
-    staleBind.request,
-  );
+  const staleBindRes = await postJson({
+    path: `/blobs/${blobId}/attachment-bindings`,
+    request: staleBind.request,
+    token: alice.token,
+  });
   expect(staleBindRes.status).toBe(409);
   expect(await staleBindRes.text()).toContain(child.containerId);
 
   // 2. Linking `doc` -> `other` with a blob rewrap while `doc`'s own container
   //    `child` has a stale parent KEK edge MUST be refused (409).
-  const initialTarget = initialBind.request.contentKeyBundle.targets[0];
-  if (!initialTarget) throw new Error("Expected initial bind target");
-  const childTarget = {
-    ...initialTarget,
-    wrappingMetadata: readKeyingCanonicalJson(
-      initialTarget.wrappingMetadata,
-      "child wrap",
-    ),
-  };
+  const otherTarget = buildChildBlobWrapTarget({
+    baseTarget: childTarget,
+    child: other,
+    childKek: otherKek,
+    wrapSeed: "other-wrap",
+  });
   const staleLinkReq = await buildDocumentLinkRequest({
     authorizingContainerPath: [root.bundle, parentBundle2, childBundle],
     blobRewraps: [
       {
         blobId,
         contentKeyEpoch: 1,
-        targets: [
-          childTarget,
-          {
-            ...childTarget,
-            containerId: other.containerId,
-            containerManifestHash: otherBundle.manifestHash,
-            containerKeyEpochId: otherKek.containerKeyEpochId,
-            containerKeyEpoch: otherKek.containerKeyEpoch,
-            wrappedKey: contentKeyEnvelopeFixture("Blob", "other-wrap")
-              .wrappedKey,
-          },
-        ],
+        targets: [childTarget, otherTarget],
       },
     ],
     child: other,
@@ -151,9 +109,10 @@ test("own-document container with stale parent KEK edge is still refused on bind
     owner: alice,
     root: childFixture,
   });
-  const staleLinkRes = await postAuthedJson(
-    `/documents/${doc.id}/link`,
-    alice,
+  const staleLinkRes = await postDocumentRoute(
+    alice.token,
+    doc.id,
+    "link",
     staleLinkReq,
   );
   expect(staleLinkRes.status).toBe(409);
