@@ -1,17 +1,12 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
+import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import {
-  type DocumentWriterProjectionResponse,
-  isDocumentSyncResponse,
-  isDocumentWriterProjectionResponse,
-} from "@tearleads/validators/response";
-import { authenticate } from "../../test/helpers/authenticate";
-import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
+  buildHealedDocumentSyncRequest,
+  commitSignedDocumentUpdate,
+  expectDocumentSyncResponse,
+  expectServedWriterProjection,
+  postReadOnlyDocumentSync,
+} from "../../test/helpers/routes/writerProjectionFixtures";
 import {
   buildHealedContentKeyBundle,
   getWriterProjection,
@@ -33,14 +28,9 @@ import {
 // the epoch-advance invariants).
 
 test("POST /documents/writer-projections/query serves the stale bundle with current targets after a revoke rotates the container key epoch", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-
   // Document exists before any access change, like a system folder's metadata
   // document. Its content-key bundle is born wrapping to the current root epoch.
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
   const beforeShare = await getWriterProjection(owner, created.id);
   expect(beforeShare.response.status).toBe(200);
@@ -51,10 +41,7 @@ test("POST /documents/writer-projections/query serves the stale bundle with curr
   // rotation, but it must not 409: a writer that spans the rotation needs the
   // stale bundle AND the current targets in one self-consistent response to
   // heal the document.
-  const { response, projection } = await getWriterProjection(owner, created.id);
-  expect(response.status).toBe(200);
-  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
-  const staleProjection = projection as DocumentWriterProjectionResponse;
+  const staleProjection = await expectServedWriterProjection(owner, created.id);
   expect(staleProjection.contentKeyBundleStale).toBe(true);
   expect(staleProjection.contentKeyBundle.contentKeyEpoch).toBe(
     created.contentKeyEpoch,
@@ -69,42 +56,24 @@ test("POST /documents/writer-projections/query serves the stale bundle with curr
 }, 10_000);
 
 test("read-only document sync pulls stay served against the stored bundle while it is stale", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
   // Commit one update before the rotation so the stale-state pull has
   // something to serve.
-  const preRevokeSync = await createSignedDocumentSyncRequest({
+  const preRevokeSync = await commitSignedDocumentUpdate({
     created,
     owner,
     root,
   });
-  const preRevokeResponse = await postDocumentSync(
-    owner,
-    created.id,
-    preRevokeSync.request,
-  );
-  expect(preRevokeResponse.status).toBe(200);
 
   await shareAndRevokeRoot({ owner, root });
 
   // A reader synced to the stale state pulls with the stale expectations and
   // is still served the committed updates.
-  const readOnlyResponse = await postDocumentSync(owner, created.id, {
-    contentKeyEpoch: created.contentKeyEpoch,
-    expectedLinkSetManifestHash: created.manifestHash,
-    expectedTargetHash: created.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  });
-  expect(readOnlyResponse.status).toBe(200);
-  const readOnly = await readOnlyResponse.json();
-  expect(isDocumentSyncResponse(readOnly)).toBe(true);
-  expect(readOnly.updates.map((update: { id: string }) => update.id)).toContain(
+  const readOnly = await expectDocumentSyncResponse(
+    await postReadOnlyDocumentSync(owner, created.id, created),
+  );
+  expect(readOnly.updates.map((update) => update.id)).toContain(
     preRevokeSync.updateId,
   );
   expect(readOnly.pullPage).toMatchObject({
@@ -114,11 +83,7 @@ test("read-only document sync pulls stay served against the stored bundle while 
 }, 10_000);
 
 test("a write-bearing sync heals the stale bundle at the next content-key epoch", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
   const { revokedKek, revokedManifest } = await shareAndRevokeRoot({
     owner,
@@ -134,29 +99,24 @@ test("a write-bearing sync heals the stale bundle at the next content-key epoch"
     revokedKek,
     revokedManifestHash: revokedManifest.manifestHash,
   });
-  const healingSync = await createSignedDocumentSyncRequest({
+  const healingSync = await buildHealedDocumentSyncRequest({
     contentKeyBundle: healedBundle,
     created,
-    includeContentKeyBundle: true,
     owner,
-    root: { bundle: revokedManifest, kekState: revokedKek },
+    revokedKek,
+    revokedManifest,
   });
-  const healingResponse = await postDocumentSync(
-    owner,
-    created.id,
-    healingSync.request,
+  const healed = await expectDocumentSyncResponse(
+    await postDocumentSync(owner, created.id, healingSync.request),
   );
-  expect(healingResponse.status).toBe(200);
-  const healed = await healingResponse.json();
-  expect(isDocumentSyncResponse(healed)).toBe(true);
   expect(healed.acceptedOutgoingUpdateIds).toContain(healingSync.updateId);
 
   // The document is healed for everyone: the projection is current again and
   // no longer flags the bundle.
-  const { response, projection } = await getWriterProjection(owner, created.id);
-  expect(response.status).toBe(200);
-  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
-  const healedProjection = projection as DocumentWriterProjectionResponse;
+  const healedProjection = await expectServedWriterProjection(
+    owner,
+    created.id,
+  );
   expect(healedProjection.contentKeyBundleStale).toBeUndefined();
   expect(healedProjection.contentKeyBundle.contentKeyEpoch).toBe(
     healedBundle.contentKeyEpoch,

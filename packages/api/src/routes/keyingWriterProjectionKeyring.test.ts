@@ -5,69 +5,48 @@ import {
   openContainerKekKeyring,
   verifyContainerKekKeyringEntry,
 } from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import {
-  type DocumentWriterProjectionResponse,
-  isDocumentWriterProjectionResponse,
-} from "@tearleads/validators/response";
-import { authenticate } from "../../test/helpers/authenticate";
+import type { TestUser } from "@tearleads/test-utils";
+import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
+import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
-import {
-  getWriterProjection,
-  shareAndRevokeRoot,
-} from "../../test/helpers/staleBundleHealKit";
-import { routeApp } from "../routeApp";
+  expectServedWriterProjection,
+  postContainerRekey,
+} from "../../test/helpers/routes/writerProjectionFixtures";
+import { shareAndRevokeRoot } from "../../test/helpers/staleBundleHealKit";
 
-function rootContainerKek(projection: unknown) {
-  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
-  const typed = projection as DocumentWriterProjectionResponse;
-  const path = typed.authorizingContainerPaths[0];
+function rootContainerKek(projection: DocumentWriterProjectionResponse) {
+  const path = projection.authorizingContainerPaths[0];
   if (!path) throw new Error("expected an authorizing container path");
   const kek = path.containerKeks.at(-1);
   if (!kek) throw new Error("expected a container KEK");
   return kek;
 }
 
-async function postRekey(
+async function commitRekey(
   owner: TestUser,
   containerId: string,
   request: unknown,
 ): Promise<void> {
-  const response = await routeApp.request(`/containers/${containerId}/rekey`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  const response = await postContainerRekey(owner, containerId, request);
   expect(response.status).toBe(200);
 }
 
 test("the projection ships the sealed keyring in place of predecessor KEKs", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
-  const before = await getWriterProjection(owner, created.id);
-  expect(before.response.status).toBe(200);
-  const initial = rootContainerKek(before.projection);
+  const initial = rootContainerKek(
+    await expectServedWriterProjection(owner, created.id),
+  );
   expect(initial.containerKeyEpoch).toBe(1);
   // Epoch 1 has no history to seal, so its projection carries no keyring.
   expect(initial.keyring).toBeNull();
   expect("predecessorKeks" in initial).toBe(false);
 
   const { revokedKek } = await shareAndRevokeRoot({ owner, root });
-  const after = await getWriterProjection(owner, created.id);
-  expect(after.response.status).toBe(200);
-  const current = rootContainerKek(after.projection);
+  const current = rootContainerKek(
+    await expectServedWriterProjection(owner, created.id),
+  );
   expect(current.containerKeyEpochId).toBe(revokedKek.containerKeyEpochId);
   expect("predecessorKeks" in current).toBe(false);
   expect(current.keyring).toMatchObject({
@@ -79,25 +58,21 @@ test("the projection ships the sealed keyring in place of predecessor KEKs", asy
 });
 
 test("opening the served keyring under the current KEK yields the full history", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
   const firstRekey = await buildRootContainerRekeyMutation({
     previous: root,
     signer: owner,
   });
-  await postRekey(owner, root.kekState.containerId, firstRekey.request);
+  await commitRekey(owner, root.kekState.containerId, firstRekey.request);
   const secondRekey = await buildRootContainerRekeyMutation({
     previous: firstRekey.container,
     signer: owner,
   });
-  await postRekey(owner, root.kekState.containerId, secondRekey.request);
+  await commitRekey(owner, root.kekState.containerId, secondRekey.request);
 
-  const projection = await getWriterProjection(owner, created.id);
-  expect(projection.response.status).toBe(200);
-  const current = rootContainerKek(projection.projection);
+  const current = rootContainerKek(
+    await expectServedWriterProjection(owner, created.id),
+  );
   expect(current.containerKeyEpoch).toBe(3);
   expect(current.containerKeyEpochId).toBe(
     secondRekey.kekState.containerKeyEpochId,

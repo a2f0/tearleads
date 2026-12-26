@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { documentInlineRekeyCommits } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import {
-  isContainerWriterProjectionResponse,
-  isDocumentCreateResponse,
-} from "@tearleads/validators/response";
-import { authenticate } from "../../test/helpers/authenticate";
+import { isDocumentCreateResponse } from "@tearleads/validators/response";
 import {
   appendUnexpectedUserWrapToRekey,
   buildRootContainerRekeyMutation,
@@ -14,45 +9,47 @@ import {
 import { withDocumentMutationArtifacts } from "../../test/helpers/documentAcknowledgementFixture";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import {
-  bootstrapRoot,
-  createDocument,
-  createDocumentRequest,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
+import { registeredUser } from "../../test/helpers/registerUser";
 import {
-  decodeServedContainerProjection,
-  queryContainerWriterProjectionRequest,
-} from "../../test/helpers/servedWriterProjection";
-import { getCurrentContainerKeyEpoch } from "../access/read/containerKekStore";
-import { routeApp } from "../routeApp";
+  expectCurrentContainerKeyEpochId,
+  postCreateDocument,
+  prepareDocumentCreateWithInlineRootRekeys,
+} from "../../test/helpers/routes/writerProjectionFixtures";
+import { expectServedContainerProjection } from "../../test/helpers/servedWriterProjection";
+import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
+
+async function prepareRootRekeySync(inlineRekeyCommitId: string) {
+  const { created, owner, root } = await registeredRootDocument();
+  const rekey = await buildRootContainerRekeyMutation({
+    previous: root,
+    signer: owner,
+  });
+  const { request } = await createSignedDocumentSyncRequest({
+    created,
+    owner,
+    root,
+  });
+  request.containerRekeys = [rekey.request];
+  request.inlineRekeyCommitId = inlineRekeyCommitId;
+  return { created, owner, rekey, request, root };
+}
 
 test("POST /documents applies optional container rekeys before target validation", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const rootRekey = await buildRootContainerRekeyMutation({
     previous: root,
     signer: owner,
   });
-  const request = await createDocumentRequest({
+  const request = await prepareDocumentCreateWithInlineRootRekeys({
     owner,
-    root: {
-      bundle: rootRekey.bundle,
-      kekState: rootRekey.kekState,
-      principalPolicies: root.principalPolicies,
-    },
+    rekeys: [rootRekey],
+    root,
   });
-  request.containerRekeys = [rootRekey.request];
 
-  const response = await routeApp.request("/documents", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  const response = await postCreateDocument(owner, request);
 
   expect(response.status).toBe(200);
   const createdBody = await response.json();
@@ -64,21 +61,15 @@ test("POST /documents applies optional container rekeys before target validation
     rootRekey.kekState.containerKeyEpochId,
   ]);
 
-  const currentRootEpoch = await getCurrentContainerKeyEpoch(
+  await expectCurrentContainerKeyEpochId(
     root.kekState.containerId,
-    db,
+    rootRekey.kekState.containerKeyEpochId,
   );
-  expect(currentRootEpoch?.id).toBe(rootRekey.kekState.containerKeyEpochId);
 
-  const projectionResponse = await queryContainerWriterProjectionRequest(
+  const projection = await expectServedContainerProjection(
     root.kekState.containerId,
     owner.token,
   );
-  expect(projectionResponse.status).toBe(200);
-  const projection = decodeServedContainerProjection(
-    await projectionResponse.json(),
-  );
-  expect(isContainerWriterProjectionResponse(projection)).toBe(true);
   expect(
     projection.containerKeks[0]?.containerManifestHistory?.map(
       (entry: { manifestHash: string }) => entry.manifestHash,
@@ -87,114 +78,48 @@ test("POST /documents applies optional container rekeys before target validation
 });
 
 test("POST /documents/:documentId/sync rolls back optional rekeys when write validation fails", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
-  request.containerRekeys = [rekey.request];
-  request.inlineRekeyCommitId = "a".repeat(64);
+  const { created, owner, request, root } = await prepareRootRekeySync(
+    "a".repeat(64),
+  );
 
-  const syncResponse = await routeApp.request(`/documents/${created.id}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  const syncResponse = await postDocumentSync(owner, created.id, request);
 
   expect(syncResponse.status).toBe(409);
-  const currentRootEpoch = await getCurrentContainerKeyEpoch(
+  await expectCurrentContainerKeyEpochId(
     root.kekState.containerId,
-    db,
+    root.kekState.containerKeyEpochId,
   );
-  expect(currentRootEpoch?.id).toBe(root.kekState.containerKeyEpochId);
 });
 
 test("POST /documents/:documentId/sync rejects invalid optional container rekeys", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
+  const { created, owner, rekey, request, root } = await prepareRootRekeySync(
+    "b".repeat(64),
+  );
   appendUnexpectedUserWrapToRekey(rekey.request);
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
-  request.containerRekeys = [rekey.request];
-  request.inlineRekeyCommitId = "b".repeat(64);
 
-  const syncResponse = await routeApp.request(`/documents/${created.id}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  const syncResponse = await postDocumentSync(owner, created.id, request);
 
   expect(syncResponse.status).toBe(409);
   expect(await syncResponse.json()).toEqual({
     code: "document_sync_conflict",
     error: "container key wrap is not justified by its manifest",
   });
-  const currentRootEpoch = await getCurrentContainerKeyEpoch(
+  await expectCurrentContainerKeyEpochId(
     root.kekState.containerId,
-    db,
+    root.kekState.containerKeyEpochId,
   );
-  expect(currentRootEpoch?.id).toBe(root.kekState.containerKeyEpochId);
 });
 
 test("POST /documents/:documentId/sync authorizes before probing an inline rekey commit", async () => {
-  const owner = createTestUser();
-  const outsider = createTestUser();
-  await registerUser(owner);
-  await registerUser(outsider);
-  await authenticate(owner);
-  await authenticate(outsider);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const rekey = await buildRootContainerRekeyMutation({
-    previous: root,
-    signer: owner,
-  });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
+  const outsider = await registeredUser();
   const inlineRekeyCommitId = "c".repeat(64);
-  request.containerRekeys = [rekey.request];
-  request.inlineRekeyCommitId = inlineRekeyCommitId;
+  const { created, request } = await prepareRootRekeySync(inlineRekeyCommitId);
   await db.insert(documentInlineRekeyCommits).values({
     commitId: inlineRekeyCommitId,
     documentId: created.id,
   });
 
-  const response = await routeApp.request(`/documents/${created.id}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${outsider.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  const response = await postDocumentSync(outsider, created.id, request);
 
   expect(response.status).toBe(403);
   expect(await response.json()).toEqual({ error: "Forbidden" });

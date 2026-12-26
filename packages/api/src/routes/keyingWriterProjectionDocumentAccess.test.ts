@@ -2,18 +2,22 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { documentContentKeyEpochs } from "@tearleads/api-shared/schema";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
-import { isDocumentSyncResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import type { CreatedDocumentFixture } from "../../test/helpers/documentAcknowledgementFixture";
-import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../test/helpers/registerUser";
+import {
+  commitSignedDocumentUpdate,
+  expectDocumentSyncResponse,
+  postReadOnlyDocumentSync,
+} from "../../test/helpers/routes/writerProjectionFixtures";
 import {
   expectServedContainerProjection,
   expectServedDocumentProjection,
@@ -26,18 +30,13 @@ import {
 } from "../../test/helpers/staleBundleHealKit";
 
 test("read-only document sync works for a user with read access to a linked container", async () => {
-  const owner = await registeredUser();
+  const { created, owner, root } = await registeredRootDocument();
   const recipient = await registeredUser();
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request, updateId } = await createSignedDocumentSyncRequest({
+  const { updateId } = await commitSignedDocumentUpdate({
     created,
     owner,
     root,
   });
-
-  const writeResponse = await postDocumentSync(owner, created.id, request);
-  expect(writeResponse.status).toBe(200);
 
   await shareRoot({ accessLevel: "read", owner, recipient, root });
 
@@ -46,39 +45,35 @@ test("read-only document sync works for a user with read access to a linked cont
     recipient.token,
   );
 
-  const readSync = {
-    contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
-    expectedLinkSetManifestHash:
-      projection.contentKeyBundle.linkSetManifestHash,
-    expectedTargetHash: projection.contentKeyBundle.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  } satisfies DocumentSyncRequest;
-  const syncResponse = await postDocumentSync(recipient, created.id, readSync);
-
-  expect(syncResponse.status).toBe(200);
-  const synced = await syncResponse.json();
-  expect(isDocumentSyncResponse(synced)).toBe(true);
-  expect(synced.updates.map((update: { id: string }) => update.id)).toContain(
-    updateId,
+  const synced = await expectDocumentSyncResponse(
+    await postReadOnlyDocumentSync(recipient, created.id, {
+      contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
+      manifestHash: projection.contentKeyBundle.linkSetManifestHash,
+      targetHash: projection.contentKeyBundle.targetHash,
+    }),
   );
+  expect(synced.updates.map((update) => update.id)).toContain(updateId);
 
   const stateChangingReadSyncResponse = await postDocumentSync(
     recipient,
     created.id,
     {
       contentKeyBundle: projection.contentKeyBundle,
-      ...readSync,
+      contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
+      expectedLinkSetManifestHash:
+        projection.contentKeyBundle.linkSetManifestHash,
+      expectedTargetHash: projection.contentKeyBundle.targetHash,
+      localVersionVector: null,
+      outgoingUpdates: [],
+      supportsPullPagination: true,
     } satisfies DocumentSyncRequest,
   );
   expect(stateChangingReadSyncResponse.status).toBe(400);
 }, 10_000);
 
 test("POST /documents/writer-projections/query blocks revoked users after root KEK rotation", async () => {
-  const owner = await registeredUser();
+  const { owner, root } = await registeredRoot();
   const recipient = await registeredUser();
-  const root = await bootstrapRoot(owner);
   const shared = await shareRoot({ owner, recipient, root });
 
   await expectServedContainerProjection(
@@ -153,10 +148,8 @@ async function storedContentKeyBundle(created: CreatedDocumentFixture) {
 }
 
 test("POST /documents/writer-projections/query refreshes same-epoch root share targets", async () => {
-  const owner = await registeredUser();
+  const { created, owner, root } = await registeredRootDocument();
   const recipient = await registeredUser();
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
   const shared = await shareRoot({ owner, recipient, root });
   const storedBundleBeforeProjection = await storedContentKeyBundle(created);
   invariant(storedBundleBeforeProjection, "expected content-key bundle row");

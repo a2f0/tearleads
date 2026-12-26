@@ -21,7 +21,7 @@ import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import {
   lockSigningKeyClaims,
@@ -65,11 +65,41 @@ async function runBehindAdvisoryLock<T extends readonly Promise<Response>[]>(
   return responses;
 }
 
+async function raceDeviceAddAgainstRegistration(input: {
+  readonly buildRegistration: (input: {
+    readonly contestedSigning: ReturnType<typeof generateSigningSeedAndKeyPair>;
+  }) => Promise<Response>;
+  readonly signedAt: string;
+}) {
+  const alice = await registeredUser();
+  const contestedSigning = generateSigningSeedAndKeyPair();
+  const contestedFingerprint = await toFingerprint(
+    contestedSigning.signingPublicKey,
+  );
+  const contestedDevice: UserDeviceKeys = {
+    ...generateUserDeviceKeys(),
+    signingKeyPair: contestedSigning,
+  };
+  const authored = await authorNextDeviceAdd(
+    alice,
+    contestedDevice,
+    input.signedAt,
+  );
+  const [deviceStateRes, registerRes] = await runBehindAdvisoryLock(
+    (tx) => lockSigningKeyClaims(tx, [contestedFingerprint]),
+    () =>
+      [
+        commitUserDeviceState(authored.bundle, alice.token),
+        input.buildRegistration({ contestedSigning }),
+      ] as const,
+  );
+  return { alice, contestedFingerprint, deviceStateRes, registerRes };
+}
+
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "two commits racing on the same head yield one 200 and one 409",
   async () => {
-    const alice = createTestUser();
-    await registerAndAuthenticate(alice);
+    const alice = await registeredUser();
     const deviceA = generateUserDeviceKeys();
     const deviceB = generateUserDeviceKeys();
     const authoredA = await authorNextDeviceAdd(
@@ -141,8 +171,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "the same head retried in parallel returns 200 for both requests",
   async () => {
-    const alice = createTestUser();
-    await registerAndAuthenticate(alice);
+    const alice = await registeredUser();
     const phone = generateUserDeviceKeys();
     const authored = await authorNextDeviceAdd(
       alice,
@@ -181,29 +210,10 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "POST /auth/register racing PUT /auth/device-state for the same signing key lets only one succeed",
   async () => {
-    const alice = createTestUser();
-    await registerAndAuthenticate(alice);
-
-    const contestedSigning = generateSigningSeedAndKeyPair();
-    const contestedFingerprint = await toFingerprint(
-      contestedSigning.signingPublicKey,
-    );
-    const contestedDevice: UserDeviceKeys = {
-      ...generateUserDeviceKeys(),
-      signingKeyPair: contestedSigning,
-    };
-    const authored = await authorNextDeviceAdd(
-      alice,
-      contestedDevice,
-      "2026-04-08T00:02:00.000Z",
-    );
     const bob = createTestUser();
-
-    const [deviceStateRes, registerRes] = await runBehindAdvisoryLock(
-      (tx) => lockSigningKeyClaims(tx, [contestedFingerprint]),
-      () =>
-        [
-          commitUserDeviceState(authored.bundle, alice.token),
+    const { contestedFingerprint, deviceStateRes, registerRes } =
+      await raceDeviceAddAgainstRegistration({
+        buildRegistration: ({ contestedSigning }) =>
           submitRegistration(
             contestedSigning.signingPublicKey,
             contestedSigning.signingPrivateKey,
@@ -213,8 +223,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
               userKeyEpochSecret: bob.userKeyEpochSecret,
             },
           ),
-        ] as const,
-    );
+        signedAt: "2026-04-08T00:02:00.000Z",
+      });
 
     const successes = [deviceStateRes.status, registerRes.status].filter(
       (status) => status === 200,
@@ -248,44 +258,21 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "POST /auth/register genesis device racing PUT /auth/device-state for the same signing key lets only one succeed",
   async () => {
-    const alice = createTestUser();
-    await registerAndAuthenticate(alice);
-
-    const contestedSigning = generateSigningSeedAndKeyPair();
-    const contestedFingerprint = await toFingerprint(
-      contestedSigning.signingPublicKey,
-    );
-    const aliceDevice: UserDeviceKeys = {
-      ...generateUserDeviceKeys(),
-      signingKeyPair: contestedSigning,
-    };
-    const authored = await authorNextDeviceAdd(
-      alice,
-      aliceDevice,
-      "2026-04-08T00:03:00.000Z",
-    );
     const carol = createTestUser();
-    const carolGenesisDevice: UserDeviceKeys = {
-      ...carol.device,
-      signingKeyPair: contestedSigning,
-    };
-
-    const [deviceStateRes, registerRes] = await runBehindAdvisoryLock(
-      (tx) => lockSigningKeyClaims(tx, [contestedFingerprint]),
-      () =>
-        [
-          commitUserDeviceState(authored.bundle, alice.token),
+    const { alice, contestedFingerprint, deviceStateRes, registerRes } =
+      await raceDeviceAddAgainstRegistration({
+        buildRegistration: ({ contestedSigning }) =>
           submitRegistration(
             carol.signing.signingPublicKey,
             carol.signing.signingPrivateKey,
             carol.kem.publicKey,
             {
-              device: carolGenesisDevice,
+              device: { ...carol.device, signingKeyPair: contestedSigning },
               userKeyEpochSecret: carol.userKeyEpochSecret,
             },
           ),
-        ] as const,
-    );
+        signedAt: "2026-04-08T00:03:00.000Z",
+      });
 
     expect([deviceStateRes.status, registerRes.status].sort()).toEqual([
       200, 400,

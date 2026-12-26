@@ -36,6 +36,18 @@ async function registeredInstall() {
   return { chain: await registeredDeviceChain(user), challenge, user };
 }
 
+/** Pairs a new phone from the registered install and returns its session token. */
+async function pairPhoneFromInstall() {
+  const { chain, user } = await registeredInstall();
+  const phone = generateUserDeviceKeys();
+  const paired = await chain.apply({ add: [phone], signer: user.device });
+  expect((await commitUserDeviceState(paired.bundle, user.token)).status).toBe(
+    200,
+  );
+  const phoneToken = await tokenOf(deviceSignIn(phone));
+  return { chain, phone, phoneToken, user };
+}
+
 test("a removal ends the session that the device registered with", async () => {
   const { chain, user } = await registeredInstall();
   expect(await sessionDevice(user.token)).toBe(user.device.deviceId);
@@ -89,13 +101,7 @@ test("a root session belongs to the first device that it enrolls", async () => {
 });
 
 test("a removal ends the sessions that name no device, but not its own", async () => {
-  const { chain, user } = await registeredInstall();
-  const phone = generateUserDeviceKeys();
-  const paired = await chain.apply({ add: [phone], signer: user.device });
-  expect((await commitUserDeviceState(paired.bundle, user.token)).status).toBe(
-    200,
-  );
-  const phoneToken = await tokenOf(deviceSignIn(phone));
+  const { chain, phone, phoneToken, user } = await pairPhoneFromInstall();
   // One of these could be the laptop's, from before sessions recorded a device.
   const unknown = await rootSignIn(user);
   const caller = await rootSignIn(user);
@@ -202,13 +208,7 @@ test("only an enrollment ties a root session to a device", async () => {
 });
 
 test("a recovery that removes the other devices keeps its session", async () => {
-  const { chain, user } = await registeredInstall();
-  const phone = generateUserDeviceKeys();
-  const paired = await chain.apply({ add: [phone], signer: user.device });
-  expect((await commitUserDeviceState(paired.bundle, user.token)).status).toBe(
-    200,
-  );
-  const phoneToken = await tokenOf(deviceSignIn(phone));
+  const { chain, phone, phoneToken, user } = await pairPhoneFromInstall();
 
   const token = await rootSignIn(user);
   const replacement = generateUserDeviceKeys();

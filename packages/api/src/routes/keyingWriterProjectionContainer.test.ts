@@ -6,10 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { KeyingCanonicalJson } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
-import {
-  expectMutationSuccess,
-  postJson,
-} from "../../test/helpers/containerMutationRoutes";
+import { expectMutationSuccess } from "../../test/helpers/containerMutationRoutes";
 import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
@@ -21,11 +18,23 @@ import {
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { moveContainer } from "../../test/helpers/keyingWriterProjectionMove";
 import { registeredUser } from "../../test/helpers/registerUser";
+import { postContainerRekey } from "../../test/helpers/routes/writerProjectionFixtures";
 import {
   expectServedContainerProjection,
   queryContainerProjectionItem,
 } from "../../test/helpers/servedWriterProjection";
 import type { StoredContainerMutation } from "../../test/helpers/storedContainerMutation";
+
+async function expectRootProjectionStatus(
+  containerId: string,
+  token: string,
+  status: number,
+): Promise<void> {
+  expect(await queryContainerProjectionItem(containerId, token)).toMatchObject({
+    containerId,
+    failure: expect.objectContaining({ status }),
+  });
+}
 
 test("POST /containers/writer-projections/query returns signed path and KEK projection", async () => {
   const { owner, root } = await registeredRoot();
@@ -133,11 +142,11 @@ test("container projections and mutations preserve current KEKs across damaged h
     previous: root,
     signer: owner,
   });
-  const firstResponse = await postJson({
-    path: `/containers/${root.kekState.containerId}/rekey`,
-    request: firstRekey.request,
-    token: owner.token,
-  });
+  const firstResponse = await postContainerRekey(
+    owner,
+    root.kekState.containerId,
+    firstRekey.request,
+  );
   expect(firstResponse.status).toBe(200);
   const child = await createChildContainer({
     parent: firstRekey.container,
@@ -175,11 +184,11 @@ test("container projections and mutations preserve current KEKs across damaged h
     previous: firstRekey.container,
     signer: owner,
   });
-  const secondResponse = await postJson({
-    path: `/containers/${root.kekState.containerId}/rekey`,
-    request: secondRekey.request,
-    token: owner.token,
-  });
+  const secondResponse = await postContainerRekey(
+    owner,
+    root.kekState.containerId,
+    secondRekey.request,
+  );
   const secondMutation = await expectMutationSuccess(secondResponse);
   expect(secondMutation.containerKek.keyring).toEqual(
     secondRekey.request
@@ -192,15 +201,11 @@ test("POST /containers/writer-projections/query rejects users without read acces
   const outsider = await registeredUser();
   const root = await bootstrapRoot(owner);
 
-  expect(
-    await queryContainerProjectionItem(
-      root.kekState.containerId,
-      outsider.token,
-    ),
-  ).toMatchObject({
-    containerId: root.kekState.containerId,
-    failure: expect.objectContaining({ status: 403 }),
-  });
+  await expectRootProjectionStatus(
+    root.kekState.containerId,
+    outsider.token,
+    403,
+  );
 });
 
 test("POST /containers/writer-projections/query rejects malformed stored state", async () => {
@@ -216,12 +221,7 @@ test("POST /containers/writer-projections/query rejects malformed stored state",
     })
     .where(eq(accessManifests.manifestHash, root.bundle.manifestHash));
 
-  expect(
-    await queryContainerProjectionItem(root.kekState.containerId, owner.token),
-  ).toMatchObject({
-    containerId: root.kekState.containerId,
-    failure: expect.objectContaining({ status: 409 }),
-  });
+  await expectRootProjectionStatus(root.kekState.containerId, owner.token, 409);
 });
 
 test("POST /containers/writer-projections/query rejects tampered stored KEK state", async () => {
@@ -234,10 +234,5 @@ test("POST /containers/writer-projections/query rejects tampered stored KEK stat
     })
     .where(eq(containerKeyEpochs.id, root.kekState.containerKeyEpochId));
 
-  expect(
-    await queryContainerProjectionItem(root.kekState.containerId, owner.token),
-  ).toMatchObject({
-    containerId: root.kekState.containerId,
-    failure: expect.objectContaining({ status: 409 }),
-  });
+  await expectRootProjectionStatus(root.kekState.containerId, owner.token, 409);
 });

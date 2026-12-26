@@ -1,74 +1,28 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerManifestRef } from "@tearleads/validators/request";
-import { authenticate } from "../../test/helpers/authenticate";
 import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import {
-  bootstrapRoot,
-  createDocument,
   createDocumentRequest,
+  registeredRoot,
+  registeredRootDocument,
   type StoredRootFixture,
 } from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
+import {
+  postCreateDocument,
+  prepareDocumentCreateWithInlineRootRekeys,
+} from "../../test/helpers/routes/writerProjectionFixtures";
 import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
-import { routeApp } from "../routeApp";
 
-test("POST /documents rejects malformed signed event records", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const request = await createDocumentRequest({ owner, root });
-
-  request.event = {
-    ...request.event,
-    version: "2",
-  };
-
-  const response = await routeApp.request("/documents", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
-    error: "Document event.version is invalid",
-  });
-});
-
-test("POST /documents/:documentId/sync rejects a write without authorization paths", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+async function prepareRootDocumentSync() {
+  const { created, owner, root } = await registeredRootDocument();
   const { request } = await createSignedDocumentSyncRequest({
     created,
     owner,
     root,
   });
-  const { authorizingContainerPathRefs: _omitted, ...missingProofRequest } =
-    request;
-
-  const response = await routeApp.request(`/documents/${created.id}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(missingProofRequest),
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
-    error: "Invalid request",
-  });
-});
+  return { created, owner, request, root };
+}
 
 function rootAuthorizingPathRef(root: StoredRootFixture): ContainerManifestRef {
   return {
@@ -77,17 +31,42 @@ function rootAuthorizingPathRef(root: StoredRootFixture): ContainerManifestRef {
   };
 }
 
-test("POST /documents/:documentId/sync emits the coded document_not_found 404 only for a positively-absent document", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
+test("POST /documents rejects malformed signed event records", async () => {
+  const { owner, root } = await registeredRoot();
+  const request = await createDocumentRequest({ owner, root });
+
+  request.event = {
+    ...request.event,
+    version: "2",
+  };
+
+  const response = await postCreateDocument(owner, request);
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: "Document event.version is invalid",
   });
+});
+
+test("POST /documents/:documentId/sync rejects a write without authorization paths", async () => {
+  const { created, owner, request } = await prepareRootDocumentSync();
+  const { authorizingContainerPathRefs: _omitted, ...missingProofRequest } =
+    request;
+
+  const response = await postDocumentSync(
+    owner,
+    created.id,
+    missingProofRequest,
+  );
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: "Invalid request",
+  });
+});
+
+test("POST /documents/:documentId/sync emits the coded document_not_found 404 only for a positively-absent document", async () => {
+  const { owner, request } = await prepareRootDocumentSync();
 
   const response = await postDocumentSync(owner, crypto.randomUUID(), request);
 
@@ -99,16 +78,7 @@ test("POST /documents/:documentId/sync emits the coded document_not_found 404 on
 });
 
 test("POST /documents/:documentId/sync rejects an unknown authorizing path ref with 409, never the wipe-signal 404", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
+  const { created, owner, request, root } = await prepareRootDocumentSync();
 
   const response = await postDocumentSync(owner, created.id, {
     ...request,
@@ -125,16 +95,7 @@ test("POST /documents/:documentId/sync rejects an unknown authorizing path ref w
 });
 
 test("POST /documents/:documentId/sync rejects an authorizing path ref whose containerId does not match the resolved manifest with 400", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
+  const { created, owner, request, root } = await prepareRootDocumentSync();
 
   // A real, current manifestHash for the root, but a foreign containerId. The
   // server keys the head lookup off the resolved manifest's own containerId and
@@ -154,11 +115,7 @@ test("POST /documents/:documentId/sync rejects an authorizing path ref whose con
 });
 
 test("POST /documents/:documentId/sync rejects a stale authorizing path ref after the container head advances with 409", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
   // Advance the root container's head past root.bundle.manifestHash. The old
   // manifest stays stored (resolvable by hash) but is no longer the head, so a
@@ -168,23 +125,12 @@ test("POST /documents/:documentId/sync rejects a stale authorizing path ref afte
     previous: root,
     signer: owner,
   });
-  const rekeyDocument = await createDocumentRequest({
+  const rekeyDocument = await prepareDocumentCreateWithInlineRootRekeys({
     owner,
-    root: {
-      bundle: rootRekey.bundle,
-      kekState: rootRekey.kekState,
-      principalPolicies: root.principalPolicies,
-    },
+    rekeys: [rootRekey],
+    root,
   });
-  rekeyDocument.containerRekeys = [rootRekey.request];
-  const rekeyResponse = await routeApp.request("/documents", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(rekeyDocument),
-  });
+  const rekeyResponse = await postCreateDocument(owner, rekeyDocument);
   expect(rekeyResponse.status).toBe(200);
 
   const { request } = await createSignedDocumentSyncRequest({
@@ -204,16 +150,7 @@ test("POST /documents/:documentId/sync rejects a stale authorizing path ref afte
 });
 
 test("POST /documents/:documentId/sync rejects a stale expectedLinkSetManifestHash with 409", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
+  const { created, owner, request } = await prepareRootDocumentSync();
 
   // The server resolves the document's link-set manifest from its own store and
   // pins it to the current head; a stale/forged expected hash (not the current
