@@ -236,26 +236,28 @@ either format.
 ## Identity Links
 
 `await tearleads.userIdentities.createLink(appUrl)` creates a public permalink
-from the current user's local keys and registered user ID. It performs no
-remote identity lookup. Give the link to peers through an authenticated channel.
-It is reusable for anyone verifying this exact identity; it grants no access.
-`createLinkFor(userId, appUrl)` re-shares another user's link only from a
-`link` or `self` pin (`null` otherwise), so an `observed` key never becomes a
-link that a recipient would pin as `link`.
+from the current user's local keys and registered user ID without a remote
+lookup; give it to peers through an authenticated channel (it is reusable and
+grants no access).
+[`createEngineIdentityLinkForUser`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
+re-shares another user's link only from a `link` or `self` pin (`null`
+otherwise), so an `observed` key never becomes a link that a recipient would
+pin as `link`.
 
 [`verifyEngineIdentityLink`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
-(from `@tearleads/client-sdk/engine-workflows`; the legacy shell facade
-`tearleads.userIdentities.verifyLink` is retired in rust-engine mode) fetches
-through the identity endpoint, checks both keys and the bundle fingerprint, and
-then inserts or raises the global `link` pin (superseding any conflicting
-unverified `observed` pin). Foreign services fail before fetching; mismatches
-against the link or against an existing verified (`link`/`self`) pin fail
-without changing pins.
+fetches through the identity endpoint, checks both keys and the bundle
+fingerprint, and then inserts or raises the global `link` pin (superseding any
+conflicting unverified `observed` pin). Foreign services fail before fetching;
+mismatches against the link or against an existing verified (`link`/`self`) pin
+fail without changing pins.
 
-`userIdentities.resolveVerified(userId)` returns an existing pin only when its
-provenance is `link` or `self`, without a network lookup; it returns `null` for
-an `observed` pin, exactly as for an unknown user. The admission paths build on
-it:
+[`resolveEngineVerifiedIdentity`](../../../packages/client-sdk/src/engine-workflows/auth/engineIdentityLinks.ts)
+returns an existing pin only when its provenance is `link` or `self`, without a
+network lookup (`null` for `observed` or unknown users). In rust-engine mode,
+these workflows from `@tearleads/client-sdk/engine-workflows` are the active
+peer-link surface: `tearleads.userIdentities.verifyLink` is retired, and
+`tearleads.userIdentities.{createLinkFor,resolveVerified}` return `null` for
+anyone other than the signed-in user. The admission paths build on them:
 
 - Contacts: Add by Identity Link verifies the link first. Import Into Contacts
   (a roster user's ID sent to Contacts) imports only a link-verified user and
