@@ -8,69 +8,48 @@ import type {
   ListContainerDocumentLanesResponse,
   ListContainerParentLanesResponse,
 } from "../response";
-import type { operations, paths } from "./generatedOpenApi";
 import {
-  assertType,
-  type IsAssignable,
-  type IsEqual,
-  type NormalizeWireType,
+  assertTypes,
+  type PathOperationMatches,
+  type RequestWireEqual,
+  type ResponseWireAssignable,
 } from "./openApiTypeAssertions.testUtils";
 
-type KekLogOperation = operations["containers.kekLog.get"];
-type KekLogResponse =
-  KekLogOperation["responses"][200]["content"]["application/json"];
-type DocumentsOperation = operations["containers.documentLanes.query"];
-type DocumentsRequest =
-  DocumentsOperation["requestBody"]["content"]["application/json"];
-type DocumentsResponse =
-  DocumentsOperation["responses"][200]["content"]["application/json"];
-type ParentLanesOperation = operations["containers.parentLanes.query"];
-type ParentLanesRequest =
-  ParentLanesOperation["requestBody"]["content"]["application/json"];
-type ParentLanesResponse =
-  ParentLanesOperation["responses"][200]["content"]["application/json"];
-
 test("generated OpenAPI types match container read contracts", () => {
-  assertType<
-    IsEqual<paths["/containers/{containerId}/kek-log"]["get"], KekLogOperation>
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<KekLogResponse>,
-      NormalizeWireType<ContainerKekLogResponse>
-    >
-  >();
-  assertType<
-    IsEqual<paths["/containers/documents/query"]["post"], DocumentsOperation>
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<DocumentsRequest>,
-      NormalizeWireType<ListContainerDocumentLanesRequest>
-    >
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<DocumentsResponse>,
-      NormalizeWireType<ListContainerDocumentLanesResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/containers/parent-lanes/query"]["post"],
-      ParentLanesOperation
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<ParentLanesRequest>,
-      NormalizeWireType<ListContainerParentLanesRequest>
-    >
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<ParentLanesResponse>,
-      NormalizeWireType<ListContainerParentLanesResponse>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<
+        "/containers/{containerId}/kek-log",
+        "get",
+        "containers.kekLog.get"
+      >,
+      ResponseWireAssignable<"containers.kekLog.get", ContainerKekLogResponse>,
+      PathOperationMatches<
+        "/containers/documents/query",
+        "post",
+        "containers.documentLanes.query"
+      >,
+      RequestWireEqual<
+        "containers.documentLanes.query",
+        ListContainerDocumentLanesRequest
+      >,
+      ResponseWireAssignable<
+        "containers.documentLanes.query",
+        ListContainerDocumentLanesResponse
+      >,
+      PathOperationMatches<
+        "/containers/parent-lanes/query",
+        "post",
+        "containers.parentLanes.query"
+      >,
+      RequestWireEqual<
+        "containers.parentLanes.query",
+        ListContainerParentLanesRequest
+      >,
+      ResponseWireAssignable<
+        "containers.parentLanes.query",
+        ListContainerParentLanesResponse
+      >,
+    ]
   >();
 });

@@ -23,6 +23,11 @@ import {
   isUserSessionResponse,
   isWebSocketTicketResponse,
 } from "./index";
+import {
+  createPrincipalMemberEnvelopesResponseFixture,
+  createPrincipalStateResponseFixture,
+  expectSchemaPreservesIdentity,
+} from "./response.testFixtures";
 
 const VALID_CHALLENGE = "a".repeat(64);
 
@@ -35,30 +40,30 @@ test("isHealthResponse", () => {
 
 test("isChallengeResponse", () => {
   const response = { challenge: VALID_CHALLENGE, extension: true };
-  const result = ChallengeResponseSchema.safeParse(response);
-  expect(result.success).toBe(true);
-  expect(result.success && result.data).toBe(response);
-  expect(isChallengeResponse(response)).toBe(true);
-  expect(isChallengeResponse({ challenge: "hex" })).toBe(false);
-  expect(isChallengeResponse({ challenge: 123 })).toBe(false);
-  expect(isChallengeResponse({})).toBe(false);
-  expect(isChallengeResponse(null)).toBe(false);
+  expectSchemaPreservesIdentity(
+    ChallengeResponseSchema,
+    response,
+    isChallengeResponse,
+  );
+  for (const invalid of [{ challenge: "hex" }, { challenge: 123 }, {}, null]) {
+    expect(isChallengeResponse(invalid)).toBe(false);
+  }
 });
 
 test("isChallengeErrorResponse", () => {
   expect(isChallengeErrorResponse({ error: "not found" })).toBe(true);
-  expect(isChallengeErrorResponse({ error: 123 })).toBe(false);
-  expect(isChallengeErrorResponse({})).toBe(false);
-  expect(isChallengeErrorResponse(null)).toBe(false);
+  for (const invalid of [{ error: 123 }, {}, null]) {
+    expect(isChallengeErrorResponse(invalid)).toBe(false);
+  }
 });
 
 test("shared auth utility responses", () => {
   const errorResponse = { error: "Unauthorized", extension: true };
-  const result = ErrorResponseSchema.safeParse(errorResponse);
-
-  expect(result.success).toBe(true);
-  expect(result.success && result.data).toBe(errorResponse);
-  expect(isErrorResponse(errorResponse)).toBe(true);
+  expectSchemaPreservesIdentity(
+    ErrorResponseSchema,
+    errorResponse,
+    isErrorResponse,
+  );
   expect(isErrorResponse({ error: 401 })).toBe(false);
   expect(isDestroySessionResponse({ message: "ok" })).toBe(true);
   expect(isDestroySessionResponse({ message: "not-ok" })).toBe(false);
@@ -362,33 +367,9 @@ test("isContainerDeleteResponse", () => {
 });
 
 test("isPrincipalStateResponse", () => {
-  expect(
-    isPrincipalStateResponse({
-      principalType: "group",
-      principalId: "group-123",
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: "public-key",
-      keyFingerprint: "fingerprint",
-      grantCount: 0,
-      grantRoot: "grant-root",
-      membershipMode: "projection",
-      membershipRoot: "root",
-      memberEnvelopesRoot: "member-envelopes-root",
-      projectionRoot: "projection-root",
-      payloadCiphertextHash: "ciphertext-hash",
-      memberCount: 1,
-      externalAuthority: null,
-      signedAt: new Date().toISOString(),
-      signerDeviceId: "root",
-      signerUserId: "user-1",
-      signerUserKeyFingerprint: "policy-key-fingerprint-1",
-      signature: "signature",
-      stateHash: "state-hash",
-      createdAt: new Date().toISOString(),
-    }),
-  ).toBe(true);
+  expect(isPrincipalStateResponse(createPrincipalStateResponseFixture())).toBe(
+    true,
+  );
   expect(
     isPrincipalStateResponse({
       principalType: "group",
@@ -401,22 +382,23 @@ test("isPrincipalStateResponse", () => {
 
 test("isCurrentPrincipalMemberEnvelopesResponse", () => {
   expect(
-    isCurrentPrincipalMemberEnvelopesResponse({
-      principalType: "organization",
-      principalId: "org-123",
-      stateHash: "state-hash",
-      epoch: 2,
-      envelopes: [
-        {
-          userId: "user-234",
-          userDeviceStateHash: "b".repeat(64),
-          userKeyEpoch: 1,
-          memberKeyFingerprint: "fingerprint",
-          kemCipherText: "cipher",
-          wrappedKey: "wrapped",
-        },
-      ],
-    }),
+    isCurrentPrincipalMemberEnvelopesResponse(
+      createPrincipalMemberEnvelopesResponseFixture({
+        epoch: 2,
+        principalId: "org-123",
+        principalType: "organization",
+        envelopes: [
+          {
+            userId: "user-234",
+            userDeviceStateHash: "b".repeat(64),
+            userKeyEpoch: 1,
+            memberKeyFingerprint: "fingerprint",
+            kemCipherText: "cipher",
+            wrappedKey: "wrapped",
+          },
+        ],
+      }),
+    ),
   ).toBe(true);
   expect(
     isCurrentPrincipalMemberEnvelopesResponse({
@@ -432,31 +414,7 @@ test("isCurrentPrincipalMemberEnvelopesResponse", () => {
 test("isPrincipalPolicyBundleResponse", () => {
   expect(
     isPrincipalPolicyBundleResponse({
-      currentState: {
-        principalType: "group",
-        principalId: "group-123",
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: "public-key",
-        keyFingerprint: "fingerprint",
-        grantCount: 0,
-        grantRoot: "grant-root",
-        membershipMode: "projection",
-        membershipRoot: "root",
-        memberEnvelopesRoot: "member-envelopes-root",
-        projectionRoot: "projection-root",
-        payloadCiphertextHash: "ciphertext-hash",
-        memberCount: 1,
-        externalAuthority: null,
-        signedAt: new Date().toISOString(),
-        signerDeviceId: "root",
-        signerUserId: "user-1",
-        signerUserKeyFingerprint: "policy-key-fingerprint-1",
-        signature: "signature",
-        stateHash: "state-hash",
-        createdAt: new Date().toISOString(),
-      },
+      currentState: createPrincipalStateResponseFixture(),
       currentProjection: [
         {
           identityBundleFingerprint: "a".repeat(64),
@@ -468,13 +426,7 @@ test("isPrincipalPolicyBundleResponse", () => {
       currentPayload: {
         ciphertext: "ciphertext",
       },
-      currentMemberEnvelopes: {
-        principalType: "group",
-        principalId: "group-123",
-        stateHash: "state-hash",
-        epoch: 1,
-        envelopes: [],
-      },
+      currentMemberEnvelopes: createPrincipalMemberEnvelopesResponseFixture(),
       previousStates: [],
     }),
   ).toBe(true);
@@ -486,13 +438,7 @@ test("isPrincipalPolicyBundleResponse", () => {
       currentPayload: {
         ciphertext: "ciphertext",
       },
-      currentMemberEnvelopes: {
-        principalType: "group",
-        principalId: "group-123",
-        stateHash: "state-hash",
-        epoch: 1,
-        envelopes: [],
-      },
+      currentMemberEnvelopes: createPrincipalMemberEnvelopesResponseFixture(),
     }),
   ).toBe(false);
   expect(isPrincipalPolicyBundleResponse(null)).toBe(false);

@@ -28,111 +28,114 @@ import {
   webSocketTicketOperation,
 } from "./auth";
 import { operationRequestPath, operationRoutePath } from "./definition";
+import {
+  expectPublicContracts,
+  expectSessionContract,
+} from "./operationContract.testUtils";
 
 test("auth operations own their HTTP contract metadata", () => {
-  expect(challengeOperation).toMatchObject({
-    auth: "none",
-    body: ChallengeRequestSchema,
-    failureStatuses: [400, 404, 500, 503],
-    id: "auth.challenge",
-    method: "POST",
-    path: "/auth/challenge",
-    responses: { 200: ChallengeResponseSchema },
-  });
-  expect(challengeOperation.failureResponses).toEqual({
-    400: ChallengeErrorResponseSchema,
-    404: ChallengeErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
-
-  expect(verifyOperation).toMatchObject({
-    auth: "none",
-    body: VerifyRequestSchema,
-    failureStatuses: [400, 401, 403, 404, 429, 500, 503],
-    id: "auth.verify",
-    method: "POST",
-    path: "/auth/verify",
-    responses: { 200: VerifySuccessResponseSchema },
-  });
-  expect(verifyOperation.failureResponses).toEqual({
-    400: ChallengeErrorResponseSchema,
-    401: VerifyFailureResponseSchema,
-    403: VerifyFailureResponseSchema,
-    404: VerifyFailureResponseSchema,
-    429: VerifyFailureResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
-
-  expect(registerOperation).toMatchObject({
-    auth: "none",
-    body: RegistrationRequestSchema,
-    failureStatuses: [400, 403, 404, 409, 500, 503],
-    id: "auth.register",
-    method: "POST",
-    path: "/auth/register",
-    responses: { 200: RegistrationResponseSchema },
-  });
-  expect(registerOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: RegistrationConflictResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectPublicContracts([
+    [
+      challengeOperation,
+      "auth.challenge",
+      "POST",
+      [400, 404, 500, 503],
+      {
+        body: ChallengeRequestSchema,
+        path: "/auth/challenge",
+        responses: { 200: ChallengeResponseSchema },
+      },
+      { 400: ChallengeErrorResponseSchema, 404: ChallengeErrorResponseSchema },
+    ],
+    [
+      verifyOperation,
+      "auth.verify",
+      "POST",
+      [400, 401, 403, 404, 429, 500, 503],
+      {
+        body: VerifyRequestSchema,
+        path: "/auth/verify",
+        responses: { 200: VerifySuccessResponseSchema },
+      },
+      {
+        400: ChallengeErrorResponseSchema,
+        401: VerifyFailureResponseSchema,
+        403: VerifyFailureResponseSchema,
+        404: VerifyFailureResponseSchema,
+        429: VerifyFailureResponseSchema,
+      },
+    ],
+    [
+      registerOperation,
+      "auth.register",
+      "POST",
+      [400, 403, 404, 409, 500, 503],
+      {
+        body: RegistrationRequestSchema,
+        path: "/auth/register",
+        responses: { 200: RegistrationResponseSchema },
+      },
+      { 409: RegistrationConflictResponseSchema },
+    ],
+  ]);
 });
 
 test("session and identity operations own their HTTP contract metadata", () => {
-  expect(logoutOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [401, 500, 503],
-    id: "auth.logout",
-    method: "POST",
-    path: "/auth/logout",
-    responses: { 200: DestroySessionResponseSchema },
-  });
-  expect(webSocketTicketOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [401, 500, 503],
-    id: "auth.webSocketTicket",
-    method: "POST",
-    path: "/auth/ws-ticket",
-    responses: { 200: WebSocketTicketResponseSchema },
-  });
-  expect(listSessionsOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [401, 500, 503],
-    id: "auth.sessions.list",
-    method: "GET",
-    path: "/auth/sessions",
-    responses: { 200: ListSessionsResponseSchema },
-  });
-  expect(destroySessionOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 404, 500, 503],
-    id: "auth.sessions.destroy",
-    method: "DELETE",
-    path: "/auth/sessions/{sessionId}",
-    responses: { 200: DestroySessionResponseSchema },
-  });
-  expect(userIdentityOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [401, 404, 500, 503],
-    id: "auth.userIdentity",
-    method: "GET",
-    path: "/auth/user-identity/{userId}",
-    responses: { 200: UserIdentityResponseSchema },
-  });
+  const sessionContracts = [
+    [
+      logoutOperation,
+      "auth.logout",
+      "POST",
+      [401, 500, 503],
+      "/auth/logout",
+      DestroySessionResponseSchema,
+    ],
+    [
+      webSocketTicketOperation,
+      "auth.webSocketTicket",
+      "POST",
+      [401, 500, 503],
+      "/auth/ws-ticket",
+      WebSocketTicketResponseSchema,
+    ],
+    [
+      listSessionsOperation,
+      "auth.sessions.list",
+      "GET",
+      [401, 500, 503],
+      "/auth/sessions",
+      ListSessionsResponseSchema,
+    ],
+    [
+      destroySessionOperation,
+      "auth.sessions.destroy",
+      "DELETE",
+      [400, 401, 404, 500, 503],
+      "/auth/sessions/{sessionId}",
+      DestroySessionResponseSchema,
+    ],
+    [
+      userIdentityOperation,
+      "auth.userIdentity",
+      "GET",
+      [401, 404, 500, 503],
+      "/auth/user-identity/{userId}",
+      UserIdentityResponseSchema,
+    ],
+  ] as const;
 
-  for (const operation of [
-    logoutOperation,
-    webSocketTicketOperation,
-    listSessionsOperation,
-    destroySessionOperation,
-    userIdentityOperation,
-  ]) {
+  for (const [
+    operation,
+    id,
+    method,
+    failureStatuses,
+    path,
+    responseSchema,
+  ] of sessionContracts) {
+    expectSessionContract(operation, id, method, failureStatuses, {
+      path,
+      responses: { 200: responseSchema },
+    });
     expect("body" in operation ? operation.body : undefined).toBeUndefined();
     expect(Object.values(operation.failureResponses)).toContain(
       ErrorResponseSchema,

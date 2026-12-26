@@ -40,11 +40,18 @@ import type {
   createSyncResponse,
 } from "./openApiTestFixtures";
 import {
-  assertType,
+  assertTypes,
   type IsAssignable,
   type IsEqual,
   type IsNotEqual,
   type NormalizeWireType,
+  type OperationJsonRequest,
+  type OperationJsonResponse,
+  type OperationPathParams,
+  type PathOperationMatches,
+  type RequestWireEqual,
+  type ResponseWireEqual,
+  type WireEqual,
 } from "./openApiTypeAssertions.testUtils";
 
 // Request metadata is intentionally opaque to consumers of stored envelopes.
@@ -59,90 +66,15 @@ type OpaqueEnvelopeMetadata<Value> = Value extends readonly (infer Item)[]
       }
     : Value;
 type LooseWireObject<Shape> = Shape & Record<string, unknown>;
-type GeneratedOperation = operations["documents.sync"];
-type GeneratedPathOperation = paths["/documents/{documentId}/sync"]["post"];
-type GeneratedPathParams = GeneratedOperation["parameters"]["path"];
-type GeneratedRequest =
-  GeneratedOperation["requestBody"]["content"]["application/json"];
-type GeneratedResponses = GeneratedOperation["responses"];
-type GeneratedResponse = GeneratedResponses[200]["content"]["application/json"];
-type GeneratedErrorResponse =
-  GeneratedResponses[409]["content"]["application/json"];
-type GeneratedNotFoundResponse =
-  GeneratedResponses[404]["content"]["application/json"];
-type GeneratedTooLargeResponse =
-  GeneratedResponses[413]["content"]["application/json"];
-type GeneratedSessionFailureResponse =
-  GeneratedResponses[401]["content"]["application/json"];
-type FixtureRequest = ReturnType<typeof createSyncRequest>;
-type FixtureResponse = ReturnType<typeof createSyncResponse>;
-type GeneratedFailureStatus = Exclude<keyof GeneratedResponses, 200>;
-type DeclaredFailureStatus =
+type SyncRequest = OperationJsonRequest<"documents.sync">;
+type SyncResponse = OperationJsonResponse<"documents.sync">;
+type SyncPathParams = OperationPathParams<"documents.sync">;
+type SyncFailureStatus = Exclude<
+  keyof operations["documents.sync"]["responses"],
+  200
+>;
+type DeclaredSyncFailureStatus =
   (typeof documentSyncOperation.failureStatuses)[number];
-type GeneratedBadRequestResponse =
-  GeneratedResponses[400]["content"]["application/json"];
-type GeneratedGenericFailureResponse =
-  GeneratedResponses[403]["content"]["application/json"];
-type GeneratedPaymentRequiredResponse =
-  GeneratedResponses[402]["content"]["application/json"];
-type GeneratedChallengeOperation = operations["auth.challenge"];
-type GeneratedChallengeRequest =
-  GeneratedChallengeOperation["requestBody"]["content"]["application/json"];
-type GeneratedChallengeResponse =
-  GeneratedChallengeOperation["responses"][200]["content"]["application/json"];
-type GeneratedChallengeErrorResponse =
-  GeneratedChallengeOperation["responses"][400]["content"]["application/json"];
-type GeneratedVerifyOperation = operations["auth.verify"];
-type GeneratedVerifyRequest =
-  GeneratedVerifyOperation["requestBody"]["content"]["application/json"];
-type GeneratedVerifySuccessResponse =
-  GeneratedVerifyOperation["responses"][200]["content"]["application/json"];
-type GeneratedVerifyFailureResponse =
-  GeneratedVerifyOperation["responses"][401]["content"]["application/json"];
-type GeneratedRegisterOperation = operations["auth.register"];
-type GeneratedRegistrationRequest =
-  GeneratedRegisterOperation["requestBody"]["content"]["application/json"];
-type GeneratedRegistrationResponse =
-  GeneratedRegisterOperation["responses"][200]["content"]["application/json"];
-type GeneratedRegistrationErrorResponse =
-  GeneratedRegisterOperation["responses"][409]["content"]["application/json"];
-type GeneratedCreateOrganizationOperation = operations["organizations.create"];
-type GeneratedCreateOrganizationRequest =
-  GeneratedCreateOrganizationOperation["requestBody"]["content"]["application/json"];
-type GeneratedCreateOrganizationResponse =
-  GeneratedCreateOrganizationOperation["responses"][200]["content"]["application/json"];
-type GeneratedCreateOrganizationErrorResponse =
-  GeneratedCreateOrganizationOperation["responses"][400]["content"]["application/json"];
-type GeneratedOrganizationDataUsageOperation =
-  operations["organizations.dataUsage.get"];
-type GeneratedOrganizationDataUsagePathParams =
-  GeneratedOrganizationDataUsageOperation["parameters"]["path"];
-type GeneratedOrganizationDataUsageResponse =
-  GeneratedOrganizationDataUsageOperation["responses"][200]["content"]["application/json"];
-type GeneratedOrganizationDataUsageErrorResponse =
-  GeneratedOrganizationDataUsageOperation["responses"][400]["content"]["application/json"];
-type GeneratedLogoutOperation = operations["auth.logout"];
-type GeneratedLogoutResponse =
-  GeneratedLogoutOperation["responses"][200]["content"]["application/json"];
-type GeneratedListSessionsOperation = operations["auth.sessions.list"];
-type GeneratedListSessionsResponse =
-  GeneratedListSessionsOperation["responses"][200]["content"]["application/json"];
-type GeneratedDestroySessionOperation = operations["auth.sessions.destroy"];
-type GeneratedDestroySessionPathParams =
-  GeneratedDestroySessionOperation["parameters"]["path"];
-type GeneratedDestroySessionResponse =
-  GeneratedDestroySessionOperation["responses"][200]["content"]["application/json"];
-type GeneratedDestroySessionErrorResponse =
-  GeneratedDestroySessionOperation["responses"][400]["content"]["application/json"];
-type GeneratedUserIdentityOperation = operations["auth.userIdentity"];
-type GeneratedUserIdentityPathParams =
-  GeneratedUserIdentityOperation["parameters"]["path"];
-type GeneratedUserIdentityResponse =
-  GeneratedUserIdentityOperation["responses"][200]["content"]["application/json"];
-type GeneratedWebSocketTicketOperation = operations["auth.webSocketTicket"];
-type GeneratedWebSocketTicketResponse =
-  GeneratedWebSocketTicketOperation["responses"][200]["content"]["application/json"];
-// Named schemas are the only shared components the generator emits.
 type EmptyGeneratedComponents = {
   responses: never;
   parameters: never;
@@ -152,87 +84,49 @@ type EmptyGeneratedComponents = {
 };
 
 test("generated OpenAPI types match the document sync structural contract", () => {
-  assertType<IsEqual<webhooks, Record<string, never>>>();
-  assertType<IsEqual<$defs, Record<string, never>>>();
-  assertType<IsEqual<Omit<components, "schemas">, EmptyGeneratedComponents>>();
-  assertType<
-    IsNotEqual<
-      NormalizeWireType<
-        LooseWireObject<{
-          nested: LooseWireObject<{ optionalField?: string }>;
-        }>
+  assertTypes<
+    [
+      IsEqual<webhooks, Record<string, never>>,
+      IsEqual<$defs, Record<string, never>>,
+      IsEqual<Omit<components, "schemas">, EmptyGeneratedComponents>,
+      IsNotEqual<
+        NormalizeWireType<
+          LooseWireObject<{
+            nested: LooseWireObject<{ optionalField?: string }>;
+          }>
+        >,
+        NormalizeWireType<LooseWireObject<{ nested: LooseWireObject<object> }>>
       >,
-      NormalizeWireType<LooseWireObject<{ nested: LooseWireObject<object> }>>
-    >
-  >();
-  assertType<
-    IsNotEqual<
-      NormalizeWireType<LooseWireObject<{ value: string | null }>>,
-      NormalizeWireType<LooseWireObject<{ value: null }>>
-    >
-  >();
-  assertType<IsAssignable<GeneratedPathOperation, GeneratedOperation>>();
-  assertType<IsAssignable<GeneratedPathParams, { documentId: string }>>();
-  assertType<IsAssignable<{ documentId: string }, GeneratedPathParams>>();
-  assertType<
-    IsEqual<
-      NormalizeWireType<OpaqueEnvelopeMetadata<GeneratedRequest>>,
-      NormalizeWireType<DocumentSyncRequest>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedResponse>,
-      NormalizeWireType<DocumentSyncResponse>
-    >
-  >();
-  assertType<IsAssignable<GeneratedRequest, DocumentSyncRequest>>();
-  assertType<IsAssignable<GeneratedResponse, DocumentSyncResponse>>();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedErrorResponse>,
-      NormalizeWireType<DocumentSyncErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedNotFoundResponse>,
-      NormalizeWireType<DocumentNotFoundErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedTooLargeResponse>,
-      NormalizeWireType<ErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedSessionFailureResponse>,
-      NormalizeWireType<SessionFailureResponse>
-    >
-  >();
-  assertType<IsAssignable<FixtureRequest, GeneratedRequest>>();
-  assertType<IsAssignable<FixtureResponse, GeneratedResponse>>();
-  assertType<IsAssignable<GeneratedFailureStatus, DeclaredFailureStatus>>();
-  assertType<IsAssignable<DeclaredFailureStatus, GeneratedFailureStatus>>();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedBadRequestResponse>,
-      NormalizeWireType<DocumentSyncBadRequestErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedGenericFailureResponse>,
-      NormalizeWireType<ErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedPaymentRequiredResponse>,
-      NormalizeWireType<PaymentRequiredErrorResponse>
-    >
+      IsNotEqual<
+        NormalizeWireType<LooseWireObject<{ value: string | null }>>,
+        NormalizeWireType<LooseWireObject<{ value: null }>>
+      >,
+      IsAssignable<
+        paths["/documents/{documentId}/sync"]["post"],
+        operations["documents.sync"]
+      >,
+      IsAssignable<SyncPathParams, { documentId: string }>,
+      IsAssignable<{ documentId: string }, SyncPathParams>,
+      WireEqual<OpaqueEnvelopeMetadata<SyncRequest>, DocumentSyncRequest>,
+      WireEqual<SyncResponse, DocumentSyncResponse>,
+      IsAssignable<SyncRequest, DocumentSyncRequest>,
+      IsAssignable<SyncResponse, DocumentSyncResponse>,
+      ResponseWireEqual<"documents.sync", DocumentSyncErrorResponse, 409>,
+      ResponseWireEqual<"documents.sync", DocumentNotFoundErrorResponse, 404>,
+      ResponseWireEqual<"documents.sync", ErrorResponse, 413>,
+      ResponseWireEqual<"documents.sync", SessionFailureResponse, 401>,
+      IsAssignable<ReturnType<typeof createSyncRequest>, SyncRequest>,
+      IsAssignable<ReturnType<typeof createSyncResponse>, SyncResponse>,
+      IsAssignable<SyncFailureStatus, DeclaredSyncFailureStatus>,
+      IsAssignable<DeclaredSyncFailureStatus, SyncFailureStatus>,
+      ResponseWireEqual<
+        "documents.sync",
+        DocumentSyncBadRequestErrorResponse,
+        400
+      >,
+      ResponseWireEqual<"documents.sync", ErrorResponse, 403>,
+      ResponseWireEqual<"documents.sync", PaymentRequiredErrorResponse, 402>,
+    ]
   >();
 
   expect(documentSyncOperation.method).toBe("POST");
@@ -240,193 +134,115 @@ test("generated OpenAPI types match the document sync structural contract", () =
 });
 
 test("generated OpenAPI types match the auth structural contracts", () => {
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedChallengeRequest>,
-      NormalizeWireType<ChallengeRequest>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedChallengeResponse>,
-      NormalizeWireType<ChallengeResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedChallengeErrorResponse>,
-      NormalizeWireType<ChallengeErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedVerifyRequest>,
-      NormalizeWireType<VerifyRequest>
-    >
-  >();
-  assertType<
-    IsEqual<
-      Pick<
-        NormalizeWireType<GeneratedVerifySuccessResponse>,
-        "authenticated" | "organizationId" | "token" | "userId"
+  assertTypes<
+    [
+      RequestWireEqual<"auth.challenge", ChallengeRequest>,
+      ResponseWireEqual<"auth.challenge", ChallengeResponse>,
+      ResponseWireEqual<"auth.challenge", ChallengeErrorResponse, 400>,
+      RequestWireEqual<"auth.verify", VerifyRequest>,
+      IsEqual<
+        Pick<
+          NormalizeWireType<OperationJsonResponse<"auth.verify">>,
+          "authenticated" | "organizationId" | "token" | "userId"
+        >,
+        Pick<
+          NormalizeWireType<VerifySuccessResponse>,
+          "authenticated" | "organizationId" | "token" | "userId"
+        >
       >,
-      Pick<
-        NormalizeWireType<VerifySuccessResponse>,
-        "authenticated" | "organizationId" | "token" | "userId"
-      >
-    >
-  >();
-  assertType<
-    IsEqual<
-      Pick<
-        NormalizeWireType<GeneratedVerifyFailureResponse>,
-        "authenticated" | "error"
+      IsEqual<
+        Pick<
+          NormalizeWireType<OperationJsonResponse<"auth.verify", 401>>,
+          "authenticated" | "error"
+        >,
+        Pick<
+          NormalizeWireType<VerifyFailureResponse>,
+          "authenticated" | "error"
+        >
       >,
-      Pick<NormalizeWireType<VerifyFailureResponse>, "authenticated" | "error">
-    >
-  >();
-  assertType<
-    IsEqual<paths["/auth/challenge"]["post"], GeneratedChallengeOperation>
-  >();
-  assertType<
-    IsEqual<paths["/auth/verify"]["post"], GeneratedVerifyOperation>
-  >();
-  assertType<IsAssignable<GeneratedRegistrationRequest, RegistrationRequest>>();
-  assertType<
-    IsAssignable<GeneratedRegistrationResponse, RegistrationResponse>
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedRegistrationErrorResponse>,
-      NormalizeWireType<RegistrationConflictResponse>
-    >
-  >();
-  assertType<
-    IsEqual<paths["/auth/register"]["post"], GeneratedRegisterOperation>
-  >();
-
-  assertType<IsAssignable<GeneratedLogoutOperation, { requestBody?: never }>>();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedLogoutResponse>,
-      NormalizeWireType<DestroySessionResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedListSessionsResponse>,
-      NormalizeWireType<ListSessionsResponse>
-    >
-  >();
-  assertType<
-    IsAssignable<GeneratedDestroySessionPathParams, { sessionId: string }>
-  >();
-  assertType<
-    IsAssignable<{ sessionId: string }, GeneratedDestroySessionPathParams>
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedDestroySessionResponse>,
-      NormalizeWireType<DestroySessionResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedDestroySessionErrorResponse>,
-      NormalizeWireType<ErrorResponse>
-    >
-  >();
-  assertType<
-    IsAssignable<GeneratedUserIdentityPathParams, { userId: string }>
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedUserIdentityResponse>,
-      NormalizeWireType<UserIdentityResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedWebSocketTicketResponse>,
-      NormalizeWireType<WebSocketTicketResponse>
-    >
-  >();
-  assertType<
-    IsEqual<paths["/auth/logout"]["post"], GeneratedLogoutOperation>
-  >();
-  assertType<
-    IsEqual<paths["/auth/sessions"]["get"], GeneratedListSessionsOperation>
-  >();
-  assertType<
-    IsEqual<
-      paths["/auth/sessions/{sessionId}"]["delete"],
-      GeneratedDestroySessionOperation
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/auth/user-identity/{userId}"]["get"],
-      GeneratedUserIdentityOperation
-    >
-  >();
-  assertType<
-    IsEqual<paths["/auth/ws-ticket"]["post"], GeneratedWebSocketTicketOperation>
+      PathOperationMatches<"/auth/challenge", "post", "auth.challenge">,
+      PathOperationMatches<"/auth/verify", "post", "auth.verify">,
+      IsAssignable<OperationJsonRequest<"auth.register">, RegistrationRequest>,
+      IsAssignable<
+        OperationJsonResponse<"auth.register">,
+        RegistrationResponse
+      >,
+      ResponseWireEqual<"auth.register", RegistrationConflictResponse, 409>,
+      PathOperationMatches<"/auth/register", "post", "auth.register">,
+      IsAssignable<operations["auth.logout"], { requestBody?: never }>,
+      ResponseWireEqual<"auth.logout", DestroySessionResponse>,
+      ResponseWireEqual<"auth.sessions.list", ListSessionsResponse>,
+      IsAssignable<
+        OperationPathParams<"auth.sessions.destroy">,
+        { sessionId: string }
+      >,
+      IsAssignable<
+        { sessionId: string },
+        OperationPathParams<"auth.sessions.destroy">
+      >,
+      ResponseWireEqual<"auth.sessions.destroy", DestroySessionResponse>,
+      ResponseWireEqual<"auth.sessions.destroy", ErrorResponse, 400>,
+      IsAssignable<
+        OperationPathParams<"auth.userIdentity">,
+        { userId: string }
+      >,
+      ResponseWireEqual<"auth.userIdentity", UserIdentityResponse>,
+      ResponseWireEqual<"auth.webSocketTicket", WebSocketTicketResponse>,
+      PathOperationMatches<"/auth/logout", "post", "auth.logout">,
+      PathOperationMatches<"/auth/sessions", "get", "auth.sessions.list">,
+      PathOperationMatches<
+        "/auth/sessions/{sessionId}",
+        "delete",
+        "auth.sessions.destroy"
+      >,
+      PathOperationMatches<
+        "/auth/user-identity/{userId}",
+        "get",
+        "auth.userIdentity"
+      >,
+      PathOperationMatches<"/auth/ws-ticket", "post", "auth.webSocketTicket">,
+    ]
   >();
 });
 
 test("generated OpenAPI types match the create organization contract", () => {
-  assertType<
-    IsEqual<
-      paths["/organizations"]["post"],
-      GeneratedCreateOrganizationOperation
-    >
-  >();
-  assertType<
-    IsAssignable<GeneratedCreateOrganizationRequest, CreateOrganizationRequest>
-  >();
-  assertType<
-    IsAssignable<
-      GeneratedCreateOrganizationResponse,
-      CreateOrganizationResponse
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedCreateOrganizationErrorResponse>,
-      NormalizeWireType<ErrorResponse>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<"/organizations", "post", "organizations.create">,
+      IsAssignable<
+        OperationJsonRequest<"organizations.create">,
+        CreateOrganizationRequest
+      >,
+      IsAssignable<
+        OperationJsonResponse<"organizations.create">,
+        CreateOrganizationResponse
+      >,
+      ResponseWireEqual<"organizations.create", ErrorResponse, 400>,
+    ]
   >();
 });
 
 test("generated OpenAPI types match the organization data usage contract", () => {
-  assertType<
-    IsEqual<
-      paths["/organizations/{organizationId}/data-usage"]["get"],
-      GeneratedOrganizationDataUsageOperation
-    >
-  >();
-  assertType<
-    IsAssignable<
-      GeneratedOrganizationDataUsagePathParams,
-      { organizationId: string }
-    >
-  >();
-  assertType<
-    IsAssignable<
-      { organizationId: string },
-      GeneratedOrganizationDataUsagePathParams
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedOrganizationDataUsageResponse>,
-      NormalizeWireType<OrganizationDataUsageResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GeneratedOrganizationDataUsageErrorResponse>,
-      NormalizeWireType<ErrorResponse>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<
+        "/organizations/{organizationId}/data-usage",
+        "get",
+        "organizations.dataUsage.get"
+      >,
+      IsAssignable<
+        OperationPathParams<"organizations.dataUsage.get">,
+        { organizationId: string }
+      >,
+      IsAssignable<
+        { organizationId: string },
+        OperationPathParams<"organizations.dataUsage.get">
+      >,
+      ResponseWireEqual<
+        "organizations.dataUsage.get",
+        OrganizationDataUsageResponse
+      >,
+      ResponseWireEqual<"organizations.dataUsage.get", ErrorResponse, 400>,
+    ]
   >();
 });

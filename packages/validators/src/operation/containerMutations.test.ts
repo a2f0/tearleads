@@ -16,6 +16,7 @@ import {
   ContainerMutationResponseSchema,
   ContainerShareResponseSchema,
 } from "../response";
+import { expectSchemaPreservesIdentity } from "../response/response.testFixtures";
 import {
   ContainerMutationPathParamsSchema,
   createContainerWithMetadataDocumentOperation,
@@ -38,6 +39,7 @@ import {
   createContainerWithMetadataDocumentResponse,
   jsonRoundTrip,
 } from "./openApiTestFixtures";
+import { expectStringPathParam } from "./operationContract.testUtils";
 
 const standardFailureStatuses = [400, 401, 402, 403, 404, 409, 500, 503];
 const mutationOperations = [
@@ -98,14 +100,11 @@ test("container deletion absence has an exact behavior code", () => {
 });
 
 test("container mutation operation guards derive from canonical schemas", () => {
-  const mutationRequest = createContainerMutation();
-  const mutationResult =
-    ContainerMutationRequestSchema.safeParse(mutationRequest);
-  expect(mutationResult.success).toBe(true);
-  if (mutationResult.success) {
-    expect(mutationResult.data).toBe(mutationRequest);
-  }
-  expect(isContainerMutationOperationRequest(mutationRequest)).toBe(true);
+  expectSchemaPreservesIdentity(
+    ContainerMutationRequestSchema,
+    createContainerMutation(),
+    isContainerMutationOperationRequest,
+  );
   expect(
     isContainerRotationOperationResponse(createContainerMutationResponse()),
   ).toBe(true);
@@ -141,14 +140,11 @@ test("container mutation operation guards derive from canonical schemas", () => 
 });
 
 test("container mutation path parameters preserve string compatibility", () => {
-  expect(
-    ContainerMutationPathParamsSchema.safeParse({
-      containerId: "legacy-container-id",
-    }).success,
-  ).toBe(true);
-  expect(
-    ContainerMutationPathParamsSchema.safeParse({ containerId: 1 }).success,
-  ).toBe(false);
+  expectStringPathParam(
+    ContainerMutationPathParamsSchema,
+    "containerId",
+    "legacy-container-id",
+  );
 });
 
 test("OpenAPI declares the container keyring runtime-only invariant", () => {

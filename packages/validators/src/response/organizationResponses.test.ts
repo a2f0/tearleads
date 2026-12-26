@@ -7,6 +7,10 @@ import {
   isOrganizationProfileResponse,
   isOrganizationUserDetailResponse,
 } from "./index";
+import {
+  createOrganizationContainerGrantFixture,
+  createOrganizationDirectoryUserFixture,
+} from "./response.testFixtures";
 
 test("organization manager responses", () => {
   expect(
@@ -14,24 +18,7 @@ test("organization manager responses", () => {
       organizationId: "org-1",
       profileDocumentId: null,
       currentUser: { isOrgAdmin: true },
-      users: [
-        {
-          userId: "user-1",
-          signingKeyFingerprint: "signing-fingerprint",
-          encapsulationKeyFingerprint: "encapsulation-fingerprint",
-          createdAt: new Date().toISOString(),
-          isPersonalOrganizationOwner: false,
-          isSelf: true,
-          status: "active",
-          profileDocumentId: null,
-          joinedAt: new Date().toISOString(),
-          leaveRequest: null,
-          updatedAt: new Date().toISOString(),
-          disabledAt: null,
-          disabledByUserId: null,
-          twoFactorRequired: false,
-        },
-      ],
+      users: [createOrganizationDirectoryUserFixture()],
     }),
   ).toBe(true);
   expect(
@@ -117,26 +104,7 @@ test("organization manager responses", () => {
   expect(
     isOrganizationContainerGrantsResponse({
       organizationId: "org-1",
-      grants: [
-        {
-          accessLevel: "admin",
-          containerId: "container-1",
-          createdAt: new Date().toISOString(),
-          depth: 0,
-          isBuiltin: true,
-          metadataAccessEpoch: 1,
-          metadataAccessStateHash: "access-state-hash",
-          metadataDocumentId: "metadata-document-1",
-          parentId: null,
-          updatedAt: new Date().toISOString(),
-          subjectType: "group",
-          subjectId: "group-1",
-          userId: null,
-          signingKeyFingerprint: null,
-          groupId: "group-1",
-          groupName: "Admins",
-        },
-      ],
+      grants: [createOrganizationContainerGrantFixture()],
     }),
   ).toBe(true);
   expect(
@@ -149,22 +117,12 @@ test("organization manager responses", () => {
   expect(
     isOrganizationUserDetailResponse({
       organizationId: "org-1",
-      user: {
-        userId: "user-1",
-        signingKeyFingerprint: "signing-fingerprint",
-        encapsulationKeyFingerprint: "encapsulation-fingerprint",
-        createdAt: new Date().toISOString(),
-        isPersonalOrganizationOwner: false,
-        isSelf: true,
-        status: "disabled",
-        profileDocumentId: "profile-document-1",
-        joinedAt: new Date().toISOString(),
-        leaveRequest: null,
-        updatedAt: new Date().toISOString(),
+      user: createOrganizationDirectoryUserFixture({
         disabledAt: new Date().toISOString(),
         disabledByUserId: "admin-1",
-        twoFactorRequired: false,
-      },
+        profileDocumentId: "profile-document-1",
+        status: "disabled",
+      }),
       groups: [
         {
           groupId: "group-1",
@@ -177,26 +135,7 @@ test("organization manager responses", () => {
       ],
       grants: {
         directGrants: [],
-        groupGrants: [
-          {
-            accessLevel: "admin",
-            containerId: "container-1",
-            createdAt: new Date().toISOString(),
-            depth: 0,
-            isBuiltin: true,
-            metadataAccessEpoch: 1,
-            metadataAccessStateHash: "access-state-hash",
-            metadataDocumentId: "metadata-document-1",
-            parentId: null,
-            updatedAt: new Date().toISOString(),
-            subjectType: "group",
-            subjectId: "group-1",
-            userId: null,
-            signingKeyFingerprint: null,
-            groupId: "group-1",
-            groupName: "Admins",
-          },
-        ],
+        groupGrants: [createOrganizationContainerGrantFixture()],
       },
     }),
   ).toBe(true);
