@@ -35,11 +35,11 @@ test("org manager group containers use two-line summaries on phone layouts", () 
   const table = view.getByRole("table", {
     name: ORG_MANAGER_LABELS.directContainerLinks,
   });
-  const [headerSummary, rowSummary] = Array.from(
+  const summaries = Array.from(
     table.querySelectorAll<HTMLElement>(".mini-app-compact-table-lines"),
   );
-  expect(headerSummary).toBeDefined();
-  expect(rowSummary).toBeDefined();
+  expect(summaries).toHaveLength(2);
+  const [headerSummary, rowSummary] = summaries;
   if (!headerSummary || !rowSummary) {
     throw new Error("Expected header and row compact summaries.");
   }

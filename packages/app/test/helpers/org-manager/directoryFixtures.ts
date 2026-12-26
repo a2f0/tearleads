@@ -95,6 +95,10 @@ export function createTableLayoutController(): TableLayoutController {
   );
 
   return {
+    // happy-dom has no layout engine, so every clientWidth is 0 — which the
+    // fold predicate reads as "not measured" and ignores. Stand in for the
+    // layout the browser would do, which is the only way to exercise the
+    // width-driven fold outside Playwright.
     mockFrameWidth(width: number): void {
       Object.defineProperty(HTMLElement.prototype, "clientWidth", {
         configurable: true,

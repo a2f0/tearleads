@@ -102,7 +102,6 @@ export function createBillingHistoryEntryFixture(
 }
 
 export interface BillingSpyScope {
-  readonly add: (spy: { mockRestore: () => void }) => void;
   readonly restore: () => void;
   readonly stubLog: () => [string | Error, unknown][];
   readonly stubOrganizations: (
@@ -128,9 +127,6 @@ export function createBillingSpyScope(): BillingSpyScope {
   };
 
   return {
-    add(spy) {
-      spies.push(spy);
-    },
     restore() {
       cleanup();
       while (spies.length > 0) {

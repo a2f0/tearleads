@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import type { NativeSubscriptionStore } from "@tearleads/validators/billing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import {
@@ -36,11 +37,7 @@ function renderPanel(
 }
 
 function renderNativeRestorePanel(
-  nativeStore?: Parameters<typeof wrapperWith>[1] extends infer T
-    ? T extends { nativeStore?: infer S }
-      ? S
-      : never
-    : never,
+  nativeStore?: NativeSubscriptionStore | null,
 ) {
   stubEnvironment(true, {
     canCancelDirectly: false,

@@ -162,6 +162,7 @@ test("activity reports licensed seats, rate, and the exact provider-paid total",
       priceId: "price_monthly",
       // The provider's prorated total is authoritative. 3 x $4.99 would
       // be $14.97, so the UI must not derive or replace this value.
+      totalAmount: 842,
       periodStartsAt: "2026-07-20T12:00:00.000Z",
       periodEndsAt: "2026-08-01T12:00:00.000Z",
     }),

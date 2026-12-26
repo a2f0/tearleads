@@ -1,8 +1,5 @@
 import { expect } from "bun:test";
-import type {
-  DirectCheckoutCapability,
-  DirectCheckoutSession,
-} from "@tearleads/client-sdk";
+import type { DirectCheckoutSession } from "@tearleads/client-sdk";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { useDirectCheckoutFlow } from "../../../src/mini-apps/org-manager/billing/useDirectCheckout";
@@ -22,7 +19,6 @@ import { createHostConfigForTest } from "../testHostConfig";
 type DirectCheckoutFlowState = ReturnType<typeof useDirectCheckoutFlow>;
 
 export interface CollectingCheckoutFlow {
-  readonly capability: DirectCheckoutCapability;
   readonly captured: unknown[];
   readonly host: HTMLDivElement;
   readonly mounted: MountInput[];
@@ -33,10 +29,8 @@ export interface CollectingCheckoutFlow {
 }
 
 export async function openCollectingCheckout(options?: {
-  readonly beginOption?: typeof OPTION;
   readonly expectedOptions?: ReadonlyArray<typeof OPTION>;
   readonly onPaid?: () => void;
-  readonly organizationId?: string;
   readonly session?: Partial<DirectCheckoutSession>;
   readonly tearleads?: Parameters<typeof stubTearleads>[0];
 }): Promise<CollectingCheckoutFlow> {
@@ -48,20 +42,18 @@ export async function openCollectingCheckout(options?: {
   const rendered = renderFlow(
     capability,
     options?.onPaid,
-    options?.organizationId,
+    "org-1",
     diagnostics,
   );
   const expectedOptions = options?.expectedOptions ?? [OPTION];
-  const beginOption = options?.beginOption ?? OPTION;
   await waitFor(() =>
     expect(rendered.result.current.options).toEqual([...expectedOptions]),
   );
-  await act(async () => rendered.result.current.begin(beginOption));
+  await act(async () => rendered.result.current.begin(OPTION));
   await waitFor(() =>
     expect(rendered.result.current.phase.kind).toBe("collecting"),
   );
   return {
-    capability,
     captured,
     host: rendered.host,
     mounted,
