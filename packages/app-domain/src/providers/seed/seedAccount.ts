@@ -24,13 +24,18 @@ export async function deriveSeedUuid(
     signingPrivateKey.byteLength === 0
       ? new Uint8Array(64)
       : new Uint8Array(signingPrivateKey);
-  const hmacKey = await crypto.subtle.importKey(
-    "raw",
-    keyBytes,
-    { hash: "SHA-256", name: "HMAC" },
-    false,
-    ["sign"],
-  );
+  let hmacKey: CryptoKey;
+  try {
+    hmacKey = await crypto.subtle.importKey(
+      "raw",
+      keyBytes,
+      { hash: "SHA-256", name: "HMAC" },
+      false,
+      ["sign"],
+    );
+  } finally {
+    keyBytes.fill(0);
+  }
   const mac = await crypto.subtle.sign(
     "HMAC",
     hmacKey,
