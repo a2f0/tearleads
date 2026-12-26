@@ -1,4 +1,4 @@
-import { type FormEvent, useId } from "react";
+import { type FormEvent, useId, useRef } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -9,20 +9,12 @@ import {
   MiniAppModalForm,
   MiniAppModalPanel,
   MiniAppStatus,
+  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { ORG_MANAGER_BUSY_LABELS } from "../grants/busyLabels";
 import { ORG_MANAGER_LABELS } from "../labels";
 
-export function CreateGroupDialog({
-  canCreateGroup,
-  closeCreateGroupDialog,
-  createGroup,
-  error,
-  groupNameDraft,
-  isOpen,
-  mutating,
-  setGroupNameDraft,
-}: {
+interface CreateGroupDialogProps {
   canCreateGroup: boolean;
   closeCreateGroupDialog: () => void;
   createGroup: () => void;
@@ -31,13 +23,28 @@ export function CreateGroupDialog({
   isOpen: boolean;
   mutating: boolean;
   setGroupNameDraft: (groupName: string) => void;
-}) {
+}
+
+export function CreateGroupDialog(props: CreateGroupDialogProps) {
+  return props.isOpen ? <CreateGroupDialogContent {...props} /> : null;
+}
+
+function CreateGroupDialogContent({
+  canCreateGroup,
+  closeCreateGroupDialog,
+  createGroup,
+  error,
+  groupNameDraft,
+  mutating,
+  setGroupNameDraft,
+}: CreateGroupDialogProps) {
   const inputId = useId();
   const titleId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  if (!isOpen) {
-    return null;
-  }
+  useModalEscapeAndFocusRestore(closeCreateGroupDialog, inputRef, {
+    escapeDisabled: mutating,
+  });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -66,8 +73,8 @@ export function CreateGroupDialog({
             <label htmlFor={inputId}>{ORG_MANAGER_LABELS.groupName}</label>
             <MiniAppInput
               id={inputId}
+              ref={inputRef}
               aria-label={ORG_MANAGER_LABELS.groupName}
-              autoFocus
               disabled={!canCreateGroup || mutating}
               onChange={(event) => setGroupNameDraft(event.target.value)}
               value={groupNameDraft}

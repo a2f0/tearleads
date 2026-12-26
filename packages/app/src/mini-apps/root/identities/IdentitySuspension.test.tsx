@@ -9,6 +9,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import {
+  expectBusyFocusTrap,
+  expectFocusWrapBoundaries,
+} from "../../../../test/helpers/modalFocusTrapTestUtils";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
 import { IdentitySuspension } from "./IdentitySuspension";
 
@@ -213,6 +217,50 @@ test("a suspension keeps its dialog open while it runs, then closes showing a fa
     );
     expect(view.queryByRole("dialog")).toBeNull();
     expect(view.getByText("Suspension denied")).toBeTruthy();
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("suspend confirmation dialog focuses Cancel, traps Tab, guards Escape while suspending, and restores focus", async () => {
+  const { pending, spy } = holdRootChanges();
+  try {
+    const view = render(inToolbar(MEMBER));
+    const toolbar = within(view.getByRole("toolbar"));
+    const suspendTrigger = toolbar.getByRole("button", {
+      name: "Suspend account",
+    });
+
+    act(() => {
+      suspendTrigger.focus();
+    });
+    fireEvent.click(suspendTrigger);
+
+    const dialog = view.getByRole("dialog", { name: "Suspend account?" });
+    const cancelButton = within(dialog).getByRole("button", { name: "Cancel" });
+    const confirmButton = within(dialog).getByRole("button", {
+      name: "Suspend",
+    });
+
+    expect(document.activeElement).toBe(cancelButton);
+    expectFocusWrapBoundaries(cancelButton, confirmButton);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(view.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(suspendTrigger);
+
+    // Reopen and start suspending: Escape must not close and Tab stays trapped.
+    fireEvent.click(suspendTrigger);
+    const busyDialog = view.getByRole("dialog", { name: "Suspend account?" });
+    fireEvent.click(
+      within(busyDialog).getByRole("button", { name: "Suspend" }),
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(view.getByRole("dialog", { name: "Suspend account?" })).toBeTruthy();
+    expectBusyFocusTrap(busyDialog, suspendTrigger);
+
+    await act(async () => pending[0]?.resolve({ data: SUSPENDED, ok: true }));
+    expect(view.queryByRole("dialog")).toBeNull();
   } finally {
     spy.mockRestore();
   }

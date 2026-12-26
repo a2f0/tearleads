@@ -1,24 +1,39 @@
-import { afterEach, expect, test } from "bun:test";
-import { cleanup, render, within } from "@testing-library/react";
+import { afterEach, expect, mock, test } from "bun:test";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import {
+  expectBusyFocusTrap,
+  expectFocusWrapBoundaries,
+  mountFocusedOpener,
+} from "../../../../test/helpers/modalFocusTrapTestUtils";
 import { ORG_MANAGER_BUSY_LABELS } from "../grants/busyLabels";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { CreateGroupDialog } from "./CreateGroupDialog";
 
 afterEach(cleanup);
 
-function renderDialog(mutating: boolean) {
-  return render(
+function dialogElement(
+  mutating: boolean,
+  options: { close?: () => void; isOpen?: boolean } = {},
+) {
+  return (
     <CreateGroupDialog
       canCreateGroup
-      closeCreateGroupDialog={() => undefined}
+      closeCreateGroupDialog={options.close ?? (() => undefined)}
       createGroup={() => undefined}
       error={null}
       groupNameDraft="Operators"
-      isOpen
+      isOpen={options.isOpen ?? true}
       mutating={mutating}
       setGroupNameDraft={() => undefined}
-    />,
+    />
   );
+}
+
+function renderDialog(
+  mutating: boolean,
+  options: { close?: () => void; isOpen?: boolean } = {},
+) {
+  return render(dialogElement(mutating, options));
 }
 
 test("create group dialog covers itself with one busy overlay while creating", () => {
@@ -38,4 +53,36 @@ test("create group dialog covers itself with one busy overlay while creating", (
 test("create group dialog shows no overlay while idle", () => {
   const view = renderDialog(false);
   expect(view.queryByRole("status")).toBeNull();
+});
+
+test("create group dialog traps Tab focus, guards Escape while mutating, and restores focus", () => {
+  const { cleanupOpener, opener } = mountFocusedOpener();
+  try {
+    const close = mock(() => undefined);
+    const view = renderDialog(false, { close });
+    const dialog = view.getByRole("dialog", {
+      name: ORG_MANAGER_LABELS.newGroupAction,
+    });
+    const input = view.getByLabelText(ORG_MANAGER_LABELS.groupName);
+    const createButton = view.getByRole("button", {
+      name: ORG_MANAGER_LABELS.create,
+    });
+
+    expect(document.activeElement).toBe(input);
+    expectFocusWrapBoundaries(input, createButton);
+
+    view.rerender(dialogElement(true, { close }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(0);
+    expectBusyFocusTrap(dialog, opener);
+
+    view.rerender(dialogElement(false, { close }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(1);
+
+    view.rerender(dialogElement(false, { close, isOpen: false }));
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    cleanupOpener();
+  }
 });

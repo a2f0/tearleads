@@ -360,3 +360,35 @@ test("screen image viewer yields body-fallback Tab when a registered modal is op
   expect(tabEvent.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(modalAction);
 });
+
+test("escapeDisabled intercepts Escape without invoking onClose until cleared", () => {
+  let closeCount = 0;
+
+  function BusyEscapeDialog({ busy }: { busy: boolean }) {
+    const closeRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(
+      () => {
+        closeCount += 1;
+      },
+      closeRef,
+      { escapeDisabled: busy },
+    );
+    return (
+      <div aria-modal="true" role="dialog">
+        <button ref={closeRef} type="button">
+          Close
+        </button>
+      </div>
+    );
+  }
+
+  const view = render(<BusyEscapeDialog busy />);
+  const blocked = dispatchBubblingKey(document.body, "Escape");
+  expect(blocked.defaultPrevented).toBe(true);
+  expect(closeCount).toBe(0);
+
+  view.rerender(<BusyEscapeDialog busy={false} />);
+  const allowed = dispatchBubblingKey(document.body, "Escape");
+  expect(allowed.defaultPrevented).toBe(true);
+  expect(closeCount).toBe(1);
+});

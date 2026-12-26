@@ -1,10 +1,11 @@
-import { type FormEvent, useId } from "react";
+import { type FormEvent, useId, useRef } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
   MiniAppModalBackdrop,
   MiniAppModalForm,
   MiniAppModalPanel,
+  useModalEscapeAndFocusRestore,
 } from "../../../../components/mini-app/MiniAppLayout";
 import {
   EXPLORER_LABELS,
@@ -20,13 +21,19 @@ export function ExplorerDetachLinkedContainerDialog(params: {
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const { busy, containerLabel, onCancel, onConfirm } = params;
   const titleId = useId();
   const messageId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+
+  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef, {
+    escapeDisabled: busy,
+  });
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!params.busy) {
-      params.onConfirm();
+    if (!busy) {
+      onConfirm();
     }
   };
 
@@ -40,23 +47,22 @@ export function ExplorerDetachLinkedContainerDialog(params: {
       >
         <MiniAppModalForm onSubmit={handleSubmit}>
           <h2 id={titleId}>
-            {getExplorerDetachLinkedContainerConfirmTitle(
-              params.containerLabel,
-            )}
+            {getExplorerDetachLinkedContainerConfirmTitle(containerLabel)}
           </h2>
           <p id={messageId}>
             {EXPLORER_LABELS.linkedContainerDetachConfirmBody}
           </p>
           <MiniAppActions>
             <MiniAppButton
-              disabled={params.busy}
-              onClick={params.onCancel}
+              ref={cancelButtonRef}
+              disabled={busy}
+              onClick={onCancel}
               type="button"
             >
               {EXPLORER_LABELS.linkedContainerDetachCancelAction}
             </MiniAppButton>
-            <MiniAppButton disabled={params.busy} type="submit">
-              {params.busy
+            <MiniAppButton disabled={busy} type="submit">
+              {busy
                 ? EXPLORER_LABELS.linkedContainerDetachingAction
                 : EXPLORER_LABELS.linkedContainerDetachAction}
             </MiniAppButton>

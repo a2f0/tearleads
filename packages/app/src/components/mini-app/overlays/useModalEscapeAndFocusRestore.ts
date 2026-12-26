@@ -188,6 +188,11 @@ function handleDocumentKeyDown(event: KeyboardEvent): void {
   }
 }
 
+interface ModalEscapeOptions {
+  /** Keep Escape intercepted by this modal without invoking `onClose` (e.g. while an in-flight mutation runs). */
+  readonly escapeDisabled?: boolean | undefined;
+}
+
 /**
  * The app's modal dismiss-and-focus contract: close on Escape, trap Tab and
  * Shift+Tab inside the active dialog, move focus to `initialFocusRef` on open,
@@ -204,8 +209,14 @@ function handleDocumentKeyDown(event: KeyboardEvent): void {
 export function useModalEscapeAndFocusRestore(
   onClose: () => void,
   initialFocusRef: RefObject<HTMLElement | null>,
+  options?: ModalEscapeOptions,
 ): void {
-  const close = useEffectEvent(onClose);
+  const escapeDisabled = options?.escapeDisabled ?? false;
+  const close = useEffectEvent(() => {
+    if (!escapeDisabled) {
+      onClose();
+    }
+  });
 
   useEffect(() => {
     let cachedDialog: HTMLElement | null = null;
