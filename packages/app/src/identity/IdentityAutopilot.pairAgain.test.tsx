@@ -9,6 +9,7 @@ import {
 import {
   renderLifecyclePane,
   setLifecycleNetworkMode,
+  waitForLifecycleQuiet,
   waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -72,7 +73,7 @@ for (const removed of ["created", "paired"] as const) {
       await approvePairing(install, other);
       await closeSuccess(/has been added to your account/);
       await closeSuccess(/is now paired and signed in/);
-      await waitForLifecycleSettled();
+      await waitForLifecycleQuiet();
       const after = await storedDevice(install);
       expect(after?.status).toBe("enrolled");
       expect(after?.deviceId).not.toBe(before?.deviceId);

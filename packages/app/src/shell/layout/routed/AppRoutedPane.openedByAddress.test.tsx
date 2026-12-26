@@ -163,7 +163,7 @@ test(
         () => expect(states.at(-1)).toContain(page.states.at(-1) ?? ""),
         { timeout: 20_000 },
       );
-      await waitForLifecycleSettled();
+      await waitForLifecycleQuiet();
 
       expect(states).toEqual(
         page.states.map((state) => expect.stringContaining(state)),
@@ -219,7 +219,11 @@ test(
         "Private",
         createTinySvgImageFile(),
       );
-      await waitForLifecycleSettled();
+      await waitFor(
+        async () => expect(await pendingWrites()).toBeGreaterThanOrEqual(3),
+        { timeout: 20_000 },
+      );
+      await waitForLifecycleQuiet();
       const written = await pendingWrites();
       expect(written).toBeGreaterThanOrEqual(3);
       await unmountLifecyclePane(writer);

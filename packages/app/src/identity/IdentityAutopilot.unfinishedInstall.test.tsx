@@ -65,7 +65,7 @@ async function expectOneAccount(
   { created, onServer }: Closed,
   titles: readonly string[] = ["Bob"],
 ): Promise<void> {
-  await waitForLifecycleSettled();
+  await waitForLifecycleQuiet();
   const here = await vaultContacts(install.engineClient());
   expect(here.folders).toHaveLength(1);
   expect(here.contacts.map(({ title }) => title)).toEqual([...titles]);

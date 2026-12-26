@@ -90,7 +90,7 @@ async function clickAddThisDevice(install: Install, window: HTMLElement) {
     fireEvent.click(button);
   });
   await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
-  await waitForLifecycleSettled();
+  await waitForLifecycleQuiet();
 }
 
 /**
@@ -165,7 +165,7 @@ test(
     await logOut(install, false);
     const enteredAt = listProxiedApiRequests().length;
     await restorePaneRecoveryKey(install.pane, seedPhrase);
-    await waitForLifecycleSettled();
+    await waitForLifecycleQuiet();
     expect(signedIn(install)).toBe(true);
     expect(sentSince(enteredAt, "PUT", "/auth/device-state")).toHaveLength(1);
     // It holds the root key as before, and not only a device's own.

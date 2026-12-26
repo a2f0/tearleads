@@ -12,6 +12,7 @@ import {
 } from "../../test/helpers/msw/server";
 import {
   renderLifecyclePane,
+  waitForLifecycleQuiet,
   waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -77,7 +78,7 @@ test(
     const restored = renderLifecyclePane(installConfig("restored", false));
     await enterPhrase(restored, seedPhrase);
     await waitFor(() => expect(signedIn(restored)).toBe(true), TIMEOUT);
-    await waitForLifecycleSettled();
+    await waitForLifecycleQuiet();
     expect(sentSince(enrolledAt, "PUT", "/auth/device-state")).toHaveLength(1);
     const pending = await storedDevice(restored);
     expect(pending?.status).toBe("pending");

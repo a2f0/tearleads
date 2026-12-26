@@ -106,7 +106,10 @@ for (const [removed, reload] of CASES) {
       }
 
       // The server's word alone costs the install its sign-in and nothing else.
-      expect(await storedDevice(install)).toEqual(device);
+      await waitFor(
+        async () => expect(await storedDevice(install)).toEqual(device),
+        TIMEOUT,
+      );
       expect(install.sdk().identity.snapshot.seedPhrase).toBe(storedPhrase);
       await writeNote(install, SIGNED_OUT_NOTE);
       const ownNotes = [SENT_NOTE, UNSENT_NOTE, SIGNED_OUT_NOTE];

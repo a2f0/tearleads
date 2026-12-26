@@ -360,9 +360,10 @@ async function waitForLifecycleQuietWindow(quietMs: number, state: string) {
 /**
  * Waits until in-flight requests and pending engine sync work have drained for
  * a short quiet span (`50ms`), pumping React commits in between. Use this for
- * setup and teardown steps that do not guard delayed 250ms bootstrap polls;
- * keep {@link waitForLifecycleQuiet} before request-volume or "no late request"
- * assertions.
+ * intermediate setup and teardown transitions whose next step waits on a
+ * positive condition; keep {@link waitForLifecycleQuiet} before assertions
+ * that check request counts, absence of late requests, or stability of UI
+ * states across the 250ms bootstrap/pull polls.
  */
 export function waitForLifecycleSettled() {
   return waitForLifecycleQuietWindow(50, "settle");
@@ -370,8 +371,9 @@ export function waitForLifecycleSettled() {
 
 /**
  * Waits until the runtime is settled and no request has completed for the
- * span `expectNoLateLifecycleRequests` checks, however long delayed follow-up
- * work takes to start. For a step whose requests are not measured.
+ * `500ms` span `expectNoLateLifecycleRequests` checks, covering delayed
+ * follow-up work (such as the 250ms bootstrap and provisioned-pull polls)
+ * before request-count, request-volume, or stability assertions.
  */
 export function waitForLifecycleQuiet() {
   return waitForLifecycleQuietWindow(500, "become quiet");
