@@ -131,7 +131,7 @@ pub(super) struct UploadPendingAttachmentsStep {
     pub(super) existing_bindings: StringMap<String>,
     pub(super) existing_binding_missing: StringMap<bool>,
     pub(super) work: UploadWork,
-    pub(super) active_repair_key: Option<String>,
+    pub(super) active_repair_task: Option<RepairAttachmentTask>,
     pub(super) need_doc_sync_retry: bool,
     pub(super) phase: UploadPhase,
 }
@@ -338,17 +338,13 @@ impl UploadPendingAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
-        self.active_repair_key = None;
+        self.active_repair_task = None;
         let prepared = match &mut self.work {
             UploadWork::Repair(queue) => {
                 let Some(task) = queue.pop_front() else {
                     return self.finish_or_retry_round(deps);
                 };
-                self.active_repair_key = Some(super::attachments::repair_attempted_binding_key(
-                    &task.slot_id,
-                    &task.broken_binding_id,
-                    &task.content_sha256,
-                ));
+                self.active_repair_task = Some(task.clone());
                 prepare_repair_upload_start(
                     deps,
                     &self.local_id,
@@ -376,6 +372,7 @@ impl UploadPendingAttachmentsStep {
         };
         match prepared {
             PreparedStageStart::SkipSlot => {
+                self.active_repair_task = None;
                 self.phase = UploadPhase::NextPending;
                 Ok(None)
             }

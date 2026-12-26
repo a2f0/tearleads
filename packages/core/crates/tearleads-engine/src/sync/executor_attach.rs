@@ -39,9 +39,10 @@ where
     R: RngPort + ?Sized,
 {
     let check_repair = exec.take_repair_check_document(document_id);
+    exec.repair_retry_documents.remove(document_id);
     let mut machine =
         AttachmentSyncStepMachine::new(local_id, document_id).with_check_repair(check_repair);
-    run_step_machine_blocking_with_blobs(
+    let res = run_step_machine_blocking_with_blobs(
         exec,
         storage,
         blob_store,
@@ -51,5 +52,23 @@ where
         held_citations,
         now_iso,
         |deps, incoming| machine.step(deps, incoming),
-    )
+    );
+    if res.is_err() && machine.needs_repair_retry() {
+        let _ = exec.repair_retry_documents.insert(document_id.to_owned());
+    }
+    res
+}
+
+impl DefaultSyncLaneExecutor {
+    pub(super) fn mark_repair_check_document(&mut self, document_id: &str) {
+        let _ = self.repair_check_documents.insert(document_id.to_owned());
+    }
+
+    pub(super) fn take_repair_check_document(&mut self, document_id: &str) -> bool {
+        self.repair_check_documents.remove(document_id)
+    }
+
+    pub(super) fn take_repair_retry_document(&mut self, document_id: &str) -> bool {
+        self.repair_retry_documents.remove(document_id)
+    }
 }

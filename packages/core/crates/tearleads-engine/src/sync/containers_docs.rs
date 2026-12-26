@@ -6,6 +6,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::get_container_tombstone;
+use tearleads_client::repos::document_runtime::mark_document_attachment_repair_requested;
 use tearleads_client::repos::documents::upsert_document;
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{
@@ -268,6 +269,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
                 page_discovered.push(item.id.clone());
             }
             if item.has_missing_blob_bytes {
+                mark_document_attachment_repair_requested(tx, app_kind, &record.local_id, now_iso)?;
                 page_repair.push(item.id.clone());
             }
         }

@@ -191,6 +191,11 @@ const DOCUMENT_HISTORY_UPDATES: TableDefinition = TableDefinition {
 ///   failure is recorded; a newer failure replaces the old, and a later fully
 ///   validated sync pass, a remote reset, or the scope's teardown clears
 ///   both.
+/// - `attachment_repair_requested_at`: ISO-8601 time a container document
+///   listing marked `hasMissingBlobBytes: true` for this document, persisted
+///   in the same savepoint that advances the container lane watermark so a
+///   restart or mid-crawl failure cannot lose the holder-side repair
+///   obligation. Cleared once a repair pass settles terminally.
 /// - `updated_at`: Local timestamp for the last persisted runtime-state update.
 const DOCUMENTS: TableDefinition = TableDefinition {
     name: "documents",
@@ -219,6 +224,7 @@ const DOCUMENTS: TableDefinition = TableDefinition {
   "sync_failure_code" TEXT,
   "sync_failure_message" TEXT,
   "sync_failure_attempted_at" TEXT,
+  "attachment_repair_requested_at" TEXT,
   "updated_at" TEXT NOT NULL,
   PRIMARY KEY ("app_kind", "local_id")
 )"#,
@@ -227,6 +233,7 @@ const DOCUMENTS: TableDefinition = TableDefinition {
         r#"CREATE INDEX IF NOT EXISTS "documents_deferred_tail_idx" ON "documents" ("app_kind", "local_id") WHERE "snapshot_end_version" <> '' AND "pending_base_version" IS NOT "snapshot_end_version""#,
         r#"CREATE INDEX IF NOT EXISTS "documents_local_create_order_idx" ON "documents" ("app_kind", "updated_at", "local_id") WHERE "document_id" IS NULL AND "sync_failure_code" IS NULL AND "sync_failure_message" IS NULL"#,
         r#"CREATE INDEX IF NOT EXISTS "documents_sync_failure_idx" ON "documents" ("app_kind", "local_id") WHERE "sync_failure_message" IS NOT NULL"#,
+        r#"CREATE INDEX IF NOT EXISTS "documents_attachment_repair_idx" ON "documents" ("app_kind", "local_id") WHERE "attachment_repair_requested_at" IS NOT NULL"#,
     ],
     required_columns: &[
         "pull_continuation",
@@ -239,6 +246,7 @@ const DOCUMENTS: TableDefinition = TableDefinition {
         "sync_failure_code",
         "sync_failure_message",
         "sync_failure_attempted_at",
+        "attachment_repair_requested_at",
     ],
 };
 

@@ -7,6 +7,7 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::document_runtime::list_document_attachment_repairs_requested;
 use tearleads_client::repos::documents::{find_document_by_server_id, get_document};
 
 use crate::blobs::BlobStorePort;
@@ -187,6 +188,23 @@ impl SyncEngine {
     /// its next `AttachmentSync` pass (used when a repair pass fails transiently).
     pub fn mark_attachment_repair_check(&mut self, document_id: String) {
         self.attachment_repair_document_ids.insert(document_id);
+    }
+
+    /// Enqueues durable holder-side missing-blob repair checks persisted in
+    /// `documents.attachment_repair_requested_at` across restarts and failed
+    /// multi-page crawls.
+    pub(in crate::sync) fn enqueue_requested_attachment_repairs<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        app_kind: &str,
+        limit: i64,
+    ) {
+        for (local_id, doc_id) in
+            list_document_attachment_repairs_requested(storage, app_kind, limit).unwrap_or_default()
+        {
+            self.attachment_repair_document_ids.insert(doc_id.clone());
+            self.request_attachment_sync(local_id, doc_id);
+        }
     }
 
     /// Enqueues `AttachmentSync` with holder-side missing-blob repair checks

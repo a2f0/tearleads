@@ -444,3 +444,6 @@ fn remote_attachment_removal_on_read_only_note_prunes_slot_without_refusal() {
 
 #[path = "step_attach_repair_tests.rs"]
 mod repair_tests;
+
+#[path = "step_attach_repair_durable_tests.rs"]
+mod repair_durable_tests;

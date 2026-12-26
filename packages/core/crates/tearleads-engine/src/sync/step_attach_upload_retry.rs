@@ -20,7 +20,8 @@ use super::step_attach_bind::{
     verify_grant_and_build_put, verify_part_put_etag,
 };
 use super::step_attach_repair::{
-    RepairAttachmentTask, mark_repair_tasks_attempted, settle_verify_repair_conflict,
+    RepairAttachmentTask, mark_repair_key_attempted, mark_repair_tasks_attempted,
+    settle_verify_repair_conflict,
 };
 use super::step_attach_stage::{
     ActiveAttachmentUpload, NextPartAction, UploadKind, build_list_attachments_request,
@@ -53,23 +54,43 @@ impl UploadPendingAttachmentsStep {
             existing_bindings: StringMap::new(),
             existing_binding_missing: StringMap::new(),
             work,
-            active_repair_key: None,
+            active_repair_task: None,
             need_doc_sync_retry: false,
             phase: UploadPhase::StartRound,
         }
+    }
+
+    pub(super) fn mark_active_repair_attempted<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) {
+        if let Some(task) = self.active_repair_task.take() {
+            mark_repair_key_attempted(
+                deps,
+                &task.slot_id,
+                &task.broken_binding_id,
+                &task.content_sha256,
+            );
+        }
+    }
+
+    pub(super) fn take_remaining_repair_tasks(&mut self) -> Vec<RepairAttachmentTask> {
+        let mut tasks = Vec::new();
+        if let Some(task) = self.active_repair_task.take() {
+            tasks.push(task);
+        }
+        if let UploadWork::Repair(ref mut queue) = self.work {
+            tasks.extend(queue.drain(..));
+        }
+        tasks
     }
 
     pub(super) fn mark_remaining_repairs_attempted<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) {
-        if let Some(key) = self.active_repair_key.take() {
-            let _ = deps.exec.rejected_served_bindings_mut().insert(key);
-        }
-        if let UploadWork::Repair(ref mut queue) = self.work {
-            let tasks: Vec<_> = queue.drain(..).collect();
-            mark_repair_tasks_attempted(deps, &tasks);
-        }
+        let tasks = self.take_remaining_repair_tasks();
+        mark_repair_tasks_attempted(deps, &tasks);
     }
 
     pub(super) fn all_pending_fresh<P: StepPorts>(
@@ -124,7 +145,7 @@ impl UploadPendingAttachmentsStep {
         active: Box<ActiveAttachmentUpload>,
     ) {
         deps.exec.remove_verified_doc_projection(&self.document_id);
-        self.active_repair_key = None;
+        self.active_repair_task = None;
         if let (UploadKind::Repair(broken_binding_id), UploadWork::Repair(queue)) =
             (active.kind, &mut self.work)
         {
@@ -316,7 +337,7 @@ impl UploadPendingAttachmentsStep {
                     &mut self.existing_binding_missing,
                     incoming,
                 )? {
-                    self.active_repair_key = None;
+                    self.active_repair_task = None;
                     self.phase = UploadPhase::NextPending;
                     Ok(None)
                 } else {
@@ -339,7 +360,7 @@ impl UploadPendingAttachmentsStep {
         let raw = require_incoming_response(incoming, "attach_bind_post")?;
         match settle_bind_post_response(deps, &mut active, prepared, raw)? {
             BindPostOutcome::Bound => {
-                self.active_repair_key = None;
+                self.active_repair_task = None;
                 self.phase = UploadPhase::NextPending;
             }
             BindPostOutcome::VerifyRepairConflict(original_err) => {

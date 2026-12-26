@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{
     BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, get_document, set_document_sync_failure,
 };
@@ -21,12 +21,11 @@ use super::attachments::{
 use super::executor::projection_org_id;
 use super::step_attach_hydrate::{HydrateAttachmentsStep, HydratePhase, HydrateWorkState};
 use super::step_attach_hydrate_download::start_blob_download;
-use super::step_attach_repair::{
-    RepairAttachmentTask, build_report_missing_request, collect_repairable_missing_blobs,
-};
+use super::step_attach_repair::{RepairAttachmentTask, collect_repairable_missing_blobs};
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::step_key_logs::HydrateContainerKeksStep;
 use super::tail_settlement::reconstruct_document_from_storage;
+use super::validate_path_segment;
 
 pub(super) struct HydrateBindingsPlan {
     pub(super) organization_id: String,
@@ -361,4 +360,21 @@ impl HydrateAttachmentsStep {
         };
         Ok(Some(req))
     }
+}
+
+/// Builds a best-effort `POST /blobs/{blobId}/report-missing` request after an
+/// oversized signed-URL download returns storage `404`.
+fn build_report_missing_request<P: StepPorts>(
+    deps: &StepRuntimeDeps<'_, P>,
+    blob_id: &str,
+) -> Option<HttpRequest> {
+    validate_path_segment(blob_id, "blobId").ok()?;
+    deps.env
+        .build_json_request(
+            HttpMethod::Post,
+            &format!("/blobs/{blob_id}/report-missing"),
+            None,
+            true,
+        )
+        .ok()
 }

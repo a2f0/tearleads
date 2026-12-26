@@ -275,7 +275,7 @@ impl SyncEngine {
             document_id,
             now_iso,
         );
-        if res.is_err() && check_repair {
+        if res.is_err() && executor.take_attachment_repair_retry(document_id) {
             self.mark_attachment_repair_check(document_id.to_owned());
         }
         res?;
@@ -447,6 +447,11 @@ impl SyncEngine {
         if outcome.unplaced_document_ids != [] as [&str; 0] {
             self.request_held_placements(deps.storage);
         }
+        self.enqueue_attachment_repair_followups(
+            deps.storage,
+            &app_kind,
+            &outcome.repair_attachment_document_ids,
+        );
         crawled?;
         self.enqueue_document_lane_followups(
             deps.storage,
@@ -456,11 +461,6 @@ impl SyncEngine {
             outcome.pages_fetched > 0
                 && outcome.applied_pages == outcome.pages_fetched
                 && outcome.lane_failure.is_none(),
-        );
-        self.enqueue_attachment_repair_followups(
-            deps.storage,
-            &app_kind,
-            &outcome.repair_attachment_document_ids,
         );
         if outcome.revalidation_settled && is_full_rescan_revalidation(rev.as_deref()) {
             self.enqueue_durable_outbound_syncs(deps.storage, &app_kind, 256);

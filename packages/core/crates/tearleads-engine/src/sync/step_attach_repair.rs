@@ -2,11 +2,12 @@
 //! (`bytesMissing: true`) and oversized signed-URL `404` missing-blob reports.
 
 use serde_json::Value;
-use tearleads_client::ports::{HttpMethod, HttpRequest, RngPort};
+use tearleads_client::ports::{HttpResponse, PortError, RngPort};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, PendingAttachmentRecord, list_pending_attachments,
     upsert_attachment_blob_projection,
 };
+use tearleads_client::repos::document_runtime::clear_document_attachment_repair_requested;
 use tearleads_client::repos::documents::{
     BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, get_document, set_document_sync_failure,
 };
@@ -39,8 +40,7 @@ use super::step_http::{
 };
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_targets::needs_repair;
-use super::{SyncError, hex_lower, validate_path_segment};
-use tearleads_client::ports::{HttpResponse, PortError};
+use super::{SyncError, hex_lower};
 
 impl UploadKind {
     pub(super) const fn is_repair(&self) -> bool {
@@ -377,33 +377,51 @@ impl AttachmentSyncStepMachine {
         Ok(true)
     }
 
+    pub(super) fn clear_durable_repair_request<P: StepPorts>(
+        &self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<(), SyncError> {
+        let app_kind = deps.exec.default_app_kind().to_owned();
+        clear_document_attachment_repair_requested(deps.storage, &app_kind, &self.local_id)?;
+        Ok(())
+    }
+
     pub(super) fn finish_repair_access_lost<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-    ) {
+    ) -> Result<(), SyncError> {
         mark_repair_tasks_attempted(deps, &self.pending_repairs);
         self.pending_repairs.clear();
         self.check_repair = false;
+        self.clear_durable_repair_request(deps)?;
         deps.exec.stats_mut().incr_attachment_sync();
         self.phase = AttachPhase::Done;
+        Ok(())
     }
 
     pub(super) fn settle_repair_write_access<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         access: AttachWriteAccess,
+        refusal: Option<Box<SyncError>>,
         doc_projection: Value,
         folders: FolderKeys,
     ) -> Result<(), SyncError> {
-        match access {
-            AttachWriteAccess::Held => {
+        match (access, refusal) {
+            (AttachWriteAccess::Held, None) => {
                 if !self.enter_repair_upload(deps, doc_projection, folders)? {
                     deps.exec.stats_mut().incr_attachment_sync();
                     self.phase = AttachPhase::Done;
                 }
             }
-            AttachWriteAccess::Lost => self.finish_repair_access_lost(deps),
-            AttachWriteAccess::Unproven(err) => {
+            (AttachWriteAccess::Lost, _) => self.finish_repair_access_lost(deps)?,
+            (AttachWriteAccess::Held | AttachWriteAccess::Unproven(_), Some(refusal)) => {
+                // Write access is still held (e.g. expired R2 signed part-PUT
+                // URL returned 403) or unproven: keep the repair retryable.
+                self.pending_repairs.clear();
+                return Err(*refusal);
+            }
+            (AttachWriteAccess::Unproven(err), None) => {
                 self.pending_repairs.clear();
                 if err.is_transient_failure() {
                     return Err(err);
@@ -465,21 +483,4 @@ pub(super) fn settle_verify_repair_conflict<P: StepPorts>(
         return Ok(true);
     }
     Ok(false)
-}
-
-/// Builds a best-effort `POST /blobs/{blobId}/report-missing` request after an
-/// oversized signed-URL download returns storage `404`.
-pub(super) fn build_report_missing_request<P: StepPorts>(
-    deps: &StepRuntimeDeps<'_, P>,
-    blob_id: &str,
-) -> Option<HttpRequest> {
-    validate_path_segment(blob_id, "blobId").ok()?;
-    deps.env
-        .build_json_request(
-            HttpMethod::Post,
-            &format!("/blobs/{blob_id}/report-missing"),
-            None,
-            true,
-        )
-        .ok()
 }

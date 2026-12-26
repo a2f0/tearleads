@@ -117,17 +117,17 @@ fn seed_held_slot(note: &mut Note, blobs: &mut MemoryBlobStore, slot: &str, byte
     upsert_attachment_blob_projection(&mut note.device.storage, &rec).unwrap();
 }
 
-struct RepairRun {
-    result: Result<(), SyncError>,
-    needs_retry: bool,
-    stage_posts: usize,
-    part_puts: usize,
-    bind_posts: usize,
-    bound_blob_id: Option<String>,
-    bound_prev_id: Option<String>,
+pub(super) struct RepairRun {
+    pub(super) result: Result<(), SyncError>,
+    pub(super) needs_retry: bool,
+    pub(super) stage_posts: usize,
+    pub(super) part_puts: usize,
+    pub(super) bind_posts: usize,
+    pub(super) bound_blob_id: Option<String>,
+    pub(super) bound_prev_id: Option<String>,
 }
 
-fn run_repair_pass(
+pub(super) fn run_repair_pass(
     note: &mut Note,
     blobs: &mut MemoryBlobStore,
     proj: &Value,
@@ -196,14 +196,14 @@ fn run_repair_pass(
     }
 }
 
-fn broken_listing() -> HttpResponse {
+pub(super) fn broken_listing() -> HttpResponse {
     status_resp(
         200,
         &json!([dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true)]),
     )
 }
 
-fn writable_repair_note() -> (Note, Value, Value, MemoryBlobStore) {
+pub(super) fn writable_repair_note() -> (Note, Value, Value, MemoryBlobStore) {
     let mut note = Note::new();
     let write_folder = note.share(&note.folder.created.clone(), "write");
     let proj = note.at(&write_folder);
@@ -223,19 +223,41 @@ fn writable_repair_note() -> (Note, Value, Value, MemoryBlobStore) {
     (note, write_folder, proj, blobs)
 }
 
-#[test]
-fn transient_503_on_part_put_keeps_repair_retryable_and_completes_next_pass() {
-    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
+pub(super) fn run_broken_repair_pass(
+    note: &mut Note,
+    blobs: &mut MemoryBlobStore,
+    proj: &Value,
+) -> RepairRun {
+    run_repair_pass(note, blobs, proj, |req| {
+        req.url
+            .ends_with(&format!("/documents/{DOC}/attachments"))
+            .then(broken_listing)
+    })
+}
 
-    let pass1 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
+pub(super) fn run_part_put_status_pass(
+    note: &mut Note,
+    blobs: &mut MemoryBlobStore,
+    proj: &Value,
+    status: u16,
+    error: &str,
+) -> RepairRun {
+    run_repair_pass(note, blobs, proj, |req| {
         if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
             return Some(broken_listing());
         }
         if req.method == HttpMethod::Put && req.url.contains("repair-part") {
-            return Some(status_resp(503, &json!({ "error": "R2 unavailable" })));
+            return Some(status_resp(status, &json!({ "error": error })));
         }
         None
-    });
+    })
+}
+
+#[test]
+fn transient_503_on_part_put_keeps_repair_retryable_and_completes_next_pass() {
+    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
+
+    let pass1 = run_part_put_status_pass(&mut note, &mut blobs, &proj, 503, "R2 unavailable");
     assert!(matches!(pass1.result, Err(SyncError::HttpStatus(ref h)) if h.status == 503));
     assert!(
         pass1.needs_retry,
@@ -243,11 +265,7 @@ fn transient_503_on_part_put_keeps_repair_retryable_and_completes_next_pass() {
     );
     assert_eq!(pass1.stage_posts, 1);
 
-    let pass2 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
-        req.url
-            .ends_with(&format!("/documents/{DOC}/attachments"))
-            .then(broken_listing)
-    });
+    let pass2 = run_broken_repair_pass(&mut note, &mut blobs, &proj);
     pass2.result.unwrap();
     assert!(!pass2.needs_retry);
     assert_eq!(pass2.stage_posts, 1);
@@ -322,6 +340,15 @@ fn uncoded_409_bind_verifies_relist_before_absorbing_or_failing() {
     });
     assert!(matches!(propagated.result, Err(SyncError::HttpStatus(ref h)) if h.status == 409));
     assert_eq!(list_calls2, 3);
+    assert!(
+        !propagated.needs_retry,
+        "permanent non-race 409 must not re-arm repair retry"
+    );
+    // TLP-05-R14: a permanent failure still marks the broken binding attempted
+    // for this session so later hints/listings do not re-upload the whole blob.
+    let repeat_after_perm = run_broken_repair_pass(&mut note2, &mut blobs2, &proj2);
+    repeat_after_perm.result.unwrap();
+    assert_eq!(repeat_after_perm.stage_posts, 0);
 }
 
 #[test]
@@ -331,11 +358,7 @@ fn corrupt_file_pending_upload_and_already_replaced_binding_skip_repair_upload()
     blobs
         .write_blob("local-slot-1", b"corrupted bytes")
         .unwrap();
-    let corrupt = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
-        req.url
-            .ends_with(&format!("/documents/{DOC}/attachments"))
-            .then(broken_listing)
-    });
+    let corrupt = run_broken_repair_pass(&mut note, &mut blobs, &proj);
     corrupt.result.unwrap();
     assert_eq!(corrupt.stage_posts, 0);
 
@@ -352,11 +375,7 @@ fn corrupt_file_pending_upload_and_already_replaced_binding_skip_repair_upload()
     // and hydration inspects `check_repair` while the slot has a pending upload.
     let read_folder = note.share(&write_folder, "read");
     let read_proj = note.at(&read_folder);
-    let pending_skip = run_repair_pass(&mut note, &mut blobs, &read_proj, |req| {
-        req.url
-            .ends_with(&format!("/documents/{DOC}/attachments"))
-            .then(broken_listing)
-    });
+    let pending_skip = run_broken_repair_pass(&mut note, &mut blobs, &read_proj);
     pending_skip.result.unwrap();
     assert_eq!(pending_skip.stage_posts, 0);
 
@@ -441,11 +460,7 @@ fn repair_pass_clears_stale_write_access_denied_when_entering_repair() {
     )
     .unwrap();
 
-    let run = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
-        req.url
-            .ends_with(&format!("/documents/{DOC}/attachments"))
-            .then(broken_listing)
-    });
+    let run = run_broken_repair_pass(&mut note, &mut blobs, &proj);
     run.result.unwrap();
     assert_eq!(run.bind_posts, 1);
     let failure = get_document(&mut note.device.storage, "documents", note.device.local_id)

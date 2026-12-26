@@ -7,11 +7,12 @@ import {
   accessManifestHeads,
   attachmentBindings,
   blobs,
+  containers,
+  documents,
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../utils/array";
 import { resolveMissingContainerAncestorPaths } from "../containers/containerAncestorPaths";
-import { touchDocumentAndLinkedContainers } from "../documents/mutations/shared/documentRows";
 
 const MISSING_BLOB_RENOTIFY_INTERVAL_MS = 5_000;
 
@@ -79,16 +80,13 @@ async function touchAndBuildNotifications(
     executor: tx,
   });
   const notifications: MissingBlobRepairNotification[] = [];
-  for (const documentId of documentIds) {
+  const touchedDocumentIds: string[] = [];
+  for (const documentId of uniqueSortedStrings(documentIds)) {
     const linkedContainerIds = uniqueSortedStrings(
       containersByDocumentId.get(documentId) ?? [],
     );
     if (linkedContainerIds.length === 0) continue;
-    await touchDocumentAndLinkedContainers(tx, {
-      documentId,
-      linkedContainerIds,
-      updatedAt: now,
-    });
+    touchedDocumentIds.push(documentId);
     const containerPaths: Record<string, readonly string[]> = {};
     for (const containerId of linkedContainerIds) {
       const path = ancestorPaths[containerId];
@@ -99,6 +97,21 @@ async function touchAndBuildNotifications(
       containerPaths,
       documentId,
     });
+  }
+  // Touch all documents in sorted order first, then all containers in sorted
+  // order, so blobs shared across documents never acquire `doc -> ctr -> doc`
+  // locks in an order that can deadlock with concurrent document writes.
+  for (const documentId of touchedDocumentIds) {
+    await tx
+      .update(documents)
+      .set({ updatedAt: now })
+      .where(eq(documents.id, documentId));
+  }
+  for (const containerId of allContainerIds) {
+    await tx
+      .update(containers)
+      .set({ updatedAt: now })
+      .where(eq(containers.id, containerId));
   }
   return notifications;
 }

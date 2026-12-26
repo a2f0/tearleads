@@ -54,8 +54,16 @@ pub(super) struct AttachWriteCheck {
 
 impl AttachWriteCheck {
     pub(super) fn for_repair(document_id: String) -> Self {
+        Self::repair(document_id, None)
+    }
+
+    pub(super) fn for_repair_refusal(document_id: String, refusal: SyncError) -> Self {
+        Self::repair(document_id, Some(Box::new(refusal)))
+    }
+
+    fn repair(document_id: String, refusal: Option<Box<SyncError>>) -> Self {
         Self {
-            refusal: None,
+            refusal,
             folders: FolderKeys::AsServed,
             is_repair: true,
             evidence: AttachEvidenceRead::Document(Box::new(
@@ -245,7 +253,7 @@ impl AttachmentSyncStepMachine {
     ) -> Result<(), SyncError> {
         if !self.pending_repairs.is_empty() {
             if !may_write_with_complete_links(deps.exec, &doc_projection)? {
-                self.finish_repair_access_lost(deps);
+                self.finish_repair_access_lost(deps)?;
             } else if !self.enter_repair_upload(deps, doc_projection, folders)? {
                 deps.exec.stats_mut().incr_attachment_sync();
                 self.phase = AttachPhase::Done;
@@ -440,7 +448,7 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
     ) -> Result<(), SyncError> {
         if is_repair {
-            return self.settle_repair_write_access(deps, access, doc_projection, folders);
+            return self.settle_repair_write_access(deps, access, refusal, doc_projection, folders);
         }
         let app_kind = deps.exec.default_app_kind().to_owned();
         let has_uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();

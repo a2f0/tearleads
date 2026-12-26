@@ -307,7 +307,10 @@ impl AttachmentSyncStepMachine {
                     ));
                     return Ok(None);
                 }
-                self.check_repair = false;
+                if self.check_repair && !self.hydrate_only {
+                    self.check_repair = false;
+                    self.clear_durable_repair_request(deps)?;
+                }
                 self.finish_hydrate_missing(deps, downloads, missing_blob_message)
             }
             Err(err) => {
@@ -429,23 +432,32 @@ impl AttachmentSyncStepMachine {
             Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(_))) if is_repair => {
                 sub.mark_remaining_repairs_attempted(deps);
                 self.check_repair = false;
+                self.clear_durable_repair_request(deps)?;
                 deps.exec.stats_mut().incr_attachment_sync();
                 Ok(Some(SyncStepProgress::Done(())))
             }
-            Ok(SyncStepProgress::Done(_)) if is_repair => {
+            Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready { outgoing, .. }))
+                if is_repair =>
+            {
                 self.check_repair = false;
+                if outgoing == OutgoingWrites::Send {
+                    self.clear_durable_repair_request(deps)?;
+                }
                 deps.exec.stats_mut().incr_attachment_sync();
                 Ok(Some(SyncStepProgress::Done(())))
             }
             Err(err) if is_repair && is_forbidden_error(&err) => {
-                sub.mark_remaining_repairs_attempted(deps);
-                self.check_repair = false;
-                deps.exec.stats_mut().incr_attachment_sync();
-                Ok(Some(SyncStepProgress::Done(())))
+                self.pending_repairs = sub.take_remaining_repair_tasks();
+                self.phase = AttachPhase::CheckWriteAccess(Box::new(
+                    AttachWriteCheck::for_repair_refusal(self.document_id.clone(), err),
+                ));
+                Ok(None)
             }
             Err(err) if is_repair => {
                 if !err.is_transient_failure() {
+                    sub.mark_active_repair_attempted(deps);
                     self.check_repair = false;
+                    self.clear_durable_repair_request(deps)?;
                 }
                 Err(err)
             }

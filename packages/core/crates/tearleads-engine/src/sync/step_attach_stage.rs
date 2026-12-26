@@ -125,7 +125,6 @@ pub(super) fn resolve_slot_bind_version<P: StepPorts>(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_list_attachments_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     document_id: &str,

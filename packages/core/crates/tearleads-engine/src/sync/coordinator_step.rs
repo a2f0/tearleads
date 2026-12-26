@@ -376,8 +376,7 @@ impl SyncEngine {
         )
     }
 
-    /// Enqueues durable locally authored outbound writes (queued history updates
-    /// and pending attachment uploads) without issuing read-only discovery probes.
+    /// Enqueues durable outbound writes and requested attachment repairs.
     pub fn enqueue_durable_outbound_syncs<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -432,6 +431,7 @@ impl SyncEngine {
             }
         }
         self.enqueue_pending_attachments(storage, app_kind, limit);
+        self.enqueue_requested_attachment_repairs(storage, app_kind, limit);
     }
 
     /// Enqueues durable pending attachment uploads for documents whose writes may

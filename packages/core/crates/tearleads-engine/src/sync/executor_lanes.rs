@@ -118,4 +118,8 @@ where
     fn mark_attachment_repair(&mut self, document_id: &str) {
         self.mark_repair_check_document(document_id);
     }
+
+    fn take_attachment_repair_retry(&mut self, document_id: &str) -> bool {
+        self.take_repair_retry_document(document_id)
+    }
 }

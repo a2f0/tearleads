@@ -174,7 +174,7 @@ where
     })
 }
 
-pub(super) const RESET_DOC_COMMON_COLS: &str = r#""access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL, "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL, "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL, "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL, "create_target_container_ids" = NULL"#;
+pub(super) const RESET_DOC_COMMON_COLS: &str = r#""access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL, "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL, "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL, "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL, "create_target_container_ids" = NULL, "attachment_repair_requested_at" = NULL"#;
 
 #[allow(clippy::too_many_arguments)]
 fn reset_document_server_identity<S, R>(
