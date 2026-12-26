@@ -1,24 +1,19 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "@tearleads/validators/response";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   postContainerDelete,
   signContainerDelete,
 } from "../../../test/helpers/containerDelete";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "../../../test/helpers/documentLinkMutation";
 import {
-  holdAccessManifestHeadForUpdate,
-  waitForPostgresLockWait,
-} from "../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../test/helpers/registerUser";
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
+  queueContendersBehindHead,
+} from "../../../test/helpers/documents/concurrencyFixtures";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import {
   decodeServedDocumentProjection,
   queryDocumentWriterProjectionRequest,
@@ -33,12 +28,12 @@ for (const first of ["link", "delete"] as const) {
   test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     `container deletion and document link-set serialize when ${first} starts first`,
     async () => {
-      const owner = createTestUser();
-      await registerUser(owner);
-      await authenticate(owner);
-      const root = await bootstrapRoot(owner);
-      const child = await createChildContainer({ parent: root, signer: owner });
-      const created = await createDocument({ owner, root });
+      const {
+        child,
+        createdDocument: created,
+        owner,
+        root,
+      } = await rootDocumentWithChild();
       const linkRequest = await buildDocumentLinkRequest({
         child,
         createdDocument: created,
@@ -48,42 +43,21 @@ for (const first of ["link", "delete"] as const) {
       const deletion = await signContainerDelete(child.containerId, owner);
       const operations = {
         link: () =>
-          postJson({
-            path: `/documents/${created.id}/link`,
-            request: linkRequest,
-            token: owner.token,
-          }),
+          postDocumentRoute(owner.token, created.id, "link", linkRequest),
         delete: () => postContainerDelete(child.containerId, owner, deletion),
       };
-      const lock = await holdAccessManifestHeadForUpdate({
-        objectKind: "container",
+      // Both writers also take the organization read-model head FOR UPDATE
+      // before the container head, so the second contender queues there behind
+      // the first (which is parked on the held container head).
+      const responses = await queueContendersBehindHead({
+        contenders: [
+          operations[first],
+          operations[first === "link" ? "delete" : "link"],
+        ],
         objectId: child.containerId,
+        objectKind: "container",
+        secondQueryFragment: "organization_read_model_heads",
       });
-      const contenders: Promise<Response>[] = [];
-      let synchronizationError: unknown;
-      try {
-        contenders.push(operations[first]());
-        await waitForPostgresLockWait({
-          blockerPid: lock.backendPid,
-          queryFragment: "access_manifest_heads",
-        });
-        contenders.push(operations[first === "link" ? "delete" : "link"]());
-        // Both writers also take the organization read-model head FOR UPDATE
-        // before the container head, so the second contender queues there
-        // behind the first (which is parked on the held container head). The
-        // wait helper walks blockers transitively, so it is still attributed
-        // to the held lock.
-        await waitForPostgresLockWait({
-          blockerPid: lock.backendPid,
-          queryFragment: "organization_read_model_heads",
-        });
-      } catch (error) {
-        synchronizationError = error;
-      } finally {
-        await lock.release();
-      }
-      const responses = await Promise.all(contenders);
-      if (synchronizationError) throw synchronizationError;
       expect(responses.map((response) => response.status)).toEqual([200, 409]);
       expect(await responses[1]?.json()).toEqual(
         first === "link"
@@ -119,6 +93,6 @@ for (const first of ["link", "delete"] as const) {
       expect(projection.status, await projection.clone().text()).toBe(200);
       decodeServedDocumentProjection(await projection.json());
     },
-    30_000,
+    DOCUMENT_CONCURRENCY_TIMEOUT_MS,
   );
 }

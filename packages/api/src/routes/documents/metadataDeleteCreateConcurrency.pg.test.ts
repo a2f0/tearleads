@@ -1,38 +1,32 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  containerMetadataDocuments,
-  documents,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
+import { containerMetadataDocuments } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   postContainerDelete,
   signContainerDelete,
 } from "../../../test/helpers/containerDelete";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import {
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
+  queueContendersBehindLock,
+} from "../../../test/helpers/documents/concurrencyFixtures";
+import {
+  expectDocumentRowAbsent,
+  postDocumentCreate,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
   createDocumentRequest,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import {
-  holdPostgresLock,
-  waitForPostgresLockWait,
-} from "../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { lockDocumentLifecycleInTransaction } from "../../workflows/documents/mutations/documentLifecycleLock";
 
 for (const first of ["create", "delete"] as const) {
   test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     `metadata ID creation and retirement serialize when ${first} starts first`,
     async () => {
-      const owner = createTestUser();
-      await registerUser(owner);
-      await authenticate(owner);
-      const root = await bootstrapRoot(owner);
+      const { owner, root } = await registeredRoot();
       const child = await createChildContainer({ parent: root, signer: owner });
       const documentId = asVerifiedContainerManifest(child.accessManifest).state
         .metadataDocumentId;
@@ -41,34 +35,17 @@ for (const first of ["create", "delete"] as const) {
       const request = await createDocumentRequest({ owner, root, documentId });
       const deletion = await signContainerDelete(child.containerId, owner);
       const operations = {
-        create: () =>
-          postJson({ path: "/documents", request, token: owner.token }),
+        create: () => postDocumentCreate(owner.token, request),
         delete: () => postContainerDelete(child.containerId, owner, deletion),
       };
-      const lock = await holdPostgresLock((tx) =>
-        lockDocumentLifecycleInTransaction(tx, documentId),
-      );
-      const contenders: Promise<Response>[] = [];
-      let synchronizationError: unknown;
-      try {
-        contenders.push(operations[first]());
-        await waitForPostgresLockWait({
-          blockerPid: lock.backendPid,
-          queryFragment: "pg_advisory_xact_lock",
-        });
-        contenders.push(operations[first === "create" ? "delete" : "create"]());
-        await waitForPostgresLockWait({
-          blockerPid: lock.backendPid,
-          minimumWaiters: 2,
-          queryFragment: "pg_advisory_xact_lock",
-        });
-      } catch (error) {
-        synchronizationError = error;
-      } finally {
-        await lock.release();
-      }
-      const responses = await Promise.all(contenders);
-      if (synchronizationError) throw synchronizationError;
+      const responses = await queueContendersBehindLock({
+        acquire: (tx) => lockDocumentLifecycleInTransaction(tx, documentId),
+        contenders: [
+          operations[first],
+          operations[first === "create" ? "delete" : "create"],
+        ],
+        queryFragment: "pg_advisory_xact_lock",
+      });
       expect(responses.map((response) => response.status)).toEqual(
         first === "create" ? [409, 200] : [200, 409],
       );
@@ -78,9 +55,7 @@ for (const first of ["create", "delete"] as const) {
             ? "Container metadata document must link only to its owning container"
             : "Document ID belongs to a deleted container",
       });
-      expect(
-        await db.select().from(documents).where(eq(documents.id, documentId)),
-      ).toEqual([]);
+      await expectDocumentRowAbsent(documentId);
       expect(
         await db
           .select()
@@ -88,6 +63,6 @@ for (const first of ["create", "delete"] as const) {
           .where(eq(containerMetadataDocuments.documentId, documentId)),
       ).toHaveLength(1);
     },
-    30_000,
+    DOCUMENT_CONCURRENCY_TIMEOUT_MS,
   );
 }

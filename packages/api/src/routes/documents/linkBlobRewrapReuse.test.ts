@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import {
-  DOCUMENT_MUTATION_ERROR_CODES,
-  isDocumentLinkSetMutationResponse,
-} from "@tearleads/validators/response";
+import { DOCUMENT_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import {
   buildDetach,
   detachForTest,
@@ -12,12 +8,13 @@ import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAck
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
-  rootDocumentWithChild,
+  commitDocumentLinkSet,
 } from "../../../test/helpers/documentLinkMutation";
-import { bindDocumentBlobWithChildRewrap } from "../../../test/helpers/documents/blobRewrapFixtures";
-import { postDocumentRouteJson } from "../../../test/helpers/documents/routeFixtures";
-import { kekStateFromContainerResponse } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getCurrentAccessManifestHead } from "../../access/read/accessManifestStore";
+import { setupRootChildBlobRewrap } from "../../../test/helpers/documents/blobRewrapFixtures";
+import {
+  postDocumentRouteJson,
+  readStoredAccessManifestHeadHash,
+} from "../../../test/helpers/documents/routeFixtures";
 
 // A move's unlink leg re-cites the envelopes its link leg committed instead of
 // listing the attachments again (client-sdk `reuseCommittedBlobRewraps`), and
@@ -27,22 +24,8 @@ import { getCurrentAccessManifestHead } from "../../access/read/accessManifestSt
 // epoch that moved with an uncoded one; the client answers either by listing
 // and retrying once.
 async function linkedDocumentWithAttachment() {
-  const {
-    child,
-    createdDocument: document,
-    owner,
-    root,
-  } = await rootDocumentWithChild();
-  const childKek = await kekStateFromContainerResponse(child);
-  const { binding, blobId, rewrap, rootTarget } =
-    await bindDocumentBlobWithChildRewrap({
-      child,
-      childKek,
-      document,
-      owner,
-      root,
-      wrapSeed: "reuse-child-wrap",
-    });
+  const { binding, blobId, child, document, owner, rewrap, root, rootTarget } =
+    await setupRootChildBlobRewrap("reuse-child-wrap");
   const post = (operation: "link" | "unlink", request: unknown) =>
     postDocumentRouteJson(owner.token, document.id, operation, request);
 
@@ -54,14 +37,13 @@ async function linkedDocumentWithAttachment() {
     root,
     blobRewraps: [rewrap],
   });
-  const linked = await post("link", linkRequest);
-  expect(linked.status).toBe(200);
-  if (!isDocumentLinkSetMutationResponse(linked.body))
-    throw new Error("Expected linked document");
-  const linkedDocument = withDocumentMutationArtifacts(
-    linkRequest,
-    linked.body,
-  );
+  const linked = await commitDocumentLinkSet({
+    documentId: document.id,
+    operation: "link",
+    owner,
+    request: linkRequest,
+  });
+  const linkedDocument = withDocumentMutationArtifacts(linkRequest, linked);
   // The unlink leg keeps the root and re-cites the root envelope it committed.
   const unlinkReusing = (contentKeyEpoch = 1) =>
     buildDocumentUnlinkRequest({
@@ -133,8 +115,7 @@ test("rewraps that omit an active binding are refused, coded, without a commit",
     status: 409,
   });
   expect(
-    (await getCurrentAccessManifestHead("document", fixture.document.id, db))
-      ?.manifestHash,
+    await readStoredAccessManifestHeadHash("document", fixture.document.id),
   ).toBe(fixture.linkedDocument.manifestHash);
   // Listing and citing the active binding then commits.
   expect(

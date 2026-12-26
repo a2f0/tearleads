@@ -13,19 +13,14 @@ import {
   sharedWriterDocument,
   syncPeerSpans,
 } from "../../../test/helpers/documentPeerOwnership";
+import { sharedWriterWithCommittedOwnerPeer } from "../../../test/helpers/documents/pullQueryFixtures";
 
 const ownerPeer = "900";
 const freshPeer = "777";
 
 test("an update may depend on committed operations of another user's peer", async () => {
-  const fixture = await sharedWriterDocument();
-  const { owner, writer } = fixture;
-  expect(
-    (await syncPeerSpans(fixture, owner, [peerSpan(ownerPeer, 0, 5)])).response
-      .status,
-  ).toBe(200);
-
-  const built = await syncPeerSpans(fixture, writer, [
+  const fixture = await sharedWriterWithCommittedOwnerPeer(ownerPeer, 5);
+  const built = await syncPeerSpans(fixture, fixture.writer, [
     dependingOn(peerSpan(freshPeer, 0, 2), { [ownerPeer]: 5 }),
   ]);
 
@@ -34,17 +29,12 @@ test("an update may depend on committed operations of another user's peer", asyn
 }, 30_000);
 
 test("an update depending on another user's next operation is refused with its frontier, and nothing commits", async () => {
-  const fixture = await sharedWriterDocument();
-  const { owner, writer } = fixture;
-  expect(
-    (await syncPeerSpans(fixture, owner, [peerSpan(ownerPeer, 0, 5)])).response
-      .status,
-  ).toBe(200);
+  const fixture = await sharedWriterWithCommittedOwnerPeer(ownerPeer, 5);
 
   // Its spans name only a fresh peer, which ownership alone would let it
   // claim; the owner holds counter 5 unsent, so no other reader could
   // import it.
-  const forged = await syncPeerSpans(fixture, writer, [
+  const forged = await syncPeerSpans(fixture, fixture.writer, [
     dependingOn(peerSpan(freshPeer, 0, 2), { [ownerPeer]: 6 }),
   ]);
 

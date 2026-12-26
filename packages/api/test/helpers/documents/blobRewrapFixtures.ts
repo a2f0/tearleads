@@ -1,4 +1,5 @@
 import {
+  type DocumentLinkAccessEventBody,
   type KeyingCanonicalJson,
   readKeyingCanonicalJson,
   type VerifiedContainerKekState,
@@ -11,7 +12,14 @@ import type {
 import { bindForTest, buildBind, stageBlob } from "../blobAttachmentKit";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
 import type { CreatedDocumentFixture } from "../documentAcknowledgementFixture";
-import type { StoredRootFixture } from "../keyingWriterProjectionKit";
+import {
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "../documentLinkMutation";
+import {
+  kekStateFromContainerResponse,
+  type StoredRootFixture,
+} from "../keyingWriterProjectionKit";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "../signedDocumentContentKeyBundleFixture";
 import type { StoredContainerMutation } from "../storedContainerMutation";
 
@@ -116,6 +124,48 @@ export async function bindDocumentBlobWithChildRewrap(input: {
       targets: [bound.rootTarget, childTarget],
     },
   };
+}
+
+export async function setupRootChildBlobRewrap(wrapSeed: string) {
+  const {
+    child,
+    createdDocument: document,
+    owner,
+    root,
+  } = await rootDocumentWithChild();
+  const childKek = await kekStateFromContainerResponse(child);
+  const bound = await bindDocumentBlobWithChildRewrap({
+    child,
+    childKek,
+    document,
+    owner,
+    root,
+    wrapSeed,
+  });
+  return { ...bound, child, childKek, document, owner, root };
+}
+
+export function buildLinkRequestWithBlobRewrap(input: {
+  readonly blobId: string;
+  readonly child: StoredContainerMutation;
+  readonly document: CreatedDocumentFixture;
+  readonly owner: TestUser;
+  readonly root: StoredRootFixture;
+  readonly targets: DocumentLinkAccessEventBody["blobRewraps"][number]["targets"];
+}) {
+  return buildDocumentLinkRequest({
+    blobRewraps: [
+      {
+        blobId: input.blobId,
+        contentKeyEpoch: 1,
+        targets: [...input.targets],
+      },
+    ],
+    child: input.child,
+    createdDocument: input.document,
+    owner: input.owner,
+    root: input.root,
+  });
 }
 
 export async function buildRotatedLinkContentKeyBundle(input: {

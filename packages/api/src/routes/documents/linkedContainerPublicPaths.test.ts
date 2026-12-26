@@ -7,6 +7,7 @@ import {
   isQueryDocumentWriterProjectionsWireResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import {
   rekeyPureApiContainer,
@@ -16,23 +17,16 @@ import {
   createPureApiDocument,
   linkPureApiDocument,
 } from "../../../test/helpers/pureApiDocumentOps";
-import { routeApp } from "../../routeApp";
 
 async function querySingleDocumentProjection(
   token: string,
   documentId: string,
 ) {
-  const response = await routeApp.request(
-    "/documents/writer-projections/query",
-    {
-      body: JSON.stringify({ documentIds: [documentId] }),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
+  const response = await postJson({
+    path: "/documents/writer-projections/query",
+    request: { documentIds: [documentId] },
+    token,
+  });
   expect(response.status).toBe(200);
   const wire = await response.json();
   if (!isQueryDocumentWriterProjectionsWireResponse(wire)) {
@@ -42,6 +36,18 @@ async function querySingleDocumentProjection(
   const item = decoded?.[0];
   if (!item) throw new Error("Expected single batch projection item");
   return item;
+}
+
+async function expectDocumentProjectionSuccess(
+  token: string,
+  documentId: string,
+  role: string,
+) {
+  const item = await querySingleDocumentProjection(token, documentId);
+  if ("failure" in item) {
+    throw new Error(`Unexpected ${role} failure: ${item.failure.error}`);
+  }
+  return item.projection;
 }
 
 test("POST /documents/writer-projections/query serves co-linked public paths only to authorized writers and admins, omits secrets, and reports 409 on target mismatch", async () => {
@@ -70,36 +76,27 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
 
     // Share only folderA: writer gets write access, admin gets admin access,
     // reader gets read-only access. None has any access to folderB.
-    await sharePureApiContainer({
-      accessLevel: "write",
-      containerId: folderA,
-      recipient: writer,
-      signer: tree.owner,
-    });
-    await sharePureApiContainer({
-      accessLevel: "admin",
-      containerId: folderA,
-      recipient: admin,
-      signer: tree.owner,
-    });
-    await sharePureApiContainer({
-      accessLevel: "read",
-      containerId: folderA,
-      recipient: reader,
-      signer: tree.owner,
-    });
+    for (const [accessLevel, recipient] of [
+      ["write", writer],
+      ["admin", admin],
+      ["read", reader],
+    ] as const) {
+      await sharePureApiContainer({
+        accessLevel,
+        containerId: folderA,
+        recipient,
+        signer: tree.owner,
+      });
+    }
 
     // 1. Authorized writer receives folderB's public manifest path and its
     //    signed predecessor history (needed to verify the chain from genesis)
     //    with an exact structural allowlist and zero KEKs/wraps/sealed keyrings.
-    const writerItem = await querySingleDocumentProjection(
+    const writerProjection = await expectDocumentProjectionSuccess(
       writer.token,
       created.documentId,
+      "writer",
     );
-    if ("failure" in writerItem) {
-      throw new Error(`Unexpected writer failure: ${writerItem.failure.error}`);
-    }
-    const writerProjection = writerItem.projection;
     expect(
       writerProjection.authorizingContainerPaths.map(
         (entry) => entry.containerId,
@@ -151,27 +148,22 @@ test("POST /documents/writer-projections/query serves co-linked public paths onl
     ).toContain(leafPredecessor);
 
     // 1b. Authorized admin also receives folderB's co-linked public path.
-    const adminItem = await querySingleDocumentProjection(
+    const adminProjection = await expectDocumentProjectionSuccess(
       admin.token,
       created.documentId,
+      "admin",
     );
-    if ("failure" in adminItem) {
-      throw new Error(`Unexpected admin failure: ${adminItem.failure.error}`);
-    }
-    expect(adminItem.projection.linkedContainerPublicPaths).toHaveLength(1);
-    expect(
-      adminItem.projection.linkedContainerPublicPaths?.[0]?.containerId,
-    ).toBe(folderB);
+    expect(adminProjection.linkedContainerPublicPaths).toHaveLength(1);
+    expect(adminProjection.linkedContainerPublicPaths?.[0]?.containerId).toBe(
+      folderB,
+    );
 
     // 2. Read-only member does not receive linkedContainerPublicPaths at all.
-    const readerItem = await querySingleDocumentProjection(
+    const readerProjection = await expectDocumentProjectionSuccess(
       reader.token,
       created.documentId,
+      "reader",
     );
-    if ("failure" in readerItem) {
-      throw new Error(`Unexpected reader failure: ${readerItem.failure.error}`);
-    }
-    const readerProjection = readerItem.projection;
     expect(
       readerProjection.authorizingContainerPaths.map(
         (entry) => entry.containerId,

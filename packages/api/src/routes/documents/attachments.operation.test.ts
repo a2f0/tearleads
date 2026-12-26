@@ -5,24 +5,20 @@ import {
   listDocumentAttachmentsOperation,
   listRecoverableDocumentAttachmentsOperation,
 } from "@tearleads/validators/operation";
-import type { MiddlewareHandler } from "hono";
 import {
   assertRouteJsonResponses,
   assertRouteOperationsRegistered,
+  createRouteWithStubRuntime,
+  passThroughRouteAuth,
+  unauthorizedRouteAuth,
 } from "../../../test/helpers/documents/routeFixtures";
-import type { SessionEnv } from "../../middleware/session";
-import type { ApiServiceRuntime } from "../../services/runtime";
 import { createDocumentAttachmentsRoute } from "./attachments";
 
-function createRoute(requireAuth: MiddlewareHandler<SessionEnv>) {
-  return createDocumentAttachmentsRoute({
-    requireAuth,
-    runtime: {} as ApiServiceRuntime,
-  });
-}
-
 test("document attachments route registers from its shared operations", () => {
-  const route = createRoute((_c, next) => next());
+  const route = createRouteWithStubRuntime(
+    createDocumentAttachmentsRoute,
+    passThroughRouteAuth,
+  );
   assertRouteOperationsRegistered(route, [
     listDocumentAttachmentsOperation,
     listRecoverableDocumentAttachmentsOperation,
@@ -32,8 +28,9 @@ test("document attachments route registers from its shared operations", () => {
 });
 
 test("document attachments route authenticates before boundary parsing", async () => {
-  const route = createRoute(async (c) =>
-    c.json({ error: "Unauthorized" }, 401),
+  const route = createRouteWithStubRuntime(
+    createDocumentAttachmentsRoute,
+    unauthorizedRouteAuth,
   );
   await assertRouteJsonResponses(
     route,

@@ -8,26 +8,17 @@ import {
   emptyVersionVector,
   encodeVersionVectorCounters,
 } from "@tearleads/loro";
-import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentCreateResponse } from "@tearleads/validators/response";
 import { count, eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import type { CreatedDocumentFixture } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   committedUpdateIds,
   sharedWriterDocument,
   syncPeerSpans,
 } from "../../../test/helpers/documentPeerOwnership";
-import {
-  createSignedDocumentSyncRequest,
-  type DeclaredSpan,
-} from "../../../test/helpers/documentUpdateRequests";
-import {
-  bootstrapRoot,
-  createDocumentRequest,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
+import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+import { postDocumentCreate } from "../../../test/helpers/documents/routeFixtures";
+import type { DeclaredSpan } from "../../../test/helpers/documentUpdateRequests";
+import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 
 // Postgres binds at most 65,535 parameters to a statement: 13,107 span rows
 // of five columns, or 21,845 owner rows of three. Every count below passes
@@ -94,34 +85,14 @@ test("an update over more peers than one statement binds commits", async () => {
 // A create's seed claims every peer it carries, as an organization's recovery
 // does when it recreates a document from its history.
 test("a create seed claiming more peers than one statement binds owns them all", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const create = await createDocumentRequest({ owner, root });
-  const planned = {
-    accessManifest: { state: create.event },
-    contentKeyBundle: create.contentKeyBundle,
-    id: String(Reflect.get(create.event, "objectId")),
-  } as unknown as CreatedDocumentFixture;
-  const { request: seed, updateId } = await createSignedDocumentSyncRequest({
-    created: planned,
+  const { owner, root } = await registeredRoot();
+  const { request, updateId } = await createSeededDocumentRequest({
     declaredSpan: oneOpPerPeer(peerIds(0, 21_847)),
     owner,
     root,
   });
 
-  const response = await routeApp.request("/documents", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      ...create,
-      initialSync: { outgoingUpdates: seed.outgoingUpdates },
-    }),
-  });
+  const response = await postDocumentCreate(owner.token, request);
 
   expect(response.status).toBe(200);
   const created = (await response.json()) as DocumentCreateResponse;
