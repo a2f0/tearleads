@@ -84,9 +84,15 @@ transparency log.
   different root with the same id signed by anyone whose identity the device has
   pinned, and the client wraps keys for it. Only a signed statement of the
   current state would close this.
-- **Durable identity pins:** User identity trust uses an exact durable
-  full-bundle pin: any later change to either public key, fingerprint, suite,
-  or format is rejected. Logout and session recreation retain these pins. An
+- **Durable identity pins:** User identity trust uses exact durable full-bundle
+  pins. Verified global pins (`self` and `link` in `trusted_user_identity_pins`)
+  are immutable: any later change to either public key, fingerprint, suite, or
+  format is rejected. Unverified `observed` pins learned online are scoped per
+  organization (`organization_observed_identity_pins`) and reject conflicting
+  `observed` answers within that organization; backup-only rows from
+  `trusted_user_identity_pins` restore as global `observed` pins across all
+  organizations. A verified `link` or `self` pin supersedes a conflicting
+  unverified `observed` pin. Logout and session recreation retain these pins. An
   intentional fresh-data environment reset must explicitly recreate the local
   trust store too; an authentication response cannot authorize clearing it.
 - **Organization group directory:** The organization policy commits an exact
@@ -123,9 +129,10 @@ transparency log.
 A server can name false keys for somebody whom a client has not met. The client
 accepts some identities on first sight. It checks the others against what people
 and organizations have signed, or against an identity link that the user got
-from the person. An observed pin is scoped to its organization and is never
-replaced by another observed answer, though a verified identity link supersedes
-it; a verified pin is never replaced.
+from the person. Online observed pins are scoped per organization (while
+backup-only rows in `trusted_user_identity_pins` restore as global observed
+pins); an observed pin is never replaced by another observed answer, though a
+verified identity link supersedes it, and a verified pin is never replaced.
 [First-contact keys](./first-contact-keys.md) lists each check and its limits.
 
 ### Projection Rows Are Not A Security Boundary

@@ -55,11 +55,12 @@ This is what it checks before it uses such keys, and what stays open.
   works again as soon as the server answers truthfully. Somebody whom only a
   shared folder names is checked by what the folder says, see below.
 - **No group key for an invented identity:** An `observed` pin can still be
-  wrong: it may be older than that check, or belong to a signer whom the client
-  accepted on first sight. The function that wraps a group's or an organization's
-  key for its members therefore compares the identity behind each member's
-  devices with the bundle that the member's signed entry commits to, loading
-  global verified pins plus only that organization's observed pins
+  wrong: it may be older than that check, belong to a signer whom the client
+  accepted on first sight, or come from a restored backup. The function that
+  wraps a group's or an organization's key for its members therefore compares
+  the identity behind each member's devices with the bundle that the member's
+  signed entry commits to, loading global pins from `trusted_user_identity_pins`
+  plus that organization's observed pins
   ([`RecipientCheckpoints`](../../packages/core/crates/tearleads-engine/src/sync/recipient_checkpoints.rs)).
   If they differ, nothing is signed or sent, the error names the user, and the
   app records a security incident. An `observed` pin is never replaced by
@@ -68,29 +69,36 @@ This is what it checks before it uses such keys, and what stays open.
   link](../developer/client-sdk/trusted-user-identity.md#identity-links)
   supersedes a conflicting `observed` pin without resetting local data, whereas
   a verified `link` or `self` pin is never replaced.
-- **Per-organization observed pins:** Verified pins (`self` and `link`) live
-  globally in `trusted_user_identity_pins` (keyed by `(identity_trust_domain,
-  user_id)` with a unique signing-key index per trust domain) and take
-  precedence across all organizations. Unverified `observed` pins established
-  through an organization's signed policies, folder shares, roster vouching, or
-  purge proofs are stored separately in `organization_observed_identity_pins`,
-  scoped strictly to `(identity_trust_domain, organization_id, user_id)` with a
+- **Per-organization observed pins (and backup-restored global pins):**
+  Independently verified pins (`self` and `link`) live globally in
+  `trusted_user_identity_pins` (keyed by `(identity_trust_domain, user_id)` with
+  a unique signing-key index per trust domain) and take precedence across all
+  organizations. Unverified `observed` pins established online through an
+  organization's signed policies, folder shares, roster vouching, or purge
+  proofs are stored separately in `organization_observed_identity_pins`, scoped
+  strictly to `(identity_trust_domain, organization_id, user_id)` with a
   per-organization unique signing-key index
   ([`org_identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs),
   [`executor_org_trust.rs`](../../packages/core/crates/tearleads-engine/src/sync/executor_org_trust.rs)).
   A server and an admin of one organization that the user belongs to can still
   get a false identity pinned as `observed` inside that organization — and
   within that organization an existing `observed` pin stays immutable against
-  later `observed` answers. That false pin does not leak into or block other
-  organizations: groups, shares, and sync in every other organization resolve,
-  verify, and wrap keys for the user's real identity independently, and refuse
-  cross-organization forgeries signed by the false key. Checking the user's
-  real [identity
+  later `observed` answers. That false org-scoped pin does not leak into or
+  block other organizations: groups, shares, and sync in every other
+  organization resolve, verify, and wrap keys for the user's real identity
+  independently, and refuse cross-organization forgeries signed by the false
+  key. One global `observed` exception remains: restoring a backup writes
+  backup-only `trusted_user_identity_pins` rows into that global table as
+  `observed`
+  ([`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs)),
+  where `get_effective_user_identity_pin` and `RecipientCheckpoints` give them
+  precedence across every organization, so a false identity brought in from a
+  backup can still block the real identity in every organization until
+  superseded. Checking the user's real [identity
   link](../developer/client-sdk/trusted-user-identity.md#identity-links) writes
   a global `link` pin in `trusted_user_identity_pins`, supersedes any
-  conflicting unverified global `observed` row (such as one restored from a
-  backup), deletes all superseded `organization_observed_identity_pins` rows
-  for that user or signing key
+  conflicting unverified global `observed` row, deletes all superseded
+  `organization_observed_identity_pins` rows for that user or signing key
   ([`identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)),
   and evicts live org-scoped observed trust so the false identity is refused
   even in the rogue organization without a local data reset.
