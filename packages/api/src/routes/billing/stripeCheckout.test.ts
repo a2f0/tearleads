@@ -1,12 +1,15 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { organizationBilling } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import type { TestUser } from "@tearleads/test-utils";
+import {
+  createEnvIsolator,
+  registerBillingOrg,
+  requestBillingRoute,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
 import {
   addEffectiveOrganizationMember,
   addSyntheticEffectiveOrganizationMembers,
+  withMutedConsoleError,
 } from "../../../test/helpers/revenuecatWebhook";
 import { createRouteApp } from "../../routeApp";
 
@@ -36,136 +39,134 @@ const ISOLATED_ENV_KEYS = [
   "REVENUECAT_PROJECT_ID",
   "REVENUECAT_STRIPE_PUBLIC_API_KEY",
 ];
-const savedEnv = new Map<string, string | undefined>();
+const CONFIGURED_ENV = {
+  REVENUECAT_PROJECT_ID: "proj_test",
+  REVENUECAT_STRIPE_PUBLIC_API_KEY: "strp_test",
+  REVENUECAT_V2_SECRET_KEY: "sk_rc_test",
+  STRIPE_SECRET_KEY: "sk_test",
+  STRIPE_SYNC_SOLO_PRICE_ID: "price_solo",
+  STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
+  STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
+  STRIPE_WEBHOOK_SECRET: "whsec_test",
+};
+const envIsolator = createEnvIsolator(ISOLATED_ENV_KEYS);
 
-beforeAll(() => {
-  for (const key of ISOLATED_ENV_KEYS) {
-    savedEnv.set(key, process.env[key]);
-    delete process.env[key];
-  }
-});
+beforeAll(() => envIsolator.clear());
+afterAll(() => envIsolator.restore());
 
-afterAll(() => {
-  for (const key of ISOLATED_ENV_KEYS) {
-    const value = savedEnv.get(key);
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-});
+const MISSING_ORG_ID = "11111111-1111-4111-8111-111111111111";
 
-function authHeader(user: TestUser): { Authorization: string } {
-  return { Authorization: `Bearer ${user.token}` };
+function postCheckout(organizationId: string, user?: TestUser) {
+  return requestBillingRoute(
+    routeApp,
+    `/organizations/${organizationId}/billing/stripe/checkout`,
+    {
+      ...(user ? { body: { priceId: "price_sync" }, user } : {}),
+      method: "POST",
+    },
+  );
 }
 
-/** Pay, naming the Price the form showed. */
-function payRequest(user: TestUser): RequestInit {
-  return {
-    body: JSON.stringify({ priceId: "price_sync" }),
-    headers: { ...authHeader(user), "Content-Type": "application/json" },
-    method: "POST",
-  };
+function postCheckoutSession(
+  organizationId: string,
+  body: Record<string, unknown>,
+  options: {
+    readonly app?: typeof routeApp;
+    readonly headers?: Record<string, string>;
+    readonly user?: TestUser;
+  } = {},
+) {
+  return requestBillingRoute(
+    options.app ?? routeApp,
+    `/organizations/${organizationId}/billing/stripe/checkout-session`,
+    {
+      body,
+      ...(options.headers ? { headers: options.headers } : {}),
+      method: "POST",
+      ...(options.user ? { user: options.user } : {}),
+    },
+  );
+}
+
+function getStripeOptions(organizationId: string, user: TestUser) {
+  return requestBillingRoute(
+    routeApp,
+    `/organizations/${organizationId}/billing/stripe/options`,
+    { user },
+  );
 }
 
 test("checkout requires authentication", async () => {
-  const response = await routeApp.request(
-    "/organizations/11111111-1111-4111-8111-111111111111/billing/stripe/checkout",
-    { method: "POST" },
-  );
+  const response = await postCheckout(MISSING_ORG_ID);
   expect(response.status).toBe(401);
 });
 
 test("checkout rejects a non-admin of the organization", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const outsider = createTestUser();
-  await registerAndAuthenticateWithOrganization(outsider);
+  const { organizationId } = await registerBillingOrg();
+  const { user: outsider } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout`,
-    payRequest(outsider),
-  );
+  const response = await postCheckout(organizationId, outsider);
   expect([403, 404]).toContain(response.status);
 });
 
 test("an unconfigured checkout answers 503 for an admin, not an empty body", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout`,
-    payRequest(admin),
-  );
+  const response = await postCheckout(organizationId, admin);
   expect(response.status).toBe(503);
 });
 
 test("an already-active organization cannot start another checkout", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   // A second confirmed checkout would create a second Stripe subscription for
   // the same org — double billing — so eligibility is refused up front, before
   // any Stripe configuration is even consulted.
-  await db
-    .update(organizationBilling)
-    .set({ status: "active" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await updateOrganizationBillingRow(organizationId, { status: "active" });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout`,
-    payRequest(admin),
-  );
+  const response = await postCheckout(organizationId, admin);
   expect(response.status).toBe(409);
 });
 
 test("a trialing organization may start a checkout (pay before the trial ends)", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   // A trial is a local status with no subscription yet, so committing early is
   // not a duplicate purchase. Eligibility must pass — the request reaches the
   // Stripe layer and fails only on this test env's missing config (503), NOT
   // the 409 an active org gets.
-  await db
-    .update(organizationBilling)
-    .set({ status: "trialing" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await updateOrganizationBillingRow(organizationId, { status: "trialing" });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout`,
-    payRequest(admin),
-  );
+  const response = await postCheckout(organizationId, admin);
   expect(response.status).toBe(503);
 });
 
 test("cancel requires authentication", async () => {
-  const response = await routeApp.request(
-    "/organizations/11111111-1111-4111-8111-111111111111/billing/stripe/cancel",
+  const response = await requestBillingRoute(
+    routeApp,
+    `/organizations/${MISSING_ORG_ID}/billing/stripe/cancel`,
     { method: "POST" },
   );
   expect(response.status).toBe(401);
 });
 
 test("cancel rejects a non-admin of the organization", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const outsider = createTestUser();
-  await registerAndAuthenticateWithOrganization(outsider);
+  const { organizationId } = await registerBillingOrg();
+  const { user: outsider } = await registerBillingOrg();
 
-  const response = await routeApp.request(
+  const response = await requestBillingRoute(
+    routeApp,
     `/organizations/${organizationId}/billing/stripe/cancel`,
-    { method: "POST", headers: authHeader(outsider) },
+    { method: "POST", user: outsider },
   );
   expect([403, 404]).toContain(response.status);
 });
 
 test("cancel answers 404 for an admin with no cancellable subscription", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
 
-  const response = await routeApp.request(
+  const response = await requestBillingRoute(
+    routeApp,
     `/organizations/${organizationId}/billing/stripe/cancel`,
-    { method: "POST", headers: authHeader(admin) },
+    { method: "POST", user: admin },
   );
   // Unconfigured / no Stripe subscription: an admin-actionable "nothing to
   // cancel", not an empty 200.
@@ -173,31 +174,19 @@ test("cancel answers 404 for an admin with no cancellable subscription", async (
 });
 
 test("checkout-session requires authentication", async () => {
-  const response = await routeApp.request(
-    "/organizations/11111111-1111-4111-8111-111111111111/billing/stripe/checkout-session",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ returnUrl: "https://app.example/billing" }),
-    },
-  );
+  const response = await postCheckoutSession(MISSING_ORG_ID, {
+    returnUrl: "https://app.example/billing",
+  });
   expect(response.status).toBe(401);
 });
 
 test("checkout-session wraps the service result in a 200 { url } body", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout-session`,
-    {
-      method: "POST",
-      headers: { ...authHeader(admin), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        priceId: "price_sync",
-        returnUrl: "https://app.example/billing",
-      }),
-    },
+  const response = await postCheckoutSession(
+    organizationId,
+    { priceId: "price_sync", returnUrl: "https://app.example/billing" },
+    { user: admin },
   );
   // Unconfigured in this env, so the URL is null — but the route still wraps it
   // in { url } with a 200, the shape the client validator requires.
@@ -206,138 +195,84 @@ test("checkout-session wraps the service result in a 200 { url } body", async ()
 });
 
 test("checkout-session 409s for an already-active organization", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   // The eligibility guard runs before any Stripe call and propagates its 409
   // through withReturnUrl/respondForOrganization — a second subscription would
   // double-bill.
-  await db
-    .update(organizationBilling)
-    .set({ status: "active" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await updateOrganizationBillingRow(organizationId, { status: "active" });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout-session`,
-    {
-      method: "POST",
-      headers: { ...authHeader(admin), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        priceId: "price_sync",
-        returnUrl: "https://app.example/billing",
-      }),
-    },
+  const response = await postCheckoutSession(
+    organizationId,
+    { priceId: "price_sync", returnUrl: "https://app.example/billing" },
+    { user: admin },
   );
   expect(response.status).toBe(409);
 });
 
 test("checkout-session rejects a non-http returnUrl", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
 
   // The success/cancel URLs are redirect targets, so only http(s) is accepted
   // — this guard holds even under the dev wildcard origin allowlist.
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout-session`,
-    {
-      method: "POST",
-      headers: { ...authHeader(admin), "Content-Type": "application/json" },
-      body: JSON.stringify({ returnUrl: "ftp://app.example/billing" }),
-    },
+  const response = await postCheckoutSession(
+    organizationId,
+    { returnUrl: "ftp://app.example/billing" },
+    { user: admin },
   );
   expect(response.status).toBe(400);
 });
 
 test("options answer an empty list when unconfigured", async () => {
-  const user = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(user);
+  const { organizationId, user } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/options`,
-    { headers: authHeader(user) },
-  );
+  const response = await getStripeOptions(organizationId, user);
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ options: [] });
 });
 
 test("options map a Stripe API failure to 502", async () => {
-  const user = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(user);
-  Object.assign(process.env, {
-    REVENUECAT_PROJECT_ID: "proj_test",
-    REVENUECAT_STRIPE_PUBLIC_API_KEY: "strp_test",
-    REVENUECAT_V2_SECRET_KEY: "sk_rc_test",
-    STRIPE_SECRET_KEY: "sk_test",
-    STRIPE_SYNC_SOLO_PRICE_ID: "price_solo",
-    STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
-    STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
-    STRIPE_WEBHOOK_SECRET: "whsec_test",
-  });
+  const { organizationId, user } = await registerBillingOrg();
+  Object.assign(process.env, CONFIGURED_ENV);
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
     (async () =>
       new Response("provider failed", {
         status: 500,
       })) as unknown as typeof fetch,
   );
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
 
   try {
-    const response = await routeApp.request(
-      `/organizations/${organizationId}/billing/stripe/options`,
-      { headers: authHeader(user) },
-    );
-    expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({
-      error: "Payment provider request failed",
+    await withMutedConsoleError(async () => {
+      const response = await getStripeOptions(organizationId, user);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({
+        error: "Payment provider request failed",
+      });
     });
   } finally {
     fetchSpy.mockRestore();
-    errorSpy.mockRestore();
-    for (const key of ISOLATED_ENV_KEYS) {
-      delete process.env[key];
-    }
+    envIsolator.unsetAll();
   }
 });
 
 test("unconfigured options skip active-state eligibility", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await db
-    .update(organizationBilling)
-    .set({ status: "active" })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  const { organizationId, user: admin } = await registerBillingOrg();
+  await updateOrganizationBillingRow(organizationId, { status: "active" });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/options`,
-    { headers: authHeader(admin) },
-  );
-
+  const response = await getStripeOptions(organizationId, admin);
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ options: [] });
 });
 
 test("options reject an organization above the largest tier", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   await addSyntheticEffectiveOrganizationMembers({
     actor: admin,
     count: 10,
     organizationId,
   });
-  Object.assign(process.env, {
-    REVENUECAT_PROJECT_ID: "proj_test",
-    REVENUECAT_STRIPE_PUBLIC_API_KEY: "strp_test",
-    REVENUECAT_V2_SECRET_KEY: "sk_rc_test",
-    STRIPE_SECRET_KEY: "sk_test",
-    STRIPE_SYNC_SOLO_PRICE_ID: "price_solo",
-    STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
-    STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
-    STRIPE_WEBHOOK_SECRET: "whsec_test",
-  });
+  Object.assign(process.env, CONFIGURED_ENV);
   try {
-    const response = await routeApp.request(
-      `/organizations/${organizationId}/billing/stripe/options`,
-      { headers: authHeader(admin) },
-    );
+    const response = await getStripeOptions(organizationId, admin);
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
@@ -346,67 +281,45 @@ test("options reject an organization above the largest tier", async () => {
         "The organization exceeds the maximum subscription tier of 10 members",
     });
   } finally {
-    for (const key of ISOLATED_ENV_KEYS) {
-      delete process.env[key];
-    }
+    envIsolator.unsetAll();
   }
 });
 
 test("options reject a caller outside the organization", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const outsider = createTestUser();
-  await registerAndAuthenticateWithOrganization(outsider);
+  const { organizationId } = await registerBillingOrg();
+  const { user: outsider } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/options`,
-    { headers: authHeader(outsider) },
-  );
-
+  const response = await getStripeOptions(organizationId, outsider);
   expect([403, 404]).toContain(response.status);
 });
 
 test("options reject a non-admin organization member", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const member = createTestUser();
-  await registerAndAuthenticateWithOrganization(member);
+  const { organizationId, user: admin } = await registerBillingOrg();
+  const { user: member } = await registerBillingOrg();
   await addEffectiveOrganizationMember({
     actor: admin,
     organizationId,
     userId: member.userId,
   });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/options`,
-    { headers: authHeader(member) },
-  );
-
+  const response = await getStripeOptions(organizationId, member);
   expect(response.status).toBe(403);
 });
 
 test("checkout-session rejects a javascript returnUrl", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/stripe/checkout-session`,
-    {
-      method: "POST",
-      headers: { ...authHeader(admin), "Content-Type": "application/json" },
-      // A javascript: URL must never round-trip into a browser redirect.
-      body: JSON.stringify({
-        priceId: "price_sync",
-        returnUrl: "javascript:alert(1)",
-      }),
-    },
+  // A javascript: URL must never round-trip into a browser redirect.
+  const response = await postCheckoutSession(
+    organizationId,
+    { priceId: "price_sync", returnUrl: "javascript:alert(1)" },
+    { user: admin },
   );
   expect(response.status).toBe(400);
 });
 
 test("wildcard CORS does not widen Stripe return origins", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   // The route resolves its allowlist from the composition root, so build an
   // app with explicit origins — exactly how production wires it.
   const app = createRouteApp(
@@ -419,52 +332,36 @@ test("wildcard CORS does not widen Stripe return origins", async () => {
 
   // checkout.stripe.com redirects to returnUrl verbatim; a foreign origin
   // would turn hosted checkout into an open redirect.
-  const rejected = await app.request(
-    `/organizations/${organizationId}/billing/stripe/checkout-session`,
-    {
-      method: "POST",
-      headers: {
-        ...authHeader(admin),
-        "Content-Type": "application/json",
-        Origin: "https://sdk.example",
-      },
-      body: JSON.stringify({
-        priceId: "price_sync",
-        returnUrl: "https://evil.example/phish",
-      }),
-    },
+  const rejected = await postCheckoutSession(
+    organizationId,
+    { priceId: "price_sync", returnUrl: "https://evil.example/phish" },
+    { app, headers: { Origin: "https://sdk.example" }, user: admin },
   );
   expect(rejected.status).toBe(400);
   expect(await rejected.json()).toEqual({ error: "Invalid returnUrl" });
   expect(rejected.headers.get("Access-Control-Allow-Origin")).toBe("*");
 
   // An allowlisted origin carrying embedded credentials is rejected.
-  const credentialed = await app.request(
-    `/organizations/${organizationId}/billing/stripe/checkout-session`,
+  const credentialed = await postCheckoutSession(
+    organizationId,
     {
-      method: "POST",
-      headers: { ...authHeader(admin), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        priceId: "price_sync",
-        returnUrl: "https://user:pass@app.tearleads.example/billing",
-      }),
+      priceId: "price_sync",
+      returnUrl: "https://user:pass@app.tearleads.example/billing",
     },
+    { app, user: admin },
   );
   expect(credentialed.status).toBe(400);
   expect(await credentialed.json()).toEqual({ error: "Invalid returnUrl" });
 
   // An allowlisted origin passes URL validation (and then answers a null
   // checkout URL, since Stripe is unconfigured here).
-  const allowed = await app.request(
-    `/organizations/${organizationId}/billing/stripe/checkout-session`,
+  const allowed = await postCheckoutSession(
+    organizationId,
     {
-      method: "POST",
-      headers: { ...authHeader(admin), "Content-Type": "application/json" },
-      body: JSON.stringify({
-        priceId: "price_sync",
-        returnUrl: "https://app.tearleads.example/billing",
-      }),
+      priceId: "price_sync",
+      returnUrl: "https://app.tearleads.example/billing",
     },
+    { app, user: admin },
   );
   expect(allowed.status).toBe(200);
   expect(await allowed.json()).toEqual({ url: null });

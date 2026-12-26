@@ -5,10 +5,19 @@ import {
   organizationBillingStripeSeats,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import {
+  requestBillingRoute,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
+import {
+  registerLocalPersonalOrg,
+  replaceStripeSeatBinding,
+} from "../../../test/helpers/billingWorkflowFixtures";
+import {
+  revenuecatPurchaseEvent,
+  THIRTY_DAYS_MS,
+} from "../../../test/helpers/revenuecatWebhook";
 import { workersFetch } from "../../../test/helpers/workersFetch";
 import { classifyRevenueCatEvent } from "../../billing/revenuecatWebhook";
 import { processRevenueCatWebhook } from "../../services/billing/revenuecatWebhook";
@@ -19,11 +28,15 @@ import { createRevenueCatWebhookRoute } from "./revenuecatWebhook";
 const TEST_AUTH = "Bearer test-rc-hardening-secret";
 const WEBHOOK_AUTH_ENV = "REVENUECAT_WEBHOOK_AUTH_HEADER";
 
-async function registerPersonalOrg() {
-  const user = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(user);
-  await setTestOrganizationBillingLocal(organizationId);
-  return { organizationId, user };
+function postHardeningWebhook(
+  app: ReturnType<typeof createRevenueCatWebhookRoute>,
+  event: Record<string, unknown>,
+) {
+  return requestBillingRoute(app, "/billing/revenuecat/webhook", {
+    body: { api_version: "1.0", event },
+    headers: { Authorization: TEST_AUTH },
+    method: "POST",
+  });
 }
 
 test("webhook route accepts nullable entitlement_ids/subscriber_attributes and rejects blank ids", async () => {
@@ -31,86 +44,51 @@ test("webhook route accepts nullable entitlement_ids/subscriber_attributes and r
   process.env[WEBHOOK_AUTH_ENV] = TEST_AUTH;
   try {
     const app = createRevenueCatWebhookRoute(getDefaultApiServiceRuntime());
-    const { organizationId, user } = await registerPersonalOrg();
+    const { organizationId, user } = await registerLocalPersonalOrg();
     const now = Date.now();
     const subId = `app_sub_${crypto.randomUUID()}`;
-    await runRevenueCatWebhookWorkflow(db, {
+    await runRevenueCatWebhookWorkflow(
+      db,
+      revenuecatPurchaseEvent(
+        { appUserId: user.userId, at: now, organizationId },
+        {
+          original_transaction_id: subId,
+          product_id: "sync_solo_monthly",
+          store: "APP_STORE",
+        },
+      ),
+    );
+
+    const expirationResponse = await postHardeningWebhook(app, {
       app_user_id: user.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: now,
-      expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
+      entitlement_ids: null,
+      event_timestamp_ms: now + 1000,
       id: crypto.randomUUID(),
       original_transaction_id: subId,
       product_id: "sync_solo_monthly",
-      purchased_at_ms: now,
       store: "APP_STORE",
-      subscriber_attributes: { orgId: { value: organizationId } },
-      type: "INITIAL_PURCHASE",
+      subscriber_attributes: null,
+      type: "EXPIRATION",
     });
-
-    const expirationResponse = await app.request(
-      "/billing/revenuecat/webhook",
-      {
-        method: "POST",
-        headers: {
-          Authorization: TEST_AUTH,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          api_version: "1.0",
-          event: {
-            app_user_id: user.userId,
-            entitlement_ids: null,
-            event_timestamp_ms: now + 1000,
-            id: crypto.randomUUID(),
-            original_transaction_id: subId,
-            product_id: "sync_solo_monthly",
-            store: "APP_STORE",
-            subscriber_attributes: null,
-            type: "EXPIRATION",
-          },
-        }),
-      },
-    );
     expect(expirationResponse.status).toBe(200);
     expect(await expirationResponse.json()).toEqual({
       outcome: "applied",
       received: true,
     });
 
-    const blankIdResponse = await app.request("/billing/revenuecat/webhook", {
-      method: "POST",
-      headers: {
-        Authorization: TEST_AUTH,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        api_version: "1.0",
-        event: {
-          app_user_id: user.userId,
-          event_timestamp_ms: now + 2000,
-          id: "   ",
-          type: "TEST",
-        },
-      }),
+    const blankIdResponse = await postHardeningWebhook(app, {
+      app_user_id: user.userId,
+      event_timestamp_ms: now + 2000,
+      id: "   ",
+      type: "TEST",
     });
     expect(blankIdResponse.status).toBe(400);
 
-    const blankUserResponse = await app.request("/billing/revenuecat/webhook", {
-      method: "POST",
-      headers: {
-        Authorization: TEST_AUTH,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        api_version: "1.0",
-        event: {
-          app_user_id: "   ",
-          event_timestamp_ms: now + 2100,
-          id: crypto.randomUUID(),
-          type: "EXPIRATION",
-        },
-      }),
+    const blankUserResponse = await postHardeningWebhook(app, {
+      app_user_id: "   ",
+      event_timestamp_ms: now + 2100,
+      id: crypto.randomUUID(),
+      type: "EXPIRATION",
     });
     expect(blankUserResponse.status).toBe(400);
     expect(
@@ -139,28 +117,15 @@ test("webhook route accepts nullable entitlement_ids/subscriber_attributes and r
         outcome: "applied",
         store: "PLAY_STORE",
       });
-      const transferResponse = await app.request(
-        "/billing/revenuecat/webhook",
-        {
-          method: "POST",
-          headers: {
-            Authorization: TEST_AUTH,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            api_version: "1.0",
-            event: {
-              app_user_id: extraAppUserId,
-              event_timestamp_ms: now + 3000,
-              id: transferId,
-              store: "PLAY_STORE",
-              transferred_from: [crypto.randomUUID()],
-              transferred_to: [user.userId],
-              type: "TRANSFER",
-            },
-          }),
-        },
-      );
+      const transferResponse = await postHardeningWebhook(app, {
+        app_user_id: extraAppUserId,
+        event_timestamp_ms: now + 3000,
+        id: transferId,
+        store: "PLAY_STORE",
+        transferred_from: [crypto.randomUUID()],
+        transferred_to: [user.userId],
+        type: "TRANSFER",
+      });
       expect(transferResponse.status).toBe(200);
       expect(await transferResponse.json()).toEqual({
         outcome: "duplicate",
@@ -177,7 +142,7 @@ test("webhook route accepts nullable entitlement_ids/subscriber_attributes and r
 });
 
 test("already-claimed TRANSFER redelivery short-circuits before calling RevenueCat", async () => {
-  const { organizationId, user } = await registerPersonalOrg();
+  const { organizationId, user } = await registerLocalPersonalOrg();
   const eventId = `transfer_dup_${crypto.randomUUID()}`;
   await db.insert(revenuecatWebhookEvents).values({
     appUserId: user.userId,
@@ -213,81 +178,63 @@ test("already-claimed TRANSFER redelivery short-circuits before calling RevenueC
 });
 
 test("distinct promotional subscription ids cannot revoke another org, and new purchase does not inherit expired tokenless period", async () => {
-  const { organizationId, user } = await registerPersonalOrg();
+  const { organizationId, user } = await registerLocalPersonalOrg();
   const now = Date.now();
   const promoSubA = `promo_sub_a_${crypto.randomUUID()}`;
   const promoSubB = `promo_sub_b_${crypto.randomUUID()}`;
   await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: user.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: now,
-      expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
-      id: crypto.randomUUID(),
-      original_transaction_id: promoSubA,
-      product_id: "sync_solo_monthly",
-      purchased_at_ms: now,
-      store: "PROMOTIONAL",
-      subscriber_attributes: { orgId: { value: organizationId } },
-      type: "INITIAL_PURCHASE",
-    },
+    revenuecatPurchaseEvent(
+      { appUserId: user.userId, at: now, organizationId },
+      {
+        original_transaction_id: promoSubA,
+        product_id: "sync_solo_monthly",
+        store: "PROMOTIONAL",
+      },
+    ),
     new Date(now),
   );
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      {
-        app_user_id: user.userId,
-        event_timestamp_ms: now + 1_000,
-        id: crypto.randomUUID(),
-        original_transaction_id: promoSubB,
-        product_id: "sync_solo_monthly",
-        store: "PROMOTIONAL",
-        subscriber_attributes: { orgId: { value: organizationId } },
-        type: "EXPIRATION",
-      },
-      new Date(now + 1_000),
-    ),
-  ).toEqual({
-    reason: "Promotional revoke does not match a bound promotional entitlement",
-    status: "ignored",
-  });
-  // A tokenless promotional revoke cannot revoke a tokenized promotional binding either.
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      {
-        app_user_id: user.userId,
-        event_timestamp_ms: now + 1_100,
-        id: crypto.randomUUID(),
-        product_id: "sync_solo_monthly",
-        store: "PROMOTIONAL",
-        subscriber_attributes: { orgId: { value: organizationId } },
-        type: "EXPIRATION",
-      },
-      new Date(now + 1_100),
-    ),
-  ).toEqual({
-    reason: "Promotional revoke does not match a bound promotional entitlement",
-    status: "ignored",
-  });
+  for (const [offsetMs, originalTransactionId] of [
+    [1_000, promoSubB],
+    // A tokenless promotional revoke cannot revoke a tokenized promotional binding either.
+    [1_100, undefined],
+  ] as const) {
+    expect(
+      await runRevenueCatWebhookWorkflow(
+        db,
+        {
+          app_user_id: user.userId,
+          event_timestamp_ms: now + offsetMs,
+          id: crypto.randomUUID(),
+          ...(originalTransactionId
+            ? { original_transaction_id: originalTransactionId }
+            : {}),
+          product_id: "sync_solo_monthly",
+          store: "PROMOTIONAL",
+          subscriber_attributes: { orgId: { value: organizationId } },
+          type: "EXPIRATION",
+        },
+        new Date(now + offsetMs),
+      ),
+    ).toEqual({
+      reason:
+        "Promotional revoke does not match a bound promotional entitlement",
+      status: "ignored",
+    });
+  }
 
   // Tokenless expired promotional grant followed by a tokenless NON_RENEWING_PURCHASE omitting dates does not inherit expired end.
-  const second = await registerPersonalOrg();
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: new Date(now - 60_000),
-      currentPeriodStartsAt: new Date(now - 31 * 24 * 60 * 60 * 1_000),
-      provider: "revenuecat",
-      providerCustomerId: second.user.userId,
-      providerProductId: "promotional:sync_solo_monthly",
-      providerSubscriptionId: null,
-      seatCount: 0,
-      status: "disabled",
-    })
-    .where(eq(organizationBilling.organizationId, second.organizationId));
+  const second = await registerLocalPersonalOrg();
+  await updateOrganizationBillingRow(second.organizationId, {
+    currentPeriodEndsAt: new Date(now - 60_000),
+    currentPeriodStartsAt: new Date(now - 31 * 24 * 60 * 60 * 1_000),
+    provider: "revenuecat",
+    providerCustomerId: second.user.userId,
+    providerProductId: "promotional:sync_solo_monthly",
+    providerSubscriptionId: null,
+    seatCount: 0,
+    status: "disabled",
+  });
   expect(
     await runRevenueCatWebhookWorkflow(
       db,
@@ -310,23 +257,24 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
   });
 
   // A renewal carrying a newer purchased_at_ms without expiration_at_ms does not inherit the prior expired end.
-  const third = await registerPersonalOrg();
+  const third = await registerLocalPersonalOrg();
   const thirdSub = `app_renew_${crypto.randomUUID()}`;
   await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: third.user.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: now,
-      expiration_at_ms: now + 1_000,
-      id: crypto.randomUUID(),
-      original_transaction_id: thirdSub,
-      product_id: "sync_solo_monthly",
-      purchased_at_ms: now - 10_000,
-      store: "APP_STORE",
-      subscriber_attributes: { orgId: { value: third.organizationId } },
-      type: "INITIAL_PURCHASE",
-    },
+    revenuecatPurchaseEvent(
+      {
+        appUserId: third.user.userId,
+        at: now,
+        organizationId: third.organizationId,
+      },
+      {
+        expiration_at_ms: now + 1_000,
+        original_transaction_id: thirdSub,
+        product_id: "sync_solo_monthly",
+        purchased_at_ms: now - 10_000,
+        store: "APP_STORE",
+      },
+    ),
     new Date(now),
   );
   await runRevenueCatWebhookWorkflow(
@@ -365,25 +313,26 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
   });
 
   // Same-period continuation with skewed purchased_at_ms (< currentPeriodEndsAt) preserves end date.
-  const fourth = await registerPersonalOrg();
+  const fourth = await registerLocalPersonalOrg();
   const fourthSub = `app_skew_${crypto.randomUUID()}`;
   const skewStart = now - 60_000;
-  const skewEnd = now + 30 * 24 * 60 * 60 * 1_000;
+  const skewEnd = now + THIRTY_DAYS_MS;
   await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: fourth.user.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: now,
-      expiration_at_ms: skewEnd,
-      id: crypto.randomUUID(),
-      original_transaction_id: fourthSub,
-      product_id: "sync_solo_monthly",
-      purchased_at_ms: skewStart,
-      store: "APP_STORE",
-      subscriber_attributes: { orgId: { value: fourth.organizationId } },
-      type: "INITIAL_PURCHASE",
-    },
+    revenuecatPurchaseEvent(
+      {
+        appUserId: fourth.user.userId,
+        at: now,
+        organizationId: fourth.organizationId,
+      },
+      {
+        expiration_at_ms: skewEnd,
+        original_transaction_id: fourthSub,
+        product_id: "sync_solo_monthly",
+        purchased_at_ms: skewStart,
+        store: "APP_STORE",
+      },
+    ),
     new Date(now),
   );
   expect(
@@ -413,30 +362,21 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
   expect(afterSkew?.currentPeriodEndsAt?.getTime()).toBe(skewEnd);
 
   // Delayed quarantined Stripe EXPIRATION arriving while org is disabled deletes the quarantined row.
-  const fifth = await registerPersonalOrg();
+  const fifth = await registerLocalPersonalOrg();
   const quarantinedSubId = `sub_q_${crypto.randomUUID()}`;
   const quarantinedItemId = `si_q_${crypto.randomUUID()}`;
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, fifth.organizationId),
-    );
-  await db.insert(organizationBillingStripeSeats).values({
-    organizationId: fifth.organizationId,
+  await replaceStripeSeatBinding(fifth.organizationId, {
     priceId: null,
     subscriptionId: quarantinedSubId,
     subscriptionItemId: quarantinedItemId,
   });
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: fifth.user.userId,
-      providerProductId: "sync_solo_monthly",
-      providerSubscriptionId: `app_q_${crypto.randomUUID()}`,
-      status: "disabled",
-    })
-    .where(eq(organizationBilling.organizationId, fifth.organizationId));
+  await updateOrganizationBillingRow(fifth.organizationId, {
+    provider: "revenuecat",
+    providerCustomerId: fifth.user.userId,
+    providerProductId: "sync_solo_monthly",
+    providerSubscriptionId: `app_q_${crypto.randomUUID()}`,
+    status: "disabled",
+  });
   // Delayed quarantined Stripe pause/renewal on a disabled org are ignored without deleting the row; EXPIRATION deletes it.
   for (const type of ["SUBSCRIPTION_PAUSED", "RENEWAL"] as const) {
     expect(

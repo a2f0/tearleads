@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBilling,
-  organizationBillingStripeSeats,
-} from "@tearleads/api-shared/schema";
+import { organizationBillingStripeSeats } from "@tearleads/api-shared/schema";
 import { getSyncBillingTier } from "@tearleads/validators/billing";
 import { eq } from "drizzle-orm";
+import { updateOrganizationBillingRow } from "../../../test/helpers/billing/billingRouteFixtures";
 import {
   PERIOD_END,
   PERIOD_START,
@@ -32,6 +30,25 @@ import { runStripeSeatSynchronization } from "./stripeSeatSync";
  */
 
 const TEAM_10 = getSyncBillingTier("team_10");
+const LAPSED_AT = new Date("2020-01-01T00:00:00.000Z");
+
+function updateStripeSeatsRow(
+  organizationId: string,
+  values: Partial<typeof organizationBillingStripeSeats.$inferInsert>,
+) {
+  return db
+    .update(organizationBillingStripeSeats)
+    .set(values)
+    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+}
+
+function syncOneStripeSeat(fetchImpl: typeof fetch) {
+  return runStripeSeatSynchronization(
+    getDefaultApiServiceRuntime(),
+    { limit: 1 },
+    { stripe: { env: STRIPE_ENV, fetchImpl } },
+  );
+}
 
 async function beginTeam10Upgrade(
   organizationId: string,
@@ -61,21 +78,52 @@ async function beginTeam10Upgrade(
   return upgrade;
 }
 
+function finishTeam10Upgrade(
+  organizationId: string,
+  upgrade: Awaited<ReturnType<typeof beginTeam10Upgrade>>,
+  now?: Date,
+) {
+  return runFinishStripePlanUpgradeWorkflow(db, {
+    leaseId: upgrade.leaseId,
+    ...(now ? { now } : {}),
+    organizationId,
+    paidPeriodEndsAt: upgrade.paidPeriodEndsAt,
+    paidPeriodStartsAt: upgrade.paidPeriodStartsAt,
+    plan: TEAM_10,
+    priceId: "price_team_10",
+    subscriptionId: upgrade.subscriptionId,
+  });
+}
+
+function bindExtendedPeriod(
+  organizationId: string,
+  priceId: string,
+  seatQuantity: number,
+) {
+  return runBindOrganizationStripeSeatsWorkflow(db, {
+    billingPeriodEndsAt: new Date(PERIOD_END.getTime() + 7 * 86_400_000),
+    billingPeriodStartsAt: PERIOD_START,
+    customerId: "cus_plan",
+    organizationId,
+    priceId,
+    seatQuantity,
+    subscriptionId: `sub_${organizationId}`,
+    subscriptionItemId: `si_${organizationId}`,
+  });
+}
+
 test("every plan change waits while Stripe has renewed into a period not yet bound", async () => {
   const { change, organizationId, stripe } = await subscribedOrganization({
     seatCount: 5,
   });
   // Stripe already renewed (the fake reports the current period), but the
   // renewal's webhooks have not arrived: the bound period is the last one.
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({
-      billingPeriodEndsAt: PERIOD_START,
-      billingPeriodStartsAt: new Date(
-        PERIOD_START.getTime() - 30 * 24 * 60 * 60 * 1_000,
-      ),
-    })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateStripeSeatsRow(organizationId, {
+    billingPeriodEndsAt: PERIOD_START,
+    billingPeriodStartsAt: new Date(
+      PERIOD_START.getTime() - 30 * 24 * 60 * 60 * 1_000,
+    ),
+  });
   const fake = stripe();
 
   // An upgrade would be charged from, and a downgrade scheduled against,
@@ -100,16 +148,7 @@ test("a paid upgrade bound by a webhook before it is recorded renews at its plan
     itemSeatCount: 10,
     seatCount: 5,
   });
-  await runBindOrganizationStripeSeatsWorkflow(db, {
-    billingPeriodEndsAt: new Date(PERIOD_END.getTime() + 7 * 86_400_000),
-    billingPeriodStartsAt: PERIOD_START,
-    customerId: "cus_plan",
-    organizationId,
-    priceId: "price_team_10",
-    seatQuantity: 10,
-    subscriptionId: `sub_${organizationId}`,
-    subscriptionItemId: `si_${organizationId}`,
-  });
+  await bindExtendedPeriod(organizationId, "price_team_10", 10);
 
   // The worker keeps the Team 10 Price rather than restoring Team 5.
   expect(await readState(organizationId)).toMatchObject({
@@ -128,17 +167,16 @@ test("every plan change waits while billing still tracks the previous period", a
     itemSeatCount: 1,
     seatCount: 5,
   });
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: PERIOD_START,
-      currentPeriodStartsAt: new Date(PERIOD_START.getTime() - 30 * 86_400_000),
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ appliedPaidCapacity: 1, desiredRenewalQuantity: 1 })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateOrganizationBillingRow(organizationId, {
+    currentPeriodEndsAt: PERIOD_START,
+    currentPeriodStartsAt: new Date(
+      PERIOD_START.getTime() - 30 * 24 * 60 * 60 * 1_000,
+    ),
+  });
+  await updateStripeSeatsRow(organizationId, {
+    appliedPaidCapacity: 1,
+    desiredRenewalQuantity: 1,
+  });
   const fake = stripe();
 
   // Team 10 would be charged from the Team 5 capacity of the old period.
@@ -176,19 +214,10 @@ test("the worker voids the open invoice an interrupted declined upgrade left", a
   const { organizationId, stripe } = await subscribedOrganization({
     seatCount: 5,
   });
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ nextAttemptAt: new Date("2020-01-01T00:00:00.000Z") })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateStripeSeatsRow(organizationId, { nextAttemptAt: LAPSED_AT });
   const fake = stripe(false, true);
 
-  expect(
-    await runStripeSeatSynchronization(
-      getDefaultApiServiceRuntime(),
-      { limit: 1 },
-      { stripe: { env: STRIPE_ENV, fetchImpl: fake.fetchImpl } },
-    ),
-  ).toMatchObject({ synced: 1 });
+  expect(await syncOneStripeSeat(fake.fetchImpl)).toMatchObject({ synced: 1 });
   expect(fake.voids).toEqual(["in_upgrade"]);
   expect(await readState(organizationId)).toMatchObject({
     billing: { seatCount: 5 },
@@ -229,16 +258,7 @@ test("a stalled upgrade fences newer choices until it settles", async () => {
 
   // The paid upgrade then finishes, still holding the row, so it records
   // both its capacity and its plan.
-  await runFinishStripePlanUpgradeWorkflow(db, {
-    leaseId: upgrade.leaseId,
-    now: later(7),
-    organizationId,
-    paidPeriodEndsAt: upgrade.paidPeriodEndsAt,
-    paidPeriodStartsAt: upgrade.paidPeriodStartsAt,
-    plan: TEAM_10,
-    priceId: "price_team_10",
-    subscriptionId: upgrade.subscriptionId,
-  });
+  await finishTeam10Upgrade(organizationId, upgrade, later(7));
   expect(await readState(organizationId)).toMatchObject({
     billing: { seatCount: 10 },
     seats: {
@@ -257,23 +277,12 @@ test("an upgrade finishing after a renewal grants nothing to the new period", as
   const upgrade = await beginTeam10Upgrade(organizationId, admin.userId);
   // Before the request finished, the renewal was bound: its invoice already
   // charged whatever the subscription renews at.
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({
-      billingPeriodEndsAt: new Date(PERIOD_END.getTime() + 30 * 86_400_000),
-      billingPeriodStartsAt: PERIOD_END,
-    })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-
-  await runFinishStripePlanUpgradeWorkflow(db, {
-    leaseId: upgrade.leaseId,
-    organizationId,
-    paidPeriodEndsAt: upgrade.paidPeriodEndsAt,
-    paidPeriodStartsAt: upgrade.paidPeriodStartsAt,
-    plan: TEAM_10,
-    priceId: "price_team_10",
-    subscriptionId: upgrade.subscriptionId,
+  await updateStripeSeatsRow(organizationId, {
+    billingPeriodEndsAt: new Date(PERIOD_END.getTime() + 30 * 86_400_000),
+    billingPeriodStartsAt: PERIOD_END,
   });
+
+  await finishTeam10Upgrade(organizationId, upgrade);
 
   expect(await readState(organizationId)).toMatchObject({
     billing: { seatCount: 5 },
@@ -288,24 +297,13 @@ test("an upgrade finishing after a RevenueCat renewal grants nothing to it", asy
   const upgrade = await beginTeam10Upgrade(organizationId, admin.userId);
   // RevenueCat delivered the renewal into a smaller scheduled plan before
   // Stripe's webhooks bound it: the seat row still holds the paid period.
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: new Date(PERIOD_END.getTime() + 30 * 86_400_000),
-      currentPeriodStartsAt: PERIOD_END,
-      seatCount: 1,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-
-  await runFinishStripePlanUpgradeWorkflow(db, {
-    leaseId: upgrade.leaseId,
-    organizationId,
-    paidPeriodEndsAt: upgrade.paidPeriodEndsAt,
-    paidPeriodStartsAt: upgrade.paidPeriodStartsAt,
-    plan: TEAM_10,
-    priceId: "price_team_10",
-    subscriptionId: upgrade.subscriptionId,
+  await updateOrganizationBillingRow(organizationId, {
+    currentPeriodEndsAt: new Date(PERIOD_END.getTime() + 30 * 86_400_000),
+    currentPeriodStartsAt: PERIOD_END,
+    seatCount: 1,
   });
+
+  await finishTeam10Upgrade(organizationId, upgrade);
 
   expect(await readState(organizationId)).toMatchObject({
     billing: { seatCount: 1 },
@@ -322,19 +320,14 @@ test("a paid upgrade whose request never finished is granted by the seat-sync wo
   });
   await beginTeam10Upgrade(organizationId, admin.userId);
   // Long ago, so its lapsed lease is the worker's next due row.
-  const lapsed = new Date("2020-01-01T00:00:00.000Z");
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ leaseExpiresAt: lapsed, nextAttemptAt: lapsed })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateStripeSeatsRow(organizationId, {
+    leaseExpiresAt: LAPSED_AT,
+    nextAttemptAt: LAPSED_AT,
+  });
 
-  expect(
-    await runStripeSeatSynchronization(
-      getDefaultApiServiceRuntime(),
-      { limit: 1 },
-      { stripe: { env: STRIPE_ENV, fetchImpl: stripe().fetchImpl } },
-    ),
-  ).toMatchObject({ synced: 1 });
+  expect(await syncOneStripeSeat(stripe().fetchImpl)).toMatchObject({
+    synced: 1,
+  });
   expect(await readState(organizationId)).toMatchObject({
     billing: { seatCount: 10 },
     seats: { appliedPaidCapacity: 10, priceId: "price_team_10" },
@@ -356,10 +349,9 @@ async function recoverUpgradeWhile(
     seatCount: 5,
   });
   const { organizationId } = subscribed;
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ nextAttemptAt: new Date("2000-01-01T00:00:00.000Z") })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateStripeSeatsRow(organizationId, {
+    nextAttemptAt: new Date("2000-01-01T00:00:00.000Z"),
+  });
   const claim = await claimOrganizationStripeSeatSync(db, new Date());
   if (claim?.organizationId !== organizationId) {
     throw new Error("expected this organization's claim");
@@ -383,10 +375,7 @@ test("a renewal choice waits while the worker recovers an upgrade", async () => 
   const { change, organizationId } = await recoverUpgradeWhile(
     async ({ change, organizationId }) => {
       // The interrupted upgrade settled; the admin then tries Team 5.
-      await db
-        .update(organizationBilling)
-        .set({ seatCount: 10 })
-        .where(eq(organizationBilling.organizationId, organizationId));
+      await updateOrganizationBillingRow(organizationId, { seatCount: 10 });
       await expect(change("price_team_5", undefined, 10)).rejects.toMatchObject(
         { code: "billing_plan_change_unavailable" },
       );
@@ -428,20 +417,13 @@ test("an upgrade that never reached Stripe keeps the scheduled smaller plan", as
     seatCount: 5,
   });
   await beginTeam10Upgrade(organizationId, admin.userId);
-  const lapsed = new Date("2020-01-01T00:00:00.000Z");
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ leaseExpiresAt: lapsed, nextAttemptAt: lapsed })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateStripeSeatsRow(organizationId, {
+    leaseExpiresAt: LAPSED_AT,
+    nextAttemptAt: LAPSED_AT,
+  });
   const fake = stripe();
 
-  expect(
-    await runStripeSeatSynchronization(
-      getDefaultApiServiceRuntime(),
-      { limit: 1 },
-      { stripe: { env: STRIPE_ENV, fetchImpl: fake.fetchImpl } },
-    ),
-  ).toMatchObject({ synced: 1 });
+  expect(await syncOneStripeSeat(fake.fetchImpl)).toMatchObject({ synced: 1 });
   expect(fake.writes).toEqual([]);
   expect(await readState(organizationId)).toMatchObject({
     billing: { seatCount: 5 },
@@ -458,18 +440,9 @@ test("extending the paid period keeps its capacity after a scheduled downgrade",
 
   // Same subscription and start, a later end, and the bound Price already
   // the scheduled Solo plan's.
-  expect(
-    await runBindOrganizationStripeSeatsWorkflow(db, {
-      billingPeriodEndsAt: new Date(PERIOD_END.getTime() + 7 * 86_400_000),
-      billingPeriodStartsAt: PERIOD_START,
-      customerId: "cus_plan",
-      organizationId,
-      priceId: "price_sync",
-      seatQuantity: 1,
-      subscriptionId: `sub_${organizationId}`,
-      subscriptionItemId: `si_${organizationId}`,
-    }),
-  ).toEqual({ status: "accepted" });
+  expect(await bindExtendedPeriod(organizationId, "price_sync", 1)).toEqual({
+    status: "accepted",
+  });
 
   expect(await readState(organizationId)).toMatchObject({
     seats: { appliedPaidCapacity: 5, desiredRenewalQuantity: 1 },
