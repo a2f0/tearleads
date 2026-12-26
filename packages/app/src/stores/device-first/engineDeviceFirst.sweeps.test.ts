@@ -147,9 +147,15 @@ async function openSweeps(
 
 const listsFolders = (
   confirmRootChildListing: boolean,
+  clearPrincipalPolicyCaches?: boolean,
 ): EngineClientCommand => ({
   method: "syncRefreshRootLane",
-  options: { confirmRootChildListing },
+  options: {
+    ...(clearPrincipalPolicyCaches !== undefined
+      ? { clearPrincipalPolicyCaches }
+      : {}),
+    confirmRootChildListing,
+  },
 });
 const listsDocuments: readonly EngineClientCommand[] = [
   { containerId: PLANS, method: "syncNow" },
@@ -182,7 +188,7 @@ test("Rebuild Sync State does what Refresh does, then syncs every document the d
   ]);
   await reconciler.reconcileNow();
   const [first, ...rest] = commands();
-  expect(first).toEqual(listsFolders(true));
+  expect(first).toEqual(listsFolders(true, true));
   expect(byFolder(rest.slice(0, 2))).toEqual([...listsDocuments]);
   expect(byFolder(rest.slice(2))).toEqual(
     byFolder(

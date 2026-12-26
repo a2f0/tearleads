@@ -275,6 +275,7 @@ fn sync_service_lifecycle_credentials_events_and_reset() -> TestRes<()> {
             confirm_root_child_listing: true,
             include_active_root_child_lane: false,
             organization_id: None,
+            clear_principal_policy_caches: false,
         },
     )?;
     let _: SyncRequestDocumentSyncResponse = h.call(

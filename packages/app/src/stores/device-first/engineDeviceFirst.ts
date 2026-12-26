@@ -188,12 +188,16 @@ async function runAwaitedEngineRefresh(
   client: EngineClient,
   containerStore: EngineContainerStore,
   options?: {
+    readonly clearPrincipalPolicyCaches?: boolean | undefined;
     readonly confirmRootChildListing?: boolean | undefined;
     readonly crawlDocuments?: boolean | undefined;
     readonly signal?: AbortSignal | undefined;
   },
 ): Promise<void> {
   const confirmed = await runEngineRefreshRootLane(client, {
+    ...(options?.clearPrincipalPolicyCaches !== undefined
+      ? { clearPrincipalPolicyCaches: options.clearPrincipalPolicyCaches }
+      : {}),
     ...(options?.confirmRootChildListing !== undefined
       ? { confirmRootChildListing: options.confirmRootChildListing }
       : {}),
@@ -217,10 +221,12 @@ async function runAwaitedEngineRefresh(
 }
 
 /**
- * What Rebuild Sync State adds to Refresh: asks to sync every document this
- * device lists, so it also finds an update that no listing reported. That
- * leaves out organization profiles and the documents that name folders, which
- * only a listing has read. Like Refresh, it does not wait for the answers.
+ * What Rebuild Sync State adds to Refresh: clears derived principal policy and
+ * history caches (preserving checkpoints) before listing the root lane, then
+ * asks to sync every document this device lists so it also finds an update that
+ * no listing reported. That leaves out organization profiles and the documents
+ * that name folders, which only a listing has read. Like Refresh, it does not
+ * wait for the answers.
  */
 async function revalidateEngineHeldDocuments(
   client: EngineClient,
@@ -264,6 +270,7 @@ function createEngineReconciliationService(
       }),
     reconcileNow: async (options) => {
       await runAwaitedEngineRefresh(client, containerStore, {
+        clearPrincipalPolicyCaches: true,
         confirmRootChildListing: true,
         crawlDocuments: true,
         signal: options?.signal,

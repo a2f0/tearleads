@@ -8,6 +8,7 @@ use tearleads_client::repos::container_roles::{
     list_claimed_child_roles, list_container_role_claims,
 };
 use tearleads_client::repos::containers::{get_container, list_all_containers};
+use tearleads_client::repos::principal_history::clear_principal_policy_caches;
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
@@ -386,6 +387,7 @@ impl WasmSyncRuntime {
         confirm_root_child_listing: bool,
         include_active_root_child_lane: bool,
         organization_id: Option<&str>,
+        clear_policy_caches: bool,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
         self.engine
             .ensure_active()
@@ -395,6 +397,18 @@ impl WasmSyncRuntime {
                 "sync_not_authenticated",
                 "syncRefreshRootLane requires an authenticated sync session".to_owned(),
             ));
+        }
+        if clear_policy_caches {
+            let mut storage = HostStoragePort::new(host);
+            let cleared_groups = clear_principal_policy_caches(&mut storage, organization_id)
+                .map_err(crate::cmd_errors::repo_err)?;
+            self.engine.held_citations_mut().directories.clear();
+            if let Some(executor) = self.executor.as_mut() {
+                match cleared_groups {
+                    None => executor.clear_group_policies(),
+                    Some(group_ids) => executor.remove_group_policies(&group_ids),
+                }
+            }
         }
         self.engine.request_container_crawl(None);
         let (effective_confirm, effective_include, effective_org) = match &self.root_listing_refresh

@@ -23,8 +23,9 @@ pub use super::principal_history_types::{
     PrincipalKeyEnvelopeArchiveRow,
 };
 pub use super::principal_key_archive::{
-    clear_org_principal_history_and_archive, find_newest_archived_envelopes_by_fingerprint,
-    select_key_envelope_candidates_for_fingerprint, upsert_principal_key_envelope_archive,
+    clear_org_principal_history_and_archive, clear_principal_policy_caches,
+    find_newest_archived_envelopes_by_fingerprint, select_key_envelope_candidates_for_fingerprint,
+    upsert_principal_key_envelope_archive,
 };
 use super::{
     RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,

@@ -1,0 +1,231 @@
+//! Tests that `SyncRefreshRootLane` clears derived principal policy/history
+//! SQLite caches and live in-memory group policies / cited directories when
+//! `clear_principal_policy_caches` is set, while preserving checkpoints and
+//! all other security anchors.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use serde_json::json;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_engine::sync::mutations::author::GroupPrincipalPolicyRef;
+use tearleads_proto::engine::v1::{SyncRefreshRootLaneRequest, SyncRefreshRootLaneResponse};
+
+use crate::host_bridge::HostStoragePort;
+use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
+use crate::tests_proto_dispatch::ProtoHarness;
+
+const ORG_B: &str = "88888888-8888-4888-8888-888888888888";
+const GROUP_A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const GROUP_B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+const DERIVED_TABLES: [&str; 7] = [
+    "principal_history_entries",
+    "principal_history_nodes",
+    "principal_history_prefixes",
+    "principal_history_stages",
+    "principal_key_envelope_archive",
+    "principal_policy_bundles",
+    "principal_policy_bundle_references",
+];
+
+fn make_group_ref(id: &str) -> GroupPrincipalPolicyRef {
+    GroupPrincipalPolicyRef {
+        principal_id: id.to_owned(),
+        version: 2,
+        key_epoch: 1,
+        state_hash: "c".repeat(64),
+        key_fingerprint: format!("fp-{id}"),
+        encapsulation_public_key_b64: "AAAA".to_owned(),
+        member_user_ids: Vec::new(),
+        member_identities: tearleads_core::canonical::StringMap::new(),
+        historical_heads: Vec::new(),
+    }
+}
+
+fn exec_sql(engine: &ProtoHarness, sql: &str) {
+    let mut storage = HostStoragePort::new(&engine.host);
+    let _ = storage
+        .exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+}
+
+fn count_rows(engine: &ProtoHarness, table: &str) -> i64 {
+    let mut storage = HostStoragePort::new(&engine.host);
+    let res = storage
+        .exec(&SqlQuery {
+            sql: format!(r#"SELECT COUNT(*) AS n FROM "{table}""#),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    match res.rows[0].columns.get("n") {
+        Some(SqlValue::Integer(n)) => *n,
+        _ => -1,
+    }
+}
+
+fn seed_org_policy_caches(engine: &ProtoHarness, org: &str, grp: &str) {
+    exec_sql(
+        engine,
+        &format!(
+            r#"INSERT INTO "principal_policy_checkpoints"
+                 (principal_type, principal_id, organization_id, version, state_hash, updated_at)
+               VALUES
+                 ('organization', '{org}', '{org}', 4, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2026-04-01T00:00:00.000Z'),
+                 ('group', '{grp}', '{org}', 2, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', '2026-04-01T00:00:00.000Z')"#
+        ),
+    );
+    for (kind, id) in [("organization", org), ("group", grp)] {
+        exec_sql(
+            engine,
+            &format!(
+                r#"INSERT INTO "principal_policy_bundles"
+                     (principal_type, principal_id, state_hash, is_current, identity_bundle_format,
+                      current_state_json, current_payload_json, current_projection_json,
+                      current_grants_json, current_member_envelopes_json, previous_states_json, updated_at)
+                   VALUES ('{kind}', '{id}', 'sh-{id}', 1, 1, '{{}}', '{{}}', '[]', '[]', '[]', '[]', '2026-04-01T00:00:00.000Z')"#
+            ),
+        );
+        exec_sql(
+            engine,
+            &format!(
+                r#"INSERT INTO "principal_policy_bundle_references"
+                     (principal_type, principal_id, version, state_hash, key_epoch, key_fingerprint, bundle_version, bundle_state_hash)
+                   VALUES ('{kind}', '{id}', 1, 'sh-{id}', 1, 'fp-{id}', 1, 'sh-{id}')"#
+            ),
+        );
+    }
+    for sql in [
+        format!(
+            r#"INSERT INTO "principal_history_entries"
+                 (scope_id, organization_id, leaf_hash, identity_bundle_format, entry_json)
+               VALUES ('s-{org}', '{org}', 'leaf-{org}', 1, '{{}}')"#
+        ),
+        format!(
+            r#"INSERT INTO "principal_history_nodes"
+                 (scope_id, organization_id, hash, reference_count, managed, left_hash, right_hash)
+               VALUES ('s-{org}', '{org}', 'node-{org}', 1, 1, 'l', 'r')"#
+        ),
+        format!(
+            r#"INSERT INTO "principal_history_prefixes"
+                 (scope_id, organization_id, version, identity_bundle_format, head_json, current_json, progress, root_hash)
+               VALUES ('s-{org}', '{org}', 1, 1, '{{}}', '{{}}', 'p-{org}', 'node-{org}')"#
+        ),
+        format!(
+            r#"INSERT INTO "principal_history_stages"
+                 (id, organization_id, scope_id, identity_bundle_format, current_json, after_version, complete, touched_at, progress, root_hash)
+               VALUES ('stg-{org}', '{org}', 's-{org}', 1, '{{}}', 1, 1, 100, 'sp-{org}', NULL)"#
+        ),
+        format!(
+            r#"INSERT INTO "principal_key_envelope_archive"
+                 (organization_id, principal_type, principal_id, key_fingerprint, version, envelopes_json)
+               VALUES ('{org}', 'group', '{grp}', 'fp-{grp}', 1, '[]')"#
+        ),
+    ] {
+        exec_sql(engine, &sql);
+    }
+}
+
+fn seed_orphan_and_anchors(engine: &ProtoHarness) {
+    for sql in [
+        r#"INSERT INTO "principal_policy_bundles"
+             (principal_type, principal_id, state_hash, is_current, identity_bundle_format,
+              current_state_json, current_payload_json, current_projection_json,
+              current_grants_json, current_member_envelopes_json, previous_states_json, updated_at)
+           VALUES ('group', 'orphan-grp', 'sh-orphan', 1, 1, '{}', '{}', '[]', '[]', '[]', '[]', '2026-04-01T00:00:00.000Z')"#
+            .to_owned(),
+        format!(
+            r#"INSERT INTO "principal_grant_retirements" (organization_id, container_id, principal_id, policy_state_hash)
+               VALUES ('{ORG_ID}', 'ctr-ret', '{GROUP_A}', 'sh-ret')"#
+        ),
+        format!(
+            r#"INSERT INTO "principal_mutation_journal" (scope_id, organization_id, identity_bundle_format, serialized_request, signature)
+               VALUES ('scope-mut', '{ORG_ID}', 1, '{{}}', 'sig')"#
+        ),
+        format!(
+            r#"INSERT INTO "organization_founders" (organization_id, user_id, signing_key_fingerprint, genesis_state_hash)
+               VALUES ('{ORG_ID}', 'u-founder', 'fp-founder', 'gh-founder')"#
+        ),
+    ] {
+        exec_sql(engine, &sql);
+    }
+}
+
+fn call_proto_refresh(engine: &mut ProtoHarness, org: Option<&str>, clear: bool) {
+    let req = SyncRefreshRootLaneRequest {
+        confirm_root_child_listing: true,
+        include_active_root_child_lane: false,
+        organization_id: org.map(str::to_owned),
+        clear_principal_policy_caches: clear,
+    };
+    let _: SyncRefreshRootLaneResponse = engine
+        .call(
+            "tearleads.engine.v1.EngineSyncService/SyncRefreshRootLane",
+            &req,
+        )
+        .unwrap();
+}
+
+#[test]
+fn sync_refresh_root_lane_clears_policy_caches_and_preserves_checkpoints() {
+    let (host, state, _actor) = setup_authed_engine(true);
+    let mut engine = ProtoHarness { host, state };
+    seed_org_policy_caches(&engine, ORG_ID, GROUP_A);
+    seed_org_policy_caches(&engine, ORG_B, GROUP_B);
+    seed_orphan_and_anchors(&engine);
+
+    {
+        let sync = engine.state.sync.as_mut().unwrap();
+        let exec = sync.executor.as_mut().unwrap();
+        exec.merge_group_policy(make_group_ref(GROUP_A));
+        exec.merge_group_policy(make_group_ref(GROUP_B));
+        sync.engine
+            .held_citations_mut()
+            .insert_directory_payload("d".repeat(64), json!({ "organizationId": ORG_ID }));
+    }
+
+    // 1. Default `clear_principal_policy_caches: false` preserves all derived and live caches.
+    call_proto_refresh(&mut engine, None, false);
+    assert_eq!(count_rows(&engine, "principal_policy_bundles"), 5);
+    let sync = engine.state.sync.as_ref().unwrap();
+    assert_eq!(sync.executor.as_ref().unwrap().group_policies().len(), 2);
+    assert_eq!(sync.engine.held_citations().directories.len(), 1);
+
+    // 2. Org-scoped clear drops ORG_ID SQLite rows, GROUP_A in memory, and cited directories.
+    call_proto_refresh(&mut engine, Some(ORG_ID), true);
+    assert_eq!(count_rows(&engine, "principal_policy_bundles"), 3);
+    assert_eq!(count_rows(&engine, "principal_history_entries"), 1);
+    let sync = engine.state.sync.as_ref().unwrap();
+    let policies = sync.executor.as_ref().unwrap().group_policies();
+    assert!(!policies.contains_key(GROUP_A));
+    assert!(policies.contains_key(GROUP_B));
+    assert!(sync.engine.held_citations().directories.is_empty());
+    assert_eq!(count_rows(&engine, "principal_policy_checkpoints"), 4);
+
+    // 3. Global Rebuild clear wipes all 7 derived tables (including orphan) + all group policies,
+    // while keeping checkpoints and security anchors untouched.
+    engine
+        .state
+        .sync
+        .as_mut()
+        .unwrap()
+        .engine
+        .held_citations_mut()
+        .insert_directory_payload("e".repeat(64), json!({ "organizationId": ORG_B }));
+    call_proto_refresh(&mut engine, None, true);
+    for table in DERIVED_TABLES {
+        assert_eq!(
+            count_rows(&engine, table),
+            0,
+            "expected {table} to be cleared"
+        );
+    }
+    let sync = engine.state.sync.as_ref().unwrap();
+    assert!(sync.executor.as_ref().unwrap().group_policies().is_empty());
+    assert!(sync.engine.held_citations().directories.is_empty());
+    assert_eq!(count_rows(&engine, "principal_policy_checkpoints"), 4);
+    assert_eq!(count_rows(&engine, "principal_grant_retirements"), 1);
+    assert_eq!(count_rows(&engine, "principal_mutation_journal"), 1);
+    assert_eq!(count_rows(&engine, "organization_founders"), 1);
+}

@@ -9,10 +9,11 @@ lane's watermark, lists the root lane from none, lists the documents of every
 folder the server has from each lane's watermark, and reads each document those
 listings [owe](../document-listing-coverage.md#which-lanes-a-catch-up-lists).
 Rebuild Sync State, a toolbar action while Explorer's Sync Lanes view is open,
-runs Refresh and then asks to sync every document the device lists, which leaves
-out organization profiles and the documents that name folders. It is the one
-on-demand action that reads a document no listing owes, so it finds an update
-that the listings missed. Each read starts after the document's processed
+clears saved principal policy and history caches (preserving checkpoints) before
+running Refresh, and then asks to sync every document the device lists, which
+leaves out organization profiles and the documents that name folders. It is the
+one on-demand action that reads a document no listing owes, so it finds an
+update that the listings missed. Each read starts after the document's processed
 cursor. Documents without queued edits are read together, up to 32 to a request.
 Neither action waits for the document reads it asks for. Warm catch-up pairs the
 watermarked root lane with an unwatermarked `idsOnly: true` root-membership lane
