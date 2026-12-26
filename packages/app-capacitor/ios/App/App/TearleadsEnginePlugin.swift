@@ -26,7 +26,8 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     private let engineDir: URL
     private let legacyBlobsDir: URL
     private let legacySqliteDir: URL
-    private let engineManager: TearleadsNativeEngineManager?
+    private var engineManager: TearleadsNativeEngineManager?
+    private var engineProviderToken: UInt64?
     private let keystore = TearleadsNativeKeystore()
     private let manifestStore: TearleadsNativeManifestStore
 
@@ -42,29 +43,54 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         let legacySqliteDir = rootDir.appendingPathComponent("sqlite", isDirectory: true)
         let keystore = self.keystore
         let manifestStore = TearleadsNativeManifestStore(keyringDir: keyringDir)
-        if let engineBackend = TearleadsNativeDynamicEngineBackend.resolve() {
-            self.engineManager = TearleadsNativeEngineManager(
-                engineDir: engineDir,
-                backend: engineBackend,
-                onWipeSiblingStorage: {
-                    try Self.removeDirectoryIfPresent(legacySqliteDir)
-                    try Self.removeDirectoryIfPresent(legacyBlobsDir)
-                    try manifestStore.wipeAll()
-                    try keystore.wipeAll()
-                }
-            )
-        } else {
-            self.engineManager = nil
-        }
+        let engineBackend = TearleadsNativeDynamicEngineBackend.resolve()
         self.engineDir = engineDir
         self.legacyBlobsDir = legacyBlobsDir
         self.legacySqliteDir = legacySqliteDir
         self.manifestStore = manifestStore
+        var createdManager: TearleadsNativeEngineManager?
         super.init()
+        if let engineBackend {
+            let manager = TearleadsNativeEngineManager(
+                engineDir: engineDir,
+                backend: engineBackend,
+                onWipeSiblingStorage: {
+                    try BackgroundSyncCoordinator.shared.clearForStorageWipe()
+                    try Self.removeDirectoryIfPresent(legacySqliteDir)
+                    try Self.removeDirectoryIfPresent(legacyBlobsDir)
+                    try manifestStore.wipeAll()
+                    try keystore.wipeAll()
+                },
+                onPushEvents: { [weak self] connectionId, payloadJson in
+                    self?.notifyListeners(
+                        "enginePush",
+                        data: [
+                            "connectionId": connectionId,
+                            "payloadJson": payloadJson
+                        ]
+                    )
+                },
+                beginExclusiveVaultAccess: {
+                    try BackgroundSyncCoordinator.shared.acquireForegroundReservation()
+                },
+                endExclusiveVaultAccess: { token in
+                    BackgroundSyncCoordinator.shared.releaseForegroundReservation(token)
+                }
+            )
+            self.engineProviderToken = BackgroundSyncCoordinator.shared.attachEngineProvider(
+                hasOpenPersistentConnection: { manager.hasOpenPersistentConnection() },
+                activePersistentHandles: { manager.activePersistentHandles() }
+            )
+            createdManager = manager
+        }
+        self.engineManager = createdManager
         queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
+        if let token = engineProviderToken {
+            BackgroundSyncCoordinator.shared.detachEngineProvider(token: token)
+        }
         let engine = engineManager
         if DispatchQueue.getSpecific(key: queueKey) != nil {
             engine?.closeAll()
@@ -257,6 +283,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func storageWipe(_ call: CAPPluginCall) {
         runOnQueue(call) { plugin in
+            try BackgroundSyncCoordinator.shared.clearForStorageWipe()
             if let engine = plugin.engineManager {
                 try engine.wipeOwnStorage()
             } else {

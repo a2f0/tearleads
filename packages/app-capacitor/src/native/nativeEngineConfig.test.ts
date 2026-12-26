@@ -12,11 +12,22 @@ function extractDlsymSymbols(source: string): string[] {
     .filter((name): name is string => name !== undefined);
 }
 
-test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () => {
-  const [project, bridgeController, plugin, nativeCheck] = await Promise.all([
+test("iOS registers, compiles, and tests TearleadsEngine and BackgroundSync plugins", async () => {
+  const [
+    project,
+    bridgeController,
+    appDelegate,
+    infoPlist,
+    plugin,
+    bgPlugin,
+    nativeCheck,
+  ] = await Promise.all([
     read("ios/App/App.xcodeproj/project.pbxproj"),
     read("ios/App/App/BridgeViewController.swift"),
+    read("ios/App/App/AppDelegate.swift"),
+    read("ios/App/App/Info.plist"),
     read("ios/App/App/TearleadsEnginePlugin.swift"),
+    read("ios/App/App/BackgroundSyncPlugin.swift"),
     read("../../scripts/checks/testNativePurchaseBridge.sh"),
   ]);
 
@@ -27,6 +38,12 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
     "TearleadsNativeEngineManager.swift",
     "TearleadsNativeKeystore.swift",
     "TearleadsNativeManifestStore.swift",
+    "TearleadsPrivateFileIO.swift",
+    "BackgroundSyncState.swift",
+    "BackgroundSyncStore.swift",
+    "BackgroundSyncHeadlessRunner.swift",
+    "BackgroundSyncCoordinator.swift",
+    "BackgroundSyncPlugin.swift",
   ]) {
     expect(project).toMatch(
       new RegExp(
@@ -36,25 +53,38 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
   }
   expect(project).not.toContain("TearleadsNativeBlobStore.swift");
   expect(project).not.toContain("TearleadsNativeSqliteManager.swift");
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsEngineProtoWire.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineBackend.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeKeystore.swift;",
-  );
-  expect(project).toContain(
-    "path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeManifestStore.swift;",
-  );
+  for (const spmFile of [
+    "TearleadsEngineProtoWire.swift",
+    "TearleadsNativeEngineBackend.swift",
+    "TearleadsNativeEngineManager.swift",
+    "TearleadsNativeKeystore.swift",
+    "TearleadsNativeManifestStore.swift",
+    "TearleadsPrivateFileIO.swift",
+    "BackgroundSyncState.swift",
+    "BackgroundSyncStore.swift",
+    "BackgroundSyncHeadlessRunner.swift",
+  ]) {
+    expect(project).toContain(
+      `path = ../TearleadsEngineState/Sources/TearleadsEngineState/${spmFile};`,
+    );
+  }
   expect(bridgeController).toContain(
     "bridge?.registerPluginInstance(TearleadsEnginePlugin())",
   );
+  expect(bridgeController).toContain(
+    "bridge?.registerPluginInstance(BackgroundSyncPlugin())",
+  );
+  expect(appDelegate).toContain(
+    "BackgroundSyncCoordinator.shared.registerBackgroundTasks()",
+  );
+  expect(infoPlist).toMatch(
+    /<key>UIBackgroundModes<\/key>\s*<array>[\s\S]*<string>audio<\/string>[\s\S]*<string>fetch<\/string>[\s\S]*<string>processing<\/string>[\s\S]*<\/array>/,
+  );
+  expect(infoPlist).toMatch(
+    /<key>BGTaskSchedulerPermittedIdentifiers<\/key>\s*<array>[\s\S]*\$\(PRODUCT_BUNDLE_IDENTIFIER\)\.bg-sync\.refresh[\s\S]*\$\(PRODUCT_BUNDLE_IDENTIFIER\)\.bg-sync\.processing[\s\S]*<\/array>/,
+  );
   expect(plugin).toContain('let jsName = "TearleadsEngine"');
+  expect(bgPlugin).toContain('let jsName = "BackgroundSync"');
   expect(nativeCheck).toContain(
     "swift test --package-path ios/App/TearleadsEngineState",
   );
@@ -90,7 +120,7 @@ test("iOS Xcode project wires conditional XCFramework linking without dead-strip
   )?.[1];
   const rubySymbols = (rubySymbolsBlock ?? "").trim().split(/\s+/).sort();
 
-  expect(swiftSymbols.length).toBe(6);
+  expect(swiftSymbols.length).toBe(10);
   expect(ldflagsSymbols).toEqual(swiftSymbols);
   expect(rubySymbols).toEqual(swiftSymbols);
 });

@@ -6,6 +6,7 @@ final class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(SubscriptionManagementPlugin())
         bridge?.registerPluginInstance(PasswordKeychainPlugin())
         bridge?.registerPluginInstance(BackgroundAudioPlugin())
+        bridge?.registerPluginInstance(BackgroundSyncPlugin())
         bridge?.registerPluginInstance(TearleadsEnginePlugin())
     }
 }

@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import TearleadsEngineState
 
-private final class StubKeychainStore: TearleadsKeychainStore {
+final class StubKeychainStore: TearleadsKeychainStore {
     var entries: [String: Data] = [:]
     var addCount = 0
     var simulateDuplicateRaceOnce = false
