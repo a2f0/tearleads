@@ -9,10 +9,26 @@ import {
   transitionEngineOpenIdentityState,
 } from "./engineOpenIdentityMachine";
 
-type IdentityKeysView = Pick<
+export type IdentityKeysView = Pick<
   Tearleads["identity"],
   "encapsulationKeyPair" | "signingFingerprint" | "signingKeyPair"
 >;
+
+export interface OpenRootIdentityBinding {
+  readonly identity: IdentityKeysView;
+  readonly isCurrent: () => boolean;
+}
+
+export function captureOpenRootIdentityBinding(
+  tearleads: Tearleads,
+): OpenRootIdentityBinding {
+  const identity = tearleads.identity.snapshot ?? tearleads.identity;
+  return {
+    identity,
+    isCurrent: () =>
+      (tearleads.identity.snapshot ?? tearleads.identity) === identity,
+  };
+}
 
 interface OpenIdentityTracker {
   nextRequestId: number;
@@ -266,7 +282,8 @@ export async function closeEngineRootIdentityIfOpen(
   }
 }
 
-// Keep in sync with `resolve_open_root_identity` and `verify_root_matches_public_keys`
+// Keep in sync with `resolve_open_root_identity`,
+// `verify_root_matches_signing_public_key`, and `verify_root_matches_public_keys`
 // in `packages/core/crates/tearleads-engine-wasm/src/proto_remote_auth_shared.rs`.
 const STALE_OPEN_ROOT_IDENTITY_PATTERN =
   /open root identity (?:is required|does not match)/i;
@@ -336,6 +353,49 @@ export function runWithOptionalEngineRootIdentity<T>(
         },
         mayStart: isCurrent,
       }),
+    isCurrent,
+  );
+}
+
+/**
+ * Runs a direct engine command (such as `syncInstallCredentials`) that relies
+ * on the open root identity when `usesRoot` is true: checks `isCurrent()`,
+ * opens root keys before dispatching, and retries once if another client
+ * sharing the same engine dropped or replaced the open root identity.
+ */
+export function runDirectWithOptionalEngineRootIdentity<T>(
+  client: EngineClient,
+  openRoot: OpenRootIdentityBinding | undefined,
+  usesRoot: boolean,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (!usesRoot || !openRoot) return run();
+  const { identity, isCurrent } = openRoot;
+  return retryOnceOnStaleEngineRootIdentity(
+    client,
+    async () => {
+      if (!isCurrent()) {
+        throw new Error(
+          "Identity changed before open root identity command started.",
+        );
+      }
+      const opened = await ensureEngineRootIdentity(
+        client,
+        identity,
+        isCurrent,
+      );
+      if (!isCurrent()) {
+        throw new Error(
+          "Identity changed before open root identity command started.",
+        );
+      }
+      if (!opened) {
+        throw new Error(
+          "Open root identity keys are unavailable for engine command.",
+        );
+      }
+      return run();
+    },
     isCurrent,
   );
 }

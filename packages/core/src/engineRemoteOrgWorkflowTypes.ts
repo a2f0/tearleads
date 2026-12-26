@@ -43,7 +43,7 @@ export interface EngineRemotePrincipalSignerInput {
   readonly userId: string;
   readonly deviceId: string;
   readonly signingPublicKeyBase64: string;
-  readonly signingSecretKeyBase64: string;
+  readonly rootSigningKeyFingerprint: string;
 }
 
 interface EngineRemoteProvisionOrganizationBase {

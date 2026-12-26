@@ -102,6 +102,8 @@ fn full_credentials_request(
             fx.group_epoch_id.clone(),
             fx.group_sk.clone(),
         )]),
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
     });
     req.user_targets = vec![SyncUserEncryptionTarget {
         user_id: "alice".to_owned(),
@@ -152,6 +154,8 @@ fn sync_install_credentials_exercises_caller_keys_group_policies_enrolled_signer
         use_enrolled_device_signer: false,
         signer_public_key: Some(sign_pub.clone()),
         signer_secret_key: Some(sign_secret.clone()),
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
     };
 
     // Empty member_user_ids must be rejected in both top-level policy and historical_heads.
@@ -205,6 +209,8 @@ fn sync_install_credentials_exercises_caller_keys_group_policies_enrolled_signer
         use_enrolled_device_signer: true,
         signer_public_key: None,
         signer_secret_key: None,
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
     };
     let enrolled_req = full_credentials_request(
         &fx,
@@ -266,6 +272,8 @@ fn credentials_that_are_sent_for_want_of_others_replace_none() -> TestRes<()> {
             use_enrolled_device_signer: false,
             signer_public_key: Some(public_key.clone()),
             signer_secret_key: Some(secret_key.clone()),
+            use_open_root_identity: false,
+            root_signing_key_fingerprint: None,
         };
         let members = || vec!["alice".to_owned()];
         let mut request =

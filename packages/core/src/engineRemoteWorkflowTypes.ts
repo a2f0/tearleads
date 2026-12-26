@@ -41,8 +41,19 @@ export interface EngineRemoteEnrolledAuthorInput {
   readonly useEnrolledDeviceSigner: true;
 }
 
+/** Open root identity held in the worker via `EngineIdentityService/OpenIdentity`. */
+export interface EngineRemoteOpenRootAuthorInput {
+  readonly organizationId: string;
+  readonly signerUserId: string;
+  readonly signerDeviceId: string;
+  readonly rootSigningKeyFingerprint: string;
+  readonly useOpenRootIdentity: true;
+}
+
 export type EngineRemoteAuthorInput =
-  EngineRemoteContainerMutationAuthorInput | EngineRemoteEnrolledAuthorInput;
+  | EngineRemoteContainerMutationAuthorInput
+  | EngineRemoteEnrolledAuthorInput
+  | EngineRemoteOpenRootAuthorInput;
 
 /** Who signs a change of a folder, and whose access it is about. */
 interface EngineRemoteFolderAccessInput {

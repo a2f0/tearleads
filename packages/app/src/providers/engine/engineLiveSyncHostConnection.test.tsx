@@ -32,6 +32,7 @@ async function waitForStarted(
   await waitFor(() =>
     expect(methodsOf(dispatched)).toEqual([
       "syncStart",
+      "openIdentity",
       "syncInstallCredentials",
     ]),
   );

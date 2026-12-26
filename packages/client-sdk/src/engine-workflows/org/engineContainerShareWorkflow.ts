@@ -1,6 +1,8 @@
 import type { ContainerContentsStoreRuntime } from "../../client";
 import type { EngineClient } from "../../engine";
+import { runWithOptionalEngineRootIdentity } from "../auth/engineOpenIdentity";
 import {
+  authorUsesOpenRootIdentity,
   installMissingSyncCredentials,
   resolveCanonicalApiOrigin,
 } from "../engineLiveSyncCredentials";
@@ -38,17 +40,32 @@ export async function runEngineShareContainerWithUser(
   const { author } = ctx.credentials;
   const organizationId =
     input.runtime.auth.organizationId ?? author.organizationId;
-  await installMissingSyncCredentials(client, {
-    ...ctx.credentials,
-    author: { ...author, organizationId },
-  });
-  const answer = await runEngineRemoteContainerMutation(client, {
-    accessLevel,
-    author,
-    containerId,
-    operation: "share",
-    subjectId: userId,
-  });
+  await installMissingSyncCredentials(
+    client,
+    {
+      ...ctx.credentials,
+      author: { ...author, organizationId },
+    },
+    ctx.openRoot,
+  );
+  const answer = await runWithOptionalEngineRootIdentity(
+    client,
+    ctx.openRoot.identity,
+    authorUsesOpenRootIdentity(author),
+    ctx.openRoot.isCurrent,
+    (hooks) =>
+      runEngineRemoteContainerMutation(
+        client,
+        {
+          accessLevel,
+          author,
+          containerId,
+          operation: "share",
+          subjectId: userId,
+        },
+        hooks,
+      ),
+  );
   throwUnlessVouchedFor(answer, userId);
   const isShared =
     readRecordField(answer, "outcome") === "already_so" ||
@@ -73,13 +90,17 @@ export async function runEngineShareContainerWithGroup(
   if (!ctx || !identityTrustDomain) return false;
   const { callerUserId: userId, signer } = ctx;
   const { author } = ctx.credentials;
-  await installMissingSyncCredentials(client, {
-    ...ctx.credentials,
-    author: {
-      ...author,
-      organizationId: input.runtime.auth.organizationId ?? organizationId,
+  await installMissingSyncCredentials(
+    client,
+    {
+      ...ctx.credentials,
+      author: {
+        ...author,
+        organizationId: input.runtime.auth.organizationId ?? organizationId,
+      },
     },
-  });
+    ctx.openRoot,
+  );
   const scope = policyJournalScopeOf(signer, {
     identityTrustDomain,
     organizationId,
@@ -97,6 +118,7 @@ export async function runEngineShareContainerWithGroup(
       scope,
     },
     "The folder could not be shared with the group",
+    ctx.openRoot,
   );
   if (shared && !shared.readModelApplied) {
     await readOrganizationAgain(client, scope);

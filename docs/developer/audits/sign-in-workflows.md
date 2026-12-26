@@ -20,13 +20,13 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 - For a root-key identity (package version 1), sign-in, registration, device
   management (`listDevices`, `renameDevice`, `updateDeviceDescriptor`,
   `removeDevice`, `approveDevicePairing`), two-factor (`twoFactorSetup`,
-  `twoFactorEnable`), and `flushPersonalOrgRotation` now install the root keys
-  into the engine once via `EngineIdentityService/OpenIdentity` and name
-  `rootSigningKeyFingerprint` on each call; only sync credentials and
-  organization signer calls still carry root keys per call until PR 4 of step 9
-  moves them. A device-backed identity (version 2) has only root public keys on
-  the page. Device keys stay in the engine, except while a new device is being
-  paired.
+  `twoFactorEnable`), `flushPersonalOrgRotation`, sync credentials
+  (`syncInstallCredentials`), and organization/container changes install the
+  root keys into the engine once via `EngineIdentityService/OpenIdentity` and
+  name `rootSigningKeyFingerprint` on each call instead of carrying root secret
+  keys per call. A device-backed identity (version 2) has only root public keys
+  on the page. Device keys stay in the engine, except while a new device is
+  being paired.
 - The audit found [four gaps](#gaps). Two came with the move to the engine: after
   a device is removed, the app no longer rotates the keys that device still
   holds, except in one attempt right after the removal, and an install without
@@ -51,16 +51,13 @@ open engine: on the leader tab, the page keeps its live key arrays while the
 protobuf encoder copies and zeroes the secret bytes and transfers a `rawProto`
 frame that the worker zeroes after dispatch (on a follower tab, `crossTab.forward`
 posts the `openIdentity` command over `BroadcastChannel`, whose structured-cloned
-copies across listening tabs cannot be zeroed); the remaining rows below still go
-in as base64 strings, which JavaScript cannot zero afterwards, until the rest of
-step 9 removes them.
+copies across listening tabs cannot be zeroed); `recoverWithSeedPhrase` still
+sends the user's seed phrase as a string during account recovery.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |
-| Both root key pairs (bytes) | `openIdentity`, once per open engine before `register`, `login`, `listDevices`, `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`, `twoFactorSetup`, `twoFactorEnable`, or `flushPersonalOrgRotation`, which then name `rootSigningKeyFingerprint` | `ensureEngineRootIdentity` ([`engineOpenIdentity.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineOpenIdentity.ts)) |
+| Both root key pairs (bytes) | `openIdentity`, once per open engine before `register`, `login`, `listDevices`, `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`, `twoFactorSetup`, `twoFactorEnable`, `flushPersonalOrgRotation`, `syncInstallCredentials`, or root-signed organization/container operations, which then name `rootSigningKeyFingerprint` | `ensureEngineRootIdentity` ([`engineOpenIdentity.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineOpenIdentity.ts)) |
 | Seed phrase | `recoverWithSeedPhrase` | `recoverEngineWithSeedPhrase` (`enginePairingAndDevices.ts`) |
-| Root signing key | Outside the two folders: `syncInstallCredentials` while the install is not enrolled (the engine refuses it after a removal), and organization changes always | `resolveSignerMaterial` ([`engineLiveSyncCredentials.ts:89`](../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)) |
-| Root recovery key | Outside the two folders: `syncInstallCredentials` and organization changes, whenever the identity holds it | `resolveEncryptionSecretKeys` (`engineLiveSyncCredentials.ts:128`) |
 
 These do come back to the page: the session token, the remembered two-factor
 token, recovery codes, the authenticator secret, and the pairing token with its
@@ -296,17 +293,19 @@ changing too.
    [repeats that](../client-sdk/runtime-behavior.md#key-rotation-after-a-removed-device)
    after a failed or unanswered removal, a restart, or a newer user key epoch.
    The page keeps only the outcome. Changes the shared files.
-9. **Keep root keys in the worker.** The service from step 7 holds them for the
-   open identity (`OpenIdentity` / `CloseIdentity` on `EngineIdentityService`),
-   and calls name that identity instead of carrying keys. One PR each for
-   registration and sign-in (done: `root_keys` removed from
-   `RemoteAuthWorkflowRequest`), for devices (done: `unwrap_secret_key` and
-   `RemoteDeviceActor.root_keys` removed), for two-factor (done:
-   `signing_secret_key` removed, completing removal of all three from
-   `RemoteAuthWorkflowRequest`), and for the credentials that sync and
-   organization changes send. The last one stops filling `signer_secret_key` and
-   `user_secret_keys_by_fingerprint` in `sync.proto` from the page. Changes the
-   shared files and `engine-workflows/org`.
+9. **Keep root keys in the worker.** Done. The service from step 7 holds them
+   for the open identity (`OpenIdentity` / `CloseIdentity` on
+   `EngineIdentityService`), and calls name that identity instead of carrying
+   keys. Shipped in four PRs: registration and sign-in (`root_keys` removed from
+   `RemoteAuthWorkflowRequest`), devices (`unwrap_secret_key` and
+   `RemoteDeviceActor.root_keys` removed), two-factor (`signing_secret_key`
+   removed, completing removal of all three from `RemoteAuthWorkflowRequest`),
+   and sync credentials plus organization/container signers
+   (`RemotePrincipalSigner.signing_secret_key` removed; `SyncAuthorCredentials`
+   and `SyncCallerUnwrapKeys` resolve root signing and recovery keys from the
+   open root identity instead of filling `signer_secret_key` or
+   `user_secret_keys_by_fingerprint` from the page). Changes the shared files
+   and `engine-workflows/org`.
 
 ### What frees the unlock paths
 

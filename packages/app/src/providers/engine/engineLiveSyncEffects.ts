@@ -7,20 +7,25 @@ import type {
 } from "@tearleads/client-sdk/engine-workflows";
 import {
   buildSyncCredentialsPayload,
+  credentialsUsesOpenRootIdentity,
   type EngineLiveSyncSessionTarget,
   enqueueClientWorkflow,
+  ensureEngineRootIdentity,
   isDeviceRemovedError,
   isLiveSyncRetryPending,
   type LiveSyncSigner,
+  resolveLiveSyncCallerKeys,
+  retryOnceOnStaleEngineRootIdentity,
   runEngineSyncStart,
   transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
 import type { MutableRefObject } from "react";
 import type { HostConnectionEvent } from "../../host/AppHostConfig";
+import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 
 export interface LiveSyncRunnerRefs {
   readonly activeClientRef: MutableRefObject<EngineClient | null>;
-  readonly encryptionKeysRef: MutableRefObject<ReadonlyArray<Uint8Array>>;
+  readonly cryptoRef: MutableRefObject<RuntimeSnapshot["crypto"] | null>;
   readonly logErrorRef: MutableRefObject<
     (message: string | Error, cause?: unknown) => void
   >;
@@ -32,6 +37,7 @@ export interface LiveSyncRunnerRefs {
     typeof setTimeout
   > | null>;
   readonly signerRef: MutableRefObject<LiveSyncSigner | null>;
+  readonly signingFingerprintRef: MutableRefObject<string | null>;
   /** The session last asked for, before `suspendedRef` is applied. */
   readonly sessionTargetRef: MutableRefObject<EngineLiveSyncSessionTarget | null>;
   readonly stateRef: MutableRefObject<EngineLiveSyncState>;
@@ -132,6 +138,70 @@ async function runStartEffect(
   }
 }
 
+async function ensureLiveSyncOpenRootIdentity(
+  client: EngineClient,
+  capturedCrypto: RuntimeSnapshot["crypto"] | null,
+  capturedSigningFp: string | null,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  if (!capturedCrypto) {
+    throw new Error(
+      "Open root identity keys are unavailable for sync credentials.",
+    );
+  }
+  const opened = await ensureEngineRootIdentity(
+    client,
+    {
+      encapsulationKeyPair: capturedCrypto.encapsulationKeyPair ?? null,
+      signingFingerprint:
+        capturedCrypto.signingFingerprint ?? capturedSigningFp,
+      signingKeyPair: capturedCrypto.signingKeyPair ?? null,
+    },
+    isCurrent,
+  );
+  if (!isCurrent()) return false;
+  if (!opened) {
+    throw new Error(
+      "Open root identity keys are unavailable for sync credentials.",
+    );
+  }
+  return true;
+}
+
+async function dispatchSyncInstallCredentials(input: {
+  readonly capturedCrypto: RuntimeSnapshot["crypto"] | null;
+  readonly capturedSigningFp: string | null;
+  readonly client: EngineClient;
+  readonly credentials: Awaited<ReturnType<typeof buildSyncCredentialsPayload>>;
+  readonly isCurrent: () => boolean;
+}): Promise<void> {
+  const { capturedCrypto, capturedSigningFp, client, credentials, isCurrent } =
+    input;
+  const usesOpenRoot = credentialsUsesOpenRootIdentity(credentials);
+  const dispatchInstall = async () => {
+    if (!isCurrent()) return;
+    if (usesOpenRoot) {
+      const ready = await ensureLiveSyncOpenRootIdentity(
+        client,
+        capturedCrypto,
+        capturedSigningFp,
+        isCurrent,
+      );
+      if (!ready) return;
+    }
+    await client.dispatch({ credentials, method: "syncInstallCredentials" });
+  };
+  if (usesOpenRoot) {
+    await retryOnceOnStaleEngineRootIdentity(
+      client,
+      dispatchInstall,
+      isCurrent,
+    );
+  } else {
+    await dispatchInstall();
+  }
+}
+
 async function runInstallCredentialsEffect(
   client: EngineClient,
   effect: Extract<
@@ -141,6 +211,8 @@ async function runInstallCredentialsEffect(
   refs: LiveSyncRunnerRefs,
 ): Promise<void> {
   const currentSigner = refs.signerRef.current;
+  const capturedCrypto = refs.cryptoRef.current;
+  const capturedSigningFp = refs.signingFingerprintRef.current;
   const credsFp = effect.target.credentialsFingerprint;
   if (
     !currentSigner ||
@@ -149,18 +221,33 @@ async function runInstallCredentialsEffect(
   ) {
     return;
   }
+  const isCurrent = () =>
+    isRunnerActiveFor(refs, client, effect.generation) &&
+    refs.cryptoRef.current === capturedCrypto;
   try {
+    const callerKeys = resolveLiveSyncCallerKeys(
+      capturedCrypto,
+      capturedSigningFp,
+    );
     const credentials = await buildSyncCredentialsPayload({
-      encryptionKeys: refs.encryptionKeysRef.current,
+      encryptionKeys: callerKeys.extraEncryptionKeys,
+      openRootSigningFingerprint: callerKeys.openRootSigningFingerprint,
       organizationId: effect.target.organizationId,
       signer: currentSigner,
       userId: effect.target.userId,
     });
-    if (!isRunnerActiveFor(refs, client, effect.generation)) {
+    if (!isCurrent()) return;
+    await dispatchSyncInstallCredentials({
+      capturedCrypto,
+      capturedSigningFp,
+      client,
+      credentials,
+      isCurrent,
+    });
+  } catch (error: unknown) {
+    if (!isCurrent()) {
       return;
     }
-    await client.dispatch({ credentials, method: "syncInstallCredentials" });
-  } catch (error: unknown) {
     logNonTeardownSyncError(
       refs,
       "Failed to install Rust engine sync credentials",

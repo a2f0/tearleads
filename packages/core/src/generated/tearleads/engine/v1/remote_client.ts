@@ -36,6 +36,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("author.organization id", request?.author?.organizationId);
       assertWellFormedString("author.signer user id", request?.author?.signerUserId);
       assertWellFormedString("author.signer device id", request?.author?.signerDeviceId);
+      assertWellFormedString("author.root signing key fingerprint", request?.author?.rootSigningKeyFingerprint);
       assertWellFormedString("container id", request?.containerId);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("access level", request?.accessLevel);
@@ -122,6 +123,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       }
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
+      assertWellFormedString("signer.root signing key fingerprint", request?.signer?.rootSigningKeyFingerprint);
       assertWellFormedString("profile document id", request?.profileDocumentId);
       assertWellFormedString("principal type", request?.principalType);
       assertWellFormedString("principal id", request?.principalId);
@@ -142,6 +144,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
       assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
       assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
+      assertWellFormedString("group commit.author.root signing key fingerprint", request?.groupCommit?.author?.rootSigningKeyFingerprint);
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);
@@ -218,6 +221,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("author.organization id", request?.author?.organizationId);
       assertWellFormedString("author.signer user id", request?.author?.signerUserId);
       assertWellFormedString("author.signer device id", request?.author?.signerDeviceId);
+      assertWellFormedString("author.root signing key fingerprint", request?.author?.rootSigningKeyFingerprint);
       assertWellFormedString("container id", request?.containerId);
       assertWellFormedString("subject id", request?.subjectId);
       assertWellFormedString("access level", request?.accessLevel);
@@ -304,6 +308,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       }
       assertWellFormedString("signer.user id", request?.signer?.userId);
       assertWellFormedString("signer.device id", request?.signer?.deviceId);
+      assertWellFormedString("signer.root signing key fingerprint", request?.signer?.rootSigningKeyFingerprint);
       assertWellFormedString("profile document id", request?.profileDocumentId);
       assertWellFormedString("principal type", request?.principalType);
       assertWellFormedString("principal id", request?.principalId);
@@ -324,6 +329,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("group commit.author.organization id", request?.groupCommit?.author?.organizationId);
       assertWellFormedString("group commit.author.signer user id", request?.groupCommit?.author?.signerUserId);
       assertWellFormedString("group commit.author.signer device id", request?.groupCommit?.author?.signerDeviceId);
+      assertWellFormedString("group commit.author.root signing key fingerprint", request?.groupCommit?.author?.rootSigningKeyFingerprint);
       assertWellFormedString("group commit.user id", request?.groupCommit?.userId);
       assertWellFormedString("group commit.container id", request?.groupCommit?.containerId);
       assertWellFormedString("group commit.access level", request?.groupCommit?.accessLevel);

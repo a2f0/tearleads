@@ -62,7 +62,11 @@ test("credentials that the engine could not take are sent again", async () => {
   );
   expect(refused).toHaveLength(2);
   await settle();
-  expect(sentCommands).toHaveLength(2);
+  expect(sentCommands.map(({ method }) => method)).toEqual([
+    "syncStart",
+    "openIdentity",
+    "syncInstallCredentials",
+  ]);
   expect(removedReports()).toBe(0);
 });
 

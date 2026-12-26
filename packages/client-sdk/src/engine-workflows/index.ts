@@ -63,7 +63,13 @@ export {
   verifyEngineIdentityLink,
 } from "./auth/engineIdentityLinks";
 export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
-export { ensureEngineRootIdentity } from "./auth/engineOpenIdentity";
+export {
+  captureOpenRootIdentityBinding,
+  ensureEngineRootIdentity,
+  type OpenRootIdentityBinding,
+  retryOnceOnStaleEngineRootIdentity,
+  runDirectWithOptionalEngineRootIdentity,
+} from "./auth/engineOpenIdentity";
 export {
   approveEngineDevicePairing,
   cancelEngineDevicePairing,
@@ -188,17 +194,21 @@ export {
 export { isDeviceRemovedError } from "./engineErrorCode";
 export { runEngineSyncStart } from "./engineForegroundWork";
 export {
+  authorUsesOpenRootIdentity,
   buildLiveSyncTarget,
   buildSyncCredentialsPayload,
   computeCredentialsFingerprint,
+  credentialsUsesOpenRootIdentity,
   type EngineLiveSyncSessionTarget,
+  installMissingSyncCredentials,
   type LiveSyncSigner,
+  type OpenRootSigner,
   resolveCanonicalApiOrigin,
   resolveEncryptionSecretKeys,
+  resolveLiveSyncCallerKeys,
   resolveLiveSyncSigner,
+  resolveOpenRootSigner,
   resolveSignerDeviceId,
-  resolveSignerMaterial,
-  type SignerMaterial,
   type SyncInstallCredentialsPayload,
 } from "./engineLiveSyncCredentials";
 export {

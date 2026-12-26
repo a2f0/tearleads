@@ -179,7 +179,7 @@ fn decode_leave_org(
         }
     } else {
         LeaveOrgPayload::Sign {
-            signer: decode_principal_signer_proto(req.signer.as_ref())?,
+            signer: decode_principal_signer_proto(req.signer.as_ref(), open_root_identity)?,
         }
     };
     Ok(OrgWorkflowSpec::LeaveOrganization {
@@ -360,7 +360,9 @@ pub(crate) fn decode_remote_org_workflow_request(
         | RemoteOrgWorkflowOperation::AddUserToGroup
         | RemoteOrgWorkflowOperation::RemoveUserFromGroup
         | RemoteOrgWorkflowOperation::SetGrant
-        | RemoteOrgWorkflowOperation::RevokeGrant => decode_group_commit(req, op)?,
+        | RemoteOrgWorkflowOperation::RevokeGrant => {
+            decode_group_commit(req, op, open_root_identity)?
+        }
         RemoteOrgWorkflowOperation::UpdateOrgProfile => OrgWorkflowSpec::UpdateOrgProfile {
             organization_id: org_id()?,
             profile_document_id: decode_profile_document_id_update(req)?,
