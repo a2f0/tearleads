@@ -401,6 +401,14 @@ fn try_ask_root_with_key(
     )
 }
 
+fn offline_local_root(host: &NativeCallbackHost, actor: &LiveActor) -> Option<String> {
+    let own_pk =
+        tearleads_core::keying::base64::encode_canonical_base64(&actor.author.signer_public_key);
+    try_ask_root_with_key(host, &own_pk)
+        .unwrap()
+        .local_root_container_id
+}
+
 /// Restoring an older pre-replacement backup onto a device that has already
 /// replaced its personal organization preserves `superseded_container_bindings`
 /// so the replaced root is never revived offline.
@@ -422,14 +430,7 @@ fn restoring_an_older_backup_does_not_revive_a_replaced_personal_root() {
 
     pre_replacement_backup.restore_onto(&host);
     assert_eq!(root_without_a_session(&host), None);
-    let own_pk =
-        tearleads_core::keying::base64::encode_canonical_base64(&actor.author.signer_public_key);
-    assert_eq!(
-        try_ask_root_with_key(&host, &own_pk)
-            .unwrap()
-            .local_root_container_id,
-        None
-    );
+    assert_eq!(offline_local_root(&host, &actor), None);
 }
 
 /// `find_known_root` falls back to `personal_root_proofs` only when the owner
@@ -469,14 +470,7 @@ fn find_known_root_uses_proof_only_with_self_pin_not_observed() {
     )
     .unwrap();
     let _ = store_root_proof(&mismatch, ORG_ID, ROOT_ID, &actor);
-    let own_pk =
-        tearleads_core::keying::base64::encode_canonical_base64(&actor.author.signer_public_key);
-    assert_eq!(
-        try_ask_root_with_key(&mismatch, &own_pk)
-            .unwrap()
-            .local_root_container_id,
-        None
-    );
+    assert_eq!(offline_local_root(&mismatch, &actor), None);
 }
 
 /// `get_organization_root_core` rejects malformed or wrong-length `root_signing_public_key`.

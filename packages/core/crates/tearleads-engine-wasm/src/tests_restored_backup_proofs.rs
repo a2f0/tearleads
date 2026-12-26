@@ -18,38 +18,26 @@ use tearleads_client::repos::verified_manifests::{
 };
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
-use tearleads_proto::engine::v1::{GetOrganizationRootRequest, GetOrganizationRootResponse};
 
 use super::{
     BOB, BOBS_ORG, BOBS_ROOT, BackupFile, CLUB, CLUB_ROOT, NOW, ORG_ID, ROOT_ID, SHARED, USER_ID,
     ask_root, build_container_fixture, device_with_root, empty_new_device, folders, hold_club,
-    hold_root, projection_batch, replay_answer, root_without_a_session, selected_root, sign_in,
-    start_authed_engine, store_root_proof, verified_root,
+    hold_root, offline_local_root, projection_batch, replay_answer, root_without_a_session,
+    selected_root, sign_in, start_authed_engine, store_root_proof, verified_root,
 };
-use crate::commands_session_root::get_organization_root_core;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::test_host::NativeCallbackHost;
 use crate::tests_foreign_doc_create::install_credentials_with_extra_signer;
 use crate::tests_live_sync_fixtures::LiveActor;
 
-const ORIGIN: &str = "https://api.example";
+fn read_proof(host: &NativeCallbackHost) -> Option<PersonalRootProof> {
+    get_personal_root_proof(&mut HostStoragePort::new(host), ORG_ID, ROOT_ID).unwrap()
+}
 
-fn ask_root_with_key(
-    host: &NativeCallbackHost,
-    organization_id: &str,
-    owner: Option<&str>,
-    root_signing_public_key: Option<&str>,
-) -> GetOrganizationRootResponse {
-    get_organization_root_core(
-        host,
-        &GetOrganizationRootRequest {
-            identity_trust_domain: ORIGIN.to_owned(),
-            organization_id: organization_id.to_owned(),
-            owner_user_id: owner.map(str::to_owned),
-            root_signing_public_key: root_signing_public_key.map(str::to_owned),
-        },
-    )
-    .unwrap()
+fn restore_to_fresh_offline_root(src: &NativeCallbackHost, actor: &LiveActor) -> Option<String> {
+    let fresh = empty_new_device();
+    BackupFile::of(src).restore_onto(&fresh);
+    offline_local_root(&fresh, actor)
 }
 
 /// A backup carrying the user's ML-DSA-87-signed root creation statement lets a
@@ -59,27 +47,17 @@ fn a_new_device_verifies_its_personal_root_offline_from_a_signed_backup_proof() 
     let (honest, _, actor) = device_with_root(None);
     sign_in(&honest, &actor);
     assert!(
-        get_personal_root_proof(&mut HostStoragePort::new(&honest), ORG_ID, ROOT_ID)
-            .unwrap()
-            .is_some(),
+        read_proof(&honest).is_some(),
         "verify_organization_root must persist the root-signed creation proof"
     );
 
     let fresh = empty_new_device();
     BackupFile::of(&honest).restore_onto(&fresh);
-
-    let own_pk = encode_canonical_base64(&actor.author.signer_public_key);
     let bob = LiveActor::new(78, BOBS_ORG, BOB, "device-bob");
-    let bob_pk = encode_canonical_base64(&bob.author.signer_public_key);
 
+    assert_eq!(offline_local_root(&fresh, &actor).as_deref(), Some(ROOT_ID));
     assert_eq!(
-        ask_root_with_key(&fresh, "", None, Some(&own_pk))
-            .local_root_container_id
-            .as_deref(),
-        Some(ROOT_ID)
-    );
-    assert_eq!(
-        ask_root_with_key(&fresh, "", None, Some(&bob_pk)).local_root_container_id,
+        offline_local_root(&fresh, &bob),
         None,
         "a different identity's root key must never accept the backup's root"
     );
@@ -113,14 +91,11 @@ fn proof_from_fixture(
 fn a_forged_or_invalid_personal_root_proof_in_a_backup_is_refused() {
     let (honest, _, actor) = device_with_root(Some(ROOT_ID));
     let valid = store_root_proof(&honest, ORG_ID, ROOT_ID, &actor);
-    let own_pk = encode_canonical_base64(&actor.author.signer_public_key);
 
     let restore_and_ask = |mutate: &dyn Fn(&NativeCallbackHost)| -> Option<String> {
         let (src, _, _) = device_with_root(Some(ROOT_ID));
         mutate(&src);
-        let fresh = empty_new_device();
-        BackupFile::of(&src).restore_onto(&fresh);
-        ask_root_with_key(&fresh, "", None, Some(&own_pk)).local_root_container_id
+        restore_to_fresh_offline_root(&src, &actor)
     };
 
     // 1. Tampered ML-DSA-87 signature in event_json (valid canonical length,
@@ -279,7 +254,6 @@ fn restoring_a_backup_clears_false_policies_and_preserves_shared_roots() {
     // nor cached verified_session_roots, while the signed personal root proof works offline.
     let clean = empty_new_device();
     BackupFile::of(&host).restore_onto(&clean);
-    let own_pk = encode_canonical_base64(&actor.author.signer_public_key);
     assert_eq!(
         get_current_principal_policy_bundle(
             &mut HostStoragePort::new(&clean),
@@ -290,12 +264,7 @@ fn restoring_a_backup_clears_false_policies_and_preserves_shared_roots() {
         None
     );
     assert_eq!(ask_root(&clean, CLUB, None).root_container_id, None);
-    assert_eq!(
-        ask_root_with_key(&clean, "", None, Some(&own_pk))
-            .local_root_container_id
-            .as_deref(),
-        Some(ROOT_ID)
-    );
+    assert_eq!(offline_local_root(&clean, &actor).as_deref(), Some(ROOT_ID));
 }
 
 /// Restoring an older proof-less backup or a tampered backup onto a device that
@@ -309,7 +278,7 @@ fn restoring_an_older_or_tampered_backup_preserves_existing_valid_root_proof() {
     let (older, _, _) = device_with_root(None);
     BackupFile::of(&older).restore_onto(&host);
     assert_eq!(
-        get_personal_root_proof(&mut HostStoragePort::new(&host), ORG_ID, ROOT_ID).unwrap(),
+        read_proof(&host),
         Some(valid.clone()),
         "older proof-less backup must not erase an existing valid proof"
     );
@@ -321,7 +290,7 @@ fn restoring_an_older_or_tampered_backup_preserves_existing_valid_root_proof() {
     upsert_personal_root_proof(&mut HostStoragePort::new(&tampered_src), &bad).unwrap();
     BackupFile::of(&tampered_src).restore_onto(&host);
     assert_eq!(
-        get_personal_root_proof(&mut HostStoragePort::new(&host), ORG_ID, ROOT_ID).unwrap(),
+        read_proof(&host),
         Some(valid),
         "tampered file proof must not overwrite a device's own SelfPin-verified proof"
     );
@@ -334,10 +303,7 @@ fn restoring_an_older_or_tampered_backup_preserves_existing_valid_root_proof() {
 fn an_upgraded_install_backfills_its_personal_root_proof_and_restores_offline() {
     // Path 1: Online backfill (no stored manifests -> one VerifyOrganizationRoot read).
     let (upgraded, _, actor) = device_with_root(Some(ROOT_ID));
-    assert_eq!(
-        get_personal_root_proof(&mut HostStoragePort::new(&upgraded), ORG_ID, ROOT_ID).unwrap(),
-        None
-    );
+    assert_eq!(read_proof(&upgraded), None);
     let mut state = start_authed_engine(&upgraded, &actor, true);
     assert_eq!(
         selected_root(&upgraded, &state),
@@ -352,9 +318,7 @@ fn an_upgraded_install_backfills_its_personal_root_proof_and_restores_offline() 
         &projection_batch(ORG_ID, &[&root]),
     );
     assert!(
-        get_personal_root_proof(&mut HostStoragePort::new(&upgraded), ORG_ID, ROOT_ID)
-            .unwrap()
-            .is_some(),
+        read_proof(&upgraded).is_some(),
         "backfill verification must persist personal_root_proofs"
     );
     assert_eq!(
@@ -362,13 +326,8 @@ fn an_upgraded_install_backfills_its_personal_root_proof_and_restores_offline() 
         None,
         "proof backfill runs at most once"
     );
-    let fresh = empty_new_device();
-    BackupFile::of(&upgraded).restore_onto(&fresh);
-    let own_pk = encode_canonical_base64(&actor.author.signer_public_key);
     assert_eq!(
-        ask_root_with_key(&fresh, "", None, Some(&own_pk))
-            .local_root_container_id
-            .as_deref(),
+        restore_to_fresh_offline_root(&upgraded, &actor).as_deref(),
         Some(ROOT_ID)
     );
 
@@ -413,18 +372,9 @@ fn an_upgraded_install_backfills_its_personal_root_proof_and_restores_offline() 
         None,
         "local manifest backfill needs zero network requests"
     );
-    assert!(
-        get_personal_root_proof(&mut HostStoragePort::new(&local_upgrade), ORG_ID, ROOT_ID)
-            .unwrap()
-            .is_some()
-    );
-    let fresh2 = empty_new_device();
-    BackupFile::of(&local_upgrade).restore_onto(&fresh2);
-    let own_pk2 = encode_canonical_base64(&actor2.author.signer_public_key);
+    assert!(read_proof(&local_upgrade).is_some());
     assert_eq!(
-        ask_root_with_key(&fresh2, "", None, Some(&own_pk2))
-            .local_root_container_id
-            .as_deref(),
+        restore_to_fresh_offline_root(&local_upgrade, &actor2).as_deref(),
         Some(ROOT_ID)
     );
 }
@@ -460,10 +410,7 @@ fn backfill_handles_http_500_cooldown_device_signed_root_and_unavailable() {
         &projection_batch(ORG_ID, &[&dev_root]),
     );
     assert_eq!(reply["lastLaneErrors"], json!({}));
-    assert_eq!(
-        get_personal_root_proof(&mut HostStoragePort::new(&dev_host), ORG_ID, ROOT_ID).unwrap(),
-        None
-    );
+    assert_eq!(read_proof(&dev_host), None);
     assert_eq!(selected_root(&dev_host, &state2), None, "must not loop");
 
     // 3. Unavailable backfill (404) settles backfill without blocking select_fold.
