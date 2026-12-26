@@ -155,9 +155,11 @@ fn max_sync_http_body_bytes_grants_blob_cap_only_to_non_json_gets() {
 #[test]
 fn push_event_queue_coalesces_under_backpressure_without_dropping_workflows() {
     let queue = PushEventQueue::new();
-    queue.push(NativePushEvent::PaymentRequired {
-        organization_id: "org-keep".to_owned(),
-    });
+    for _ in 0..(MAX_QUEUED_EVENTS + 32) {
+        queue.push(NativePushEvent::PaymentRequired {
+            organization_id: "org-keep".to_owned(),
+        });
+    }
     queue.push(NativePushEvent::SyncStatus {
         status_proto_base64: "workflow-status".to_owned(),
         preserve_on_coalesce: true,
@@ -175,10 +177,16 @@ fn push_event_queue_coalesces_under_backpressure_without_dropping_workflows() {
     let (drained, closed) = queue.poll(Duration::ZERO);
     assert!(!closed);
     assert!(drained.len() <= MAX_QUEUED_EVENTS);
-    assert!(drained.iter().any(|e| matches!(
-        e,
-        NativePushEvent::PaymentRequired { organization_id } if organization_id == "org-keep"
-    )));
+    assert_eq!(
+        drained
+            .iter()
+            .filter(|e| matches!(
+                e,
+                NativePushEvent::PaymentRequired { organization_id } if organization_id == "org-keep"
+            ))
+            .count(),
+        1
+    );
     assert!(drained.iter().any(|e| matches!(
         e,
         NativePushEvent::SyncStatus { status_proto_base64, preserve_on_coalesce: true }

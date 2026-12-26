@@ -28,6 +28,7 @@ use crate::engine_entry::NativeEngineEntry;
 const LOOP_POLL_MS: u64 = 15;
 const MAX_BG_HTTP_TIMEOUT_MS: u64 = 15_000;
 const MAX_BG_WS_TIMEOUT_MS: u64 = 10_000;
+const MAX_TIMER_DELAY_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
 
 pub(crate) struct ColdStartParams {
     pub(crate) api_origin: String,
@@ -180,10 +181,11 @@ impl ColdStartRunner {
                     self.close_ws_and_bump(code, close_eff.reason.as_deref());
                 }
                 pb::host_effect::Effect::ScheduleTimer(t) => {
-                    self.timers.insert(
-                        t.timer_id,
-                        Instant::now() + Duration::from_millis(t.delay_ms),
-                    );
+                    let clamped = Duration::from_millis(t.delay_ms.min(MAX_TIMER_DELAY_MS));
+                    let deadline = Instant::now()
+                        .checked_add(clamped)
+                        .unwrap_or_else(Instant::now);
+                    self.timers.insert(t.timer_id, deadline);
                 }
                 pb::host_effect::Effect::CancelTimer(t) => {
                     self.timers.remove(&t.timer_id);

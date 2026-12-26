@@ -367,11 +367,11 @@ fn native_http_send_with_max_bytes_supports_delete_body_and_content_length_cap()
             if n == 0 {
                 break;
             }
-            raw.extend_from_slice(&chunk[..n]);
+            raw.extend_from_slice(chunk.get(..n).unwrap_or_default());
             if expected_len.is_none()
                 && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
             {
-                let head = String::from_utf8_lossy(&raw[..pos]);
+                let head = String::from_utf8_lossy(raw.get(..pos).unwrap_or_default());
                 let cl = head
                     .lines()
                     .find_map(|line| {

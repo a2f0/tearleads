@@ -83,7 +83,7 @@ pub(crate) fn spawn_ws_dial(
         (
             next_ws_gen,
             guard.ws_connect_timeout,
-            guard.pinned_origin.clone(),
+            guard.http_port.as_ref().map(|p| p.api_origin().to_owned()),
         )
     };
     state.ws = WsTransportState::Dialing { ws_gen };

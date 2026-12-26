@@ -48,8 +48,11 @@ enum HandleSyncMode {
     },
     /// Headless background sync (`cold_start` or idle `drain`) owns the handle.
     Background { run: ActiveBgRun },
-    /// Handle is closing; waiting for any active background run to exit.
-    Closing { pending_bg: Option<ActiveBgRun> },
+    /// Handle is closing; waiting for any active background run or orphaned driver to exit.
+    Closing {
+        pending_bg: Option<ActiveBgRun>,
+        orphan_driver: Option<Arc<NativeSyncDriver>>,
+    },
     /// Handle is permanently closed; no further sync work may begin.
     Closed,
 }
@@ -150,11 +153,14 @@ impl HandleSyncState {
             }
         );
         if close_requested {
-            *guard = HandleSyncMode::Closing { pending_bg: None };
+            *guard = HandleSyncMode::Closing {
+                pending_bg: None,
+                orphan_driver: new_driver,
+            };
             self.wake.notify_all();
             return Err((
                 "Native engine handle closed during native sync reconfiguration.".to_owned(),
-                new_driver,
+                None,
             ));
         }
         *guard = match new_driver {
@@ -175,7 +181,10 @@ impl HandleSyncState {
             && let HandleSyncMode::Transitioning { close_requested } = *guard
         {
             *guard = if close_requested {
-                HandleSyncMode::Closing { pending_bg: None }
+                HandleSyncMode::Closing {
+                    pending_bg: None,
+                    orphan_driver: None,
+                }
             } else {
                 HandleSyncMode::Idle
             };
@@ -263,6 +272,7 @@ impl HandleSyncState {
                 }
                 | HandleSyncMode::Closing {
                     pending_bg: Some(run),
+                    ..
                 } => Some(run),
                 _ => None,
             };
@@ -287,6 +297,7 @@ impl HandleSyncState {
                 }
                 | HandleSyncMode::Closing {
                     pending_bg: Some(run),
+                    ..
                 } => run.signal_cancel(),
                 _ => {}
             }
@@ -321,11 +332,17 @@ impl HandleSyncState {
                         drain_run: None,
                     }
                 }
-                HandleSyncMode::Closing { pending_bg } => {
+                HandleSyncMode::Closing {
+                    pending_bg,
+                    orphan_driver,
+                } => {
                     if let Some(run) = pending_bg {
                         run.signal_cancel();
                     }
-                    HandleSyncMode::Closing { pending_bg: None }
+                    HandleSyncMode::Closing {
+                        pending_bg: None,
+                        orphan_driver,
+                    }
                 }
                 other => other,
             };
@@ -359,7 +376,10 @@ impl HandleSyncState {
             {
                 HandleSyncMode::Foreground { driver, drain_run } => (Some(driver), drain_run),
                 HandleSyncMode::Background { run } => (None, Some(run)),
-                HandleSyncMode::Closing { pending_bg } => (None, pending_bg),
+                HandleSyncMode::Closing {
+                    pending_bg,
+                    orphan_driver,
+                } => (orphan_driver, pending_bg),
                 HandleSyncMode::Idle
                 | HandleSyncMode::Closed
                 | HandleSyncMode::Transitioning { .. } => (None, None),
@@ -367,12 +387,16 @@ impl HandleSyncState {
             if let Some(ref run) = pending_bg {
                 run.signal_cancel();
             }
-            *guard = HandleSyncMode::Closing { pending_bg };
+            *guard = HandleSyncMode::Closing {
+                pending_bg,
+                orphan_driver: None,
+            };
             self.wake.notify_all();
             while matches!(
                 &*guard,
                 HandleSyncMode::Closing {
-                    pending_bg: Some(_)
+                    pending_bg: Some(_),
+                    ..
                 }
             ) {
                 match self.wake.wait(guard) {

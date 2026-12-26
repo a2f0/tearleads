@@ -165,6 +165,17 @@ impl QueueInner {
         if self.closed {
             return;
         }
+        if let NativePushEvent::PaymentRequired { organization_id } = &event
+            && self.events.iter().any(|existing| {
+                matches!(
+                    existing,
+                    NativePushEvent::PaymentRequired { organization_id: id }
+                        if id == organization_id
+                )
+            })
+        {
+            return;
+        }
         if let NativePushEvent::InvalidateSlices { slice_keys } = &event {
             if slice_keys.is_empty() {
                 return;

@@ -103,7 +103,6 @@ pub(crate) struct DriverShared {
     pub(crate) shutdown: bool,
     pub(crate) http_timeout: Duration,
     pub(crate) ws_connect_timeout: Duration,
-    pub(crate) pinned_origin: Option<String>,
     pub(crate) http_port: Option<Arc<NativeHttpPort>>,
     pub(crate) in_flight_http: BTreeMap<u64, Arc<AtomicBool>>,
     pub(crate) commands: VecDeque<DriverCommand>,
@@ -113,12 +112,9 @@ pub(crate) struct DriverShared {
 
 impl DriverShared {
     pub(crate) fn new(config: &NativeSyncDriverConfig) -> Result<Self, String> {
-        let (pinned_origin, http_port) = match config.api_origin.as_deref() {
-            Some(origin) => {
-                let port = build_http_port(origin, config.http_timeout)?;
-                (Some(origin.to_owned()), Some(port))
-            }
-            None => (None, None),
+        let http_port = match config.api_origin.as_deref() {
+            Some(origin) => Some(build_http_port(origin, config.http_timeout)?),
+            None => None,
         };
         Ok(Self {
             generation: 1,
@@ -126,7 +122,6 @@ impl DriverShared {
             shutdown: false,
             http_timeout: config.http_timeout,
             ws_connect_timeout: config.ws_connect_timeout,
-            pinned_origin,
             http_port,
             in_flight_http: BTreeMap::new(),
             commands: VecDeque::new(),
@@ -234,7 +229,6 @@ impl NativeSyncDriver {
                 && let Ok(mut guard) = self.shared.lock()
                 && !guard.shutdown
             {
-                guard.pinned_origin = None;
                 guard.http_port = None;
                 let _ = guard.bump_generation_and_reset(&self.events);
                 self.wake.notify_all();
@@ -256,27 +250,23 @@ impl NativeSyncDriver {
         }
 
         let mut should_wake = false;
-        if let Ok(mut guard) = self.shared.lock()
-            && !guard.shutdown
         {
+            let Ok(mut guard) = self.shared.lock() else {
+                return None;
+            };
+            if guard.shutdown {
+                return None;
+            }
             match method {
                 "tearleads.engine.v1.EngineSyncService/SyncInit" => {
-                    if let Some(origin) = parse_sync_init_origin(&decoded.payload) {
-                        if let Ok(port) = build_http_port(&origin, guard.http_timeout) {
-                            guard.pinned_origin = Some(origin);
-                            guard.http_port = Some(port);
-                        } else {
-                            guard.pinned_origin = None;
-                            guard.http_port = None;
-                        }
-                    }
+                    guard.http_port = parse_sync_init_origin(&decoded.payload)
+                        .and_then(|origin| build_http_port(&origin, guard.http_timeout).ok());
                     let _ = guard.bump_generation_and_reset(&self.events);
                     should_wake = true;
                 }
                 "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
                     if parse_sync_set_online(&decoded.payload) == Some(false) {
-                        guard.cancel_in_flight_http();
-                        let _ = guard.bump_ws_generation();
+                        let _ = guard.bump_generation_and_reset(&self.events);
                         should_wake = true;
                     }
                 }

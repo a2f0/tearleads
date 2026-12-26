@@ -393,3 +393,48 @@ fn cold_start_installs_credentials_proto_before_stepping() {
     assert_eq!(res["outcome"], "settled");
     close_and_stop(handle, &stop);
 }
+
+#[test]
+#[allow(unsafe_code)]
+fn close_racing_with_enable_native_sync_joins_cleanly() {
+    for _ in 0..8 {
+        let handle = open_seeded_handle();
+        let enabler = thread::spawn(move || enable_native_sync(handle, r#"{"enabled":true}"#));
+        let closer = thread::spawn(move || unsafe { tearleads_native_engine_close(handle) });
+        let _ = enabler.join().unwrap();
+        assert_eq!(closer.join().unwrap(), 0);
+        // Handle must remain closed and wake any subsequent poll immediately.
+        assert_eq!(poll_events(handle, 100)["closed"], Value::Bool(true));
+    }
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn sync_set_online_false_drops_queued_pre_offline_effects() {
+    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
+    let handle = open_seeded_handle();
+    let cfg = json!({ "enabled": true, "apiOrigin": origin }).to_string();
+    assert_eq!(enable_native_sync(handle, &cfg), 0);
+    let _ = sync_init(handle, &origin, "u-offline-q", "d-offline-q");
+    let _ = sync_set_session(handle, "u-offline-q", "tok-offline-q-0123456789");
+    let _ = sync_step(handle);
+    // Immediately mark offline so any queued pre-offline ApplyEffects are dropped.
+    let _: pb::SyncSetOnlineResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncSetOnline",
+        &pb::SyncSetOnlineRequest { online: false },
+    );
+    thread::sleep(Duration::from_millis(120));
+    let status: pb::GetSyncStatusResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
+        &pb::GetSyncStatusRequest {},
+    );
+    let st = status.status.unwrap();
+    assert_eq!(
+        st.realtime_state,
+        i32::from(pb::RealtimeState::Disconnected)
+    );
+    assert!(!st.tree_ready);
+    close_and_stop(handle, &stop);
+}

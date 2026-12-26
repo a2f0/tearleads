@@ -24,6 +24,7 @@ use crate::engine_entry::NativeEngineEntry;
 
 const WS_POLL_INTERVAL_MS: u64 = 15;
 const MAX_IDLE_TIMER_WAIT_MS: u64 = 500;
+const MAX_TIMER_DELAY_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
 
 /// Dispatches one engine sync callback while checking under `entry.instance`
 /// that `shared` is neither shut down nor moved to a newer generation (and, if
@@ -162,10 +163,11 @@ fn execute_effects(
                 let _ = disconnect_ws_and_bump(state, shared, code, close_eff.reason.as_deref());
             }
             pb::host_effect::Effect::ScheduleTimer(t) => {
-                state.timers.insert(
-                    t.timer_id,
-                    Instant::now() + Duration::from_millis(t.delay_ms),
-                );
+                let clamped = Duration::from_millis(t.delay_ms.min(MAX_TIMER_DELAY_MS));
+                let deadline = Instant::now()
+                    .checked_add(clamped)
+                    .unwrap_or_else(Instant::now);
+                state.timers.insert(t.timer_id, deadline);
             }
             pb::host_effect::Effect::CancelTimer(t) => {
                 state.timers.remove(&t.timer_id);
