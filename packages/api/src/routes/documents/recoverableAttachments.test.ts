@@ -1,55 +1,35 @@
 import { expect, mock, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  accessEvents,
   attachmentBindings,
   blobContentKeyEpochs,
   blobContentKeyTargets,
-  blobContentWriteHeaders,
   blobs,
 } from "@tearleads/api-shared/schema";
-import {
-  type AttachmentBindAccessEventBody,
-  CONTENT_RECORD_ENCRYPTION_SUITE,
-  computeAccessEventBodyHash,
-  computeAccessEventHash,
-  computeBlobContentKeyTargetHash,
-  type KeyingCanonicalJson,
-  signAccessEvent,
-  toFingerprint,
-  type UnsignedAccessEvent,
-  type WriteHeader,
-} from "@tearleads/crypto";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import { computeBlobContentKeyTargetHash } from "@tearleads/crypto";
 import { BlobDownloadResponseSchema } from "@tearleads/validators/operation";
-import {
-  isContainerMutationResponse,
-  ListRecoverableDocumentAttachmentsResponseSchema,
-} from "@tearleads/validators/response";
+import { ListRecoverableDocumentAttachmentsResponseSchema } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
+import {
+  insertSignedAttachmentBindEvent,
+  seedAttachedFixtureBlob,
+} from "../../../test/helpers/documents/recoverableAttachmentFixtures";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
-  bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
+  registeredRootDocument,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
+import { shareRoot } from "../../../test/helpers/staleBundleHealKit";
 import { blobObjectChunkToStream } from "../../adapters/blobObjectStore";
 import { requireAuth } from "../../middleware/session";
-import { routeApp } from "../../routeApp";
 import { createDocumentAttachmentsRoute } from "./attachments";
-
-function randomHash(): string {
-  return [...crypto.getRandomValues(new Uint8Array(32))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
 
 async function statusOf(
   route: ReturnType<typeof createDocumentAttachmentsRoute>,
@@ -59,195 +39,18 @@ async function statusOf(
   return (await route.request(path, { headers })).status;
 }
 
-async function insertSignedBindEvent(input: {
-  readonly bindingId: string;
-  readonly blobId: string;
-  readonly documentId: string;
-  readonly documentManifestHash: string;
-  readonly organizationId: string;
-  readonly owner: TestUser;
-  readonly signedAt: string;
-  readonly slotId: string;
-}): Promise<{
-  readonly eventHash: string;
-  readonly signerKeyFingerprint: string;
-}> {
-  const body: AttachmentBindAccessEventBody = {
-    bindingId: input.bindingId,
-    blobId: input.blobId,
-    documentId: input.documentId,
-    documentManifestHash: input.documentManifestHash,
-    eventType: "attachment.bind",
-    expectedBindingId: null,
-    slotId: input.slotId,
-  };
-  const signerKeyFingerprint = await toFingerprint(
-    input.owner.signing.signingPublicKey,
-  );
-  const unsignedEvent: UnsignedAccessEvent = {
-    bodyHash: await computeAccessEventBodyHash(
-      body as unknown as KeyingCanonicalJson,
-    ),
-    dependencyManifestHashes: [input.documentManifestHash],
-    eventId: crypto.randomUUID(),
-    eventType: "attachment.bind",
-    objectId: input.blobId,
-    objectKind: "blob",
-    organizationId: input.organizationId,
-    previousManifestHash: null,
-    signedAt: input.signedAt,
-    signerDeviceId: "test-device",
-    signerKeyFingerprint,
-    signerUserId: input.owner.userId,
-    version: 1,
-  };
-  const signedEvent = await signAccessEvent(
-    unsignedEvent,
-    input.owner.signing.signingPrivateKey,
-  );
-  const eventHash = await computeAccessEventHash(signedEvent);
-  await db.insert(accessEvents).values({
-    ...signedEvent,
-    body: body as unknown as KeyingCanonicalJson,
-    eventHash,
-    signedAt: new Date(signedEvent.signedAt),
-  });
-  return { eventHash, signerKeyFingerprint };
-}
-
-async function seedAttachedBlob(input: {
-  readonly bytes: Uint8Array;
-  readonly documentId: string;
-  readonly documentManifestHash: string;
-  readonly objectBytesByKey: Map<string, Uint8Array>;
-  readonly organizationId: string;
-  readonly owner: TestUser;
-  readonly slotId: string;
-}) {
-  const storageKey = `organizations/${input.organizationId}/blob-stages/${crypto.randomUUID()}`;
-  input.objectBytesByKey.set(storageKey, input.bytes);
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: input.bytes.byteLength,
-      sha256: "b".repeat(64),
-      storageKey,
-    })
-    .returning({ id: blobs.id });
-  if (!blob) throw new Error("Failed to create fixture blob");
-
-  const bindingId = crypto.randomUUID();
-  const { eventHash, signerKeyFingerprint } = await insertSignedBindEvent({
-    bindingId,
-    blobId: blob.id,
-    documentId: input.documentId,
-    documentManifestHash: input.documentManifestHash,
-    organizationId: input.organizationId,
-    owner: input.owner,
-    signedAt: "2026-06-01T00:00:00.000Z",
-    slotId: input.slotId,
-  });
-  await db.insert(attachmentBindings).values({
-    attachmentEventHash: eventHash,
-    blobId: blob.id,
-    documentId: input.documentId,
-    documentManifestHash: input.documentManifestHash,
-    id: bindingId,
-    slotId: input.slotId,
-  });
-
-  const currentTargets = await resolveCurrentBlobKekTargets(blob.id, db);
-  const [epoch] = await db
-    .insert(blobContentKeyEpochs)
-    .values({
-      blobId: blob.id,
-      contentKeyEpoch: 1,
-      targetHash: currentTargets.blobKeyTargetHash,
-    })
-    .returning({ id: blobContentKeyEpochs.id });
-  if (!epoch) throw new Error("Failed to create blob content-key epoch");
-  await db.insert(blobContentKeyTargets).values(
-    currentTargets.targets.map((target) => ({
-      blobContentKeyEpochId: epoch.id,
-      bundleTargetHash: currentTargets.blobKeyTargetHash,
-      ...target,
-      ...contentKeyEnvelopeFixture(
-        "Blob",
-        `wrapped:${target.bindingId}:${target.containerId}`,
-      ),
-    })),
-  );
-  const writeHeader: WriteHeader = {
-    accessManifestHash: currentTargets.blobAccessManifestHash,
-    ciphertextHash: "b".repeat(64),
-    contentKeyEpoch: 1,
-    contentRecordId: blob.id,
-    dependencyManifestHashes: [],
-    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-    metadataHash: "metadata-hash",
-    nonceDomainHash: randomHash(),
-    objectId: blob.id,
-    objectKind: "blob",
-    organizationId: currentTargets.organizationId,
-    signature: "signature",
-    signedAt: "2026-06-01T00:00:00.000Z",
-    targetHash: currentTargets.blobKeyTargetHash,
-    version: 1,
-    writerDeviceId: "test-device",
-    writerKeyFingerprint: signerKeyFingerprint,
-    writerUserId: input.owner.userId,
-  };
-  await db.insert(blobContentWriteHeaders).values({
-    authorization: currentTargets,
-    blobId: blob.id,
-    contentKeyEpoch: 1,
-    contentRecordId: blob.id,
-    header: writeHeader,
-    headerHash: randomHash(),
-    nonceDomainHash: writeHeader.nonceDomainHash,
-    organizationId: currentTargets.organizationId,
-    recordId: blob.id,
-  });
-
-  return { bindingId, blobId: blob.id, storageKey };
-}
-
 test("recoverable detached attachment routes require write access and serve only grace-period detached blobs", async () => {
-  const owner = createTestUser();
-  const reader = createTestUser();
-  const outsider = createTestUser();
-  await registerAndAuthenticate(owner);
-  await registerAndAuthenticate(reader);
-  await registerAndAuthenticate(outsider);
-
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const reader = await registeredUser();
+  const outsider = await registeredUser();
 
   // Grant read-only access to `reader`.
-  const shareRequest = await buildContainerGrantRequest({
+  const shared = await shareRoot({
     accessLevel: "read",
-    parentKekState: null,
-    previous: root.bundle,
-    previousContainerPath: [root.bundle],
-    previousKekState: root.kekState,
+    owner,
     recipient: reader,
-    signer: owner,
+    root,
   });
-  const shareResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      body: JSON.stringify(shareRequest),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-  expect(shareResponse.status).toBe(200);
-  const shared = await shareResponse.json();
-  if (!isContainerMutationResponse(shared)) {
-    throw new Error("Expected container mutation response");
-  }
   const sharedRoot: StoredRootFixture = {
     bundle: await accessManifestFromContainerResponse(shared),
     kekState: await kekStateFromContainerResponse(shared),
@@ -277,7 +80,7 @@ test("recoverable detached attachment routes require write access and serve only
 
   const encryptedBytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
   const seed = (slotId: string, bytes: Uint8Array) =>
-    seedAttachedBlob({
+    seedAttachedFixtureBlob({
       bytes,
       documentId: document.id,
       documentManifestHash: document.manifestHash,
@@ -399,17 +202,14 @@ test("recoverable detached attachment routes require write access and serve only
 });
 
 test("recoverable listing derives blobKekTargets from latest bundle for later deduplicated bindings", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
+  const { created: document, owner, root } = await registeredRootDocument();
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
   const objectBytesByKey = new Map<string, Uint8Array>();
   const runtime = createServiceTestRuntime();
   const route = createDocumentAttachmentsRoute({ requireAuth, runtime });
 
-  const original = await seedAttachedBlob({
+  const original = await seedAttachedFixtureBlob({
     bytes: new Uint8Array([4, 5, 6]),
     documentId: document.id,
     documentManifestHash: document.manifestHash,
@@ -427,7 +227,7 @@ test("recoverable listing derives blobKekTargets from latest bundle for later de
   // whose bindingId is NOT in `writeHeader.authorization.activeBindingIds`, and
   // update the blob's content-key bundle targets to include that later binding.
   const laterBindingId = crypto.randomUUID();
-  const { eventHash: laterEventHash } = await insertSignedBindEvent({
+  const { eventHash: laterEventHash } = await insertSignedAttachmentBindEvent({
     bindingId: laterBindingId,
     blobId: original.blobId,
     documentId: document.id,
