@@ -300,7 +300,8 @@ changing too.
    open identity (`OpenIdentity` / `CloseIdentity` on `EngineIdentityService`),
    and calls name that identity instead of carrying keys. One PR each for
    registration and sign-in (done: `root_keys` removed from
-   `RemoteAuthWorkflowRequest`), for devices, for two-factor, and for the
+   `RemoteAuthWorkflowRequest`), for devices (done: `unwrap_secret_key` and
+   `RemoteDeviceActor.root_keys` removed), for two-factor, and for the
    credentials that sync and organization changes send. The first three end with
    `signing_secret_key`, `unwrap_secret_key` and `root_keys` gone from the auth
    requests. The last one stops filling `signer_secret_key` and

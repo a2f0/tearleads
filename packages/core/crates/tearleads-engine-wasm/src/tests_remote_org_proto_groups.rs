@@ -249,21 +249,14 @@ fn org_decoder_preserves_rotation_fields() {
     assert!(rot.include_all_members);
 
     // Fails closed if open root identity is missing or public keys mismatch.
-    assert_eq!(
-        decode_remote_org_workflow_request(&rot_req, None)
-            .err()
-            .unwrap()
-            .code,
-        ErrorCode::InvalidArgument
-    );
-    rot_req.root_signing_public_key = Some(vec![9; 4]);
-    assert_eq!(
-        decode_remote_org_workflow_request(&rot_req, Some(&open))
-            .err()
-            .unwrap()
-            .code,
-        ErrorCode::InvalidArgument
-    );
+    let mut bad_pub_req = rot_req.clone();
+    bad_pub_req.root_signing_public_key = Some(vec![9; 4]);
+    for (req, held) in [(&rot_req, None), (&bad_pub_req, Some(&open))] {
+        assert!(matches!(
+            decode_remote_org_workflow_request(req, held),
+            Err(err) if err.code == ErrorCode::InvalidArgument
+        ));
+    }
 }
 
 #[test]

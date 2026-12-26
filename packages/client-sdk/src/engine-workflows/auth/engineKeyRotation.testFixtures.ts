@@ -174,12 +174,11 @@ export function cleanUp() {
 }
 
 export function signedIn() {
-  const signingKeyPair = generateSigningKeyPair(new Uint8Array(32).fill(7));
   const tearleads = createEngineRuntimeShell({
     apiBaseUrl: API_BASE_URL,
     identity: {
       encapsulationKeyPair: generateKemSeedAndKeyPair(),
-      signingKeyPair,
+      signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(7)),
     },
     logger: quietLogger,
   });

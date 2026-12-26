@@ -343,11 +343,9 @@ fn list_devices_and_root_actor_enforce_open_root_identity_binding() -> TestResul
     list_root.root_signing_key_fingerprint = Some(opened.signing_fingerprint.clone());
     let mut list_bad_pub = list_root.clone();
     list_bad_pub.signing_public_key = Some(vec![9; 4]);
-    let mut remove_req = tearleads_proto::engine::v1::RemoteAuthWorkflowRequest::default();
+    let mut remove_req = list_device_only;
     remove_req.operation =
         tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RemoveDevice.into();
-    remove_req.user_id = Some("u-1".to_owned());
-    remove_req.signing_public_key = Some(keys.signing_public_key.clone());
     remove_req.recovery_public_key = Some(vec![9; 4]);
     remove_req.target_device_id = Some("d-1".to_owned());
     let mut actor = tearleads_proto::engine::v1::RemoteDeviceActor::default();

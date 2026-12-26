@@ -27,16 +27,29 @@ fn decode_root_device_identity(
     ))
 }
 
-fn decode_device_actor_identity(
+struct DeviceActorTarget {
+    user_id: String,
+    root_signing_public_key: Vec<u8>,
+    root_recovery_public_key: Vec<u8>,
+    actor: OwnedDeviceActor,
+}
+
+fn decode_device_actor_target(
     req: &RemoteAuthWorkflowRequest,
     open_root_identity: Option<&InstalledRootIdentity>,
-) -> Result<(String, Vec<u8>, Vec<u8>, OwnedDeviceActor), EngineProtoError> {
-    let (user_id, root_sig, root_rec) = decode_root_device_identity(req)?;
+) -> Result<DeviceActorTarget, EngineProtoError> {
+    let (user_id, root_signing_public_key, root_recovery_public_key) =
+        decode_root_device_identity(req)?;
     let actor = decode_device_actor(req.actor.as_ref(), open_root_identity)?;
     if let OwnedDeviceActor::Root(ref keys) = actor {
-        verify_root_matches_public_keys(keys, &root_sig, &root_rec)?;
+        verify_root_matches_public_keys(keys, &root_signing_public_key, &root_recovery_public_key)?;
     }
-    Ok((user_id, root_sig, root_rec, actor))
+    Ok(DeviceActorTarget {
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        actor,
+    })
 }
 
 type TwoFactorTail = (
@@ -199,34 +212,17 @@ fn decode_finish_device_pairing(
     })
 }
 
-fn decode_approve_device_pairing(
-    req: &RemoteAuthWorkflowRequest,
-    open_root_identity: Option<&InstalledRootIdentity>,
-) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let (user_id, root_signing_public_key, root_recovery_public_key, actor) =
-        decode_device_actor_identity(req, open_root_identity)?;
-    Ok(AuthWorkflowSpec::ApproveDevicePairing {
-        pairing_id: require_opt_non_empty(req.pairing_id.as_deref(), "pairingId")?.to_owned(),
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        actor,
-        label: opt_string(req.label.as_deref(), "label")?,
-    })
-}
-
 fn decode_device_field_update(
     req: &RemoteAuthWorkflowRequest,
     open_root_identity: Option<&InstalledRootIdentity>,
     update: DeviceFieldUpdate,
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let (user_id, root_signing_public_key, root_recovery_public_key, actor) =
-        decode_device_actor_identity(req, open_root_identity)?;
+    let target = decode_device_actor_target(req, open_root_identity)?;
     Ok(AuthWorkflowSpec::UpdateDeviceField {
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        actor,
+        user_id: target.user_id,
+        root_signing_public_key: target.root_signing_public_key,
+        root_recovery_public_key: target.root_recovery_public_key,
+        actor: target.actor,
         target_device_id: require_opt_non_empty(req.target_device_id.as_deref(), "targetDeviceId")?
             .to_owned(),
         update,
@@ -280,23 +276,6 @@ fn decode_update_device_descriptor(
         return Err(EngineProtoError::invalid_argument("missing 'descriptor'"));
     };
     decode_device_field_update(req, open_root_identity, update)
-}
-
-fn decode_remove_device(
-    req: &RemoteAuthWorkflowRequest,
-    open_root_identity: Option<&InstalledRootIdentity>,
-) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let (user_id, root_signing_public_key, root_recovery_public_key, actor) =
-        decode_device_actor_identity(req, open_root_identity)?;
-    Ok(AuthWorkflowSpec::RemoveDevice {
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        actor,
-        target_device_id: require_opt_non_empty(req.target_device_id.as_deref(), "targetDeviceId")?
-            .to_owned(),
-        organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
-    })
 }
 
 fn decode_two_factor_enable(
@@ -362,7 +341,15 @@ pub(crate) fn decode_remote_auth_workflow_request(
             })
         }
         RemoteAuthWorkflowOperation::ApproveDevicePairing => {
-            decode_approve_device_pairing(req, open_root_identity)
+            let target = decode_device_actor_target(req, open_root_identity)?;
+            Ok(AuthWorkflowSpec::ApproveDevicePairing {
+                pairing_id: pairing_id()?,
+                user_id: target.user_id,
+                root_signing_public_key: target.root_signing_public_key,
+                root_recovery_public_key: target.root_recovery_public_key,
+                actor: target.actor,
+                label: opt_string(req.label.as_deref(), "label")?,
+            })
         }
         RemoteAuthWorkflowOperation::ListDevices => decode_list_devices(req, open_root_identity),
         RemoteAuthWorkflowOperation::RenameDevice => {
@@ -372,7 +359,21 @@ pub(crate) fn decode_remote_auth_workflow_request(
         RemoteAuthWorkflowOperation::UpdateDeviceDescriptor => {
             decode_update_device_descriptor(req, open_root_identity)
         }
-        RemoteAuthWorkflowOperation::RemoveDevice => decode_remove_device(req, open_root_identity),
+        RemoteAuthWorkflowOperation::RemoveDevice => {
+            let target = decode_device_actor_target(req, open_root_identity)?;
+            Ok(AuthWorkflowSpec::RemoveDevice {
+                user_id: target.user_id,
+                root_signing_public_key: target.root_signing_public_key,
+                root_recovery_public_key: target.root_recovery_public_key,
+                actor: target.actor,
+                target_device_id: require_opt_non_empty(
+                    req.target_device_id.as_deref(),
+                    "targetDeviceId",
+                )?
+                .to_owned(),
+                organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
+            })
+        }
         RemoteAuthWorkflowOperation::TwoFactorStatus => Ok(AuthWorkflowSpec::TwoFactorStatus),
         RemoteAuthWorkflowOperation::TwoFactorSetup => {
             let (root_signing_public_key, root_signing_secret_key) =
