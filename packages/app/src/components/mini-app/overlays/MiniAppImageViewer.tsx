@@ -20,7 +20,13 @@ import {
 } from "../../icons/themedIcons";
 import { classNames } from "../../shared/classNames";
 import "./MiniAppImageViewer.css";
+import {
+  isPlainTabKey,
+  MODAL_DIALOG_SELECTOR,
+  trapTabInDialog,
+} from "./modalFocusTrap";
 import { useImageViewerState } from "./useImageViewerState";
+import { hasRegisteredModalDialog } from "./useModalEscapeAndFocusRestore";
 
 const IMAGE_VIEWER_LABELS = {
   close: "Close",
@@ -115,11 +121,39 @@ function ImageViewerChrome(params: {
   );
 }
 
-// Escape closes, and focus moves into the overlay on open and back to whatever
-// opened it on close, so keyboard focus is never dropped to the document body.
+function isTopmostScreenImageViewer(viewer: HTMLElement): boolean {
+  const screenViewers = document.querySelectorAll<HTMLElement>(
+    '.mini-app-image-viewer[aria-modal="true"]:not(.mini-app-image-viewer--pane)',
+  );
+  return screenViewers[screenViewers.length - 1] === viewer;
+}
+
+function shouldTrapImageViewerTab(
+  viewer: HTMLElement,
+  hostKind: ImageViewerHostKind,
+): boolean {
+  if (hostKind === "window") {
+    return false;
+  }
+  const active = document.activeElement;
+  if (viewer.contains(active)) {
+    return true;
+  }
+  if (hostKind !== "screen" || hasRegisteredModalDialog()) {
+    return false;
+  }
+  if (active instanceof Element && active.closest(MODAL_DIALOG_SELECTOR)) {
+    return false;
+  }
+  return isTopmostScreenImageViewer(viewer);
+}
+
+// Escape closes, modal Tab stays trapped inside the viewer, and focus moves
+// into the overlay on open and back to whatever opened it on close, so keyboard
+// focus is never dropped to the document body.
 function useImageViewerDismissal(params: {
   closeButtonRef: RefObject<HTMLButtonElement | null>;
-  host: HTMLElement;
+  host: ImageViewerHost;
   onClose: () => void;
   viewerRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -127,17 +161,22 @@ function useImageViewerDismissal(params: {
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (
-        event.key === "Escape" &&
-        viewerRef.current?.contains(document.activeElement)
-      ) {
+      const viewer = viewerRef.current;
+      if (!viewer || event.defaultPrevented) {
+        return;
+      }
+      if (event.key === "Escape" && viewer.contains(document.activeElement)) {
         event.preventDefault();
         onClose();
+        return;
+      }
+      if (isPlainTabKey(event) && shouldTrapImageViewerTab(viewer, host.kind)) {
+        trapTabInDialog(viewer, event);
       }
     }
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, viewerRef]);
+  }, [host.kind, onClose, viewerRef]);
 
   // A layout effect, and declared before the toolbar suppression below so it runs
   // first: the control that opened this viewer may be a window toolbar action the
@@ -159,9 +198,9 @@ function useImageViewerDismissal(params: {
         previouslyFocused.focus();
         return;
       }
-      host.focus();
+      host.element.focus();
     };
-  }, [closeButtonRef, host]);
+  }, [closeButtonRef, host.element]);
 }
 
 /**
@@ -228,7 +267,7 @@ function ImageViewerSurface(
 
   useImageViewerDismissal({
     closeButtonRef,
-    host: portalHost,
+    host,
     onClose: params.onClose,
     viewerRef,
   });

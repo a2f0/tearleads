@@ -419,3 +419,47 @@ test("a double-tap zooms the point it lands on", () => {
   tap(stage, { pointerId: 1, timeStamp: 120 });
   expect(image.style.transform).toBe("translate(0px, 0px) scale(3)");
 });
+
+test("modal image viewer traps Tab inside enabled toolbar buttons while windowed viewer leaves Tab native", () => {
+  const { view } = renderViewer({ onDownload: () => undefined });
+  const zoomIn = view.getByRole("button", { name: "Zoom in" });
+  const close = view.getByRole("button", { name: "Close" });
+
+  expect(document.activeElement).toBe(close);
+
+  // Tab on Close (last enabled button) wraps to Zoom in (first enabled button, skipping disabled Zoom out).
+  const tabForward = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  document.dispatchEvent(tabForward);
+  expect(tabForward.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(zoomIn);
+
+  // Shift+Tab on Zoom in wraps back to Close.
+  const tabBackward = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+    shiftKey: true,
+  });
+  document.dispatchEvent(tabBackward);
+  expect(tabBackward.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(close);
+
+  // Windowed viewer is non-modal (aria-modal omitted) and must not trap Tab.
+  cleanup();
+  const { overlayHost } = renderWindowedViewer();
+  try {
+    const windowedTab = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key: "Tab",
+    });
+    document.dispatchEvent(windowedTab);
+    expect(windowedTab.defaultPrevented).toBe(false);
+  } finally {
+    overlayHost.remove();
+  }
+});
