@@ -1,42 +1,21 @@
 import { expect, test } from "bun:test";
 import {
   blobByteSourceInputLength,
-  type DocumentAttachmentUpload,
   type DocumentSummary,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import {
+  type CreatedImportStore,
+  createDroppedTestFile,
+  createRecordingImportStoreFactory,
+  runDroppedFileImport,
+} from "../../../test/helpers/explorer-store/droppedFileImportFixtures";
 import { BINARY_FILE_IMPORT_MAX_BYTES } from "../../document-types/importers";
-import { importExplorerDroppedFiles } from "./useExplorerDroppedFileImport";
 
 const TEXT_ENCODER = new TextEncoder();
 
-interface CreatedImportStore {
-  attachments: DocumentAttachmentUpload[];
-  containerId: string;
-  initialDocumentKind: StoredDocumentKind;
-  initialText: string;
-  ready: boolean;
-  localId: string;
-  rows: Array<Record<string, string>>;
-  // Field or row writes after open; the content must open as the birth.
-  followUpWrites: number;
-  structuredFields: Record<string, string | undefined>;
-  syncRequests: number;
-}
-
-function createFile(
-  name: string,
-  content: BlobPart,
-  options: FilePropertyBag = {},
-): File {
-  return new File([content], name, {
-    lastModified: Date.UTC(2026, 4, 29, 12, 0, 0),
-    ...options,
-  });
-}
-
 function createFailingTextFile(name: string, error: Error): File {
-  const file = createFile(name, "x", { type: "text/plain" });
+  const file = createDroppedTestFile(name, "x", { type: "text/plain" });
   Object.defineProperty(file, "text", {
     value: async () => {
       throw error;
@@ -51,7 +30,7 @@ function createOversizedFile(input: {
   size: number;
   type: string;
 }): File {
-  const file = createFile(input.name, "", { type: input.type });
+  const file = createDroppedTestFile(input.name, "", { type: input.type });
   Object.defineProperty(file, "arrayBuffer", {
     value: async () => {
       throw new Error("Oversized files should not be read.");
@@ -82,77 +61,6 @@ function createSummary(
   };
 }
 
-function createImportStoreFactory(createdStores: CreatedImportStore[]) {
-  return ({
-    containerId,
-    initialDocumentKind,
-    initialRows,
-    initialStructuredFields,
-    initialText,
-    localId,
-  }: {
-    containerId: string;
-    initialDocumentKind: StoredDocumentKind;
-    initialRows: ReadonlyArray<Readonly<Record<string, string>>>;
-    initialStructuredFields: Readonly<Record<string, string>>;
-    initialText: string;
-    localId: string;
-  }) => {
-    const createdStore: CreatedImportStore = {
-      attachments: [],
-      containerId,
-      followUpWrites: 0,
-      initialDocumentKind,
-      initialText,
-      ready: false,
-      localId,
-      rows: initialRows.map((row) => ({ ...row })),
-      structuredFields: { ...initialStructuredFields },
-      syncRequests: 0,
-    };
-    createdStores.push(createdStore);
-
-    return {
-      addRow: async () => {
-        createdStore.followUpWrites += 1;
-        return "row";
-      },
-      attachFiles: (files: ReadonlyArray<DocumentAttachmentUpload>) => {
-        createdStore.attachments.push(...files);
-      },
-      ensureInitialized: async () => true,
-      getSnapshot: () => {
-        const { fileName } = createdStore.structuredFields;
-        return {
-          attachmentStorageKeyBySlotId: {},
-          documentId: null,
-          documentKind: createdStore.initialDocumentKind,
-          ready: createdStore.ready,
-          title: fileName ?? createdStore.initialText ?? "Untitled",
-        };
-      },
-      requestSync: () => {
-        createdStore.syncRequests += 1;
-      },
-      setStructuredFields: async () => {
-        createdStore.followUpWrites += 1;
-      },
-      setText: async (value: string) => {
-        createdStore.ready = true;
-        createdStore.initialText = value;
-      },
-    };
-  };
-}
-
-const testImportLabels = {
-  fileImportStoreNotReady: "Document store is not ready.",
-  getFileImportFailureLog: (fileName: string) =>
-    `Explorer: failed to import ${fileName}.`,
-  getFileTooLargeError: (input: { fileName: string; maxByteLength: number }) =>
-    `${input.fileName} is larger than ${(input.maxByteLength / 1024 / 1024).toFixed(1)} MB.`,
-};
-
 test("dropped file import initializes notes and merges persisted summaries", async () => {
   const createdStores: CreatedImportStore[] = [];
   const merged: DocumentSummary[] = [];
@@ -164,9 +72,8 @@ test("dropped file import initializes notes and merges persisted summaries", asy
   }> = [];
   const localIds = ["local-a", "local-b"];
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createImportStoreFactory(createdStores),
+  const result = await runDroppedFileImport({
+    createDocumentStore: createRecordingImportStoreFactory(createdStores),
     createLocalId: () => {
       const nextLocalId = localIds.shift();
       if (!nextLocalId) {
@@ -176,10 +83,9 @@ test("dropped file import initializes notes and merges persisted summaries", asy
       return nextLocalId;
     },
     files: [
-      createFile("a.txt", "Alpha", { type: "text/plain" }),
-      createFile("contacts.csv", "Beta", { type: "text/csv" }),
+      createDroppedTestFile("a.txt", "Alpha", { type: "text/plain" }),
+      createDroppedTestFile("contacts.csv", "Beta", { type: "text/csv" }),
     ],
-    labels: testImportLabels,
     loadDocumentSummary: async (localId) => createSummary(localId, "folder-1"),
     mergeDocumentSummary: (summary) => {
       merged.push(summary);
@@ -246,29 +152,27 @@ test("dropped file import initializes notes and merges persisted summaries", asy
 
 test("dropped file import creates file document types with original attachments", async () => {
   const createdStores: CreatedImportStore[] = [];
-  let nextLocalId = 0;
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createImportStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createRecordingImportStoreFactory(createdStores),
     files: [
-      createFile("dl_front.jpeg", TEXT_ENCODER.encode("jpeg"), {
+      createDroppedTestFile("dl_front.jpeg", TEXT_ENCODER.encode("jpeg"), {
         type: "image/jpeg",
       }),
-      createFile("Skiff_Whitepaper_2023.pdf", TEXT_ENCODER.encode("pdf"), {
-        type: "application/pdf",
-      }),
-      createFile("sample.mp3", TEXT_ENCODER.encode("mp3"), {
+      createDroppedTestFile(
+        "Skiff_Whitepaper_2023.pdf",
+        TEXT_ENCODER.encode("pdf"),
+        {
+          type: "application/pdf",
+        },
+      ),
+      createDroppedTestFile("sample.mp3", TEXT_ENCODER.encode("mp3"), {
         type: "audio/mpeg",
       }),
-      createFile("archive.bin", TEXT_ENCODER.encode("bin"), {
+      createDroppedTestFile("archive.bin", TEXT_ENCODER.encode("bin"), {
         type: "application/octet-stream",
       }),
     ],
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
   });
 
   expect(result.importedCount).toBe(4);
@@ -332,20 +236,14 @@ test("dropped file import creates file document types with original attachments"
 
 test("dropped file import creates env file documents without attachments", async () => {
   const createdStores: CreatedImportStore[] = [];
-  let nextLocalId = 0;
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createImportStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createRecordingImportStoreFactory(createdStores),
     files: [
-      createFile(".env", "API_TOKEN=secret\nexport DEBUG=true", {
+      createDroppedTestFile(".env", "API_TOKEN=secret\nexport DEBUG=true", {
         type: "text/plain",
       }),
     ],
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
   });
 
   expect(result.importedCount).toBe(1);
@@ -374,17 +272,13 @@ test("dropped file import keeps going when one file fails", async () => {
   const errors: string[] = [];
   const merged: DocumentSummary[] = [];
   const createdStores: CreatedImportStore[] = [];
-  let nextLocalId = 0;
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createImportStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createRecordingImportStoreFactory(createdStores),
     files: [
-      createFile("ok.txt", "Imported", { type: "text/plain" }),
+      createDroppedTestFile("ok.txt", "Imported", { type: "text/plain" }),
       createFailingTextFile("bad.txt", new Error("read failed")),
     ],
-    labels: testImportLabels,
     loadDocumentSummary: async (localId) => createSummary(localId, "folder-1"),
     logError: (message) => {
       errors.push(message);
@@ -406,8 +300,7 @@ test("dropped file import applies the text size limit before reading text", asyn
   let localIdCount = 0;
   let storeCount = 0;
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
+  const result = await runDroppedFileImport({
     createDocumentStore: () => {
       storeCount += 1;
       throw new Error("Oversized files should not create stores.");
@@ -420,14 +313,12 @@ test("dropped file import applies the text size limit before reading text", asyn
         type: "text/plain",
       }),
     ],
-    labels: testImportLabels,
     loadDocumentSummary: async (localId) => createSummary(localId, "folder-1"),
     logError: (message, cause) => {
       errors.push(
         `${message} ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     },
-    mergeDocumentSummary: () => undefined,
   });
 
   expect(result.importedCount).toBe(0);
@@ -442,12 +333,9 @@ test("dropped file import applies the text size limit before reading text", asyn
 test("dropped file import accepts binary attachments through 1 GiB", async () => {
   const createdStores: CreatedImportStore[] = [];
   const errors: string[] = [];
-  let nextLocalId = 0;
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createImportStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createRecordingImportStoreFactory(createdStores),
     files: [
       createOversizedFile({
         name: "one-gib.mp3",
@@ -460,14 +348,11 @@ test("dropped file import accepts binary attachments through 1 GiB", async () =>
         type: "audio/mpeg",
       }),
     ],
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
     logError: (message, cause) => {
       errors.push(
         `${message} ${cause instanceof Error ? cause.message : String(cause)}`,
       );
     },
-    mergeDocumentSummary: () => undefined,
   });
 
   expect(result.importedCount).toBe(1);

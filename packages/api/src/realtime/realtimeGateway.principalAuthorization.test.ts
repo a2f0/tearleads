@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  createGatedAuthorizationFixture,
+  resyncFrames,
+} from "../../test/helpers/realtime/gatewayFixtures";
+import {
   CONTAINER,
   fixture,
   OTHER,
@@ -28,15 +32,9 @@ test("membership changes evict subscriptions that depend on that principal", asy
 });
 
 test("membership changes invalidate a pending authorization before installation", async () => {
-  const started = Promise.withResolvers<void>();
-  const authorization = Promise.withResolvers<string[]>();
-  let calls = 0;
-  const f = fixture({
+  const { authorization, calls, f, started } = createGatedAuthorizationFixture({
+    onSubsequentCall: async () => [],
     principalKeys,
-    authorize: () => {
-      started.resolve();
-      return ++calls === 1 ? authorization.promise : Promise.resolve([]);
-    },
   });
   f.gateway.websocket.open(f.socket);
   const pending = f.declare();
@@ -44,7 +42,7 @@ test("membership changes invalidate a pending authorization before installation"
   f.publish({ type: "principal_access_changed", ...principal });
   authorization.resolve([CONTAINER]);
   await pending;
-  expect(calls).toBe(2);
+  expect(calls()).toBe(2);
   expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
   expect(f.closed).toEqual([]);
   f.gateway.stop();
@@ -55,9 +53,9 @@ test("one principal change batches all affected interests into one frame per soc
   f.gateway.websocket.open(f.socket);
   await f.declare("known_containers", [CONTAINER, OTHER]);
   f.publish({ type: "principal_access_changed", ...principal });
-  expect(
-    f.sent.filter((frame) => Reflect.get(frame, "type") === "resync_required"),
-  ).toEqual([{ type: "resync_required", containerIds: [CONTAINER, OTHER] }]);
+  expect(resyncFrames(f.sent)).toEqual([
+    { type: "resync_required", containerIds: [CONTAINER, OTHER] },
+  ]);
   expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
   expect(f.router.interestedSocketCount(OTHER)).toBe(0);
   f.gateway.stop();

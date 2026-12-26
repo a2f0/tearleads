@@ -1,85 +1,64 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
+import {
+  createDelayedReadableFixture,
+  expectEvictedContainers,
+  flushAsyncRouting,
+  resyncFrames,
+  withSentryErrorCapture,
+} from "../../test/helpers/realtime/gatewayFixtures";
 import {
   CONTAINER,
   fixture,
   OTHER,
   recordingSocket,
 } from "../../test/helpers/realtimeContainerAuthorization";
-import * as sentry from "../diagnostics/sentry";
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 test("a pre-outage query that answers after reconnect is not installed", async () => {
-  const capture = spyOn(sentry, "captureApiError").mockImplementation(
-    () => undefined,
-  );
-  let readable = new Set([CONTAINER, OTHER]);
-  const release = Promise.withResolvers<void>();
-  let calls = 0;
-  const f = fixture({
-    timeoutMs: 20,
-    authorize: async (_user, ids) => {
-      // Access is read when the query starts; a slow answer carries that
-      // snapshot forward past the outage.
-      const granted = ids.filter((id) => readable.has(id));
-      if (++calls === 2) await release.promise;
-      return granted;
-    },
+  await withSentryErrorCapture(async () => {
+    const { calls, f, release, setReadable } = createDelayedReadableFixture({
+      blockOnCall: 2,
+      timeoutMs: 20,
+    });
+    try {
+      f.gateway.websocket.open(f.socket);
+      await f.declare("known_containers", [CONTAINER, OTHER]);
+      f.reconnect();
+      await flushAsyncRouting();
+      expect(calls()).toBe(2);
+      // The pass times out; the raw query keeps its slot until it settles.
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
+      // Revoked during the outage; the invalidation is gone for good.
+      setReadable([OTHER]);
+      f.reconnect();
+      await flushAsyncRouting();
+      expect(calls()).toBe(2);
+      release.resolve();
+      await flushAsyncRouting(4);
+      // The stale answer was awaited, not shared: a fresh query refused the id.
+      expect(calls()).toBe(3);
+      expectEvictedContainers(f, [CONTAINER], [CONTAINER, OTHER], [OTHER]);
+    } finally {
+      release.resolve();
+      f.gateway.stop();
+    }
   });
-  try {
-    f.gateway.websocket.open(f.socket);
-    await f.declare("known_containers", [CONTAINER, OTHER]);
-    f.reconnect();
-    await flush();
-    expect(calls).toBe(2);
-    // The pass times out; the raw query keeps its slot until it settles.
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    // Revoked during the outage; the invalidation is gone for good.
-    readable = new Set([OTHER]);
-    f.reconnect();
-    await flush();
-    expect(calls).toBe(2);
-    release.resolve();
-    for (let i = 0; i < 4; i++) await flush();
-    // The stale answer was awaited, not shared: a fresh query refused the id.
-    expect(calls).toBe(3);
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
-    expect(f.router.interestedSocketCount(OTHER)).toBe(1);
-    expect(
-      f.sent.filter(
-        (frame) => Reflect.get(frame, "type") === "resync_required",
-      ),
-    ).toEqual([{ type: "resync_required", containerIds: [CONTAINER, OTHER] }]);
-    expect(f.closed).toEqual([]);
-  } finally {
-    release.resolve();
-    capture.mockRestore();
-    f.gateway.stop();
-  }
 });
 
 test("a declaration awaiting a pre-outage query discards its answer after reconnect", async () => {
-  let readable = new Set([CONTAINER, OTHER]);
-  const release = Promise.withResolvers<void>();
-  let calls = 0;
-  const f = fixture({
-    authorize: async (_user, ids) => {
-      const granted = ids.filter((id) => readable.has(id));
-      if (++calls === 1) await release.promise;
-      return granted;
-    },
+  const { calls, f, release, setReadable } = createDelayedReadableFixture({
+    blockOnCall: 1,
   });
   try {
     f.gateway.websocket.open(f.socket);
     const declaration = f.declare("known_containers", [CONTAINER, OTHER]);
-    await flush();
-    expect(calls).toBe(1);
+    await flushAsyncRouting();
+    expect(calls()).toBe(1);
     // Revoked while the declaration's query is still open; the invalidation
     // is lost and the subscriber reconnects.
-    readable = new Set([OTHER]);
+    setReadable([OTHER]);
     f.reconnect();
-    await flush();
+    await flushAsyncRouting();
     release.resolve();
     await declaration;
     // The pre-revocation grant was discarded and a fresh query refused the id.
@@ -91,7 +70,7 @@ test("a declaration awaiting a pre-outage query discards its answer after reconn
       containerIds: [OTHER],
       declarationId: "declaration",
     });
-    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(calls()).toBeGreaterThanOrEqual(2);
     expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
     expect(f.router.interestedSocketCount(OTHER)).toBe(1);
     expect(f.closed).toEqual([]);
@@ -111,20 +90,18 @@ test("the first subscription catches up sockets opened before it, not ones opene
   // The subscriber's first subscription holds only now; everything published
   // before it is gone, so both open sockets resync.
   f.reconnect();
-  await flush();
-  expect(
-    f.sent.filter((frame) => Reflect.get(frame, "type") === "resync_required"),
-  ).toEqual([{ type: "resync_required", containerIds: [CONTAINER] }]);
-  expect(
-    early.sent.filter(
-      (frame) => Reflect.get(frame, "type") === "resync_required",
-    ),
-  ).toEqual([{ type: "resync_required", containerIds: [OTHER] }]);
+  await flushAsyncRouting();
+  expect(resyncFrames(f.sent)).toEqual([
+    { type: "resync_required", containerIds: [CONTAINER] },
+  ]);
+  expect(resyncFrames(early.sent)).toEqual([
+    { type: "resync_required", containerIds: [OTHER] },
+  ]);
 
   const late = recordingSocket("late", "session-late");
   f.gateway.websocket.open(late.socket);
   await f.declare("known_containers", [OTHER], late.socket);
-  await flush();
+  await flushAsyncRouting();
   expect(
     late.sent.filter(
       (frame) =>

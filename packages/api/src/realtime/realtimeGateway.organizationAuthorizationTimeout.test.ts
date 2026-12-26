@@ -1,41 +1,17 @@
 import { expect, test } from "bun:test";
-import type { ServerWebSocket } from "bun";
-import { type FakeSocket, fakeSocket } from "../../test/helpers/wsRouting";
-import { createRealtimeGateway } from "./realtimeGateway";
-import type { WebSocketTicketIdentity } from "./wsIdentity";
+import {
+  createOrganizationGatewayHarness,
+  DEFAULT_ORG_CURSOR,
+  DEFAULT_ORG_DECLARATION_ID,
+  DEFAULT_ORGANIZATION_ID,
+  DEFAULT_USER_ID,
+  expectedAuthorizedOrgChangeFrames,
+  flushAsyncRouting,
+} from "../../test/helpers/realtime/gatewayFixtures";
+import type { FakeSocket } from "../../test/helpers/wsRouting";
 import { WsEventRouter } from "./wsRouting";
 
-const ORGANIZATION_ID = "00000000-0000-4000-8000-00000000000a";
-const USER_ID = "10000000-0000-4000-8000-00000000000a";
 const SECOND_USER_ID = "20000000-0000-4000-8000-00000000000a";
-const DECLARATION_ID = "organization-interest-a";
-const CURSOR = "eyJ2ZXJzaW9uIjo2fQ";
-
-function serverSocket(
-  ws: FakeSocket,
-): ServerWebSocket<WebSocketTicketIdentity> {
-  return ws as unknown as ServerWebSocket<WebSocketTicketIdentity>;
-}
-
-function createFakeBus() {
-  const listeners = new Set<(message: string) => void>();
-  return {
-    async publish(event: Record<string, unknown>): Promise<void> {
-      const message = JSON.stringify(event);
-      for (const listener of [...listeners]) {
-        listener(message);
-      }
-    },
-    subscribe(listener: (message: string) => void): () => void {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-}
-
-async function flushAsyncRouting(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-}
 
 async function settleWithin<T>(promise: Promise<T>, timeoutMs = 500) {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -68,115 +44,72 @@ async function waitForSentMessageCount(
 }
 
 test("authorization timeout acknowledges denial and leaves late success inert", async () => {
-  let resolveAuthorization: ((authorized: boolean) => void) | undefined;
-  const authorization = new Promise<boolean>((resolve) => {
-    resolveAuthorization = resolve;
-  });
+  const authorization = Promise.withResolvers<boolean>();
   const router = new WsEventRouter();
-  const gateway = createRealtimeGateway({
-    authorizeOrganizationAccess: () => authorization,
+  const harness = createOrganizationGatewayHarness({
+    authorizeOrganizationAccess: () => authorization.promise,
     organizationAuthorizationTimeoutMs: 5,
     router,
+    start: false,
   });
-  const socket = fakeSocket(USER_ID, "session-a");
-  const ws = serverSocket(socket);
-  gateway.websocket.open(ws);
+  const { socket, ws } = harness.openSocket();
 
   await settleWithin(
-    gateway.websocket.message(
-      ws,
-      JSON.stringify({
-        type: "known_organizations",
-        declarationId: DECLARATION_ID,
-        organizationIds: [ORGANIZATION_ID],
-      }),
-    ),
+    harness.declareOrganizations(ws, [DEFAULT_ORGANIZATION_ID]),
   );
-  expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
+  expect(harness.sentFrames(socket)).toEqual([
     {
       type: "known_organizations_ack",
-      declarationId: DECLARATION_ID,
-      organizationId: ORGANIZATION_ID,
+      declarationId: DEFAULT_ORG_DECLARATION_ID,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       authorized: false,
     },
   ]);
 
-  resolveAuthorization?.(true);
+  authorization.resolve(true);
   await flushAsyncRouting();
   router.routeServerEvent(
     JSON.stringify({
       type: "organization_read_model_changed",
-      organizationId: ORGANIZATION_ID,
-      cursor: CURSOR,
-      recipientUserIds: [USER_ID],
+      organizationId: DEFAULT_ORGANIZATION_ID,
+      cursor: DEFAULT_ORG_CURSOR,
+      recipientUserIds: [DEFAULT_USER_ID],
     }),
   );
   expect(socket.sent).toHaveLength(1);
-  gateway.stop();
+  harness.stop();
 });
 
 test("a stalled declaration cannot strand events for authorized recipients", async () => {
-  const bus = createFakeBus();
   const neverAuthorized = new Promise<boolean>(() => undefined);
-  const gateway = createRealtimeGateway({
+  const harness = createOrganizationGatewayHarness({
     authorizeOrganizationAccess: (userId) =>
-      userId === USER_ID ? Promise.resolve(true) : neverAuthorized,
+      userId === DEFAULT_USER_ID ? Promise.resolve(true) : neverAuthorized,
     organizationAuthorizationTimeoutMs: 5,
-    subscribe: bus.subscribe,
   });
-  gateway.start();
-  const authorizedSocket = fakeSocket(USER_ID, "session-a");
-  const stalledSocket = fakeSocket(SECOND_USER_ID, "session-b");
-  const authorizedWs = serverSocket(authorizedSocket);
-  const stalledWs = serverSocket(stalledSocket);
-  gateway.websocket.open(authorizedWs);
-  gateway.websocket.open(stalledWs);
-  await gateway.websocket.message(
-    authorizedWs,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: DECLARATION_ID,
-      organizationIds: [ORGANIZATION_ID],
-    }),
-  );
-  const stalledDeclaration = gateway.websocket.message(
-    stalledWs,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: "organization-interest-b",
-      organizationIds: [ORGANIZATION_ID],
-    }),
+  const authorized = harness.openSocket(DEFAULT_USER_ID, "session-a");
+  const stalled = harness.openSocket(SECOND_USER_ID, "session-b");
+  await harness.declareOrganizations(authorized.ws, [DEFAULT_ORGANIZATION_ID]);
+  const stalledDeclaration = harness.declareOrganizations(
+    stalled.ws,
+    [DEFAULT_ORGANIZATION_ID],
+    "organization-interest-b",
   );
 
-  await bus.publish({
-    type: "organization_read_model_changed",
-    organizationId: ORGANIZATION_ID,
-    cursor: CURSOR,
-    recipientUserIds: [USER_ID, SECOND_USER_ID],
-  });
+  await harness.publishOrganizationChange([DEFAULT_USER_ID, SECOND_USER_ID]);
   await settleWithin(stalledDeclaration);
-  await waitForSentMessageCount(authorizedSocket, 2);
+  await waitForSentMessageCount(authorized.socket, 2);
 
-  expect(authorizedSocket.sent.map((message) => JSON.parse(message))).toEqual([
-    {
-      type: "known_organizations_ack",
-      declarationId: DECLARATION_ID,
-      organizationId: ORGANIZATION_ID,
-      authorized: true,
-    },
-    {
-      type: "organization_read_model_changed",
-      organizationId: ORGANIZATION_ID,
-      cursor: CURSOR,
-    },
-  ]);
-  expect(stalledSocket.sent.map((message) => JSON.parse(message))).toEqual([
+  expect(harness.sentFrames(authorized.socket)).toEqual(
+    expectedAuthorizedOrgChangeFrames(),
+  );
+  expect(harness.sentFrames(stalled.socket)).toEqual([
     {
       type: "known_organizations_ack",
       declarationId: "organization-interest-b",
-      organizationId: ORGANIZATION_ID,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       authorized: false,
     },
   ]);
-  gateway.stop();
+  harness.stop();
 });

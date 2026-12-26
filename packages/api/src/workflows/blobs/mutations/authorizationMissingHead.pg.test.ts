@@ -6,17 +6,6 @@ import { gateTransactionSelectAfterExecution } from "../../../../test/helpers/ga
 import { lockAccessManifestHeadsForUpdate } from "../../../access/read/accessManifestStore";
 import { lockAttachmentAuthorizationHeadsForShare } from "./authorizationLocks";
 
-function deferred(): {
-  readonly promise: Promise<void>;
-  readonly resolve: () => void;
-} {
-  let resolvePromise = () => {};
-  const promise = new Promise<void>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return { promise, resolve: resolvePromise };
-}
-
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "attachment locking rejects a target head purged and recreated while waiting",
   async () => {
@@ -31,8 +20,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     };
     await db.insert(accessManifestHeads).values(head);
 
-    const purgeReady = deferred();
-    const releasePurge = deferred();
+    const purgeReady = Promise.withResolvers<void>();
+    const releasePurge = Promise.withResolvers<void>();
     const purge = db.transaction(async (tx) => {
       await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
       await tx
@@ -48,9 +37,9 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     });
     await purgeReady.promise;
 
-    const lockReadReturned = deferred();
-    const lockAttempted = deferred();
-    const releaseLockRead = deferred();
+    const lockReadReturned = Promise.withResolvers<void>();
+    const lockAttempted = Promise.withResolvers<void>();
+    const releaseLockRead = Promise.withResolvers<void>();
     const gatedDatabase = gateTransactionSelectAfterExecution({
       database: db,
       matchesSql: (sql) => sql.includes('from "access_manifest_heads"'),

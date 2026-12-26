@@ -1,67 +1,17 @@
 import { expect, test } from "bun:test";
-import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import { importExplorerDroppedFiles } from "./useExplorerDroppedFileImport";
+import {
+  type CountingImportStore,
+  createCountingImportStoreFactory,
+  createNumberedTextFiles,
+  runDroppedFileImport,
+} from "../../../test/helpers/explorer-store/droppedFileImportFixtures";
 
-const testImportLabels = {
-  fileImportStoreNotReady: "Document store is not ready.",
-  getFileImportFailureLog: (fileName: string) =>
-    `Explorer: failed to import ${fileName}.`,
-  getFileTooLargeError: (input: { fileName: string; maxByteLength: number }) =>
-    `${input.fileName} is larger than ${(input.maxByteLength / 1024 / 1024).toFixed(1)} MB.`,
-};
-
-interface CountingStore {
-  localId: string;
-  syncRequests: number;
-}
-
-// A minimal always-ready note store: these tests only count which stores the
-// importer created and how often each one's sync was requested.
-function createCountingStoreFactory(createdStores: CountingStore[]) {
-  return ({ localId }: { localId: string }) => {
-    const record: CountingStore = { localId, syncRequests: 0 };
-    createdStores.push(record);
-    let text = "";
-    return {
-      addRow: async () => "row-1",
-      attachFiles: () => undefined,
-      getSnapshot: () => ({
-        attachmentStorageKeyBySlotId: {},
-        documentId: null,
-        documentKind: "note" as StoredDocumentKind,
-        ready: true,
-        title: text,
-      }),
-      requestSync: () => {
-        record.syncRequests += 1;
-      },
-      setStructuredFields: async () => undefined,
-      setText: async (value: string) => {
-        text = value;
-      },
-    };
-  };
-}
-
-test("dropped file import stops scheduling batches once the signal aborts", async () => {
-  const createdStores: CountingStore[] = [];
+async function runAbortedCountingImport(fileCount: number) {
+  const createdStores: CountingImportStore[] = [];
   const controller = new AbortController();
-  let nextLocalId = 0;
-  // 12 files = one full batch of 8 plus a second batch that must never start.
-  const files = Array.from(
-    { length: 12 },
-    (_, index) =>
-      new File([`Body ${index}`], `file-${index}.txt`, { type: "text/plain" }),
-  );
-
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createCountingStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
-    files,
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createCountingImportStoreFactory(createdStores),
+    files: createNumberedTextFiles(fileCount),
     onProgress: (progress) => {
       // Abort mid-run, after the first batch settles: cancellation is a batch
       // boundary check, so the in-flight batch completes and no more start.
@@ -71,6 +21,12 @@ test("dropped file import stops scheduling batches once the signal aborts", asyn
     },
     signal: controller.signal,
   });
+  return { createdStores, result };
+}
+
+test("dropped file import stops scheduling batches once the signal aborts", async () => {
+  // 12 files = one full batch of 8 plus a second batch that must never start.
+  const { createdStores, result } = await runAbortedCountingImport(12);
 
   expect(result.aborted).toBe(true);
   expect(result.completedCount).toBe(8);
@@ -81,17 +37,11 @@ test("dropped file import stops scheduling batches once the signal aborts", asyn
 });
 
 test("dropped file import resolves un-aborted when no signal is given", async () => {
-  const createdStores: CountingStore[] = [];
-  let nextLocalId = 0;
+  const createdStores: CountingImportStore[] = [];
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createCountingStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createCountingImportStoreFactory(createdStores),
     files: [new File(["Alpha"], "a.txt", { type: "text/plain" })],
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
   });
 
   expect(result.aborted).toBe(false);
@@ -101,54 +51,26 @@ test("dropped file import resolves un-aborted when no signal is given", async ()
 });
 
 test("an abort landing during the final batch reports an un-aborted run", async () => {
-  const createdStores: CountingStore[] = [];
-  const controller = new AbortController();
-  let nextLocalId = 0;
   // 8 files = exactly one batch: the abort fires after it settles, when no
   // further batch exists to cut — nothing was cancelled, so the run is done.
-  const files = Array.from(
-    { length: 8 },
-    (_, index) =>
-      new File([`Body ${index}`], `file-${index}.txt`, { type: "text/plain" }),
-  );
-
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createCountingStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
-    files,
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
-    onProgress: (progress) => {
-      if (progress.completedCount === 8) {
-        controller.abort();
-      }
-    },
-    signal: controller.signal,
-  });
+  const { result } = await runAbortedCountingImport(8);
 
   expect(result.aborted).toBe(false);
   expect(result.importedCount).toBe(8);
 });
 
 test("a failed summary load still hands over the deferred sync kick", async () => {
-  const createdStores: CountingStore[] = [];
+  const createdStores: CountingImportStore[] = [];
   const deferredKicks: Array<() => void> = [];
   const failedFileIndexes: number[] = [];
-  let nextLocalId = 0;
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createCountingStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createCountingImportStoreFactory(createdStores),
     deferRequestSync: true,
     files: [new File(["Alpha"], "a.txt", { type: "text/plain" })],
-    labels: testImportLabels,
     loadDocumentSummary: async () => {
       throw new Error("summary query exploded");
     },
-    mergeDocumentSummary: () => undefined,
     onFileFailed: (fileIndex) => {
       failedFileIndexes.push(fileIndex);
     },
@@ -169,24 +91,18 @@ test("a failed summary load still hands over the deferred sync kick", async () =
 });
 
 test("deferRequestSync skips per-file sync and hands back working kicks", async () => {
-  const createdStores: CountingStore[] = [];
+  const createdStores: CountingImportStore[] = [];
   const deferredKicks: Array<() => void> = [];
   const importedFiles: Array<{ fileIndex: number; localId: string }> = [];
   const startedFileIndexes: number[] = [];
-  let nextLocalId = 0;
 
-  const result = await importExplorerDroppedFiles({
-    containerId: "folder-1",
-    createDocumentStore: createCountingStoreFactory(createdStores),
-    createLocalId: () => `local-${++nextLocalId}`,
+  const result = await runDroppedFileImport({
+    createDocumentStore: createCountingImportStoreFactory(createdStores),
     deferRequestSync: true,
     files: [
       new File(["Alpha"], "a.txt", { type: "text/plain" }),
       new File(["Beta"], "b.txt", { type: "text/plain" }),
     ],
-    labels: testImportLabels,
-    loadDocumentSummary: async () => null,
-    mergeDocumentSummary: () => undefined,
     onFileImported: ({ fileIndex, localId, requestSync }) => {
       deferredKicks.push(requestSync);
       importedFiles.push({ fileIndex, localId });
