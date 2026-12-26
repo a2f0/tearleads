@@ -20,6 +20,21 @@ import {
 import { buildSignedDocumentContentKeyBundleArtifacts } from "./signedDocumentContentKeyBundleFixture";
 import type { StoredContainerMutation } from "./storedContainerMutation";
 
+async function commitRootContainerMutation(input: {
+  readonly action: "revoke" | "share";
+  readonly owner: TestUser;
+  readonly request: unknown;
+  readonly root: StoredRootFixture;
+}): Promise<StoredContainerMutation> {
+  return expectMutationSuccess(
+    await postJson({
+      path: `/containers/${input.root.kekState.containerId}/${input.action}`,
+      request: input.request,
+      token: input.owner.token,
+    }),
+  );
+}
+
 /** The owner shares its root with `recipient`; expects the grant to commit. */
 export async function shareRoot(input: {
   readonly accessLevel?: "read" | undefined;
@@ -34,13 +49,12 @@ export async function shareRoot(input: {
     recipient: input.recipient,
     signer: input.owner,
   });
-  return expectMutationSuccess(
-    await postJson({
-      path: `/containers/${input.root.kekState.containerId}/share`,
-      request,
-      token: input.owner.token,
-    }),
-  );
+  return commitRootContainerMutation({
+    action: "share",
+    owner: input.owner,
+    request,
+    root: input.root,
+  });
 }
 
 /** The owner revokes `revokedUser`'s share of its root; expects it to commit. */
@@ -56,13 +70,12 @@ export async function revokeRoot(input: {
     revokedUser: input.revokedUser,
     signer: input.owner,
   });
-  return expectMutationSuccess(
-    await postJson({
-      path: `/containers/${input.root.kekState.containerId}/revoke`,
-      request,
-      token: input.owner.token,
-    }),
-  );
+  return commitRootContainerMutation({
+    action: "revoke",
+    owner: input.owner,
+    request,
+    root: input.root,
+  });
 }
 
 /**

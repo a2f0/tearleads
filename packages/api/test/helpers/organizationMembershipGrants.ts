@@ -5,11 +5,8 @@ import type {
   VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
 import {
-  computePrincipalStateHash,
-  makeVerifiedPrincipalPolicy,
   normalizeContainerKekKeyring,
   openContainerKekKeyring,
-  parseUserRecipientKeyEpochId,
   verifyContainerKekState,
   wrapDekForRecipients,
 } from "@tearleads/crypto";
@@ -23,13 +20,15 @@ import type {
 import { isContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { loadCurrentUserDeviceHead } from "../../src/access/read/userDeviceHeads";
-import { buildPrincipalGrantRefreshRequest } from "./containerGrantRefresh";
 import {
   asVerifiedContainerManifest,
   loadPrincipalPoliciesForContainerPaths,
-} from "./containerMutationRotations";
+} from "./containerEventWire";
+import { buildPrincipalGrantRefreshRequest } from "./containerGrantRefresh";
+import { userRecipientKeysFromRecipientTargets } from "./containerKeying";
 import { buildRootContainerRekeyMutation } from "./containerRekey";
 import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
+import { deriveVerifiedSuccessorPolicy } from "./principalPolicyFixture";
 import { projectionContainerQueryRequest } from "./projectionRouteHistory";
 import { recoverRegisteredRootKek } from "./registeredRootKek";
 import { decodeServedContainerProjection } from "./servedWriterProjection";
@@ -57,24 +56,13 @@ async function loadDecryptableGroupRoot(input: {
   const principalPolicies = await loadPrincipalPoliciesForContainerPaths([
     [bundle],
   ]);
+  const wraps = containerKek.wraps as unknown as ContainerKeyWrap[];
   const verified = await verifyContainerKekState({
     containerManifest: asVerifiedContainerManifest(bundle),
     keyEpoch: containerKek.keyEpoch as unknown as ContainerKeyEpoch,
     principalPolicies,
-    userRecipientKeys: (containerKek.wraps as unknown as ContainerKeyWrap[])
-      .filter((wrap) => wrap.recipientKind === "user")
-      .map((wrap) => {
-        const parsed = parseUserRecipientKeyEpochId(wrap.recipientKeyEpochId);
-        invariant(parsed, `expected user recipientKeyEpochId on wrap`);
-        return {
-          userId: wrap.recipientId,
-          userDeviceStateHash: parsed.userDeviceStateHash,
-          userKeyEpoch: parsed.userKeyEpoch,
-          recipientKeyEpochId: wrap.recipientKeyEpochId,
-          recipientKeyFingerprint: wrap.recipientKeyFingerprint,
-        };
-      }),
-    wraps: containerKek.wraps as unknown as ContainerKeyWrap[],
+    userRecipientKeys: userRecipientKeysFromRecipientTargets(wraps),
+    wraps,
   });
   if (!verified.ok) throw verified.error;
   const root = await recoverRegisteredRootKek({
@@ -213,35 +201,10 @@ export async function withGroupMembershipContainerMutations(input: {
   signedState: PutPrincipalPolicyRequest;
 }): Promise<PutPrincipalPolicyRequest> {
   const { currentPolicy, signedState } = input;
-  const stateHash = await computePrincipalStateHash(signedState.state);
-  const nextState = {
-    ...signedState.state,
-    stateHash,
-    createdAt: signedState.state.signedAt,
-  };
-  const nextPolicy = makeVerifiedPrincipalPolicy({
-    principalType: nextState.principalType,
-    principalId: nextState.principalId,
-    version: nextState.version,
-    keyEpoch: nextState.keyEpoch,
-    stateHash,
-    state: nextState,
-    projection: signedState.projection,
-    grants: signedState.grants,
-    history: [
-      ...(currentPolicy.history ?? []),
-      {
-        state: nextState,
-        projection: signedState.projection,
-        grants: signedState.grants,
-      },
-    ],
-    checkpoint: {
-      principalType: nextState.principalType,
-      principalId: nextState.principalId,
-      version: nextState.version,
-      stateHash,
-    },
+  const nextPolicy = await deriveVerifiedSuccessorPolicy({
+    currentPolicy,
+    previousHistory: [...(currentPolicy.history ?? [])],
+    signedState,
   });
   return {
     ...signedState,
