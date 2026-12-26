@@ -7,7 +7,7 @@ saves](principal-history-recovery.md#what-is-saved), and what it removes.
   Its head, its signed entries and the nodes of its index are saved, and an
   older history never replaces a newer one
   ([`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)).
-- **Signed entries** are never removed.
+- **Signed entries** are never removed by normal retention.
 - **Nodes of the index** are counted by what refers to them. Each newer history
   gives up the root before it, and up to 64 nodes that nothing refers to any
   more are removed. More of them go with later histories

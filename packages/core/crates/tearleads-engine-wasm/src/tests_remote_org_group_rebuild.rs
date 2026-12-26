@@ -125,3 +125,126 @@ fn deferred_rebuild_policy_clear_survives_offline_and_flushes_on_reconnect() {
     }
     assert_deferred_clear_flushed(&harness);
 }
+
+fn start_concurrent_read(harness: &mut ProtoHarness) -> u64 {
+    let read = call_ok(
+        &harness.host,
+        &mut harness.state,
+        "remoteAuthWorkflow",
+        &json!({ "operation": "listSessions" }),
+    );
+    crate::tests_live_sync_fixtures::find_http_effect(&read)
+        .expect("listSessions request")
+        .0
+}
+
+fn finish_concurrent_read(harness: &mut ProtoHarness, req_id: u64) -> Value {
+    crate::tests_live_sync_fixtures::deliver_http_json(
+        &harness.host,
+        &mut harness.state,
+        req_id,
+        200,
+        &json!({ "sessions": [] }),
+    )
+}
+
+#[test]
+fn deferred_clear_during_concurrent_read_does_not_arm_zero_delay_timer() {
+    let (host, state, _actor) = crate::tests_live_sync::setup_authed_engine(true);
+    let mut harness = ProtoHarness { host, state };
+    let crawl = call_ok(
+        &harness.host,
+        &mut harness.state,
+        "syncRefreshRootLane",
+        &json!({ "confirmRootChildListing": false }),
+    );
+    let (crawl_req_id, ..) =
+        crate::tests_live_sync_fixtures::find_http_effect(&crawl).expect("crawl request");
+    let _ = crate::tests_live_sync_fixtures::deliver_http_json(
+        &harness.host,
+        &mut harness.state,
+        crawl_req_id,
+        503,
+        &json!({ "error": "transient" }),
+    );
+    harness.host.advance_ms(60_000);
+
+    let read_req_id = start_concurrent_read(&mut harness);
+    assert!(
+        harness
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .driver
+            .has_open_policy_consumer()
+    );
+
+    let res = try_proto_refresh(&mut harness, None, true).unwrap();
+    let effects = res.status.unwrap().effects;
+    let has_zero_timer = effects.iter().any(|e| {
+        matches!(
+            e.effect,
+            Some(tearleads_proto::engine::v1::host_effect::Effect::ScheduleTimer(ref t))
+                if t.delay_ms == 0
+        )
+    });
+    assert!(
+        !has_zero_timer,
+        "must not arm a 0ms timer loop: {effects:?}"
+    );
+
+    let _ = finish_concurrent_read(&mut harness, read_req_id);
+    assert!(
+        harness
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .pending_policy_cache_clear
+            .is_idle()
+    );
+}
+
+#[test]
+fn failed_deferred_clear_records_lane_error_and_direct_clear_clears_it() {
+    use crate::host_bridge::HostStoragePort;
+    use tearleads_client::ports::{SqlQuery, StoragePort};
+
+    let (host, state, _actor) = crate::tests_live_sync::setup_authed_engine(true);
+    let mut harness = ProtoHarness { host, state };
+    let read_req_id = start_concurrent_read(&mut harness);
+    let _ = try_proto_refresh(&mut harness, None, true).unwrap();
+
+    {
+        let mut storage = HostStoragePort::new(&harness.host);
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: r#"DROP TABLE "principal_history_stages""#.to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    }
+    let after = finish_concurrent_read(&mut harness, read_req_id);
+    assert!(
+        after["lastLaneErrors"]["policy_cache_clear"]
+            .as_str()
+            .is_some(),
+        "expected policy_cache_clear lane failure: {after}"
+    );
+    assert_eq!(after["rootRefreshInProgress"], false);
+
+    let _ = call_ok(
+        &harness.host,
+        &mut harness.state,
+        "migrateSchema",
+        &json!({}),
+    );
+    let recovered = call_ok(
+        &harness.host,
+        &mut harness.state,
+        "syncRefreshRootLane",
+        &json!({ "clearPrincipalPolicyCaches": true, "confirmRootChildListing": true }),
+    );
+    assert!(recovered["lastLaneErrors"]["policy_cache_clear"].is_null());
+}

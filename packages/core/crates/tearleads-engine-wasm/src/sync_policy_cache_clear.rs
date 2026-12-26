@@ -7,6 +7,7 @@ use tearleads_engine::sync::SyncError;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_effects::PendingHttpOp;
+use crate::sync_root_refresh::RootListingRefreshEvent;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::WasmSyncDriverState;
 
@@ -116,6 +117,7 @@ impl WasmSyncRuntime {
                 "policy_cache_clear",
                 &SyncError::Protocol(errors.join("; ")),
             );
+            self.transition_root_refresh(RootListingRefreshEvent::Reset);
         }
         false
     }
