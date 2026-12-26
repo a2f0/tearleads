@@ -2,12 +2,15 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { computeDocumentContentKeyTargetHash } from "@tearleads/crypto";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
+import {
+  storeDocumentBundleAttempt,
+  storeInitialDocumentBundleForSetup,
+} from "../../../test/helpers/accessWrite/contentKeyFixtures";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   createVerifiedContainerManifest,
   createVerifiedDocumentLinkSetManifest,
   setupDocumentTargets,
-  signedDocumentContentKeyBundleInput,
   targetEnvelopes,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
 import { getLatestCurrentDocumentContentKeyBundle } from "../read/documentContentKeyStore";
@@ -16,22 +19,15 @@ import { storeVerifiedAccessManifest } from "./accessManifestStore";
 import {
   DocumentContentKeyBundleError,
   requireAndRefreshCurrentDocumentContentKeyBundle,
-  storeDocumentContentKeyBundle,
 } from "./documentContentKeyStore";
 
 test("storeDocumentContentKeyBundle stores one canonical bundle for current targets", async () => {
   const { documentId } = await setupDocumentTargets(2);
-  const currentTargets = await resolveCurrentDocumentKekTargets(documentId, db);
-  const envelopes = targetEnvelopes(currentTargets);
-  const stored = await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId,
-      resolvedTargets: currentTargets,
-      targets: envelopes,
-    }),
-    db,
-  );
+  const {
+    initialTargets: currentTargets,
+    initialEnvelopes: envelopes,
+    createdBundle: stored,
+  } = await storeInitialDocumentBundleForSetup(documentId);
 
   expect(stored.targets).toEqual(envelopes);
   expect(stored.currentTargets.documentKeyTargetHash).toBe(
@@ -42,16 +38,13 @@ test("storeDocumentContentKeyBundle stores one canonical bundle for current targ
   );
 
   await expect(
-    storeDocumentContentKeyBundle(
-      await signedDocumentContentKeyBundleInput({
-        contentKeyEpoch: 1,
-        documentId,
-        includeSignedBundle: false,
-        resolvedTargets: currentTargets,
-        targets: targetEnvelopes(currentTargets, "different-material"),
-      }),
-      db,
-    ),
+    storeDocumentBundleAttempt({
+      contentKeyEpoch: 1,
+      documentId,
+      includeSignedBundle: false,
+      resolvedTargets: currentTargets,
+      targets: targetEnvelopes(currentTargets, "different-material"),
+    }),
   ).rejects.toMatchObject(
     // Coded stateStale so a losing concurrent writer (e.g. a racing
     // stale-bundle heal) refetches the winner's state and retries instead of
@@ -91,29 +84,23 @@ test("storeDocumentContentKeyBundle rejects missing extra duplicate and stale ta
 
   for (const targets of [missingTarget, extraTarget, duplicateTarget]) {
     await expect(
-      storeDocumentContentKeyBundle(
-        await signedDocumentContentKeyBundleInput({
-          contentKeyEpoch: 1,
-          documentId,
-          resolvedTargets: currentTargets,
-          targets,
-        }),
-        db,
-      ),
+      storeDocumentBundleAttempt({
+        contentKeyEpoch: 1,
+        documentId,
+        resolvedTargets: currentTargets,
+        targets,
+      }),
     ).rejects.toBeInstanceOf(DocumentContentKeyBundleError);
   }
 
   await expect(
-    storeDocumentContentKeyBundle(
-      await signedDocumentContentKeyBundleInput({
-        contentKeyEpoch: 1,
-        documentId,
-        resolvedTargets: currentTargets,
-        targetHash: staleTargetHash,
-        targets: missingTarget,
-      }),
-      db,
-    ),
+    storeDocumentBundleAttempt({
+      contentKeyEpoch: 1,
+      documentId,
+      resolvedTargets: currentTargets,
+      targetHash: staleTargetHash,
+      targets: missingTarget,
+    }),
   ).rejects.toMatchObject(
     new DocumentContentKeyBundleError(
       "Document KEK targets are stale",
@@ -125,19 +112,8 @@ test("storeDocumentContentKeyBundle rejects missing extra duplicate and stale ta
 
 test("storeDocumentContentKeyBundle allows additive target growth on the same content key epoch", async () => {
   const setup = await setupDocumentTargets(1);
-  const initialTargets = await resolveCurrentDocumentKekTargets(
+  const { initialEnvelopes } = await storeInitialDocumentBundleForSetup(
     setup.documentId,
-    db,
-  );
-  const initialEnvelopes = targetEnvelopes(initialTargets);
-  await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId: setup.documentId,
-      resolvedTargets: initialTargets,
-      targets: initialEnvelopes,
-    }),
-    db,
   );
   const expandedManifest = await createVerifiedDocumentLinkSetManifest({
     containerManifestHashes: [
@@ -170,16 +146,13 @@ test("storeDocumentContentKeyBundle allows additive target growth on the same co
     );
   });
 
-  const stored = await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId: setup.documentId,
-      includeSignedBundle: false,
-      resolvedTargets: expandedTargets,
-      targets: expandedEnvelopes,
-    }),
-    db,
-  );
+  const stored = await storeDocumentBundleAttempt({
+    contentKeyEpoch: 1,
+    documentId: setup.documentId,
+    includeSignedBundle: false,
+    resolvedTargets: expandedTargets,
+    targets: expandedEnvelopes,
+  });
 
   expect(stored.contentKeyEpoch).toBe(1);
   expect(stored.targets).toEqual(expandedEnvelopes);
@@ -187,19 +160,8 @@ test("storeDocumentContentKeyBundle allows additive target growth on the same co
 
 test("storeDocumentContentKeyBundle refreshes same-epoch container manifest targets", async () => {
   const setup = await setupDocumentTargets(1);
-  const initialTargets = await resolveCurrentDocumentKekTargets(
+  const { initialEnvelopes } = await storeInitialDocumentBundleForSetup(
     setup.documentId,
-    db,
-  );
-  const initialEnvelopes = targetEnvelopes(initialTargets);
-  await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId: setup.documentId,
-      resolvedTargets: initialTargets,
-      targets: initialEnvelopes,
-    }),
-    db,
   );
   const advancedContainer = await createVerifiedContainerManifest({
     containerId: setup.firstContainerId,
@@ -236,10 +198,7 @@ test("storeDocumentContentKeyBundle refreshes same-epoch container manifest targ
   );
   await expect(
     getLatestCurrentDocumentContentKeyBundle(
-      {
-        currentTargets: refreshedTargets,
-        documentId: setup.documentId,
-      },
+      { currentTargets: refreshedTargets, documentId: setup.documentId },
       db,
     ),
   ).resolves.toMatchObject({
@@ -260,16 +219,13 @@ test("storeDocumentContentKeyBundle refreshes same-epoch container manifest targ
   expect(refreshedBundle.contentKeyEpoch).toBe(1);
   expect(refreshedBundle.targets).toEqual(refreshedEnvelopes);
 
-  const stored = await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId: setup.documentId,
-      includeSignedBundle: false,
-      resolvedTargets: refreshedTargets,
-      targets: refreshedEnvelopes,
-    }),
-    db,
-  );
+  const stored = await storeDocumentBundleAttempt({
+    contentKeyEpoch: 1,
+    documentId: setup.documentId,
+    includeSignedBundle: false,
+    resolvedTargets: refreshedTargets,
+    targets: refreshedEnvelopes,
+  });
 
   expect(stored.contentKeyEpoch).toBe(1);
   expect(stored.targets).toEqual(refreshedEnvelopes);

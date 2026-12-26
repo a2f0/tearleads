@@ -3,53 +3,34 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   computePrincipalStateHash,
   generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
-import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
 import {
-  createPrincipalStateSigner,
-  signPrincipalState,
-} from "../../../test/helpers/principalStateStoreFixtures";
+  buildSignedPrincipalState,
+  createSignedPrincipalSigner,
+  storeSignedPrincipalState,
+} from "../../../test/helpers/accessWrite/principalStateFixtures";
+import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
 import { getCurrentPrincipalState } from "../read/principalStateStore";
 
 test("storeVerifiedPrincipalState persists signed state and epoch key", async () => {
   const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const signer = await createSignedPrincipalSigner();
   const principalId = crypto.randomUUID();
-  const secondMemberId = (
-    await createPrincipalStateSigner(
-      generateSigningSeedAndKeyPair().signingPublicKey,
-    )
-  ).signerUserId;
-  const signedState = await signPrincipalState(
-    {
-      principalType: "group",
-      principalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members: [{ userId: signer.signerUserId }, { userId: secondMemberId }],
-      projection: [
-        {
-          userId: signer.signerUserId,
-          role: "admin",
-        },
-        {
-          userId: secondMemberId,
-          role: "member",
-        },
-      ],
-      signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
-      ...signer,
-    },
-    signingPrivateKey,
-  );
+  const secondMemberId = (await createSignedPrincipalSigner()).signerUserId;
+  const signedState = await buildSignedPrincipalState({
+    principalType: "group",
+    principalId,
+    kemPublicKey: publicKey,
+    members: [{ userId: signer.signerUserId }, { userId: secondMemberId }],
+    projection: [
+      { userId: signer.signerUserId, role: "admin" },
+      { userId: secondMemberId, role: "member" },
+    ],
+    signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
+    signer,
+    signingPrivateKey: signer.signingPrivateKey,
+  });
 
   const storedState = await storeVerifiedPrincipalState(signedState, db);
 
@@ -71,61 +52,27 @@ test("storeVerifiedPrincipalState persists signed state and epoch key", async ()
 });
 
 test("storeVerifiedPrincipalState rejects same-version state hash conflicts", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const signer = await createSignedPrincipalSigner();
   const { publicKey } = generateKemSeedAndKeyPair();
   const principalId = crypto.randomUUID();
 
-  await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "group",
-        principalId,
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: bytesToBase64(publicKey),
-        keyFingerprint: await toFingerprint(publicKey),
-        members: [{ userId: signer.signerUserId }],
-        projection: [
-          {
-            userId: signer.signerUserId,
-            role: "admin",
-          },
-        ],
-        signedAt: new Date("2026-04-07T12:10:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
-  );
+  await storeSignedPrincipalState({
+    principalType: "group",
+    principalId,
+    kemPublicKey: publicKey,
+    signedAt: new Date("2026-04-07T12:10:00.000Z").toISOString(),
+    signer,
+    signingPrivateKey: signer.signingPrivateKey,
+  });
 
   await expect(
-    storeVerifiedPrincipalState(
-      await signPrincipalState(
-        {
-          principalType: "group",
-          principalId,
-          version: 1,
-          prevStateHash: null,
-          keyEpoch: 1,
-          encapsulationPublicKey: bytesToBase64(publicKey),
-          keyFingerprint: await toFingerprint(publicKey),
-          members: [{ userId: signer.signerUserId }],
-          projection: [
-            {
-              userId: signer.signerUserId,
-              role: "admin",
-            },
-          ],
-          signedAt: new Date("2026-04-07T12:11:00.000Z").toISOString(),
-          ...signer,
-        },
-        signingPrivateKey,
-      ),
-      db,
-    ),
+    storeSignedPrincipalState({
+      principalType: "group",
+      principalId,
+      kemPublicKey: publicKey,
+      signedAt: new Date("2026-04-07T12:11:00.000Z").toISOString(),
+      signer,
+      signingPrivateKey: signer.signingPrivateKey,
+    }),
   ).rejects.toThrow("Principal state version conflict");
 });

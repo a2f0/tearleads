@@ -2,6 +2,10 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
 import {
+  storeDocumentBundleAttempt,
+  storeInitialDocumentBundleForSetup,
+} from "../../../test/helpers/accessWrite/contentKeyFixtures";
+import {
   createVerifiedContainerManifest,
   createVerifiedDocumentLinkSetManifest,
   insertContainerKeyEpoch,
@@ -14,26 +18,47 @@ import { resolveCurrentDocumentKekTargets } from "../read/documentKekTargets";
 import { storeVerifiedAccessManifest } from "./accessManifestStore";
 import {
   DocumentContentKeyBundleError,
-  storeDocumentContentKeyBundle,
   storeDocumentContentKeyBundleInTransaction,
 } from "./documentContentKeyStore";
 
+const STALE_BUNDLE_ERROR = new DocumentContentKeyBundleError(
+  "Document content-key bundle is stale",
+  409,
+  DOCUMENT_SYNC_ERROR_CODES.stateStale,
+);
+const ROTATE_EPOCH_ERROR = new DocumentContentKeyBundleError(
+  "Document content key epoch must rotate after target key material changes",
+  409,
+);
+
+async function expectSameEpochRejectedAfterTargetChange(
+  documentId: string,
+  targets: Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>,
+  envelopes: ReturnType<typeof targetEnvelopes>,
+  checkStaleLatest: boolean,
+) {
+  if (checkStaleLatest) {
+    await expect(
+      getLatestCurrentDocumentContentKeyBundle(
+        { currentTargets: targets, documentId },
+        db,
+      ),
+    ).rejects.toMatchObject(STALE_BUNDLE_ERROR);
+  }
+  await expect(
+    storeDocumentBundleAttempt({
+      contentKeyEpoch: 1,
+      documentId,
+      includeSignedBundle: false,
+      resolvedTargets: targets,
+      targets: envelopes,
+    }),
+  ).rejects.toMatchObject(ROTATE_EPOCH_ERROR);
+}
+
 test("storeDocumentContentKeyBundle requires a new content key epoch after container move", async () => {
   const setup = await setupDocumentTargets(1);
-  const initialTargets = await resolveCurrentDocumentKekTargets(
-    setup.documentId,
-    db,
-  );
-  const initialEnvelopes = targetEnvelopes(initialTargets);
-  await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId: setup.documentId,
-      resolvedTargets: initialTargets,
-      targets: initialEnvelopes,
-    }),
-    db,
-  );
+  await storeInitialDocumentBundleForSetup(setup.documentId);
 
   const movedKeyEpochId = `${setup.firstContainerId}:key-epoch-2`;
   const movedContainer = await createVerifiedContainerManifest({
@@ -60,51 +85,21 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
     setup.documentId,
     db,
   );
-  await expect(
-    getLatestCurrentDocumentContentKeyBundle(
-      {
-        currentTargets: movedTargets,
-        documentId: setup.documentId,
-      },
-      db,
-    ),
-  ).rejects.toMatchObject(
-    new DocumentContentKeyBundleError(
-      "Document content-key bundle is stale",
-      409,
-      DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    ),
-  );
-
-  await expect(
-    storeDocumentContentKeyBundle(
-      await signedDocumentContentKeyBundleInput({
-        contentKeyEpoch: 1,
-        documentId: setup.documentId,
-        includeSignedBundle: false,
-        resolvedTargets: movedTargets,
-        targets: targetEnvelopes(movedTargets, "moved"),
-      }),
-      db,
-    ),
-  ).rejects.toMatchObject(
-    new DocumentContentKeyBundleError(
-      "Document content key epoch must rotate after target key material changes",
-      409,
-    ),
+  await expectSameEpochRejectedAfterTargetChange(
+    setup.documentId,
+    movedTargets,
+    targetEnvelopes(movedTargets, "moved"),
+    true,
   );
 
   const rotatedEnvelopes = targetEnvelopes(movedTargets, "rotated");
   await expect(
-    storeDocumentContentKeyBundle(
-      await signedDocumentContentKeyBundleInput({
-        contentKeyEpoch: 2,
-        documentId: setup.documentId,
-        resolvedTargets: movedTargets,
-        targets: rotatedEnvelopes,
-      }),
-      db,
-    ),
+    storeDocumentBundleAttempt({
+      contentKeyEpoch: 2,
+      documentId: setup.documentId,
+      resolvedTargets: movedTargets,
+      targets: rotatedEnvelopes,
+    }),
   ).resolves.toMatchObject({
     contentKeyEpoch: 2,
     targets: rotatedEnvelopes,
@@ -113,18 +108,8 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
 
 test("storeDocumentContentKeyBundle requires a new content key epoch after container rekey", async () => {
   const setup = await setupDocumentTargets(1);
-  const initialTargets = await resolveCurrentDocumentKekTargets(
+  const { createdBundle } = await storeInitialDocumentBundleForSetup(
     setup.documentId,
-    db,
-  );
-  const createdBundle = await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId: setup.documentId,
-      resolvedTargets: initialTargets,
-      targets: targetEnvelopes(initialTargets),
-    }),
-    db,
   );
 
   const rekeyedKeyEpochId = `${setup.firstContainerId}:key-epoch-2`;
@@ -148,39 +133,11 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
     setup.documentId,
     db,
   );
-
-  await expect(
-    getLatestCurrentDocumentContentKeyBundle(
-      {
-        currentTargets: rekeyedTargets,
-        documentId: setup.documentId,
-      },
-      db,
-    ),
-  ).rejects.toMatchObject(
-    new DocumentContentKeyBundleError(
-      "Document content-key bundle is stale",
-      409,
-      DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    ),
-  );
-
-  await expect(
-    storeDocumentContentKeyBundle(
-      await signedDocumentContentKeyBundleInput({
-        contentKeyEpoch: 1,
-        documentId: setup.documentId,
-        includeSignedBundle: false,
-        resolvedTargets: rekeyedTargets,
-        targets: targetEnvelopes(rekeyedTargets, "rekeyed"),
-      }),
-      db,
-    ),
-  ).rejects.toMatchObject(
-    new DocumentContentKeyBundleError(
-      "Document content key epoch must rotate after target key material changes",
-      409,
-    ),
+  await expectSameEpochRejectedAfterTargetChange(
+    setup.documentId,
+    rekeyedTargets,
+    targetEnvelopes(rekeyedTargets, "rekeyed"),
+    true,
   );
 
   const rotatedEnvelopes = targetEnvelopes(rekeyedTargets, "rotated");
@@ -204,19 +161,7 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
 
 test("storeDocumentContentKeyBundle requires a new content key epoch after target shrink", async () => {
   const setup = await setupDocumentTargets(2);
-  const initialTargets = await resolveCurrentDocumentKekTargets(
-    setup.documentId,
-    db,
-  );
-  await storeDocumentContentKeyBundle(
-    await signedDocumentContentKeyBundleInput({
-      contentKeyEpoch: 1,
-      documentId: setup.documentId,
-      resolvedTargets: initialTargets,
-      targets: targetEnvelopes(initialTargets),
-    }),
-    db,
-  );
+  await storeInitialDocumentBundleForSetup(setup.documentId);
   const shrunkManifest = await createVerifiedDocumentLinkSetManifest({
     containerManifestHashes: [setup.firstContainer.manifestHash],
     documentId: setup.documentId,
@@ -231,35 +176,20 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after targe
     db,
   );
   const shrunkEnvelopes = targetEnvelopes(shrunkTargets, "rotated");
-
-  await expect(
-    storeDocumentContentKeyBundle(
-      await signedDocumentContentKeyBundleInput({
-        contentKeyEpoch: 1,
-        documentId: setup.documentId,
-        includeSignedBundle: false,
-        resolvedTargets: shrunkTargets,
-        targets: shrunkEnvelopes,
-      }),
-      db,
-    ),
-  ).rejects.toMatchObject(
-    new DocumentContentKeyBundleError(
-      "Document content key epoch must rotate after target key material changes",
-      409,
-    ),
+  await expectSameEpochRejectedAfterTargetChange(
+    setup.documentId,
+    shrunkTargets,
+    shrunkEnvelopes,
+    false,
   );
 
   await expect(
-    storeDocumentContentKeyBundle(
-      await signedDocumentContentKeyBundleInput({
-        contentKeyEpoch: 2,
-        documentId: setup.documentId,
-        resolvedTargets: shrunkTargets,
-        targets: shrunkEnvelopes,
-      }),
-      db,
-    ),
+    storeDocumentBundleAttempt({
+      contentKeyEpoch: 2,
+      documentId: setup.documentId,
+      resolvedTargets: shrunkTargets,
+      targets: shrunkEnvelopes,
+    }),
   ).resolves.toMatchObject({
     contentKeyEpoch: 2,
     targets: shrunkEnvelopes,

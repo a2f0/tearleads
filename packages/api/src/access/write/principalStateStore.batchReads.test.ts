@@ -1,16 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
-import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
-import {
-  createPrincipalStateSigner,
-  signPrincipalState,
-} from "../../../test/helpers/principalStateStoreFixtures";
+  createSignedPrincipalSigner,
+  storeSignedPrincipalState,
+} from "../../../test/helpers/accessWrite/principalStateFixtures";
 import {
   getCurrentPrincipalStates,
   getPrincipalStatesForReferences,
@@ -19,90 +12,36 @@ import {
 } from "../read/principalStateStore";
 
 test("getCurrentPrincipalStates batches latest state lookup by principal id", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const signer = await createSignedPrincipalSigner();
   const firstPrincipalId = crypto.randomUUID();
   const secondPrincipalId = crypto.randomUUID();
-  const firstKemInitial = generateKemSeedAndKeyPair();
-  const firstKemCurrent = generateKemSeedAndKeyPair();
-  const secondKem = generateKemSeedAndKeyPair();
 
-  const firstStateInitial = await signPrincipalState(
-    {
-      principalType: "organization",
-      principalId: firstPrincipalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(firstKemInitial.publicKey),
-      keyFingerprint: await toFingerprint(firstKemInitial.publicKey),
-      members: [{ userId: signer.signerUserId }],
-      projection: [
-        {
-          userId: signer.signerUserId,
-          role: "admin",
-        },
-      ],
-      signedAt: new Date("2026-04-07T15:00:00.000Z").toISOString(),
-      ...signer,
-    },
-    signingPrivateKey,
-  );
-  const storedFirstStateInitial = await storeVerifiedPrincipalState(
-    firstStateInitial,
-    db,
-  );
+  const storedFirstStateInitial = await storeSignedPrincipalState({
+    principalType: "organization",
+    principalId: firstPrincipalId,
+    signedAt: new Date("2026-04-07T15:00:00.000Z").toISOString(),
+    signer,
+    signingPrivateKey: signer.signingPrivateKey,
+  });
 
-  await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "organization",
-        principalId: firstPrincipalId,
-        version: 2,
-        prevStateHash: storedFirstStateInitial.stateHash,
-        keyEpoch: 2,
-        encapsulationPublicKey: bytesToBase64(firstKemCurrent.publicKey),
-        keyFingerprint: await toFingerprint(firstKemCurrent.publicKey),
-        members: [{ userId: signer.signerUserId }],
-        projection: [
-          {
-            userId: signer.signerUserId,
-            role: "admin",
-          },
-        ],
-        signedAt: new Date("2026-04-07T15:05:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
-  );
+  await storeSignedPrincipalState({
+    principalType: "organization",
+    principalId: firstPrincipalId,
+    version: 2,
+    prevStateHash: storedFirstStateInitial.stateHash,
+    keyEpoch: 2,
+    signedAt: new Date("2026-04-07T15:05:00.000Z").toISOString(),
+    signer,
+    signingPrivateKey: signer.signingPrivateKey,
+  });
 
-  await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "organization",
-        principalId: secondPrincipalId,
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: bytesToBase64(secondKem.publicKey),
-        keyFingerprint: await toFingerprint(secondKem.publicKey),
-        members: [{ userId: signer.signerUserId }],
-        projection: [
-          {
-            userId: signer.signerUserId,
-            role: "admin",
-          },
-        ],
-        signedAt: new Date("2026-04-07T15:10:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
-  );
+  await storeSignedPrincipalState({
+    principalType: "organization",
+    principalId: secondPrincipalId,
+    signedAt: new Date("2026-04-07T15:10:00.000Z").toISOString(),
+    signer,
+    signingPrivateKey: signer.signingPrivateKey,
+  });
 
   const currentStates = await getCurrentPrincipalStates(
     "organization",
@@ -117,61 +56,26 @@ test("getCurrentPrincipalStates batches latest state lookup by principal id", as
 });
 
 test("getPrincipalStatesForReferences batches exact historical state lookup by referenced head", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const signer = await createSignedPrincipalSigner();
   const principalId = crypto.randomUUID();
-  const firstKem = generateKemSeedAndKeyPair();
-  const secondKem = generateKemSeedAndKeyPair();
 
-  const firstState = await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "group",
-        principalId,
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: bytesToBase64(firstKem.publicKey),
-        keyFingerprint: await toFingerprint(firstKem.publicKey),
-        members: [{ userId: signer.signerUserId }],
-        projection: [
-          {
-            userId: signer.signerUserId,
-            role: "admin",
-          },
-        ],
-        signedAt: new Date("2026-04-07T15:20:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
-  );
-  const secondState = await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "group",
-        principalId,
-        version: 2,
-        prevStateHash: firstState.stateHash,
-        keyEpoch: 2,
-        encapsulationPublicKey: bytesToBase64(secondKem.publicKey),
-        keyFingerprint: await toFingerprint(secondKem.publicKey),
-        members: [{ userId: signer.signerUserId }],
-        projection: [
-          {
-            userId: signer.signerUserId,
-            role: "admin",
-          },
-        ],
-        signedAt: new Date("2026-04-07T15:25:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
-  );
+  const firstState = await storeSignedPrincipalState({
+    principalType: "group",
+    principalId,
+    signedAt: new Date("2026-04-07T15:20:00.000Z").toISOString(),
+    signer,
+    signingPrivateKey: signer.signingPrivateKey,
+  });
+  const secondState = await storeSignedPrincipalState({
+    principalType: "group",
+    principalId,
+    version: 2,
+    prevStateHash: firstState.stateHash,
+    keyEpoch: 2,
+    signedAt: new Date("2026-04-07T15:25:00.000Z").toISOString(),
+    signer,
+    signingPrivateKey: signer.signingPrivateKey,
+  });
 
   const states = await getPrincipalStatesForReferences(
     [firstState, secondState, firstState],
@@ -189,81 +93,39 @@ test("getPrincipalStatesForReferences batches exact historical state lookup by r
 });
 
 test("listPrincipalProjectionMembersForStates batches projection lookup by current state", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
+  const signer = await createSignedPrincipalSigner();
   const firstPrincipalId = crypto.randomUUID();
   const secondPrincipalId = crypto.randomUUID();
-  const firstMemberId = (
-    await createPrincipalStateSigner(
-      generateSigningSeedAndKeyPair().signingPublicKey,
-    )
-  ).signerUserId;
-  const secondMemberId = (
-    await createPrincipalStateSigner(
-      generateSigningSeedAndKeyPair().signingPublicKey,
-    )
-  ).signerUserId;
-  const firstKem = generateKemSeedAndKeyPair();
-  const secondKem = generateKemSeedAndKeyPair();
-  const firstProjection = [
-    {
-      userId: signer.signerUserId,
-      role: "admin" as const,
-    },
-    {
-      userId: firstMemberId,
-      role: "member" as const,
-    },
-  ];
-  const secondProjection = [
-    {
-      userId: signer.signerUserId,
-      role: "admin" as const,
-    },
-    {
-      userId: secondMemberId,
-      role: "member" as const,
-    },
-  ];
+  const firstMemberId = (await createSignedPrincipalSigner()).signerUserId;
+  const secondMemberId = (await createSignedPrincipalSigner()).signerUserId;
 
-  const firstState = await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "group",
-        principalId: firstPrincipalId,
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: bytesToBase64(firstKem.publicKey),
-        keyFingerprint: await toFingerprint(firstKem.publicKey),
-        members: [{ userId: signer.signerUserId }, { userId: firstMemberId }],
-        projection: firstProjection,
-        signedAt: new Date("2026-04-07T16:00:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
+  const storeGroupWithMember = (
+    principalId: string,
+    memberId: string,
+    signedAt: string,
+  ) =>
+    storeSignedPrincipalState({
+      principalType: "group",
+      principalId,
+      members: [{ userId: signer.signerUserId }, { userId: memberId }],
+      projection: [
+        { userId: signer.signerUserId, role: "admin" as const },
+        { userId: memberId, role: "member" as const },
+      ],
+      signedAt,
+      signer,
+      signingPrivateKey: signer.signingPrivateKey,
+    });
+
+  const firstState = await storeGroupWithMember(
+    firstPrincipalId,
+    firstMemberId,
+    new Date("2026-04-07T16:00:00.000Z").toISOString(),
   );
-  const secondState = await storeVerifiedPrincipalState(
-    await signPrincipalState(
-      {
-        principalType: "group",
-        principalId: secondPrincipalId,
-        version: 1,
-        prevStateHash: null,
-        keyEpoch: 1,
-        encapsulationPublicKey: bytesToBase64(secondKem.publicKey),
-        keyFingerprint: await toFingerprint(secondKem.publicKey),
-        members: [{ userId: signer.signerUserId }, { userId: secondMemberId }],
-        projection: secondProjection,
-        signedAt: new Date("2026-04-07T16:05:00.000Z").toISOString(),
-        ...signer,
-      },
-      signingPrivateKey,
-    ),
-    db,
+  const secondState = await storeGroupWithMember(
+    secondPrincipalId,
+    secondMemberId,
+    new Date("2026-04-07T16:05:00.000Z").toISOString(),
   );
 
   const projections = await listPrincipalProjectionMembersForStates(

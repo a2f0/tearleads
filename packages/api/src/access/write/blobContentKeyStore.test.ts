@@ -23,6 +23,15 @@ import {
   storeBlobContentKeyBundle,
 } from "./blobContentKeyStore";
 
+function storeBlobBundle(
+  input: Omit<
+    Parameters<typeof storeBlobContentKeyBundle>[0],
+    "contentKeyEpoch"
+  > & { readonly contentKeyEpoch?: number },
+) {
+  return storeBlobContentKeyBundle({ contentKeyEpoch: 1, ...input }, db);
+}
+
 test("storeBlobContentKeyBundle stores exact active binding targets", async () => {
   const organizationId = crypto.randomUUID();
   const documentId = crypto.randomUUID();
@@ -44,17 +53,13 @@ test("storeBlobContentKeyBundle stores exact active binding targets", async () =
   const currentTargets = await resolveCurrentBlobKekTargets(blobId, db);
   const envelopes = targetEnvelopes(currentTargets);
 
-  const stored = await storeBlobContentKeyBundle(
-    {
-      blobId,
-      bindingId,
-      documentId,
-      contentKeyEpoch: 1,
-      targetHash: currentTargets.blobKeyTargetHash,
-      targets: envelopes,
-    },
-    db,
-  );
+  const stored = await storeBlobBundle({
+    blobId,
+    bindingId,
+    documentId,
+    targetHash: currentTargets.blobKeyTargetHash,
+    targets: envelopes,
+  });
   expect(stored.targets).toEqual(envelopes);
   expect(stored.currentTargets.blobKeyTargetHash).toBe(
     currentTargets.blobKeyTargetHash,
@@ -65,40 +70,32 @@ test("storeBlobContentKeyBundle stores exact active binding targets", async () =
 
   const omittedTargets = envelopes.slice(0, 1);
   await expect(
-    storeBlobContentKeyBundle(
-      {
-        blobId,
-        bindingId,
-        documentId,
-        contentKeyEpoch: 1,
-        targetHash: currentTargets.blobKeyTargetHash,
-        targets: omittedTargets,
-      },
-      db,
-    ),
+    storeBlobBundle({
+      blobId,
+      bindingId,
+      documentId,
+      targetHash: currentTargets.blobKeyTargetHash,
+      targets: omittedTargets,
+    }),
   ).rejects.toBeInstanceOf(BlobContentKeyBundleError);
 
   await expect(
-    storeBlobContentKeyBundle(
-      {
-        blobId,
-        bindingId,
-        documentId,
-        contentKeyEpoch: 1,
-        targetHash: await computeBlobContentKeyTargetHash(
-          omittedTargets.map((target) => ({
-            bindingId: target.bindingId,
-            documentId: target.documentId,
-            containerId: target.containerId,
-            containerManifestHash: target.containerManifestHash,
-            containerKeyEpochId: target.containerKeyEpochId,
-            containerKeyEpoch: target.containerKeyEpoch,
-          })),
-        ),
-        targets: omittedTargets,
-      },
-      db,
-    ),
+    storeBlobBundle({
+      blobId,
+      bindingId,
+      documentId,
+      targetHash: await computeBlobContentKeyTargetHash(
+        omittedTargets.map((target) => ({
+          bindingId: target.bindingId,
+          documentId: target.documentId,
+          containerId: target.containerId,
+          containerManifestHash: target.containerManifestHash,
+          containerKeyEpochId: target.containerKeyEpochId,
+          containerKeyEpoch: target.containerKeyEpoch,
+        })),
+      ),
+      targets: omittedTargets,
+    }),
   ).rejects.toMatchObject(
     new BlobContentKeyBundleError(
       "Blob content-key targets do not match current KEK targets",
@@ -181,17 +178,13 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   });
   const initialTargets = await resolveCurrentBlobKekTargets(blobId, db);
   const initialEnvelopes = targetEnvelopes(initialTargets);
-  await storeBlobContentKeyBundle(
-    {
-      blobId,
-      bindingId: firstBindingId,
-      documentId: firstDocumentId,
-      contentKeyEpoch: 1,
-      targetHash: initialTargets.blobKeyTargetHash,
-      targets: initialEnvelopes,
-    },
-    db,
-  );
+  await storeBlobBundle({
+    blobId,
+    bindingId: firstBindingId,
+    documentId: firstDocumentId,
+    targetHash: initialTargets.blobKeyTargetHash,
+    targets: initialEnvelopes,
+  });
 
   await attachBlob({
     bindingId: secondBindingId,
@@ -227,17 +220,13 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
       ({ wrappedKey: _key, wrappingMetadata: _metadata, ...target }) => target,
     ),
   );
-  const expanded = await storeBlobContentKeyBundle(
-    {
-      blobId,
-      bindingId: secondBindingId,
-      documentId: secondDocumentId,
-      contentKeyEpoch: 1,
-      targetHash: secondTargetHash,
-      targets: secondEnvelopes,
-    },
-    db,
-  );
+  const expanded = await storeBlobBundle({
+    blobId,
+    bindingId: secondBindingId,
+    documentId: secondDocumentId,
+    targetHash: secondTargetHash,
+    targets: secondEnvelopes,
+  });
   expect(expanded.contentKeyEpoch).toBe(1);
   expect(expanded.targets).toEqual(expandedEnvelopes);
 
@@ -246,17 +235,13 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
     .set({ detachedAt: new Date() })
     .where(eq(attachmentBindings.id, secondBindingId));
   const shrunkTargets = await resolveCurrentBlobKekTargets(blobId, db);
-  const shrunk = await storeBlobContentKeyBundle(
-    {
-      blobId,
-      bindingId: firstBindingId,
-      documentId: firstDocumentId,
-      contentKeyEpoch: 1,
-      targetHash: shrunkTargets.blobKeyTargetHash,
-      targets: initialEnvelopes,
-    },
-    db,
-  );
+  const shrunk = await storeBlobBundle({
+    blobId,
+    bindingId: firstBindingId,
+    documentId: firstDocumentId,
+    targetHash: shrunkTargets.blobKeyTargetHash,
+    targets: initialEnvelopes,
+  });
   expect(shrunk.contentKeyEpoch).toBe(1);
   expect(shrunk.targets).toEqual(initialEnvelopes);
 
@@ -272,17 +257,13 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   expect(staleBundle?.targetHash).toBe(shrunkTargets.blobKeyTargetHash);
   expect(staleBundle?.targets).toEqual(initialEnvelopes);
 
-  const rekeyed = await storeBlobContentKeyBundle(
-    {
-      blobId,
-      bindingId: firstBindingId,
-      documentId: firstDocumentId,
-      contentKeyEpoch: 1,
-      targetHash: rekeyedTargets.blobKeyTargetHash,
-      targets: rekeyedEnvelopes,
-    },
-    db,
-  );
+  const rekeyed = await storeBlobBundle({
+    blobId,
+    bindingId: firstBindingId,
+    documentId: firstDocumentId,
+    targetHash: rekeyedTargets.blobKeyTargetHash,
+    targets: rekeyedEnvelopes,
+  });
   expect(rekeyed.contentKeyEpoch).toBe(1);
   expect(rekeyed.targets).toEqual(rekeyedEnvelopes);
   const retained = await db
@@ -298,17 +279,14 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   }
 
   await expect(
-    storeBlobContentKeyBundle(
-      {
-        blobId,
-        bindingId: firstBindingId,
-        documentId: firstDocumentId,
-        contentKeyEpoch: 2,
-        targetHash: rekeyedTargets.blobKeyTargetHash,
-        targets: targetEnvelopes(rekeyedTargets, "replacement-epoch"),
-      },
-      db,
-    ),
+    storeBlobBundle({
+      blobId,
+      bindingId: firstBindingId,
+      documentId: firstDocumentId,
+      contentKeyEpoch: 2,
+      targetHash: rekeyedTargets.blobKeyTargetHash,
+      targets: targetEnvelopes(rekeyedTargets, "replacement-epoch"),
+    }),
   ).rejects.toMatchObject(
     new BlobContentKeyBundleError(
       "Blob content key epoch cannot change without replacing blob bytes",
@@ -348,17 +326,13 @@ test("adding a second slot retains the first binding of the same document", asyn
           target,
       ),
     );
-    const stored = await storeBlobContentKeyBundle(
-      {
-        blobId,
-        documentId,
-        bindingId,
-        contentKeyEpoch: 1,
-        targetHash,
-        targets,
-      },
-      db,
-    );
+    const stored = await storeBlobBundle({
+      blobId,
+      documentId,
+      bindingId,
+      targetHash,
+      targets,
+    });
     if (slotId === "first") firstTargets = stored.targets;
     else {
       expect(stored.targets).toHaveLength(2);
