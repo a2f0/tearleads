@@ -1,0 +1,292 @@
+//! Runtime tests for shared-org rotation triggers, mid-flight drops, and offline interruption.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use serde_json::json;
+use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
+use tearleads_proto::Message as _;
+use tearleads_proto::engine::v1::{
+    IdentityPinProvenance, SetIdentityAccountBindingRequest, SetIdentityAccountBindingResponse,
+};
+use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
+
+use super::runtime_tests::{
+    CAROL, CLUB_ORG, TEAM_ORG, connect_with_orgs, deliver_memberships, drain_root_crawl, pause_org,
+    read_system_monitor_refusals, reopen_fresh_sync, seed_cached_refusals, seed_due_org,
+};
+use crate::host_bridge::EngineHostCallbacks;
+use crate::proto_dispatch::dispatch_engine_proto_with_state;
+use crate::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::tests_remote_pairing_fixtures::{
+    MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow,
+};
+use crate::tests_remote_unanswered_rotation::{Install, pending};
+use crate::tests_wave8b_runtime::send_known_containers_ack;
+
+fn pin_link_identity(install: &mut Install, user_id: &str) {
+    let (sign_pk, _) = ml_dsa87_keygen(&[91_u8; 32]).unwrap();
+    let (enc_pk, _) = ml_kem1024_keygen(&[92_u8; 64]).unwrap();
+    let bind_req = RpcRequest {
+        method: "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding".to_owned(),
+        payload: SetIdentityAccountBindingRequest {
+            identity_trust_domain: "https://api.tearleads.test".to_owned(),
+            user_id: user_id.to_owned(),
+            signing_public_key: sign_pk,
+            encapsulation_public_key: enc_pk,
+            provenance: IdentityPinProvenance::Link.into(),
+            first_seen_at: Some("2026-01-01T00:00:00Z".to_owned()),
+        }
+        .encode_to_vec(),
+    };
+    let raw = dispatch_engine_proto_with_state(
+        &install.host,
+        &mut install.state,
+        &bind_req.encode_to_vec(),
+    );
+    let resp = RpcResponse::decode(raw.as_slice()).unwrap();
+    let Some(rpc_response::Result::Payload(ref bytes)) = resp.result else {
+        panic!("expected SetIdentityAccountBinding payload: {resp:?}");
+    };
+    let _ = SetIdentityAccountBindingResponse::decode(bytes.as_slice()).unwrap();
+}
+
+#[test]
+fn pausing_in_flight_look_drops_it_ignores_late_answer_and_unblocks_sync() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let mut laptop = Install::enroll(&mut server, &keys);
+    reopen_fresh_sync(&mut laptop);
+
+    // CLUB_ORG sorts before TEAM_ORG, so CLUB_ORG starts first over HTTP while TEAM_ORG waits.
+    seed_due_org(&laptop.host, CLUB_ORG);
+    seed_due_org(&laptop.host, TEAM_ORG);
+    connect_with_orgs(&mut laptop, &[(CLUB_ORG, false), (TEAM_ORG, false)]);
+
+    laptop.host.advance_ms(50);
+    let started = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let club_req = pending(&started).expect("expected CLUB_ORG HTTP request");
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .in_flight_target(),
+        Some((TEST_USER_ID, CLUB_ORG))
+    );
+
+    // Pause CLUB_ORG while its HTTP request is in flight: workflow is dropped and slot freed.
+    pause_org(&laptop.host, &mut laptop.state, CLUB_ORG, true);
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .in_flight_target(),
+        None
+    );
+
+    // Delivering the late 503 response for dropped CLUB_ORG must NOT record a lane error,
+    // and must immediately pump waiting TEAM_ORG without stalling sync.
+    let after_late = deliver_json(
+        &laptop.host,
+        &mut laptop.state,
+        club_req.id,
+        503,
+        &json!({ "error": "stale" }),
+    );
+    assert!(
+        after_late["lastLaneErrors"]["shared_key_rotation:org-club"].is_null(),
+        "dropped workflow must not record lane errors: {after_late}"
+    );
+    let team_req = pending(&after_late).expect("waiting TEAM_ORG must start when late reply lands");
+    assert!(
+        team_req.url.contains("/auth/device-states/"),
+        "{}",
+        team_req.url
+    );
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .in_flight_target(),
+        Some((TEST_USER_ID, TEAM_ORG))
+    );
+}
+
+#[test]
+fn offline_interrupts_in_flight_look_and_retries_after_reconnect() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let mut laptop = Install::enroll(&mut server, &keys);
+    reopen_fresh_sync(&mut laptop);
+    seed_due_org(&laptop.host, TEAM_ORG);
+    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
+
+    laptop.host.advance_ms(50);
+    let started = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert!(pending(&started).is_some());
+
+    // Going offline interrupts the in-flight look cleanly without recording a lane failure.
+    let offline = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncSetOnline",
+        &json!({ "online": false }),
+    );
+    assert!(
+        offline["lastLaneErrors"]["shared_key_rotation:org-team"].is_null(),
+        "interrupted look must not record a failure: {offline}"
+    );
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .in_flight_workflow_id(),
+        None
+    );
+
+    // Returning online and re-acknowledging WS retries after min_interval (250ms).
+    let back_online = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncSetOnline",
+        &json!({ "online": true }),
+    );
+    let ticket_req = pending(&back_online).expect("ws ticket on reconnect");
+    let _ = deliver_json(
+        &laptop.host,
+        &mut laptop.state,
+        ticket_req.id,
+        200,
+        &json!({ "ticket": "ws-t2" }),
+    );
+    let opened = call_ok(&laptop.host, &mut laptop.state, "syncOnWsOpen", &json!({}));
+    let send_text = opened["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["type"] == "sendWebSocket")
+        .and_then(|e| e["text"].as_str())
+        .expect("declare_known_containers on ws open")
+        .to_owned();
+    let acked = send_known_containers_ack(&laptop.host, &mut laptop.state, &send_text);
+    let mut after_ack = drain_root_crawl(&mut laptop, acked);
+    if let Some(req) = pending(&after_ack)
+        && req.url.contains("/organization-memberships")
+    {
+        after_ack = deliver_memberships(&mut laptop, req.id, &[(TEAM_ORG, false)]);
+        let _ = drain_root_crawl(&mut laptop, after_ack);
+    }
+
+    laptop.host.advance_ms(250);
+    let retried = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let retry_req = pending(&retried)
+        .unwrap_or_else(|| panic!("interrupted look must retry after reconnect: {retried}"));
+    assert!(
+        retry_req.url.contains("/auth/device-states/"),
+        "{}",
+        retry_req.url
+    );
+}
+
+#[test]
+fn leaving_and_verified_pin_and_removal_drive_shared_org_rotation() {
+    let keys = RootKeys::new();
+    let mut server = MockAuthServer::new(TEST_USER_ID);
+    let phone = Install::enroll(&mut server, &keys);
+    let phone_id = phone.row().device_id;
+    let mut laptop = Install::enroll(&mut server, &keys);
+    reopen_fresh_sync(&mut laptop);
+
+    let now = laptop.host.now_ms();
+    seed_cached_refusals(
+        &laptop.host,
+        TEAM_ORG,
+        now,
+        &json!([{ "groupId": "grp-1", "userId": CAROL, "reason": "unverified" }]),
+    );
+    connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
+
+    // First look settles synchronously via cached idle refusals (repeat = None => nothing due).
+    laptop.host.advance_ms(50);
+    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(
+        read_system_monitor_refusals(&laptop.host, &mut laptop.state).len(),
+        1
+    );
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .due_at_ms_for(Some(TEST_USER_ID), true, true),
+        None
+    );
+
+    // Pinning a verified Link identity wakes shared-org rotation (scheduled at last + min_interval).
+    pin_link_identity(&mut laptop, CAROL);
+    assert!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .due_at_ms_for(Some(TEST_USER_ID), true, true)
+            .is_some(),
+        "verified identity pin must arm shared-org rotation"
+    );
+
+    // Run that follow-up (settled again), then remove another device -> must wake shared orgs!
+    laptop.host.advance_ms(250);
+    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .due_at_ms_for(Some(TEST_USER_ID), true, true),
+        None
+    );
+    let removed = laptop.start_removal(&keys, &phone_id);
+    let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, removed);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    assert!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .shared_org_rotation
+            .due_at_ms_for(Some(TEST_USER_ID), true, true)
+            .is_some(),
+        "RemoveDevice must wake shared-org rotation"
+    );
+
+    // Leaving TEAM_ORG via memberships refresh clears its refusals immediately.
+    let refresh_frame = call_ok(
+        &laptop.host,
+        &mut laptop.state,
+        "syncOnWsFrame",
+        &json!({ "text": format!(r#"{{"type":"organization_memberships_changed","userId":"{TEST_USER_ID}"}}"#) }),
+    );
+    let mem_req = pending(&refresh_frame).expect("memberships refresh after ws hint");
+    let _ = deliver_memberships(&mut laptop, mem_req.id, &[]);
+    assert_eq!(
+        read_system_monitor_refusals(&laptop.host, &mut laptop.state),
+        Vec::new()
+    );
+}

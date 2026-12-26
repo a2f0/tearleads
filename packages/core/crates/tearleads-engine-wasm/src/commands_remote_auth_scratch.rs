@@ -242,6 +242,7 @@ impl AuthRuntimeScratch {
                 }
                 rt.personal_org_rotation
                     .apply(PersonalOrgRotationEvent::RemovalFinished(outcome));
+                rt.note_shared_org_rotation_wanted(None, now_ms);
             }
         }
         match self.session_transition {

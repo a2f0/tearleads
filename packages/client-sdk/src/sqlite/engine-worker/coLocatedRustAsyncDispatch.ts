@@ -209,6 +209,7 @@ async function dispatchContainerDocExtra(
 async function dispatchOrgSliceExtra(
   engine: AsyncEngineHost,
   command: OrgSliceExtraCommand,
+  sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "getOrgReadModel":
@@ -230,6 +231,9 @@ async function dispatchOrgSliceExtra(
         command.paused,
         command.resumeNonce,
       );
+      if (updated.paused) {
+        await sync.kickAfterWrite();
+      }
       return {
         kind: "orgSyncPauseUpdated",
         organizationId: updated.organizationId,
@@ -343,7 +347,7 @@ function dispatchExtraCommand(
     case "getDeviceEnrollment":
     case "listSliceRevisions":
     case "getSliceSnapshot":
-      return dispatchOrgSliceExtra(engine, command);
+      return dispatchOrgSliceExtra(engine, command, sync);
     default:
       return dispatchAsyncQueryOrSyncCommand(engine, command, sync);
   }

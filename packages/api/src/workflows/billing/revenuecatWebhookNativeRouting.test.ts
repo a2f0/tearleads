@@ -7,15 +7,16 @@ import {
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
-import invariant from "invariant";
 import { createOrganizationRequestBody } from "../../../test/helpers/api";
 import { getDefaultOrganizationId } from "../../../test/helpers/principalPolicy";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
+import {
+  readOrganizationBilling,
+  revenuecatPurchaseEvent,
+} from "../../../test/helpers/revenuecatWebhook";
 import { runCreateOrganizationWorkflow } from "../organizations/createOrganization";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
-
-const PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
 
 async function registerBuyer(): Promise<{
   personalOrganizationId: string;
@@ -94,41 +95,31 @@ function nativeEvent(input: {
   subscriptionId?: string;
   type: "EXPIRATION" | "INITIAL_PURCHASE" | "PRODUCT_CHANGE" | "RENEWAL";
 }): RevenueCatWebhookEvent {
-  const now = Date.now();
-  return {
-    app_user_id: input.buyerId,
-    entitlement_ids: ["sync"],
-    event_timestamp_ms: now,
-    expiration_at_ms: now + PERIOD_MS,
-    id: crypto.randomUUID(),
-    ...(input.newProductId ? { new_product_id: input.newProductId } : {}),
-    ...(input.subscriptionId
-      ? { original_transaction_id: input.subscriptionId }
-      : {}),
-    product_id: input.productId ?? "sync_solo_monthly",
-    purchased_at_ms: now,
-    store: input.store,
-    subscriber_attributes: { orgId: { value: input.organizationId } },
-    type: input.type,
-  };
+  return revenuecatPurchaseEvent(
+    {
+      appUserId: input.buyerId,
+      at: Date.now(),
+      organizationId: input.organizationId,
+    },
+    {
+      entitlement_ids: ["sync"],
+      ...(input.newProductId ? { new_product_id: input.newProductId } : {}),
+      ...(input.subscriptionId
+        ? { original_transaction_id: input.subscriptionId }
+        : {}),
+      product_id: input.productId ?? "sync_solo_monthly",
+      store: input.store,
+      type: input.type,
+    },
+  );
 }
 
 async function readSubscriptionId(organizationId: string) {
-  const [billing] = await db
-    .select({ subscriptionId: organizationBilling.providerSubscriptionId })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(billing, "expected organization billing");
-  return billing.subscriptionId;
+  return (await readOrganizationBilling(organizationId)).providerSubscriptionId;
 }
 
 async function readProductId(organizationId: string) {
-  const [billing] = await db
-    .select({ productId: organizationBilling.providerProductId })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId));
-  invariant(billing, "expected organization billing");
-  return billing.productId;
+  return (await readOrganizationBilling(organizationId)).providerProductId;
 }
 
 test("a new native purchase cannot overwrite a restored organization binding", async () => {

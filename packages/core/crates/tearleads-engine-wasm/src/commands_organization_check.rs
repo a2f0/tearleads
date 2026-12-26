@@ -252,6 +252,10 @@ impl WasmSyncRuntime {
             if report.settled > 0 {
                 run.settled += report.settled;
                 push_invalidation_effect(effects, &["org-manager"]);
+                self.note_shared_org_rotation_wanted(
+                    Some(run.organization_id.clone()),
+                    host.now_ms(),
+                );
             }
             // By another operation, which may have verified something newer than these answers.
             let is_overtaken = self.trust_epoch() != run.asked_at_epoch;

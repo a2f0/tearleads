@@ -61,19 +61,19 @@ pub(crate) fn init_sync_runtime_core(
         .sync
         .as_mut()
         .map(|prev| prev.personal_org_rotation.handed_to(&user_id));
+    let shared_org_rotation = state
+        .sync
+        .as_mut()
+        .map(|prev| prev.shared_org_rotation.handed_to(&user_id));
     let wanted_names = state
         .sync
         .as_mut()
         .filter(|prev| prev.engine.config().user_id == user_id)
         .map(|prev| std::mem::take(&mut prev.checks.group_names).handed_over());
     let mut runtime = WasmSyncRuntime::new(cfg);
+    runtime.shared_org_rotation = shared_org_rotation.unwrap_or_default();
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some((base_ms, max_ms)) = state.lane_backoff_ms {
-        runtime
-            .engine
-            .scheduler_mut()
-            .set_backoff_bounds(base_ms, max_ms);
-    }
+    crate::proto_dispatch::test_control::apply_test_overrides(state, &mut runtime);
     runtime.checks.group_names = wanted_names.unwrap_or_default();
     runtime.enrollment_retry = open_enrollment.unwrap_or_default();
     runtime.personal_org_rotation = personal_org_rotation.unwrap_or_default();

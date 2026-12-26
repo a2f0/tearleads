@@ -109,10 +109,14 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         )
         .map_err(EngineProtoError::from_cmd_err)?;
         if let Some(sync) = self.state.sync.as_mut() {
-            if saved.provenance >= IdentityPinProvenance::Link
-                && let Some(exec) = sync.executor.as_mut()
-            {
-                exec.clear_superseded_observed_user(&saved.user_id, &saved.signing_key_fingerprint);
+            if saved.provenance >= IdentityPinProvenance::Link {
+                if let Some(exec) = sync.executor.as_mut() {
+                    exec.clear_superseded_observed_user(
+                        &saved.user_id,
+                        &saved.signing_key_fingerprint,
+                    );
+                }
+                sync.note_shared_org_rotation_wanted(None, self.host.now_ms());
             }
             // A served root waits for this pin.
             sync.engine.request_local_intents_replay();

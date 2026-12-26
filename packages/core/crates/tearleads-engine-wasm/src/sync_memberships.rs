@@ -228,8 +228,8 @@ impl WasmSyncRuntime {
         };
         // A restore can bring old pauses back under a list that has not changed.
         let changed = applied_pauses.changed || self.memberships.applied != list.memberships;
-        self.apply_reconciled_memberships(host, list, applied_pauses);
-        if changed {
+        let refusals_changed = self.apply_reconciled_memberships(host, list, applied_pauses);
+        if changed || refusals_changed {
             effects.push(HostEffect::InvalidateSlices {
                 slice_keys: vec![
                     "org-manager".to_owned(),
@@ -272,7 +272,7 @@ impl WasmSyncRuntime {
         else {
             return;
         };
-        self.apply_reconciled_memberships(host, list, applied_pauses);
+        let _ = self.apply_reconciled_memberships(host, list, applied_pauses);
     }
 
     fn apply_reconciled_memberships<H: EngineHostCallbacks>(
@@ -280,7 +280,8 @@ impl WasmSyncRuntime {
         host: &H,
         list: OrganizationMembershipsList,
         applied_pauses: AppliedMembershipsPauses,
-    ) {
+    ) -> bool {
+        let paused_snapshot = applied_pauses.paused.clone();
         if applied_pauses.changed {
             self.engine
                 .load_organization_pauses(applied_pauses.paused, applied_pauses.resume_resets);
@@ -303,8 +304,11 @@ impl WasmSyncRuntime {
                 crate::personal_org_rotation_retry::PersonalOrgRotationEvent::LocalCheckWanted,
             );
         }
+        let refusals_changed =
+            self.sync_shared_org_rotation_memberships(host.now_ms(), &paused_snapshot);
         self.engine
             .realtime_mut()
             .set_applied_memberships_revision(list.revision);
+        refusals_changed
     }
 }

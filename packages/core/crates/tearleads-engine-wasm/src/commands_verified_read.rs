@@ -166,12 +166,14 @@ impl WasmSyncRuntime {
                         upsert_trusted_user_identity_pin(&mut HostStoragePort::new(host), &pin);
                     if let Ok(ref stored) = raised
                         && stored.provenance >= IdentityPinProvenance::Link
-                        && let Some(exec) = self.executor.as_mut()
                     {
-                        exec.clear_superseded_observed_user(
-                            &stored.user_id,
-                            &stored.signing_key_fingerprint,
-                        );
+                        if let Some(exec) = self.executor.as_mut() {
+                            exec.clear_superseded_observed_user(
+                                &stored.user_id,
+                                &stored.signing_key_fingerprint,
+                            );
+                        }
+                        self.note_shared_org_rotation_wanted(None, now_ms);
                     }
                     return finish_now(
                         raised
@@ -323,9 +325,14 @@ impl WasmSyncRuntime {
             Ok(VerifiedReadProgress::Done(output)) => {
                 if let VerifiedReadResult::UserIdentity(ref pin) = output
                     && pin.provenance >= IdentityPinProvenance::Link
-                    && let Some(exec) = self.executor.as_mut()
                 {
-                    exec.clear_superseded_observed_user(&pin.user_id, &pin.signing_key_fingerprint);
+                    if let Some(exec) = self.executor.as_mut() {
+                        exec.clear_superseded_observed_user(
+                            &pin.user_id,
+                            &pin.signing_key_fingerprint,
+                        );
+                    }
+                    self.note_shared_org_rotation_wanted(None, host.now_ms());
                 }
                 Ok(VerifiedReadProgress::Done(output.encode()?))
             }

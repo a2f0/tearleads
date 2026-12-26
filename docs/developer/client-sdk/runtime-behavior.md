@@ -109,14 +109,14 @@ What a check costs is in the
 
 ### Shared organizations
 
-A host calls
-[`bindEngineKeyRotation`](../../../packages/client-sdk/src/engine-workflows/auth/engineKeyRotation.ts)
-once per engine (mounted in `CryptoSessionProvider` and the
-[scenarios](../../../packages/bob-and-alice/)) to follow every shared
-organization that the user has not paused.
-It asks the engine when the install connects, when an organization changed, after
-a removal on this install, and every 10 minutes. Asking costs no request: the
-engine decides from local state whether a look is due
+The Rust engine
+([`shared_org_rotation_retry.rs`](../../../packages/core/crates/tearleads-engine-wasm/src/shared_org_rotation_retry.rs))
+follows every organization that the user has not paused, including a personal
+organization with invited members. A host has nothing to mount. The engine
+checks when realtime is acknowledged, when organization read models or verified
+identity pins change, after a device removal on this install, and every 10
+minutes. Checking costs no request when nothing is due: the engine decides from
+local state
 ([`key_look_schedule.rs`](../../../packages/core/crates/tearleads-engine/src/admin/key_look_schedule.rs)).
 It is due once a day, 10 minutes after a change, and at once if the install
 knows of a newer key or the server's list of members
@@ -185,8 +185,8 @@ has read until the look is finished, but drops it when the session ends or the
   of its readers is refused, if this user may not change it, if the install does
   not know who signed its last change, or if other changes overtake it twice. The
   readers of folders above and below that get new keys with it count too. It is
-  recorded and tried again like a group, but `getGroupKeyRefusals` and the banner
-  name only groups.
+  recorded and tried again like a group, but the `system-monitor` slice's
+  `groupKeyRefusals` and the banner name only groups.
 - **The member supplies only a public key**, in their own signed device list. The
   installs that look make the new keys of groups and folders. A list that a
   removed device extended is refused, and so is one that leaves out a removal
@@ -205,9 +205,10 @@ has read until the look is finished, but drops it when the session ends or the
 - **Leaving ends a look.** So do pausing the organization, signing out, and
   closing the app. What the engine still answers then counts for nothing, and
   the refused groups are no longer listed.
-- **The user is told.** `getGroupKeyRefusals` lists the groups that keep their
-  keys and the members it is about, also after a restart. The app names both in
-  a banner above the taskbar and in the Security tab.
+- **The user is told.** The engine's `system-monitor` ViewModel slice exposes
+  `groupKeyRefusals` listing the groups that keep their keys and the members it
+  is about, also after a restart. The app names both in a banner above the
+  taskbar and in the Security tab.
 - **Two administrators at once** are no problem. The server accepts the first
   commit. The other install reads the new state and finds nothing left to do.
 

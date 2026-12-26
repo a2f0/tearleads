@@ -188,13 +188,20 @@ impl WasmSyncRuntime {
         let names = self.group_names_wakeup_ms().filter(|&t| keep(t));
         // One that is due waits for the work in flight, and starts with its answer.
         let session_user = self.engine.session().map(|s| s.user_id.as_str());
+        let acknowledged = self.is_realtime_acknowledged();
+        let quiet = self.is_shared_rotation_quiet(now_ms);
         let enrollment = min_opt_u64(
             self.enrollment_retry
                 .due_at_ms_for(session_user)
                 .filter(|&t| t > now_ms),
-            self.personal_org_rotation
-                .due_at_ms_for(session_user, self.is_realtime_acknowledged())
-                .filter(|&t| t > now_ms),
+            min_opt_u64(
+                self.personal_org_rotation
+                    .due_at_ms_for(session_user, acknowledged)
+                    .filter(|&t| t > now_ms),
+                self.shared_org_rotation
+                    .due_at_ms_for(session_user, quiet, acknowledged)
+                    .filter(|&t| t > now_ms),
+            ),
         );
         min_opt_u64(
             min_opt_u64(

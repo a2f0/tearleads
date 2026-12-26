@@ -169,6 +169,7 @@ pub(crate) fn note_committed_auth_or_org_effects<H: EngineHostCallbacks>(
     ) {
         rt.personal_org_rotation
             .apply(PersonalOrgRotationEvent::LocalCheckWanted);
+        rt.note_shared_org_rotation_wanted(None, host.now_ms());
     }
     if matches!(
         spec,

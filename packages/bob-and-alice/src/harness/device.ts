@@ -267,6 +267,7 @@ export class Device {
         seed,
         this.options.fastLaneBackoff === true,
         this.options.persistent === true,
+        this.options.fastKeyRotation === true,
       ),
     );
   }

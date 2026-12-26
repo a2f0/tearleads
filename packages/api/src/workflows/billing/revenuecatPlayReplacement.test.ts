@@ -1,33 +1,32 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import { registerLocalPersonalOrg } from "../../../test/helpers/billingWorkflowFixtures";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
+import {
+  revenuecatPurchaseEvent,
+  THIRTY_DAYS_MS,
+} from "../../../test/helpers/revenuecatWebhook";
 import { workersFetch } from "../../../test/helpers/workersFetch";
 import { resolveVerifiedWebhookPlayReplacement } from "./revenuecatPlayReplacement";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
 test("Play replacement retries on unindexed search lag and releases distinct subscriptions", async () => {
-  const user = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(user);
-  await setTestOrganizationBillingLocal(organizationId);
+  const { organizationId, user } = await registerLocalPersonalOrg();
   const now = Date.now();
   const oldToken = `GPA.lag-old-${crypto.randomUUID()}`;
   const newToken = `GPA.lag-new-${crypto.randomUUID()}`;
 
-  await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: user.userId,
-    event_timestamp_ms: now,
-    expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
-    id: crypto.randomUUID(),
-    original_transaction_id: oldToken,
-    product_id: "sync_team_5_monthly",
-    purchased_at_ms: now,
-    store: "PLAY_STORE",
-    subscriber_attributes: { orgId: { value: organizationId } },
-    type: "INITIAL_PURCHASE",
-  });
+  await runRevenueCatWebhookWorkflow(
+    db,
+    revenuecatPurchaseEvent(
+      { appUserId: user.userId, at: now, organizationId },
+      {
+        original_transaction_id: oldToken,
+        product_id: "sync_team_5_monthly",
+        store: "PLAY_STORE",
+      },
+    ),
+  );
   await runRevenueCatWebhookWorkflow(db, {
     app_user_id: user.userId,
     event_timestamp_ms: now + 1_000,
@@ -42,18 +41,15 @@ test("Play replacement retries on unindexed search lag and releases distinct sub
   // Unindexed search lag retries instead of falling back to bootstrap routing.
   const unindexedOutcome = await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: user.userId,
-      event_timestamp_ms: now + 2_000,
-      expiration_at_ms: now + 60 * 24 * 60 * 60 * 1_000,
-      id: crypto.randomUUID(),
-      original_transaction_id: newToken,
-      product_id: "sync_solo_monthly",
-      purchased_at_ms: now + 2_000,
-      store: "PLAY_STORE",
-      subscriber_attributes: { orgId: { value: organizationId } },
-      type: "INITIAL_PURCHASE",
-    },
+    revenuecatPurchaseEvent(
+      { appUserId: user.userId, at: now + 2_000, organizationId },
+      {
+        expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
+        original_transaction_id: newToken,
+        product_id: "sync_solo_monthly",
+        store: "PLAY_STORE",
+      },
+    ),
     new Date(now + 2_000),
     {
       revenuecat: {
@@ -108,7 +104,7 @@ test("Play replacement retries on unindexed search lag and releases distinct sub
     {
       app_user_id: user.userId,
       event_timestamp_ms: now + 5_000,
-      expiration_at_ms: now + 60 * 24 * 60 * 60 * 1_000,
+      expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
       id: crypto.randomUUID(),
       original_transaction_id: replacementToken,
       product_id: "sync_solo_monthly",

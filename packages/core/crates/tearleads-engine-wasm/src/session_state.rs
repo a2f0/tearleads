@@ -21,6 +21,8 @@ use crate::commands_backup::HostEncryptedBlobStore;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
 use crate::proto_identity::InstalledRootIdentity;
 use crate::sync_runtime::WasmSyncRuntime;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::sync_runtime::shared_org_rotation_retry::SharedKeyRotationTimingMs;
 
 /// Blob encryption key + namespace installed once per WASM instance.
 #[derive(Clone)]
@@ -207,6 +209,8 @@ pub struct WasmEngineState {
     local_seeding_policy: Option<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) lane_backoff_ms: Option<(u64, u64)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) shared_key_rotation_timing: Option<SharedKeyRotationTimingMs>,
 }
 
 impl WasmEngineState {
@@ -260,6 +264,15 @@ impl WasmEngineState {
             sync.engine
                 .scheduler_mut()
                 .set_backoff_bounds(base_ms, max_ms);
+        }
+    }
+
+    /// Overrides shared-organization key rotation timing for native test harnesses.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_shared_key_rotation_timing(&mut self, timing: SharedKeyRotationTimingMs) {
+        self.shared_key_rotation_timing = Some(timing);
+        if let Some(sync) = self.sync.as_mut() {
+            sync.shared_org_rotation.set_timing(timing);
         }
     }
 
