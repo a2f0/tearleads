@@ -43,9 +43,11 @@ mattering once it covers the size.
 
 ## What is proved
 
-[`Theorems.lean`](Tearleads/Transparency/Theorems.lean) states the four F3
-theorems for every tree size, and the modules under
-[`Proof/`](Tearleads/Transparency/Proof/) prove them:
+[`Theorems.lean`](Tearleads/Transparency/Theorems.lean) states the four core F3
+theorems for every tree size, the modules under
+[`Proof/`](Tearleads/Transparency/Proof/) prove them, and
+[`Proof/Checkpoints.lean`](Tearleads/Transparency/Proof/Checkpoints.lean)
+states and proves nine checkpoint-wrapper theorems on top of them:
 
 | Theorem | Statement | Proof |
 | --- | --- | --- |
@@ -59,10 +61,10 @@ theorems for every tree size, and the modules under
 `consistency_complete_five_six`, the 5 → 6 proof #2186 refused, is one
 instance of `consistency_complete`.
 
-`#guard_msgs` pins each theorem's axioms to Lean's standard `propext`,
+`#guard_msgs` pins every theorem's axioms to at most Lean's standard `propext`,
 `Classical.choice`, and `Quot.sound`, so a proof that silently picks up
-`sorryAx` or a native-code axiom fails the build. Each was checked against a
-weakened model:
+`sorryAx` or a native-code axiom fails the build. Each of the four core
+theorems was checked against a weakened model:
 
 - Restoring the #2186 fold (dropping the `first = second` branch of
   `walkStep`) breaks `consistency_complete`.
