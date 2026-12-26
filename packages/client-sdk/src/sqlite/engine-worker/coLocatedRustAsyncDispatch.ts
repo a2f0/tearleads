@@ -16,6 +16,7 @@ import type { CoLocatedRustEngineCommand as EngineClientCommand } from "./coLoca
 import {
   createRunnerDispatchSync,
   type EngineDispatchSync,
+  type NativeSyncDispatchHooks,
 } from "./coLocatedRustDispatchSync";
 import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
 import type { CoLocatedRustEngineResultPayload as EngineClientCommandResult } from "./coLocatedRustEngineProtocol";
@@ -407,6 +408,7 @@ export function dispatchAsyncRustEngineCommand(
   command: EngineClientCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
   isClosed?: () => boolean,
+  nativeSync?: NativeSyncDispatchHooks,
 ): Promise<EngineClientCommandResult> {
   if (isSyncControlCommand(command)) {
     return dispatchAsyncSyncCommand(engine, command, syncRunner, isClosed);
@@ -414,6 +416,6 @@ export function dispatchAsyncRustEngineCommand(
   return dispatchAsyncForwardedEngineCommand(
     engine,
     command,
-    createRunnerDispatchSync(engine, syncRunner, isClosed),
+    createRunnerDispatchSync(engine, syncRunner, isClosed, nativeSync),
   );
 }

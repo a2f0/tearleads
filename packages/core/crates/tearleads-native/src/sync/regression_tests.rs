@@ -400,3 +400,60 @@ fn sync_set_online_false_drops_queued_pre_offline_effects() {
     assert!(!st.tree_ready);
     close_and_stop(handle, &stop);
 }
+
+#[test]
+fn drain_wake_if_offline_wakes_suspended_handle_crawls_and_restores_offline() {
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "wake-drain");
+    let _ = sync_step(handle);
+    set_online(handle, false);
+    thread::sleep(Duration::from_millis(80));
+
+    // Plain drain without wakeIfOffline reports offline_or_error on a suspended handle.
+    let (rc_plain, plain) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":1500}"#);
+    assert_eq!(rc_plain, 0);
+    assert_eq!(plain["outcome"], "offline_or_error");
+
+    // Periodic wakeup with wakeIfOffline + initialCrawl wakes the suspended handle,
+    // completes sync HTTP work, settles, and restores online=false afterwards.
+    let (rc_wake, wake) = run_bg_sync(
+        handle,
+        r#"{"mode":"drain","budgetMs":3000,"wakeIfOffline":true,"initialCrawl":true}"#,
+    );
+    assert_eq!(rc_wake, 0, "wake drain failed: {wake}");
+    assert_eq!(wake["outcome"], "settled");
+    assert!(wake["httpRequestsCompleted"].as_u64().unwrap_or(0) >= 1);
+
+    // Handle must be back offline so plain drain sees offline_or_error again.
+    let (rc_after, after) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":500}"#);
+    assert_eq!(rc_after, 0);
+    assert_eq!(after["outcome"], "offline_or_error");
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+fn drain_wake_if_offline_preserves_concurrent_foreground_resume_online_state() {
+    let (handle, _, stop) = open_enabled_session(
+        MockServerMode::DelayedWsUpgrade { ws_delay_ms: 400 },
+        "wake-fg",
+    );
+    let _ = sync_step(handle);
+    set_online(handle, false);
+    thread::sleep(Duration::from_millis(80));
+
+    let bg_thread = thread::spawn(move || {
+        run_bg_sync(
+            handle,
+            r#"{"mode":"drain","budgetMs":3000,"wakeIfOffline":true,"initialCrawl":true}"#,
+        )
+    });
+    thread::sleep(Duration::from_millis(120));
+    // Simulate foreground resume calling SyncSetOnline(true) while periodic drain is active.
+    set_online(handle, true);
+    let _ = bg_thread.join().unwrap();
+
+    // Foreground's explicit SyncSetOnline(true) must NOT be clobbered back to offline.
+    let (rc_after, after) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":1500}"#);
+    assert_eq!(rc_after, 0);
+    assert_eq!(after["outcome"], "settled", "unexpected outcome: {after}");
+    close_and_stop(handle, &stop);
+}

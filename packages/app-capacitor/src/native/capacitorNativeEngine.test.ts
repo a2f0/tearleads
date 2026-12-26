@@ -6,6 +6,9 @@ import {
 
 function createFakeEnginePlugin(): TearleadsEnginePlugin {
   return {
+    async addListener() {
+      return { remove: async () => undefined };
+    },
     async engineRpc({ method }) {
       return {
         responseJson:

@@ -79,7 +79,9 @@ final class BackgroundSyncHeadlessRunner {
     /// engine handles inside a bounded exit-grace window.
     func runExitGraceDrain(
         budgetMs: UInt64 = 20_000,
-        token: BackgroundSyncCancellationToken? = nil
+        token: BackgroundSyncCancellationToken? = nil,
+        wakeIfOffline: Bool = false,
+        initialCrawl: Bool = false
     ) -> BackgroundSyncRunSummary {
         if token?.isCancelled == true {
             return .cancelled
@@ -116,7 +118,9 @@ final class BackgroundSyncHeadlessRunner {
                 break
             }
             setDrainHandle(runId: runId, handle: handle)
-            let reqObj: [String: Any] = ["mode": "drain", "budgetMs": remainingMs]
+            var reqObj: [String: Any] = ["mode": "drain", "budgetMs": remainingMs]
+            if wakeIfOffline { reqObj["wakeIfOffline"] = true }
+            if initialCrawl { reqObj["initialCrawl"] = true }
             guard let reqData = try? JSONSerialization.data(withJSONObject: reqObj) else {
                 finalOutcome = .offlineOrError
                 break
@@ -164,7 +168,12 @@ final class BackgroundSyncHeadlessRunner {
         }
         let budget = budgetMs ?? taskKind.defaultBudgetMs
         if !activeForegroundHandles().isEmpty {
-            return runExitGraceDrain(budgetMs: budget, token: token)
+            return runExitGraceDrain(
+                budgetMs: budget,
+                token: token,
+                wakeIfOffline: true,
+                initialCrawl: taskKind.shouldCrawl
+            )
         }
         return runHeadlessColdStart(taskKind: taskKind, budgetMs: budget, token: token)
     }

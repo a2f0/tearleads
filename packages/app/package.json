@@ -9,6 +9,7 @@
     "./App": "./src/App.tsx",
     "./client": "./src/client.tsx",
     "./host/AppHostConfig": "./src/host/AppHostConfig.ts",
+    "./host/BackgroundSyncController": "./src/host/BackgroundSyncController.ts",
     "./host/telemetryConsent": "./src/host/telemetryConsent.ts"
   },
   "scripts": {

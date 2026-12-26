@@ -221,13 +221,17 @@ impl HandleSyncState {
         }
     }
 
-    fn make_bg_guard(self: &Arc<Self>) -> (ActiveBgRun, BackgroundRunGuard) {
+    fn make_bg_guard(
+        self: &Arc<Self>,
+        foreground_driver: Option<Arc<NativeSyncDriver>>,
+    ) -> (ActiveBgRun, BackgroundRunGuard) {
         let (run, cancel) = ActiveBgRun::new();
         (
             run,
             BackgroundRunGuard {
                 state: Arc::clone(self),
                 cancel,
+                foreground_driver,
             },
         )
     }
@@ -240,7 +244,7 @@ impl HandleSyncState {
             .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
         match &guard.mode {
             HandleSyncMode::Idle => {
-                let (run, bg_guard) = self.make_bg_guard();
+                let (run, bg_guard) = self.make_bg_guard(None);
                 guard.mode = HandleSyncMode::ColdStart { run };
                 while guard.proto_calls_active > 0 {
                     guard = self
@@ -271,15 +275,15 @@ impl HandleSyncState {
             .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
         match &mut guard.mode {
             HandleSyncMode::Idle => {
-                let (run, bg_guard) = self.make_bg_guard();
+                let (run, bg_guard) = self.make_bg_guard(None);
                 guard.mode = HandleSyncMode::Drain { run };
                 Ok(bg_guard)
             }
             HandleSyncMode::Foreground {
+                driver,
                 drain_run: slot @ None,
-                ..
             } => {
-                let (run, bg_guard) = self.make_bg_guard();
+                let (run, bg_guard) = self.make_bg_guard(Some(Arc::clone(driver)));
                 *slot = Some(run);
                 Ok(bg_guard)
             }
@@ -441,34 +445,28 @@ impl HandleSyncState {
     }
 }
 
-/// RAII guard tracking one active `proto_call` and its snapshotted foreground driver.
 pub(crate) struct ProtoCallGuard {
     state: Arc<HandleSyncState>,
     pub(crate) driver: Option<Arc<NativeSyncDriver>>,
 }
-
 impl Drop for ProtoCallGuard {
     fn drop(&mut self) {
         self.state.end_proto_call();
     }
 }
 
-/// RAII guard owning a `Transitioning` slot; restores previous driver on abort/panic.
 pub(crate) struct ReconfigureGuard {
     state: Arc<HandleSyncState>,
     previous: Option<Arc<NativeSyncDriver>>,
     committed: bool,
 }
-
 impl ReconfigureGuard {
     pub(crate) const fn has_previous(&self) -> bool {
         self.previous.is_some()
     }
-
     pub(crate) fn take_previous(&mut self) -> Option<Arc<NativeSyncDriver>> {
         self.previous.take()
     }
-
     pub(crate) fn finish(
         mut self,
         new_driver: Option<Arc<NativeSyncDriver>>,
@@ -477,7 +475,6 @@ impl ReconfigureGuard {
         self.state.finish_driver_reconfigure(new_driver)
     }
 }
-
 impl Drop for ReconfigureGuard {
     fn drop(&mut self) {
         if !self.committed {
@@ -486,12 +483,11 @@ impl Drop for ReconfigureGuard {
     }
 }
 
-/// RAII guard owning one active background sync slot in [`HandleSyncState`].
 pub(crate) struct BackgroundRunGuard {
     pub(crate) state: Arc<HandleSyncState>,
     pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) foreground_driver: Option<Arc<NativeSyncDriver>>,
 }
-
 impl Drop for BackgroundRunGuard {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);

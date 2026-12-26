@@ -88,16 +88,18 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     deinit {
-        if let token = engineProviderToken {
-            BackgroundSyncCoordinator.shared.detachEngineProvider(token: token)
-        }
+        let token = engineProviderToken
         let engine = engineManager
-        if DispatchQueue.getSpecific(key: queueKey) != nil {
+        let cleanup = {
             engine?.closeAll()
-        } else {
-            queue.async {
-                engine?.closeAll()
+            if let token {
+                BackgroundSyncCoordinator.shared.detachEngineProvider(token: token)
             }
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            cleanup()
+        } else {
+            queue.async(execute: cleanup)
         }
     }
 

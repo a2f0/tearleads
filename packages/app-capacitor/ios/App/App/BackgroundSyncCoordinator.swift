@@ -324,9 +324,7 @@ final class BackgroundSyncCoordinator {
                 return
             }
             let summary = runner.runScheduledSync(taskKind: kind, token: cancelToken)
-            if !self.store.hasProfile() {
-                self.cancelScheduledTasksAndBumpGeneration()
-            }
+            self.cancelScheduledTasksIfProfileCleared()
             let succeeded = summary.outcome == .settled || summary.outcome == .skipped
             completeOnce(succeeded)
         }
@@ -390,6 +388,15 @@ final class BackgroundSyncCoordinator {
             let detail = "\(request.identifier): \(error.localizedDescription)"
             Self.logger.error("BGTaskScheduler submit failed: \(detail, privacy: .public)")
             return detail
+        }
+    }
+
+    private func cancelScheduledTasksIfProfileCleared() {
+        scheduleLock.lock()
+        defer { scheduleLock.unlock() }
+        if !store.hasProfile() {
+            scheduleGeneration &+= 1
+            cancelScheduledTasksUnlocked()
         }
     }
 

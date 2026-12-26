@@ -31,6 +31,7 @@ class TearleadsEnginePlugin : Plugin() {
     private lateinit var keystore: TearleadsNativeKeystore
     private lateinit var manifestStore: TearleadsNativeManifestStore
     private var engineManager: TearleadsNativeEngineManager? = null
+    private var engineProviderToken: Long? = null
 
     override fun load() {
         rootDir = File(context.noBackupFilesDir, "tearleads")
@@ -44,17 +45,36 @@ class TearleadsEnginePlugin : Plugin() {
         if (initializedOnIo) return
         keystore = TearleadsNativeKeystore()
         manifestStore = TearleadsNativeManifestStore(keyringDir)
+        val coordinator = BackgroundSyncCoordinator.forContext(context)
         engineManager = if (TearleadsNativeEngineBridge.isAvailable) {
-            TearleadsNativeEngineManager(
+            val manager = TearleadsNativeEngineManager(
                 engineDir = engineDir,
                 backend = TearleadsNativeEngineBridge,
                 onWipeSiblingStorage = {
+                    coordinator.clearForStorageWipe()
                     tearleadsDeleteDirectoryRecursively(legacySqliteDir)
                     tearleadsDeleteDirectoryRecursively(legacyBlobsDir)
                     manifestStore.wipeAll()
                     keystore.wipeAll()
                 },
+                onPushEvents = { connectionId, payloadJson ->
+                    val payload = JSObject()
+                        .put("connectionId", connectionId)
+                        .put("payloadJson", payloadJson)
+                    notifyListeners("enginePush", payload)
+                },
+                beginExclusiveVaultAccess = {
+                    coordinator.acquireForegroundReservation()
+                },
+                endExclusiveVaultAccess = { token ->
+                    coordinator.releaseForegroundReservation(token)
+                },
             )
+            engineProviderToken = coordinator.attachEngineProvider(
+                hasOpenPersistentConnection = { manager.hasOpenPersistentConnection() },
+                activePersistentHandles = { manager.activePersistentHandles() },
+            )
+            manager
         } else {
             null
         }
@@ -62,10 +82,19 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        val appContext = context?.applicationContext
         try {
             executor.execute {
-                if (initializedOnIo) {
-                    engineManager?.closeAll()
+                val token = engineProviderToken
+                engineProviderToken = null
+                try {
+                    if (initializedOnIo) {
+                        engineManager?.closeAll()
+                    }
+                } finally {
+                    if (token != null && appContext != null) {
+                        BackgroundSyncCoordinator.forContext(appContext).detachEngineProvider(token)
+                    }
                 }
             }
         } catch (_: RejectedExecutionException) {
@@ -200,6 +229,7 @@ class TearleadsEnginePlugin : Plugin() {
     @PluginMethod
     fun storageWipe(call: PluginCall) {
         runOnIo(call) {
+            BackgroundSyncCoordinator.forContext(context).clearForStorageWipe()
             engineManager?.wipeOwnStorage()
                 ?: tearleadsDeleteDirectoryRecursively(engineDir)
             tearleadsDeleteDirectoryRecursively(legacySqliteDir)

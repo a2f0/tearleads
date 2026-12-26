@@ -89,6 +89,11 @@ options, and 7-effect host runtime specification, see
      [`TearleadsEnginePlugin.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)
      and
      [`TearleadsNativeEngineManager.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineManager.kt).
+     Both mobile shells enable the in-process Rust `NativeSyncDriver` on open
+     handles (`enableNativeSync` + `enginePush` event polling) and expose
+     disabled-by-default opt-in headless background sync (`BackgroundSyncPlugin`
+     over `BGTaskScheduler` on iOS and `WorkManager` on Android) whenever PIN
+     lock is off.
      Fastlane release lanes
      ([`ios.rb`](../../packages/app-capacitor/fastlane/lanes/ios.rb),
      [`android.rb`](../../packages/app-capacitor/fastlane/lanes/android.rb))

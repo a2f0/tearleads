@@ -216,12 +216,33 @@ test("prepareNativeLdflags.sh handles optional, required, and spaced XCFramework
   }
 });
 
-test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridges in R8", async () => {
-  const [mainActivity, plugin, buildGradle, proguardRules] = await Promise.all([
+test("Android registers TearleadsEngine and BackgroundSync, wires WorkManager and JNI v7, and keeps JNI bridges in R8", async () => {
+  const [
+    mainActivity,
+    plugin,
+    bgPlugin,
+    bgCoordinator,
+    bgWorker,
+    bridgeKt,
+    jniC,
+    variablesGradle,
+    buildGradle,
+    proguardRules,
+  ] = await Promise.all([
     read("android/app/src/main/java/com/tearleads/app/MainActivity.java"),
     read(
       "android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt",
     ),
+    read("android/app/src/main/java/com/tearleads/app/BackgroundSyncPlugin.kt"),
+    read(
+      "android/app/src/main/java/com/tearleads/app/BackgroundSyncCoordinator.kt",
+    ),
+    read("android/app/src/main/java/com/tearleads/app/BackgroundSyncWorker.kt"),
+    read(
+      "android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineBridge.kt",
+    ),
+    read("../core/mobile/android/tearleads_jni.c"),
+    read("android/variables.gradle"),
     read("android/app/build.gradle"),
     read("android/app/proguard-rules.pro"),
   ]);
@@ -229,7 +250,15 @@ test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridg
   expect(mainActivity).toContain(
     "registerPlugin(TearleadsEnginePlugin.class);",
   );
+  expect(mainActivity).toContain("registerPlugin(BackgroundSyncPlugin.class);");
   expect(plugin).toContain('@CapacitorPlugin(name = "TearleadsEngine")');
+  expect(bgPlugin).toContain('@CapacitorPlugin(name = "BackgroundSync")');
+  expect(bgCoordinator).toContain("ExistingPeriodicWorkPolicy.KEEP");
+  expect(bgWorker).toContain("CoroutineWorker");
+  expect(variablesGradle).toContain("androidxWorkVersion =");
+  expect(buildGradle).toMatch(
+    /implementation "androidx\.work:work-runtime-ktx:\$\{rootProject\.ext\.androidxWorkVersion\}"/,
+  );
   expect(buildGradle).toContain("abiFilters 'arm64-v8a', 'x86_64'");
   expect(buildGradle).toContain(
     "jniLibs.srcDir '../../../core/pkg/mobile/android/jniLibs'",
@@ -240,6 +269,24 @@ test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridg
   );
   expect(proguardRules).toContain("static <methods>;");
   expect(proguardRules).toContain("native <methods>;");
+
+  const ktExternals = [
+    ...bridgeKt.matchAll(/external fun (native[A-Za-z0-9_]+)\(/g),
+  ]
+    .map((match) => match[1])
+    .filter((name): name is string => name !== undefined)
+    .sort();
+  const cExports = [
+    ...jniC.matchAll(
+      /Java_com_tearleads_app_TearleadsNativeEngineBridge_(native[A-Za-z0-9_]+)\(/g,
+    ),
+  ]
+    .map((match) => match[1])
+    .filter((name): name is string => name !== undefined)
+    .sort();
+
+  expect(ktExternals.length).toBe(9);
+  expect(cExports).toEqual(ktExternals);
 });
 
 test("legacy community SQLite and biometric Capacitor plugins are removed", async () => {
