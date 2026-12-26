@@ -1,17 +1,38 @@
 import { afterEach, expect, test } from "bun:test";
-import type { UserDeviceDescriptor } from "@tearleads/crypto";
+import {
+  createIdentitySeedPhrase,
+  toFingerprint,
+  type UserDeviceDescriptor,
+} from "@tearleads/crypto";
+import {
+  createRootShell,
+  SIGN_IN_API_BASE_URL,
+  SIGN_IN_USER_ID,
+} from "../../../test/helpers/client/signInTestEngine";
 import type { EngineClient, EngineClientCommand } from "../../engine";
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import {
+  applySessionAndDropWorkerRootKeys,
+  offerDeviceActor,
+} from "./engineDeviceIdentityHelpers";
+import {
+  listEngineDevices,
   removeEngineDevice,
   renameEngineDevice,
   updateEngineDeviceDescriptor,
 } from "./engineDevicesAndTwoFactor";
-import { CONNECTED, cleanUp, signedIn } from "./engineKeyRotation.testFixtures";
+import {
+  answerTestOpenIdentity,
+  CONNECTED,
+  cleanUp,
+  cleanups,
+  signedIn,
+} from "./engineKeyRotation.testFixtures";
 import { subscribeToDeviceRemovals } from "./engineKeyRotationRemovals";
 import {
   approveEngineDevicePairing,
   inspectEngineDevicePairing,
+  recoverEngineWithSeedPhrase,
 } from "./enginePairingAndDevices";
 
 afterEach(cleanUp);
@@ -33,9 +54,14 @@ function createEngine(refuses: (operation: string) => boolean) {
     readonly descriptor?: unknown;
     readonly operation: string;
   }> = [];
+  let openedCount = 0;
   let requestId = 0;
   const client = {
     dispatch: async (command: EngineClientCommand) => {
+      if (command.method === "openIdentity") {
+        openedCount += 1;
+        return answerTestOpenIdentity(command);
+      }
       if (
         command.method !== "remoteAuthWorkflow" &&
         command.method !== "remoteOrgWorkflow"
@@ -73,7 +99,7 @@ function createEngine(refuses: (operation: string) => boolean) {
     },
     onSyncStatus: () => () => {},
   } as unknown as EngineClient;
-  return { asked, client };
+  return { asked, client, openedCount: () => openedCount };
 }
 
 async function changeDevices(client: EngineClient) {
@@ -88,9 +114,9 @@ async function changeDevices(client: EngineClient) {
   ];
 }
 
-test("the page offers the root key it holds and leaves the choice to the engine", async () => {
-  // This engine is asked for nothing but the changes, so not for the enrollment.
-  const { asked, client } = createEngine(() => false);
+test("the page opens the root identity once and names it by fingerprint for device changes", async () => {
+  // This engine is asked for openIdentity once plus the changes, never for enrollment.
+  const { asked, client, openedCount } = createEngine(() => false);
   const outcomes = await changeDevices(client);
   expect(outcomes.map(({ status }) => status)).toEqual([
     "renamed",
@@ -98,6 +124,7 @@ test("the page offers the root key it holds and leaves the choice to the engine"
     "approved",
     "removed",
   ]);
+  expect(openedCount()).toBe(1);
   expect(asked.map(({ operation }) => operation)).toEqual([
     "renameDevice",
     "updateDeviceDescriptor",
@@ -105,9 +132,9 @@ test("the page offers the root key it holds and leaves the choice to the engine"
     "removeDevice",
   ]);
   for (const { actor } of asked) {
-    expect(actor).toMatchObject({
+    expect(actor).toEqual({
       kind: "root",
-      signingSecretKeyBase64: expect.any(String),
+      rootSigningKeyFingerprint: expect.any(String),
     });
   }
 });
@@ -185,7 +212,12 @@ test("removeEngineDevice distinguishes lost, timed-out, refused, and missing rem
     dispatch: (command: EngineClientCommand) => Promise<unknown>,
   ) => {
     const client = {
-      dispatch,
+      dispatch: async (command: EngineClientCommand) => {
+        if (command.method === "openIdentity") {
+          return answerTestOpenIdentity(command);
+        }
+        return dispatch(command);
+      },
       onSyncStatus: () => () => {},
     } as unknown as EngineClient;
     let notified = 0;
@@ -275,4 +307,164 @@ test("removeEngineDevice distinguishes lost, timed-out, refused, and missing rem
     notified: 0,
     outcome: { status: "not_active" },
   });
+});
+
+test("offerDeviceActor derives root fingerprint when shell omits signingFingerprint", async () => {
+  const tearleads = signedIn();
+  const { encapsulationKeyPair, signingKeyPair } = tearleads.identity;
+  if (!signingKeyPair) throw new Error("expected signingKeyPair");
+  const expectedFingerprint = await toFingerprint(
+    signingKeyPair.signingPublicKey,
+  );
+  const actor = await offerDeviceActor({
+    encapsulationKeyPair,
+    signingFingerprint: null,
+    signingKeyPair,
+  });
+  expect(actor).toEqual({
+    kind: "root",
+    rootSigningKeyFingerprint: expectedFingerprint,
+  });
+});
+
+test("applySessionAndDropWorkerRootKeys forces closeIdentity even when session apply fails", async () => {
+  const methods: string[] = [];
+  const client = {
+    async dispatch(command: EngineClientCommand) {
+      methods.push(command.method);
+      if (command.method === "closeIdentity") {
+        return { kind: "identityClosed" as const };
+      }
+      throw new Error(`unexpected command: ${command.method}`);
+    },
+  } as unknown as EngineClient;
+  const tearleads = signedIn();
+  expect(await applySessionAndDropWorkerRootKeys(client, tearleads, {})).toBe(
+    false,
+  );
+  expect(methods).toEqual(["closeIdentity"]);
+});
+
+test("queued device call and concurrent listDevices do not reopen root keys after recovery closes them", async () => {
+  const methods: string[] = [];
+  let hasOpenRoot = false;
+  let requestId = 1;
+  let renameCount = 0;
+  const recoveryStarted = Promise.withResolvers<void>();
+  const releaseRecovery = Promise.withResolvers<void>();
+  const closeSeen = Promise.withResolvers<void>();
+  const client = {
+    async dispatch(command: EngineClientCommand) {
+      methods.push(command.method);
+      if (command.method === "openIdentity") {
+        hasOpenRoot = true;
+        return answerTestOpenIdentity(command);
+      }
+      if (command.method === "closeIdentity") {
+        hasOpenRoot = false;
+        closeSeen.resolve();
+        return { kind: "identityClosed" as const };
+      }
+      if (command.method === "syncStatus" || command.method === "syncStart") {
+        return { kind: "syncStatus" as const, status: CONNECTED };
+      }
+      if (command.method !== "remoteAuthWorkflow") {
+        throw new Error(`unexpected command: ${command.method}`);
+      }
+      const { input } = command;
+      if (input.operation === "recoverWithSeedPhrase") {
+        recoveryStarted.resolve();
+        await releaseRecovery.promise;
+        return {
+          kind: "syncStatus" as const,
+          status: {
+            ...CONNECTED,
+            effects: [],
+            lastWorkflowResult: {
+              data: {
+                deviceId: "device-recovered",
+                rootSigningKeyFingerprint: input.expectedRootFingerprint,
+                status: "recovered",
+                token: "tok-recovered",
+                userId: SIGN_IN_USER_ID,
+              },
+              kind: "remoteAuthWorkflow" as const,
+              ok: true as const,
+              operation: "recoverWithSeedPhrase",
+              requestId: requestId++,
+            },
+          },
+        };
+      }
+      if (input.operation === "renameDevice") {
+        renameCount += 1;
+        if (renameCount === 2) {
+          // Simulate the queued rename reaching the engine after recovery's closeIdentity.
+          await closeSeen.promise;
+        }
+      }
+      if (!hasOpenRoot) {
+        throw new Error(
+          `${input.operation} requires an open root identity (open root identity is required)`,
+        );
+      }
+      return {
+        kind: "syncStatus" as const,
+        status: {
+          ...CONNECTED,
+          effects: [],
+          lastWorkflowResult: {
+            data: input.operation === "listDevices" ? { devices: [] } : {},
+            kind: "remoteAuthWorkflow" as const,
+            ok: true as const,
+            operation: input.operation,
+            requestId: requestId++,
+          },
+        },
+      };
+    },
+    onSyncStatus: () => () => {},
+  } as unknown as EngineClient;
+
+  const tearleads = await createRootShell({ engine: client });
+  cleanups.push(() => tearleads.dispose());
+  const seedPhrase = createIdentitySeedPhrase();
+  await tearleads.identity.importSeedPhrase(seedPhrase);
+  const rootIdentity = tearleads.identity.rootIdentity;
+  if (!rootIdentity) throw new Error("expected imported rootIdentity");
+  tearleads.session.setContext({
+    authToken: "tok-0",
+    defaultOrganizationId: "org-own",
+    isAuthenticated: true,
+    organizationId: "org-own",
+    userId: SIGN_IN_USER_ID,
+  });
+
+  // Prime openIdentity so the tracker starts open, then start recovery and
+  // queue a rename behind it while recovery holds the exclusive workflow lane.
+  expect(
+    (await renameEngineDevice(client, tearleads, "phone", "Old")).status,
+  ).toBe("renamed");
+  const pendingRecovery = recoverEngineWithSeedPhrase(
+    client,
+    tearleads,
+    SIGN_IN_API_BASE_URL,
+    { rootIdentity, seedPhrase },
+  );
+  await recoveryStarted.promise;
+  const pendingRename = renameEngineDevice(client, tearleads, "phone", "New");
+  const pendingList = listEngineDevices(client, tearleads);
+  releaseRecovery.resolve();
+
+  const [recoveryOutcome, renameOutcome] = await Promise.all([
+    pendingRecovery,
+    pendingRename,
+  ]);
+  await pendingList.catch(() => undefined);
+  expect(recoveryOutcome.status).toBe("recovered");
+  expect(renameOutcome.status).toBe("unavailable");
+  const lastCloseIndex = methods.lastIndexOf("closeIdentity");
+  expect(lastCloseIndex).toBeGreaterThan(-1);
+  expect(methods.slice(lastCloseIndex + 1)).not.toContain("openIdentity");
+  expect(hasOpenRoot).toBe(false);
 });

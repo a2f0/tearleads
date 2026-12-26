@@ -32,24 +32,20 @@ enum RemoteDeviceActorKind {
   REMOTE_DEVICE_ACTOR_KIND_ENROLLED_DEVICE = 3;
 }
 
-message RemoteRootKeys {
-  bytes signing_public_key = 1;
-  bytes signing_secret_key = 2 [(tearleads.core.v1.zeroize) = true];
-  bytes recovery_public_key = 3;
-  bytes recovery_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
-}
-
 message RemoteDeviceDescriptor {
   RemoteDevicePlatform platform = 1;
   optional string os = 2 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteDeviceActor {
+  reserved 2;
+  reserved "root_keys";
   RemoteDeviceActorKind kind = 1;
-  optional RemoteRootKeys root_keys = 2;
   optional string device_id = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional bytes signing_secret_key = 4 [(tearleads.core.v1.zeroize) = true];
   optional bytes encapsulation_secret_key = 5 [(tearleads.core.v1.zeroize) = true];
+  // Names the open root identity (`OpenIdentity`) when `kind` is `ROOT`.
+  optional string root_signing_key_fingerprint = 6 [(tearleads.core.v1.require_well_formed) = true];
 }
 
 message RemoteTwoFactorInput {

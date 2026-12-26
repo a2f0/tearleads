@@ -27,6 +27,7 @@ import {
 import type { CoLocatedEngineOpenOptions } from "../../sqlite/engine-worker/protocol";
 import {
   closeEngineRootIdentity,
+  closeEngineRootIdentityIfOpen,
   ensureEngineRootIdentity,
   retryOnceOnStaleEngineRootIdentity,
 } from "./engineOpenIdentity";
@@ -399,6 +400,7 @@ describe("engineOpenIdentity", () => {
     const engine = openNativeMemoryEngine();
     const clientA = createEngineClient(createDirectEngineTransport(engine));
     const clientB = createEngineClient(createDirectEngineTransport(engine));
+    const clientC = createEngineClient(createDirectEngineTransport(engine));
     try {
       await clientA.dispatch({ method: "migrateSchema" });
       await clientA.dispatch({
@@ -414,32 +416,37 @@ describe("engineOpenIdentity", () => {
       expect(await ensureEngineRootIdentity(clientA, id)).toBe(
         id.signingFingerprint,
       );
-      expect(await ensureEngineRootIdentity(clientB, id)).toBe(
-        id.signingFingerprint,
-      );
-      await closeEngineRootIdentity(clientB);
+      // Unopened client skips close without `force`, and drops the shared
+      // engine's open root identity when `force: true` is passed.
+      await closeEngineRootIdentityIfOpen(clientC);
+      await closeEngineRootIdentityIfOpen(clientC, undefined, { force: true });
 
-      let attempts = 0;
-      const loginRes = await retryOnceOnStaleEngineRootIdentity(
-        clientA,
-        async () => {
-          attempts += 1;
-          await ensureEngineRootIdentity(clientA, id);
-          return clientA.dispatch({
-            input: {
-              claimToken: "b".repeat(32),
-              operation: "login",
-              rootSigningKeyFingerprint: id.signingFingerprint,
-              useOpenRootIdentity: true,
-            },
-            method: "remoteAuthWorkflow",
-          });
-        },
-      );
-      expect(attempts).toBe(2);
-      expect(loginRes.kind).toBe("syncStatus");
-      if (loginRes.kind === "syncStatus") {
-        const httpEff = loginRes.status.effects.find(
+      const runSharedLogin = async (claimChar: string) => {
+        let attempts = 0;
+        const response = await retryOnceOnStaleEngineRootIdentity(
+          clientA,
+          async () => {
+            attempts += 1;
+            await ensureEngineRootIdentity(clientA, id);
+            return clientA.dispatch({
+              input: {
+                claimToken: claimChar.repeat(32),
+                operation: "login",
+                rootSigningKeyFingerprint: id.signingFingerprint,
+                useOpenRootIdentity: true,
+              },
+              method: "remoteAuthWorkflow",
+            });
+          },
+        );
+        return { attempts, response };
+      };
+
+      const first = await runSharedLogin("b");
+      expect(first.attempts).toBe(2);
+      expect(first.response.kind).toBe("syncStatus");
+      if (first.response.kind === "syncStatus") {
+        const httpEff = first.response.status.effects.find(
           (e) => e.type === "sendHttp",
         );
         if (httpEff?.type === "sendHttp") {
@@ -453,26 +460,11 @@ describe("engineOpenIdentity", () => {
       expect(await ensureEngineRootIdentity(clientB, idOther)).toBe(
         idOther.signingFingerprint,
       );
-      let mismatchAttempts = 0;
-      const loginAfterSwap = await retryOnceOnStaleEngineRootIdentity(
-        clientA,
-        async () => {
-          mismatchAttempts += 1;
-          await ensureEngineRootIdentity(clientA, id);
-          return clientA.dispatch({
-            input: {
-              claimToken: "c".repeat(32),
-              operation: "login",
-              rootSigningKeyFingerprint: id.signingFingerprint,
-              useOpenRootIdentity: true,
-            },
-            method: "remoteAuthWorkflow",
-          });
-        },
-      );
-      expect(mismatchAttempts).toBe(2);
-      expect(loginAfterSwap.kind).toBe("syncStatus");
+      const second = await runSharedLogin("c");
+      expect(second.attempts).toBe(2);
+      expect(second.response.kind).toBe("syncStatus");
     } finally {
+      await clientC.close();
       await clientB.close();
       await clientA.close();
       engine.close();

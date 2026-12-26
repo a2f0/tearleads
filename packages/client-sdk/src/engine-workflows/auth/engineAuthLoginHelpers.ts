@@ -127,7 +127,9 @@ export async function signInWithEngine(
               signingFingerprint,
             );
             if (!input.isCurrent()) return;
-            await ensureEngineRootIdentity(client, identitySnapshot);
+            await ensureEngineRootIdentity(client, identitySnapshot, () =>
+              input.isCurrent(),
+            );
           },
           mayStart: () => input.isCurrent(),
           onStarted: () => {
