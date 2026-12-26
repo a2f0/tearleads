@@ -369,7 +369,11 @@ export async function registerViaEngine(
                 signingFingerprint,
               );
               if (!isCurrent()) return;
-              await ensureEngineRootIdentity(client, identitySnapshot);
+              await ensureEngineRootIdentity(
+                client,
+                identitySnapshot,
+                isCurrent,
+              );
             },
             mayStart: () => isCurrent(),
           },

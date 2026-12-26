@@ -442,7 +442,7 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
         }),
-        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0), root actor missing root_keys, empty org_id
+        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0), root actor missing root_signing_key_fingerprint, empty org_id
         remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Unspecified, |_| {}))),
         remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |_| {}))),
         remove_req(|r| {

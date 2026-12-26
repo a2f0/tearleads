@@ -159,7 +159,11 @@ async function attemptOpenRootIdentity(
 export async function ensureEngineRootIdentity(
   client: EngineClient,
   identity: IdentityKeysView,
+  isCurrent?: () => boolean,
 ): Promise<string | null> {
+  if (isCurrent && !isCurrent()) {
+    return null;
+  }
   const tracker = trackerFor(client);
   const { encapsulationKeyPair, signingKeyPair } = identity;
   if (!signingKeyPair || !encapsulationKeyPair) {
@@ -170,7 +174,7 @@ export async function ensureEngineRootIdentity(
     return null;
   }
   const signingFingerprint = await resolveRootSigningFingerprint(identity);
-  if (!signingFingerprint) {
+  if (!signingFingerprint || (isCurrent && !isCurrent())) {
     return null;
   }
 
@@ -183,6 +187,9 @@ export async function ensureEngineRootIdentity(
   }
 
   return enqueue(tracker, async () => {
+    if (isCurrent && !isCurrent()) {
+      return null;
+    }
     if (
       tracker.state.status === "open" &&
       tracker.state.fingerprint === signingFingerprint
@@ -191,6 +198,9 @@ export async function ensureEngineRootIdentity(
     }
     // Retry once if the worker restarted while waiting in queue or in flight.
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (isCurrent && !isCurrent()) {
+        return null;
+      }
       const opened = await attemptOpenRootIdentity(
         client,
         tracker,
@@ -297,21 +307,35 @@ export async function retryOnceOnStaleEngineRootIdentity<T>(
   }
 }
 
+export interface OptionalEngineRootIdentityHooks {
+  readonly beforeStart?: (() => Promise<void>) | undefined;
+  readonly mayStart?: (() => boolean) | undefined;
+}
+
 /**
  * Runs a workflow that uses the open root identity when `usesRoot` is true:
- * installs root keys inside `beforeStart` and retries once if another client
- * sharing the same engine dropped or replaced the open root identity.
+ * checks `isCurrent()` before opening root keys, before starting the workflow,
+ * and before retrying once if another client sharing the same engine dropped
+ * or replaced the open root identity.
  */
 export function runWithOptionalEngineRootIdentity<T>(
   client: EngineClient,
   identity: IdentityKeysView,
   usesRoot: boolean,
-  run: (beforeStart?: () => Promise<void>) => Promise<T>,
+  isCurrent: () => boolean,
+  run: (hooks: OptionalEngineRootIdentityHooks) => Promise<T>,
 ): Promise<T> {
-  if (!usesRoot) return run(undefined);
-  return retryOnceOnStaleEngineRootIdentity(client, () =>
-    run(async () => {
-      await ensureEngineRootIdentity(client, identity);
-    }),
+  if (!usesRoot) return run({});
+  return retryOnceOnStaleEngineRootIdentity(
+    client,
+    () =>
+      run({
+        beforeStart: async () => {
+          if (!isCurrent()) return;
+          await ensureEngineRootIdentity(client, identity, isCurrent);
+        },
+        mayStart: isCurrent,
+      }),
+    isCurrent,
   );
 }

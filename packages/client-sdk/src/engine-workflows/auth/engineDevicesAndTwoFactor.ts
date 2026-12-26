@@ -77,7 +77,8 @@ export async function listEngineDevices(
     client,
     identitySnapshot,
     rootSigningKeyFingerprint !== null,
-    (beforeStart) =>
+    () => tearleads.identity.snapshot === identitySnapshot,
+    (hooks) =>
       runEngineRemoteAuthWorkflow(
         client,
         {
@@ -92,7 +93,7 @@ export async function listEngineDevices(
             : {}),
           userId,
         },
-        beforeStart ? { beforeStart } : undefined,
+        hooks,
       ),
   );
   const devicesField = readRecordField(data, "devices");
@@ -144,13 +145,14 @@ async function runDeviceMutation<TSuccess>(
       status: "unavailable",
     };
   }
-  const actor = await offerDeviceActor(identitySnapshot);
   try {
+    const actor = await offerDeviceActor(identitySnapshot);
     const data = await runWithOptionalEngineRootIdentity(
       client,
       identitySnapshot,
       actor.kind === "root",
-      (beforeStart) =>
+      () => tearleads.identity.snapshot === identitySnapshot,
+      (hooks) =>
         runEngineRemoteAuthWorkflow(
           client,
           buildInput({
@@ -159,7 +161,7 @@ async function runDeviceMutation<TSuccess>(
             rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
             userId,
           }),
-          beforeStart ? { beforeStart } : undefined,
+          hooks,
         ),
     );
     return onSuccess(data);
@@ -237,7 +239,10 @@ async function runSharedKeyLook(
     client,
     identitySnapshot,
     actor.kind === "root",
-    (beforeStart) =>
+    () =>
+      tearleads.identity.snapshot === identitySnapshot &&
+      !options.signal?.aborted,
+    (hooks) =>
       runEngineRemoteOrgWorkflow(
         client,
         {
@@ -250,7 +255,7 @@ async function runSharedKeyLook(
           userId,
         },
         {
-          ...(beforeStart ? { beforeStart } : {}),
+          ...hooks,
           signal: options.signal,
         },
       ),

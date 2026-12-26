@@ -329,13 +329,14 @@ export async function approveEngineDevicePairing(
       status: "unavailable",
     };
   }
-  const actor = await offerDeviceActor(identitySnapshot);
   try {
+    const actor = await offerDeviceActor(identitySnapshot);
     const data = await runWithOptionalEngineRootIdentity(
       client,
       identitySnapshot,
       actor.kind === "root",
-      (beforeStart) =>
+      () => tearleads.identity.snapshot === identitySnapshot,
+      (hooks) =>
         runEngineRemoteAuthWorkflow(
           client,
           {
@@ -347,7 +348,7 @@ export async function approveEngineDevicePairing(
             rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
             userId,
           },
-          beforeStart ? { beforeStart } : undefined,
+          hooks,
         ),
     );
     engineInspectedCandidates.delete(candidate);
