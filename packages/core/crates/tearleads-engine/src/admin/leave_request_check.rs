@@ -41,6 +41,9 @@ pub struct LeaveRequestCheckReport {
 
 struct Judgement {
     genuine: bool,
+    /// Root signing & recovery fingerprints of the device chain the signer was looked up in.
+    root_signing_key_fingerprint: Option<String>,
+    root_recovery_key_fingerprint: Option<String>,
     /// Version of the device chain the signer was looked up in.
     device_chain_version: Option<i64>,
 }
@@ -49,6 +52,8 @@ impl Judgement {
     const fn refused(device_chain_version: Option<i64>) -> Self {
         Self {
             genuine: false,
+            root_signing_key_fingerprint: None,
+            root_recovery_key_fingerprint: None,
             device_chain_version,
         }
     }
@@ -135,6 +140,12 @@ where
                         request: &entry.request,
                         members_state_hash: &members.head.state_hash,
                         identity_trust_domain: &api_origin,
+                        root_signing_key_fingerprint: judgement
+                            .root_signing_key_fingerprint
+                            .as_deref(),
+                        root_recovery_key_fingerprint: judgement
+                            .root_recovery_key_fingerprint
+                            .as_deref(),
                         device_chain_version: judgement.device_chain_version,
                         genuine: judgement.genuine,
                     },
@@ -219,8 +230,18 @@ where
         )
         .is_ok()
     });
+    let (root_signing_key_fingerprint, root_recovery_key_fingerprint) = if chain_version.is_some() {
+        (
+            Some(pin.signing_key_fingerprint),
+            Some(pin.encapsulation_key_fingerprint),
+        )
+    } else {
+        (None, None)
+    };
     Ok(Some(Judgement {
         genuine,
+        root_signing_key_fingerprint,
+        root_recovery_key_fingerprint,
         device_chain_version: chain_version,
     }))
 }

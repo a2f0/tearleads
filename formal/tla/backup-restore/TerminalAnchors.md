@@ -42,7 +42,7 @@ merges each by its kind:
 | `document_purge_checkpoints` | immutable | union; a different value for one document is refused |
 | `organization_founders` | immutable | union; a different founder is refused |
 | `trusted_user_identity_pins` | immutable | union; a different pinned identity is refused; how a pin was established stays as this device has it, and is `observed` for one that only the file has |
-| `organization_observed_identity_pins` | immutable | union per `(identity_trust_domain, organization_id, user_id)`; same-organization key conflict or cross-user key reuse is refused; rows superseded by a local `link` or `self` pin in `trusted_user_identity_pins` are dropped |
+| `organization_observed_identity_pins` | immutable | union per `(identity_trust_domain, organization_id, user_id)`; same-organization key conflict, cross-user key reuse with an unverified global `observed` row, or conflict against a backup-only global `observed` row is refused; rows superseded by a verified `link` or `self` pin in `trusted_user_identity_pins` (matching `user_id` or `signing_key_fingerprint`) are dropped |
 | `principal_grant_retirements` | immutable | union of retired grants |
 | `security_incidents` | append-only | union under the retention rule below |
 | `access_manifest_checkpoints` | verified | stays as it is; another hash at its epoch is refused; a later epoch, or one that only the file has, becomes a claim |

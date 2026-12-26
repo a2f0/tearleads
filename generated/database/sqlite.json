@@ -5086,6 +5086,26 @@
           "description": "API origin the member's identity belongs to."
         },
         {
+          "name": "root_signing_key_fingerprint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 fingerprint of the member's root\nsigning key when judged against a device chain; null for root-signed or refused checks."
+        },
+        {
+          "name": "root_recovery_key_fingerprint",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 fingerprint of the member's root\nrecovery key when judged against a device chain; null for root-signed or refused checks."
+        },
+        {
           "name": "device_chain_version",
           "type": "integer",
           "notNull": false,
@@ -5121,7 +5141,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"organization_leave_request_checks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"request\" TEXT NOT NULL,\n  \"members_state_hash\" TEXT NOT NULL,\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"device_chain_version\" INTEGER,\n  \"genuine\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
+        "CREATE TABLE IF NOT EXISTS \"organization_leave_request_checks\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"request\" TEXT NOT NULL,\n  \"members_state_hash\" TEXT NOT NULL,\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"root_signing_key_fingerprint\" TEXT,\n  \"root_recovery_key_fingerprint\" TEXT,\n  \"device_chain_version\" INTEGER,\n  \"genuine\" INTEGER NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"user_id\")\n)"
       ]
     },
     {

@@ -190,10 +190,23 @@ fn same_live_executor_isolates_org_evil_and_org_good_and_blocks_cross_org_forger
     assert!(rekey_json.contains(&real_dana_good.who.hash1));
     assert!(!rekey_json.contains(&fake_dana_evil.who.hash1));
 
-    // 4. Checked identity link purges both SQLite org-observed rows and live org-evil trust.
+    // 4. Checked identity link purges both SQLite org-observed rows and live org-evil trust
+    //    (including any aliased user id that bound Real Dana's root key in ORG_EVIL).
     let link = link_pin_of(&real_dana_good);
+    here.lane
+        .register_org_trusted_signer_key(
+            ORG_EVIL,
+            crate::sync::document_sync_wire::WriterKeyIdentity {
+                writer_user_id: "impostor-alias".to_owned(),
+                writer_device_id: "root".to_owned(),
+                writer_key_fingerprint: link.signing_key_fingerprint.clone(),
+            },
+            real_dana_good.who.root_sign_pk.clone(),
+        )
+        .unwrap();
     upsert_trusted_user_identity_pin(&mut here.org.storage, &link).unwrap();
-    here.lane.clear_org_observed_user(&dana_id);
+    here.lane
+        .clear_superseded_observed_user(&dana_id, &link.signing_key_fingerprint);
     assert_eq!(org_pin_fp(&mut here, ORG_EVIL, &dana_id), None);
     assert_eq!(org_pin_fp(&mut here, ORG, &dana_id), None);
     assert!(
@@ -201,7 +214,7 @@ fn same_live_executor_isolates_org_evil_and_org_good_and_blocks_cross_org_forger
             .lane
             .signers_for_org(Some(ORG_EVIL))
             .iter()
-            .any(|(id, _)| id.writer_user_id == dana_id)
+            .any(|(id, _)| id.writer_user_id == dana_id || id.writer_user_id == "impostor-alias")
     );
 
     let evil_next = rekeyed_by(

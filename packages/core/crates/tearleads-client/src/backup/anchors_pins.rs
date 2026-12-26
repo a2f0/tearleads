@@ -238,6 +238,13 @@ pub fn merge_trusted_identity_pins(
     }))
 }
 
+fn col_str<'a>(row: &'a BackupRow, col: &str) -> &'a str {
+    match row.get(col) {
+        Some(BackupSqlValue::String(s)) => s.as_str(),
+        _ => "",
+    }
+}
+
 /// Returns `true` when `row` is superseded by a verified (`link`/`self`) pin in `global`.
 fn org_pin_superseded_by_global(
     global: Option<&BackupTable>,
@@ -247,19 +254,18 @@ fn org_pin_superseded_by_global(
     let Some(global) = global else {
         return Ok(false);
     };
-    let domain = require_string(row, "identity_trust_domain", ORG_IDENTITY_PIN_LABEL)?;
-    let user_id = require_string(row, "user_id", ORG_IDENTITY_PIN_LABEL)?;
-    let signing_key = require_hash(row, "signing_key_fingerprint", ORG_IDENTITY_PIN_LABEL)?;
+    let (domain, user_id, signing_key) = (
+        col_str(row, "identity_trust_domain"),
+        col_str(row, "user_id"),
+        col_str(row, "signing_key_fingerprint"),
+    );
     for g_row in &global.rows {
-        if require_string(g_row, "identity_trust_domain", IDENTITY_PIN_LABEL)? != domain {
+        if col_str(g_row, "identity_trust_domain") != domain {
             continue;
         }
-        let g_uid = require_string(g_row, "user_id", IDENTITY_PIN_LABEL)?;
-        let g_key = require_hash(g_row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
-        let g_verified = matches!(
-            require_string(g_row, "provenance", IDENTITY_PIN_LABEL)?,
-            "link" | "self"
-        );
+        let g_uid = col_str(g_row, "user_id");
+        let g_key = col_str(g_row, "signing_key_fingerprint");
+        let g_verified = matches!(col_str(g_row, "provenance"), "link" | "self");
         if g_uid == user_id {
             if g_verified {
                 return Ok(true);
@@ -342,10 +348,10 @@ pub fn merge_organization_observed_identity_pins(
         if org_pin_superseded_by_global(merged_global_pins, &row, true)? {
             continue;
         }
-        let domain = require_string(&row, "identity_trust_domain", ORG_IDENTITY_PIN_LABEL)?;
-        let org_id = require_string(&row, "organization_id", ORG_IDENTITY_PIN_LABEL)?;
-        let user_id = require_string(&row, "user_id", ORG_IDENTITY_PIN_LABEL)?;
-        let signing_key = require_hash(&row, "signing_key_fingerprint", ORG_IDENTITY_PIN_LABEL)?;
+        let domain = col_str(&row, "identity_trust_domain");
+        let org_id = col_str(&row, "organization_id");
+        let user_id = col_str(&row, "user_id");
+        let signing_key = col_str(&row, "signing_key_fingerprint");
         bind_unique_signing_key(
             &mut user_by_org_signing_key,
             format!("{domain}\0{org_id}\0{signing_key}"),

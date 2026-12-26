@@ -288,7 +288,6 @@ pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<VerifiedUserIdentity>, RepoError> {
     const PINS: &str = "trusted_user_identity_pins";
-    const CHAINS: &str = "user_device_chain_checkpoints";
     const SQL: &str = concat!(
         r#"SELECT p.identity_trust_domain, NULL AS organization_id, p.user_id, "#,
         r#"p.signing_public_key, p.encapsulation_public_key, p.provenance, c.state_hash "#,
@@ -309,21 +308,18 @@ pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
     let res = exec_sql(storage, SQL, Vec::new())?;
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
-        let organization_id = super::opt_text(row, TABLE, "organization_id")?;
-        let table = if organization_id.is_some() {
-            TABLE
-        } else {
-            PINS
+        let provenance = req_provenance(row)?;
+        let mut r = super::RowReader::new(row, PINS);
+        let entry = VerifiedUserIdentity {
+            identity_trust_domain: r.req_text("identity_trust_domain"),
+            organization_id: r.opt_text("organization_id"),
+            user_id: r.req_text("user_id"),
+            signing_public_key: r.req_text("signing_public_key"),
+            encapsulation_public_key: r.req_text("encapsulation_public_key"),
+            device_state_hash: r.req_text("state_hash"),
+            provenance,
         };
-        out.push(VerifiedUserIdentity {
-            identity_trust_domain: req_text(row, table, "identity_trust_domain")?,
-            organization_id,
-            user_id: req_text(row, table, "user_id")?,
-            signing_public_key: req_text(row, table, "signing_public_key")?,
-            encapsulation_public_key: req_text(row, table, "encapsulation_public_key")?,
-            device_state_hash: req_text(row, CHAINS, "state_hash")?,
-            provenance: req_provenance(row)?,
-        });
+        out.push(r.finish(entry)?);
     }
     Ok(out)
 }

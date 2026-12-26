@@ -1,12 +1,5 @@
-//! Organization-scoped in-memory user identity trust (signing keys, device-chain
-//! histories, verified chains, and encryption targets) for
-//! [`super::DefaultSyncLaneExecutor`].
-//!
-//! Global verified identities (`SelfPin`, `Link`, or backup-restored global pins)
-//! live directly on the executor and always take precedence across all
-//! organizations. Unverified organization-observed identities live under
-//! `org_user_trust[organization_id]` so a false identity in one organization can
-//! neither block nor forge signatures inside any other organization.
+//! Per-organization observed user trust for [`super::DefaultSyncLaneExecutor`].
+//! Global verified pins live directly on the executor and override `org_user_trust`.
 
 use std::borrow::Cow;
 
@@ -34,8 +27,7 @@ pub(in crate::sync) struct ScopedUserTrust {
     pub(in crate::sync) user_targets: StringMap<UserEncryptionTarget>,
 }
 
-/// Effective trust maps for one organization (global verified trust merged over
-/// that organization's observed trust).
+/// Effective trust maps for one organization.
 pub struct OrgTrustScope<'a> {
     /// Effective writer/policy signing keys for the organization.
     pub signer_public_keys: Cow<'a, WriterKeyMap>,
@@ -120,8 +112,11 @@ pub(crate) fn scoped_user_id(key: &str) -> &str {
     key
 }
 
-/// Extracts the owning `organizationId` from a container or deleted-container
-/// projection strictly from its folder path / container fields (never `documentManifest`).
+fn non_empty_str(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| !s.is_empty())
+}
+
+/// Extracts `organizationId` strictly from container path/fields (never `documentManifest`).
 #[inline(never)]
 pub(crate) fn container_projection_org_id(projection: &Value) -> Option<&str> {
     projection
@@ -129,57 +124,60 @@ pub(crate) fn container_projection_org_id(projection: &Value) -> Option<&str> {
         .and_then(Value::as_array)
         .and_then(|path| path.last())
         .and_then(|entry| entry.pointer("/state/organizationId"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            projection
-                .get("organizationId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        })
+        .and_then(non_empty_str)
+        .or_else(|| projection.get("organizationId").and_then(non_empty_str))
         .or_else(|| {
             projection
                 .pointer("/event/organizationId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
+                .and_then(non_empty_str)
         })
 }
 
-/// Extracts the owning `organizationId` from a served container, document, or
-/// deleted-container projection.
+/// Extracts `organizationId` from a served container, document, or deletion projection.
 #[inline(never)]
 pub(crate) fn projection_org_id(projection: &Value) -> Option<&str> {
     projection
         .pointer("/documentManifest/state/organizationId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .and_then(non_empty_str)
         .or_else(|| container_projection_org_id(projection))
 }
 
+fn evict_user_from_maps(
+    signers: &mut WriterKeyMap,
+    histories: &mut StringMap<TrustedUserChainHistory>,
+    chains: &mut StringMap<UserDeviceChain>,
+    targets: &mut StringMap<UserEncryptionTarget>,
+    user_id: &str,
+) -> bool {
+    let before = signers.len();
+    signers.retain(|id, _| id.writer_user_id != user_id);
+    (signers.len() != before)
+        | histories.remove(user_id).is_some()
+        | chains.remove(user_id).is_some()
+        | targets.remove(user_id).is_some()
+}
+
 impl DefaultSyncLaneExecutor {
-    /// Removes any organization-scoped observed trust and refusal memory for
-    /// `user_id` across every organization (e.g. after checking an identity link).
+    /// Removes org-scoped observed trust and refusal memory for `user_id` across all orgs.
     #[inline(never)]
     pub fn clear_org_observed_user(&mut self, user_id: &str) {
         let mut evicted_any = false;
-        for scope in self.org_user_trust.values_mut_unordered() {
-            let before = scope.signer_public_keys.len();
-            scope
-                .signer_public_keys
-                .retain(|id, _| id.writer_user_id != user_id);
-            evicted_any |= scope.signer_public_keys.len() != before;
-            evicted_any |= scope.trusted_chain_histories.remove(user_id).is_some();
-            evicted_any |= scope.trusted_user_chains.remove(user_id).is_some();
-            evicted_any |= scope.user_targets.remove(user_id).is_some();
+        for s in self.org_user_trust.values_mut_unordered() {
+            evicted_any |= evict_user_from_maps(
+                &mut s.signer_public_keys,
+                &mut s.trusted_chain_histories,
+                &mut s.trusted_user_chains,
+                &mut s.user_targets,
+                user_id,
+            );
         }
         if evicted_any || self.asked_people.has_any_refusal(user_id) {
             self.change_asked_people(AskedPeopleEvent::ClearUser(user_id.to_owned()));
         }
     }
 
-    /// Evicts org-scoped observed trust and any global cached trust for `user_id`
-    /// whose root key disagrees with `verified_root_signing_fp` (e.g. when a checked
-    /// identity link replaces a legacy or backup-restored global `Observed` pin).
+    /// Evicts org-scoped observed trust for `user_id` (and any user bound to
+    /// `verified_root_signing_fp`) plus conflicting global observed trust.
     #[inline(never)]
     pub fn clear_superseded_observed_user(
         &mut self,
@@ -187,17 +185,31 @@ impl DefaultSyncLaneExecutor {
         verified_root_signing_fp: &str,
     ) {
         self.clear_org_observed_user(user_id);
-        let global_mismatches = self.signer_public_keys.iter().any(|(id, _)| {
+        let mut aliased = Vec::new();
+        for scope in self.org_user_trust.values_mut_unordered() {
+            for (id, _) in &scope.signer_public_keys {
+                if id.writer_user_id != user_id
+                    && id.writer_key_fingerprint == verified_root_signing_fp
+                {
+                    aliased.push(id.writer_user_id.clone());
+                }
+            }
+        }
+        for other in aliased {
+            self.clear_org_observed_user(&other);
+        }
+        if self.signer_public_keys.iter().any(|(id, _)| {
             id.writer_user_id == user_id
                 && id.writer_device_id == "root"
                 && id.writer_key_fingerprint != verified_root_signing_fp
-        });
-        if global_mismatches {
-            self.signer_public_keys
-                .retain(|id, _| id.writer_user_id != user_id);
-            let _ = self.trusted_chain_histories.remove(user_id);
-            let _ = self.trusted_user_chains.remove(user_id);
-            let _ = self.user_targets.remove(user_id);
+        }) {
+            let _ = evict_user_from_maps(
+                &mut self.signer_public_keys,
+                &mut self.trusted_chain_histories,
+                &mut self.trusted_user_chains,
+                &mut self.user_targets,
+                user_id,
+            );
             self.change_asked_people(AskedPeopleEvent::ClearUser(user_id.to_owned()));
         }
     }
@@ -440,7 +452,7 @@ impl DefaultSyncLaneExecutor {
     #[inline(never)]
     pub(in crate::sync) fn carry_over_org_user_trust_from(&mut self, prev: &Self) {
         for (org_id, prev_scope) in &prev.org_user_trust {
-            let Some(cur_scope) = self.org_user_trust.get_or_insert_default(org_id) else {
+            let Some(cur) = self.org_user_trust.get_or_insert_default(org_id) else {
                 continue;
             };
             for (uid, hist) in &prev_scope.trusted_chain_histories {
@@ -448,28 +460,28 @@ impl DefaultSyncLaneExecutor {
                     continue;
                 }
                 if let Some(prev_chain) = prev_scope.trusted_user_chains.get(uid) {
-                    let keep_newer = cur_scope
+                    let newer = cur
                         .trusted_chain_histories
                         .get(uid)
-                        .is_some_and(|cur| cur.head_version() > hist.head_version());
-                    if !keep_newer {
-                        let _ = cur_scope
+                        .is_some_and(|c| c.head_version() > hist.head_version());
+                    if !newer {
+                        let _ = cur
                             .trusted_chain_histories
                             .insert(uid.clone(), hist.clone());
-                        let _ = cur_scope
+                        let _ = cur
                             .trusted_user_chains
                             .insert(uid.clone(), prev_chain.clone());
-                        if let Some(key) = prev_scope.user_targets.get(uid)
-                            && cur_scope
+                        if let Some(k) = prev_scope.user_targets.get(uid)
+                            && cur
                                 .user_targets
                                 .get(uid)
-                                .is_none_or(|own| own.user_key_epoch < key.user_key_epoch)
+                                .is_none_or(|o| o.user_key_epoch < k.user_key_epoch)
                         {
-                            let _ = cur_scope.user_targets.insert(uid.clone(), key.clone());
+                            let _ = cur.user_targets.insert(uid.clone(), k.clone());
                         }
                     }
-                } else if !cur_scope.trusted_chain_histories.contains_key(uid) {
-                    let _ = cur_scope
+                } else if !cur.trusted_chain_histories.contains_key(uid) {
+                    let _ = cur
                         .trusted_chain_histories
                         .insert(uid.clone(), hist.clone());
                 }
@@ -478,9 +490,9 @@ impl DefaultSyncLaneExecutor {
                 if !self
                     .trusted_chain_histories
                     .contains_key(&id.writer_user_id)
-                    && !cur_scope.signer_public_keys.contains_key(id)
+                    && !cur.signer_public_keys.contains_key(id)
                 {
-                    let _ = cur_scope.signer_public_keys.insert(id.clone(), pk.clone());
+                    let _ = cur.signer_public_keys.insert(id.clone(), pk.clone());
                 }
             }
         }

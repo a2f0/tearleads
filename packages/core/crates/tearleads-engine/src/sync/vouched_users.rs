@@ -207,6 +207,10 @@ impl VouchedUsers {
                 continue;
             }
             let uid = scoped_user_id(key);
+            // Uncorroborated first-sight root founders (`!corroborated`) are
+            // rejected if any trusted signer in the same batch disproved `uid`
+            // (`uncorroborated_root_founder_disproved_by_trusted_extra_is_refused`);
+            // corroborated org members skip this loop above.
             if disproved.contains(key) || disproved_users.contains(uid) {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,

@@ -3,7 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+    get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::org_identity_pins::{
     get_effective_user_identity_pin, get_org_observed_identity_pin,
@@ -13,6 +14,7 @@ use crate::admin::http::AdminHttpClient;
 use crate::admin::roster_vouching::{
     RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
 };
+use crate::admin_leave_request_check_fixtures::World;
 use crate::admin_roster_vouching_fixtures::{
     ADMIN_GRP, ALICE, DAVE, EVE, MEMBER_GRP, MockRosterHttp, NOW_ISO, ORG_ID, ORIGIN, RosterUser,
     add_member, authed_session, init_group,
@@ -248,4 +250,50 @@ fn shared_org_rotation_in_good_org_succeeds_after_evil_org_pins_fake_dave() {
                 .signing_key_fingerprint
         )
     );
+}
+
+/// A higher-version device-chain checkpoint for Fake Dave in `EVIL_ORG` must NOT
+/// invalidate or hide Real Dave's genuine device-signed leave request in `ORG_ID`,
+/// while advancing Real Dave's own chain checkpoint still invalidates it.
+#[test]
+fn higher_version_false_dave_chain_in_evil_org_never_hides_real_daves_leave_request() {
+    let mut world = World::new(203);
+    let fake_dave = RosterUser::create(&mut world.rng, DAVE);
+    let fake_pin = fake_dave.pin(IdentityPinProvenance::Observed);
+    let real_pin = world.dave.pin(IdentityPinProvenance::Observed);
+    let advance_chain = |db: &mut tearleads_sqlite::NativeSqliteConnection,
+                         pin: &tearleads_client::repos::identity_pins::TrustedUserIdentityPin,
+                         version: i64,
+                         fill: &str| {
+        advance_user_device_chain_checkpoint(
+            db,
+            &UserDeviceChainCheckpoint {
+                identity_trust_domain: ORIGIN.to_owned(),
+                user_id: DAVE.to_owned(),
+                root_signing_key_fingerprint: pin.signing_key_fingerprint.clone(),
+                root_recovery_key_fingerprint: pin.encapsulation_key_fingerprint.clone(),
+                version,
+                state_hash: fill.repeat(64),
+                updated_at: NOW_ISO.to_owned(),
+            },
+        )
+        .unwrap();
+    };
+
+    // Seed a higher-version (v5) checkpoint for Fake Dave's root identity (as pinned in EVIL_ORG).
+    advance_chain(&mut world.db, &fake_pin, 5, "f");
+
+    // Real Dave's device-signed leave request (chain version 1) in ORG_ID is settled once and shown.
+    let request = world.device_signed();
+    world.list_in_directory(DAVE, &request);
+    let report = world.check().unwrap();
+    assert_eq!((report.settled, report.refusal.is_none()), (1, true));
+    assert_eq!(world.shown(), [DAVE]);
+    // Second check stays settled (not re-queued forever by Fake Dave's v5 checkpoint).
+    assert_eq!(world.check().unwrap().settled, 0);
+    assert_eq!(world.shown(), [DAVE]);
+
+    // Advancing Real Dave's own chain checkpoint (v2) DOES invalidate the check as expected.
+    advance_chain(&mut world.db, &real_pin, 2, "e");
+    assert_eq!(world.shown().len(), 0);
 }

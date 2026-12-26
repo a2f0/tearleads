@@ -7,8 +7,6 @@ use tearleads_client::repos::identity_pins::{
     get_org_observed_identity_pin, get_trusted_user_identity_pin,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::pqc::{ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES};
 
 use super::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain_for_org,
@@ -16,6 +14,7 @@ use super::device_chain::{
 use super::executor::projection_org_id;
 use super::executor_chains::register_synced_chain_signers;
 use super::executor_peer_collect::collect_missing_projection_device_chain_users;
+use super::executor_peer_warmup::decode_pin_public_keys;
 use super::http::SyncHttpClient;
 use super::{SyncError, WriterKeyMap};
 
@@ -112,17 +111,9 @@ where
             } else {
                 continue;
             };
-        let (Some(root_sig), Some(root_rec)) = (
-            decode_canonical_base64(&pin.signing_public_key),
-            decode_canonical_base64(&pin.encapsulation_public_key),
-        ) else {
+        let Ok((root_sig, root_rec)) = decode_pin_public_keys(&pin) else {
             continue;
         };
-        if root_sig.len() != ML_DSA87_PUBLIC_KEY_BYTES
-            || root_rec.len() != ML_KEM1024_PUBLIC_KEY_BYTES
-        {
-            continue;
-        }
         let synced = match sync_user_device_chain_for_org(
             storage,
             client,
