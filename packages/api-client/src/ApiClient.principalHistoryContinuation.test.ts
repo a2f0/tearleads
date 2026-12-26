@@ -1,15 +1,23 @@
 import { expect } from "bun:test";
 import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
-import {
-  createPrincipalPolicyBundleResponse,
-  createPrincipalPolicyRequest,
-} from "../test/helpers/apiClientTestFactories";
+import { createPrincipalPolicyBundleResponse } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  createAuthenticatedClient,
+  createErrorTrackingClient,
+  createRenewingSessionClient,
+  expiredSessionResponse,
+  withBufferedFetch,
+} from "../test/helpers/client/httpTestHelpers";
+import {
+  commitGroupPolicyPayload,
+  preparationPendingBody,
+} from "../test/helpers/client/principalHistoryTestHelpers";
 import {
   organizationPolicyHistoryResponseFor,
   principalPolicyAcknowledgementFor,
@@ -20,11 +28,7 @@ import { ApiClient } from "./ApiClient";
 const organizationId = "11111111-1111-4111-8111-111111111111";
 const groupId = "22222222-2222-4222-8222-222222222222";
 const path = `${apiBaseUrl}/organizations/:organizationId/groups/:groupId/policy-commit`;
-const pending = {
-  code: "principal_history_preparation_pending",
-  committed: false,
-  progressToken: "a".repeat(64),
-};
+const pending = preparationPendingBody();
 
 testApiClient(
   "unchanged preparation progress stops without a lifetime attempt cap",
@@ -57,29 +61,12 @@ testApiClient(
 testApiClient(
   "an expired preparation session renews without replaying its mutation",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("expired-session");
-    let renewals = 0;
+    const { client, errors, renewals } = createRenewingSessionClient();
     let calls = 0;
-    let failures = 0;
-    client.setOnError(() => {
-      failures += 1;
-    });
-    client.setOnSessionExpired(() => {
-      renewals += 1;
-      client.setAuthToken("renewed-session");
-      return true;
-    });
     server.use(
       http.put(path, () => {
         calls += 1;
-        return HttpResponse.json(
-          {
-            code: SESSION_ERROR_CODES.refreshRequired,
-            error: "Expired session",
-          },
-          { status: 401 },
-        );
+        return expiredSessionResponse("Expired session");
       }),
     );
     expect(
@@ -94,15 +81,12 @@ testApiClient(
       status: 401,
       code: SESSION_ERROR_CODES.refreshRequired,
     });
-    expect(renewals).toBe(1);
+    expect(renewals.count).toBe(1);
     expect(calls).toBe(1);
-    expect(failures).toBe(1);
+    expect(errors).toHaveLength(1);
   },
 );
-const request = () => ({
-  groupPolicy: createPrincipalPolicyRequest(),
-  organizationPolicy: createPrincipalPolicyRequest(),
-});
+const request = commitGroupPolicyPayload;
 const response = () => ({
   groupPolicy: principalPolicyAcknowledgementFor(
     createPrincipalPolicyBundleResponse(),
@@ -200,12 +184,8 @@ for (const stop of ["abort", "identity"] as const) {
   testApiClient(
     `${stop} changes stop preparation before another request`,
     async () => {
-      const client = new ApiClient(apiBaseUrl);
+      const { client, networkErrors } = createErrorTrackingClient();
       const controller = new AbortController();
-      let networkFailures = 0;
-      client.setOnNetworkError(() => {
-        networkFailures += 1;
-      });
       let calls = 0;
       server.use(
         http.put(path, () => {
@@ -227,7 +207,7 @@ for (const stop of ["abort", "identity"] as const) {
         ),
       ).toMatchObject({ ok: false, kind: "outcome-unknown", status: null });
       expect(calls).toBe(1);
-      expect(networkFailures).toBe(0);
+      expect(networkErrors.count).toBe(0);
     },
   );
 }
@@ -235,22 +215,15 @@ for (const stop of ["abort", "identity"] as const) {
 testApiClient(
   "a preparation request never replays under a replacement session",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("original-session");
-    let calls = 0;
+    const client = createAuthenticatedClient("original-session");
+    let attempts = 0;
     server.use(
       http.put(path, () => {
-        calls += 1;
-        if (calls === 1) return HttpResponse.json(pending, { status: 202 });
-        if (calls === 2) {
+        attempts += 1;
+        if (attempts === 1) return HttpResponse.json(pending, { status: 202 });
+        if (attempts === 2) {
           client.setAuthToken("replacement-session");
-          return HttpResponse.json(
-            {
-              code: SESSION_ERROR_CODES.refreshRequired,
-              error: "Session expired",
-            },
-            { status: 401 },
-          );
+          return expiredSessionResponse("Session expired");
         }
         return HttpResponse.json(response());
       }),
@@ -263,7 +236,7 @@ testApiClient(
         { reportErrors: false },
       ),
     ).toMatchObject({ ok: false });
-    expect(calls).toBe(2);
+    expect(attempts).toBe(2);
   },
 );
 
@@ -410,7 +383,6 @@ testApiClient(
     client.setAuthToken("expired");
     const reading = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const originalFetch = globalThis.fetch;
     class BufferedRefusal extends Response {
       override async text() {
         reading.resolve();
@@ -421,30 +393,27 @@ testApiClient(
         });
       }
     }
-    globalThis.fetch = Object.assign(
-      async () => new BufferedRefusal(null, { status: 401 }),
-      originalFetch,
+    await withBufferedFetch(
+      () => new BufferedRefusal(null, { status: 401 }),
+      async () => {
+        const pendingCommit = client.commitOrganizationGroupPolicyResult(
+          organizationId,
+          groupId,
+          request(),
+        );
+        await reading.promise;
+        client.setAuthToken(null, { boundary: "renewal-refused" });
+        release.resolve();
+        const result = await pendingCommit;
+        expect(result).toMatchObject({
+          ok: false,
+          kind: "http",
+          status: 401,
+          code: SESSION_ERROR_CODES.refreshRequired,
+        });
+        if (!result.ok) expect(client.getRequestFailure(result)).toBeNull();
+      },
+      () => release.resolve(),
     );
-    try {
-      const pending = client.commitOrganizationGroupPolicyResult(
-        organizationId,
-        groupId,
-        request(),
-      );
-      await reading.promise;
-      client.setAuthToken(null, { boundary: "renewal-refused" });
-      release.resolve();
-      const result = await pending;
-      expect(result).toMatchObject({
-        ok: false,
-        kind: "http",
-        status: 401,
-        code: SESSION_ERROR_CODES.refreshRequired,
-      });
-      if (!result.ok) expect(client.getRequestFailure(result)).toBeNull();
-    } finally {
-      release.resolve();
-      globalThis.fetch = originalFetch;
-    }
   },
 );

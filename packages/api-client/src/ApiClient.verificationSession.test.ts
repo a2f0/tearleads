@@ -163,16 +163,26 @@ testApiClient(
   },
 );
 
+function readBoundedSessionResponse(
+  read: ReturnType<typeof createSessionMetadataReader>,
+  body: BodyInit,
+  limit: "all" | "document-sync" | "verification-page",
+  operation: Parameters<
+    ReturnType<typeof createSessionMetadataReader>
+  >[2] = documentSyncOperation,
+) {
+  return read(new Response(body), { [boundedMetadata]: limit }, operation);
+}
+
 testApiClient(
   "a verifier bounds document history across continuation pages",
   async () => {
     const read = createSessionMetadataReader(true, 10);
-    const options = { [boundedMetadata]: "document-sync" as const };
     expect(
-      await read(new Response("123456"), options, documentSyncOperation).text(),
+      await readBoundedSessionResponse(read, "123456", "document-sync").text(),
     ).toBe("123456");
     await expect(
-      read(new Response("78901"), options, documentSyncOperation).text(),
+      readBoundedSessionResponse(read, "78901", "document-sync").text(),
     ).rejects.toThrow("exceeds its size limit");
   },
 );
@@ -182,19 +192,15 @@ testApiClient(
   async () => {
     const read = createSessionMetadataReader(true, 1);
     await expect(
-      read(
-        new Response("[]"),
-        { [boundedMetadata]: "document-sync" },
-        documentSyncOperation,
-      ).text(),
+      readBoundedSessionResponse(read, "[]", "document-sync").text(),
     ).rejects.toThrow("exceeds its size limit");
-    expect(
-      await read(
-        new Response("token response"),
-        { [boundedMetadata]: "all" },
-        verifyOperation,
-      ).text(),
-    ).toBe("token response");
+    const signInText = await readBoundedSessionResponse(
+      read,
+      "token response",
+      "all",
+      verifyOperation,
+    ).text();
+    expect(signInText).toBe("token response");
   },
 );
 
@@ -202,21 +208,15 @@ testApiClient(
   "a rejected first metadata chunk counts against the verifier session budget",
   async () => {
     const read = createSessionMetadataReader(true, 100_000);
-    const options = { [boundedMetadata]: "all" as const };
-    await expect(
-      read(
-        new Response(new Uint8Array(80_000)),
-        options,
-        documentSyncOperation,
-      ).arrayBuffer(),
-    ).rejects.toThrow("exceeds its size limit");
-    await expect(
-      read(
-        new Response(new Uint8Array(25_000)),
-        options,
-        documentSyncOperation,
-      ).arrayBuffer(),
-    ).rejects.toThrow("exceeds its size limit");
+    for (const byteLength of [80_000, 25_000]) {
+      await expect(
+        readBoundedSessionResponse(
+          read,
+          new Uint8Array(byteLength),
+          "all",
+        ).arrayBuffer(),
+      ).rejects.toThrow("exceeds its size limit");
+    }
   },
 );
 
@@ -224,25 +224,19 @@ testApiClient(
   "an exhausted session rejects the next response before pulling its body",
   async () => {
     const read = createSessionMetadataReader(true, 2);
-    const options = { [boundedMetadata]: "all" as const };
-    expect(
-      await read(new Response("[]"), options, documentSyncOperation).text(),
-    ).toBe("[]");
+    expect(await readBoundedSessionResponse(read, "[]", "all").text()).toBe(
+      "[]",
+    );
     const cancel = mock(() => {});
     const pull = mock(
       (controller: ReadableStreamDefaultController<Uint8Array>) =>
         controller.enqueue(new Uint8Array(3)),
     );
     await expect(
-      read(
-        new Response(
-          new ReadableStream<Uint8Array>(
-            { pull, cancel },
-            { highWaterMark: 0 },
-          ),
-        ),
-        options,
-        documentSyncOperation,
+      readBoundedSessionResponse(
+        read,
+        new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 }),
+        "all",
       ).text(),
     ).rejects.toThrow("exceeds its size limit");
     expect(pull).not.toHaveBeenCalled();

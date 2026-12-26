@@ -10,6 +10,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { createErrorTrackingClient } from "../test/helpers/client/httpTestHelpers";
 import { paymentRequiredResponse } from "../test/helpers/paymentRequiredTestHelpers";
 import {
   encodeSingleContainerProjectionBatch,
@@ -64,16 +65,17 @@ testApiClient(
   },
 );
 
+function setupDeferredPaymentRequiredClient() {
+  const { calls, finish } = stubDeferredPaymentRequiredProjection();
+  const { client, errors } = createErrorTrackingClient();
+  return { calls, client, finish, reportedErrors: errors };
+}
+
 testApiClient(
   "coalesced result callers apply their own reporting policy",
   async () => {
-    const { calls, finish } = stubDeferredPaymentRequiredProjection();
-    const reportedErrors: string[] = [];
-
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnError((message) => {
-      reportedErrors.push(message);
-    });
+    const { calls, client, finish, reportedErrors } =
+      setupDeferredPaymentRequiredClient();
     const silent = client.getContainerWriterProjectionResult("container-1", {
       reportErrors: false,
     });
@@ -92,13 +94,8 @@ testApiClient(
 testApiClient(
   "plain callers keep their own reporting during a silent result fetch",
   async () => {
-    const { calls, finish } = stubDeferredPaymentRequiredProjection();
-    const reportedErrors: string[] = [];
-
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnError((message) => {
-      reportedErrors.push(message);
-    });
+    const { calls, client, finish, reportedErrors } =
+      setupDeferredPaymentRequiredClient();
     const silentResult = client.getContainerWriterProjectionResult(
       "container-1",
       { reportErrors: false },

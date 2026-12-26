@@ -7,6 +7,12 @@ import {
   getOrganizationReadModelOperation,
   type listDocumentAttributionRangesOperation,
 } from "@tearleads/validators/operation";
+import { droppedJsonStream } from "../test/helpers/client/httpTestHelpers";
+import {
+  createJsonTransportWithResponse,
+  createStubResponseRequest,
+  makeRequestFailure,
+} from "../test/helpers/client/operationTransportTestHelpers";
 import type {
   JsonOperationRequestInput,
   JsonOperationResponseEnvelope,
@@ -15,11 +21,7 @@ import {
   createJsonOperationTransport,
   deriveJsonOperationRequest,
 } from "./operationTransport";
-import type {
-  OperationResponseRequestFn,
-  RequestFailure,
-  ResponseRequestValidationFailureInput,
-} from "./types";
+import type { ResponseRequestValidationFailureInput } from "./types";
 
 const organizationId = "11111111-1111-4111-8111-111111111111";
 const documentId = "22222222-2222-4222-8222-222222222222";
@@ -67,19 +69,8 @@ assertType<
   NotModifiedAttributionResponse["data"] extends undefined ? true : false
 >();
 
-function requestFailure(
-  input: ResponseRequestValidationFailureInput,
-): RequestFailure {
-  return {
-    kind: input.kind,
-    message: input.message,
-    method: input.method,
-    ok: false,
-    path: input.path,
-    report: () => {},
-    status: input.status,
-    statusText: input.statusText,
-  };
+function attributionInput() {
+  return { headers: {}, params: { documentId } };
 }
 
 test("derives JSON body, path, query, and headers from source schemas", () => {
@@ -145,17 +136,15 @@ test("fails before fetch when request values violate source schemas", () => {
 
 test("decodes success bodies with the operation response schema", async () => {
   const calls: unknown[][] = [];
-  const request = Object.assign(
-    async (...args: unknown[]) => {
+  const transport = createJsonOperationTransport(
+    createStubResponseRequest(async (...args) => {
       calls.push(args);
       return {
         data: Response.json({ message: "ok" }),
         ok: true as const,
       };
-    },
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+    }),
+  );
 
   await expect(
     transport.request(getHealthOperation, { params: {} }),
@@ -172,14 +161,9 @@ test("returns transformed response schema output", async () => {
       })),
     },
   };
-  const request = Object.assign(
-    async () => ({
-      data: Response.json({ message: "ok" }),
-      ok: true as const,
-    }),
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+  const transport = createJsonTransportWithResponse(() =>
+    Response.json({ message: "ok" }),
+  );
 
   await expect(
     transport.request(transformedHealthOperation, { params: {} }),
@@ -188,10 +172,10 @@ test("returns transformed response schema output", async () => {
 
 test("caller headers override derived headers case-insensitively", async () => {
   const calls: unknown[][] = [];
-  const request = Object.assign(
-    async (...args: unknown[]) => {
+  const transport = createJsonOperationTransport(
+    createStubResponseRequest(async (...args) => {
       calls.push(args);
-      return requestFailure({
+      return makeRequestFailure({
         kind: "network",
         message: "offline",
         method: "POST",
@@ -200,10 +184,8 @@ test("caller headers override derived headers case-insensitively", async () => {
         status: null,
         statusText: "",
       });
-    },
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+    }),
+  );
 
   await transport.requestResult(
     challengeOperation,
@@ -222,16 +204,12 @@ test("reports malformed JSON and shapes through ApiClient policy", async () => {
     new Response("not-json", { status: 200, statusText: "OK" }),
     Response.json({ unexpected: true }),
   ];
-  const request = Object.assign(
-    async () => ({ data: responses.shift() as Response, ok: true as const }),
-    {
-      reportFailure(input: ResponseRequestValidationFailureInput) {
-        reported.push(input);
-        return requestFailure(input);
-      },
+  const transport = createJsonTransportWithResponse(
+    () => responses.shift() as Response,
+    (input) => {
+      reported.push(input);
     },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+  );
 
   expect(
     await transport.requestResult(getHealthOperation, { params: {} }),
@@ -243,23 +221,12 @@ test("reports malformed JSON and shapes through ApiClient policy", async () => {
 });
 
 test("a body dropped mid-stream is a network failure, not malformed JSON", async () => {
-  const droppedBody = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode('{"status":'));
-      controller.error(new TypeError("The network connection was lost."));
-    },
-  });
-  const request = Object.assign(
-    async () => ({
-      data: new Response(droppedBody, { status: 200, statusText: "OK" }),
-      ok: true as const,
+  const transport = createJsonTransportWithResponse(
+    new Response(droppedJsonStream('{"status":'), {
+      status: 200,
+      statusText: "OK",
     }),
-    {
-      reportFailure: (input: ResponseRequestValidationFailureInput) =>
-        requestFailure(input),
-    },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+  );
 
   expect(
     await transport.requestResult(getHealthOperation, { params: {} }),
@@ -267,20 +234,15 @@ test("a body dropped mid-stream is a network failure, not malformed JSON", async
 });
 
 test("returns status-specific parsed response bodies and headers", async () => {
-  const request = Object.assign(
-    async () => ({
-      data: Response.json(attributionBody, { headers: attributionHeaders }),
-      ok: true as const,
-    }),
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+  const transport = createJsonTransportWithResponse(
+    Response.json(attributionBody, { headers: attributionHeaders }),
+  );
 
   await expect(
-    transport.requestResponse(getDocumentAttributionOperation, {
-      headers: {},
-      params: { documentId },
-    }),
+    transport.requestResponse(
+      getDocumentAttributionOperation,
+      attributionInput(),
+    ),
   ).resolves.toEqual({
     data: attributionBody,
     headers: {
@@ -294,27 +256,22 @@ test("returns status-specific parsed response bodies and headers", async () => {
 });
 
 test("accepts declared empty statuses without parsing a body", async () => {
-  const request = Object.assign(
-    async () => ({
-      data: new Response(null, {
-        headers: {
-          "Cache-Control": "private, no-cache",
-          ETag: 'W/"attribution-4"',
-          Vary: "Accept-Encoding",
-        },
-        status: 304,
-      }),
-      ok: true as const,
+  const transport = createJsonTransportWithResponse(
+    new Response(null, {
+      headers: {
+        "Cache-Control": "private, no-cache",
+        ETag: 'W/"attribution-4"',
+        Vary: "Accept-Encoding",
+      },
+      status: 304,
     }),
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+  );
 
   await expect(
-    transport.requestResponse(getDocumentAttributionOperation, {
-      headers: {},
-      params: { documentId },
-    }),
+    transport.requestResponse(
+      getDocumentAttributionOperation,
+      attributionInput(),
+    ),
   ).resolves.toEqual({
     data: undefined,
     headers: {
@@ -327,26 +284,21 @@ test("accepts declared empty statuses without parsing a body", async () => {
 });
 
 test("reports malformed declared response headers", async () => {
-  const request = Object.assign(
-    async () => ({
-      data: Response.json(attributionBody, {
-        headers: {
-          "Cache-Control": "private, no-cache",
-          "Content-Type": "application/json",
-          Vary: "Accept-Encoding",
-        },
-      }),
-      ok: true as const,
+  const transport = createJsonTransportWithResponse(
+    Response.json(attributionBody, {
+      headers: {
+        "Cache-Control": "private, no-cache",
+        "Content-Type": "application/json",
+        Vary: "Accept-Encoding",
+      },
     }),
-    { reportFailure: requestFailure },
-  ) as OperationResponseRequestFn;
-  const transport = createJsonOperationTransport(request);
+  );
 
   await expect(
-    transport.requestResponseResult(getDocumentAttributionOperation, {
-      headers: {},
-      params: { documentId },
-    }),
+    transport.requestResponseResult(
+      getDocumentAttributionOperation,
+      attributionInput(),
+    ),
   ).resolves.toMatchObject({
     kind: "shape",
     message: `Invalid response headers for /documents/${documentId}/attribution`,

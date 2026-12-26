@@ -10,6 +10,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { preparationPendingBody } from "../test/helpers/client/principalHistoryTestHelpers";
 import {
   createContainerProjectionFixture,
   createDocumentProjectionFixture,
@@ -31,14 +32,7 @@ testApiClient(
       http.post(`${apiBaseUrl}/containers/writer-projections/query`, () => {
         attempts += 1;
         if (attempts === 1) {
-          return HttpResponse.json(
-            {
-              code: "principal_history_preparation_pending",
-              committed: false,
-              progressToken: "a".repeat(64),
-            },
-            { status: 202 },
-          );
+          return HttpResponse.json(preparationPendingBody(), { status: 202 });
         }
         return HttpResponse.json(encodeSingleContainerProjectionBatch(c1));
       }),

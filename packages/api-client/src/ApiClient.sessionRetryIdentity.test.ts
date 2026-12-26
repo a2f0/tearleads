@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { SESSION_ERROR_CODES } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { createBlobAttachmentBindRequest } from "../test/helpers/apiClientTestFactories";
 import {
@@ -8,17 +7,18 @@ import {
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
 import {
+  createRetiringRenewalClient,
+  expiredSessionResponse,
+  withBufferedFetch,
+} from "../test/helpers/client/httpTestHelpers";
+import {
   onSessionWrite,
   sendSessionWrite,
   sessionWriteAnswer,
 } from "../test/helpers/sessionWrite";
 import { ApiClient } from "./ApiClient";
 
-const expired = () =>
-  HttpResponse.json(
-    { code: SESSION_ERROR_CODES.refreshRequired, error: "Expired session" },
-    { status: 401 },
-  );
+const expired = () => expiredSessionResponse("Expired session");
 
 for (const replacement of ["identity-b", null]) {
   testApiClient(
@@ -128,7 +128,6 @@ for (const route of ["health", "sessions"] as const) {
       client.setAuthToken("first");
       const reading = Promise.withResolvers<void>();
       const finish = Promise.withResolvers<void>();
-      const originalFetch = globalThis.fetch;
       const payload = route === "health" ? { message: "ok" } : { sessions: [] };
       class BufferedResponse extends Response {
         override async json() {
@@ -137,22 +136,19 @@ for (const route of ["health", "sessions"] as const) {
           return payload;
         }
       }
-      globalThis.fetch = Object.assign(
-        async () => new BufferedResponse(null, { status: 200 }),
-        originalFetch,
+      await withBufferedFetch(
+        () => new BufferedResponse(null, { status: 200 }),
+        async () => {
+          const pending =
+            route === "health" ? client.getHealth() : client.listSessions();
+          await reading.promise;
+          if (route === "sessions") client.setAuthToken(null);
+          else client.setAuthToken("second", { boundary: "replacement" });
+          finish.resolve();
+          await expect(pending).resolves.toBeNull();
+        },
+        () => finish.resolve(),
       );
-      try {
-        const pending =
-          route === "health" ? client.getHealth() : client.listSessions();
-        await reading.promise;
-        if (route === "sessions") client.setAuthToken(null);
-        else client.setAuthToken("second", { boundary: "replacement" });
-        finish.resolve();
-        await expect(pending).resolves.toBeNull();
-      } finally {
-        finish.resolve();
-        globalThis.fetch = originalFetch;
-      }
     },
   );
 }
@@ -193,22 +189,15 @@ testApiClient(
 testApiClient(
   "renewal cannot replay a write after its organization retires",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("original");
-    let current = true;
+    const { client, scope } = createRetiringRenewalClient();
     let attempts = 0;
-    client.setOnSessionExpired(() => {
-      client.setAuthToken("renewed");
-      current = false;
-      return true;
-    });
     server.use(
       onSessionWrite(() =>
         ++attempts === 1 ? expired() : sessionWriteAnswer(),
       ),
     );
     const result = await sendSessionWrite(client, {
-      stillCurrent: () => current,
+      stillCurrent: () => scope.current,
       reportErrors: false,
     });
     expect(result).toMatchObject({ ok: false, kind: "cancelled" });
@@ -268,24 +257,23 @@ testApiClient(
   async () => {
     const client = new ApiClient(apiBaseUrl);
     client.setAuthToken("identity-a");
-    let current = true;
-    let renewals = 0;
+    let active = true;
+    let renewalAttempts = 0;
     client.setOnSessionExpired(() => {
-      renewals++;
+      renewalAttempts++;
       return false;
     });
     server.use(
       http.post(`${apiBaseUrl}/documents/writer-projections/query`, () => {
-        current = false;
+        active = false;
         return expired();
       }),
     );
-    expect(
-      await client.getDocumentWriterProjectionResult("fixture", {
-        stillCurrent: () => current,
-        reportErrors: false,
-      }),
-    ).toMatchObject({ ok: false, kind: "cancelled" });
-    expect(renewals).toBe(0);
+    const result = await client.getDocumentWriterProjectionResult("fixture", {
+      reportErrors: false,
+      stillCurrent: () => active,
+    });
+    expect(result).toMatchObject({ ok: false, kind: "cancelled" });
+    expect(renewalAttempts).toBe(0);
   },
 );

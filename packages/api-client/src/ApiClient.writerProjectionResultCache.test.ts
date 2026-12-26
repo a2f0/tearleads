@@ -11,6 +11,7 @@ import {
   summarizeHttpCalls,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { expectSeedSupersedesInFlightRead } from "../test/helpers/client/laneAndProjectionTestHelpers";
 import {
   holdProjectionQuery,
   type ProjectionReply,
@@ -141,16 +142,17 @@ testApiClient(
 
     client.primeDocumentWriterProjection("document-1", primedProjection);
 
-    // The just-authored seed supersedes the in-flight GET for new callers.
-    const second = readResult(client);
-    await expect(second).resolves.toEqual({ data: primedProjection, ok: true });
-
-    query.release();
-    await expect(first).resolves.toEqual({ data: staleProjection, ok: true });
-
-    // The seed survives the older fetch's settle, and no extra GET fired.
-    await expect(readPlain(client)).resolves.toEqual(primedProjection);
-    expect(query.calls).toHaveLength(1);
+    // The just-authored seed supersedes the in-flight GET for new callers,
+    // survives the older fetch's settle, and fires no extra GET.
+    await expectSeedSupersedesInFlightRead({
+      client,
+      first,
+      primedProjection,
+      query,
+      readPlain,
+      readResult,
+      staleProjection,
+    });
   },
 );
 

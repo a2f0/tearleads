@@ -16,6 +16,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { expectSingleAnonymousGet } from "../test/helpers/client/httpTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 const compactAttributionHeaders = {
@@ -132,15 +133,10 @@ testApiClient(
       }),
     ).resolves.toEqual(response);
 
-    expect(calls).toEqual([
-      {
-        authorization: null,
-        body: null,
-        contentType: null,
-        method: "GET",
-        url: `${apiBaseUrl}/documents/document%2Fwith%20spaces/attribution/ranges?cursor=page+one&expectedRevision=7&limit=25`,
-      },
-    ]);
+    expectSingleAnonymousGet(
+      calls,
+      "/documents/document%2Fwith%20spaces/attribution/ranges?cursor=page+one&expectedRevision=7&limit=25",
+    );
   },
 );
 

@@ -1,22 +1,16 @@
 import { expect } from "bun:test";
-import {
-  commitOrganizationGroupPolicyOperation,
-  getPrincipalPolicyOperation,
-  isGetPrincipalPolicyOperationResponse,
-} from "@tearleads/validators/operation";
-import { http, passthrough } from "msw";
 import { createPrincipalPolicyBundleResponse } from "../test/helpers/apiClientTestFactories";
+import { testApiClient } from "../test/helpers/apiClientTestHarness";
 import {
-  server as mockServer,
-  testApiClient,
-} from "../test/helpers/apiClientTestHarness";
+  allowLoopback,
+  createSlowJsonBodyResponse,
+  expectCancelledContextChanged,
+  preparationPendingBody,
+  runPrincipalHistoryObjectRequest,
+  runPrincipalPolicyDeadlineRequest,
+} from "../test/helpers/client/principalHistoryTestHelpers";
 import { principalPolicyPageResponse } from "../test/helpers/principalPolicyPage";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
-import { principalHistoryRequest } from "./principalHistoryRequest";
-
-function allowLoopback() {
-  mockServer.use(http.all(/^http:\/\/127\.0\.0\.1:\d+\//, () => passthrough()));
-}
 
 for (const method of ["GET", "PUT"] as const) {
   testApiClient(
@@ -35,17 +29,8 @@ for (const method of ["GET", "PUT"] as const) {
       });
       const runtime = new ApiRequestRuntime(server.url.origin);
       try {
-        const result = await principalHistoryRequest(runtime, {
-          method,
-          path: "/principal",
+        const result = await runPrincipalHistoryObjectRequest(runtime, method, {
           requestTimeoutMs: 100,
-          operation:
-            method === "GET"
-              ? getPrincipalPolicyOperation
-              : commitOrganizationGroupPolicyOperation,
-          validator: (value): value is Record<string, unknown> =>
-            typeof value === "object" && value !== null,
-          options: { reportErrors: false },
         });
         expect(result).toMatchObject({
           ok: false,
@@ -77,28 +62,14 @@ testApiClient(
         calls += 1;
         await Bun.sleep(200);
         return calls <= 4
-          ? Response.json(
-              {
-                code: "principal_history_preparation_pending",
-                committed: false,
-                progressToken: calls.toString(16).padStart(64, "0"),
-              },
-              { status: 202 },
-            )
+          ? Response.json(preparationPendingBody(calls), { status: 202 })
           : Response.json(page);
       },
     });
     try {
-      const result = await principalHistoryRequest(
+      const result = await runPrincipalPolicyDeadlineRequest(
         new ApiRequestRuntime(server.url.origin),
-        {
-          method: "GET",
-          path: "/principal",
-          requestTimeoutMs: 500,
-          operation: getPrincipalPolicyOperation,
-          validator: isGetPrincipalPolicyOperationResponse,
-          options: { reportErrors: false },
-        },
+        500,
       );
       expect(result).toEqual({ ok: true, data: page });
       expect(calls).toBe(5);
@@ -117,31 +88,15 @@ testApiClient(
       hostname: "127.0.0.1",
       port: 0,
       fetch() {
-        return new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(new TextEncoder().encode("{"));
-              timer = setTimeout(() => controller.close(), 350);
-            },
-            cancel() {
-              clearTimeout(timer);
-            },
-          }),
-          { headers: { "Content-Type": "application/json" } },
-        );
+        return createSlowJsonBodyResponse(350, (handle) => {
+          timer = handle;
+        });
       },
     });
     try {
-      const result = await principalHistoryRequest(
+      const result = await runPrincipalPolicyDeadlineRequest(
         new ApiRequestRuntime(server.url.origin),
-        {
-          method: "GET",
-          path: "/principal",
-          requestTimeoutMs: 100,
-          operation: getPrincipalPolicyOperation,
-          validator: isGetPrincipalPolicyOperationResponse,
-          options: { reportErrors: false },
-        },
+        100,
       );
       expect(result).toMatchObject({
         ok: false,
@@ -169,22 +124,12 @@ testApiClient(
       },
     });
     try {
-      const result = await principalHistoryRequest(
+      const result = await runPrincipalPolicyDeadlineRequest(
         new ApiRequestRuntime(server.url.origin),
-        {
-          method: "GET",
-          path: "/principal",
-          requestTimeoutMs: 1_000,
-          operation: getPrincipalPolicyOperation,
-          validator: isGetPrincipalPolicyOperationResponse,
-          options: { signal: controller.signal, reportErrors: false },
-        },
+        1_000,
+        { reportErrors: false, signal: controller.signal },
       );
-      expect(result).toMatchObject({
-        ok: false,
-        kind: "cancelled",
-        code: "principal_history_context_changed",
-      });
+      expectCancelledContextChanged(result);
     } finally {
       await server.stop(true);
     }

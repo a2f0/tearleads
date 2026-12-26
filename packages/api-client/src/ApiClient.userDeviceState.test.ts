@@ -59,6 +59,32 @@ testApiClient("the head's keys are read for the signed-in user", async () => {
   ).toMatchObject({ data: keys, ok: true });
 });
 
+async function authorInitialDeviceBundle(targetUserId: string) {
+  const signing = generateSigningSeedAndKeyPair();
+  const device = generateUserDeviceKeys();
+  const deviceRecord = {
+    descriptor: null,
+    deviceId: device.deviceId,
+    encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
+    label: null,
+    signingPublicKey: device.signingKeyPair.signingPublicKey,
+  };
+  const { bundle } = await authorUserDeviceState({
+    addDevices: [deviceRecord],
+    identity: {
+      rootRecoveryPublicKey: generateKemSeedAndKeyPair().publicKey,
+      rootSigningPublicKey: signing.signingPublicKey,
+      userId: targetUserId,
+    },
+    keyEpochSecrets: [createUserKeyEpochSecret()],
+    progress: null,
+    removeDeviceIds: [],
+    signedAt: new Date().toISOString(),
+    signer: { kind: "root", signingPrivateKey: signing.signingPrivateKey },
+  });
+  return bundle;
+}
+
 testApiClient("a commit reports its head or a conflict", async () => {
   const bodies: unknown[] = [];
   let status = 200;
@@ -74,29 +100,7 @@ testApiClient("a commit reports its head or a conflict", async () => {
     }),
   );
   const client = new ApiClient(apiBaseUrl);
-  const signing = generateSigningSeedAndKeyPair();
-  const device = generateUserDeviceKeys();
-  const { bundle } = await authorUserDeviceState({
-    identity: {
-      userId,
-      rootSigningPublicKey: signing.signingPublicKey,
-      rootRecoveryPublicKey: generateKemSeedAndKeyPair().publicKey,
-    },
-    progress: null,
-    addDevices: [
-      {
-        deviceId: device.deviceId,
-        signingPublicKey: device.signingKeyPair.signingPublicKey,
-        encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-        descriptor: null,
-        label: null,
-      },
-    ],
-    removeDeviceIds: [],
-    keyEpochSecrets: [createUserKeyEpochSecret()],
-    signer: { kind: "root", signingPrivateKey: signing.signingPrivateKey },
-    signedAt: new Date().toISOString(),
-  });
+  const bundle = await authorInitialDeviceBundle(userId);
 
   expect(await client.commitUserDeviceStateResult(bundle)).toMatchObject({
     data: { head },

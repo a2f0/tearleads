@@ -5,6 +5,8 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { createErrorTrackingClient } from "../test/helpers/client/httpTestHelpers";
+import { stubAuthenticatedDownloadDescriptor } from "../test/helpers/client/laneAndProjectionTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestMetrics } from "./apiRequestMetrics";
 
@@ -21,6 +23,19 @@ const descriptor = {
     expiresAt: "2026-01-01T00:00:00.000Z",
   },
 };
+
+function expectBlobGetFailure(
+  client: ApiClient,
+  suffix: "bytes" | "download",
+  expected: Record<string, unknown>,
+) {
+  expect(
+    client.getRequestFailure({
+      method: "GET",
+      path: `/blobs/${blobId}/${suffix}`,
+    }),
+  ).toMatchObject(expected);
+}
 
 function createStreamingClient(verificationDeadline?: AbortSignal) {
   return new ApiClient(apiBaseUrl, {
@@ -49,15 +64,11 @@ async function withMockedFetch(
 testApiClient(
   "authenticates the descriptor and fetches storage without application credentials",
   async () => {
-    const client = new ApiClient(apiBaseUrl);
-    client.setAuthToken("session-secret");
+    const client = stubAuthenticatedDownloadDescriptor(
+      downloadPath,
+      descriptor,
+    );
     server.use(
-      http.get(downloadPath, ({ request }) => {
-        expect(request.headers.get("Authorization")).toBe(
-          "Bearer session-secret",
-        );
-        return HttpResponse.json(descriptor);
-      }),
       http.get("https://storage.test/private-object", ({ request }) => {
         expect(request.url).toBe(storageUrl);
         // Header smoke checks; signedDownload.test.ts verifies fetch options.
@@ -120,13 +131,7 @@ testApiClient(
   async () => {
     let authorizations = 0;
     let downloads = 0;
-    const errors: string[] = [];
-    let networkErrors = 0;
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnError((message) => errors.push(message));
-    client.setOnNetworkError(() => {
-      networkErrors += 1;
-    });
+    const { client, errors, networkErrors } = createErrorTrackingClient();
     server.use(
       http.get(downloadPath, () => {
         authorizations += 1;
@@ -146,13 +151,8 @@ testApiClient(
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("403");
     expect(errors.join(" ")).not.toContain("signature=secret");
-    expect(networkErrors).toBe(0);
-    expect(
-      client.getRequestFailure({
-        method: "GET",
-        path: `/blobs/${blobId}/bytes`,
-      }),
-    ).toMatchObject({ kind: "http", status: 403 });
+    expect(networkErrors.count).toBe(0);
+    expectBlobGetFailure(client, "bytes", { kind: "http", status: 403 });
   },
 );
 
@@ -210,12 +210,7 @@ testApiClient(
     expect(await client.getBlobBytes(blobId)).toBeNull();
     expect(storageRequests).toBe(0);
     expect(streamRequests).toBe(0);
-    expect(
-      client.getRequestFailure({
-        method: "GET",
-        path: `/blobs/${blobId}/download`,
-      }),
-    ).toMatchObject({ kind: "shape", status: 200 });
+    expectBlobGetFailure(client, "download", { kind: "shape", status: 200 });
   },
 );
 
@@ -291,12 +286,7 @@ testApiClient(
     expect(
       await client.getBlobBytes(blobId, { maxEncryptedByteLength: 20 }),
     ).toBeNull();
-    expect(
-      client.getRequestFailure({
-        method: "GET",
-        path: `/blobs/${blobId}/download`,
-      }),
-    ).toMatchObject({ kind: "json" });
+    expectBlobGetFailure(client, "download", { kind: "json" });
     expect(offline).not.toHaveBeenCalled();
   },
 );
