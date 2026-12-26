@@ -33,6 +33,9 @@ function findActiveModalTarget(): ModalEscapeEntry | undefined {
   );
 }
 
+const KEYBOARD_PANE_HOST_SELECTOR = '[data-keyboard-pane-host="true"]';
+const VIEWPORT_BACKDROP_SELECTOR = ".mini-app-modal-backdrop--viewport";
+
 function isUsableModalDialog(
   dialog: HTMLElement | null,
 ): dialog is HTMLElement {
@@ -42,14 +45,43 @@ function isUsableModalDialog(
   return !isElementHiddenOrInert(dialog, dialog.ownerDocument.documentElement);
 }
 
+function isDocumentFallbackFocus(active: Element | null): boolean {
+  return (
+    active === null ||
+    active === document.body ||
+    active === document.documentElement
+  );
+}
+
+function doesModalCoverActiveElement(
+  dialog: HTMLElement,
+  active: Element | null,
+): boolean {
+  if (isDocumentFallbackFocus(active)) {
+    return true;
+  }
+  if (dialog.closest(VIEWPORT_BACKDROP_SELECTOR) !== null) {
+    return true;
+  }
+  const modalHost = dialog.closest<HTMLElement>(KEYBOARD_PANE_HOST_SELECTOR);
+  return modalHost === null || modalHost.contains(active);
+}
+
 function findActiveModalDialog(): HTMLElement | null {
   const focusedDialog = findFocusedModalEntry()?.getDialog() ?? null;
   if (isUsableModalDialog(focusedDialog)) {
     return focusedDialog;
   }
+  const active = document.activeElement;
+  if (active instanceof Element && active.closest(MODAL_DIALOG_SELECTOR)) {
+    return null;
+  }
   for (let index = modalEscapeStack.length - 1; index >= 0; index -= 1) {
     const dialog = modalEscapeStack[index]?.getDialog() ?? null;
-    if (isUsableModalDialog(dialog)) {
+    if (
+      isUsableModalDialog(dialog) &&
+      doesModalCoverActiveElement(dialog, active)
+    ) {
       return dialog;
     }
   }

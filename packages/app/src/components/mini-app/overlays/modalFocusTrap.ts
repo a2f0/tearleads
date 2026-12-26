@@ -1,19 +1,7 @@
 export const MODAL_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 
-const TABBABLE_SELECTOR = [
-  "a[href]",
-  "area[href]",
-  "audio[controls]",
-  "video[controls]",
-  "button:not([disabled])",
-  'input:not([disabled]):not([type="hidden"])',
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  "iframe",
-  "summary",
-  "[tabindex]",
-  "[contenteditable]",
-].join(", ");
+const TABBABLE_SELECTOR =
+  'a[href], area[href], audio[controls], video[controls], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, summary, [tabindex], [contenteditable]';
 
 const FORM_CONTROL_TAGS = new Set([
   "BUTTON",
@@ -382,6 +370,74 @@ function trapFromNonTabbableFocus(
   }
 }
 
+function isNativeMediaWithControls(element: HTMLElement): boolean {
+  return (
+    (element.tagName === "AUDIO" || element.tagName === "VIDEO") &&
+    element.hasAttribute("controls")
+  );
+}
+
+function recoverFocusAfterNativeMediaTab(
+  dialog: HTMLElement,
+  target: HTMLElement,
+): void {
+  const doc = dialog.ownerDocument;
+  const view = doc.defaultView;
+  let settled = false;
+  let timerId: number | undefined;
+
+  const cleanup = () => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    doc.removeEventListener("focusin", handleFocusIn, true);
+    if (timerId !== undefined && view) {
+      view.clearTimeout(timerId);
+    }
+  };
+
+  const recoverIfEscaped = () => {
+    cleanup();
+    if (!dialog.isConnected || !target.isConnected) {
+      return;
+    }
+    const current = doc.activeElement;
+    if (!(current instanceof Element) || !dialog.contains(current)) {
+      target.focus();
+    }
+  };
+
+  const handleFocusIn = (focusEvent: FocusEvent) => {
+    const next = focusEvent.target;
+    if (next instanceof Node && dialog.contains(next)) {
+      cleanup();
+      return;
+    }
+    recoverIfEscaped();
+  };
+
+  doc.addEventListener("focusin", handleFocusIn, true);
+  timerId = view?.setTimeout(recoverIfEscaped, 0);
+}
+
+function handleBoundaryWrap(
+  dialog: HTMLElement,
+  active: HTMLElement,
+  target: HTMLElement,
+  event: KeyboardEvent,
+): void {
+  // Browsers keep `document.activeElement` on the `<audio>`/`<video>` host
+  // while tabbing through built-in media controls, so let Tab advance natively
+  // and pull focus back to `target` only once it leaves `dialog`.
+  if (isNativeMediaWithControls(active)) {
+    recoverFocusAfterNativeMediaTab(dialog, target);
+    return;
+  }
+  event.preventDefault();
+  target.focus();
+}
+
 /**
  * Keeps sequential `Tab` and `Shift+Tab` navigation strictly inside `dialog`.
  * Middle transitions are left unprevented so the browser advances naturally;
@@ -413,16 +469,14 @@ export function trapTabInDialog(
 
   const activeIndex =
     active instanceof HTMLElement ? tabbables.indexOf(active) : -1;
-  if (activeIndex === -1) {
+  if (!(active instanceof HTMLElement) || activeIndex === -1) {
     trapFromNonTabbableFocus(active, tabbables, first, last, event);
     return;
   }
 
   if (event.shiftKey && activeIndex === 0) {
-    event.preventDefault();
-    last.focus();
+    handleBoundaryWrap(dialog, active, last, event);
   } else if (!event.shiftKey && activeIndex === tabbables.length - 1) {
-    event.preventDefault();
-    first.focus();
+    handleBoundaryWrap(dialog, active, first, event);
   }
 }

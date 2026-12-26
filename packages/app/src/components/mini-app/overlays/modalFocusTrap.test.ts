@@ -32,6 +32,9 @@ test("getTabbableElements respects radio groups, details/summary, fieldset legen
       <legend><button id="in-legend">Legend button</button></legend>
       <button id="in-disabled-fs">Disabled in fieldset</button>
     </fieldset>
+    <div style="display: none">
+      <button id="display-none">Display none</button>
+    </div>
     <div style="visibility: hidden">
       <button id="vis-hidden">Hidden</button>
       <button id="vis-override" style="visibility: visible">Visible child</button>
@@ -78,4 +81,46 @@ test("trapTabInDialog wraps from an active unchecked radio when the radio group 
   trapTabInDialog(dialog, event);
   expect(event.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(first);
+});
+
+test("trapTabInDialog lets Tab advance inside native media controls and recovers if focus exits dialog", async () => {
+  const outside = document.createElement("button");
+  outside.textContent = "Outside";
+  document.body.append(outside);
+  mounted.push(outside);
+
+  // Happy DOM's default UA stylesheet applies `display: none` to `<audio>`
+  // even with `controls`; real browsers render `audio[controls]` visible.
+  const dialog = createDialog(`
+    <button id="close">Close</button>
+    <audio id="player" controls style="display: block"></audio>
+  `);
+  const close = dialog.querySelector<HTMLElement>("#close");
+  const player = dialog.querySelector<HTMLElement>("#player");
+  if (!close || !player) {
+    throw new Error("expected media controls");
+  }
+
+  // Forward Tab on last media control is not prevented so native shadow controls remain reachable.
+  player.focus();
+  const internalTab = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  trapTabInDialog(dialog, internalTab);
+  expect(internalTab.defaultPrevented).toBe(false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(player);
+
+  // When native Tab past the last internal media control exits the dialog, focus wraps to Close.
+  const exitTab = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+  });
+  trapTabInDialog(dialog, exitTab);
+  expect(exitTab.defaultPrevented).toBe(false);
+  outside.focus();
+  expect(document.activeElement).toBe(close);
 });

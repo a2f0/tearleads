@@ -5,7 +5,9 @@ import {
   RoutedPaneOverlayHostProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { useRef } from "react";
 import { MiniAppImageViewer } from "./MiniAppImageViewer";
+import { useModalEscapeAndFocusRestore } from "./useModalEscapeAndFocusRestore";
 
 afterEach(cleanup);
 
@@ -420,46 +422,78 @@ test("a double-tap zooms the point it lands on", () => {
   expect(image.style.transform).toBe("translate(0px, 0px) scale(3)");
 });
 
-test("modal image viewer traps Tab inside enabled toolbar buttons while windowed viewer leaves Tab native", () => {
+function dispatchTab(shiftKey = false): boolean {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    key: "Tab",
+    shiftKey,
+  });
+  document.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test("modal image viewer traps Tab across screen and pane hosts, yields to modals, and skips windowed mode", () => {
+  // Screen host: wraps inside enabled toolbar buttons and recovers from document.body.
   const { view } = renderViewer({ onDownload: () => undefined });
   const zoomIn = view.getByRole("button", { name: "Zoom in" });
   const close = view.getByRole("button", { name: "Close" });
-
   expect(document.activeElement).toBe(close);
-
-  // Tab on Close (last enabled button) wraps to Zoom in (first enabled button, skipping disabled Zoom out).
-  const tabForward = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  document.dispatchEvent(tabForward);
-  expect(tabForward.defaultPrevented).toBe(true);
+  expect(dispatchTab()).toBe(true);
+  expect(document.activeElement).toBe(zoomIn);
+  expect(dispatchTab(true)).toBe(true);
+  expect(document.activeElement).toBe(close);
+  close.blur();
+  expect(dispatchTab()).toBe(true);
   expect(document.activeElement).toBe(zoomIn);
 
-  // Shift+Tab on Zoom in wraps back to Close.
-  const tabBackward = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-    shiftKey: true,
-  });
-  document.dispatchEvent(tabBackward);
-  expect(tabBackward.defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(close);
+  // Screen host yields body-fallback Tab when a registered modal is open.
+  cleanup();
+  function ModalOverViewer() {
+    const buttonRef = useRef<HTMLButtonElement>(null);
+    useModalEscapeAndFocusRestore(() => undefined, buttonRef);
+    const props = {
+      label: "photo.png",
+      onClose: () => undefined,
+      url: "blob:photo",
+    };
+    return (
+      <>
+        <MiniAppImageViewer {...props} />
+        <div aria-modal="true" role="dialog">
+          <button ref={buttonRef} type="button">
+            Modal action
+          </button>
+        </div>
+      </>
+    );
+  }
+  const layered = render(<ModalOverViewer />);
+  (document.activeElement as HTMLElement | null)?.blur();
+  expect(dispatchTab()).toBe(true);
+  expect(document.activeElement).toBe(
+    layered.getByRole("button", { name: "Modal action" }),
+  );
 
-  // Windowed viewer is non-modal (aria-modal omitted) and must not trap Tab.
+  // Pane host (tablet) traps inside viewer only; windowed host stays non-modal.
+  cleanup();
+  const navRail = document.createElement("button");
+  document.body.append(navRail);
+  const { pane, view: paneView } = renderRoutedViewer("tablet");
+  try {
+    expect(dispatchTab()).toBe(true);
+    expect(document.activeElement).toBe(
+      paneView.getByRole("button", { name: "Zoom in" }),
+    );
+    navRail.focus();
+    expect(dispatchTab()).toBe(false);
+    expect(document.activeElement).toBe(navRail);
+  } finally {
+    pane.remove();
+    navRail.remove();
+  }
   cleanup();
   const { overlayHost } = renderWindowedViewer();
-  try {
-    const windowedTab = new KeyboardEvent("keydown", {
-      bubbles: true,
-      cancelable: true,
-      key: "Tab",
-    });
-    document.dispatchEvent(windowedTab);
-    expect(windowedTab.defaultPrevented).toBe(false);
-  } finally {
-    overlayHost.remove();
-  }
+  expect(dispatchTab()).toBe(false);
+  overlayHost.remove();
 });

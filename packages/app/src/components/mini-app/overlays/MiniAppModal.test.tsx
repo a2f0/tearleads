@@ -199,55 +199,71 @@ test("useModalEscapeAndFocusRestore routes Escape to the focused or topmost moda
   expect(closed).toEqual(["second", "first"]);
 });
 
-function pressTab(options: KeyboardEventInit = {}): KeyboardEvent {
+function pressTab(
+  options: KeyboardEventInit = {},
+  prePrevent = false,
+): boolean {
   const event = new KeyboardEvent("keydown", {
     bubbles: true,
     cancelable: true,
     key: "Tab",
     ...options,
   });
+  if (prePrevent) event.preventDefault();
   document.dispatchEvent(event);
-  return event;
+  return event.defaultPrevented;
+}
+
+const getButton = (view: ReturnType<typeof render>, name: string) =>
+  view.getByRole("button", { name });
+
+function SimpleFocusTrapModal(props: {
+  children?: ReactNode;
+  middle?: boolean;
+  name: string;
+}) {
+  const firstRef = useRef<HTMLButtonElement>(null);
+  useModalEscapeAndFocusRestore(() => undefined, firstRef);
+  return (
+    <div aria-label={props.name} aria-modal="true" role="dialog">
+      <button ref={firstRef} type="button">
+        {props.name} first
+      </button>
+      {props.middle && <button type="button">{props.name} middle</button>}
+      <button type="button">{props.name} last</button>
+      {props.children}
+    </div>
+  );
 }
 
 test("useModalEscapeAndFocusRestore wraps Tab and Shift+Tab at boundaries while leaving middle moves native", () => {
-  function ThreeControlDialog() {
-    const firstRef = useRef<HTMLInputElement>(null);
-    useModalEscapeAndFocusRestore(() => undefined, firstRef);
-    return (
-      <>
-        <button type="button">Outside before</button>
-        <div aria-modal="true" role="dialog">
-          <input aria-label="First" ref={firstRef} />
-          <button type="button">Middle</button>
-          <button type="button">Last</button>
-        </div>
-        <button type="button">Outside after</button>
-      </>
-    );
-  }
-
-  const view = render(<ThreeControlDialog />);
-  const first = view.getByLabelText("First");
-  const middle = view.getByRole("button", { name: "Middle" });
-  const last = view.getByRole("button", { name: "Last" });
+  const view = render(
+    <>
+      <button type="button">Outside before</button>
+      <SimpleFocusTrapModal middle name="main" />
+      <button type="button">Outside after</button>
+    </>,
+  );
+  const first = getButton(view, "main first");
+  const middle = getButton(view, "main middle");
+  const last = getButton(view, "main last");
 
   expect(document.activeElement).toBe(first);
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(last);
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(first);
 
   // Middle and inward transitions let the browser advance naturally.
-  expect(pressTab().defaultPrevented).toBe(false);
+  expect(pressTab()).toBe(false);
   act(() => middle.focus());
-  expect(pressTab().defaultPrevented).toBe(false);
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(false);
+  expect(pressTab()).toBe(false);
+  expect(pressTab({ shiftKey: true })).toBe(false);
   act(() => last.focus());
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(false);
+  expect(pressTab({ shiftKey: true })).toBe(false);
 });
 
-test("useModalEscapeAndFocusRestore skips disabled, negative-tabindex, hidden, inert, and fieldset-disabled elements", () => {
+test("useModalEscapeAndFocusRestore skips disabled, negative-tabindex, hidden, and inert elements", () => {
   function FilteredControlsDialog() {
     const firstRef = useRef<HTMLButtonElement>(null);
     useModalEscapeAndFocusRestore(() => undefined, firstRef);
@@ -265,15 +281,6 @@ test("useModalEscapeAndFocusRestore skips disabled, negative-tabindex, hidden, i
         <div inert={true}>
           <button type="button">InertA</button>
         </div>
-        <div style={{ display: "none" }}>
-          <button type="button">None</button>
-        </div>
-        <div style={{ visibility: "hidden" }}>
-          <button type="button">VisHidden</button>
-        </div>
-        <fieldset disabled>
-          <button type="button">Fieldset</button>
-        </fieldset>
         <button ref={firstRef} type="button">
           First active
         </button>
@@ -289,21 +296,18 @@ test("useModalEscapeAndFocusRestore skips disabled, negative-tabindex, hidden, i
         <button hidden type="button">
           HiddenB
         </button>
-        <div inert={true}>
-          <button type="button">InertB</button>
-        </div>
       </div>
     );
   }
 
   const view = render(<FilteredControlsDialog />);
-  const firstActive = view.getByRole("button", { name: "First active" });
+  const firstActive = getButton(view, "First active");
   const editable = view.getByTestId("editable");
 
   expect(document.activeElement).toBe(firstActive);
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(editable);
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(firstActive);
 });
 
@@ -318,55 +322,48 @@ test("useModalEscapeAndFocusRestore pulls escaped focus back and handles dialog 
           <div data-testid="body-wrapper" ref={bodyRef} tabIndex={-1}>
             <button type="button">Alpha</button>
             <button type="button">Omega</button>
-            <div data-testid="trailing-note" tabIndex={-1}>
-              Footer note
+            <div data-testid="note" tabIndex={-1}>
+              End
             </div>
           </div>
         </div>
       </>
     );
   }
-
   const view = render(<WrapperFocusDialog />);
-  const outside = view.getByRole("button", { name: "Outside trigger" });
+  const outside = getButton(view, "Outside trigger");
   const dialog = view.getByTestId("dialog");
   const wrapper = view.getByTestId("body-wrapper");
-  const alpha = view.getByRole("button", { name: "Alpha" });
-  const omega = view.getByRole("button", { name: "Omega" });
-  const trailingNote = view.getByTestId("trailing-note");
-
-  // Initial focus on an internal tabIndex={-1} wrapper: Shift+Tab wraps, Tab stays native.
+  const alpha = getButton(view, "Alpha");
+  const omega = getButton(view, "Omega");
+  const trailingNote = view.getByTestId("note");
+  // Internal tabIndex={-1} wrapper: Shift+Tab wraps, Tab stays native.
   expect(document.activeElement).toBe(wrapper);
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(omega);
   act(() => wrapper.focus());
-  expect(pressTab().defaultPrevented).toBe(false);
-
+  expect(pressTab()).toBe(false);
   // Dialog self-focus wraps on Shift+Tab; trailing non-tabbable focus wraps on Tab.
   act(() => dialog.focus());
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(omega);
   act(() => trailingNote.focus());
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(alpha);
-
   // Escaped focus (outside control or document.body): Tab -> first, Shift+Tab -> last.
   act(() => outside.focus());
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(alpha);
   act(() => outside.focus());
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(omega);
   act(() => outside.blur());
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(alpha);
 });
 
 test("useModalEscapeAndFocusRestore traps Tab during busy overlay and zero-tabbable transitions", () => {
-  function BusyTransitionDialog(props: {
-    busy: boolean;
-    replaceForm?: boolean;
-  }) {
+  function BusyTransitionDialog(props: { busy: boolean; replace?: boolean }) {
     const cancelRef = useRef<HTMLButtonElement>(null);
     useModalEscapeAndFocusRestore(() => undefined, cancelRef);
     return (
@@ -378,7 +375,7 @@ test("useModalEscapeAndFocusRestore traps Tab during busy overlay and zero-tabba
             data-testid="busy-dialog"
             role="dialog"
           >
-            {props.replaceForm && props.busy ? null : (
+            {props.replace && props.busy ? null : (
               <div>
                 <button disabled={props.busy} ref={cancelRef} type="button">
                   Cancel
@@ -394,40 +391,22 @@ test("useModalEscapeAndFocusRestore traps Tab during busy overlay and zero-tabba
       </>
     );
   }
-
   const view = render(<BusyTransitionDialog busy={false} />);
   const dialog = view.getByTestId("busy-dialog");
-  const background = view.getByRole("button", { name: "Background action" });
-
-  // Busy overlay with disabled controls keeps Tab on dialog and sets tabIndex=-1.
+  const background = getButton(view, "Background action");
   view.rerender(<BusyTransitionDialog busy />);
   act(() => background.focus());
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(dialog);
   expect(dialog.getAttribute("tabindex")).toBe("-1");
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(dialog);
-
   // Busy overlay unmounting the form (initialFocusRef -> null) stays trapped via cached dialog.
-  view.rerender(<BusyTransitionDialog busy replaceForm />);
+  view.rerender(<BusyTransitionDialog busy replace />);
   act(() => background.focus());
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(dialog);
 });
-
-function SimpleFocusTrapModal(props: { children?: ReactNode; name: string }) {
-  const firstRef = useRef<HTMLButtonElement>(null);
-  useModalEscapeAndFocusRestore(() => undefined, firstRef);
-  return (
-    <div aria-label={props.name} aria-modal="true" role="dialog">
-      <button ref={firstRef} type="button">
-        {props.name} first
-      </button>
-      <button type="button">{props.name} last</button>
-      {props.children}
-    </div>
-  );
-}
 
 test("useModalEscapeAndFocusRestore traps Tab strictly inside stacked and nested dialogs", () => {
   const view = render(
@@ -436,20 +415,19 @@ test("useModalEscapeAndFocusRestore traps Tab strictly inside stacked and nested
       <SimpleFocusTrapModal name="top" />
     </>,
   );
-
-  const outerFirst = view.getByRole("button", { name: "outer first" });
-  const outerLast = view.getByRole("button", { name: "outer last" });
-  const topFirst = view.getByRole("button", { name: "top first" });
-  const topLast = view.getByRole("button", { name: "top last" });
+  const outerFirst = getButton(view, "outer first");
+  const outerLast = getButton(view, "outer last");
+  const topFirst = getButton(view, "top first");
+  const topLast = getButton(view, "top last");
 
   expect(document.activeElement).toBe(topFirst);
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(topLast);
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(topFirst);
 
   act(() => outerLast.focus());
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(outerFirst);
 
   view.rerender(
@@ -457,31 +435,62 @@ test("useModalEscapeAndFocusRestore traps Tab strictly inside stacked and nested
       <SimpleFocusTrapModal name="nested" />
     </SimpleFocusTrapModal>,
   );
-  const nestedFirst = view.getByRole("button", { name: "nested first" });
-  const nestedLast = view.getByRole("button", { name: "nested last" });
+  const nestedFirst = getButton(view, "nested first");
+  const nestedLast = getButton(view, "nested last");
   expect(document.activeElement).toBe(nestedFirst);
-  expect(pressTab({ shiftKey: true }).defaultPrevented).toBe(true);
+  expect(pressTab({ shiftKey: true })).toBe(true);
   expect(document.activeElement).toBe(nestedLast);
-  expect(pressTab().defaultPrevented).toBe(true);
+  expect(pressTab()).toBe(true);
   expect(document.activeElement).toBe(nestedFirst);
 });
 
-test("useModalEscapeAndFocusRestore ignores modified Tab and already-prevented Tab events", () => {
-  const view = render(<SimpleFocusTrapModal name="guarded" />);
-  const last = view.getByRole("button", { name: "guarded last" });
-  act(() => last.focus());
+test("useModalEscapeAndFocusRestore ignores modified and prevented Tab, scopes recovery to its window, and yields to unregistered dialogs", () => {
+  const twoWindows = (layer: "section" | "viewport" = "section") => (
+    <>
+      <section data-keyboard-pane-host="true" tabIndex={-1}>
+        <button type="button">Window A background</button>
+        <MiniAppModalBackdrop layer={layer} role="presentation">
+          <SimpleFocusTrapModal name="window-a" />
+        </MiniAppModalBackdrop>
+      </section>
+      <section data-keyboard-pane-host="true" tabIndex={-1}>
+        <button type="button">Window B control</button>
+        <div aria-modal="true" role="dialog">
+          <button type="button">Unregistered dialog</button>
+        </div>
+      </section>
+    </>
+  );
 
-  expect(pressTab({ ctrlKey: true }).defaultPrevented).toBe(false);
-  expect(pressTab({ metaKey: true }).defaultPrevented).toBe(false);
-  expect(pressTab({ altKey: true }).defaultPrevented).toBe(false);
-  expect(document.activeElement).toBe(last);
+  const view = render(twoWindows());
+  const winABg = getButton(view, "Window A background");
+  const winAFirst = getButton(view, "window-a first");
+  const winALast = getButton(view, "window-a last");
+  const winBCtrl = getButton(view, "Window B control");
+  const unregistered = getButton(view, "Unregistered dialog");
 
-  const prevented = new KeyboardEvent("keydown", {
-    bubbles: true,
-    cancelable: true,
-    key: "Tab",
-  });
-  prevented.preventDefault();
-  document.dispatchEvent(prevented);
-  expect(document.activeElement).toBe(last);
+  // Modified and already-prevented Tab events are ignored.
+  act(() => winALast.focus());
+  expect(pressTab({ ctrlKey: true })).toBe(false);
+  expect(pressTab({ metaKey: true })).toBe(false);
+  expect(pressTab({ altKey: true })).toBe(false);
+  pressTab({}, true);
+  expect(document.activeElement).toBe(winALast);
+
+  // A section modal does not steal Tab from another window or an unregistered dialog.
+  act(() => winBCtrl.focus());
+  expect(pressTab()).toBe(false);
+  expect(document.activeElement).toBe(winBCtrl);
+  act(() => unregistered.focus());
+  expect(pressTab()).toBe(false);
+  expect(document.activeElement).toBe(unregistered);
+
+  // Focus inside the modal's own pane host is pulled back; viewport covers all windows.
+  act(() => winABg.focus());
+  expect(pressTab()).toBe(true);
+  expect(document.activeElement).toBe(winAFirst);
+  view.rerender(twoWindows("viewport"));
+  act(() => winBCtrl.focus());
+  expect(pressTab()).toBe(true);
+  expect(document.activeElement).toBe(winAFirst);
 });
