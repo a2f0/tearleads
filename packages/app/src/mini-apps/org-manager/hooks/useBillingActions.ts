@@ -40,6 +40,7 @@ import { useResolvedBillingOptions } from "./useResolvedBillingOptions";
 
 export interface BillingActions {
   readonly purchaseAvailable: boolean;
+  readonly nativeStore: NativeSubscriptionStore | null;
   readonly canSubscribe: boolean;
   readonly options: ReadonlyArray<SyncSubscriptionOption>;
   readonly busy: BillingBusyAction | null;
@@ -308,6 +309,7 @@ function projectBillingActions(input: {
     : null;
   return {
     purchaseAvailable: input.purchases.isAvailable,
+    nativeStore: input.purchases.nativeStore,
     canSubscribe: input.canSubscribe,
     options: input.options,
     busy,

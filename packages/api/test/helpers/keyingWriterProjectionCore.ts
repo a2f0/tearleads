@@ -1,31 +1,26 @@
 import { expect } from "bun:test";
-import {
-  type AttachmentAccessEventBody,
-  type ContainerAccessEventBody,
-  type ContainerDeleteAccessEventBody,
-  computeAccessEventBodyHash,
-  type DocumentAccessEventBody,
-  type KeyingCanonicalJson,
-  signAccessEvent,
-  type VerifiedAccessEvent,
-  type VerifiedContainerAccessManifest,
-  type VerifiedContainerKekState,
-  type VerifiedPrincipalPolicy,
-  verifySignedAccessEvent,
+import type {
+  AttachmentAccessEventBody,
+  ContainerAccessEventBody,
+  ContainerDeleteAccessEventBody,
+  DocumentAccessEventBody,
+  VerifiedAccessEvent,
+  VerifiedContainerKekState,
+  VerifiedPrincipalPolicy,
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
+import {
+  asVerifiedContainerManifest,
+  signAccessEventForTest,
+} from "./containerEventWire";
+
+export { asVerifiedContainerManifest };
 
 export interface StoredRootFixture {
   readonly bundle: AccessManifestBundleWire;
   readonly kekState: VerifiedContainerKekState;
   readonly principalPolicies: readonly VerifiedPrincipalPolicy[];
-}
-
-export function asVerifiedContainerManifest(
-  bundle: AccessManifestBundleWire,
-): VerifiedContainerAccessManifest {
-  return bundle as unknown as VerifiedContainerAccessManifest;
 }
 
 export async function createSignedAccessEvent(input: {
@@ -42,30 +37,9 @@ export async function createSignedAccessEvent(input: {
   readonly previousManifestHash: string | null;
   readonly signer: TestUser;
 }): Promise<VerifiedAccessEvent> {
-  const event = await signAccessEvent(
-    {
-      version: 1,
-      eventId: input.eventId ?? crypto.randomUUID(),
-      eventType: input.body.eventType,
-      objectKind: input.objectKind,
-      objectId: input.objectId,
-      organizationId: input.organizationId,
-      previousManifestHash: input.previousManifestHash,
-      dependencyManifestHashes: [...(input.dependencyManifestHashes ?? [])],
-      bodyHash: await computeAccessEventBodyHash(
-        input.body as unknown as KeyingCanonicalJson,
-      ),
-      signerUserId: input.signer.userId,
-      signerDeviceId: "test-device",
-      signerKeyFingerprint: input.signer.fingerprint,
-      signedAt: "2026-04-27T12:00:00.000Z",
-    },
-    input.signer.signing.signingPrivateKey,
-  );
-  const verified = await verifySignedAccessEvent({
-    body: input.body as unknown as KeyingCanonicalJson,
-    event,
-    signerPublicKey: input.signer.signing.signingPublicKey,
+  const verified = await signAccessEventForTest({
+    ...input,
+    signedAt: "2026-04-27T12:00:00.000Z",
   });
 
   expect(verified.ok).toBe(true);

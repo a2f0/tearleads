@@ -1,10 +1,13 @@
 import type {
+  ContainerKekRecipientTarget,
   ContainerKeyEpoch,
   ContainerKeyWrap,
+  ContainerUserRecipientKey,
   KekRecipientKind,
   VerifiedContainerAccessManifest,
   VerifiedContainerKekState,
 } from "@tearleads/crypto";
+import { parseUserRecipientKeyEpochId } from "@tearleads/crypto";
 import type {
   AccessManifestBundleWire,
   ContainerKekParentRef,
@@ -48,6 +51,76 @@ export function createContainerKeyWrap(input: {
     wrappedKey: `wrapped:${input.containerKeyEpochId}:${input.recipientId}`,
     wrapManifestHash: input.wrapManifestHash,
   };
+}
+
+export function createContainerKeyWrapForRecipientTarget(input: {
+  readonly containerKeyEpochId: string;
+  readonly recipientTarget: ContainerKekRecipientTarget;
+  readonly wrapManifestHash: string;
+}): ContainerKeyWrap {
+  return createContainerKeyWrap({
+    containerKeyEpochId: input.containerKeyEpochId,
+    recipientId: input.recipientTarget.recipientId,
+    recipientKeyEpochId: input.recipientTarget.recipientKeyEpochId,
+    recipientKeyFingerprint: input.recipientTarget.recipientKeyFingerprint,
+    recipientKind: input.recipientTarget.recipientKind,
+    wrapManifestHash: input.wrapManifestHash,
+  });
+}
+
+export function buildTargetWraps(
+  containerKeyEpochId: string,
+  parentKekState: VerifiedContainerKekState | null,
+  recipientTargets: readonly ContainerKekRecipientTarget[],
+  wrapManifestHash: string,
+): ContainerKeyWrap[] {
+  return recipientTargets.map((target) => {
+    const parent = target.recipientKind === "container" ? parentKekState : null;
+    return createContainerKeyWrap({
+      containerKeyEpochId,
+      recipientKind: target.recipientKind,
+      recipientId: parent?.containerId ?? target.recipientId,
+      recipientKeyEpochId:
+        parent?.containerKeyEpochId ?? target.recipientKeyEpochId,
+      recipientKeyFingerprint:
+        parent?.keyEpochHash ?? target.recipientKeyFingerprint,
+      wrapManifestHash,
+    });
+  });
+}
+
+export function userRecipientKeysFromRecipientTargets(
+  recipientTargets: readonly Pick<
+    ContainerKekRecipientTarget,
+    | "recipientId"
+    | "recipientKeyEpochId"
+    | "recipientKeyFingerprint"
+    | "recipientKind"
+  >[],
+): ContainerUserRecipientKey[] {
+  return recipientTargets
+    .filter((target) => target.recipientKind === "user")
+    .map((target) => {
+      const parsed = parseUserRecipientKeyEpochId(target.recipientKeyEpochId);
+      if (!parsed) {
+        throw new Error(
+          `Expected user recipientKeyEpochId, got ${target.recipientKeyEpochId}`,
+        );
+      }
+      return {
+        userId: target.recipientId,
+        userDeviceStateHash: parsed.userDeviceStateHash,
+        userKeyEpoch: parsed.userKeyEpoch,
+        recipientKeyEpochId: target.recipientKeyEpochId,
+        recipientKeyFingerprint: target.recipientKeyFingerprint,
+      };
+    });
+}
+
+export function userRecipientKeysFromKekTargets(
+  kekState: VerifiedContainerKekState,
+): ContainerUserRecipientKey[] {
+  return userRecipientKeysFromRecipientTargets(kekState.recipientTargets);
 }
 
 /** The parent KEK citation a container mutation request carries. */

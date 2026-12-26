@@ -40,6 +40,7 @@ test.each(["staging", "production"] as const)(
           "Referrer-Policy: strict-origin-when-cross-origin",
           "/index.html\n  Cache-Control: no-cache",
           "/boot-recovery.js\n  Cache-Control: no-cache",
+          "/manifest.webmanifest\n  Content-Type: application/manifest+json\n  Cache-Control: no-cache",
           "/sw.js\n  Cache-Control: no-cache",
         ]) {
           expect(headers).toContain(expectedHeader);
