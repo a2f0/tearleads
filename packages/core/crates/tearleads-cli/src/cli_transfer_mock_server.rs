@@ -141,6 +141,7 @@ fn build_initial_transfer_state(
         omit_device_chain: false,
         misnamed: BTreeMap::new(),
         fail_next_write_sync: BTreeMap::new(),
+        peer_updates_on_next_push: BTreeMap::new(),
     })
 }
 

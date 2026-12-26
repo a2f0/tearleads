@@ -49,6 +49,8 @@ pub(crate) struct TransferState {
     pub(crate) misnamed: BTreeMap<String, String>,
     /// Remaining one-shot HTTP 500 write-sync failures injected per document ID.
     pub(crate) fail_next_write_sync: BTreeMap<String, usize>,
+    /// Concurrent peer updates appended and returned on the next accepted push for `doc_id`.
+    pub(crate) peer_updates_on_next_push: BTreeMap<String, Vec<Value>>,
 }
 
 impl TransferState {
@@ -352,6 +354,10 @@ impl TransferState {
         let processed_through = body.get("processedThroughUpdateId").and_then(Value::as_str);
 
         let mut accepted = Vec::new();
+        let staged_peer = (!outgoing.is_empty())
+            .then(|| self.peer_updates_on_next_push.remove(doc_id))
+            .flatten()
+            .unwrap_or_default();
         let doc_opt = self
             .docs
             .get_mut(doc_id)
@@ -372,7 +378,10 @@ impl TransferState {
                 }
             }
             if !accepted.is_empty() {
-                Vec::new()
+                for peer_upd in &staged_peer {
+                    doc.updates.push(peer_upd.clone());
+                }
+                staged_peer
             } else if let Some(pt) = processed_through {
                 doc.updates
                     .iter()

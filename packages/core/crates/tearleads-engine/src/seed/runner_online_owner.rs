@@ -29,6 +29,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
+use super::container_metadata_pull::pull_and_apply_verified_doc_pages;
 use super::container_metadata_retry::build_frontier_from_doc_projection;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::documents::{
@@ -187,6 +188,18 @@ where
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| SeedError::Sync(SyncError::Protocol(e.to_string())))?;
     let peer_id = derive_peer_id(&peer_seed);
+    // Pull any unpulled remote edits from other devices before deciding which
+    // owner fields are blank or `"You"`, so seed values never clobber newer edits.
+    let doc_projection = pull_owner_remote_updates(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        held_citations,
+        local_id,
+        document_id,
+        input,
+    )?;
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)?;
     let mut has_queued = !list_queued_history_updates(storage, "documents", local_id)?.is_empty();
     if read_seed_tag(&recon.doc).as_deref() != Some(seed_tag) {
@@ -238,8 +251,10 @@ where
             local_id,
             document_id,
             contacts_container_id,
+            doc_projection,
             &recon.doc,
             recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+            peer_id,
             input,
             timestamp_iso,
         )?;
@@ -278,8 +293,10 @@ fn push_and_persist_owner_merge_online<S, H, C, R, K>(
     local_id: &str,
     document_id: &str,
     contacts_container_id: &str,
+    doc_projection: serde_json::Value,
     doc: &loro::LoroDoc,
     expected_rev: Option<&str>,
+    peer_id: u64,
     input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError>
@@ -290,19 +307,7 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let snapshot = export_full_history_snapshot(doc)?;
     let end_vv = encode_version_vector(doc);
-    let next_rev = match expected_rev {
-        Some(prev) => format!("{prev}+owner-seed"),
-        None => "seed-owner-merge".to_owned(),
-    };
-    let doc_projection = fetch_single_document_projection(
-        storage,
-        sync_client,
-        held_citations,
-        document_id,
-        &input.mutation_ctx,
-    )?;
     let manifest_hash = doc_projection
         .pointer("/documentManifest/manifestHash")
         .and_then(serde_json::Value::as_str)
@@ -324,20 +329,54 @@ where
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
-    match pushed.outcome {
-        DocumentPushOutcome::Synced { settled_count, .. } if settled_count >= 1 => {}
+    let had_remote_updates = match pushed.outcome {
+        DocumentPushOutcome::Synced {
+            settled_count,
+            response,
+            ..
+        } if settled_count >= 1 => !response.updates.is_empty(),
         other => {
             return Err(SeedError::Sync(SyncError::Protocol(format!(
                 "failed to push merged owner self-contact update for {document_id}: {}",
                 other.kind_name()
             ))));
         }
-    }
+    };
     if !list_queued_history_updates(storage, "documents", local_id)?.is_empty() {
         return Err(SeedError::Sync(SyncError::Protocol(format!(
             "merged owner self-contact update still queued after push for {document_id}"
         ))));
     }
+    // If another device concurrently pushed updates that came back in the sync
+    // response, pull and verify them so the persisted checkpoint and projections
+    // include the remote edits rather than leaving the UI stale.
+    let pulled_recon = if had_remote_updates {
+        let _ = pull_owner_remote_updates(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            local_id,
+            document_id,
+            input,
+        )?;
+        Some(reconstruct_document_from_storage(
+            storage,
+            "documents",
+            local_id,
+            peer_id,
+        )?)
+    } else {
+        None
+    };
+    let (final_doc, final_expected_rev) = match pulled_recon.as_ref() {
+        Some(recon) => (
+            &recon.doc,
+            recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+        ),
+        None => (doc, expected_rev),
+    };
     persist_owner_merge_online(
         storage,
         existing,
@@ -345,14 +384,52 @@ where
         document_id,
         contacts_container_id,
         input.organization_id,
-        doc,
-        &snapshot,
-        &end_vv,
-        expected_rev,
-        &next_rev,
+        final_doc,
+        final_expected_rev,
         manifest_hash.as_deref(),
         timestamp_iso,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pull_owner_remote_updates<S, H, C, R, K>(
+    storage: &mut S,
+    sync_client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    rng: &mut R,
+    held_citations: &mut HeldProjectionCitations,
+    local_id: &str,
+    document_id: &str,
+    input: &mut SeedContinuityOnlineInput<'_>,
+) -> Result<serde_json::Value, SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let doc_projection = fetch_single_document_projection(
+        storage,
+        sync_client,
+        held_citations,
+        document_id,
+        &input.mutation_ctx,
+    )?;
+    let _ = pull_and_apply_verified_doc_pages(
+        storage,
+        sync_client,
+        crypto,
+        rng,
+        "documents",
+        local_id,
+        document_id,
+        None,
+        &doc_projection,
+        &input.mutation_ctx,
+        &mut input.known_keks,
+    )?;
+    Ok(doc_projection)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -364,22 +441,25 @@ fn persist_owner_merge_online<S: StoragePort + ?Sized>(
     contacts_container_id: &str,
     organization_id: &str,
     doc: &loro::LoroDoc,
-    snapshot: &[u8],
-    end_vv: &str,
     expected_rev: Option<&str>,
-    next_rev: &str,
     manifest_hash: Option<&str>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
+    let snapshot_b64 = encode_base64(&export_full_history_snapshot(doc)?);
+    let end_vv = encode_version_vector(doc);
+    let next_rev = match expected_rev {
+        Some(prev) => format!("{prev}+owner-seed"),
+        None => "seed-owner-merge".to_owned(),
+    };
     run_in_savepoint(storage, "seed_persist_owner_merge_online", |tx| {
         let saved = save_history_checkpoint_cas(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
                 local_id: local_id.to_owned(),
-                snapshot: encode_base64(snapshot),
-                end_version_vector: end_vv.to_owned(),
-                revision: next_rev.to_owned(),
+                snapshot: snapshot_b64.clone(),
+                end_version_vector: end_vv.clone(),
+                revision: next_rev.clone(),
                 updated_at: timestamp_iso.to_owned(),
             },
             expected_rev,
@@ -393,8 +473,8 @@ fn persist_owner_merge_online<S: StoragePort + ?Sized>(
         // `last_commit_lsn` stored by `settle_push_success` are preserved.
         let mut next_row =
             get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
-        end_vv.clone_into(&mut next_row.snapshot_end_version);
-        next_row.pending_base_version = Some(end_vv.to_owned());
+        next_row.snapshot_end_version.clone_from(&end_vv);
+        next_row.pending_base_version = Some(end_vv.clone());
         if let Some(mh) = manifest_hash {
             next_row.access_state_hash = Some(mh.to_owned());
         }

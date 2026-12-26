@@ -8,6 +8,7 @@ import {
 } from "../../stores/favorites/localFavoritesStorage";
 import {
   collectContinuityFavoriteTargets,
+  getSeededFavoritesMarkerKey,
   seedLocalContinuityFavorites,
 } from "./seedContinuityFavorites";
 
@@ -61,6 +62,7 @@ const SPEC: SeedSpec = {
 describe("seedContinuityFavorites", () => {
   beforeEach(() => {
     clearLocalFavoritesForScope(SIGNING_FP);
+    localStorage.removeItem(getSeededFavoritesMarkerKey(SIGNING_FP));
   });
 
   test("collects favorite root docs, folders, and nested folder items deterministically", async () => {
@@ -112,5 +114,13 @@ describe("seedContinuityFavorites", () => {
     const stored = loadLocalFavorites(storageKey);
     expect(stored).toHaveLength(7);
     expect(stored[0]?.id).toBe("user-custom-doc");
+
+    // Unpinning a seeded favorite must stay unpinned on subsequent reseeds.
+    saveLocalFavorites(
+      storageKey,
+      stored.filter((_, index) => index !== 1),
+    );
+    expect(await runSeed("2026-10-03T00:00:00.000Z")).toBe(0);
+    expect(loadLocalFavorites(storageKey)).toHaveLength(6);
   });
 });

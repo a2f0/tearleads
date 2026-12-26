@@ -419,9 +419,11 @@ where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
+    // Treat both active and detached attachment projections as already-handled
+    // slots so a seeded owner photo the user deliberately removed is not
+    // re-added (and does not bypass the idempotent early return).
     let held_slots: StringSet = list_attachment_blob_projections(storage, local_id)?
         .into_iter()
-        .filter(|r| r.detached_at.is_none())
         .map(|r| r.slot_id)
         .collect();
     let mut records = Vec::new();

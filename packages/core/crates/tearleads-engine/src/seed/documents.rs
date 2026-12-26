@@ -311,6 +311,8 @@ pub struct PendingFileAddition {
     pub fields: OrderedFields,
     /// Rows still needing to be appended.
     pub rows: Vec<OrderedFields>,
+    /// Original 0-based indices of `rows` inside the source `addition.rows`.
+    pub row_indices: Vec<usize>,
 }
 
 /// Normalizes tracker rows for tracker kinds (`weight`, `blood_pressure`),

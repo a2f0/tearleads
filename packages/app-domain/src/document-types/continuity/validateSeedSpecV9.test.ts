@@ -201,3 +201,79 @@ test("schema v9 accepts contact rows, file text, new row kinds, and nested folde
     expect(() => validateSeedSpec(invalid)).toThrow();
   }
 });
+
+test("v9 normalization resolves calendar exdates, repeatUntil, additions, and todo parentRef/dueOffsetDays", async () => {
+  const { resolveSeedCalendarAdditions, resolveSeedCalendarDocument } =
+    await import("./seedCalendar");
+  const { seedFileDocument } = await import("./seedDocuments");
+
+  const calendar = {
+    additions: [
+      {
+        author: "rosa",
+        events: [
+          {
+            allDay: false,
+            endTime: "09:45",
+            exdates: [{ days: 14, kind: "offsetDays" as const }],
+            repeat: "weekdays" as const,
+            repeatUntil: { days: 21, kind: "offsetDays" as const },
+            start: { days: 1, kind: "offsetDays" as const },
+            startTime: "09:00",
+            title: "Clinic follow-up",
+          },
+        ],
+      },
+    ],
+    color: "blue" as const,
+    events: [
+      {
+        allDay: true,
+        durationDays: 1,
+        exdates: [{ days: 7, kind: "offsetDays" as const }],
+        repeat: "weekly" as const,
+        repeatUntil: { days: 28, kind: "offsetDays" as const },
+        start: { days: 0, kind: "offsetDays" as const },
+        title: "Weekly standup",
+      },
+    ],
+    name: "Family Calendar",
+    timeZone: "America/Los_Angeles",
+  };
+  const calDoc = resolveSeedCalendarDocument(calendar, "folder/0/calendar/0", {
+    referenceDate: "2026-04-01",
+  });
+  expect(calDoc.rows?.[0]).toMatchObject({
+    exdates: "2026-04-08",
+    repeatUntil: "2026-04-29",
+  });
+
+  const [calAddition] = resolveSeedCalendarAdditions(calendar, {
+    referenceDate: "2026-04-01",
+  });
+  expect(calAddition?.author).toBe("rosa");
+  expect(calAddition?.rows[0]).toMatchObject({
+    exdates: "2026-04-15",
+    repeatUntil: "2026-04-22",
+    startDate: "2026-04-02",
+  });
+
+  const todoDoc = seedFileDocument(
+    {
+      attachments: [],
+      fields: { title: "Weekend Prep" },
+      kind: "todo_list",
+      rows: [
+        { dueOffsetDays: "3", id: "parent-1", title: "Pack cabin bag" },
+        { dueOffsetDays: "1", parentRef: "parent-1", title: "Charge headlamp" },
+      ],
+    },
+    "file/0",
+    "2026-04-01",
+  );
+  expect(todoDoc.rows?.[0]).toMatchObject({ dueDate: "2026-04-04" });
+  expect(todoDoc.rows?.[1]).toMatchObject({
+    dueDate: "2026-04-02",
+    parentId: "parent-1",
+  });
+});

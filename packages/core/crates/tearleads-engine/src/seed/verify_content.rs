@@ -16,8 +16,8 @@ use crate::crdt::document_shape::{
 };
 
 use super::SeedError;
-use super::calendar_resolve::is_valid_relative_row_value;
 use super::documents::{PreparedAttachment, SeedDocument, continuity_seed_tag};
+use super::documents_prepare::row_fields_match;
 use super::ordered_json::OrderedFields;
 
 /// Verifies that `doc` has ONLY allowed Tearleads Loro root containers
@@ -181,10 +181,11 @@ pub fn stored_seed_rows_match(
     doc: &LoroDoc,
     writer_user_id: &str,
 ) -> bool {
-    stored_seed_rows_match_with_relative_keys(expected, &[], doc, writer_user_id)
+    stored_seed_rows_match_with_relative_keys("", expected, &[], doc, writer_user_id)
 }
 
 fn stored_seed_rows_match_with_relative_keys(
+    doc_kind: &str,
     expected: &[OrderedFields],
     relative_row_keys: &[String],
     doc: &LoroDoc,
@@ -246,7 +247,7 @@ fn stored_seed_rows_match_with_relative_keys(
             return false;
         }
         let expected_map = exp_fields.to_string_map();
-        if !row_fields_match(&actual_fields, &expected_map, relative_row_keys) {
+        if !row_fields_match(doc_kind, &actual_fields, &expected_map, relative_row_keys) {
             return false;
         }
         let Some(visible) = projected_rows.get(index) else {
@@ -383,7 +384,13 @@ pub fn check_document_content_with_seed_tag(
         .relative_dates
         .as_ref()
         .map_or(&[][..], |r| r.row_keys.as_slice());
-    if !stored_seed_rows_match_with_relative_keys(expected_rows, rel_keys, doc, writer_user_id) {
+    if !stored_seed_rows_match_with_relative_keys(
+        &fixture.kind,
+        expected_rows,
+        rel_keys,
+        doc,
+        writer_user_id,
+    ) {
         return Err(SeedError::VerificationFailed(format!(
             "Fixture content differs: {}",
             fixture.key
@@ -454,32 +461,6 @@ pub(super) fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
     } else {
         !extra && entries == 2 && kind_ok && schema_ok
     }
-}
-
-fn row_fields_match(
-    actual: &StringMap<String>,
-    expected: &StringMap<String>,
-    relative_row_keys: &[String],
-) -> bool {
-    if relative_row_keys.is_empty() {
-        return actual == expected;
-    }
-    if actual.len() != expected.len() {
-        return false;
-    }
-    for (k, exp_v) in expected {
-        let Some(act_v) = actual.get(k) else {
-            return false;
-        };
-        if relative_row_keys.iter().any(|rk| rk == k) {
-            if !is_valid_relative_row_value(k, act_v) {
-                return false;
-            }
-        } else if act_v != exp_v {
-            return false;
-        }
-    }
-    true
 }
 
 fn text_delta_matches(expected_text: &str, doc: &LoroDoc) -> bool {

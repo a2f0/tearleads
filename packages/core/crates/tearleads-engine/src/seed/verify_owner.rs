@@ -141,7 +141,10 @@ fn check_owner_attachments(
         }
     }
     for att in prepared {
-        if !attachments.iter().any(|stored| stored == &att.intent) {
+        if !attachments
+            .iter()
+            .any(|stored| stored.slot_id == att.intent.slot_id)
+        {
             return Err(SeedError::VerificationFailed(format!(
                 "Attachment metadata differs: {fixture_key} / {}",
                 att.intent.name

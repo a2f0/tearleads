@@ -128,7 +128,9 @@ export const seedExpectations = JSON.parse(
   contact: { displayName: string };
   note: { title: string; bodyLine: string };
   driversLicense: DocumentExpectation;
+  driversLicenses: DocumentExpectation[];
   passport: DocumentExpectation;
+  passports: DocumentExpectation[];
   birthCertificate: DocumentExpectation;
   creditCard: DocumentExpectation;
   photos: DocumentExpectation[];
@@ -222,6 +224,8 @@ const hasNestedFolders = seedExpectations.folders.some(
 
 if (
   seedExpectations.schemaVersion !== 9 ||
+  seedExpectations.driversLicenses.length === 0 ||
+  seedExpectations.passports.length === 0 ||
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
   !galleryMatches ||
   !sharedNote ||

@@ -34,7 +34,7 @@ use crate::online_sync_mock_docs::{BuildDocSpec, build_document};
 use crate::runner::run_cli;
 use crate::test_support::{LoopbackHttpFactory, MockIo, TempDirGuard, argv};
 
-fn write_v9_cli_dataset(dir: &Path) -> Result<(), CliError> {
+pub(crate) fn write_v9_cli_dataset(dir: &Path) -> Result<(), CliError> {
     fs::create_dir_all(dir.join("tearleads"))?;
     let seed = json!({
         "schemaVersion": 9,
@@ -253,7 +253,7 @@ fn seed_server_doc(
     Ok(())
 }
 
-fn preseed_bootstrap_docs(
+pub(crate) fn preseed_bootstrap_docs(
     server: &TransferMockServer,
     env: &mut CliEnv<MemoryKeychain, LoopbackHttpFactory>,
     tmp: &TempDirGuard,

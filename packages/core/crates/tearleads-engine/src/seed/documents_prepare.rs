@@ -1,7 +1,7 @@
 //! Continuity folder/group projections, prepared attachment intents,
 //! deterministic `continuitySeedTag`, and collaborative addition diffs.
 
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
 use tearleads_client::projectors::RawFieldValue;
@@ -372,8 +372,9 @@ pub fn pending_file_addition_with_relative_keys(
         }
     }
     let mut rows = Vec::new();
+    let mut row_indices = Vec::new();
     if let Some(ref add_rows) = addition.rows {
-        for row in add_rows {
+        for (idx, row) in add_rows.iter().enumerate() {
             let already_stored = current_rows.iter().any(|stored| {
                 row.iter().all(|(cell, value)| {
                     let Some(actual) = stored.get(cell).map(String::as_str) else {
@@ -388,13 +389,18 @@ pub fn pending_file_addition_with_relative_keys(
             });
             if !already_stored {
                 rows.push(row.clone());
+                row_indices.push(idx);
             }
         }
     }
     if fields.is_empty() && rows.is_empty() {
         None
     } else {
-        Some(PendingFileAddition { fields, rows })
+        Some(PendingFileAddition {
+            fields,
+            rows,
+            row_indices,
+        })
     }
 }
 
@@ -436,41 +442,50 @@ pub fn founding_seed_matches(
     if stored_rows.len() != expected_rows.len() {
         return false;
     }
-    let dynamic_keys: StringSet = expected_document
+    let rel_keys = expected_document
         .relative_dates
         .as_ref()
-        .map(|r| tearleads_core::canonical::StringSet::from_iter(r.row_keys.iter().cloned()))
-        .unwrap_or_default();
-    let is_todo_list = expected_document.kind == "todo_list";
+        .map_or(&[][..], |r| r.row_keys.as_slice());
     for (stored, expected) in stored_rows.iter().zip(expected_rows.iter()) {
-        for (k, v) in expected.iter() {
-            if is_todo_list && k == "assignee" {
-                if let Some(actual) = stored.fields.get(k)
-                    && actual != v
-                {
-                    return false;
-                }
-                continue;
-            }
-            let Some(actual) = stored.fields.get(k) else {
-                return false;
-            };
-            if dynamic_keys.contains(k) {
-                if !is_valid_relative_row_value(k, actual) {
-                    return false;
-                }
-            } else if actual != v {
-                return false;
-            }
-        }
-        for (k, actual) in &stored.fields {
-            if expected.get(k).is_none() {
-                if is_todo_list && k == "assignee" && !actual.trim().is_empty() {
-                    continue;
-                }
-                return false;
-            }
+        let exp_map = expected.to_string_map();
+        if !row_fields_match(&expected_document.kind, &stored.fields, &exp_map, rel_keys) {
+            return false;
         }
     }
     list_document_attachments(doc) == expected_intents
+}
+
+/// Compares one stored document row against its expected seed row, tolerating
+/// valid relative date representations for `relative_row_keys` and optional
+/// non-empty `assignee` on `todo_list` rows across `--roster` vs non-`--roster` runs.
+pub(super) fn row_fields_match(
+    doc_kind: &str,
+    actual: &StringMap<String>,
+    expected: &StringMap<String>,
+    relative_row_keys: &[String],
+) -> bool {
+    let allow_optional_assignee = doc_kind == "todo_list";
+    for (k, exp_v) in expected {
+        match actual.get(k) {
+            Some(act_v) => {
+                if relative_row_keys.iter().any(|rk| rk == k) {
+                    if !is_valid_relative_row_value(k, act_v) {
+                        return false;
+                    }
+                } else if act_v != exp_v {
+                    return false;
+                }
+            }
+            None if allow_optional_assignee && k == "assignee" && !exp_v.trim().is_empty() => {}
+            None => return false,
+        }
+    }
+    for (k, act_v) in actual {
+        if expected.get(k).is_none()
+            && !(allow_optional_assignee && k == "assignee" && !act_v.trim().is_empty())
+        {
+            return false;
+        }
+    }
+    true
 }

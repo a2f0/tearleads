@@ -222,19 +222,15 @@ pub fn apply_file_addition_to_doc_with_options(
         );
         write_structured_fields(doc, &patch)?;
     }
-    let source_rows = addition.rows.as_deref().unwrap_or(&[]);
     for (row_idx, row) in pending.rows.iter().enumerate() {
-        let explicit_id = source_rows
-            .iter()
-            .position(|src| src == row)
-            .and_then(|pos| row_ids.get(pos))
-            .and_then(Option::as_deref);
+        let source_idx = pending.row_indices.get(row_idx).copied().unwrap_or(row_idx);
+        let explicit_id = row_ids.get(source_idx).and_then(Option::as_deref);
         let row_id = match explicit_id {
             Some(id) => id.to_owned(),
             None => derive_seed_uuid(
                 signing_private_key,
                 CONTINUITY_NAMESPACE,
-                &format!("{local_id}/addition/{addition_index}/row/{row_idx}"),
+                &format!("{local_id}/addition/{addition_index}/row/{source_idx}"),
             )?,
         };
         upsert_document_row(doc, &row_id, &row.to_string_map(), attribution)?;

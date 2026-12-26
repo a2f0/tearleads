@@ -290,3 +290,121 @@ fn local_seed_backfills_missing_folder_icon_on_v8_to_v9_reseed_and_queues_placem
         "expected durable document.placement intent for linked document {rosa_doc_id}"
     );
 }
+
+#[test]
+fn verify_content_tolerates_absent_todo_assignee_across_non_roster_to_roster_sequence() {
+    use super::document_builder::{SeedDocumentBuildInput, build_seeded_loro_document};
+    use super::documents::{
+        continuity_seed_tag, resolve_seed_document_for_account, seed_file_document,
+    };
+    use super::spec::load_continuity_assets;
+    use super::verify_content::check_document_content_with_seed_tag;
+
+    let mut source = minimal_owner_and_todo_source();
+    let loaded = load_continuity_assets(&mut source).unwrap();
+    let raw_todo = seed_file_document(&loaded.spec.files[0], "file/0").unwrap();
+    let local_id = "todo-non-roster-then-roster";
+    let doc_id = derive_stable_document_id(local_id);
+
+    // Step 1: seeded WITHOUT `--roster` (member `carlos-reyes` assignee omitted).
+    let no_roster =
+        resolve_seed_document_for_account(&raw_todo, &doc_id, "2026-04-01", &|_| None).unwrap();
+    let tag = continuity_seed_tag(&no_roster, &[]);
+    let built = build_seeded_loro_document(&SeedDocumentBuildInput {
+        local_id,
+        document: &no_roster,
+        attachments: &[],
+        seed_tag: Some(&tag),
+        signing_private_key: &[61_u8; 32],
+        writer_user_id: "user-maya",
+        timestamp_iso: "2026-04-01T00:00:00.000Z",
+        strict_validation: true,
+    })
+    .unwrap();
+
+    // Step 2: verified WITH `--roster` admitted member `carlos-reyes` -> `"user-carlos"`.
+    let with_roster = resolve_seed_document_for_account(&raw_todo, &doc_id, "2026-04-01", &|cid| {
+        (cid == "carlos-reyes").then(|| "user-carlos".to_owned())
+    })
+    .unwrap();
+    check_document_content_with_seed_tag(&with_roster, &tag, &[], &built.doc, "user-maya").unwrap();
+
+    // Tampering with a PRESENT assignee (e.g., seeded with `"user-carlos"` vs `"user-other"`)
+    // must still fail verification.
+    let built_with_assignee = build_seeded_loro_document(&SeedDocumentBuildInput {
+        local_id,
+        document: &with_roster,
+        attachments: &[],
+        seed_tag: Some(&tag),
+        signing_private_key: &[61_u8; 32],
+        writer_user_id: "user-maya",
+        timestamp_iso: "2026-04-01T00:00:00.000Z",
+        strict_validation: true,
+    })
+    .unwrap();
+    let wrong_roster =
+        resolve_seed_document_for_account(&raw_todo, &doc_id, "2026-04-01", &|cid| {
+            (cid == "carlos-reyes").then(|| "user-wrong".to_owned())
+        })
+        .unwrap();
+    assert!(
+        check_document_content_with_seed_tag(
+            &wrong_roster,
+            &tag,
+            &[],
+            &built_with_assignee.doc,
+            "user-maya",
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn local_seed_respects_detached_owner_photo_slot_on_reseed() {
+    use tearleads_client::repos::attachments::{
+        list_attachment_blob_projections, upsert_attachment_blob_projection,
+    };
+
+    let dir = TempTestDir::new("seed-v9-detached-owner-photo");
+    let mut db = open_chacha_db(&dir, "detached-owner.db", 93);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [53_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let self_local = "self_contact_v1_detachfp";
+    let mut source = minimal_owner_and_todo_source();
+    let input = SeedContinuityLocalInput {
+        organization_id: "org-1",
+        root_id: "root-1",
+        writer_user_id: "user-maya",
+        signing_private_key: &key,
+        epoch1_user_encryption_secret_key: None,
+        reference_date: Some("2026-04-01"),
+        apply_member_additions: false,
+        owner_self_contact_local_id: Some(self_local),
+        owner_encapsulation_public_key_b64: Some("enc-1"),
+        runtime_peer_seed: Some("device-seed-detach"),
+    };
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+
+    // User deliberately detaches one of the owner's photos.
+    let mut projs = list_attachment_blob_projections(&mut db, self_local).unwrap();
+    assert_eq!(projs.len(), 2);
+    projs[0].detached_at = Some("2026-04-02T00:00:00.000Z".to_owned());
+    upsert_attachment_blob_projection(&mut db, &projs[0]).unwrap();
+
+    // Reseeding must NOT re-write or re-attach the detached slot.
+    let r2 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+    assert_eq!(r2.attachments_written, 0);
+    let after = list_attachment_blob_projections(&mut db, self_local).unwrap();
+    assert!(
+        after
+            .iter()
+            .find(|r| r.slot_id == projs[0].slot_id)
+            .and_then(|r| r.detached_at.as_deref())
+            .is_some(),
+        "detached owner photo slot must remain detached across reseeds"
+    );
+}
