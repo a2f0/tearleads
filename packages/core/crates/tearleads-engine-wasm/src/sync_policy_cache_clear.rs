@@ -79,10 +79,10 @@ impl WasmSyncRuntime {
         self.apply_policy_cache_clear(host, organization_id)
     }
 
-    /// Flushes a deferred policy-cache clear once no tape/intent replay or
-    /// remote workflow is in flight. Returns `true` when a clear is still
-    /// waiting on an in-flight operation so `pump_effects` holds new background
-    /// passes until the clear has run.
+    /// Flushes a deferred policy-cache clear once online and no tape/intent
+    /// replay or remote workflow is in flight. Keeps a pending clear intact
+    /// across an offline drop so reconnect flushes it before the root crawl.
+    /// Returns `true` when still waiting so `pump_effects` holds new passes.
     pub(crate) fn flush_pending_policy_cache_clear<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -90,28 +90,32 @@ impl WasmSyncRuntime {
         if self.pending_policy_cache_clear.is_idle() {
             return false;
         }
+        // Guard offline state directly in case a deferred clear survived an
+        // offline transition before reconnect.
         if !self.online || self.driver.has_open_policy_consumer() {
             return true;
         }
-        let result = match self.pending_policy_cache_clear.take() {
-            PendingPolicyCacheClear::Idle => Ok(()),
-            PendingPolicyCacheClear::All => self.apply_policy_cache_clear(host, None),
+        let mut errors = Vec::new();
+        match self.pending_policy_cache_clear.take() {
+            PendingPolicyCacheClear::Idle => {}
+            PendingPolicyCacheClear::All => {
+                if let Err((_code, message)) = self.apply_policy_cache_clear(host, None) {
+                    errors.push(message);
+                }
+            }
             PendingPolicyCacheClear::Organizations(orgs) => {
-                let mut res = Ok(());
                 for org in orgs {
-                    if let Err(err) = self.apply_policy_cache_clear(host, Some(&org)) {
-                        res = Err(err);
-                        break;
+                    if let Err((_code, message)) = self.apply_policy_cache_clear(host, Some(&org)) {
+                        errors.push(format!("{org}: {message}"));
                     }
                 }
-                res
             }
-        };
-        if let Err((_code, message)) = result {
-            self.engine
-                .record_lane_failure("policy_cache_clear", &SyncError::Protocol(message));
-        } else {
-            self.engine.clear_lane_failure("policy_cache_clear");
+        }
+        if !errors.is_empty() {
+            self.engine.record_lane_failure(
+                "policy_cache_clear",
+                &SyncError::Protocol(errors.join("; ")),
+            );
         }
         false
     }
@@ -135,6 +139,39 @@ impl WasmSyncRuntime {
         while let Some(cancelled) = self.driver.cancel_inflight_live_sync() {
             self.request_again(cancelled);
         }
+        self.engine.clear_lane_failure("policy_cache_clear");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PendingPolicyCacheClear;
+
+    #[test]
+    fn pending_policy_cache_clear_merges_orgs_and_absorbs_into_all() {
+        let mut state = PendingPolicyCacheClear::Idle;
+        assert!(state.is_idle());
+
+        state.request(Some("org-a"));
+        state.request(Some("org-b"));
+        state.request(Some("org-a"));
+        match &state {
+            PendingPolicyCacheClear::Organizations(orgs) => {
+                assert_eq!(orgs.len(), 2);
+                assert!(orgs.contains("org-a"));
+                assert!(orgs.contains("org-b"));
+            }
+            other => assert_eq!(format!("{other:?}"), "Organizations"),
+        }
+
+        // Global clear absorbs per-org requests and stays All on later org requests.
+        state.request(None);
+        assert_eq!(state, PendingPolicyCacheClear::All);
+        state.request(Some("org-c"));
+        assert_eq!(state, PendingPolicyCacheClear::All);
+
+        assert_eq!(state.take(), PendingPolicyCacheClear::All);
+        assert!(state.is_idle());
     }
 }

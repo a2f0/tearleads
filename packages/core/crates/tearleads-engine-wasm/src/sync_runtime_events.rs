@@ -279,7 +279,6 @@ impl WasmSyncRuntime {
             .apply(PersonalOrgRotationEvent::RetryNow);
         let mut effects = Vec::new();
         if !online {
-            self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;
             self.settle_logins_for_offline(host, &mut effects);
             self.settle_removals_for_offline(host, &mut effects);
             self.cancel_inflight_http(host, &mut effects);

@@ -15,7 +15,7 @@ use tearleads_client::repos::intents::{
 };
 
 #[path = "tests_rebuild_policy_caches.rs"]
-mod rebuild_policy_caches;
+pub(crate) mod rebuild_policy_caches;
 
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_child_projection_fixtures::{

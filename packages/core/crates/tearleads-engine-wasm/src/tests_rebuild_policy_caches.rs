@@ -52,7 +52,7 @@ fn exec_sql(engine: &ProtoHarness, sql: &str) {
         .unwrap();
 }
 
-fn count_rows(engine: &ProtoHarness, table: &str) -> i64 {
+pub(crate) fn count_rows(engine: &ProtoHarness, table: &str) -> i64 {
     let mut storage = HostStoragePort::new(&engine.host);
     let res = storage
         .exec(&SqlQuery {
@@ -153,19 +153,24 @@ fn seed_orphan_and_anchors(engine: &ProtoHarness) {
     }
 }
 
+pub(crate) fn try_proto_refresh(
+    engine: &mut ProtoHarness,
+    org: Option<&str>,
+    clear: bool,
+) -> Result<SyncRefreshRootLaneResponse, Box<dyn std::error::Error>> {
+    engine.call(
+        "tearleads.engine.v1.EngineSyncService/SyncRefreshRootLane",
+        &SyncRefreshRootLaneRequest {
+            confirm_root_child_listing: true,
+            include_active_root_child_lane: false,
+            organization_id: org.map(str::to_owned),
+            clear_principal_policy_caches: clear,
+        },
+    )
+}
+
 fn call_proto_refresh(engine: &mut ProtoHarness, org: Option<&str>, clear: bool) {
-    let req = SyncRefreshRootLaneRequest {
-        confirm_root_child_listing: true,
-        include_active_root_child_lane: false,
-        organization_id: org.map(str::to_owned),
-        clear_principal_policy_caches: clear,
-    };
-    let _: SyncRefreshRootLaneResponse = engine
-        .call(
-            "tearleads.engine.v1.EngineSyncService/SyncRefreshRootLane",
-            &req,
-        )
-        .unwrap();
+    let _ = try_proto_refresh(engine, org, clear).unwrap();
 }
 
 #[test]
@@ -353,51 +358,44 @@ fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
 }
 
 #[test]
-fn sync_refresh_root_lane_refuses_policy_clear_while_offline_and_preserves_caches() {
+fn sync_refresh_root_lane_refuses_policy_clear_when_offline_or_logged_out() {
     let (host, state, _actor) = setup_authed_engine(true);
     let mut engine = ProtoHarness { host, state };
     seed_org_policy_caches(&engine, ORG_ID, GROUP_A);
-    {
-        let sync = engine.state.sync.as_mut().unwrap();
-        sync.executor
-            .as_mut()
-            .unwrap()
-            .merge_group_policy(make_group_ref(GROUP_A));
+    engine
+        .state
+        .sync
+        .as_mut()
+        .unwrap()
+        .executor
+        .as_mut()
+        .unwrap()
+        .merge_group_policy(make_group_ref(GROUP_A));
+    for (cmd, params, expected_tag, expect_live_policy) in [
+        (
+            "syncSetOnline",
+            json!({ "online": false }),
+            "sync_offline",
+            true,
+        ),
+        (
+            "syncLogout",
+            json!({ "revokeSession": false }),
+            "sync_logged_out",
+            false,
+        ),
+    ] {
+        let _ = call_ok(&engine.host, &mut engine.state, cmd, &params);
+        let err = try_proto_refresh(&mut engine, None, true).unwrap_err();
+        assert!(
+            err.to_string().contains(expected_tag),
+            "expected {expected_tag} refusal, got {err:?}"
+        );
+        assert_eq!(count_rows(&engine, "principal_policy_bundles"), 2);
+        assert_eq!(count_rows(&engine, "principal_key_envelope_archive"), 1);
+        if expect_live_policy {
+            let sync = engine.state.sync.as_ref().unwrap();
+            assert_eq!(sync.executor.as_ref().unwrap().group_policies().len(), 1);
+        }
     }
-    let _ = call_ok(
-        &engine.host,
-        &mut engine.state,
-        "syncSetOnline",
-        &json!({ "online": false }),
-    );
-    let err = engine
-        .call::<_, SyncRefreshRootLaneResponse>(
-            "tearleads.engine.v1.EngineSyncService/SyncRefreshRootLane",
-            &SyncRefreshRootLaneRequest {
-                confirm_root_child_listing: true,
-                include_active_root_child_lane: false,
-                organization_id: None,
-                clear_principal_policy_caches: true,
-            },
-        )
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("sync_offline"),
-        "expected sync_offline refusal, got {err:?}"
-    );
-    assert_eq!(count_rows(&engine, "principal_policy_bundles"), 2);
-    assert_eq!(count_rows(&engine, "principal_key_envelope_archive"), 1);
-    assert_eq!(
-        engine
-            .state
-            .sync
-            .as_ref()
-            .unwrap()
-            .executor
-            .as_ref()
-            .unwrap()
-            .group_policies()
-            .len(),
-        1
-    );
 }

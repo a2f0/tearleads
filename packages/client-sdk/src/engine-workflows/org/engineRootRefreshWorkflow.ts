@@ -11,6 +11,7 @@ const generationOf = (status: EngineWasmSyncStatus) =>
 function isSyncUnavailableError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return (
+    message.includes("sync_logged_out") ||
     message.includes("sync_not_authenticated") ||
     message.includes("sync_not_initialized") ||
     message.includes("sync_offline")

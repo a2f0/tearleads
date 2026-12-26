@@ -279,7 +279,11 @@ test("Rebuild surfaces a failed policy-cache clear instead of falling back to Sy
 });
 
 test("signed-out or offline Rebuild does not fail and falls back cleanly", async () => {
-  for (const code of ["sync_not_authenticated", "sync_offline"]) {
+  for (const code of [
+    "sync_logged_out",
+    "sync_not_authenticated",
+    "sync_offline",
+  ]) {
     const { commands, reconciler } = await openSweeps(
       true,
       [heldNote(0)],

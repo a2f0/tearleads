@@ -9,11 +9,8 @@ use tearleads_client::repos::container_roles::{
 };
 use tearleads_client::repos::containers::{get_container, list_all_containers};
 use tearleads_core::canonical::StringSet;
-
-#[path = "sync_policy_cache_clear.rs"]
-pub(crate) mod policy_cache_clear;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
-use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
+use tearleads_engine::sync::coordinator::{SyncEngineLifecycle, claimed_roles_failure_key};
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
@@ -23,6 +20,9 @@ use crate::sync_root_membership::{ParentLaneAdmittedEntry, ParentLaneSlotKind};
 use crate::sync_root_refresh::{RootListingRefreshEvent, RootListingRefreshState};
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::IntentReplayWaitState;
+
+#[path = "sync_policy_cache_clear.rs"]
+pub(crate) mod policy_cache_clear;
 
 /// Whether `claim` gives a root the role that it has by design: an organization
 /// keeps its group names in a root. Nothing is created in place of that folder,
@@ -391,6 +391,12 @@ impl WasmSyncRuntime {
         organization_id: Option<&str>,
         clear_policy_caches: bool,
     ) -> Result<Vec<HostEffect>, (&'static str, String)> {
+        if self.engine.lifecycle() == SyncEngineLifecycle::LoggedOut {
+            return Err((
+                "sync_logged_out",
+                "syncRefreshRootLane cannot run after logout".to_owned(),
+            ));
+        }
         self.engine
             .ensure_active()
             .map_err(crate::cmd_errors::sync_err)?;
