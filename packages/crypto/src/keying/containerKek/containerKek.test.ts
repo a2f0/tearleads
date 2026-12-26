@@ -1,56 +1,28 @@
 import { expect, test } from "bun:test";
-import {
-  createContainerManifestFixture,
-  createPrincipalPolicyFixture,
-} from "../containerAccess/containerAccess.testFixtures";
+import { createPrincipalPolicyFixture } from "../containerAccess/containerAccess.testFixtures";
+import { userGrant } from "../containerAccess/containerAccessScenario.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
   derivePrincipalRecipientKeyEpochId,
   verifyContainerKekState,
 } from "../index";
+import { createContainerKeyEpochFixture } from "./containerKek.testFixtures";
 import {
-  createContainerKeyEpochFixture,
-  createContainerKeyWrap,
-} from "./containerKek.testFixtures";
-import { fixtureContainerKekMaterialId as kekId } from "./containerKekMaterial.testFixtures";
+  createContainerParentWrapFixture,
+  createGroupWrapFixture,
+  createKeyedContainerFixture,
+  createUserWrapFixture,
+  createVerifiedRootContainerKekFixture,
+} from "./containerKekScenario.testFixtures";
 import { createContainerUserRecipientKey } from "./containerUserRecipientKey.testFixtures";
 
 test("verifyContainerKekState derives user, principal, and parent wrap targets", async () => {
-  const parentManifest = await createContainerManifestFixture({
+  const parent = await createVerifiedRootContainerKekFixture({
     containerId: "parent-container",
-    containerKeyEpochId: await kekId("parent-key-epoch-1", "parent-container"),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: "parent-user",
-        accessLevel: "admin",
-      },
-    ],
+    keyMaterialLabel: "parent-key-epoch-1",
+    userId: "parent-user",
   });
-  const parentUserKey = await createContainerUserRecipientKey("parent-user");
-  const parentKeyEpoch = await createContainerKeyEpochFixture({
-    manifest: parentManifest,
-  });
-  const parentWrap = await createContainerKeyWrap({
-    containerKeyEpochId: parentKeyEpoch.id,
-    recipientKind: "user",
-    recipientId: parentUserKey.userId,
-    recipientKeyEpochId: parentUserKey.recipientKeyEpochId,
-    recipientKeyFingerprint: parentUserKey.recipientKeyFingerprint,
-    wrapManifestHash: parentManifest.manifestHash,
-  });
-  const parentKekState = await verifyContainerKekState({
-    containerManifest: parentManifest,
-    keyEpoch: parentKeyEpoch,
-    userRecipientKeys: [parentUserKey],
-    wraps: [parentWrap],
-  });
-
-  expect(parentKekState.ok).toBe(true);
-  if (!parentKekState.ok) {
-    throw parentKekState.error;
-  }
 
   const groupHead = {
     principalType: "group" as const,
@@ -60,61 +32,47 @@ test("verifyContainerKekState derives user, principal, and parent wrap targets",
     stateHash: await fixtureHash("group-state"),
     keyFingerprint: await fixtureHash("group-key"),
   };
-  const childManifest = await createContainerManifestFixture({
+  const childManifest = await createKeyedContainerFixture({
     containerId: "child-container",
-    containerKeyEpochId: await kekId("child-key-epoch-1", "child-container"),
+    keyMaterialLabel: "child-key-epoch-1",
     directGrants: [
-      {
-        subjectType: "user",
-        subjectId: "alice",
-        accessLevel: "read",
-      },
+      userGrant("alice", "read"),
       {
         subjectType: "group",
         subjectId: groupHead.principalId,
         accessLevel: "write",
       },
     ],
-    parentContainerId: parentManifest.state.containerId,
-    parentManifestHash: parentManifest.manifestHash,
+    parent: parent.manifest,
     referencedPrincipalHeads: [groupHead],
   });
   const aliceKey = await createContainerUserRecipientKey("alice");
   const childKeyEpoch = await createContainerKeyEpochFixture({
     manifest: childManifest,
-    parentContainerKeyEpochId: parentKekState.value.containerKeyEpochId,
+    parentContainerKeyEpochId: parent.kekState.containerKeyEpochId,
   });
   const childWraps = [
-    await createContainerKeyWrap({
-      containerKeyEpochId: childKeyEpoch.id,
-      recipientKind: "user",
-      recipientId: aliceKey.userId,
-      recipientKeyEpochId: aliceKey.recipientKeyEpochId,
-      recipientKeyFingerprint: aliceKey.recipientKeyFingerprint,
-      wrapManifestHash: childManifest.manifestHash,
-    }),
-    await createContainerKeyWrap({
-      containerKeyEpochId: childKeyEpoch.id,
-      recipientKind: "group",
-      recipientId: groupHead.principalId,
-      recipientKeyEpochId: derivePrincipalRecipientKeyEpochId(groupHead),
-      recipientKeyFingerprint: groupHead.keyFingerprint,
-      wrapManifestHash: childManifest.manifestHash,
-    }),
-    await createContainerKeyWrap({
-      containerKeyEpochId: childKeyEpoch.id,
-      recipientKind: "container",
-      recipientId: parentKekState.value.containerId,
-      recipientKeyEpochId: parentKekState.value.containerKeyEpochId,
-      recipientKeyFingerprint: parentKekState.value.keyEpochHash,
-      wrapManifestHash: childManifest.manifestHash,
-    }),
+    await createUserWrapFixture(
+      childKeyEpoch.id,
+      aliceKey,
+      childManifest.manifestHash,
+    ),
+    await createGroupWrapFixture(
+      childKeyEpoch.id,
+      groupHead,
+      childManifest.manifestHash,
+    ),
+    await createContainerParentWrapFixture(
+      childKeyEpoch.id,
+      parent.kekState,
+      childManifest.manifestHash,
+    ),
   ];
   const childKekState = await verifyContainerKekState({
     containerManifest: childManifest,
     keyEpoch: childKeyEpoch,
-    parentKekState: parentKekState.value,
-    parentManifestHistory: [parentManifest],
+    parentKekState: parent.kekState,
+    parentManifestHistory: [parent.manifest],
     principalPolicies: [createPrincipalPolicyFixture(groupHead)],
     userRecipientKeys: [aliceKey],
     wraps: childWraps,
@@ -125,9 +83,9 @@ test("verifyContainerKekState derives user, principal, and parent wrap targets",
     expect(childKekState.value.recipientTargets).toEqual([
       {
         recipientKind: "container",
-        recipientId: parentKekState.value.containerId,
-        recipientKeyEpochId: parentKekState.value.containerKeyEpochId,
-        recipientKeyFingerprint: parentKekState.value.keyEpochHash,
+        recipientId: parent.kekState.containerId,
+        recipientKeyEpochId: parent.kekState.containerKeyEpochId,
+        recipientKeyFingerprint: parent.kekState.keyEpochHash,
       },
       {
         recipientKind: "group",
@@ -146,94 +104,40 @@ test("verifyContainerKekState derives user, principal, and parent wrap targets",
 });
 
 test("verifyContainerKekState rejects forged wrap fingerprints and parent edges", async () => {
-  const parentManifest = await createContainerManifestFixture({
+  const parent = await createVerifiedRootContainerKekFixture({
     containerId: "parent-container-for-reject",
-    containerKeyEpochId: await kekId(
-      "reject-parent-key-epoch-1",
-      "parent-container-for-reject",
-    ),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: "parent-user",
-        accessLevel: "admin",
-      },
-    ],
-  });
-  const parentUserKey = await createContainerUserRecipientKey("parent-user");
-  const parentKeyEpoch = await createContainerKeyEpochFixture({
-    manifest: parentManifest,
-  });
-  const parentWrap = await createContainerKeyWrap({
-    containerKeyEpochId: parentKeyEpoch.id,
-    recipientKind: "user",
-    recipientId: parentUserKey.userId,
-    recipientKeyEpochId: parentUserKey.recipientKeyEpochId,
-    recipientKeyFingerprint: parentUserKey.recipientKeyFingerprint,
-    wrapManifestHash: parentManifest.manifestHash,
-  });
-  const parentKekState = await verifyContainerKekState({
-    containerManifest: parentManifest,
-    keyEpoch: parentKeyEpoch,
-    userRecipientKeys: [parentUserKey],
-    wraps: [parentWrap],
+    keyMaterialLabel: "reject-parent-key-epoch-1",
+    userId: "parent-user",
   });
 
-  if (!parentKekState.ok) {
-    throw parentKekState.error;
-  }
-
-  const childManifest = await createContainerManifestFixture({
+  const childManifest = await createKeyedContainerFixture({
     containerId: "child-container-for-reject",
-    containerKeyEpochId: await kekId(
-      "reject-child-key-epoch-1",
-      "child-container-for-reject",
-    ),
-    directGrants: [
-      {
-        subjectType: "user",
-        subjectId: "alice",
-        accessLevel: "read",
-      },
-    ],
-    parentContainerId: parentManifest.state.containerId,
-    parentManifestHash: parentManifest.manifestHash,
+    keyMaterialLabel: "reject-child-key-epoch-1",
+    directGrants: [userGrant("alice", "read")],
+    parent: parent.manifest,
   });
   const aliceKey = await createContainerUserRecipientKey("alice");
   const childKeyEpoch = await createContainerKeyEpochFixture({
     manifest: childManifest,
-    parentContainerKeyEpochId: parentKekState.value.containerKeyEpochId,
+    parentContainerKeyEpochId: parent.kekState.containerKeyEpochId,
   });
-  const childWraps = [
-    await createContainerKeyWrap({
-      containerKeyEpochId: childKeyEpoch.id,
-      recipientKind: "user",
-      recipientId: aliceKey.userId,
-      recipientKeyEpochId: aliceKey.recipientKeyEpochId,
-      recipientKeyFingerprint: aliceKey.recipientKeyFingerprint,
-      wrapManifestHash: childManifest.manifestHash,
-    }),
-    await createContainerKeyWrap({
-      containerKeyEpochId: childKeyEpoch.id,
-      recipientKind: "container",
-      recipientId: parentKekState.value.containerId,
-      recipientKeyEpochId: parentKekState.value.containerKeyEpochId,
-      recipientKeyFingerprint: parentKekState.value.keyEpochHash,
-      wrapManifestHash: childManifest.manifestHash,
-    }),
-  ];
-  const [aliceWrap, parentContainerWrap] = childWraps;
-
-  if (!aliceWrap || !parentContainerWrap) {
-    throw new Error("Expected child wrap fixtures");
-  }
+  const aliceWrap = await createUserWrapFixture(
+    childKeyEpoch.id,
+    aliceKey,
+    childManifest.manifestHash,
+  );
+  const parentContainerWrap = await createContainerParentWrapFixture(
+    childKeyEpoch.id,
+    parent.kekState,
+    childManifest.manifestHash,
+  );
 
   expectVerificationError(
     await verifyContainerKekState({
       containerManifest: childManifest,
       keyEpoch: childKeyEpoch,
-      parentKekState: parentKekState.value,
-      parentManifestHistory: [parentManifest],
+      parentKekState: parent.kekState,
+      parentManifestHistory: [parent.manifest],
       userRecipientKeys: [aliceKey],
       wraps: [
         { ...aliceWrap, recipientKeyFingerprint: await fixtureHash("bad") },
@@ -254,10 +158,10 @@ test("verifyContainerKekState rejects forged wrap fingerprints and parent edges"
         ...childKeyEpoch,
         parentContainerKeyEpochId: "wrong-parent-key-epoch",
       },
-      parentKekState: parentKekState.value,
-      parentManifestHistory: [parentManifest],
+      parentKekState: parent.kekState,
+      parentManifestHistory: [parent.manifest],
       userRecipientKeys: [aliceKey],
-      wraps: childWraps,
+      wraps: [aliceWrap, parentContainerWrap],
     }),
     "key_epoch_reuse",
   );

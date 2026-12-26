@@ -1,14 +1,7 @@
 import type { KeyingVectorOperations } from "../core/keyingVectors.testFixtures";
 import {
+  ARTIFACT_VECTOR_OPS,
   type ArtifactHashes,
-  BUNDLE,
-  ENVELOPES,
-  ENVELOPES_HASH,
-  ENVELOPES_MATCH,
-  HEAD_ARTIFACTS,
-  KEYRING,
-  KEYRING_HASH,
-  NORMALIZE_BUNDLE,
 } from "./userDeviceArtifactVectorCases.testFixtures";
 import {
   normalizeUserDeviceStateBundle,
@@ -61,23 +54,23 @@ export async function artifactHashes(
 }
 
 export const ARTIFACT_OPERATIONS: KeyingVectorOperations = {
-  [ENVELOPES]: sceneOperation((args: { value: unknown }) =>
+  [ARTIFACT_VECTOR_OPS.envelopes]: sceneOperation((args: { value: unknown }) =>
     normalizeUserKeyEnvelopes(args.value),
   ),
-  [ENVELOPES_HASH]: sceneOperation((args: { value: unknown }) =>
-    computeUserKeyEnvelopesHash(args.value),
+  [ARTIFACT_VECTOR_OPS.envelopesHash]: sceneOperation(
+    (args: { value: unknown }) => computeUserKeyEnvelopesHash(args.value),
   ),
-  [ENVELOPES_MATCH]: sceneOperation(
+  [ARTIFACT_VECTOR_OPS.envelopesMatch]: sceneOperation(
     (args: { state: UnsignedUserDeviceState; value: unknown }) =>
       assertUserKeyEnvelopesMatchState(args.state, args.value),
   ),
-  [KEYRING]: sceneOperation((args: { value: unknown }) =>
+  [ARTIFACT_VECTOR_OPS.keyring]: sceneOperation((args: { value: unknown }) =>
     normalizeSealedUserKeyring(args.value),
   ),
-  [KEYRING_HASH]: sceneOperation((args: { value: unknown }) =>
-    computeSealedUserKeyringHash(args.value),
+  [ARTIFACT_VECTOR_OPS.keyringHash]: sceneOperation(
+    (args: { value: unknown }) => computeSealedUserKeyringHash(args.value),
   ),
-  [HEAD_ARTIFACTS]: sceneOperation(
+  [ARTIFACT_VECTOR_OPS.headArtifacts]: sceneOperation(
     async (args: {
       progress: UserDeviceChainProgress;
       keyEnvelopes: unknown;
@@ -89,7 +82,7 @@ export const ARTIFACT_OPERATIONS: KeyingVectorOperations = {
       return { keyEnvelopes, sealedUserKeyring };
     },
   ),
-  [BUNDLE]: sceneOperation(
+  [ARTIFACT_VECTOR_OPS.bundle]: sceneOperation(
     async (args: {
       identity: SceneIdentity;
       progress: UserDeviceChainProgress | null;
@@ -103,7 +96,7 @@ export const ARTIFACT_OPERATIONS: KeyingVectorOperations = {
         }),
       ),
   ),
-  [NORMALIZE_BUNDLE]: sceneOperation((args: { bundle: unknown }) =>
-    normalizeUserDeviceStateBundle(args.bundle),
+  [ARTIFACT_VECTOR_OPS.normalizeBundle]: sceneOperation(
+    (args: { bundle: unknown }) => normalizeUserDeviceStateBundle(args.bundle),
   ),
 };

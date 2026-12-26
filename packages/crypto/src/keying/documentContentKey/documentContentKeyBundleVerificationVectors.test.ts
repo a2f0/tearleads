@@ -8,6 +8,22 @@ import {
   type VerifyArgs,
 } from "./documentContentKeyBundleVerificationVectors.testFixtures";
 
+async function verifyRecordedBundle(args: VerifyArgs) {
+  const result = await verifyDocumentContentKeyBundle({
+    ...args.expected,
+    bundle: args.bundle,
+    signerPublicKey: base64ToBytes(args.signerPublicKey),
+    predecessorBridge: args.predecessorBridge,
+    requireSealedKeyring: args.requireSealedKeyring,
+    sealedKeyring: args.sealedKeyring,
+  });
+  if (!result.ok) throw result.error;
+  return {
+    bundle: result.value.bundle,
+    bundleHash: result.value.bundleHash,
+  };
+}
+
 test("the bundle verifier answers as its recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "document/content_key_bundle_verification.jsonl",
@@ -19,24 +35,6 @@ test("the bundle verifier answers as its recorded vectors say", async () => {
       "the core replaced it, under Bun 1.4.3.",
     ],
     await verifyCases(),
-    {
-      [VERIFY_BUNDLE]: async (args: VerifyArgs) => {
-        const result = await verifyDocumentContentKeyBundle({
-          ...args.expected,
-          bundle: args.bundle,
-          signerPublicKey: base64ToBytes(args.signerPublicKey),
-          predecessorBridge: args.predecessorBridge,
-          requireSealedKeyring: args.requireSealedKeyring,
-          sealedKeyring: args.sealedKeyring,
-        });
-        if (!result.ok) {
-          throw result.error;
-        }
-        return {
-          bundle: result.value.bundle,
-          bundleHash: result.value.bundleHash,
-        };
-      },
-    },
+    { [VERIFY_BUNDLE]: verifyRecordedBundle },
   );
 });

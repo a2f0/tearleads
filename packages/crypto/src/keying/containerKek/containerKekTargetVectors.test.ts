@@ -3,10 +3,7 @@ import {
   hash,
   ORGANIZATION,
 } from "../containerAccess/containerAccessVectors.testFixtures";
-import {
-  fieldProbeCases,
-  PROBES,
-} from "../core/keyingVectorProbes.testFixtures";
+import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
@@ -20,6 +17,12 @@ import {
   BLOB,
   BLOB_SCENES,
 } from "./containerKekBlobTargetVectors.testFixtures";
+import {
+  type NamedVectorValue,
+  namedVectorCases,
+  targetDuplicateProbeCases,
+  valueProbeVectorCases,
+} from "./containerKekScenario.testFixtures";
 import { DOCUMENT_SCENES } from "./containerKekTargetVectors.testFixtures";
 import type {
   BlobContentKeyTarget,
@@ -50,16 +53,7 @@ const MANIFEST_HASH = "computeBlobAccessManifestHash";
 const DERIVE_DOCUMENT = "deriveDocumentKekTargets";
 const DERIVE_BLOB = "deriveBlobKekTargets";
 
-type Named = readonly (readonly [string, unknown])[];
-
-const named = (op: string, argument: string, values: Named) =>
-  values.map(
-    ([name, value]): KeyingVectorCase => ({
-      name: `${op} of ${name}`,
-      op,
-      args: { [argument]: value },
-    }),
-  );
+type Named = readonly NamedVectorValue[];
 
 const target = {
   containerId: "container-a",
@@ -87,20 +81,16 @@ const targetLists = (extra: Record<string, unknown>): Named => {
       "targets with their keys in another order",
       [Object.fromEntries(Object.entries(first).reverse())],
     ],
-    ["a target twice", [first, first]],
-    [
-      "two targets of one container and key epoch",
-      [first, { ...first, containerManifestHash: hash("c9") }],
-    ],
-    [
-      "two targets whose keys join to one text",
-      [
+    ...targetDuplicateProbeCases({
+      first,
+      sameKeyLabel: "two targets of one container and key epoch",
+      sameKeyVariant: { ...first, containerManifestHash: hash("c9") },
+      joinedPair: [
         { ...first, containerId: "a:b", containerKeyEpochId: "c" },
         { ...first, containerId: "a", containerKeyEpochId: "b:c" },
       ],
-    ],
-    ["a bad target after a target twice", [first, first, {}]],
-    ["a target that is no object", ["container-a"]],
+      nonObject: "container-a",
+    }),
     ["a target with a field too many", [{ ...first, extra: 1 }]],
     [
       "a target at the largest safe epoch",
@@ -217,17 +207,6 @@ const sceneCases = (
     }),
   );
 
-const valueProbes = (op: string, argument: string, what: string) =>
-  PROBES.filter(
-    ([, probe]) => typeof probe !== "symbol" || probe.description === "value",
-  ).map(
-    ([name, probe]): KeyingVectorCase => ({
-      name: `${op} of ${name} for ${what}`,
-      op,
-      args: { [argument]: probe },
-    }),
-  );
-
 test("content-key targets answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "container/container_kek_targets.jsonl",
@@ -240,10 +219,10 @@ test("content-key targets answer as their recorded vectors say", async () => {
       "before the core replaced it, under Bun 1.4.3.",
     ],
     [
-      ...named(DOCUMENT_HASH, "targets", targetLists({})),
+      ...namedVectorCases(DOCUMENT_HASH, "targets", targetLists({})),
       ...targetProbes(DOCUMENT_HASH, target),
-      ...named(BLOB_HASH, "targets", targetLists(blobExtra)),
-      ...named(BLOB_HASH, "targets", [
+      ...namedVectorCases(BLOB_HASH, "targets", targetLists(blobExtra)),
+      ...namedVectorCases(BLOB_HASH, "targets", [
         [
           "two targets of one binding whose keys join to one text",
           [
@@ -261,8 +240,8 @@ test("content-key targets answer as their recorded vectors say", async () => {
         ["a document's target", [target]],
       ]),
       ...targetProbes(BLOB_HASH, { ...target, ...blobExtra }),
-      ...named(MANIFEST_HASH, "manifest", MANIFESTS),
-      ...valueProbes(MANIFEST_HASH, "manifest", "a manifest"),
+      ...namedVectorCases(MANIFEST_HASH, "manifest", MANIFESTS),
+      ...valueProbeVectorCases(MANIFEST_HASH, "manifest", "a manifest"),
       ...fieldProbeCases(MANIFEST_HASH, "manifest", manifest),
       ...sceneCases(
         DERIVE_DOCUMENT,

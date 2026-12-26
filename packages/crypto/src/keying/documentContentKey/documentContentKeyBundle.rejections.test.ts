@@ -11,65 +11,46 @@ import {
 import {
   normalizeSignedDocumentContentKeyBundle,
   signDocumentContentKeyBundle,
-  verifyDocumentContentKeyBundle,
 } from "./documentContentKeyBundle";
 import {
   makeBundleTestKey,
   makeEpoch2BundleFixture,
 } from "./documentContentKeyBundle.testFixtures";
-import { deriveDocumentContentKeyCommitment } from "./documentContentKeyCommitment";
+import { sealDocumentContentKeyKeyring } from "./documentContentKeyKeyring";
 import {
-  sealDocumentContentKeyKeyring,
-  verifyDocumentContentKeyKeyringEntry,
-} from "./documentContentKeyKeyring";
-import { createDocumentContentKeyPredecessorBridge } from "./documentContentKeyPredecessor";
+  createEpoch2BundleVerifyInput,
+  expectBundleRejectsWithCode,
+  makeDocumentKeyCommitment,
+  makePredecessorBridgeFixture,
+  makeVerifiedKeyringEntry,
+} from "./documentContentKeyScenario.testFixtures";
 
 describe("documentContentKeyBundle rejections", () => {
   test("rejects substituted bridge and keyring artifacts by hash_mismatch", async () => {
     const fx = await makeEpoch2BundleFixture();
-    const baseInput = {
-      bundle: fx.signed,
-      signerPublicKey: fx.signer.signingPublicKey,
-      expectedDocumentId: fx.documentId,
-      expectedOrganizationId: fx.organizationId,
-      expectedContentKeyEpoch: 2,
-      expectedContentKeyCommitment: fx.commitment2,
-      expectedLinkSetManifestHash: fx.linkSetManifestHash,
-      expectedOpeningContainerManifestHashes: fx.openingContainerManifestHashes,
-      expectedPredecessorCommitment: fx.commitment1,
-      expectedSignerUserId: "user-alice",
-      expectedSignerDeviceId: "device-alice-1",
-      predecessorBridge: fx.bridge,
-      sealedKeyring: fx.keyring,
-    };
+    const baseInput = createEpoch2BundleVerifyInput(fx, {
+      includePredecessorCommitment: true,
+    });
 
-    const otherBridgeSameEpoch =
-      await createDocumentContentKeyPredecessorBridge({
+    const { bridge: otherBridgeSameEpoch } = await makePredecessorBridgeFixture(
+      {
         documentId: fx.documentId,
         predecessorContentKey: fx.key1,
-        predecessorEpoch: 1,
         predecessorCommitment: fx.commitment1,
         successorContentKey: fx.key2,
-        successorEpoch: 2,
         successorCommitment: fx.commitment2,
-      });
-    const bridgeHashMismatch = await verifyDocumentContentKeyBundle({
-      ...baseInput,
-      predecessorBridge: otherBridgeSameEpoch,
-    });
-    expect(bridgeHashMismatch.ok).toBe(false);
-    if (!bridgeHashMismatch.ok) {
-      expect(bridgeHashMismatch.error.code).toBe("hash_mismatch");
-    }
-
-    const verifiedEntry1 = await verifyDocumentContentKeyKeyringEntry({
-      documentId: fx.documentId,
-      entry: {
-        contentKeyEpoch: 1,
-        contentKeyCommitment: fx.commitment1,
-        keyMaterial: fx.key1,
       },
-      expectedCommitment: fx.commitment1,
+    );
+    await expectBundleRejectsWithCode(
+      { ...baseInput, predecessorBridge: otherBridgeSameEpoch },
+      "hash_mismatch",
+    );
+
+    const verifiedEntry1 = await makeVerifiedKeyringEntry({
+      documentId: fx.documentId,
+      contentKeyEpoch: 1,
+      keyMaterial: fx.key1,
+      contentKeyCommitment: fx.commitment1,
     });
     const otherKeyringSameEpoch = await sealDocumentContentKeyKeyring({
       documentId: fx.documentId,
@@ -78,35 +59,18 @@ describe("documentContentKeyBundle rejections", () => {
       successorContentKey: fx.key2,
       successorContentKeyCommitment: fx.commitment2,
     });
-    const keyringHashMismatch = await verifyDocumentContentKeyBundle({
-      ...baseInput,
-      sealedKeyring: otherKeyringSameEpoch,
-    });
-    expect(keyringHashMismatch.ok).toBe(false);
-    if (!keyringHashMismatch.ok) {
-      expect(keyringHashMismatch.error.code).toBe("hash_mismatch");
-    }
+    await expectBundleRejectsWithCode(
+      { ...baseInput, sealedKeyring: otherKeyringSameEpoch },
+      "hash_mismatch",
+    );
   });
 
   test("rejects bridge and keyring belonging to another document, epoch, or commitment with object_mismatch", async () => {
     const fx = await makeEpoch2BundleFixture();
     const otherDoc = await makeEpoch2BundleFixture("doc-other");
-    const baseInput = {
-      bundle: fx.signed,
-      signerPublicKey: fx.signer.signingPublicKey,
-      expectedDocumentId: fx.documentId,
-      expectedOrganizationId: fx.organizationId,
-      expectedContentKeyEpoch: 2,
-      expectedContentKeyCommitment: fx.commitment2,
-      expectedLinkSetManifestHash: fx.linkSetManifestHash,
-      expectedOpeningContainerManifestHashes: fx.openingContainerManifestHashes,
-      expectedSignerUserId: "user-alice",
-      expectedSignerDeviceId: "device-alice-1",
-      predecessorBridge: fx.bridge,
-      sealedKeyring: fx.keyring,
-    };
+    const baseInput = createEpoch2BundleVerifyInput(fx);
 
-    const epoch3Bridge = await createDocumentContentKeyPredecessorBridge({
+    const { bridge: epoch3Bridge } = await makePredecessorBridgeFixture({
       documentId: fx.documentId,
       predecessorContentKey: fx.key2,
       predecessorEpoch: 2,
@@ -115,23 +79,17 @@ describe("documentContentKeyBundle rejections", () => {
       successorEpoch: 3,
       successorCommitment: fx.commitment3,
     });
-    const verifiedEntry1 = await verifyDocumentContentKeyKeyringEntry({
+    const verifiedEntry1 = await makeVerifiedKeyringEntry({
       documentId: fx.documentId,
-      entry: {
-        contentKeyEpoch: 1,
-        contentKeyCommitment: fx.commitment1,
-        keyMaterial: fx.key1,
-      },
-      expectedCommitment: fx.commitment1,
+      contentKeyEpoch: 1,
+      keyMaterial: fx.key1,
+      contentKeyCommitment: fx.commitment1,
     });
-    const verifiedEntry2 = await verifyDocumentContentKeyKeyringEntry({
+    const verifiedEntry2 = await makeVerifiedKeyringEntry({
       documentId: fx.documentId,
-      entry: {
-        contentKeyEpoch: 2,
-        contentKeyCommitment: fx.commitment2,
-        keyMaterial: fx.key2,
-      },
-      expectedCommitment: fx.commitment2,
+      contentKeyEpoch: 2,
+      keyMaterial: fx.key2,
+      contentKeyCommitment: fx.commitment2,
     });
     const epoch3Keyring = await sealDocumentContentKeyKeyring({
       documentId: fx.documentId,
@@ -142,19 +100,17 @@ describe("documentContentKeyBundle rejections", () => {
     });
 
     const altKey2 = makeBundleTestKey(77);
-    const altCommitment2 = await deriveDocumentContentKeyCommitment({
-      contentKey: altKey2,
-      contentKeyEpoch: 2,
-      documentId: fx.documentId,
-    });
-    const wrongCommitmentBridge =
-      await createDocumentContentKeyPredecessorBridge({
+    const altCommitment2 = await makeDocumentKeyCommitment(
+      fx.documentId,
+      2,
+      altKey2,
+    );
+    const { bridge: wrongCommitmentBridge } =
+      await makePredecessorBridgeFixture({
         documentId: fx.documentId,
         predecessorContentKey: fx.key1,
-        predecessorEpoch: 1,
         predecessorCommitment: fx.commitment1,
         successorContentKey: altKey2,
-        successorEpoch: 2,
         successorCommitment: altCommitment2,
       });
     const wrongCommitmentKeyring = await sealDocumentContentKeyKeyring({
@@ -193,11 +149,11 @@ describe("documentContentKeyBundle rejections", () => {
     ];
 
     for (const testCase of cases) {
-      const result = await verifyDocumentContentKeyBundle(testCase.input);
-      expect(result.ok, testCase.name).toBe(false);
-      if (!result.ok) {
-        expect(result.error.code, testCase.name).toBe("object_mismatch");
-      }
+      await expectBundleRejectsWithCode(
+        testCase.input,
+        "object_mismatch",
+        testCase.name,
+      );
     }
   });
 

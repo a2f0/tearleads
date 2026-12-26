@@ -5,28 +5,17 @@ import {
   MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_KEY_EPOCH,
 } from "@tearleads/validators/util";
-import { KeyingVerificationError } from "../index";
-import {
-  normalizeUnsignedUserDeviceState,
-  toUnsignedUserDeviceState,
-} from "./userDeviceState";
+import { toUnsignedUserDeviceState } from "./userDeviceState";
 import {
   createUserDevices,
   UserDeviceChainFixture,
 } from "./userDeviceState.testFixtures";
-import type { UnsignedUserDeviceState } from "./userDeviceStateTypes";
+import {
+  asRootSignedState,
+  normalizeUnsignedStateRefusalCode as refusal,
+} from "./userDeviceStateScenario.testFixtures";
 
 const OTHER_HASH = "b".repeat(64);
-
-function refusal(value: unknown): string {
-  try {
-    normalizeUnsignedUserDeviceState(value);
-  } catch (error) {
-    if (error instanceof KeyingVerificationError) return error.code;
-    throw error;
-  }
-  return "accepted";
-}
 
 test("state normalization reserves headroom past device-signed caps for root", async () => {
   const [laptop, phone] = createUserDevices(2);
@@ -34,12 +23,7 @@ test("state normalization reserves headroom past device-signed caps for root", a
   const chain = await UserDeviceChainFixture.start(laptop);
   const paired = await chain.apply({ add: [phone], signer: laptop });
   const deviceSigned = toUnsignedUserDeviceState(paired.bundle.link.state);
-  const rootSigned: UnsignedUserDeviceState = {
-    ...deviceSigned,
-    signerKind: "root",
-    signerDeviceId: null,
-    signerKeyFingerprint: deviceSigned.rootSigningKeyFingerprint,
-  };
+  const rootSigned = asRootSignedState(deviceSigned);
 
   // Device-signed states are accepted up to the device-signed soft caps.
   expect(

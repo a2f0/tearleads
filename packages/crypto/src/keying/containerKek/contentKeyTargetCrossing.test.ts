@@ -8,6 +8,7 @@ import {
   deriveBlobKekTargets,
 } from "./blobKeyTargets";
 import { blobScene } from "./containerKekBlobTargetVectors.testFixtures";
+import { withRewrittenCoreAnswer } from "./containerKekScenario.testFixtures";
 import {
   containerOf,
   documentScene,
@@ -154,38 +155,29 @@ test("evidence longer than a request carries is refused as too long", async () =
 });
 
 test("an answer that is not what the core says it answers with is a fault", async () => {
-  const { dispatch } = defaultCoreTransport;
-  const answering = (rewrite: (answer: string) => string) =>
-    spyOn(defaultCoreTransport, "dispatch").mockImplementation((request) => {
-      const response = dispatch.call(defaultCoreTransport, request);
-      // One byte a character, so that a rewrite keeps every other byte.
-      const text = Buffer.from(response).toString("latin1");
-      const rewritten = rewrite(text);
-      if (rewritten.length !== text.length || rewritten === text) {
-        throw new Error("a rewritten answer must differ and keep its length");
-      }
-      return new Uint8Array(Buffer.from(rewritten, "latin1"));
-    });
   const NO_TEXT = "@tearleads/core answered with a value that is no text";
   // A target whose container is a number.
-  answering((answer) => answer.replace('"container-a"', "1".repeat(13)));
-  const noContainer = await deriveDocument(documentScene);
+  const noContainer = await withRewrittenCoreAnswer(
+    (answer) => answer.replace('"container-a"', "1".repeat(13)),
+    () => deriveDocument(documentScene),
+  );
   expect(noContainer.ok ? "" : noContainer.error.message).toBe(NO_TEXT);
-  mock.restore();
   // An answer named otherwise holds no targets.
-  answering((answer) => answer.replace('"targets"', '"targetz"'));
-  const noTargets = await deriveDocument(documentScene);
+  const noTargets = await withRewrittenCoreAnswer(
+    (answer) => answer.replace('"targets"', '"targetz"'),
+    () => deriveDocument(documentScene),
+  );
   expect(noTargets.ok ? "" : noTargets.error.message).toBe(
     "@tearleads/core answered with a value that is no list",
   );
-  mock.restore();
   // A hash that is a number.
-  answering((answer) =>
-    answer.replace(
-      /"blobKeyTargetHash":"[0-9a-f]{64}"/,
-      `"blobKeyTargetHash":${"1".repeat(66)}`,
-    ),
+  const noHash = await withRewrittenCoreAnswer(
+    (answer) =>
+      answer.replace(
+        /"blobKeyTargetHash":"[0-9a-f]{64}"/,
+        `"blobKeyTargetHash":${"1".repeat(66)}`,
+      ),
+    () => deriveBlob(blobScene),
   );
-  const noHash = await deriveBlob(blobScene);
   expect(noHash.ok ? "" : noHash.error.message).toBe(NO_TEXT);
 });

@@ -206,20 +206,33 @@ describe("devicePairing", () => {
       signedAt: "2026-12-04T00:00:00.000Z",
     });
 
-    const renamed = await authorUserDeviceState({
-      identity: root.identity,
-      progress: genesis.progress,
-      addDevices: [],
-      removeDeviceIds: [],
-      updateDeviceLabels: { [laptop.deviceId]: "Work MacBook" },
-      keyEpochSecrets: [secret],
-      signer: {
-        kind: "device",
-        deviceId: laptop.deviceId,
-        signingPrivateKey: laptop.signingKeyPair.signingPrivateKey,
-      },
-      signedAt: "2026-12-04T00:01:00.000Z",
-    });
+    const laptopSigner = {
+      kind: "device" as const,
+      deviceId: laptop.deviceId,
+      signingPrivateKey: laptop.signingKeyPair.signingPrivateKey,
+    };
+    const updateLabels = (
+      progress: typeof genesis.progress,
+      updateDeviceLabels: Readonly<Record<string, string | null>>,
+      signedAt: string,
+      signer: typeof laptopSigner | typeof rootSigner = laptopSigner,
+    ) =>
+      authorUserDeviceState({
+        identity: root.identity,
+        progress,
+        addDevices: [],
+        removeDeviceIds: [],
+        updateDeviceLabels,
+        keyEpochSecrets: [secret],
+        signer,
+        signedAt,
+      });
+
+    const renamed = await updateLabels(
+      genesis.progress,
+      { [laptop.deviceId]: "Work MacBook" },
+      "2026-12-04T00:01:00.000Z",
+    );
     const renamedEntry = renamed.progress.head.devices.find(
       (device) => device.deviceId === laptop.deviceId,
     );
@@ -233,36 +246,23 @@ describe("devicePairing", () => {
       }),
     ).toBe("Work MacBook");
 
-    const cleared = await authorUserDeviceState({
-      identity: root.identity,
-      progress: renamed.progress,
-      addDevices: [],
-      removeDeviceIds: [],
-      updateDeviceLabels: { [laptop.deviceId]: null },
-      keyEpochSecrets: [secret],
-      signer: {
-        kind: "device",
-        deviceId: laptop.deviceId,
-        signingPrivateKey: laptop.signingKeyPair.signingPrivateKey,
-      },
-      signedAt: "2026-12-04T00:02:00.000Z",
-    });
+    const cleared = await updateLabels(
+      renamed.progress,
+      { [laptop.deviceId]: null },
+      "2026-12-04T00:02:00.000Z",
+    );
     const clearedEntry = cleared.progress.head.devices.find(
       (device) => device.deviceId === laptop.deviceId,
     );
     expect(clearedEntry?.encryptedLabel).toBeNull();
 
     await expect(
-      authorUserDeviceState({
-        identity: root.identity,
-        progress: cleared.progress,
-        addDevices: [],
-        removeDeviceIds: [],
-        updateDeviceLabels: { [crypto.randomUUID()]: "Ghost" },
-        keyEpochSecrets: [secret],
-        signer: rootSigner,
-        signedAt: "2026-12-04T00:03:00.000Z",
-      }),
+      updateLabels(
+        cleared.progress,
+        { [crypto.randomUUID()]: "Ghost" },
+        "2026-12-04T00:03:00.000Z",
+        rootSigner,
+      ),
     ).rejects.toThrow("kept active device");
   });
 });
