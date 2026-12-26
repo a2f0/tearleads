@@ -88,9 +88,7 @@ async function createEmptyCustomGroup(
       org.organizationId,
     ),
     signedAt,
-    ...(signer.signerDeviceId !== undefined
-      ? { signerDeviceId: signer.signerDeviceId }
-      : {}),
+    signerDeviceId: signer.signerDeviceId,
     signerUserId: actor.userId,
     signerUserKeyFingerprint: signer.signerFingerprint,
     signingPrivateKey: signer.signingPrivateKey,
@@ -162,9 +160,7 @@ async function buildSignedCompoundCommit(input: {
     },
     payloadCiphertext: groupBundle.currentPayload.ciphertext,
     signedAt: input.signedAt,
-    ...(input.signer.signerDeviceId !== undefined
-      ? { signerDeviceId: input.signer.signerDeviceId }
-      : {}),
+    signerDeviceId: input.signer.signerDeviceId,
     signerUserId: input.actor.userId,
     signerUserKeyFingerprint: input.signer.signerFingerprint,
     signingPrivateKey: input.signer.signingPrivateKey,

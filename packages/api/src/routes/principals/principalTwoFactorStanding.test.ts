@@ -142,60 +142,64 @@ test("principal policy reads, writes, envelopes, and history enforce organizatio
 
   const probeSurfaces = async (): Promise<
     ReadonlyArray<{ readonly name: string; readonly response: Response }>
-  > => [
-    {
-      name: "GET organization policy",
-      response: await requestPreparedPrincipalPolicy(
-        `/principals/organization/${organizationId}/policy`,
-        { headers: { Authorization: `Bearer ${member.token}` } },
-      ),
-    },
-    {
-      name: "GET member group policy",
-      response: await requestPreparedPrincipalPolicy(
-        `/principals/group/${orgRow.memberGroupId}/policy`,
-        { headers: { Authorization: `Bearer ${member.token}` } },
-      ),
-    },
-    {
-      name: "GET member envelopes",
-      response: await routeApp.request(
-        `/principals/group/${orgRow.memberGroupId}/policy/member-envelopes?${new URLSearchParams(
-          { stateHash: memberGroupStateHash },
-        )}`,
-        { headers: { Authorization: `Bearer ${member.token}` } },
-      ),
-    },
-    {
-      name: "PUT policy-commit",
-      response: await routeApp.request(
-        `/organizations/${organizationId}/groups/${orgRow.adminGroupId}/policy-commit`,
-        {
-          method: "PUT",
-          headers: {
-            Authorization: `Bearer ${admin.token}`,
-            "Content-Type": "application/json",
+  > => {
+    const results: Array<{
+      readonly name: string;
+      readonly response: Response;
+    }> = [
+      {
+        name: "GET organization policy",
+        response: await requestPreparedPrincipalPolicy(
+          `/principals/organization/${organizationId}/policy`,
+          { headers: { Authorization: `Bearer ${member.token}` } },
+        ),
+      },
+      {
+        name: "GET member group policy",
+        response: await requestPreparedPrincipalPolicy(
+          `/principals/group/${orgRow.memberGroupId}/policy`,
+          { headers: { Authorization: `Bearer ${member.token}` } },
+        ),
+      },
+      {
+        name: "GET member envelopes",
+        response: await routeApp.request(
+          `/principals/group/${orgRow.memberGroupId}/policy/member-envelopes?${new URLSearchParams(
+            { stateHash: memberGroupStateHash },
+          )}`,
+          { headers: { Authorization: `Bearer ${member.token}` } },
+        ),
+      },
+      {
+        name: "PUT policy-commit",
+        response: await routeApp.request(
+          `/organizations/${organizationId}/groups/${orgRow.adminGroupId}/policy-commit`,
+          {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${admin.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(compoundCommitBody),
           },
-          body: JSON.stringify(compoundCommitBody),
-        },
-      ),
-    },
-    ...(await Promise.all(
-      (
-        [
-          ["GET org history grant", orgHistoryGrant],
-          ["GET container history grant", containerHistoryGrant],
-          ["GET document history grant", documentHistoryGrant],
-        ] as const
-      ).map(async ([name, grant]) => ({
+        ),
+      },
+    ];
+    for (const [name, grant] of [
+      ["GET org history grant", orgHistoryGrant],
+      ["GET container history grant", containerHistoryGrant],
+      ["GET document history grant", documentHistoryGrant],
+    ] as const) {
+      results.push({
         name,
         response: await requestPreparedPrincipalPolicy(
           `/principals/history?${new URLSearchParams({ grant })}`,
           { headers: { Authorization: `Bearer ${admin.token}` } },
         ),
-      })),
-    )),
-  ];
+      });
+    }
+    return results;
+  };
 
   for (const { name, response } of await probeSurfaces()) {
     await expectTwoFactorRequired(response, organizationId, name);

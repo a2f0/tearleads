@@ -22,7 +22,7 @@ import {
 } from "../principalState";
 
 export interface DirectorySignerSpec {
-  readonly signerDeviceId?: string;
+  readonly signerDeviceId: string;
   readonly signerFingerprint: string;
   readonly signingPrivateKey: Uint8Array;
 }
@@ -92,9 +92,7 @@ export async function signDirectoryPolicySuccessor(input: {
         ),
       ),
       signedAt: input.signedAt,
-      ...(input.signer?.signerDeviceId !== undefined
-        ? { signerDeviceId: input.signer.signerDeviceId }
-        : {}),
+      ...(input.signer ? { signerDeviceId: input.signer.signerDeviceId } : {}),
       signerUserId: input.actor.userId,
       signerUserKeyFingerprint:
         input.signer?.signerFingerprint ?? input.actor.fingerprint,
