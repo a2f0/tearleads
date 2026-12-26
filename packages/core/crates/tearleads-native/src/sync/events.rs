@@ -316,9 +316,9 @@ impl PushEventQueue {
     pub(crate) fn close_for_epoch(&self, expected_epoch: u64) {
         if let Ok(mut guard) = self.inner.lock()
             && guard.epoch == expected_epoch
+            && !guard.closed
         {
             guard.closed = true;
-            guard.epoch = guard.epoch.saturating_add(1);
             self.ready.notify_all();
         }
     }
@@ -326,7 +326,6 @@ impl PushEventQueue {
     pub(crate) fn close(&self) {
         if let Ok(mut guard) = self.inner.lock() {
             guard.closed = true;
-            guard.epoch = guard.epoch.saturating_add(1);
             self.ready.notify_all();
         }
     }

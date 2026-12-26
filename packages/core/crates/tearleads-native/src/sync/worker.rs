@@ -27,7 +27,7 @@ use crate::engine_entry::NativeEngineEntry;
 
 const MAX_TIMER_DELAY_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
 
-fn is_generation_current(shared: &Arc<Mutex<DriverShared>>, generation: u64) -> bool {
+pub(crate) fn is_generation_current(shared: &Arc<Mutex<DriverShared>>, generation: u64) -> bool {
     shared
         .lock()
         .is_ok_and(|g| !g.shutdown && g.generation == generation)

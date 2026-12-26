@@ -1,7 +1,7 @@
 //! Non-blocking HTTP worker and WebSocket dial helpers used by the foreground
 //! [`super::runtime::NativeSyncDriver`] event loop.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 
@@ -12,11 +12,22 @@ use tearleads_proto::engine::v1 as pb;
 use super::events::{EpochEventSink, HttpMetricOutcome, NativePushEvent};
 use super::proto::{build_http_request, extract_server_timing, organizations_refused_for_payment};
 use super::runtime::{CompletedHttp, DriverShared};
-use super::worker::{apply_callback_status, dispatch_engine_callback_checked};
+use super::worker::{
+    apply_callback_status, dispatch_engine_callback_checked, is_generation_current,
+};
 use super::ws_state::DriverLoopState;
 use crate::engine_entry::NativeEngineEntry;
 
 pub(crate) const MAX_CONCURRENT_HTTP_WORKERS: usize = 16;
+
+/// RAII guard decrementing an active HTTP worker counter even if a thread panics.
+pub(crate) struct WorkerCounterGuard(pub(crate) Arc<AtomicUsize>);
+
+impl Drop for WorkerCounterGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Returns the pinned [`NativeHttpPort`] configured via `enable_native_sync`
 /// (`apiOrigin`) or a successful `SyncInit`. Fails closed when unset so no
@@ -156,12 +167,12 @@ fn launch_http_worker_thread(
     let worker_shared = Arc::clone(shared);
     let worker_wake = Arc::clone(wake);
     let worker_events = events.clone();
-    let counter_clone = Arc::clone(active_counter);
+    let counter_guard = WorkerCounterGuard(Arc::clone(active_counter));
     let spawn_res = thread::Builder::new()
         .name(format!("tearleads-http-{req_id}"))
         .spawn(move || {
             let result = http_port.send_with_max_bytes(&request, max_bytes);
-            counter_clone.fetch_sub(1, Ordering::AcqRel);
+            drop(counter_guard);
             if cancel.load(Ordering::Acquire) {
                 emit_cancelled_metric(&worker_events, req_id, method_label, request.url);
                 return;
@@ -184,7 +195,6 @@ fn launch_http_worker_thread(
             }
         });
     if let Err(err) = spawn_res {
-        active_counter.fetch_sub(1, Ordering::AcqRel);
         if let Ok(mut guard) = shared.lock() {
             guard.in_flight_http.remove(&req_id);
         }
@@ -370,6 +380,10 @@ fn deliver_http_ok(
         emit_cancelled_metric(events, request_id, method_label, url.to_owned());
         return;
     };
+    if !is_generation_current(shared, generation) {
+        emit_cancelled_metric(events, request_id, method_label, url.to_owned());
+        return;
+    }
     events.push(NativePushEvent::HttpMetricFinish {
         request_id,
         method: method_label.to_owned(),

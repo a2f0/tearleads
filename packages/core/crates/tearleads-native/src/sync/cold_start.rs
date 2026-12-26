@@ -20,7 +20,7 @@ use super::background::{
 };
 use super::cold_start_pump::{bootstrap_cold_start, deliver_simple_status, pump_cold_start_events};
 use super::handle_mode::BackgroundRunGuard;
-use super::http::MAX_CONCURRENT_HTTP_WORKERS;
+use super::http::{MAX_CONCURRENT_HTTP_WORKERS, WorkerCounterGuard};
 use super::proto::{build_http_request, diff_slice_revisions, validate_ws_url_for_origin};
 use super::runtime::build_http_port;
 use super::ws_state::WsTransportState;
@@ -248,12 +248,12 @@ impl ColdStartRunner {
         let cancel = Arc::clone(&self.cancel);
         let inbox = Arc::clone(&self.inbox);
         let wake = Arc::clone(&self.wake);
-        let worker_counter = Arc::clone(&active_counter);
+        let counter_guard = WorkerCounterGuard(active_counter);
         let spawn_res = thread::Builder::new()
             .name(format!("tearleads-bg-http-{req_id}"))
             .spawn(move || {
                 let result = port.send_with_max_bytes(&request, max_bytes);
-                worker_counter.fetch_sub(1, Ordering::AcqRel);
+                drop(counter_guard);
                 if cancel.load(Ordering::Acquire) {
                     return;
                 }
@@ -265,17 +265,16 @@ impl ColdStartRunner {
                     wake.notify_all();
                 }
             });
-        if let Err(err) = spawn_res {
-            active_counter.fetch_sub(1, Ordering::AcqRel);
-            if let Ok(mut guard) = self.inbox.lock() {
-                guard.http_done.push_back(BgHttpDone {
-                    request_id: req_id,
-                    result: Err(PortError::Network(format!(
-                        "Failed to spawn background HTTP thread: {err}"
-                    ))),
-                });
-                self.wake.notify_all();
-            }
+        if let Err(err) = spawn_res
+            && let Ok(mut guard) = self.inbox.lock()
+        {
+            guard.http_done.push_back(BgHttpDone {
+                request_id: req_id,
+                result: Err(PortError::Network(format!(
+                    "Failed to spawn background HTTP thread: {err}"
+                ))),
+            });
+            self.wake.notify_all();
         }
     }
 

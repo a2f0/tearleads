@@ -1,9 +1,10 @@
 //! Explicit closed handle sync-mode state machine unifying foreground native
-//! sync, bounded background sync (`cold_start` / `drain`), cancellation, and
-//! close synchronization under a single mutex and condition variable.
+//! sync, bounded background sync (`cold_start` / `drain`), active `proto_call`
+//! draining, cancellation, and close synchronization under a single mutex and
+//! condition variable.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::events::PushEventQueue;
@@ -37,132 +38,144 @@ impl ActiveBgRun {
 
 /// Closed set of sync-coordination states for one open native engine handle.
 enum HandleSyncMode {
-    /// Neither foreground native sync nor background sync is active.
     Idle,
-    /// `enable_native_sync` is swapping or starting a foreground driver.
-    Transitioning { close_requested: bool },
-    /// Foreground native sync owns the handle; an optional `drain` wait may run.
+    Transitioning {
+        close_requested: bool,
+    },
     Foreground {
         driver: Arc<NativeSyncDriver>,
         drain_run: Option<ActiveBgRun>,
     },
-    /// Headless background sync (`cold_start` or idle `drain`) owns the handle.
-    Background { run: ActiveBgRun },
-    /// Handle is closing; waiting for any active background run or orphaned driver to exit.
+    Background {
+        run: ActiveBgRun,
+    },
     Closing {
         pending_bg: Option<ActiveBgRun>,
         orphan_driver: Option<Arc<NativeSyncDriver>>,
     },
-    /// Handle is permanently closed; no further sync work may begin.
     Closed,
 }
 
+struct HandleSyncInner {
+    mode: HandleSyncMode,
+    proto_calls_active: usize,
+}
+
 /// Synchronized state machine coordinating foreground native sync, background
-/// sync, cancellation, and close barriers on one engine handle.
+/// sync, cancellation, `proto_call` serialization, and close barriers.
 pub(crate) struct HandleSyncState {
-    mode: Mutex<HandleSyncMode>,
+    inner: Mutex<HandleSyncInner>,
     wake: Condvar,
 }
 
 impl HandleSyncState {
     pub(crate) fn new() -> Self {
         Self {
-            mode: Mutex::new(HandleSyncMode::Idle),
+            inner: Mutex::new(HandleSyncInner {
+                mode: HandleSyncMode::Idle,
+                proto_calls_active: 0,
+            }),
             wake: Condvar::new(),
         }
     }
 
-    /// Waits for any in-progress `enable_native_sync` reconfigure to settle
-    /// before a caller acquires `entry.instance.lock()`, ensuring concurrent
-    /// `proto_call` dispatches never observe an absent driver mid-swap.
-    pub(crate) fn wait_while_transitioning(&self) {
-        let Ok(mut guard) = self.mode.lock() else {
-            return;
+    /// Atomically waits for any in-progress driver reconfigure, increments the
+    /// active `proto_call` count, and snapshots the current foreground driver
+    /// (preventing TOCTOU misses while `enable_native_sync` swaps drivers).
+    pub(crate) fn begin_proto_call(self: &Arc<Self>) -> ProtoCallGuard {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        while matches!(guard.mode, HandleSyncMode::Transitioning { .. }) {
+            guard = self
+                .wake
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        guard.proto_calls_active = guard.proto_calls_active.saturating_add(1);
+        let driver = match &guard.mode {
+            HandleSyncMode::Foreground { driver, .. } => Some(Arc::clone(driver)),
+            _ => None,
         };
-        while matches!(&*guard, HandleSyncMode::Transitioning { .. }) {
-            if let Ok(g) = self.wake.wait(guard) {
-                guard = g;
-            } else {
-                return;
-            }
+        ProtoCallGuard {
+            state: Arc::clone(self),
+            driver,
         }
     }
 
-    pub(crate) fn active_driver(&self) -> Option<Arc<NativeSyncDriver>> {
-        let guard = self.mode.lock().ok()?;
-        match &*guard {
-            HandleSyncMode::Foreground { driver, .. } => Some(Arc::clone(driver)),
-            _ => None,
+    fn end_proto_call(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.proto_calls_active = guard.proto_calls_active.saturating_sub(1);
+        if guard.proto_calls_active == 0 {
+            self.wake.notify_all();
         }
     }
 
     /// Transitions `Idle` or `Foreground { drain_run: None }` into
-    /// `Transitioning`, returning any prior foreground driver to shut down
-    /// outside the mutex.
-    pub(crate) fn begin_driver_reconfigure(&self) -> Result<Option<Arc<NativeSyncDriver>>, String> {
+    /// `Transitioning`, drains any active `proto_call`s using the previous
+    /// driver, and returns an RAII [`ReconfigureGuard`] that rolls back on
+    /// early return or panic.
+    pub(crate) fn begin_driver_reconfigure(self: &Arc<Self>) -> Result<ReconfigureGuard, String> {
         let mut guard = self
-            .mode
+            .inner
             .lock()
             .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
-        while matches!(&*guard, HandleSyncMode::Transitioning { .. }) {
+        while matches!(guard.mode, HandleSyncMode::Transitioning { .. }) {
             guard = self
                 .wake
                 .wait(guard)
                 .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
         }
-        match std::mem::replace(&mut *guard, HandleSyncMode::Idle) {
-            HandleSyncMode::Idle => {
-                *guard = HandleSyncMode::Transitioning {
-                    close_requested: false,
-                };
-                Ok(None)
-            }
+        let previous = match std::mem::replace(&mut guard.mode, HandleSyncMode::Idle) {
+            HandleSyncMode::Idle => None,
             HandleSyncMode::Foreground {
                 driver,
                 drain_run: None,
-            } => {
-                *guard = HandleSyncMode::Transitioning {
-                    close_requested: false,
-                };
-                Ok(Some(driver))
-            }
+            } => Some(driver),
             other @ HandleSyncMode::Foreground {
                 drain_run: Some(_), ..
             } => {
-                *guard = other;
-                Err(
+                guard.mode = other;
+                return Err(
                     "Cannot reconfigure native sync while a drain background sync is running."
                         .to_owned(),
-                )
+                );
             }
             other @ HandleSyncMode::Background { .. } => {
-                *guard = other;
-                Err(
+                guard.mode = other;
+                return Err(
                     "Cannot reconfigure native sync while a background sync is running on this handle."
                         .to_owned(),
-                )
+                );
             }
             other @ (HandleSyncMode::Closing { .. } | HandleSyncMode::Closed) => {
-                *guard = other;
-                Err("Native engine handle is closed or closing.".to_owned())
+                guard.mode = other;
+                return Err("Native engine handle is closed or closing.".to_owned());
             }
             HandleSyncMode::Transitioning { .. } => {
-                Err("Native sync reconfiguration state conflict.".to_owned())
+                return Err("Native sync reconfiguration state conflict.".to_owned());
             }
+        };
+        guard.mode = HandleSyncMode::Transitioning {
+            close_requested: false,
+        };
+        while guard.proto_calls_active > 0 {
+            guard = self
+                .wake
+                .wait(guard)
+                .unwrap_or_else(PoisonError::into_inner);
         }
+        Ok(ReconfigureGuard {
+            state: Arc::clone(self),
+            previous,
+            committed: false,
+        })
     }
 
-    /// Completes a `Transitioning` reconfigure into `Foreground` (when `Some`)
-    /// or `Idle` (when `None`). If `close()` arrived concurrently, refuses the
-    /// new driver and hands it back for immediate shutdown.
-    pub(crate) fn finish_driver_reconfigure(
+    fn finish_driver_reconfigure(
         &self,
         new_driver: Option<Arc<NativeSyncDriver>>,
     ) -> Result<(), (String, Option<Arc<NativeSyncDriver>>)> {
-        let Ok(mut guard) = self.mode.lock() else {
-            return Err(("Handle sync state lock poisoned.".to_owned(), new_driver));
-        };
-        let close_requested = match &*guard {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let close_requested = match &guard.mode {
             HandleSyncMode::Transitioning { close_requested } => *close_requested,
             _ => {
                 return Err((
@@ -172,7 +185,7 @@ impl HandleSyncState {
             }
         };
         if close_requested {
-            *guard = HandleSyncMode::Closing {
+            guard.mode = HandleSyncMode::Closing {
                 pending_bg: None,
                 orphan_driver: new_driver,
             };
@@ -182,7 +195,7 @@ impl HandleSyncState {
                 None,
             ));
         }
-        *guard = match new_driver {
+        guard.mode = match new_driver {
             Some(driver) => HandleSyncMode::Foreground {
                 driver,
                 drain_run: None,
@@ -193,13 +206,10 @@ impl HandleSyncState {
         Ok(())
     }
 
-    /// Restores `Transitioning` back to `Idle` (or `Closing` when a close
-    /// arrived concurrently) if driver startup fails.
-    pub(crate) fn abort_driver_reconfigure(&self) {
-        if let Ok(mut guard) = self.mode.lock()
-            && let HandleSyncMode::Transitioning { close_requested } = *guard
-        {
-            *guard = if close_requested {
+    fn abort_driver_reconfigure(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if let HandleSyncMode::Transitioning { close_requested } = guard.mode {
+            guard.mode = if close_requested {
                 HandleSyncMode::Closing {
                     pending_bg: None,
                     orphan_driver: None,
@@ -214,13 +224,13 @@ impl HandleSyncState {
     /// Claims the handle for a `cold_start` background sync (allowed only from `Idle`).
     pub(crate) fn begin_cold_start(self: &Arc<Self>) -> Result<BackgroundRunGuard, String> {
         let mut guard = self
-            .mode
+            .inner
             .lock()
             .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
-        match &*guard {
+        match &guard.mode {
             HandleSyncMode::Idle => {
                 let (run, cancel) = ActiveBgRun::new();
-                *guard = HandleSyncMode::Background { run };
+                guard.mode = HandleSyncMode::Background { run };
                 Ok(BackgroundRunGuard {
                     state: Arc::clone(self),
                     cancel,
@@ -243,13 +253,13 @@ impl HandleSyncState {
     /// `Foreground { drain_run: None }`).
     pub(crate) fn begin_drain(self: &Arc<Self>) -> Result<BackgroundRunGuard, String> {
         let mut guard = self
-            .mode
+            .inner
             .lock()
             .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
-        match &mut *guard {
+        match &mut guard.mode {
             HandleSyncMode::Idle => {
                 let (run, cancel) = ActiveBgRun::new();
-                *guard = HandleSyncMode::Background { run };
+                guard.mode = HandleSyncMode::Background { run };
                 Ok(BackgroundRunGuard {
                     state: Arc::clone(self),
                     cancel,
@@ -282,8 +292,8 @@ impl HandleSyncState {
     }
 
     pub(crate) fn attach_bg_wake(&self, extra_wake: &Arc<Condvar>) {
-        if let Ok(mut guard) = self.mode.lock() {
-            let slot = match &mut *guard {
+        if let Ok(mut guard) = self.inner.lock() {
+            let slot = match &mut guard.mode {
                 HandleSyncMode::Background { run }
                 | HandleSyncMode::Foreground {
                     drain_run: Some(run),
@@ -307,8 +317,8 @@ impl HandleSyncState {
 
     /// Requests immediate cancellation of any active background sync run.
     pub(crate) fn request_bg_cancel(&self) {
-        if let Ok(guard) = self.mode.lock() {
-            match &*guard {
+        if let Ok(guard) = self.inner.lock() {
+            match &guard.mode {
                 HandleSyncMode::Background { run }
                 | HandleSyncMode::Foreground {
                     drain_run: Some(run),
@@ -328,7 +338,7 @@ impl HandleSyncState {
         if cancel.load(Ordering::Acquire) || timeout.is_zero() {
             return;
         }
-        if let Ok(guard) = self.mode.lock()
+        if let Ok(guard) = self.inner.lock()
             && !cancel.load(Ordering::Acquire)
         {
             let _ = self.wake.wait_timeout(guard, timeout);
@@ -336,94 +346,90 @@ impl HandleSyncState {
     }
 
     fn finish_bg_run(&self) {
-        if let Ok(mut guard) = self.mode.lock() {
-            let next = match std::mem::replace(&mut *guard, HandleSyncMode::Idle) {
-                HandleSyncMode::Background { run } => {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let next = match std::mem::replace(&mut guard.mode, HandleSyncMode::Idle) {
+            HandleSyncMode::Background { run } => {
+                run.signal_cancel();
+                HandleSyncMode::Idle
+            }
+            HandleSyncMode::Foreground { driver, drain_run } => {
+                if let Some(run) = drain_run {
                     run.signal_cancel();
-                    HandleSyncMode::Idle
                 }
-                HandleSyncMode::Foreground { driver, drain_run } => {
-                    if let Some(run) = drain_run {
-                        run.signal_cancel();
-                    }
-                    HandleSyncMode::Foreground {
-                        driver,
-                        drain_run: None,
-                    }
-                }
-                HandleSyncMode::Closing {
-                    pending_bg,
-                    orphan_driver,
-                } => {
-                    if let Some(run) = pending_bg {
-                        run.signal_cancel();
-                    }
-                    HandleSyncMode::Closing {
-                        pending_bg: None,
-                        orphan_driver,
-                    }
-                }
-                other => other,
-            };
-            *guard = next;
-            self.wake.notify_all();
-        }
-    }
-
-    /// Cancels and waits for any active background sync run to exit completely,
-    /// shuts down any active foreground driver outside the lock, closes
-    /// `events`, and transitions the handle permanently to `Closed`.
-    pub(crate) fn close_and_wait(&self, events: &PushEventQueue) {
-        let driver_to_shutdown = {
-            let Ok(mut guard) = self.mode.lock() else {
-                events.close();
-                return;
-            };
-            while let HandleSyncMode::Transitioning {
-                ref mut close_requested,
-            } = *guard
-            {
-                *close_requested = true;
-                if let Ok(g) = self.wake.wait(guard) {
-                    guard = g;
-                } else {
-                    events.close();
-                    return;
+                HandleSyncMode::Foreground {
+                    driver,
+                    drain_run: None,
                 }
             }
-            let (driver, pending_bg) = match std::mem::replace(&mut *guard, HandleSyncMode::Closed)
-            {
-                HandleSyncMode::Foreground { driver, drain_run } => (Some(driver), drain_run),
-                HandleSyncMode::Background { run } => (None, Some(run)),
+            HandleSyncMode::Closing {
+                pending_bg,
+                orphan_driver,
+            } => {
+                if let Some(run) = pending_bg {
+                    run.signal_cancel();
+                }
                 HandleSyncMode::Closing {
-                    pending_bg,
+                    pending_bg: None,
                     orphan_driver,
-                } => (orphan_driver, pending_bg),
-                HandleSyncMode::Idle
-                | HandleSyncMode::Closed
-                | HandleSyncMode::Transitioning { .. } => (None, None),
-            };
+                }
+            }
+            other => other,
+        };
+        guard.mode = next;
+        self.wake.notify_all();
+    }
+
+    /// Cancels and waits for any active background sync run and in-flight
+    /// `proto_call`s to exit completely, shuts down any active or orphaned
+    /// foreground driver outside the lock, closes `events`, and transitions
+    /// permanently to `Closed`.
+    pub(crate) fn close_and_wait(&self, events: &PushEventQueue) {
+        let driver_to_shutdown = {
+            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            while let HandleSyncMode::Transitioning {
+                ref mut close_requested,
+            } = guard.mode
+            {
+                *close_requested = true;
+                guard = self
+                    .wake
+                    .wait(guard)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+            let (driver, pending_bg) =
+                match std::mem::replace(&mut guard.mode, HandleSyncMode::Closed) {
+                    HandleSyncMode::Foreground { driver, drain_run } => (Some(driver), drain_run),
+                    HandleSyncMode::Background { run } => (None, Some(run)),
+                    HandleSyncMode::Closing {
+                        pending_bg,
+                        orphan_driver,
+                    } => (orphan_driver, pending_bg),
+                    HandleSyncMode::Idle
+                    | HandleSyncMode::Closed
+                    | HandleSyncMode::Transitioning { .. } => (None, None),
+                };
             if let Some(ref run) = pending_bg {
                 run.signal_cancel();
             }
-            *guard = HandleSyncMode::Closing {
+            guard.mode = HandleSyncMode::Closing {
                 pending_bg,
                 orphan_driver: None,
             };
             self.wake.notify_all();
             while matches!(
-                &*guard,
+                guard.mode,
                 HandleSyncMode::Closing {
                     pending_bg: Some(_),
                     ..
                 }
-            ) {
-                match self.wake.wait(guard) {
-                    Ok(g) => guard = g,
-                    Err(poisoned) => guard = poisoned.into_inner(),
-                }
+            ) || guard.proto_calls_active > 0
+            {
+                guard = self
+                    .wake
+                    .wait(guard)
+                    .unwrap_or_else(PoisonError::into_inner);
             }
-            *guard = HandleSyncMode::Closed;
+            guard.mode = HandleSyncMode::Closed;
             self.wake.notify_all();
             driver
         };
@@ -432,6 +438,48 @@ impl HandleSyncState {
             driver.shutdown();
         }
         events.close();
+    }
+}
+
+/// RAII guard tracking one active `proto_call` and its snapshotted foreground driver.
+pub(crate) struct ProtoCallGuard {
+    state: Arc<HandleSyncState>,
+    pub(crate) driver: Option<Arc<NativeSyncDriver>>,
+}
+
+impl Drop for ProtoCallGuard {
+    fn drop(&mut self) {
+        self.state.end_proto_call();
+    }
+}
+
+/// RAII guard owning a `Transitioning` reconfigure slot; rolls back cleanly on
+/// early return or panic if `finish` is never called.
+pub(crate) struct ReconfigureGuard {
+    state: Arc<HandleSyncState>,
+    previous: Option<Arc<NativeSyncDriver>>,
+    committed: bool,
+}
+
+impl ReconfigureGuard {
+    pub(crate) fn take_previous(&mut self) -> Option<Arc<NativeSyncDriver>> {
+        self.previous.take()
+    }
+
+    pub(crate) fn finish(
+        mut self,
+        new_driver: Option<Arc<NativeSyncDriver>>,
+    ) -> Result<(), (String, Option<Arc<NativeSyncDriver>>)> {
+        self.committed = true;
+        self.state.finish_driver_reconfigure(new_driver)
+    }
+}
+
+impl Drop for ReconfigureGuard {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.state.abort_driver_reconfigure();
+        }
     }
 }
 

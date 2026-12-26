@@ -237,6 +237,9 @@ impl NativeSyncDriver {
             return None;
         }
         let (status, stripped_bytes) = extract_and_strip_sync_status(method, response_bytes)?;
+        let workflow_status_push = (status.last_workflow_result.is_some()
+            || !status.cancelled_workflow_results.is_empty())
+        .then(|| NativePushEvent::from_sync_status(&status));
 
         let mut transport_effects = Vec::with_capacity(status.effects.len());
         let mut invalidated = BTreeSet::new();
@@ -295,6 +298,9 @@ impl NativeSyncDriver {
             self.events.push(NativePushEvent::InvalidateSlices {
                 slice_keys: invalidated.into_iter().collect(),
             });
+        }
+        if let Some(ev) = workflow_status_push {
+            self.events.push(ev);
         }
         Some(stripped_bytes)
     }

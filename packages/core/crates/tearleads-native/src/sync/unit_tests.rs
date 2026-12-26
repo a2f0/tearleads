@@ -207,7 +207,16 @@ fn push_event_queue_wakes_blocked_poller_immediately_on_close() {
     let json: serde_json::Value =
         serde_json::from_slice(&encode_poll_response_json(&events, closed)).unwrap();
     assert_eq!(json["closed"], serde_json::Value::Bool(true));
-    assert_eq!(json["events"].as_array().unwrap().len(), 0);
+
+    // Events pushed in the same epoch before close must still be drained with closed=true.
+    let q2 = PushEventQueue::new();
+    q2.push(NativePushEvent::SyncTrace {
+        message: "last-event".to_owned(),
+    });
+    q2.close();
+    let (drained, q2_closed) = q2.poll(Duration::ZERO);
+    assert!(q2_closed);
+    assert_eq!(drained.len(), 1);
 }
 
 #[test]

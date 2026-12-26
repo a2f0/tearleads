@@ -336,7 +336,7 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 }
             };
-            entry.sync_state.wait_while_transitioning();
+            let proto_guard = entry.sync_state.begin_proto_call();
             let final_resp = {
                 let Ok(mut inst) = entry.instance.lock() else {
                     write_error_json(
@@ -349,7 +349,7 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 };
                 let resp = inst.dispatch_raw(req);
-                if let Some(driver) = entry.sync_state.active_driver() {
+                if let Some(driver) = proto_guard.driver.as_ref() {
                     driver.on_proto_call_completed(req, &resp).unwrap_or(resp)
                 } else {
                     resp

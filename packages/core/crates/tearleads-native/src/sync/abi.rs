@@ -20,35 +20,28 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
         None
     };
     let entry = lookup_engine(handle)?;
-    if let Some(prev) = entry.sync_state.begin_driver_reconfigure()? {
+    let mut reconfig = entry.sync_state.begin_driver_reconfigure()?;
+    if let Some(prev) = reconfig.take_previous() {
         prev.shutdown();
     }
     let Some(shared) = initial_shared else {
         entry.events.close();
-        entry
-            .sync_state
-            .finish_driver_reconfigure(None)
-            .map_err(|(msg, _)| msg)?;
+        reconfig.finish(None).map_err(|(msg, _)| msg)?;
         return Ok(());
     };
     let weak = Arc::downgrade(&entry);
-    let driver = match NativeSyncDriver::start(weak, Arc::clone(&entry.events), shared) {
-        Ok(d) => Arc::new(d),
-        Err(msg) => {
-            entry.sync_state.abort_driver_reconfigure();
-            return Err(msg);
+    let driver = Arc::new(NativeSyncDriver::start(
+        weak,
+        Arc::clone(&entry.events),
+        shared,
+    )?);
+    reconfig.finish(Some(driver)).map_err(|(msg, orphan)| {
+        if let Some(d) = orphan {
+            d.shutdown();
         }
-    };
-    entry
-        .sync_state
-        .finish_driver_reconfigure(Some(driver))
-        .map_err(|(msg, orphan)| {
-            if let Some(d) = orphan {
-                d.shutdown();
-            }
-            entry.events.close();
-            msg
-        })
+        entry.events.close();
+        msg
+    })
 }
 
 /// Enables or disables the in-process Rust `NativeSyncDriver` on an open
