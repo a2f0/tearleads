@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  type KeyingVerificationCode,
-  KeyingVerificationError,
-} from "../core/verificationError";
+import type { KeyingVerificationCode } from "../core/verificationError";
+import { expectThrowsVerification } from "../core/verificationError.testFixtures";
 import type { PrincipalPolicyAuthorization } from "../principalPolicy/principalPolicyTypes";
 import { createContainerManifestFixture } from "./containerAccess.testFixtures";
 import type {
@@ -22,25 +20,6 @@ import {
   resolveContainerStatePathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
 } from "./containerPathAccess";
-
-function expectThrowsVerification(
-  run: () => unknown,
-  code: KeyingVerificationCode,
-  message: string,
-): void {
-  let caught: unknown;
-  try {
-    run();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(KeyingVerificationError);
-  if (!(caught instanceof KeyingVerificationError)) {
-    throw new Error("Expected KeyingVerificationError");
-  }
-  expect(caught.code).toBe(code);
-  expect(caught.message).toBe(message);
-}
 
 function expectAllResolversRefuse(
   path: readonly VerifiedContainerAccessManifest[],

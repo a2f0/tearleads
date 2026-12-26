@@ -6,11 +6,11 @@ import { requireContainerPathUserAccess } from "../containerAccess/containerPath
 import { fixtureContainerKekMaterialId } from "../containerKek/containerKekMaterial.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
 import { fixtureHash } from "../core/canonical.testFixtures";
+import type { KeyingVerificationCode } from "../core/verificationError";
 import {
-  type KeyingVerificationCode,
-  KeyingVerificationError,
-} from "../core/verificationError";
-import { expectVerificationError } from "../core/verificationError.testFixtures";
+  expectThrowsVerification,
+  expectVerificationError,
+} from "../core/verificationError.testFixtures";
 import {
   resolveContainerPathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
@@ -29,41 +29,28 @@ import {
   containerPathPlanArb,
 } from "./keyingPathArbitraries.testFixtures";
 
-function expectPathResolverCode(
-  run: () => unknown,
-  code: KeyingVerificationCode,
-): void {
-  let caught: unknown;
-  try {
-    run();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught).toBeInstanceOf(KeyingVerificationError);
-  if (!(caught instanceof KeyingVerificationError)) {
-    throw new Error("Expected KeyingVerificationError");
-  }
-  expect(caught.code).toBe(code);
-}
-
 function expectMalformedPathRefused(
   path: readonly VerifiedContainerAccessManifest[],
   userId: string,
   code: KeyingVerificationCode,
+  suffix: string,
 ): void {
-  expectPathResolverCode(
+  expectThrowsVerification(
     () => assertContainerPathIntegrity(path, "property"),
     code,
+    `property ${suffix}`,
   );
-  expectPathResolverCode(
+  expectThrowsVerification(
     () => resolveContainerPathUserAccessLevel({ path, userId }),
     code,
+    `container authorization ${suffix}`,
   );
-  expectPathResolverCode(
+  expectThrowsVerification(
     () => resolveHistoricalContainerPathUserAccessLevel({ path, userId }),
     code,
+    `historical container authorization ${suffix}`,
   );
-  expectPathResolverCode(
+  expectThrowsVerification(
     () =>
       requireContainerPathUserAccess({
         label: "property",
@@ -73,6 +60,7 @@ function expectMalformedPathRefused(
         userId,
       }),
     code,
+    `property ${suffix}`,
   );
 }
 
@@ -173,18 +161,23 @@ test("property: an authentic stale manifest cannot satisfy a requested head hash
 test("property: signed 3+ node path topology mutations fail closed while benign ancestor advancement succeeds", async () => {
   await fc.assert(
     fc.property(containerPathPlanArb, async (plan) => {
-      // Guarantee a 4-node signed path [root, child0, child1, leaf] without
-      // discarding runs so parentPath has 3 nodes and fullPath has two interior nodes.
-      const deepPlan =
-        plan.children.length >= 3
-          ? plan
-          : { ...plan, children: [...plan.children, []] };
+      // Guarantee a 5-node signed path [root, child0, child1, child2, leaf]
+      // without discarding runs so parentPath keeps child2 as the cited parent
+      // while still having two interior nodes (child0, child1) to swap/skip.
+      const extraChildren = Array.from(
+        { length: Math.max(0, 4 - plan.children.length) },
+        () => [] as const,
+      );
+      const deepPlan = {
+        ...plan,
+        children: [...plan.children, ...extraChildren],
+      };
       const fullPath = await buildContainerPath(deepPlan, "path-mutations");
-      const [root, child0, child1, leaf] = fullPath;
-      if (!root || !child0 || !child1 || !leaf) {
-        throw new Error("deep path always has four nodes");
+      const [root, child0, child1, child2, leaf] = fullPath;
+      if (!root || !child0 || !child1 || !child2 || !leaf) {
+        throw new Error("deep path always has five nodes");
       }
-      const parentPath = [root, child0, child1];
+      const parentPath = [root, child0, child1, child2];
       const userId = leaf.event.event.signerUserId;
       const pool = await signerPool();
       const creator = pool[0];
@@ -206,32 +199,41 @@ test("property: signed 3+ node path topology mutations fail closed while benign 
         resolveContainerPathUserAccessLevel({ path: fullPath, userId }),
       ).toBe("admin");
 
-      // Skipped intermediate, duplicated ancestor/parent, and swapped interior nodes
-      // all fail closed with missing_dependency.
-      const skippedIntermediate = [root, child1];
-      const duplicatedRoot = [root, root, child0, child1];
-      const duplicatedParent = [root, child0, child1, child1];
-      const ancestorAtTail = [root, child0, child1, root];
-      const swappedInterior = [root, child1, child0, leaf];
+      // Skipped intermediate, duplicated ancestor/parent, and swapped interior
+      // nodes all keep child2 last so manifest verification reaches the
+      // contiguity guard (not endpoint parent-hash mismatch).
+      const skippedIntermediate = [root, child0, child2];
+      const duplicatedRoot = [root, root, child0, child1, child2];
+      const duplicatedParent = [root, child0, child1, child2, child2];
+      const swappedInteriorParent = [root, child1, child0, child2];
+      const ancestorAtTail = [root, child0, child1, child2, root];
+      const swappedInteriorFull = [root, child1, child0, child2, leaf];
 
       for (const mutated of [
         skippedIntermediate,
         duplicatedRoot,
         duplicatedParent,
+        swappedInteriorParent,
         ancestorAtTail,
-        swappedInterior,
+        swappedInteriorFull,
       ]) {
-        expectMalformedPathRefused(mutated, userId, "missing_dependency");
+        expectMalformedPathRefused(
+          mutated,
+          userId,
+          "missing_dependency",
+          "path is not contiguous",
+        );
       }
       for (const mutatedParent of [
         skippedIntermediate,
         duplicatedRoot,
         duplicatedParent,
-        [root, child1, child0],
+        swappedInteriorParent,
       ]) {
         expectVerificationError(
           await verifyLeaf(mutatedParent),
           "missing_dependency",
+          "container.create path is not contiguous",
         );
       }
 
@@ -255,11 +257,17 @@ test("property: signed 3+ node path topology mutations fail closed while benign 
         event: foreignCreated.event,
       });
       if (!foreignVerified.ok) throw foreignVerified.error;
-      const crossOrgSplice = [foreignVerified.value, child0, child1];
-      expectMalformedPathRefused(crossOrgSplice, userId, "object_mismatch");
+      const crossOrgSplice = [foreignVerified.value, child0, child1, child2];
+      expectMalformedPathRefused(
+        crossOrgSplice,
+        userId,
+        "object_mismatch",
+        "path crosses organizations",
+      );
       expectVerificationError(
         await verifyLeaf(crossOrgSplice),
         "object_mismatch",
+        "container.create parent path belongs to another organization",
       );
 
       // Benign F1 ancestor advancement: root rekeys to a newer manifest hash
@@ -294,8 +302,8 @@ test("property: signed 3+ node path topology mutations fail closed while benign 
       expect(advancedRoot.manifestHash).not.toBe(root.manifestHash);
       expect(child0.state.parentManifestHash).toBe(root.manifestHash);
 
-      const advancedParentPath = [advancedRoot, child0, child1];
-      const advancedFullPath = [advancedRoot, child0, child1, leaf];
+      const advancedParentPath = [advancedRoot, child0, child1, child2];
+      const advancedFullPath = [advancedRoot, child0, child1, child2, leaf];
       expect((await verifyLeaf(advancedParentPath)).ok).toBe(true);
       expect(() =>
         assertContainerPathIntegrity(advancedFullPath, "property"),

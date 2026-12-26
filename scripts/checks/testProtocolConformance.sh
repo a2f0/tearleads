@@ -4,7 +4,8 @@
 # the protocol-model harness tests, the transparency proof matrices (exhaustive
 # prefix completeness against an independent root oracle plus mutation
 # negatives and fast-check properties, and the Lean model's transparency
-# vectors), the keying verifier properties (fast-check plans materialized into
+# vectors), the container path resolver fail-closed unit suite, the keying
+# verifier properties (fast-check plans materialized into
 # signed manifests, policies, and key states, each forgery paired with its
 # accepted honest twin), the validators schema, operation-registry, and OpenAPI
 # conformance suites, and the API-client transport-surface guard that keeps

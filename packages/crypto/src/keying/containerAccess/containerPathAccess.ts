@@ -126,22 +126,18 @@ function resolveContainerPathUserAccessLevelAt(input: {
 }
 
 /**
- * Resolves a user's highest effective container access level across a root-to-target
- * verified manifest path using `"current"` principal-policy membership.
+ * Resolves a user's highest effective container access level across a
+ * root-to-target verified manifest path using `"current"` principal-policy
+ * membership.
  *
  * Fails closed synchronously via {@link assertContainerPathIntegrity} (labeled
- * `"container authorization"`) before folding grants, in exact precedence order:
- * 1. Non-root start (`path[0]` has non-null parent id or hash) ->
- *    `KeyingVerificationError("missing_dependency", "container authorization path must start at a root")`.
- * 2. Per-entry cross-organization check ->
- *    `KeyingVerificationError("object_mismatch", "container authorization path crosses organizations")`.
- * 3. Per-entry duplicate container id, cycle, or parent-id gap ->
- *    `KeyingVerificationError("missing_dependency", "container authorization path is not contiguous")`.
- *
- * Returns `null` for an empty path or when no grant reaches `userId`. Accepts
- * honest ancestor advancement (F1) where a descendant cites an older ancestor
- * manifest hash. Unlike {@link resolveContainerStatePathUserAccessLevel}, this
- * function enforces path topology and throws on malformed paths.
+ * `"container authorization"`) before folding grants; see that helper for the
+ * exact check precedence (`missing_dependency` on non-root start, then
+ * per-entry `object_mismatch` before `missing_dependency`). Returns `null` for
+ * an empty path or when no grant reaches `userId`, and accepts honest F1
+ * ancestor advancement. Contrast with
+ * {@link resolveContainerStatePathUserAccessLevel}, which skips path topology
+ * validation over already-trusted states.
  *
  * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`
  *   or `object_mismatch`) when `input.path` fails topology validation.
@@ -160,21 +156,16 @@ export function resolveContainerPathUserAccessLevel(
 }
 
 /**
- * Resolves a user's highest effective container access level across a root-to-target
- * verified manifest path using `"referenced"` (historical) principal-policy
- * membership at the principal heads each manifest cites.
+ * Resolves a user's highest effective container access level across a
+ * root-to-target verified manifest path using `"referenced"` (historical)
+ * principal-policy membership at the principal heads each manifest cites.
  *
  * Fails closed synchronously via {@link assertContainerPathIntegrity} (labeled
- * `"historical container authorization"`) before folding grants, with the same
- * check precedence as {@link resolveContainerPathUserAccessLevel}:
- * 1. Non-root start -> `missing_dependency` (`"historical container authorization path must start at a root"`).
- * 2. Per-entry cross-organization -> `object_mismatch` (`"historical container authorization path crosses organizations"`).
- * 3. Per-entry duplicate/cycle/non-contiguous parent -> `missing_dependency` (`"historical container authorization path is not contiguous"`).
- *
- * Returns `null` for an empty path or when no historical grant reaches `userId`.
- * Accepts honest F1 ancestor advancement. Contrast with
- * {@link resolveContainerStatePathUserAccessLevel}, which folds already-trusted
- * states without validating path topology.
+ * `"historical container authorization"`) before folding grants; see that
+ * helper for the exact check precedence. Returns `null` for an empty path or
+ * when no historical grant reaches `userId`, and accepts honest F1 ancestor
+ * advancement. Contrast with {@link resolveContainerStatePathUserAccessLevel},
+ * which skips path topology validation over already-trusted states.
  *
  * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`
  *   or `object_mismatch`) when `input.path` fails topology validation.
@@ -204,16 +195,14 @@ export function resolveHistoricalContainerPathUserAccessLevel(
  * Throws {@link KeyingVerificationError} synchronously in exact precedence order:
  * 1. Missing or empty path -> `KeyingVerificationError("missing_dependency",
  *    "${input.label} path is required")`.
- * 2. Path topology via {@link assertContainerPathIntegrity} (`input.label`):
- *    - non-root start -> `missing_dependency` (`"${input.label} path must start at a root"`),
- *    - per-entry cross-organization -> `object_mismatch` (`"${input.label} path crosses organizations"`),
- *    - per-entry duplicate/cycle/non-contiguous parent -> `missing_dependency` (`"${input.label} path is not contiguous"`).
+ * 2. Path topology via {@link assertContainerPathIntegrity} (`input.label`;
+ *    see that helper for root, cross-organization, and contiguity precedence).
  * 3. Insufficient effective access (`null` or rank below `minimumAccessLevel`) ->
  *    `KeyingVerificationError("unauthorized", "${input.label} signer lacks ${input.minimumAccessLevel} access")`.
  *
- * Contrast with {@link resolveContainerStatePathUserAccessLevel}, which performs
- * a pure grant fold over already-trusted states without requiring a path,
- * checking topology, or throwing on insufficient access.
+ * Contrast with {@link resolveContainerStatePathUserAccessLevel}, which folds
+ * already-trusted states without requiring a path, checking topology, or
+ * throwing on insufficient access.
  *
  * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`,
  *   `object_mismatch`, or `unauthorized`).
