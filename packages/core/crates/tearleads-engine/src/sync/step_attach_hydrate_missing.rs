@@ -11,7 +11,7 @@ use crate::crdt::document_shape::list_document_attachments;
 use super::SyncError;
 use super::attachments::{
     BlobAttachmentSummaryWire, DocumentAttachmentSlotIntent, holds_every_attachment,
-    missing_blob_binding_key,
+    missing_blob_binding_key, rejected_binding_key,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps};
 use super::tail_settlement::reconstruct_document_from_storage;
@@ -77,6 +77,38 @@ pub(super) fn reject_missing_blob_binding<P: StepPorts>(
     let key = missing_blob_binding_key(&slot.slot_id, &binding.binding_id, &slot.content_sha256);
     let _ = deps.exec.rejected_served_bindings_mut().insert(key);
     missing_message.get_or_insert_with(|| err.to_string());
+}
+
+/// Settles a slot whose download exceeded local hydration limits. Returns
+/// `true` when the failure is permanent (and any lost-file marker should be
+/// remembered), or `false` when a retryable signed-URL error was deferred.
+pub(super) fn settle_oversized_slot_download<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    slot: &DocumentAttachmentSlotIntent,
+    binding: &BlobAttachmentSummaryWire,
+    fallback_err: Option<SyncError>,
+    missing_message: &mut Option<String>,
+    deferred_error: &mut Option<SyncError>,
+) -> bool {
+    match fallback_err {
+        Some(err)
+            if err.is_transient_failure()
+                || matches!(err, SyncError::HttpStatus(ref h) if h.status == 403) =>
+        {
+            let _ = deferred_error.get_or_insert(err);
+            false
+        }
+        Some(err) if matches!(err, SyncError::HttpStatus(ref h) if h.status == 404) => {
+            reject_missing_blob_binding(deps, slot, binding, missing_message, &err);
+            true
+        }
+        _ => {
+            let key =
+                rejected_binding_key(&slot.slot_id, &binding.binding_id, &slot.content_sha256);
+            let _ = deps.exec.rejected_served_bindings_mut().insert(key);
+            true
+        }
+    }
 }
 
 pub(super) fn clear_blob_bytes_missing_if_set<P: StepPorts>(

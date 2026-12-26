@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
+use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::documents::{
     BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE,
@@ -167,11 +168,19 @@ fn note_failure(world: &mut World) -> DocumentSyncFailure {
         .sync_failure
 }
 
-fn missing_409_resp() -> tearleads_client::ports::HttpResponse {
+fn missing_409_resp() -> HttpResponse {
     sec_json_resp(
         409,
         &json!({ "code": BLOB_BYTES_MISSING_REFUSAL_CODE, "error": "Blob bytes not found" }),
     )
+}
+
+fn assert_repeat_pass_skips_missing(world: &mut World, listing: HttpResponse) {
+    assert_eq!(
+        world.download_pass("a", &[listing]),
+        ["/documents/doc-a/attachments"]
+    );
+    assert!(note_failure(world).is_blob_bytes_missing());
 }
 
 fn assert_only_ok_hydrated(world: &mut World) {
@@ -230,13 +239,7 @@ fn missing_blob_bytes_skips_broken_slot_hydrates_sibling_and_clears_on_replaceme
     );
     assert_eq!(asked.len(), 5, "{asked:?}");
     assert_only_ok_hydrated(&mut world);
-
-    // A repeat pass skips the rejected binding without clearing the refusal.
-    assert_eq!(
-        world.download_pass("a", &[listing]),
-        ["/documents/doc-a/attachments"]
-    );
-    assert!(note_failure(&mut world).is_blob_bytes_missing());
+    assert_repeat_pass_skips_missing(&mut world, listing);
 
     rebind_lost_slot_and_assert_cleared(
         &mut world,
@@ -245,10 +248,7 @@ fn missing_blob_bytes_skips_broken_slot_hydrates_sibling_and_clears_on_replaceme
     );
 }
 
-#[test]
-fn missing_blob_bytes_does_not_overwrite_write_access_denied() {
-    let mut world = World::new(0x3c);
-    world.note("a", SHARED);
+fn seed_write_access_denied(world: &mut World) {
     let denied = DocumentSyncFailure::Failed {
         code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
         message: "revoked".to_owned(),
@@ -262,6 +262,13 @@ fn missing_blob_bytes_does_not_overwrite_write_access_denied() {
         "2026-01-01T00:00:00Z",
     )
     .unwrap();
+}
+
+#[test]
+fn missing_blob_bytes_does_not_overwrite_write_access_denied() {
+    let mut world = World::new(0x3c);
+    world.note("a", SHARED);
+    seed_write_access_denied(&mut world);
     let mut served = world.served("a", SHARED_BLOB, SHARED);
     served[2] = missing_409_resp();
     world.download_pass("a", &served);
@@ -330,27 +337,39 @@ fn missing_blob_clears_when_repaired_even_with_oversized_sibling() {
     );
 }
 
-#[test]
-fn transient_signed_url_error_on_large_blob_hydrates_sibling_and_retries() {
-    let mut world = World::new(0x3f);
-    let big = vec![b'y'; 2048];
+fn setup_large_signed_url_world(
+    seed: u8,
+    fill: u8,
+    big_blob: &str,
+) -> (World, Vec<u8>, [HttpResponse; 5]) {
+    let mut world = World::new(seed);
+    let big = vec![fill; 2048];
     world.note_slots("a", &[("slot-big", &big), ("slot-ok", NEWER)]);
     // Exceeds WASM unranged API fallback cap, but permitted via signed URL.
     world.download_limits.unranged_byte_cap = Some(1024);
-
-    let big_blob = "44444444-4444-4444-8444-4444444444df";
     let (big_sum, big_desc_raw, big_bytes) =
         world.served_slot("a", "slot-big", "bind-big-1", big_blob, &big);
     let mut big_desc_val: serde_json::Value = serde_json::from_slice(&big_desc_raw.body).unwrap();
     big_desc_val["source"] = json!({
         "kind": "signed-url",
-        "url": "https://r2.example.test/signed/big",
+        "url": format!("https://r2.example.test/signed/{big_blob}"),
         "expiresAt": "2026-01-01T00:05:00.000Z"
     });
     let big_desc = sec_json_resp(200, &big_desc_val);
     let (ok_sum, ok_desc, ok_bytes) =
         world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
     let listing = sec_json_resp(200, &json!([big_sum, ok_sum]));
+    (
+        world,
+        big,
+        [listing, big_desc, big_bytes, ok_desc, ok_bytes],
+    )
+}
+
+#[test]
+fn transient_signed_url_error_on_large_blob_hydrates_sibling_and_retries() {
+    let (mut world, big, [listing, big_desc, big_bytes, ok_desc, ok_bytes]) =
+        setup_large_signed_url_world(0x3f, b'y', "44444444-4444-4444-8444-4444444444df");
     let r2_503 = sec_json_resp(503, &json!({ "error": "temporary outage" }));
 
     // Pass 1: signed URL 503s -> oversized API fallback defers the 503 instead
@@ -386,6 +405,68 @@ fn transient_signed_url_error_on_large_blob_hydrates_sibling_and_retries() {
 }
 
 #[test]
+fn signed_url_404_on_large_blob_records_missing_without_retrying() {
+    let (mut world, _big, [listing, big_desc, _big_bytes, ok_desc, ok_bytes]) =
+        setup_large_signed_url_world(0x40, b'z', "44444444-4444-4444-8444-4444444444e0");
+    let r2_404 = sec_json_resp(404, &json!({ "error": "NoSuchKey" }));
+
+    let asked = world.download_pass("a", &[listing.clone(), big_desc, r2_404, ok_desc, ok_bytes]);
+    assert_eq!(asked.len(), 5, "{asked:?}");
+    assert_only_ok_hydrated(&mut world);
+    // Repeat pass skips the 404 signed-URL binding instead of retrying endlessly.
+    assert_repeat_pass_skips_missing(&mut world, listing);
+}
+
+#[test]
+fn attachment_machine_transitions_write_access_denied_to_blob_bytes_missing_in_one_pass() {
+    let mut world = World::new(0x41);
+    world.note("a", SHARED);
+    seed_write_access_denied(&mut world);
+    let mut proj = world.projection("a");
+    let kek_id = proj["authorizingContainerPaths"][0]["path"][0]["state"]["containerKeyEpochId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    proj["authorizingContainerPaths"][0]["path"][0]["state"]["containerKeyEpoch"] = json!(1);
+    proj["documentKekTargets"]["targets"] = json!([{
+        "containerId": "ctr-1",
+        "containerManifestHash": "b".repeat(64),
+        "containerKeyEpochId": kek_id,
+        "containerKeyEpoch": 1,
+    }]);
+    world
+        .exec
+        .insert_verified_doc_projection("doc-a".to_owned(), proj);
+    let mut served = world.served("a", SHARED_BLOB, SHARED);
+    served[2] = missing_409_resp();
+
+    let mut machine = crate::sync::step_attach::AttachmentSyncStepMachine::new("loc-a", "doc-a");
+    let mut held = crate::sync::projections_citations::HeldProjectionCitations::default();
+    let mut deps = super::sec_deps(
+        &mut world.exec,
+        &mut world.db,
+        Some(&mut world.blobs),
+        &mut world.rng,
+        &mut held,
+    );
+    let (mut incoming, mut idx) = (None, 0usize);
+    loop {
+        match machine.step(&mut deps, incoming.take()).unwrap() {
+            crate::sync::step_http::SyncStepProgress::Done(()) => break,
+            crate::sync::step_http::SyncStepProgress::NeedHttp(req) => {
+                let resp = served
+                    .get(idx)
+                    .unwrap_or_else(|| panic!("unexpected request: {}", req.url));
+                idx += 1;
+                incoming = Some(Ok(resp.clone()));
+            }
+        }
+    }
+    assert_eq!(idx, 3);
+    assert!(note_failure(&mut world).is_blob_bytes_missing());
+}
+
+#[test]
 fn missing_blob_bytes_is_not_retried_by_retry_lost_files_and_heals_on_new_session() {
     let mut world = World::new(0x3d);
     world.note("a", SHARED);
@@ -398,11 +479,7 @@ fn missing_blob_bytes_is_not_retried_by_retry_lost_files_and_heals_on_new_sessio
     // Page-triggered attachment sync calls `retry_lost_files`; it must not
     // cause a 409 retry storm against the missing binding.
     world.exec.retry_lost_files("loc-a");
-    assert_eq!(
-        world.download_pass("a", &served[..1]),
-        ["/documents/doc-a/attachments"]
-    );
-    assert!(note_failure(&mut world).is_blob_bytes_missing());
+    assert_repeat_pass_skips_missing(&mut world, served[0].clone());
 
     // A fresh session (e.g. after an operator restores the object store
     // in-place) retries once and clears `blob_bytes_missing`.

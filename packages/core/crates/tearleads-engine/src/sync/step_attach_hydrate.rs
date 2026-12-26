@@ -9,8 +9,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent, HeldSlots,
-    list_held_slots, parse_document_attachments_list, parse_download_descriptor,
-    rejected_binding_key, slots_to_hydrate,
+    list_held_slots, parse_document_attachments_list, parse_download_descriptor, slots_to_hydrate,
 };
 use super::executor::projection_org_id;
 use super::executor_peer_collect::collect_missing_attachment_signer_users;
@@ -22,7 +21,7 @@ use super::step_attach_hydrate_download::{
 };
 use super::step_attach_hydrate_missing::{
     MissingHydrateSlots, is_blob_bytes_missing_error, load_missing_hydrate_slots,
-    reconcile_missing_blob_failure, reject_missing_blob_binding,
+    reconcile_missing_blob_failure, reject_missing_blob_binding, settle_oversized_slot_download,
 };
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -451,18 +450,17 @@ impl HydrateAttachmentsStep {
         let (req, mode) = match start_blob_download(deps, self.limits, &slot, &binding, &desc) {
             Ok(started) => started,
             Err(SyncError::BlobExceedsHydrationLimit(_)) => {
-                if let Some(err) = fallback_err {
-                    // Keep unrejected so the lane retries a fresh signed URL after hydrating siblings.
-                    let _ = self.deferred_fallback_error.get_or_insert(err);
-                } else {
-                    // Skip oversized slot so later slots hydrate without starving.
-                    let key = rejected_binding_key(
-                        &slot.slot_id,
-                        &binding.binding_id,
-                        &slot.content_sha256,
-                    );
-                    let _ = deps.exec.rejected_served_bindings_mut().insert(key);
+                if settle_oversized_slot_download(
+                    deps,
+                    &slot,
+                    &binding,
+                    fallback_err,
+                    &mut self.missing_blob_bytes_message,
+                    &mut self.deferred_fallback_error,
+                ) {
                     self.remember_lost_file(deps);
+                } else {
+                    self.fetching_lost = None;
                 }
                 self.phase = HydratePhase::DriveSlots(state);
                 return Ok(None);

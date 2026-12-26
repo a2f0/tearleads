@@ -312,12 +312,20 @@ function buildSyncProblemActions(
   saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
 ): ReadonlyArray<DocumentBannerActionId> {
   const code = input.syncState.refusalCode;
-  const canRetry = code === null || !isNonRetryableRefusal(code);
+  const isBlobBytesMissing = code === "blob_bytes_missing";
+  const hasPendingWrites =
+    input.syncState.pendingUpdateCount > 0 ||
+    input.syncState.pendingAttachmentCount > 0 ||
+    input.hasPendingMove;
+  const canRetry =
+    code === null ||
+    !isNonRetryableRefusal(code) ||
+    (isBlobBytesMissing && hasPendingWrites);
   return [
     ...(canRetry ? (["retry-sync"] as const) : []),
     ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
     ...saveCopyActions,
-    ...(input.hasDiscardableLocalEdits
+    ...(input.hasDiscardableLocalEdits && !isBlobBytesMissing
       ? (["discard-local-edits"] as const)
       : []),
     "inspect-outgoing",

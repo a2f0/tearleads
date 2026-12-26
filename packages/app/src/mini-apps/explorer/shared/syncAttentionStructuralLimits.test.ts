@@ -106,7 +106,6 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
   test.each([
     ["path_too_deep", EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep],
     ["carried_rekey_limit_reached", EXPECTED_CARRIED_REKEY_COPY],
-    ["blob_bytes_missing", EXPLORER_LABELS.writeQueueRefusalBlobBytesMissing],
   ] as const)(
     "hides retry-sync in document attention banners for %s regardless of category",
     (refusalCode, expectedDescription) => {
@@ -133,6 +132,48 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
       }
     },
   );
+
+  test("blob_bytes_missing omits discard-local-edits and keeps retry-sync only while writes are pending", () => {
+    const emptyQueueBanner = resolveDocumentAttentionBanner({
+      canMove: true,
+      canSaveCopy: true,
+      hasDiscardableLocalEdits: true,
+      hasPendingMove: false,
+      inTrash: false,
+      isDetachedOrganization: false,
+      isOrphaned: false,
+      syncState: {
+        ...syncedContainerDocumentObjectSyncState,
+        category: "sync-problem",
+        refusalCode: "blob_bytes_missing",
+        status: "blocked",
+      },
+    });
+    expect(emptyQueueBanner?.actions).not.toContain("retry-sync");
+    expect(emptyQueueBanner?.actions).not.toContain("discard-local-edits");
+    expect(emptyQueueBanner?.description).toBe(
+      EXPLORER_LABELS.writeQueueRefusalBlobBytesMissing,
+    );
+
+    const pendingEditBanner = resolveDocumentAttentionBanner({
+      canMove: true,
+      canSaveCopy: true,
+      hasDiscardableLocalEdits: true,
+      hasPendingMove: false,
+      inTrash: false,
+      isDetachedOrganization: false,
+      isOrphaned: false,
+      syncState: {
+        ...syncedContainerDocumentObjectSyncState,
+        category: "sync-problem",
+        pendingUpdateCount: 1,
+        refusalCode: "blob_bytes_missing",
+        status: "blocked",
+      },
+    });
+    expect(pendingEditBanner?.actions).toContain("retry-sync");
+    expect(pendingEditBanner?.actions).not.toContain("discard-local-edits");
+  });
 
   test("Outgoing detail prefers plain-English primaryRefusalCode over raw errors and lower-priority earlier ops", () => {
     const rawLimitErr =
