@@ -58,9 +58,11 @@ lazily unwraps pre-existing `"browser-indexeddb"` manifests (plain or
 PIN-locked), atomically re-wraps them onto the OS keystore, and deletes the
 superseded IndexedDB raw-bytes key; fresh installs never open the legacy
 IndexedDB wrapping-key store. On Linux, Electrobun pins its resolved keystore
-mode (`os-keychain` vs headless `browser-indexeddb`) across boots until a
-device reset. Legacy `"webview"`-pinned Capacitor installs (and WKWebView-only
-shells lacking a native keystore bridge) retain
+mode (`os-keychain` vs headless `browser-indexeddb` using non-extractable
+Chromium CEF `CryptoKey`s) across boots until a device reset. Native Capacitor
+iOS and Android boots require the native OS keystore and fail closed without
+falling back to `raw-bytes` in WebView IndexedDB. Standalone WKWebView-only
+shells lacking a native keystore bridge retain
 [`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts)
 and `localKeyringKeyMaterialStorage: "raw-bytes"` so WebKit never throws
 `DataCloneError` on non-extractable `CryptoKey` writes. Raw-byte storage is

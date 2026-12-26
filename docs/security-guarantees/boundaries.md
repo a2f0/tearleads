@@ -122,8 +122,10 @@ transparency log.
 
 A server can name false keys for somebody whom a client has not met. The client
 accepts some identities on first sight. It checks the others against what people
-and organizations have signed, or against an identity link that the user got from
-the person. A wrong identity that is pinned already is never replaced.
+and organizations have signed, or against an identity link that the user got
+from the person. An observed pin is scoped to its organization and is never
+replaced by another observed answer, though a verified identity link supersedes
+it; a verified pin is never replaced.
 [First-contact keys](./first-contact-keys.md) lists each check and its limits.
 
 ### Projection Rows Are Not A Security Boundary
