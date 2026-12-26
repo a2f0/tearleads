@@ -9,11 +9,11 @@ import {
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
+import { buildBind, stageBlob } from "../../../test/helpers/blobAttachmentKit";
 import {
-  blobAttachmentTestRuntime,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+  bindAttachmentForSession,
+  postAuthedRouteJson,
+} from "../../../test/helpers/blobs/bindTestFixtures";
 import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
@@ -28,19 +28,7 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
-import { routeApp } from "../../routeApp";
-import { BlobMutationError, bindBlobAttachment } from "./blobMutations";
-
-function postAs(token: string, path: string, body: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
+import { BlobMutationError } from "./blobMutations";
 
 /** An owner's root and a child container the owner shares with a writer. */
 async function organizationWithSharedChild() {
@@ -51,7 +39,7 @@ async function organizationWithSharedChild() {
     await authenticate(user);
   }
   const root = await bootstrapRoot(owner);
-  const created = await postAs(
+  const created = await postAuthedRouteJson(
     owner.token,
     "/containers/with-metadata-document",
     await withMetadataDocumentForCreate({
@@ -68,7 +56,7 @@ async function organizationWithSharedChild() {
   );
   const child = createdBody.container;
   const childManifest = await accessManifestFromContainerResponse(child);
-  const granted = await postAs(
+  const granted = await postAuthedRouteJson(
     owner.token,
     `/containers/${child.containerId}/share`,
     await buildContainerGrantRequest({
@@ -149,10 +137,10 @@ test("a member without write access learns nothing about a document's updates", 
     signer: org.writer,
   });
 
-  const refusal = await bindBlobAttachment(blobAttachmentTestRuntime, {
+  const refusal = await bindAttachmentForSession(
+    org.writer,
     blobId,
-    fingerprint: org.writer.fingerprint,
-    request: {
+    {
       ...request,
       body,
       // Key targets naming the document and the container it is linked to.
@@ -168,9 +156,8 @@ test("a member without write access learns nothing about a document's updates", 
       documentVersionVector: emptyVersionVector(),
       event: event as unknown as Record<string, unknown>,
     },
-    sessionId: "bind-document-version-authority-test",
-    userId: org.writer.userId,
-  }).catch((error: unknown) => error);
+    "bind-document-version-authority-test",
+  ).catch((error: unknown) => error);
 
   // Verifying the signed bind's authorizing path refuses it before anything
   // reads the document's updates, so the refusal never names a newer

@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { blobStages, organizationBilling } from "@tearleads/api-shared/schema";
+import { organizationBilling } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import { declaredFirstPart } from "../../../test/helpers/blobStageParts";
+import {
+  listOrganizationStages,
+  wrapRuntimeAbortTracking,
+} from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { probeTransactions } from "../../../test/helpers/transactionProgress";
 import { initiateMultipartBlobStage } from "./multipartStage";
@@ -15,28 +19,16 @@ const metadata = {
   sha256: "encrypted-sha256",
 };
 
-function stages(organizationId: string) {
-  return db
-    .select()
-    .from(blobStages)
-    .where(eq(blobStages.organizationId, organizationId));
-}
-
 postgresTest(
   "staging refuses a foreign member before creating an upload",
   async () => {
     const owner = await createBlobStageOwner();
     const foreign = await createBlobStageOwner();
     const runtime = createServiceTestRuntime();
-    const store = runtime.blobObjectStore;
-    let uploads = 0;
-    runtime.blobObjectStore = {
-      ...store,
-      createMultipartUpload: async (input) => {
-        uploads += 1;
-        return store.createMultipartUpload(input);
-      },
-    };
+    const tracking = wrapRuntimeAbortTracking(runtime, {
+      abortFails: false,
+      onCreateMultipartUpload: async () => {},
+    });
     await expect(
       initiateMultipartBlobStage(runtime, {
         ...owner,
@@ -47,8 +39,8 @@ postgresTest(
       status: 403,
       message: "Organization access denied",
     });
-    expect(uploads).toBe(0);
-    expect(await stages(owner.organizationId)).toEqual([]);
+    expect(tracking.getUploads()).toBe(0);
+    expect(await listOrganizationStages(owner.organizationId)).toEqual([]);
   },
 );
 
@@ -58,37 +50,26 @@ for (const abortFails of [false, true]) {
     async () => {
       const owner = await createBlobStageOwner();
       const runtime = createServiceTestRuntime();
-      const store = runtime.blobObjectStore;
-      let uploads = 0;
-      let aborts = 0;
-      runtime.blobObjectStore = {
-        ...store,
-        createMultipartUpload: async (input) => {
-          const upload = await store.createMultipartUpload(input);
-          uploads += 1;
+      const tracking = wrapRuntimeAbortTracking(runtime, {
+        abortFails,
+        onCreateMultipartUpload: async () => {
           await db
             .update(organizationBilling)
             .set({ status: "deleting" })
             .where(
               eq(organizationBilling.organizationId, owner.organizationId),
             );
-          return upload;
         },
-        abortMultipartUpload: async (input) => {
-          aborts += 1;
-          if (abortFails) throw new Error("abort unavailable");
-          return store.abortMultipartUpload(input);
-        },
-      };
+      });
       await expect(
         initiateMultipartBlobStage(runtime, { ...owner, ...metadata }),
       ).rejects.toMatchObject({
         status: 409,
         message: "Organization is being purged",
       });
-      expect(uploads).toBe(1);
-      expect(aborts).toBe(1);
-      expect(await stages(owner.organizationId)).toEqual([]);
+      expect(tracking.getUploads()).toBe(1);
+      expect(tracking.getAborts()).toBe(1);
+      expect(await listOrganizationStages(owner.organizationId)).toEqual([]);
     },
   );
 
@@ -107,23 +88,14 @@ for (const abortFails of [false, true]) {
         },
       });
       const runtime = createServiceTestRuntime(observed.database);
-      const store = runtime.blobObjectStore;
-      let aborts = 0;
-      runtime.blobObjectStore = {
-        ...store,
-        abortMultipartUpload: async (input) => {
-          aborts += 1;
-          if (abortFails) throw new Error("abort unavailable");
-          return store.abortMultipartUpload(input);
-        },
-      };
+      const tracking = wrapRuntimeAbortTracking(runtime, { abortFails });
       await expect(
         initiateMultipartBlobStage(runtime, { ...owner, ...metadata }),
       ).rejects.toBe(failure);
       expect(inserts).toBe(1);
       expect(observed.finished()).toBe(true);
-      expect(aborts).toBe(1);
-      expect(await stages(owner.organizationId)).toEqual([]);
+      expect(tracking.getAborts()).toBe(1);
+      expect(await listOrganizationStages(owner.organizationId)).toEqual([]);
     },
   );
 }

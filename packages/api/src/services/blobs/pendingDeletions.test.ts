@@ -1,13 +1,12 @@
 import { expect, test } from "bun:test";
-import { createDefaultManagedApiDatabase } from "@tearleads/api-shared/postgres";
 import {
   attachmentBindings,
   blobAuditObjects,
   blobs,
 } from "@tearleads/api-shared/schema";
 import { eq, sql } from "drizzle-orm";
+import { withMigratedMemoryDatabase } from "../../../test/helpers/blobs/maintenanceFixtures";
 import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
-import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { wallClockNowExpression } from "../../utils/postgresSql";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";
 import {
@@ -20,11 +19,7 @@ import { listRootPendingBlobDeletions } from "./pendingDeletions";
 const GRACE = DEFAULT_BLOB_GC_GRACE_PERIOD_MS;
 
 test("queue follows grace, reclamation and durable physical deletion without exposing storage metadata", async () => {
-  const managed = createDefaultManagedApiDatabase({ API_DATABASE: "memory" });
-  try {
-    await managed.migrate();
-    const db = managed.db;
-    const runtime = createServiceTestRuntime(db);
+  await withMigratedMemoryDatabase(async ({ db, runtime }) => {
     const organizationId = crypto.randomUUID();
     const recent = await seedPendingBlobDeletion(db, organizationId);
     const old = await seedPendingBlobDeletion(db, organizationId, {
@@ -98,17 +93,11 @@ test("queue follows grace, reclamation and durable physical deletion without exp
         await listRootPendingBlobDeletions(runtime, { organizationId })
       ).blobs.map((row) => row.blobId),
     ).toEqual([recent.blobId]);
-  } finally {
-    await managed.close();
-  }
+  });
 });
 
 test("active bindings, revived rows, physically deleted records and missing physical work are omitted", async () => {
-  const managed = createDefaultManagedApiDatabase({ API_DATABASE: "memory" });
-  try {
-    await managed.migrate();
-    const db = managed.db;
-    const runtime = createServiceTestRuntime(db);
+  await withMigratedMemoryDatabase(async ({ db, runtime }) => {
     const organizationId = crypto.randomUUID();
     const active = await seedPendingBlobDeletion(db, organizationId, {
       ageMs: 2 * GRACE,
@@ -179,7 +168,5 @@ test("active bindings, revived rows, physically deleted records and missing phys
       (await listRootPendingBlobDeletions(runtime, { organizationId })).blobs[0]
         ?.status,
     ).toBe("eligible");
-  } finally {
-    await managed.close();
-  }
+  });
 });

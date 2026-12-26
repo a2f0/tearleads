@@ -1,49 +1,30 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { documentUpdates } from "@tearleads/api-shared/schema";
 import { mergeVersionVectors } from "@tearleads/loro";
-import type { TestUser } from "@tearleads/test-utils";
-import type { BlobAttachmentBindRequest } from "@tearleads/validators/request";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
 import {
   boundBlobIds,
   commitOtherDeviceUpdate,
   documentWithRoot,
   stagedBind,
 } from "../../../test/helpers/attachmentDocumentVersionKit";
+import { bindForTest } from "../../../test/helpers/blobAttachmentKit";
 import {
-  bindForTest,
-  blobAttachmentTestRuntime,
-} from "../../../test/helpers/blobAttachmentKit";
+  bindAttachmentForSession,
+  loadDocumentBindingsAndUpdates,
+  postAuthedRouteJson,
+} from "../../../test/helpers/blobs/bindTestFixtures";
 import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
 import {
   createFirstUpdateSyncRequest,
   createSignedDocumentSyncRequest,
 } from "../../../test/helpers/documentUpdateRequests";
-import { routeApp } from "../../routeApp";
-import { bindBlobAttachment } from "./blobMutations";
 
-function bind(
-  owner: TestUser,
-  blobId: string,
-  request: BlobAttachmentBindRequest,
-) {
-  return bindBlobAttachment(blobAttachmentTestRuntime, {
-    blobId,
-    fingerprint: owner.fingerprint,
-    request,
-    sessionId: "bind-document-version-test",
-    userId: owner.userId,
-  });
-}
+const SESSION_ID = "bind-document-version-test";
 
 async function committedUpdateIds(documentId: string): Promise<string[]> {
-  const rows = await db
-    .select({ id: documentUpdates.id })
-    .from(documentUpdates)
-    .where(eq(documentUpdates.documentId, documentId));
-  return rows.map((row) => row.id).sort();
+  return [
+    ...(await loadDocumentBindingsAndUpdates(documentId)).updateIds,
+  ].sort();
 }
 
 test("an edit committed after the uploader's check refuses the bind until it pulls", async () => {
@@ -53,7 +34,9 @@ test("an edit committed after the uploader's check refuses the bind until it pul
   // Another device edits after the uploader checked the slot.
   await commitOtherDeviceUpdate(fixture);
 
-  await expect(bind(fixture.owner, blobId, request)).rejects.toMatchObject({
+  await expect(
+    bindAttachmentForSession(fixture.owner, blobId, request, SESSION_ID),
+  ).rejects.toMatchObject({
     code: BLOB_MUTATION_ERROR_CODES.attachmentDocumentChanged,
     status: 409,
   });
@@ -61,12 +44,17 @@ test("an edit committed after the uploader's check refuses the bind until it pul
 
   // After pulling and checking the slot again, the same signed bind and its
   // kept stage commit against the newer version.
-  await bind(fixture.owner, blobId, {
-    ...request,
-    documentVersionVector: await committedDocumentVersionVector(
-      fixture.document.id,
-    ),
-  });
+  await bindAttachmentForSession(
+    fixture.owner,
+    blobId,
+    {
+      ...request,
+      documentVersionVector: await committedDocumentVersionVector(
+        fixture.document.id,
+      ),
+    },
+    SESSION_ID,
+  );
   expect(await boundBlobIds(fixture.document.id)).toEqual([blobId]);
 }, 20_000);
 
@@ -80,7 +68,12 @@ test("a refused bind commits neither its binding nor the update it carries", asy
   // A carried update takes the document head for update; the version check
   // still refuses under it, and the carried update rolls back with the bind.
   await expect(
-    bind(fixture.owner, blobId, { ...request, documentSync: carried.request }),
+    bindAttachmentForSession(
+      fixture.owner,
+      blobId,
+      { ...request, documentSync: carried.request },
+      SESSION_ID,
+    ),
   ).rejects.toMatchObject({
     code: BLOB_MUTATION_ERROR_CODES.attachmentDocumentChanged,
     status: 409,
@@ -112,13 +105,18 @@ test("a version ahead of the server, with the uploader's unsent ops, binds", asy
   const localVersion = unsent.outgoingUpdates[0]?.partialEndVersionVector;
   if (!localVersion) throw new Error("Expected a local update version");
 
-  await bind(fixture.owner, blobId, {
-    ...request,
-    documentVersionVector: mergeVersionVectors([
-      await committedDocumentVersionVector(fixture.document.id),
-      localVersion,
-    ]),
-  });
+  await bindAttachmentForSession(
+    fixture.owner,
+    blobId,
+    {
+      ...request,
+      documentVersionVector: mergeVersionVectors([
+        await committedDocumentVersionVector(fixture.document.id),
+        localVersion,
+      ]),
+    },
+    SESSION_ID,
+  );
   expect(await boundBlobIds(fixture.document.id)).toEqual([blobId]);
 }, 20_000);
 
@@ -127,10 +125,12 @@ test("a malformed document version is a client error", async () => {
   const { blobId, request } = await stagedBind(fixture);
 
   await expect(
-    bind(fixture.owner, blobId, {
-      ...request,
-      documentVersionVector: "not a version vector",
-    }),
+    bindAttachmentForSession(
+      fixture.owner,
+      blobId,
+      { ...request, documentVersionVector: "not a version vector" },
+      SESSION_ID,
+    ),
   ).rejects.toMatchObject({ status: 400 });
   expect(await boundBlobIds(fixture.document.id)).toEqual([]);
 }, 20_000);
@@ -140,16 +140,10 @@ test("a bind without a document version is refused", async () => {
   const { blobId, request } = await stagedBind(fixture);
   const { documentVersionVector: _omitted, ...withoutVersion } = request;
 
-  const response = await routeApp.request(
+  const response = await postAuthedRouteJson(
+    fixture.owner.token,
     `/blobs/${blobId}/attachment-bindings`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${fixture.owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(withoutVersion),
-    },
+    withoutVersion,
   );
   expect(response.status).toBe(400);
   expect(await boundBlobIds(fixture.document.id)).toEqual([]);

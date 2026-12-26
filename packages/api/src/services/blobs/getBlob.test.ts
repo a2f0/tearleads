@@ -1,99 +1,18 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
-import { toFingerprint } from "@tearleads/crypto";
-import { uploadBlobObject } from "../../../test/helpers/blobObjectStore";
-import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
+import { expectErrorInstance } from "../../../test/helpers/blobs/multipartStageFixtures";
+import { createReadableCommittedBlobFixture } from "../../../test/helpers/blobs/mutationFixtures";
 import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { sha256Hex } from "../../utils/sha256";
 import { GetBlobError, getBlobBytes } from "./getBlob";
 
-async function createReadableDocument(input: {
-  containerId: string;
-  createdByFingerprint: string;
-  organizationId: string;
-  signerPrivateKey: Uint8Array;
-  signerUserId: string;
-}) {
-  return createCurrentDocumentProjection({
-    containerIds: [input.containerId],
-    createdByFingerprint: input.createdByFingerprint,
-    organizationId: input.organizationId,
-    signerPrivateKey: input.signerPrivateKey,
-    signerUserId: input.signerUserId,
-  });
-}
-
-async function createCommittedBlob(input: {
-  documentId: string;
-  encryptedBytes: string;
-}) {
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: new TextEncoder().encode(input.encryptedBytes).byteLength,
-      sha256: await sha256Hex(input.encryptedBytes),
-      storageKey: crypto.randomUUID(),
-    })
-    .returning({ id: blobs.id });
-
-  if (!blob) {
-    throw new Error("Failed to create service test blob");
-  }
-
-  await db.insert(attachmentBindings).values({
-    blobId: blob.id,
-    documentId: input.documentId,
-    slotId: "service-slot",
-  });
-
-  return blob;
-}
-
-async function expectGetBlobBytesError(
-  promise: Promise<unknown>,
-): Promise<GetBlobError> {
-  try {
-    await promise;
-  } catch (error) {
-    expect(error).toBeInstanceOf(GetBlobError);
-    return error as GetBlobError;
-  }
-
-  throw new Error("Expected getBlobBytes to fail");
-}
-
 test("getBlobBytes streams object-store blobs for readable users", async () => {
-  const { registration, user } = await registerServiceUser();
-  const document = await createReadableDocument({
-    containerId: registration.rootContainerId,
-    createdByFingerprint: await toFingerprint(user.signing.signingPublicKey),
-    organizationId: registration.organizationId,
-    signerPrivateKey: user.signing.signingPrivateKey,
-    signerUserId: registration.userId,
-  });
   const encryptedBytes = "streamed-service-blob-bytes";
-  const storageKey = `organizations/${registration.organizationId}/blob-stages/${crypto.randomUUID()}`;
-  const objectStore = createServiceTestRuntime().blobObjectStore;
-  const sha256 = await sha256Hex(encryptedBytes);
-  await uploadBlobObject(objectStore, storageKey, encryptedBytes);
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: new TextEncoder().encode(encryptedBytes).byteLength,
-      sha256,
-      storageKey,
-    })
-    .returning({ id: blobs.id });
-  if (!blob) {
-    throw new Error("Failed to create streamed service test blob");
-  }
-  await db.insert(attachmentBindings).values({
-    blobId: blob.id,
-    documentId: document.id,
-    slotId: "streamed-service-slot",
-  });
+  const { blob, byteLength, objectStore, registration, sha256 } =
+    await createReadableCommittedBlobFixture({
+      encryptedBytes,
+      slotId: "streamed-service-slot",
+      uploadToStore: true,
+    });
   let streamRead = false;
   const runtime = {
     ...createServiceTestRuntime(),
@@ -112,9 +31,7 @@ test("getBlobBytes streams object-store blobs for readable users", async () => {
   });
 
   expect(result.blobId).toBe(blob.id);
-  expect(result.byteLength).toBe(
-    new TextEncoder().encode(encryptedBytes).byteLength,
-  );
+  expect(result.byteLength).toBe(byteLength);
   expect(result.sha256).toBe(sha256);
   await expect(new Response(result.encryptedBytes).text()).resolves.toBe(
     encryptedBytes,
@@ -123,33 +40,11 @@ test("getBlobBytes streams object-store blobs for readable users", async () => {
 });
 
 test("getBlobBytes returns object streams without buffering them", async () => {
-  const { registration, user } = await registerServiceUser();
-  const document = await createReadableDocument({
-    containerId: registration.rootContainerId,
-    createdByFingerprint: await toFingerprint(user.signing.signingPublicKey),
-    organizationId: registration.organizationId,
-    signerPrivateKey: user.signing.signingPrivateKey,
-    signerUserId: registration.userId,
-  });
-  const encryptedBytes = "lazy-streamed-service-blob";
-  const storageKey = `organizations/${registration.organizationId}/blob-stages/${crypto.randomUUID()}`;
-  const sha256 = await sha256Hex(encryptedBytes);
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: new TextEncoder().encode(encryptedBytes).byteLength,
-      sha256,
-      storageKey,
-    })
-    .returning({ id: blobs.id });
-  if (!blob) {
-    throw new Error("Failed to create lazy streamed service test blob");
-  }
-  await db.insert(attachmentBindings).values({
-    blobId: blob.id,
-    documentId: document.id,
-    slotId: "lazy-streamed-service-slot",
-  });
+  const { blob, registration, storageKey } =
+    await createReadableCommittedBlobFixture({
+      encryptedBytes: "lazy-streamed-service-blob",
+      slotId: "lazy-streamed-service-slot",
+    });
   let pulls = 0;
   const runtime = {
     ...createServiceTestRuntime(),
@@ -192,34 +87,30 @@ test("getBlobBytes returns object streams without buffering them", async () => {
 });
 
 test("getBlobBytes reports not-found and forbidden cases", async () => {
-  const { registration, user } = await registerServiceUser();
-  const other = await registerServiceUser();
-  const document = await createReadableDocument({
-    containerId: registration.rootContainerId,
-    createdByFingerprint: await toFingerprint(user.signing.signingPublicKey),
-    organizationId: registration.organizationId,
-    signerPrivateKey: user.signing.signingPrivateKey,
-    signerUserId: registration.userId,
-  });
-  const blob = await createCommittedBlob({
-    documentId: document.id,
+  const { blob, registration } = await createReadableCommittedBlobFixture({
     encryptedBytes: "private-service-blob-bytes",
+    slotId: "service-slot",
   });
+  const other = await registerServiceUser();
 
-  const missing = await expectGetBlobBytesError(
+  const missing = await expectErrorInstance(
     getBlobBytes(createServiceTestRuntime(), {
       blobId: crypto.randomUUID(),
       userId: registration.userId,
     }),
+    GetBlobError,
+    "getBlobBytes",
   );
   expect(missing.status).toBe(404);
   expect(missing.message).toBe("Blob not found");
 
-  const forbidden = await expectGetBlobBytesError(
+  const forbidden = await expectErrorInstance(
     getBlobBytes(createServiceTestRuntime(), {
       blobId: blob.id,
       userId: other.registration.userId,
     }),
+    GetBlobError,
+    "getBlobBytes",
   );
   expect(forbidden.status).toBe(403);
   expect(forbidden.message).toBe("Forbidden");

@@ -1,17 +1,14 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import {
   compareCanonicalStrings,
   readKeyingCanonicalJson,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
-  asVerifiedContainerManifest,
-  bootstrapRoot,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+  bootstrapOrganizationUsers,
+  expectDownloadedBlobSha256,
+  withRouteApiClients,
+} from "../../../test/helpers/blobs/integrationFixtures";
+import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   buildBindFromProjection,
   stageRouteBlob,
@@ -26,41 +23,21 @@ import {
   fetchDocumentProjection,
   linkPureApiDocument,
 } from "../../../test/helpers/pureApiDocumentOps";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
-import { sha256Hex } from "../../utils/sha256";
 
 test("document projection preserves uncited bind-time ancestor head in documentContainerManifestHistory after relink", async () => {
-  const owner = createTestUser();
-  const firstReader = createTestUser();
-  const secondReader = createTestUser();
-  await registerUser(owner);
-  await registerUser(firstReader);
-  await registerUser(secondReader);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
-  await addOrganizationMember({
-    actor: owner,
-    member: firstReader,
+  const {
+    members: [firstReader, secondReader],
     organizationId,
-  });
-  await addOrganizationMember({
-    actor: owner,
-    member: secondReader,
-    organizationId,
-  });
+    owner,
+    root,
+  } = await bootstrapOrganizationUsers(2);
+  if (!firstReader || !secondReader) {
+    throw new Error("Expected two organization readers");
+  }
 
-  const server = Bun.serve({
-    fetch: (request) => routeApp.fetch(request),
-    hostname: "127.0.0.1",
-    port: 0,
-  });
-  const apiClient = new ApiClient(server.url.origin);
-  apiClient.setAuthToken(owner.token);
+  await withRouteApiClients([owner], async ([apiClient]) => {
+    if (!apiClient) throw new Error("Expected owner API client");
 
-  try {
     // These rows outlive the test in a database every other file in the
     // process shares, so their ids are new on every run. They keep the lowest
     // prefix and their relative order, as the fixed ids they replace had.
@@ -109,16 +86,7 @@ test("document projection preserves uncited bind-time ancestor head in documentC
       bindRequest,
     );
     if (!bound) throw new Error("Expected bound attachment");
-
-    const downloaded = await apiClient.getBlobBytes(staged.blobId);
-    if (!downloaded) throw new Error("Expected stored encrypted blob bytes");
-    expect(
-      sha256Hex(
-        new Uint8Array(
-          await new Response(downloaded.encryptedBytes).arrayBuffer(),
-        ),
-      ),
-    ).toBe(staged.sha256);
+    await expectDownloadedBlobSha256(apiClient, staged.blobId, staged.sha256);
 
     // Advance root manifest again after bind, then link document to `other`
     // carrying blobRewraps so neither document manifest cites `bindAncestor`.
@@ -184,7 +152,5 @@ test("document projection preserves uncited bind-time ancestor head in documentC
         (head) => head.manifestHash,
       ),
     ).toContain(bindAncestorManifestHash);
-  } finally {
-    await server.stop(true);
-  }
+  });
 }, 30_000);

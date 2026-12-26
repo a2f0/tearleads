@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { ApiClient } from "@tearleads/api-client";
 import {
   computeAccessManifestHash,
   computeDocumentContentKeyTargetHash,
@@ -7,8 +6,13 @@ import {
   readKeyingCanonicalJson,
   type VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { postAuthedRouteJson } from "../../../test/helpers/blobs/bindTestFixtures";
+import {
+  bootstrapOrganizationUsers,
+  expectDownloadedBlobSha256,
+  loadProjectionAndFirstAttachment,
+  withRouteApiClients,
+} from "../../../test/helpers/blobs/integrationFixtures";
 import {
   buildReciteRequest,
   postRecite,
@@ -16,10 +20,8 @@ import {
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
   createSignedAccessEvent,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import {
   buildBindFromProjection,
   stageRouteBlob,
@@ -34,49 +36,31 @@ import {
   fetchDocumentProjection,
   linkPureApiDocument,
 } from "../../../test/helpers/pureApiDocumentOps";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
-import { sha256Hex } from "../../utils/sha256";
 
 test("non-member relink reuses inaccessible recited sibling wrap and serves public path outside authorizing paths", async () => {
-  const alice = createTestUser();
-  const bob = createTestUser();
-  for (const user of [alice, bob]) {
-    await registerUser(user);
-    await authenticate(user);
-  }
-  const root = await bootstrapRoot(alice);
-  const organizationId = asVerifiedContainerManifest(root.bundle).state
-    .organizationId;
-  await addOrganizationMember({ actor: alice, member: bob, organizationId });
+  const {
+    members: [bob],
+    organizationId,
+    owner: alice,
+    root,
+  } = await bootstrapOrganizationUsers(1, { authenticateMembers: true });
+  if (!bob) throw new Error("Expected member Bob");
 
-  const server = Bun.serve({
-    fetch: (request) => routeApp.fetch(request),
-    hostname: "127.0.0.1",
-    port: 0,
-  });
-  const aliceApi = new ApiClient(server.url.origin);
-  aliceApi.setAuthToken(alice.token);
-  const bobApi = new ApiClient(server.url.origin);
-  bobApi.setAuthToken(bob.token);
+  await withRouteApiClients([alice, bob], async ([aliceApi, bobApi]) => {
+    if (!aliceApi || !bobApi) throw new Error("Expected Alice and Bob clients");
 
-  try {
     // Tree: root -> C1 (Alice-only), C2 (Bob write), C3 (Bob write)
     const c1Id = await createPureApiChild(alice, root.kekState.containerId);
     const c2Id = await createPureApiChild(alice, root.kekState.containerId);
     const c3Id = await createPureApiChild(alice, root.kekState.containerId);
-    await sharePureApiContainer({
-      accessLevel: "write",
-      containerId: c2Id,
-      recipient: bob,
-      signer: alice,
-    });
-    await sharePureApiContainer({
-      accessLevel: "write",
-      containerId: c3Id,
-      recipient: bob,
-      signer: alice,
-    });
+    for (const containerId of [c2Id, c3Id]) {
+      await sharePureApiContainer({
+        accessLevel: "write",
+        containerId,
+        recipient: bob,
+        signer: alice,
+      });
+    }
 
     // 1. Alice creates D1 in C1 and links D1 -> C2.
     const doc = await createPureApiDocument({
@@ -105,16 +89,7 @@ test("non-member relink reuses inaccessible recited sibling wrap and serves publ
     expect(
       await aliceApi.bindBlobAttachment(staged.blobId, bindReq),
     ).not.toBeNull();
-
-    const encrypted = await bobApi.getBlobBytes(staged.blobId);
-    if (!encrypted) throw new Error("Expected encrypted bytes");
-    expect(
-      sha256Hex(
-        new Uint8Array(
-          await new Response(encrypted.encryptedBytes).arrayBuffer(),
-        ),
-      ),
-    ).toBe(staged.sha256);
+    await expectDownloadedBlobSha256(bobApi, staged.blobId, staged.sha256);
 
     // 3. Alice recites Alice-only C1: C1_M1 -> C1_M2 (same KEK epoch).
     const c1ProjBefore = await fetchContainerProjection(alice, c1Id);
@@ -135,17 +110,8 @@ test("non-member relink reuses inaccessible recited sibling wrap and serves publ
 
     // 4. Bob links D1 -> C3, reusing C1's retained wrap under C1_M2 and
     //    wrapping B for C3.
-    bobApi.clearWriterProjectionCaches();
-    const bobProjBefore = await bobApi.getDocumentWriterProjection(
-      doc.documentId,
-    );
-    const bobAttachmentsBefore = await bobApi.listDocumentAttachments(
-      doc.documentId,
-    );
-    const bindingBefore = bobAttachmentsBefore?.[0];
-    if (!bobProjBefore || !bindingBefore) {
-      throw new Error("Expected Bob projection and attachment before link");
-    }
+    const { binding: bindingBefore, projection: bobProjBefore } =
+      await loadProjectionAndFirstAttachment(bobApi, doc.documentId);
     const c2Proj = await fetchContainerProjection(bob, c2Id);
     const c3Proj = await fetchContainerProjection(bob, c3Id);
 
@@ -242,67 +208,52 @@ test("non-member relink reuses inaccessible recited sibling wrap and serves publ
       (t) => t.containerId === c2Id,
     );
     if (!bobC2DocWrap) throw new Error("Expected C2 doc wrap");
-    const linkRes = await routeApp.request(
+    const linkRes = await postAuthedRouteJson(
+      bob.token,
       `/documents/${doc.documentId}/link`,
       {
-        body: JSON.stringify({
-          authorizingContainerPathRefs: [
-            c2Proj.path.map((b) => ({
-              containerId: asVerifiedContainerManifest(b).state.containerId,
-              manifestHash: b.manifestHash,
-            })),
-          ],
-          body: bobLinkBody,
-          contentKeyBundle: {
-            contentKeyCommitment:
-              bobProjBefore.contentKeyBundle.contentKeyCommitment,
-            contentKeyEpoch: bobProjBefore.contentKeyBundle.contentKeyEpoch,
-            linkSetManifestHash: nextDocManifestHash,
-            targetHash: nextDocTargetHash,
-            targets: [
-              ...bobProjBefore.contentKeyBundle.targets.map((t) =>
-                t.containerId === c1Id
-                  ? { ...t, containerManifestHash: c1ManifestHash2 }
-                  : t,
-              ),
-              {
-                ...bobC2DocWrap,
-                containerId: c3Id,
-                containerKeyEpoch: c3Proj.kekState.containerKeyEpoch,
-                containerKeyEpochId: c3Proj.kekState.containerKeyEpochId,
-                containerManifestHash: c3Proj.bundle.manifestHash,
-              },
-            ],
-          },
-          event: bobLinkEvent.event,
-          expectedManifestHash: nextDocManifestHash,
-          targetContainerPathRefs: c3Proj.path.map((b) => ({
+        authorizingContainerPathRefs: [
+          c2Proj.path.map((b) => ({
             containerId: asVerifiedContainerManifest(b).state.containerId,
             manifestHash: b.manifestHash,
           })),
-        }),
-        headers: {
-          Authorization: `Bearer ${bob.token}`,
-          "Content-Type": "application/json",
+        ],
+        body: bobLinkBody,
+        contentKeyBundle: {
+          contentKeyCommitment:
+            bobProjBefore.contentKeyBundle.contentKeyCommitment,
+          contentKeyEpoch: bobProjBefore.contentKeyBundle.contentKeyEpoch,
+          linkSetManifestHash: nextDocManifestHash,
+          targetHash: nextDocTargetHash,
+          targets: [
+            ...bobProjBefore.contentKeyBundle.targets.map((t) =>
+              t.containerId === c1Id
+                ? { ...t, containerManifestHash: c1ManifestHash2 }
+                : t,
+            ),
+            {
+              ...bobC2DocWrap,
+              containerId: c3Id,
+              containerKeyEpoch: c3Proj.kekState.containerKeyEpoch,
+              containerKeyEpochId: c3Proj.kekState.containerKeyEpochId,
+              containerManifestHash: c3Proj.bundle.manifestHash,
+            },
+          ],
         },
-        method: "POST",
+        event: bobLinkEvent.event,
+        expectedManifestHash: nextDocManifestHash,
+        targetContainerPathRefs: c3Proj.path.map((b) => ({
+          containerId: asVerifiedContainerManifest(b).state.containerId,
+          manifestHash: b.manifestHash,
+        })),
       },
     );
     expect(linkRes.status, await linkRes.clone().text()).toBe(200);
 
     // 5. Bob fetches fresh projection + attachments; C1 stays outside Bob's
     //    authorizing paths while C1_M2 is exposed in linkedContainerPublicPaths.
-    bobApi.clearWriterProjectionCaches();
-    const bobProjAfter = await bobApi.getDocumentWriterProjection(
-      doc.documentId,
-    );
-    const bobAttachmentsAfter = await bobApi.listDocumentAttachments(
-      doc.documentId,
-    );
-    const bindingAfter = bobAttachmentsAfter?.[0];
-    if (!bobProjAfter || !bindingAfter) {
-      throw new Error("Expected Bob projection and attachment after link");
-    }
+    const { binding: bindingAfter, projection: bobProjAfter } =
+      await loadProjectionAndFirstAttachment(bobApi, doc.documentId);
     expect(
       bobProjAfter.authorizingContainerPaths.map((p) => p.containerId),
     ).not.toContain(c1Id);
@@ -318,7 +269,5 @@ test("non-member relink reuses inaccessible recited sibling wrap and serves publ
     expect(
       bindingAfter.contentKeyBundle.targets.map((t) => t.containerId).sort(),
     ).toEqual([c1Id, c2Id, c3Id].sort());
-  } finally {
-    await server.stop(true);
-  }
+  });
 }, 30_000);
