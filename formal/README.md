@@ -49,7 +49,7 @@ cryptographic verification, database constraints, or integration tests.
   ([`packages/core/crates/tearleads-fuzz/`](../packages/core/crates/tearleads-fuzz/))**
   verify production Rust trust-kernel, framing, date-math, checkpoint/epoch
   transition, and sync state-machine predicates directly without modeling
-  indirection. The 22 `#[kani::proof]` harnesses run under real CBMC in CI via
+  indirection. The 23 `#[kani::proof]` harnesses run under real CBMC in CI via
   [`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
   (`Kani proofs`) whenever [`packages/core/`](../packages/core/) changes and on
   the nightly schedule; the same workflow runs `libFuzzer` nightly across all
