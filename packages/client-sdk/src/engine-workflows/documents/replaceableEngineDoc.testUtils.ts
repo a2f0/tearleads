@@ -85,6 +85,20 @@ export function applyFakeEdit(
       const row = { ...UNKNOWN_WRITER, fields, id: edit.rowId };
       return { ...document, rows: [...others, row] };
     }
+    case "replaceAttachment": {
+      const { data, mimeType, name, slotId } = edit.attachment;
+      const others = document.attachments.filter(
+        (att) => att.slotId !== slotId,
+      );
+      const next = {
+        byteLength: data.byteLength,
+        contentSha256: sha256Hex(data),
+        mimeType: mimeType ?? null,
+        name,
+        slotId,
+      };
+      return { ...document, attachments: [...others, next] };
+    }
     default:
       throw new Error(`The fake engine knows no ${edit.kind}.`);
   }
