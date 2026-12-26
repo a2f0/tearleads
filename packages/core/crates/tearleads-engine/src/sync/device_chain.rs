@@ -9,9 +9,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
     UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, device_chain_scope,
-    get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
 };
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use tearleads_core::keying::device::progress::{
@@ -19,6 +17,7 @@ use tearleads_core::keying::device::progress::{
 };
 use tearleads_core::keying::{Obligations, read_artifact};
 
+pub(crate) use super::device_chain_step::PreparedDeviceChainSync;
 use super::device_chain_step::{DeviceChainSyncStep, DeviceChainTarget, refuse_withheld_chain};
 pub use super::device_keys::{
     EpochSecretMap, RecoveredUserKeyEpochs, fetch_and_open_user_device_keys,
@@ -26,9 +25,7 @@ pub use super::device_keys::{
 };
 use super::http::SyncHttpClient;
 use super::verified_read::run_verified_read;
-use super::{
-    SyncError, artifact_from_json, f64_to_u64, hex_lower, validate_path_segment, verify_obligations,
-};
+use super::{SyncError, artifact_from_json, f64_to_u64, hex_lower, verify_obligations};
 
 /// Maximum links per server page (`USER_DEVICE_CHAIN_PAGE_LIMIT`).
 pub const USER_DEVICE_CHAIN_PAGE_LIMIT: usize = 64;
@@ -66,19 +63,11 @@ pub struct SyncUserDeviceChainParams<'a> {
     pub now_iso: &'a str,
 }
 
-/// Fetches, verifies, and checkpoints a user's device chain from
-/// `GET /auth/device-states/{userId}?afterVersion=...` against their pinned
-/// root identity keys (`UserDeviceChain.tla`, `DurableIdentityBinding.tla`).
-///
-/// Every link's ML-DSA-87 signature is verified before trusting any advance or
-/// writing `user_device_chain_checkpoints`. When `trusted_user_identity_pins`
-/// already holds a pin for `(api_origin, user_id)`, the supplied root keys must
-/// match that pin; rollbacks and same-version equivocation against the stored
-/// checkpoint are refused.
+/// Fetches, verifies, and checkpoints a user's device chain against their global
+/// `trusted_user_identity_pins` row (`UserDeviceChain.tla`, `DurableIdentityBinding.tla`).
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure, invalid path ID, root-pin conflict,
-/// keying/signature refusal, pagination overflow, rollback, or equivocation.
+/// Returns [`SyncError`] on HTTP, root-pin, signature, pagination, rollback, or equivocation failure.
 pub fn sync_user_device_chain<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -89,60 +78,35 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    sync_user_device_chain_for_org(storage, client, None, params)
+}
+
+/// Like [`sync_user_device_chain`], also honoring an organization-scoped observed
+/// pin in `organization_observed_identity_pins` when `organization_id` is `Some`.
+///
+/// # Errors
+/// As for [`sync_user_device_chain`].
+pub fn sync_user_device_chain_for_org<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    organization_id: Option<&str>,
+    params: SyncUserDeviceChainParams<'_>,
+) -> Result<SyncedUserDeviceChain, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
     let mut step = DeviceChainSyncStep::new(DeviceChainTarget {
+        organization_id: organization_id
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
         user_id: params.user_id.to_owned(),
         root_signing_public_key: params.root_signing_public_key.to_vec(),
         root_recovery_public_key: params.root_recovery_public_key.to_vec(),
         starting_chain: params.starting_chain,
     });
     run_verified_read(&mut step, storage, client, params.now_iso)
-}
-
-pub(crate) struct PreparedDeviceChainSync {
-    pub(crate) root_signing_fp: String,
-    pub(crate) root_recovery_fp: String,
-    pub(crate) stored_cp: Option<UserDeviceChainCheckpoint>,
-    pub(crate) start_version: u64,
-    pub(crate) starting_head_hash: Option<String>,
-}
-
-pub(crate) fn prepare_device_chain_sync<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    starting_chain: Option<&UserDeviceChain>,
-) -> Result<PreparedDeviceChainSync, SyncError> {
-    validate_path_segment(user_id, "userId")?;
-    let root_signing_fp = hex_lower(&sha256_bytes(root_signing_public_key));
-    let root_recovery_fp = hex_lower(&sha256_bytes(root_recovery_public_key));
-    verify_root_identity_pin(
-        storage,
-        api_origin,
-        user_id,
-        &root_signing_fp,
-        &root_recovery_fp,
-    )?;
-    let stored_cp = get_user_device_chain_checkpoint(
-        storage,
-        api_origin,
-        user_id,
-        &root_signing_fp,
-        &root_recovery_fp,
-    )?;
-    let start_version = match starting_chain {
-        Some(c) => f64_to_u64(c.head_version)?,
-        None => 0,
-    };
-    let starting_head_hash = starting_chain.and_then(|c| c.head_state_hash.clone());
-    Ok(PreparedDeviceChainSync {
-        root_signing_fp,
-        root_recovery_fp,
-        stored_cp,
-        start_version,
-        starting_head_hash,
-    })
 }
 
 pub(crate) fn finalize_device_chain_sync<S: StoragePort + ?Sized>(
@@ -265,33 +229,6 @@ pub(crate) fn verify_chain_links(
         return Err(err);
     }
     Ok(run.finish()?)
-}
-
-fn verify_root_identity_pin<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
-    root_signing_fp: &str,
-    root_recovery_fp: &str,
-) -> Result<(), SyncError> {
-    let Some(pin) = get_trusted_user_identity_pin(storage, api_origin, user_id)? else {
-        return Err(SyncError::Protocol(format!(
-            "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
-        )));
-    };
-    if pin.signing_key_fingerprint != root_signing_fp
-        || pin.encapsulation_key_fingerprint != root_recovery_fp
-    {
-        return Err(RepoError::EquivocationDetected {
-            scope: format!("trusted_user_identity_pins:{api_origin}/{user_id}"),
-            detail: format!(
-                "supplied root keys ({root_signing_fp}:{root_recovery_fp}) disagree with pinned identity ({}:{})",
-                pin.signing_key_fingerprint, pin.encapsulation_key_fingerprint
-            ),
-        }
-        .into());
-    }
-    Ok(())
 }
 
 pub(crate) fn verify_chain_extends_checkpoint(

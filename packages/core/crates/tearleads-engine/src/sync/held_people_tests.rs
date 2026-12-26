@@ -313,7 +313,8 @@ fn devices_that_were_read_further_meanwhile_stay() {
     let mut here = Here::new();
     let served = identity(dana.user_id, &dana.root_sign_pk, &dana.root_rec_pk);
     let origin = "https://api.tearleads.test";
-    let mut person = UnstoredIdentity::served(origin, dana.user_id, &served, SIGNED_AT).unwrap();
+    let mut person =
+        UnstoredIdentity::served_for_org(origin, None, dana.user_id, &served, SIGNED_AT).unwrap();
     person
         .add_devices(FetchedDeviceChainPages {
             links: vec![dana.link1.clone()],
@@ -322,7 +323,7 @@ fn devices_that_were_read_further_meanwhile_stay() {
         })
         .unwrap();
     let named = [dana.hash1.clone()];
-    let vouched = check_named_devices(&person.histories, dana.user_id, &named).unwrap();
+    let vouched = check_named_devices(None, &person.histories, dana.user_id, &named).unwrap();
     let held = HeldPeople::of(person);
 
     let storage = &mut here.org.storage;
@@ -348,7 +349,8 @@ fn a_refusal_of_devices_is_recorded_under_their_user() {
     let dana = build_device_chain_fixture();
     let served = identity(dana.user_id, &dana.root_sign_pk, &dana.root_rec_pk);
     let origin = "https://api.example";
-    let mut person = UnstoredIdentity::served(origin, dana.user_id, &served, SIGNED_AT).unwrap();
+    let mut person =
+        UnstoredIdentity::served_for_org(origin, None, dana.user_id, &served, SIGNED_AT).unwrap();
     person
         .add_devices(FetchedDeviceChainPages {
             links: vec![dana.link1.clone()],
@@ -356,7 +358,7 @@ fn a_refusal_of_devices_is_recorded_under_their_user() {
             server_head_hash: None,
         })
         .unwrap();
-    let not_named = check_named_devices(&person.histories, dana.user_id, &["f".repeat(64)]);
+    let not_named = check_named_devices(None, &person.histories, dana.user_id, &["f".repeat(64)]);
     let refusal = KeyingRefusal::verification(KeyingVerificationCode::HashMismatch, "forked");
     let marked = of_devices(dana.user_id, SyncError::Keying(refusal));
     // Whoever marks it again does not know better.

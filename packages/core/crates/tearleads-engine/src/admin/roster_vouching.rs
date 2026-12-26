@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_effective_user_identity_pin,
 };
 use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
@@ -88,7 +88,8 @@ where
     K: ClockPort + ?Sized,
 {
     let api_origin = client.as_sync_client().api_origin().to_owned();
-    RosterVouching::new(&api_origin, input.now_iso).verify(storage, client, input)
+    RosterVouching::new(&api_origin, input.organization_id, input.now_iso)
+        .verify(storage, client, input)
 }
 
 /// Verifies a recipient without a verified pin. `known_members` keeps the list
@@ -156,8 +157,13 @@ where
     }
     corroborate_vouched_signers(storage, cache, members, &vouched_pins)?;
     cache.commit_staged_pins(storage)?;
-    let final_pin = get_trusted_user_identity_pin(storage, &api_origin, input.user_id)?
-        .unwrap_or(recipient_pin);
+    let final_pin = get_effective_user_identity_pin(
+        storage,
+        &api_origin,
+        Some(input.organization_id),
+        input.user_id,
+    )?
+    .unwrap_or(recipient_pin);
     Ok(RosterRecipientAdmission::RosterVouched {
         pin: final_pin,
         members_head: members.head.clone(),

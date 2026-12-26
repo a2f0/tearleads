@@ -29,6 +29,21 @@ where
     pub fn retry_with_current<T>(
         &mut self,
         now_iso: &str,
+        attempt: impl FnMut(&mut Self) -> Result<T, SyncError>,
+    ) -> Result<T, SyncError> {
+        let org = self.exec.author().organization_id.clone();
+        self.retry_with_current_in(Some(&org), now_iso, attempt)
+    }
+
+    /// Like [`Self::retry_with_current`], scoping user identity/device-chain
+    /// refreshes to `organization_id`.
+    ///
+    /// # Errors
+    /// As for [`Self::retry_with_current`].
+    pub fn retry_with_current_in<T>(
+        &mut self,
+        organization_id: Option<&str>,
+        now_iso: &str,
         mut attempt: impl FnMut(&mut Self) -> Result<T, SyncError>,
     ) -> Result<T, SyncError> {
         let mut reads = RecipientReads::default();
@@ -37,7 +52,7 @@ where
                 Ok(done) => return Ok(done),
                 Err(err) => err,
             };
-            if !self.refresh_named_by(&err, &mut reads, now_iso)? {
+            if !self.refresh_named_by_in(organization_id, &err, &mut reads, now_iso)? {
                 return Err(err);
             }
         }
@@ -55,10 +70,28 @@ where
         reads: &mut RecipientReads,
         now_iso: &str,
     ) -> Result<bool, SyncError> {
+        let org = self.exec.author().organization_id.clone();
+        self.refresh_named_by_in(Some(&org), err, reads, now_iso)
+    }
+
+    /// Like [`Self::refresh_named_by`], scoping user identity/device-chain
+    /// refreshes to `organization_id`.
+    ///
+    /// # Errors
+    /// Returns the error of the read.
+    #[inline(never)]
+    pub fn refresh_named_by_in(
+        &mut self,
+        organization_id: Option<&str>,
+        err: &SyncError,
+        reads: &mut RecipientReads,
+        now_iso: &str,
+    ) -> Result<bool, SyncError> {
         if let SyncError::RecipientBehind(folder @ Recipient::Folder(id)) = err {
             return Ok(reads.allow(folder) && self.verify_folder(id, now_iso)?);
         }
-        let outdated = OutdatedRecipients::named_by(self.storage, err, self.exec, reads)?;
+        let outdated =
+            OutdatedRecipients::named_by(self.storage, organization_id, err, self.exec, reads)?;
         self.read_again(outdated, now_iso)
     }
 

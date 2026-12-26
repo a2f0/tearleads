@@ -77,7 +77,11 @@ where
         return Ok(report);
     }
     let api_origin = client.as_sync_client().api_origin().to_owned();
-    let mut cache = StagedAdmissionCache::new(api_origin.clone(), now_iso.to_owned());
+    let mut cache = StagedAdmissionCache::new(
+        api_origin.clone(),
+        organization_id.to_owned(),
+        now_iso.to_owned(),
+    );
     let members = load_verified_members_history(
         storage,
         client,

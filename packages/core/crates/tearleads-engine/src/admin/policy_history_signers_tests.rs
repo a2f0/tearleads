@@ -94,8 +94,17 @@ fn a_denied_signer_of_a_policy_is_refused_if_the_devices_are_known() {
             current_member_envelopes: None,
         };
         let (mut signers, mut held, mut warmed) = (vec![], vec![], StringSet::new());
-        let mut warmup =
-            SignerWarmup::begin(db, ORIGIN, &[], page, &mut signers, &held, &warmed, None);
+        let mut warmup = SignerWarmup::begin(
+            db,
+            ORIGIN,
+            "org-1",
+            &[],
+            page,
+            &mut signers,
+            &held,
+            &warmed,
+            None,
+        );
         let mut answer = None;
         for asks in [true, false] {
             let read = warmup.step(

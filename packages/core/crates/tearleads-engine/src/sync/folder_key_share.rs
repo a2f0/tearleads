@@ -6,6 +6,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
+use super::super::executor::projection_org_id;
 use super::super::mutations::UserEncryptionTarget;
 use super::super::mutations::stale_levels::path_states;
 use super::super::people_with_newer_keys::{AskedPeopleEvent, lowers_access, names_older_key};
@@ -92,7 +93,8 @@ where
         if !leaf_names_older_key(projection, user) {
             return Ok(FolderForShare::AsGiven { refusal: None });
         }
-        self.renewed_for(container_id, user, now_iso)
+        let org_id = projection_org_id(projection).map(str::to_owned);
+        self.renewed_for(org_id.as_deref(), container_id, user, now_iso)
             .map(FolderForShare::Renewed)
             .or_else(|reason| {
                 let leaf = path_states(projection).last();
@@ -102,20 +104,31 @@ where
             })
     }
 
-    /// Reads the devices and the newest key of a user.
+    /// Reads the devices and the newest key of a user inside `organization_id`.
     ///
     /// # Errors
     /// Returns the error of the read, also if this device has verified a newer state.
-    pub(in crate::sync) fn read_person(
+    pub(in crate::sync) fn read_person_in(
         &mut self,
+        organization_id: Option<&str>,
         user_id: &str,
         now_iso: &str,
     ) -> Result<(), SyncError> {
         let behind = SyncError::RecipientBehind(Recipient::User(user_id.to_owned()));
         let now_ms = self.client.answered_at_ms();
         let asked = &self.exec.asked_people;
-        let question = asked.question(user_id.to_owned(), None, now_ms);
-        let _ = self.refresh_named_by(&behind, &mut RecipientReads::default(), now_iso)?;
+        let question = asked.question(
+            organization_id.unwrap_or_default().to_owned(),
+            user_id.to_owned(),
+            None,
+            now_ms,
+        );
+        let _ = self.refresh_named_by_in(
+            organization_id,
+            &behind,
+            &mut RecipientReads::default(),
+            now_iso,
+        )?;
         self.exec.note_answer(question);
         Ok(())
     }
@@ -124,15 +137,21 @@ where
     /// conflict it is read and asked for again, once.
     fn renewed_for(
         &mut self,
+        organization_id: Option<&str>,
         container_id: &str,
         user: &UserEncryptionTarget,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
-        let held = self.exec.user_targets().get(&user.user_id);
+        let held = self
+            .exec
+            .user_target_for_org(organization_id, &user.user_id);
         if held.is_none_or(|held| held.user_key_epoch < user.user_key_epoch) {
-            self.read_person(&user.user_id, now_iso)?;
+            self.read_person_in(organization_id, &user.user_id, now_iso)?;
         }
-        let wanted = AskedPeopleEvent::Wanted(user.user_id.clone());
+        let wanted = AskedPeopleEvent::Wanted {
+            organization_id: organization_id.unwrap_or_default().to_owned(),
+            user_id: user.user_id.clone(),
+        };
         self.exec.change_asked_people(wanted);
         let mut is_last = false;
         loop {

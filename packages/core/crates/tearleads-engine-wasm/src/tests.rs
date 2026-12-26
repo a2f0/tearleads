@@ -22,7 +22,7 @@ fn seed_workspace_docs(
     assert_eq!(ver["schemaVersion"], 30);
 
     let mig = call_cmd(host, "migrateSchema", &json!({}))?;
-    assert_eq!(mig["tableCount"], 89);
+    assert_eq!(mig["tableCount"], 90);
 
     let _ = call_cmd(
         host,

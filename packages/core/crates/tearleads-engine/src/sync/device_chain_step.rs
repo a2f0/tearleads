@@ -3,15 +3,106 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::identity_pins::{UserDeviceChainCheckpoint, device_chain_scope};
+use tearleads_client::repos::identity_pins::{
+    UserDeviceChainCheckpoint, device_chain_scope, get_org_observed_identity_pin,
+    get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
+};
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
 
-use super::SyncError;
 use super::device_chain::{
-    FetchedDeviceChainPages, MAX_DEVICE_CHAIN_PAGES, PreparedDeviceChainSync,
-    SyncUserDeviceChainParams, SyncedUserDeviceChain, device_chain_page_path,
-    finalize_device_chain_sync, parse_device_chain_page, prepare_device_chain_sync,
+    FetchedDeviceChainPages, MAX_DEVICE_CHAIN_PAGES, SyncUserDeviceChainParams,
+    SyncedUserDeviceChain, device_chain_page_path, finalize_device_chain_sync,
+    parse_device_chain_page,
 };
+use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
+
+pub(crate) struct PreparedDeviceChainSync {
+    pub(crate) root_signing_fp: String,
+    pub(crate) root_recovery_fp: String,
+    pub(crate) pin_is_global: bool,
+    pub(crate) stored_cp: Option<UserDeviceChainCheckpoint>,
+    pub(crate) start_version: u64,
+    pub(crate) starting_head_hash: Option<String>,
+}
+
+pub(crate) fn prepare_device_chain_sync<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: Option<&str>,
+    user_id: &str,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+    starting_chain: Option<&UserDeviceChain>,
+) -> Result<PreparedDeviceChainSync, SyncError> {
+    validate_path_segment(user_id, "userId")?;
+    let root_signing_fp = hex_lower(&sha256_bytes(root_signing_public_key));
+    let root_recovery_fp = hex_lower(&sha256_bytes(root_recovery_public_key));
+    let pin_is_global = verify_root_identity_pin(
+        storage,
+        api_origin,
+        organization_id,
+        user_id,
+        &root_signing_fp,
+        &root_recovery_fp,
+    )?;
+    let stored_cp = get_user_device_chain_checkpoint(
+        storage,
+        api_origin,
+        user_id,
+        &root_signing_fp,
+        &root_recovery_fp,
+    )?;
+    let start_version = match starting_chain {
+        Some(c) => f64_to_u64(c.head_version)?,
+        None => 0,
+    };
+    let starting_head_hash = starting_chain.and_then(|c| c.head_state_hash.clone());
+    Ok(PreparedDeviceChainSync {
+        root_signing_fp,
+        root_recovery_fp,
+        pin_is_global,
+        stored_cp,
+        start_version,
+        starting_head_hash,
+    })
+}
+
+fn verify_root_identity_pin<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    organization_id: Option<&str>,
+    user_id: &str,
+    root_signing_fp: &str,
+    root_recovery_fp: &str,
+) -> Result<bool, SyncError> {
+    let (pin, is_global) = if let Some(pin) =
+        get_trusted_user_identity_pin(storage, api_origin, user_id)?
+    {
+        (pin, true)
+    } else if let Some(org_id) = organization_id.filter(|id| !id.is_empty())
+        && let Some(pin) = get_org_observed_identity_pin(storage, api_origin, org_id, user_id)?
+    {
+        (pin, false)
+    } else {
+        return Err(SyncError::Protocol(format!(
+            "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
+        )));
+    };
+    if pin.signing_key_fingerprint != root_signing_fp
+        || pin.encapsulation_key_fingerprint != root_recovery_fp
+    {
+        return Err(RepoError::EquivocationDetected {
+            scope: format!("trusted_user_identity_pins:{api_origin}/{user_id}"),
+            detail: format!(
+                "supplied root keys ({root_signing_fp}:{root_recovery_fp}) disagree with pinned identity ({}:{})",
+                pin.signing_key_fingerprint, pin.encapsulation_key_fingerprint
+            ),
+        }
+        .into());
+    }
+    Ok(is_global)
+}
 use super::step_http::{StepPorts, StepRuntimeDeps, decode_step_json_response};
 use super::verified_read::{
     MAX_VERIFIED_READ_RESTARTS, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
@@ -21,6 +112,7 @@ use super::verified_read::{
 /// Whose chain to read, and from where.
 #[derive(Debug, Clone)]
 pub(crate) struct DeviceChainTarget {
+    pub(crate) organization_id: Option<String>,
     pub(crate) user_id: String,
     pub(crate) root_signing_public_key: Vec<u8>,
     pub(crate) root_recovery_public_key: Vec<u8>,
@@ -111,6 +203,7 @@ impl DeviceChainSyncStep {
         prepare_device_chain_sync(
             storage,
             api_origin,
+            self.target.organization_id.as_deref(),
             &self.target.user_id,
             &self.target.root_signing_public_key,
             &self.target.root_recovery_public_key,
@@ -201,6 +294,7 @@ impl DeviceChainSyncStep {
             refuse_no_chain(&prep)?;
             return Ok(ChainSyncProgress::NoChain);
         }
+        let pin_is_global = prep.pin_is_global;
         let verified = self.verify(
             deps.storage,
             deps.env.api_origin,
@@ -215,8 +309,16 @@ impl DeviceChainSyncStep {
             as_contradiction
         })?;
         deps.exec.note_trust_commit();
-        deps.exec
-            .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
+        if !pin_is_global && let Some(org_id) = self.target.organization_id.as_deref() {
+            deps.exec.register_org_synced_user_chain(
+                org_id,
+                &self.target.root_signing_public_key,
+                &synced,
+            )?;
+        } else {
+            deps.exec
+                .register_synced_user_chain(&self.target.root_signing_public_key, &synced)?;
+        }
         Ok(ChainSyncProgress::Synced(Box::new(synced)))
     }
 

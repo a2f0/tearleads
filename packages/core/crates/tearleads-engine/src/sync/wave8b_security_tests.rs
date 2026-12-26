@@ -312,7 +312,7 @@ fn warm_pinned_root_signers_from_storage_registers_root_and_avoids_network_looku
     );
     let mut held = HeldProjectionCitations::default();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
-    warm_pinned_root_signers_from_storage(&mut deps, &["bob".to_owned()]).unwrap();
+    warm_pinned_root_signers_from_storage(&mut deps, None, &["bob".to_owned()]).unwrap();
     assert_eq!(
         collect_missing_projection_signer_users(&proj_citing_root, deps.exec.signer_public_keys()),
         Vec::<String>::new()

@@ -2,9 +2,10 @@
 
 use serde_json::json;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::org_anchors::{OrganizationFounderPin, pin_organization_founder};
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_client::repos::org_read_model::load_org_directory_users;
 use tearleads_core::canonical::device_signer_name;
 
@@ -41,7 +42,7 @@ fn a_request_is_shown_only_after_its_check_and_is_checked_once() {
     assert_eq!(world.shown(), [DAVE]);
     assert_ne!(world.http.requests.len(), 0);
     assert!(
-        get_trusted_user_identity_pin(&mut world.db, ORIGIN, DAVE)
+        get_effective_user_identity_pin(&mut world.db, ORIGIN, Some(ORG_ID), DAVE)
             .unwrap()
             .is_none(),
         "a check pins nobody"

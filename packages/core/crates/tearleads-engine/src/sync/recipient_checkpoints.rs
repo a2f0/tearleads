@@ -116,16 +116,45 @@ impl RecipientCheckpoints {
         Ok(loaded)
     }
 
-    /// [`Self::load`], with the identities that [`Self::check_member`] needs. Whoever
-    /// signs a policy needs them, as it carries a key wrapped for its members.
+    /// [`Self::load`], with global verified identities (`trusted_user_identity_pins`)
+    /// only. Use [`Self::load_with_identities_for_org`] when signing a policy inside
+    /// a specific organization so that organization's observed pins apply without
+    /// leaking pins from other organizations.
     ///
     /// # Errors
     /// Returns [`SyncError::Repo`] if the database cannot be read.
     pub fn load_with_identities<S: StoragePort + ?Sized>(
         storage: &mut S,
     ) -> Result<Self, SyncError> {
+        Self::load_with_identities_inner(storage, None)
+    }
+
+    /// [`Self::load`], with global verified identities plus organization-scoped
+    /// observed identities belonging strictly to `organization_id`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Repo`] if the database cannot be read.
+    pub fn load_with_identities_for_org<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        organization_id: &str,
+    ) -> Result<Self, SyncError> {
+        Self::load_with_identities_inner(storage, Some(organization_id))
+    }
+
+    #[inline(never)]
+    fn load_with_identities_inner<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        organization_id: Option<&str>,
+    ) -> Result<Self, SyncError> {
         let mut loaded = Self::load(storage)?;
-        loaded.identities = Identities::Verified(list_verified_user_identities(storage)?);
+        let identities = list_verified_user_identities(storage)?
+            .into_iter()
+            .filter(|id| match organization_id {
+                Some(org_id) => id.organization_id.as_deref().is_none_or(|o| o == org_id),
+                None => id.organization_id.is_none(),
+            })
+            .collect();
+        loaded.identities = Identities::Verified(identities);
         Ok(loaded)
     }
 

@@ -354,8 +354,13 @@ impl RepairDocumentAncestorsStep {
         err: SyncError,
         then: RepairPhase,
     ) -> Result<(), SyncError> {
-        let outdated =
-            OutdatedRecipients::named_by(deps.storage, &err, deps.exec, &mut self.policy_reads)?;
+        let outdated = OutdatedRecipients::named_by(
+            deps.storage,
+            None,
+            &err,
+            deps.exec,
+            &mut self.policy_reads,
+        )?;
         if outdated.is_empty() {
             return Err(err);
         }

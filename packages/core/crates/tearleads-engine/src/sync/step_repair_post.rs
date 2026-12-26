@@ -201,8 +201,13 @@ impl RepairDocumentAncestorsStep {
         ctx: Box<RekeyContext>,
         err: SyncError,
     ) -> Result<(), RepairStepError> {
-        let cited =
-            OutdatedRecipients::named_by(deps.storage, &err, deps.exec, &mut self.policy_reads)?;
+        let cited = OutdatedRecipients::named_by(
+            deps.storage,
+            Some(&ctx.primary_plan.head.organization_id),
+            &err,
+            deps.exec,
+            &mut self.policy_reads,
+        )?;
         if cited.is_empty() {
             let classified = classify_container_mutation_http_error(err);
             return Err(classify_rekey_error(

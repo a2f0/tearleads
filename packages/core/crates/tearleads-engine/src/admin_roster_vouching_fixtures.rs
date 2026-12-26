@@ -74,7 +74,7 @@ pub(crate) struct RosterDevice {
     pub(crate) chain: StatefulDeviceChainHttp,
 }
 
-fn authed_session(user_id: &str, token: &str, issued_at_ms: u64) -> SessionContext {
+pub(crate) fn authed_session(user_id: &str, token: &str, issued_at_ms: u64) -> SessionContext {
     SessionContext {
         user_id: user_id.to_owned(),
         token: token.to_owned(),

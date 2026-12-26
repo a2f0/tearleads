@@ -3,7 +3,7 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
-    TrustedUserIdentityPin, get_trusted_user_identity_pin, list_verified_user_ids,
+    TrustedUserIdentityPin, get_effective_user_identity_pin, list_verified_user_ids,
 };
 use tearleads_core::canonical::StringSet;
 
@@ -105,7 +105,12 @@ where
     K: ClockPort + ?Sized,
 {
     let api_origin = client.as_sync_client().api_origin().to_owned();
-    let pin = match get_trusted_user_identity_pin(storage, &api_origin, user_id)? {
+    let pin = match get_effective_user_identity_pin(
+        storage,
+        &api_origin,
+        Some(run.organization_id),
+        user_id,
+    )? {
         Some(pin) => pin,
         None => admitted_identity(storage, client, trust, look, run, user_id)?,
     };
@@ -113,6 +118,7 @@ where
     let synced = read_device_chain(
         storage,
         client,
+        Some(run.organization_id),
         user_id,
         &root_signing_public_key,
         &root_recovery_public_key,
@@ -199,7 +205,11 @@ where
         .ok_or_else(|| SyncError::protocol("the Members group has not been read"))?;
     let known_chain = look.chain_of(user_id).cloned();
     let vouching = look.vouching.get_or_insert_with(|| {
-        RosterVouching::new(client.as_sync_client().api_origin(), run.now_iso)
+        RosterVouching::new(
+            client.as_sync_client().api_origin(),
+            run.organization_id,
+            run.now_iso,
+        )
     });
     if let Some(chain) = known_chain {
         vouching.know_chain(user_id, &chain.synced)?;

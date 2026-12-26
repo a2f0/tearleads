@@ -14,7 +14,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, advance_user_device_chain_checkpoint,
-    upsert_trusted_user_identity_pin,
+    upsert_org_observed_identity_pin, upsert_trusted_user_identity_pin,
 };
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
@@ -36,6 +36,7 @@ use super::{SyncError, WriterKeyMap, hex_lower};
 
 /// An identity as the server gave it, with its devices if they are read.
 pub(crate) struct UnstoredIdentity {
+    organization_id: Option<String>,
     pin: TrustedUserIdentityPin,
     bundle_fingerprint: String,
     root_signing_pk: Vec<u8>,
@@ -48,12 +49,14 @@ pub(crate) struct UnstoredIdentity {
 }
 
 impl UnstoredIdentity {
-    /// The identity in `response`, which the server gave for `user_id`.
+    /// The identity in `response`, which the server gave for `user_id` inside
+    /// `organization_id` (or globally when `None`).
     ///
     /// # Errors
     /// Returns [`SyncError`] if it is not an identity of that user.
-    pub(crate) fn served(
+    pub(crate) fn served_for_org(
         api_origin: &str,
+        organization_id: Option<String>,
         user_id: &str,
         response: &Value,
         now_iso: &str,
@@ -69,6 +72,7 @@ impl UnstoredIdentity {
         let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(&pin)?;
         let signers = root_signers(user_id, &root_signing_pk);
         Ok(Self {
+            organization_id: organization_id.filter(|id| !id.is_empty()),
             signers,
             histories: StringMap::new(),
             bundle_fingerprint: user_identity_bundle_fingerprint(
@@ -82,6 +86,16 @@ impl UnstoredIdentity {
             root_recovery_pk,
             devices: None,
         })
+    }
+
+    pub(crate) fn organization_id(&self) -> Option<&str> {
+        self.organization_id.as_deref()
+    }
+
+    pub(crate) fn belongs_to(&self, organization_id: Option<&str>) -> bool {
+        self.organization_id
+            .as_deref()
+            .is_none_or(|org| Some(org) == organization_id.filter(|id| !id.is_empty()))
     }
 
     pub(crate) fn user_id(&self) -> &str {
@@ -150,6 +164,7 @@ impl UnstoredIdentity {
         let prep = PreparedDeviceChainSync {
             root_signing_fp: self.pin.signing_key_fingerprint.clone(),
             root_recovery_fp: self.pin.encapsulation_key_fingerprint.clone(),
+            pin_is_global: self.organization_id.is_none(),
             stored_cp: None,
             start_version: 0,
             starting_head_hash: None,
@@ -181,7 +196,13 @@ impl UnstoredIdentity {
         &self,
         tx: &mut S,
     ) -> Result<(), RepoError> {
-        let _ = upsert_trusted_user_identity_pin(tx, &self.pin)?;
+        if let Some(org_id) = self.organization_id.as_deref()
+            && self.pin.provenance == IdentityPinProvenance::Observed
+        {
+            let _ = upsert_org_observed_identity_pin(tx, org_id, &self.pin)?;
+        } else {
+            let _ = upsert_trusted_user_identity_pin(tx, &self.pin)?;
+        }
         let Some(devices) = &self.devices else {
             return Ok(());
         };
@@ -202,7 +223,7 @@ impl UnstoredIdentity {
         tx: &mut S,
         vouched: &VouchedUsers,
     ) -> Result<bool, SyncError> {
-        if !vouched.contains(self.user_id()) {
+        if !vouched.contains_in(self.organization_id.as_deref(), self.user_id()) {
             return Ok(false);
         }
         self.store_verified_in(tx)?;
@@ -214,16 +235,25 @@ impl UnstoredIdentity {
     /// # Errors
     /// Returns [`SyncError`] if the executor has other ones.
     pub(super) fn register(&self, exec: &mut DefaultSyncLaneExecutor) -> Result<(), SyncError> {
+        let org_id = self.organization_id.as_deref();
         if let Some(devices) = &self.devices {
-            let read = exec.trusted_chain_histories().get(self.user_id());
+            let histories = exec.chain_histories_for_org(org_id);
+            let read = histories.get(self.user_id());
             if read.is_some_and(|read| read.has_state_hash(&devices.checkpoint.state_hash)) {
                 // The executor has read them as far meanwhile, or further.
                 return Ok(());
             }
+            if let Some(org_id) = org_id {
+                return exec.register_org_synced_user_chain(org_id, &self.root_signing_pk, devices);
+            }
             return exec.register_synced_user_chain(&self.root_signing_pk, devices);
         }
         for (id, key) in &self.signers {
-            exec.register_trusted_signer_key(id.clone(), key.clone())?;
+            if let Some(org_id) = org_id {
+                exec.register_org_trusted_signer_key(org_id, id.clone(), key.clone())?;
+            } else {
+                exec.register_trusted_signer_key(id.clone(), key.clone())?;
+            }
         }
         Ok(())
     }

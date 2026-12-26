@@ -23,7 +23,7 @@ use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use super::SyncError;
 use super::container_path_access::container_path_allows_write;
-use super::executor::DefaultSyncLaneExecutor;
+use super::executor::{DefaultSyncLaneExecutor, projection_org_id};
 use super::executor_authz::extract_verified_container_path_json;
 use super::mutations::UserEncryptionTarget;
 use super::mutations::stale_document_folders::linked_paths;
@@ -85,6 +85,7 @@ impl KeptFolderKeys {
 /// Somebody to ask for their devices before something is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PersonToRead {
+    pub(super) organization_id: String,
     pub(super) user_id: String,
     /// The epoch of a key that a directory names and this device has not verified.
     pub(super) named_epoch: Option<u32>,
@@ -170,9 +171,10 @@ pub(super) fn check_named_key(
 }
 
 impl DefaultSyncLaneExecutor {
-    /// The epoch of the newest key of `user_id` that this device has verified.
-    fn verified_key_epoch(&self, user_id: &str) -> Option<u32> {
-        let target = self.user_targets().get(user_id)?;
+    /// The epoch of the newest key of `user_id` that this device has verified
+    /// for `organization_id`.
+    fn verified_key_epoch(&self, organization_id: &str, user_id: &str) -> Option<u32> {
+        let target = self.user_target_for_org(Some(organization_id), user_id)?;
         Some(target.user_key_epoch)
     }
 
@@ -182,15 +184,16 @@ impl DefaultSyncLaneExecutor {
     pub(super) fn folder_keys_owed_to_people(&self, path: &Value) -> Vec<OwedFolderKey> {
         let target = path_states(path).last().and_then(container_id);
         let target = target.unwrap_or_default();
+        let org_id = projection_org_id(path).unwrap_or_default();
         let mut owed = Vec::new();
         for (state, depth) in path_states(path).zip(1..) {
-            let people = people_with_newer_keys(state, |id| self.verified_key_epoch(id));
+            let people = people_with_newer_keys(state, |id| self.verified_key_epoch(org_id, id));
             let Some(container_id) = container_id(state).filter(|_| !people.is_empty()) else {
                 continue;
             };
             let is_kept = self.kept_folder_keys.covers(target, container_id, &people);
             let mut ids = people.iter().map(|(user_id, _)| user_id);
-            let is_refused = ids.any(|user_id| self.asked_people.has_refused(user_id));
+            let is_refused = ids.any(|user_id| self.asked_people.has_refused(org_id, user_id));
             if !is_kept && !is_refused && self.may_renew(path, depth) {
                 owed.push(OwedFolderKey {
                     container_id: container_id.to_owned(),
@@ -229,7 +232,7 @@ impl DefaultSyncLaneExecutor {
 
     /// The server has answered `question`. It may have said that there is no such user.
     pub(super) fn note_answer(&mut self, question: Question) {
-        let outcome = match self.verified_key_epoch(&question.user_id) {
+        let outcome = match self.verified_key_epoch(&question.organization_id, &question.user_id) {
             Some(_) => Outcome::Answered,
             None => Outcome::Failed,
         };
@@ -266,7 +269,7 @@ impl DefaultSyncLaneExecutor {
             let directory = load_directory_key_epochs(storage, organization_id, &others)?;
             let named_epoch = |user_id: &str, wrapped_for: u64| {
                 let epoch = u32::try_from(*directory.get(user_id)?).ok()?;
-                let is_known = self.verified_key_epoch(user_id) >= Some(epoch);
+                let is_known = self.verified_key_epoch(organization_id, user_id) >= Some(epoch);
                 (!is_known && wrapped_for < u64::from(epoch)).then_some(epoch)
             };
             for (state, depth) in path_states(path).zip(1..) {
@@ -282,11 +285,15 @@ impl DefaultSyncLaneExecutor {
                     continue;
                 }
                 for (user_id, named_epoch) in due {
-                    if let Some(known) = found.iter_mut().find(|it| it.user_id == user_id) {
+                    if let Some(known) = found
+                        .iter_mut()
+                        .find(|it| it.organization_id == organization_id && it.user_id == user_id)
+                    {
                         known.named_epoch = known.named_epoch.max(named_epoch);
                         continue;
                     }
                     found.push(PersonToRead {
+                        organization_id: organization_id.to_owned(),
                         user_id: user_id.to_owned(),
                         named_epoch,
                         named_states: named_states(path, user_id),

@@ -38,6 +38,8 @@ mod repo_folders_left_out_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_manifest_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_org_identity_pins_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_org_read_model_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_org_tests;

@@ -35,6 +35,22 @@ const IDENTITY_PIN_COLUMNS: &[&str] = &[
     "provenance",
 ];
 
+const ORG_IDENTITY_PIN_TABLE: &str = "organization_observed_identity_pins";
+const ORG_IDENTITY_PIN_LABEL: &str = "Organization observed identity pin";
+const ORG_IDENTITY_PIN_COLUMNS: &[&str] = &[
+    "identity_trust_domain",
+    "organization_id",
+    "user_id",
+    "format_version",
+    "signing_suite",
+    "signing_public_key",
+    "signing_key_fingerprint",
+    "encapsulation_suite",
+    "encapsulation_public_key",
+    "encapsulation_key_fingerprint",
+    "first_seen_at",
+];
+
 const FOUNDER_TABLE: &str = "organization_founders";
 const FOUNDER_LABEL: &str = "Organization founder";
 const FOUNDER_COLUMNS: &[&str] = &[
@@ -57,29 +73,35 @@ const RETIREMENT_COLUMNS: &[&str] = &[
 /// named. Nobody has checked their keys here.
 const FROM_A_FILE: &str = "observed";
 
+#[inline(never)]
+fn validate_identity_pin_fields(row: &BackupRow, label: &str) -> Result<(), BackupError> {
+    let _ = require_string(row, "identity_trust_domain", label)?;
+    let _ = require_string(row, "user_id", label)?;
+    if require_positive_integer(row, "format_version", label)? != 1 {
+        return Err(BackupError::invalid(format!(
+            "{label} backup has an unsupported format_version value"
+        )));
+    }
+    if require_string(row, "signing_suite", label)? != "ML-DSA-87" {
+        return Err(BackupError::invalid(format!(
+            "{label} backup has an unsupported signing_suite value"
+        )));
+    }
+    if require_string(row, "encapsulation_suite", label)? != "ML-KEM-1024" {
+        return Err(BackupError::invalid(format!(
+            "{label} backup has an unsupported encapsulation_suite value"
+        )));
+    }
+    let _ = require_string(row, "signing_public_key", label)?;
+    let _ = require_hash(row, "signing_key_fingerprint", label)?;
+    let _ = require_string(row, "encapsulation_public_key", label)?;
+    let _ = require_hash(row, "encapsulation_key_fingerprint", label)?;
+    let _ = require_timestamp_ms(row, "first_seen_at", label)?;
+    Ok(())
+}
+
 fn validate_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
-    let _ = require_string(row, "identity_trust_domain", IDENTITY_PIN_LABEL)?;
-    let _ = require_string(row, "user_id", IDENTITY_PIN_LABEL)?;
-    if require_positive_integer(row, "format_version", IDENTITY_PIN_LABEL)? != 1 {
-        return Err(BackupError::invalid(
-            "Trusted identity pin backup has an unsupported format_version value",
-        ));
-    }
-    if require_string(row, "signing_suite", IDENTITY_PIN_LABEL)? != "ML-DSA-87" {
-        return Err(BackupError::invalid(
-            "Trusted identity pin backup has an unsupported signing_suite value",
-        ));
-    }
-    if require_string(row, "encapsulation_suite", IDENTITY_PIN_LABEL)? != "ML-KEM-1024" {
-        return Err(BackupError::invalid(
-            "Trusted identity pin backup has an unsupported encapsulation_suite value",
-        ));
-    }
-    let _ = require_string(row, "signing_public_key", IDENTITY_PIN_LABEL)?;
-    let _ = require_hash(row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
-    let _ = require_string(row, "encapsulation_public_key", IDENTITY_PIN_LABEL)?;
-    let _ = require_hash(row, "encapsulation_key_fingerprint", IDENTITY_PIN_LABEL)?;
-    let _ = require_timestamp_ms(row, "first_seen_at", IDENTITY_PIN_LABEL)?;
+    validate_identity_pin_fields(row, IDENTITY_PIN_LABEL)?;
     if !["observed", "link", "self"].contains(&require_string(
         row,
         "provenance",
@@ -89,6 +111,63 @@ fn validate_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
             "Trusted identity pin backup has an unsupported provenance value",
         ));
     }
+    Ok(())
+}
+
+fn validate_org_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
+    let _ = require_string(row, "organization_id", ORG_IDENTITY_PIN_LABEL)?;
+    validate_identity_pin_fields(row, ORG_IDENTITY_PIN_LABEL)
+}
+
+#[inline(never)]
+fn read_scoped_pin_rows(
+    table: Option<&BackupTable>,
+    table_name: &str,
+    label: &str,
+    columns: &[&str],
+    key_columns: &[&str],
+    validate: fn(&BackupRow) -> Result<(), BackupError>,
+) -> Result<ScopeRowMap, BackupError> {
+    let Some(table) = table else {
+        return Ok(ScopeRowMap::default());
+    };
+    validate_backup_table_columns(table, table_name, label, columns)?;
+    map_backup_rows_by_scope(table, label, key_columns, validate)
+}
+
+#[inline(never)]
+fn ensure_immutable_pin_match(
+    a: &BackupRow,
+    b: &BackupRow,
+    conflict_prefix: &str,
+) -> Result<(), BackupError> {
+    let changed: Vec<&str> = IDENTITY_PIN_IMMUTABLE
+        .iter()
+        .copied()
+        .filter(|&col| a.get(col) != b.get(col))
+        .collect();
+    if !changed.is_empty() {
+        return Err(BackupError::invalid(format!(
+            "{conflict_prefix} ({})",
+            changed.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn bind_unique_signing_key(
+    seen: &mut StringMap<String>,
+    composite: String,
+    user_id: &str,
+    conflict_msg: &str,
+) -> Result<(), BackupError> {
+    if let Some(bound) = seen.get(composite.as_str())
+        && bound != user_id
+    {
+        return Err(BackupError::invalid(conflict_msg.to_owned()));
+    }
+    let _ = seen.insert(composite, user_id.to_owned());
     Ok(())
 }
 
@@ -104,6 +183,7 @@ fn validate_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
 ///
 /// Returns [`BackupError::Invalid`] on malformed data, identity pin conflict,
 /// or cross-user signing key binding conflict.
+#[inline(never)]
 pub fn merge_trusted_identity_pins(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
@@ -111,19 +191,12 @@ pub fn merge_trusted_identity_pins(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
-        let Some(table) = table else {
-            return Ok(ScopeRowMap::default());
-        };
-        validate_backup_table_columns(
+    let read_rows = |table| {
+        read_scoped_pin_rows(
             table,
             IDENTITY_PIN_TABLE,
             IDENTITY_PIN_LABEL,
             IDENTITY_PIN_COLUMNS,
-        )?;
-        map_backup_rows_by_scope(
-            table,
-            IDENTITY_PIN_LABEL,
             &["identity_trust_domain", "user_id"],
             validate_identity_pin_row,
         )
@@ -132,17 +205,11 @@ pub fn merge_trusted_identity_pins(
     let mut current_rows = read_rows(current)?;
     for (key, restored_row) in read_rows(restored)?.into_entries() {
         if let Some(current_row) = current_rows.get(&key) {
-            let changed: Vec<&str> = IDENTITY_PIN_IMMUTABLE
-                .iter()
-                .copied()
-                .filter(|&col| current_row.get(col) != restored_row.get(col))
-                .collect();
-            if !changed.is_empty() {
-                return Err(BackupError::invalid(format!(
-                    "Backup conflicts with a trusted identity pin ({})",
-                    changed.join(", ")
-                )));
-            }
+            ensure_immutable_pin_match(
+                current_row,
+                &restored_row,
+                "Backup conflicts with a trusted identity pin",
+            )?;
         } else {
             let mut row = project_backup_row(&template.columns, &restored_row, None);
             row.set("provenance", BackupSqlValue::String(FROM_A_FILE.to_owned()));
@@ -155,15 +222,12 @@ pub fn merge_trusted_identity_pins(
         let domain = require_string(row, "identity_trust_domain", IDENTITY_PIN_LABEL)?;
         let signing_key = require_hash(row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
         let user_id = require_string(row, "user_id", IDENTITY_PIN_LABEL)?;
-        let composite = format!("{domain}\0{signing_key}");
-        if let Some(bound) = user_by_signing_key.get(composite.as_str())
-            && bound != user_id
-        {
-            return Err(BackupError::invalid(format!(
-                "Backup conflicts with a trusted identity pin (user_id) in {domain}"
-            )));
-        }
-        let _ = user_by_signing_key.insert(composite, user_id.to_owned());
+        bind_unique_signing_key(
+            &mut user_by_signing_key,
+            format!("{domain}\0{signing_key}"),
+            user_id,
+            &format!("Backup conflicts with a trusted identity pin (user_id) in {domain}"),
+        )?;
     }
 
     Ok(Some(BackupTable {
@@ -171,6 +235,147 @@ pub fn merge_trusted_identity_pins(
         sql: template.sql.clone(),
         columns: template.columns.clone(),
         rows: current_rows.into_rows(),
+    }))
+}
+
+/// Monotonically merges `organization_observed_identity_pins` per
+/// `(identity_trust_domain, organization_id, user_id)`:
+/// - Existing same-org rows are immutable; conflicting keys in the same org are refused.
+/// - Rows for a `(domain, user_id)` already holding a verified `link` or `self` pin
+///   in `merged_global_pins` are dropped so a verified link always supersedes
+///   org-scoped observed guesses without blocking backup restores.
+/// - A signing key already bound to another user in `merged_global_pins` or within
+///   the same `(domain, organization_id)` is refused.
+///
+/// # Errors
+/// Returns [`BackupError::Invalid`] on malformed data, same-org pin conflict,
+/// or cross-user signing key binding conflict.
+fn global_user_has_verified_pin(
+    global: Option<&BackupTable>,
+    domain: &str,
+    user_id: &str,
+) -> Result<bool, BackupError> {
+    let Some(global) = global else {
+        return Ok(false);
+    };
+    for row in &global.rows {
+        if require_string(row, "identity_trust_domain", IDENTITY_PIN_LABEL)? == domain
+            && require_string(row, "user_id", IDENTITY_PIN_LABEL)? == user_id
+            && matches!(
+                require_string(row, "provenance", IDENTITY_PIN_LABEL)?,
+                "link" | "self"
+            )
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Monotonically merges `organization_observed_identity_pins` across local and backup tables,
+/// dropping rows superseded by a verified global pin and refusing same-org or key-binding conflicts.
+///
+/// # Errors
+/// Returns [`BackupError::AnchorConflict`] on conflicting keys or malformed rows.
+#[inline(never)]
+pub fn merge_organization_observed_identity_pins(
+    current: Option<&BackupTable>,
+    restored: Option<&BackupTable>,
+    merged_global_pins: Option<&BackupTable>,
+) -> Result<Option<BackupTable>, BackupError> {
+    let Some(template) = current.or(restored) else {
+        return Ok(None);
+    };
+    let read_rows = |table| {
+        read_scoped_pin_rows(
+            table,
+            ORG_IDENTITY_PIN_TABLE,
+            ORG_IDENTITY_PIN_LABEL,
+            ORG_IDENTITY_PIN_COLUMNS,
+            &["identity_trust_domain", "organization_id", "user_id"],
+            validate_org_identity_pin_row,
+        )
+    };
+
+    let mut current_rows = read_rows(current)?;
+    for (key, restored_row) in read_rows(restored)?.into_entries() {
+        let domain = require_string(
+            &restored_row,
+            "identity_trust_domain",
+            ORG_IDENTITY_PIN_LABEL,
+        )?;
+        let user_id = require_string(&restored_row, "user_id", ORG_IDENTITY_PIN_LABEL)?;
+        if global_user_has_verified_pin(merged_global_pins, domain, user_id)? {
+            continue;
+        }
+        if let Some(current_row) = current_rows.get(&key) {
+            ensure_immutable_pin_match(
+                current_row,
+                &restored_row,
+                "Backup conflicts with an organization observed identity pin",
+            )?;
+        } else {
+            current_rows.insert(
+                key,
+                project_backup_row(&template.columns, &restored_row, None),
+            );
+        }
+    }
+
+    let mut final_rows = Vec::new();
+    let mut user_by_org_signing_key: StringMap<String> = StringMap::new();
+    for row in current_rows.into_rows() {
+        let domain = require_string(&row, "identity_trust_domain", ORG_IDENTITY_PIN_LABEL)?;
+        let org_id = require_string(&row, "organization_id", ORG_IDENTITY_PIN_LABEL)?;
+        let user_id = require_string(&row, "user_id", ORG_IDENTITY_PIN_LABEL)?;
+        let signing_key = require_hash(&row, "signing_key_fingerprint", ORG_IDENTITY_PIN_LABEL)?;
+        let mut superseded = false;
+        if let Some(global) = merged_global_pins {
+            for g_row in &global.rows {
+                if require_string(g_row, "identity_trust_domain", IDENTITY_PIN_LABEL)? != domain {
+                    continue;
+                }
+                let g_uid = require_string(g_row, "user_id", IDENTITY_PIN_LABEL)?;
+                let g_key = require_hash(g_row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
+                if g_uid == user_id {
+                    if matches!(
+                        require_string(g_row, "provenance", IDENTITY_PIN_LABEL)?,
+                        "link" | "self"
+                    ) {
+                        superseded = true;
+                        break;
+                    }
+                    ensure_immutable_pin_match(
+                        g_row,
+                        &row,
+                        "Backup conflicts with a trusted identity pin",
+                    )?;
+                } else if g_key == signing_key {
+                    return Err(BackupError::invalid(format!(
+                        "Backup conflicts with a trusted identity pin (user_id) in {domain}"
+                    )));
+                }
+            }
+        }
+        if superseded {
+            continue;
+        }
+        bind_unique_signing_key(
+            &mut user_by_org_signing_key,
+            format!("{domain}\0{org_id}\0{signing_key}"),
+            user_id,
+            &format!(
+                "Backup conflicts with an organization observed identity pin (user_id) in {domain}"
+            ),
+        )?;
+        final_rows.push(row);
+    }
+
+    Ok(Some(BackupTable {
+        name: template.name.clone(),
+        sql: template.sql.clone(),
+        columns: template.columns.clone(),
+        rows: final_rows,
     }))
 }
 

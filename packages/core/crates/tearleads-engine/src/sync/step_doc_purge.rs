@@ -13,7 +13,7 @@ use tearleads_client::repos::checkpoints::{
     PrincipalPolicyPin, get_principal_policy_checkpoint, list_access_manifest_checkpoints_of_object,
 };
 use tearleads_client::repos::documents::get_document_projection;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 
 use tearleads_core::keying::KeyingVerificationCode;
 
@@ -279,7 +279,8 @@ impl RecoverDocumentPurgeStep {
             SyncStepProgress::Done(staged) => {
                 commit_warmed_group_policies(deps.storage, staged, deps.exec, deps.env.now_iso)?;
                 deps.exec.note_trust_commit();
-                let people = claim.missing_signers(deps.exec.signer_public_keys());
+                let signers = deps.exec.signers_for_org(Some(&claim.organization_id));
+                let people = claim.missing_signers(&signers);
                 let sub = VouchForSignersStep::new(
                     claim.organization_id.clone(),
                     people,
@@ -354,9 +355,10 @@ impl RecoverDocumentPurgeStep {
                     .map_err(editing_err_to_sync)?;
                 Ok(staged.is_some())
             };
+            let signers = deps.exec.signers_for_org(Some(&claim.organization_id));
             let _ = claim.commit(
                 deps.storage,
-                deps.exec.signer_public_keys(),
+                &signers,
                 deps.exec.group_policies(),
                 &self.document_id,
                 &self.app_kind,
@@ -451,9 +453,10 @@ fn warm_policies<P: StepPorts>(
         }
     }
     let origin = deps.env.api_origin;
+    let org = Some(claim.organization_id.as_str());
     let mut is_anybody_new = false;
-    for person in claim.missing_signers(deps.exec.signer_public_keys()) {
-        let pin = get_trusted_user_identity_pin(deps.storage, origin, &person)?;
+    for person in claim.missing_signers(&deps.exec.signers_for_org(org)) {
+        let pin = get_effective_user_identity_pin(deps.storage, origin, org, &person)?;
         is_anybody_new |= pin.is_none();
     }
     let sub = if is_anybody_new {
@@ -471,13 +474,15 @@ fn warm_signers<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     claim: Box<PurgeClaim>,
 ) -> Result<PurgeRecoveryPhase, SyncError> {
-    let people = claim.missing_signers(deps.exec.signer_public_keys());
-    warm_pinned_root_signers_from_storage(deps, &people)?;
-    let missing = claim.missing_signers(deps.exec.signer_public_keys());
+    let org = Some(claim.organization_id.as_str());
+    let people = claim.missing_signers(&deps.exec.signers_for_org(org));
+    warm_pinned_root_signers_from_storage(deps, org, &people)?;
+    let missing = claim.missing_signers(&deps.exec.signers_for_org(org));
     let attempted = StringSet::new();
+    let sub = Box::new(PeerChainWarmupStep::of_all_in(org, missing, &attempted).holding());
     Ok(PurgeRecoveryPhase::WarmSigners {
         claim,
-        sub: Box::new(PeerChainWarmupStep::of_all(missing, &attempted).holding()),
+        sub,
         attempted,
     })
 }

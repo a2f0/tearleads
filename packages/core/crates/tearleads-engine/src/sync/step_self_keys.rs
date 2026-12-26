@@ -261,6 +261,7 @@ fn prepare_chain_sync<P: StepPorts>(
     let keys = decode_enrollment_keys(&enrollment)?;
     Ok(Some(Box::new(SelfChainFetchState {
         chain: DeviceChainSyncStep::new(DeviceChainTarget {
+            organization_id: None,
             user_id: user_id.clone(),
             root_signing_public_key: root_sig,
             root_recovery_public_key: root_rec,

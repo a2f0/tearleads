@@ -5,7 +5,8 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::tombstone_holds::ContainerDocumentTombstoneHold;
 use tearleads_core::canonical::StringSet;
 
-use super::executor::DefaultSyncLaneExecutor;
+use super::SyncError;
+use super::executor::{DefaultSyncLaneExecutor, projection_org_id};
 use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::executor_principals::{
@@ -23,7 +24,6 @@ use super::step_projection::ProjectionTarget;
 use super::step_projection_checkpoints::record_keying_security_incident;
 use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
 use super::vouched_users::{VouchedUsers, accept_served};
-use super::{SyncError, WriterKeyMap};
 
 /// Reads the signers of `projection` and `extras` whose keys the executor lacks. Those
 /// whom this device does not know yet are held back.
@@ -33,17 +33,19 @@ pub(super) fn read_missing_signers<P: StepPorts>(
     extras: &[(String, Value)],
     warmed_users: &StringSet,
 ) -> Result<PeerChainWarmupStep, SyncError> {
-    let served = || std::iter::once(projection).chain(extras.iter().map(|(_, extra)| extra));
-    let missing_among = |signers: &WriterKeyMap| {
-        let missing = served().map(|one| collect_missing_projection_signer_users(one, signers));
-        Vec::from_iter(missing.flatten())
-    };
-    let mut missing = missing_among(deps.exec.signer_public_keys());
-    if !missing.is_empty() {
-        warm_pinned_root_signers_from_storage(deps, &missing)?;
-        missing = missing_among(deps.exec.signer_public_keys());
+    let mut scoped_missing = Vec::new();
+    for one in std::iter::once(projection).chain(extras.iter().map(|(_, extra)| extra)) {
+        let org = projection_org_id(one);
+        let mut missing =
+            collect_missing_projection_signer_users(one, &deps.exec.signers_for_org(org));
+        if !missing.is_empty() {
+            warm_pinned_root_signers_from_storage(deps, org, &missing)?;
+            missing = collect_missing_projection_signer_users(one, &deps.exec.signers_for_org(org));
+        }
+        let org_owned = org.map(str::to_owned);
+        scoped_missing.extend(missing.into_iter().map(|uid| (org_owned.clone(), uid)));
     }
-    Ok(PeerChainWarmupStep::of_all(missing, warmed_users).holding())
+    Ok(PeerChainWarmupStep::of_scoped(scoped_missing, warmed_users).holding())
 }
 
 /// Accepts the verified `projection` and those of `verified.extras` that hold up,
@@ -215,7 +217,7 @@ pub(super) fn retain_staged_for_group_refs(
             .values()
             .flat_map(|ids| ids.iter().cloned()),
     );
-    staged.policy_signers.retain_users(&kept_signers);
+    staged.policy_signers.retain_scoped_users(&kept_signers);
 }
 
 /// Records `err`, refused while verifying `target`, as a security incident.

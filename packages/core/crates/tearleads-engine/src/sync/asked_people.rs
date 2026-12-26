@@ -30,15 +30,32 @@ const REQUESTS_FOR_A_FOLDER: usize = 3;
 /// How many more it takes if the server wants keys for other folders too.
 const REQUESTS_FOR_CARRIED_FOLDERS: usize = 2;
 
-/// A question for somebody's devices.
+/// A question for somebody's devices inside one organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::sync) struct Question {
+    pub(in crate::sync) organization_id: String,
     pub(in crate::sync) user_id: String,
     at_ms: u64,
     /// The newer key that a directory named then, by its epoch.
     named_epoch: Option<u32>,
     /// The connection that it was asked on, see [`AnnouncedOrganization::declaration_id`].
     declaration_id: Option<String>,
+}
+
+fn asked_key(organization_id: &str, user_id: &str) -> String {
+    format!("{}:{organization_id}:{user_id}", organization_id.len())
+}
+
+fn key_matches_user(key: &str, user_id: &str) -> bool {
+    let Some((len_str, rest)) = key.split_once(':') else {
+        return false;
+    };
+    let Ok(org_len) = len_str.parse::<usize>() else {
+        return false;
+    };
+    rest.get(org_len..)
+        .and_then(|tail| tail.strip_prefix(':'))
+        .is_some_and(|uid| uid == user_id)
 }
 
 /// How a question ended.
@@ -87,7 +104,12 @@ pub(in crate::sync) enum AskedPeopleEvent {
     Disconnected,
     Ended(Question, Outcome),
     /// The user asks for something that this person is needed for, so only an answer counts.
-    Wanted(String),
+    Wanted {
+        organization_id: String,
+        user_id: String,
+    },
+    /// A verified global identity superseded any per-organization refusal or cache for this user.
+    ClearUser(String),
 }
 
 impl AskedPeople {
@@ -117,38 +139,60 @@ impl AskedPeople {
                         named_epoch: question.named_epoch,
                         outcome,
                     };
-                    let _ = asked.insert(question.user_id, answer);
+                    let key = asked_key(&question.organization_id, &question.user_id);
+                    let _ = asked.insert(key, answer);
                 }
                 self
             }
-            AskedPeopleEvent::Wanted(user_id) => {
+            AskedPeopleEvent::Wanted {
+                organization_id,
+                user_id,
+            } => {
                 let (Self::NotConnected { asked } | Self::Connected { asked, .. }) = &mut self;
+                let key = asked_key(&organization_id, &user_id);
                 let is_answered = |it: &Asked| it.outcome == Outcome::Answered;
-                if !asked.get(&user_id).is_some_and(is_answered) {
-                    let _ = asked.remove(&user_id);
+                if !asked.get(&key).is_some_and(is_answered) {
+                    let _ = asked.remove(&key);
                 }
+                self
+            }
+            AskedPeopleEvent::ClearUser(user_id) => {
+                let (Self::NotConnected { asked } | Self::Connected { asked, .. }) = &mut self;
+                asked.retain(|key, _| !key_matches_user(key, &user_id));
                 self
             }
         }
     }
 
-    /// Whether this device refused what the server said of `user_id` when it asked last. It
-    /// makes no key for them then, which would take the same answer.
-    pub(in crate::sync) fn has_refused(&self, user_id: &str) -> bool {
+    /// Whether this device refused what the server said of `user_id` inside
+    /// `organization_id` when it asked last. It makes no key for them in that
+    /// organization then, without affecting other organizations.
+    pub(in crate::sync) fn has_refused(&self, organization_id: &str, user_id: &str) -> bool {
         let (Self::NotConnected { asked } | Self::Connected { asked, .. }) = self;
         asked
-            .get(user_id)
+            .get(&asked_key(organization_id, user_id))
             .is_some_and(|it| it.outcome == Outcome::Refused)
     }
 
-    /// A question that is asked at `at_ms`. A directory names the newer key `named_epoch`.
+    /// Whether any organization currently holds a refusal entry for `user_id`.
+    pub(in crate::sync) fn has_any_refusal(&self, user_id: &str) -> bool {
+        let (Self::NotConnected { asked } | Self::Connected { asked, .. }) = self;
+        asked
+            .iter()
+            .any(|(key, entry)| entry.outcome == Outcome::Refused && key_matches_user(key, user_id))
+    }
+
+    /// A question that is asked at `at_ms` for `organization_id`. A directory names
+    /// the newer key `named_epoch`.
     pub(in crate::sync) fn question(
         &self,
+        organization_id: String,
         user_id: String,
         named_epoch: Option<u32>,
         at_ms: u64,
     ) -> Question {
         Question {
+            organization_id,
             user_id,
             at_ms,
             named_epoch,
@@ -167,7 +211,7 @@ impl AskedPeople {
     ) -> bool {
         let (Self::NotConnected { asked } | Self::Connected { asked, .. }) = self;
         let announced = self.connection().map(|to| to.organization_id.as_str());
-        let Some(asked) = asked.get(user_id) else {
+        let Some(asked) = asked.get(&asked_key(organization_id, user_id)) else {
             return true;
         };
         let counts_on = match asked.outcome {

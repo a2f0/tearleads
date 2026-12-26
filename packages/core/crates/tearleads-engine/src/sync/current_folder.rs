@@ -5,6 +5,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::StringSet;
 
 use super::SyncError;
+use super::executor::projection_org_id;
 use super::executor_trust::fetch_and_verify_container_projection;
 use super::mutations::stale_levels::path_states;
 use super::mutations::{
@@ -97,10 +98,27 @@ where
     ) -> Result<T, SyncError> {
         let mut conflicts = 0;
         loop {
-            let done = self.retry_with_current(now_iso, |ports| {
-                let folder = ports.current_folder(container_id, now_iso)?;
-                change(ports, &folder)
-            });
+            let mut reads = super::step_recipient_refresh::RecipientReads::default();
+            let done = loop {
+                let folder = match self.current_folder(container_id, now_iso) {
+                    Ok(folder) => folder,
+                    Err(err) => break Err(err),
+                };
+                let org_id = projection_org_id(&folder).map(str::to_owned);
+                match change(self, &folder) {
+                    Ok(val) => break Ok(val),
+                    Err(err) => {
+                        if !self.refresh_named_by_in(
+                            org_id.as_deref(),
+                            &err,
+                            &mut reads,
+                            now_iso,
+                        )? {
+                            break Err(err);
+                        }
+                    }
+                }
+            };
             match done {
                 Err(err) if conflicts < MAX_CONFLICTS && is_overtaken(&err) => conflicts += 1,
                 done => return done,
@@ -108,16 +126,19 @@ where
         }
     }
 
-    /// Those of `people` of whom this session holds no key, or an older one than this device
-    /// has verified.
+    /// Those of `people` in `organization_id` of whom this session holds no key,
+    /// or an older one than this device has verified.
     ///
     /// # Errors
     /// Returns [`SyncError`] if storage cannot be read.
-    pub fn people_without_key(&mut self, people: &StringSet) -> Result<Vec<String>, SyncError> {
+    pub fn people_without_key_in(
+        &mut self,
+        organization_id: Option<&str>,
+        people: &StringSet,
+    ) -> Result<Vec<String>, SyncError> {
         let checkpoints = RecipientCheckpoints::load(self.storage)?;
-        let held = self.exec.user_targets();
         let has_key = |id: &str| {
-            let key = held.get(id);
+            let key = self.exec.user_target_for_org(organization_id, id);
             key.is_some_and(|key| checkpoints.check_target(key).is_ok())
         };
         Ok(Vec::from_iter(
@@ -135,9 +156,26 @@ where
         user_id: &str,
         now_iso: &str,
     ) -> Result<UserEncryptionTarget, SyncError> {
-        self.read_person(user_id, now_iso)
+        let org = self.exec.author().organization_id.clone();
+        self.newest_key_of_in(Some(&org), user_id, now_iso)
+    }
+
+    /// Like [`Self::newest_key_of`], scoped to `organization_id`.
+    ///
+    /// # Errors
+    /// As for [`Self::newest_key_of`].
+    pub fn newest_key_of_in(
+        &mut self,
+        organization_id: Option<&str>,
+        user_id: &str,
+        now_iso: &str,
+    ) -> Result<UserEncryptionTarget, SyncError> {
+        self.read_person_in(organization_id, user_id, now_iso)
             .map_err(|err| of_devices(user_id, as_contradiction(err)))?;
-        let held = self.exec.user_targets().get(user_id).cloned();
+        let held = self
+            .exec
+            .user_target_for_org(organization_id, user_id)
+            .cloned();
         held.ok_or_else(|| SyncError::Protocol(format!("no key of user '{user_id}' is known")))
     }
 }

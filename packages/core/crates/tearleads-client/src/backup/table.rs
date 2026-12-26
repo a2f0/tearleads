@@ -114,13 +114,14 @@ impl ScopeRowMap {
     }
 }
 
-/// Returns `true` when `name` (ASCII case-insensitive) names one of the 7
+/// Returns `true` when `name` (ASCII case-insensitive) names one of the 8
 /// monotonic security-anchor tables.
 #[must_use]
 pub fn is_security_anchor_table_name(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
         "organization_founders"
+            | "organization_observed_identity_pins"
             | "principal_grant_retirements"
             | "access_manifest_checkpoints"
             | "principal_policy_checkpoints"

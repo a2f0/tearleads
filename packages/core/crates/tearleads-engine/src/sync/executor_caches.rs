@@ -448,6 +448,7 @@ impl DefaultSyncLaneExecutor {
                 let _ = self.signer_public_keys.insert(id.clone(), pk.clone());
             }
         }
+        self.carry_over_org_user_trust_from(prev);
         fill_in(&mut self.group_policies, &prev.group_policies);
         fill_in(
             &mut self.caller_keys.group_secret_keys_by_epoch_id,

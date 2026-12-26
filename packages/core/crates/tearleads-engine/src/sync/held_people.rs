@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use super::executor::DefaultSyncLaneExecutor;
+use super::executor::{DefaultSyncLaneExecutor, scoped_user_key};
 use super::executor_chains::TrustedUserChainHistory;
 use super::named_identity::UnstoredIdentity;
 use super::remote_reset::run_sync_savepoint;
@@ -30,12 +30,20 @@ impl HeldPeople {
         self.0.iter()
     }
 
-    pub(super) fn contains(&self, user_id: &str) -> bool {
-        self.0.iter().any(|person| person.user_id() == user_id)
+    pub(super) fn contains_in(&self, organization_id: Option<&str>, user_id: &str) -> bool {
+        self.0
+            .iter()
+            .any(|person| person.user_id() == user_id && person.belongs_to(organization_id))
     }
 
-    pub(super) fn get(&self, user_id: &str) -> Option<&UnstoredIdentity> {
-        self.0.iter().find(|person| person.user_id() == user_id)
+    pub(super) fn get_in(
+        &self,
+        organization_id: Option<&str>,
+        user_id: &str,
+    ) -> Option<&UnstoredIdentity> {
+        self.0
+            .iter()
+            .find(|person| person.user_id() == user_id && person.belongs_to(organization_id))
     }
 
     pub(super) fn of(person: UnstoredIdentity) -> Self {
@@ -48,38 +56,66 @@ impl HeldPeople {
 
     pub(super) fn extend(&mut self, other: Self) {
         for person in other.0 {
-            if !self.contains(person.user_id()) {
+            let duplicate = self.0.iter().any(|existing| {
+                existing.organization_id() == person.organization_id()
+                    && existing.user_id() == person.user_id()
+            });
+            if !duplicate {
                 self.0.push(person);
             }
         }
     }
 
-    pub(super) fn retain_users(&mut self, keep: &StringSet) {
-        self.0.retain(|person| keep.contains(person.user_id()));
+    pub(super) fn retain_scoped_users(&mut self, keep: &StringSet) {
+        self.0.retain(|person| {
+            keep.contains(&scoped_user_key(person.organization_id(), person.user_id()))
+        });
     }
 
-    /// The keys in `known` and those of everyone here.
-    pub(super) fn signers<'k>(&self, known: &'k WriterKeyMap) -> Cow<'k, WriterKeyMap> {
+    /// The keys in `known` and those of everyone here scoped to `organization_id`.
+    pub(super) fn signers_for_org<'k>(
+        &self,
+        organization_id: Option<&str>,
+        known: &'k WriterKeyMap,
+    ) -> Cow<'k, WriterKeyMap> {
         if self.is_empty() {
             return Cow::Borrowed(known);
         }
         let mut signers = known.clone();
-        for person in &self.0 {
+        for person in self.0.iter().filter(|p| p.belongs_to(organization_id)) {
             signers.extend(person.signers.clone());
         }
         Cow::Owned(signers)
     }
 
-    /// The device chains in `known` and those of everyone here.
-    pub(super) fn histories<'h>(
+    /// The signers in `exec` for `organization_id` plus any staged here for that org.
+    pub(super) fn effective_signers_for_org<'a>(
         &self,
+        exec: &'a DefaultSyncLaneExecutor,
+        organization_id: Option<&str>,
+    ) -> Cow<'a, WriterKeyMap> {
+        let base = exec.signers_for_org(organization_id);
+        if self.is_empty() {
+            return base;
+        }
+        let mut signers = base.into_owned();
+        for person in self.0.iter().filter(|p| p.belongs_to(organization_id)) {
+            signers.extend(person.signers.clone());
+        }
+        Cow::Owned(signers)
+    }
+
+    /// The device chains in `known` and those of everyone here scoped to `organization_id`.
+    pub(super) fn histories_for_org<'h>(
+        &self,
+        organization_id: Option<&str>,
         known: &'h StringMap<TrustedUserChainHistory>,
     ) -> Cow<'h, StringMap<TrustedUserChainHistory>> {
         if self.is_empty() {
             return Cow::Borrowed(known);
         }
         let mut histories = known.clone();
-        for person in &self.0 {
+        for person in self.0.iter().filter(|p| p.belongs_to(organization_id)) {
             histories.extend(person.histories.clone());
         }
         Cow::Owned(histories)
@@ -113,7 +149,9 @@ impl HeldPeople {
         deps: &mut StepRuntimeDeps<'_, P>,
         vouched: &VouchedUsers,
     ) -> Result<(), SyncError> {
-        let is_one = |person: &UnstoredIdentity| vouched.contains(person.user_id());
+        let is_one = |person: &UnstoredIdentity| {
+            vouched.contains_in(person.organization_id(), person.user_id())
+        };
         let (those, rest): (Vec<_>, _) = std::mem::take(&mut self.0).into_iter().partition(is_one);
         self.0 = rest;
         if those.is_empty() {

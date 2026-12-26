@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_read_model::reconcile_organization_read_model;
@@ -286,8 +286,10 @@ fn a_stranger_is_compared_with_the_devices_that_the_folder_names() {
             let label = format!("{is_erin}, {label}");
             // Who she is, and which devices she has.
             assert_asked(&sent, &label, (2, usize::from(is_erin)));
+            let org_id = shared.case.world.alice.author.organization_id.clone();
             let db = &mut shared.case.world.db;
-            let pin = get_trusted_user_identity_pin(db, ORIGIN, erin.user_id).unwrap();
+            let pin =
+                get_effective_user_identity_pin(db, ORIGIN, Some(&org_id), erin.user_id).unwrap();
             assert_eq!(pin.is_some(), is_erin, "{label}");
             let incidents = list_security_incidents(db, 10).unwrap();
             assert_eq!(incidents.len(), usize::from(!is_erin), "{label}");

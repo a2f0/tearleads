@@ -282,12 +282,12 @@ impl ChangeBasis {
             return Ok(Settled::Answered(answer));
         }
         let people = who_gets_a_key(organization.admins, group.as_deref(), &spec.change);
-        let unread = ports.people_without_key(&people)?;
+        let unread = ports.people_without_key_in(Some(organization_id), &people)?;
         for (read, user_id) in unread.iter().enumerate() {
             if !may_read_another(read, ports.client.requests_sent()) {
                 return Ok(Settled::Unfinished);
             }
-            let _ = ports.newest_key_of(user_id, now_iso)?;
+            let _ = ports.newest_key_of_in(Some(organization_id), user_id, now_iso)?;
         }
         if unread.len() > FEW_PEOPLE {
             return Ok(Settled::Unfinished);

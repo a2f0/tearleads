@@ -8,7 +8,7 @@ use tearleads_client::subsystems::identity::USER_KEY_EPOCH_STALE_ERROR_CODE;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::SyncError;
-use super::executor::DefaultSyncLaneExecutor;
+use super::executor::{DefaultSyncLaneExecutor, projection_org_id};
 use super::executor_peer_warmup::PeerChainWarmupStep;
 use super::executor_principal_signers::ReferencedGroupTarget;
 use super::executor_principals::{StagedGroupPolicyWarmup, commit_warmed_group_policies};
@@ -79,6 +79,7 @@ impl RecipientReads {
 /// Users and groups to read before a request is planned.
 #[derive(Debug, Default)]
 pub(super) struct OutdatedRecipients {
+    pub(super) organization_id: Option<String>,
     pub(super) users: Vec<String>,
     /// The states of their devices that verified folders name, if any do.
     named_states: StringMap<Vec<String>>,
@@ -88,6 +89,15 @@ pub(super) struct OutdatedRecipients {
 }
 
 impl OutdatedRecipients {
+    pub(super) fn for_org(organization_id: Option<&str>) -> Self {
+        Self {
+            organization_id: organization_id
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
+            ..Self::default()
+        }
+    }
+
     pub(super) const fn is_empty(&self) -> bool {
         self.users.is_empty() && self.groups.is_empty() && self.folders.is_empty()
     }
@@ -98,7 +108,7 @@ impl OutdatedRecipients {
         projection: &Value,
     ) -> Result<Self, SyncError> {
         let checkpoints = RecipientCheckpoints::load(deps.storage)?;
-        let mut outdated = Self::default();
+        let mut outdated = Self::for_org(projection_org_id(projection));
         outdated.add_groups(projection, deps.exec, &checkpoints);
         outdated.add_people(projection, deps.exec, &checkpoints);
         Ok(outdated)
@@ -106,7 +116,7 @@ impl OutdatedRecipients {
 
     /// Everybody whom the verified folder of `projection` is shared with directly.
     pub(super) fn people_of(projection: &Value) -> Self {
-        let mut everybody = Self::default();
+        let mut everybody = Self::for_org(projection_org_id(projection));
         for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
             let named = named_devices(projection, id).map(str::to_owned);
             everybody.add_person(id, Vec::from_iter(named));
@@ -130,14 +140,17 @@ impl OutdatedRecipients {
         exec: &DefaultSyncLaneExecutor,
         checkpoints: &RecipientCheckpoints,
     ) {
+        let org = projection_org_id(projection);
+        if self.organization_id.is_none() {
+            self.organization_id = org.map(str::to_owned);
+        }
+        let histories = exec.chain_histories_for_org(org);
         for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
             let named = Vec::from_iter(named_devices(projection, id).map(str::to_owned));
-            let held = exec.user_targets().get(id);
+            let held = exec.user_target_for_org(org, id);
             let is_current = held.is_some_and(|held| checkpoints.check_target(held).is_ok());
-            let is_theirs = || {
-                id == exec.author().signer_user_id
-                    || have_had(exec.trusted_chain_histories(), id, &named)
-            };
+            let is_theirs =
+                || id == exec.author().signer_user_id || have_had(&histories, id, &named);
             if !is_current || !is_theirs() {
                 self.add_person(id, named);
             }
@@ -166,10 +179,11 @@ impl OutdatedRecipients {
     /// state of, or the people for whose older keys it wraps one.
     fn cited_by_refusal<S: StoragePort + ?Sized>(
         storage: &mut S,
+        organization_id: Option<&str>,
         err: &SyncError,
         exec: &DefaultSyncLaneExecutor,
     ) -> Result<Self, SyncError> {
-        let mut named = Self::default();
+        let mut named = Self::for_org(organization_id);
         let SyncError::HttpStatus {
             status: 409,
             code: Some(code),
@@ -183,7 +197,8 @@ impl OutdatedRecipients {
             let people = body.get("userIds").and_then(Value::as_array);
             let people = people.into_iter().flatten().filter_map(Value::as_str);
             // Without a key of theirs, nothing was wrapped for them.
-            let people = people.filter(|id| exec.user_targets().contains_key(id));
+            let people =
+                people.filter(|id| exec.user_target_for_org(organization_id, id).is_some());
             named.users = people.map(str::to_owned).collect();
         }
         if code != CODE_PRINCIPAL_POLICY_STALE {
@@ -216,21 +231,25 @@ impl OutdatedRecipients {
     /// Who `err` says is out of date, as far as `reads` allows another read.
     pub(super) fn named_by<S: StoragePort + ?Sized>(
         storage: &mut S,
+        organization_id: Option<&str>,
         err: &SyncError,
         exec: &DefaultSyncLaneExecutor,
         reads: &mut RecipientReads,
     ) -> Result<Self, SyncError> {
         let mut named = match err {
             SyncError::RecipientBehind(Recipient::User(id)) => Self {
+                organization_id: organization_id.filter(|o| !o.is_empty()).map(str::to_owned),
                 users: vec![id.clone()],
                 ..Self::default()
             },
             SyncError::PeopleUnread(people) if reads.allow_unread() => Self {
+                organization_id: organization_id.filter(|o| !o.is_empty()).map(str::to_owned),
                 users: people.keys().cloned().collect(),
                 named_states: people.clone(),
                 ..Self::default()
             },
             SyncError::SignersUnread(folders) if reads.allow_unread() => Self {
+                organization_id: organization_id.filter(|o| !o.is_empty()).map(str::to_owned),
                 folders: folders.clone(),
                 ..Self::default()
             },
@@ -250,7 +269,7 @@ impl OutdatedRecipients {
                 cited.add_cited(storage, (**state).clone())?;
                 cited
             }
-            other => Self::cited_by_refusal(storage, other, exec)?,
+            other => Self::cited_by_refusal(storage, organization_id, other, exec)?,
         };
         named
             .users
@@ -311,7 +330,7 @@ pub(super) fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
 
 enum RefreshPhase {
     Users {
-        users: PeerChainWarmupStep,
+        users: Box<PeerChainWarmupStep>,
         outdated: Vec<ReferencedGroupTarget>,
         referenced: Vec<ReferencedGroupTarget>,
     },
@@ -340,15 +359,17 @@ pub(super) struct DeferredSignerRefreshStep(RecipientRefreshStep);
 impl DeferredSignerRefreshStep {
     /// Reads `signers`, `outdated`, and `referenced` groups to verify folders with.
     pub(super) fn of_signers(
+        organization_id: Option<&str>,
         signers: Vec<String>,
         outdated: Vec<ReferencedGroupTarget>,
         referenced: Vec<ReferencedGroupTarget>,
     ) -> Self {
         let attempted_users = StringSet::new();
-        let users = PeerChainWarmupStep::of_all(signers, &attempted_users).holding();
+        let users =
+            PeerChainWarmupStep::of_all_in(organization_id, signers, &attempted_users).holding();
         Self(RecipientRefreshStep {
             phase: RefreshPhase::Users {
-                users,
+                users: Box::new(users),
                 outdated,
                 referenced,
             },
@@ -368,11 +389,12 @@ impl DeferredSignerRefreshStep {
 impl RecipientRefreshStep {
     pub(super) fn new(outdated: OutdatedRecipients) -> Self {
         let attempted_users = StringSet::new();
-        let users = PeerChainWarmupStep::of_all(outdated.users, &attempted_users)
-            .with_named_states(outdated.named_states);
+        let org = outdated.organization_id.as_deref();
+        let users = PeerChainWarmupStep::of_all_in(org, outdated.users, &attempted_users)
+            .with_named_states(org, outdated.named_states);
         Self {
             phase: RefreshPhase::Users {
-                users,
+                users: Box::new(users),
                 outdated: outdated.groups,
                 referenced: Vec::new(),
             },

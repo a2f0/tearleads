@@ -5,7 +5,8 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_effective_user_identity_pin,
+    get_trusted_user_identity_pin,
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::admin::group_commit::directory_member_identity;
@@ -24,15 +25,15 @@ use tearleads_engine::sync::user_identity_step::UserIdentityReadStep;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_verified_read::{PreparedRead, ReadOutput, VerifiedRead};
 
-/// The signers that sync already trusts. A read looks everybody else up itself.
+/// The signers that sync already trusts for `organization_id`. A read looks
+/// everybody else up itself.
 pub(crate) fn trusted_signers(
     executor: Option<&DefaultSyncLaneExecutor>,
+    organization_id: Option<&str>,
 ) -> Vec<PrincipalPolicySignerKey> {
-    let known = executor
-        .into_iter()
-        .flat_map(DefaultSyncLaneExecutor::signer_public_keys);
+    let scoped = executor.map(|exec| exec.signers_for_org(organization_id));
     let mut signers: Vec<PrincipalPolicySignerKey> = Vec::new();
-    for (id, public_key) in known {
+    for (id, public_key) in scoped.iter().flat_map(|map| map.iter()) {
         // Sync knows a key by the device as well, and a read refuses a list that has it twice.
         let is_there = signers.iter().any(|it| {
             it.user_id == id.writer_user_id
@@ -56,7 +57,7 @@ pub(crate) fn prepare_load_policy_history_page(
     mut read: PolicyHistoryPageRead,
     now_ms: u64,
 ) -> PreparedRead {
-    read.history.signers = trusted_signers(executor);
+    read.history.signers = trusted_signers(executor, Some(&read.history.organization_id));
     read.history.now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
     PreparedRead::Remote(VerifiedRead::PolicyHistoryPage(Box::new(
         PolicyHistoryPageReadStep::new(read),
@@ -157,9 +158,22 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         bundle_fingerprint: expected_bundle_fingerprint.as_deref(),
         signed_bundle_fingerprint: None,
     };
+    // Checking a verified identity link (`Link`/`SelfPin`) must NEVER be blocked
+    // by an unverified org-scoped `Observed` pin from another organization.
+    let load_cached_pin = |storage: &mut S| {
+        if *provenance >= IdentityPinProvenance::Link {
+            get_trusted_user_identity_pin(storage, api_origin, user_id)
+        } else {
+            get_effective_user_identity_pin(
+                storage,
+                api_origin,
+                organization_id.as_deref(),
+                user_id,
+            )
+        }
+    };
     if *pin_only {
-        let Some(cached) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
-            .filter(|pin| pin.provenance >= *provenance)
+        let Some(cached) = load_cached_pin(storage)?.filter(|pin| pin.provenance >= *provenance)
         else {
             return Ok(not_found());
         };
@@ -169,9 +183,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
             Vec::new(),
         )));
     }
-    if *use_cached_pin
-        && let Some(cached) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
-    {
+    if *use_cached_pin && let Some(cached) = load_cached_pin(storage)? {
         verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         if cached.provenance >= *provenance {
             return Ok(PreparedRead::Local(encode_imported_user(&cached)?));
@@ -181,7 +193,12 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
                 provenance: *provenance,
                 ..cached
             }),
-            fetch: UserIdentityReadStep::new(user_id, *provenance, expected),
+            fetch: UserIdentityReadStep::for_organization(
+                organization_id.as_deref(),
+                user_id,
+                *provenance,
+                expected,
+            ),
         });
     }
     let mut signed = None;
@@ -198,6 +215,11 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         ..expected
     };
     Ok(PreparedRead::Remote(VerifiedRead::UserIdentity(
-        UserIdentityReadStep::new(user_id, *provenance, expected),
+        UserIdentityReadStep::for_organization(
+            organization_id.as_deref(),
+            user_id,
+            *provenance,
+            expected,
+        ),
     )))
 }
