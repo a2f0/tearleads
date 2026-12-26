@@ -23,6 +23,7 @@ export interface ShareContainerInput {
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
   readonly containerId: string;
+  readonly isIdentityCurrent?: (() => boolean) | undefined;
   readonly organizationId: string;
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
 }

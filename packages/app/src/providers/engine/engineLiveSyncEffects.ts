@@ -13,6 +13,7 @@ import {
   ensureEngineRootIdentity,
   isDeviceRemovedError,
   isLiveSyncRetryPending,
+  isSameRootIdentityKeys,
   type LiveSyncSigner,
   resolveLiveSyncCallerKeys,
   retryOnceOnStaleEngineRootIdentity,
@@ -223,7 +224,12 @@ async function runInstallCredentialsEffect(
   }
   const isCurrent = () =>
     isRunnerActiveFor(refs, client, effect.generation) &&
-    refs.cryptoRef.current === capturedCrypto;
+    isSameRootIdentityKeys(
+      capturedCrypto,
+      refs.cryptoRef.current,
+      capturedSigningFp,
+      refs.signingFingerprintRef.current,
+    );
   try {
     const callerKeys = resolveLiveSyncCallerKeys(
       capturedCrypto,

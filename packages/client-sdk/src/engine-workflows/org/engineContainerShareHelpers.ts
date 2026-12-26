@@ -13,6 +13,7 @@ import { resolveEngineOrgSigner } from "./engineOrgSigner";
 export async function resolveShareAuthorContext(input: {
   readonly apiBaseUrl: string | undefined;
   readonly client: EngineClient;
+  readonly isIdentityCurrent?: (() => boolean) | undefined;
   readonly organizationId: string;
   readonly runtime: Pick<ContainerContentsStoreRuntime, "auth" | "crypto">;
 }) {
@@ -45,7 +46,7 @@ export async function resolveShareAuthorContext(input: {
   });
   const openRoot: OpenRootIdentityBinding = {
     identity: runtime.crypto,
-    isCurrent: () => true,
+    isCurrent: input.isIdentityCurrent ?? (() => true),
   };
   return { callerUserId, credentials, openRoot, signer };
 }

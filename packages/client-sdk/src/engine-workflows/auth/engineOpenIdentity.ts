@@ -19,6 +19,51 @@ export interface OpenRootIdentityBinding {
   readonly isCurrent: () => boolean;
 }
 
+function sameOptionalBytes(
+  a: Uint8Array | undefined,
+  b: Uint8Array | undefined,
+): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether `current` still holds the same root key pairs as `captured`.
+ * Compares key material / fingerprints rather than wrapper object references,
+ * so re-renders that clone key buffers for the same identity stay current while
+ * switching to a device-backed identity or another root key returns `false`.
+ */
+export function isSameRootIdentityKeys(
+  captured: IdentityKeysView | null,
+  current: IdentityKeysView | null,
+  capturedFallbackFp?: string | null,
+  currentFallbackFp?: string | null,
+): boolean {
+  const capturedSigning = captured?.signingKeyPair?.signingPublicKey;
+  const capturedEnc = captured?.encapsulationKeyPair?.publicKey;
+  if (!capturedSigning && !capturedEnc) {
+    return true;
+  }
+  const capturedFp = captured?.signingFingerprint ?? capturedFallbackFp ?? null;
+  const currentFp = current?.signingFingerprint ?? currentFallbackFp ?? null;
+  if (capturedFp && currentFp && capturedFp !== currentFp) {
+    return false;
+  }
+  return (
+    sameOptionalBytes(
+      capturedSigning,
+      current?.signingKeyPair?.signingPublicKey,
+    ) &&
+    sameOptionalBytes(capturedEnc, current?.encapsulationKeyPair?.publicKey)
+  );
+}
+
 export function captureOpenRootIdentityBinding(
   tearleads: Tearleads,
 ): OpenRootIdentityBinding {

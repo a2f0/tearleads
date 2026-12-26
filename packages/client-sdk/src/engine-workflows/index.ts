@@ -66,6 +66,7 @@ export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
 export {
   captureOpenRootIdentityBinding,
   ensureEngineRootIdentity,
+  isSameRootIdentityKeys,
   type OpenRootIdentityBinding,
   retryOnceOnStaleEngineRootIdentity,
   runDirectWithOptionalEngineRootIdentity,
