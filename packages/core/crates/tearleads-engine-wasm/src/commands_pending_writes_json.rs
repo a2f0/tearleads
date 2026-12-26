@@ -25,7 +25,6 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
                 "localId": u.local_id,
                 "documentId": u.document_id,
                 "containerId": u.container_id,
-                "documentKind": u.document_kind,
                 "title": u.title,
                 "updateCount": u.update_count,
                 "oldestCreatedAt": u.oldest_created_at,
@@ -41,12 +40,9 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
         .map(|a| {
             json!({
                 "localId": a.local_id,
-                "slotId": a.slot_id,
                 "name": a.name,
-                "mimeType": a.mime_type,
                 "byteLength": a.byte_length,
                 "createdAt": a.created_at,
-                "requeued": a.requeued,
                 "documentId": a.document_id,
                 "containerId": a.container_id,
                 "title": a.title,

@@ -243,6 +243,9 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         (await asyncHost.loadDocumentSummary("async-doc-1"))?.security,
       ).toMatchObject({ peerPreemptionCount: 0 });
       expect(
+        await asyncHost.loadDocumentSyncState("async-doc-1"),
+      ).toMatchObject({ pendingUpdateCount: 2, status: "pending" });
+      expect(
         (await asyncHost.deleteDocument("async-doc-1", { force: true }))
           .deleted,
       ).toBe(true);

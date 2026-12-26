@@ -2,8 +2,8 @@
 // @generated from file tearleads/engine/v1/queries_types.proto (package tearleads.engine.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_tearleads_core_v1_rpc } from "../../core/v1/rpc_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -11,193 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/queries_types.proto.
  */
 export const file_tearleads_engine_v1_queries_types: GenFile = /*@__PURE__*/
-  fileDesc("Cid0ZWFybGVhZHMvZW5naW5lL3YxL3F1ZXJpZXNfdHlwZXMucHJvdG8SE3RlYXJsZWFkcy5lbmdpbmUudjEiLQoJRmFpbGVkVHJ5Eg0KBWVycm9yGAEgASgJEhEKCWZhaWxlZF9hdBgCIAEoCSKVBQoXUGVuZGluZ1F1ZXVlZFVwZGF0ZUl0ZW0SEAoIYXBwX2tpbmQYASABKAkSEAoIbG9jYWxfaWQYAiABKAkSGAoLZG9jdW1lbnRfaWQYAyABKAlIAIgBARIZCgxjb250YWluZXJfaWQYBCABKAlIAYgBARIaCg1kb2N1bWVudF9raW5kGAUgASgJSAKIAQESGAoFdGl0bGUYBiABKAlCBJC1GAFIA4gBARIUCgx1cGRhdGVfY291bnQYByABKAQSHgoRb2xkZXN0X2NyZWF0ZWRfYXQYCCABKAlIBIgBARIeChFuZXdlc3RfY3JlYXRlZF9hdBgJIAEoCUgFiAEBEh4KEXN5bmNfZmFpbHVyZV9jb2RlGAogASgJSAaIAQESIQoUc3luY19mYWlsdXJlX21lc3NhZ2UYCyABKAlIB4gBARImChlzeW5jX2ZhaWx1cmVfYXR0ZW1wdGVkX2F0GAwgASgJSAiIAQESHAoPb3JnYW5pemF0aW9uX2lkGA0gASgJSAmIAQESNQoIbGFzdF90cnkYDiABKAsyHi50ZWFybGVhZHMuZW5naW5lLnYxLkZhaWxlZFRyeUgKiAEBQg4KDF9kb2N1bWVudF9pZEIPCg1fY29udGFpbmVyX2lkQhAKDl9kb2N1bWVudF9raW5kQggKBl90aXRsZUIUChJfb2xkZXN0X2NyZWF0ZWRfYXRCFAoSX25ld2VzdF9jcmVhdGVkX2F0QhQKEl9zeW5jX2ZhaWx1cmVfY29kZUIXChVfc3luY19mYWlsdXJlX21lc3NhZ2VCHAoaX3N5bmNfZmFpbHVyZV9hdHRlbXB0ZWRfYXRCEgoQX29yZ2FuaXphdGlvbl9pZEILCglfbGFzdF90cnki2wMKG1BlbmRpbmdBdHRhY2htZW50VXBsb2FkSXRlbRIQCghsb2NhbF9pZBgBIAEoCRIPCgdzbG90X2lkGAIgASgJEhIKBG5hbWUYAyABKAlCBJC1GAESFgoJbWltZV90eXBlGAQgASgJSACIAQESEwoLYnl0ZV9sZW5ndGgYBSABKAQSEgoKY3JlYXRlZF9hdBgGIAEoCRIQCghyZXF1ZXVlZBgHIAEoCBIYCgtkb2N1bWVudF9pZBgIIAEoCUgBiAEBEhkKDGNvbnRhaW5lcl9pZBgJIAEoCUgCiAEBEhgKBXRpdGxlGAogASgJQgSQtRgBSAOIAQESHgoRc3luY19mYWlsdXJlX2NvZGUYCyABKAlIBIgBARIcCg9vcmdhbml6YXRpb25faWQYDCABKAlIBYgBARI1CghsYXN0X3RyeRgNIAEoCzIeLnRlYXJsZWFkcy5lbmdpbmUudjEuRmFpbGVkVHJ5SAaIAQFCDAoKX21pbWVfdHlwZUIOCgxfZG9jdW1lbnRfaWRCDwoNX2NvbnRhaW5lcl9pZEIICgZfdGl0bGVCFAoSX3N5bmNfZmFpbHVyZV9jb2RlQhIKEF9vcmdhbml6YXRpb25faWRCCwoJX2xhc3RfdHJ5IlQKDVBlbmRpbmdMZWF2ZXISFwoEbmFtZRgBIAEoCUIEkLUYAUgAiAEBEhEKCWlzX2ZvbGRlchgCIAEoCBIOCgZvdGhlcnMYAyABKARCBwoFX25hbWUifwoQUGVuZGluZ0hlbGRQbGFjZRIQCghhcHBfa2luZBgBIAEoCRIQCghsb2NhbF9pZBgCIAEoCRIRCgloZWxkX3BhdGgYAyABKAkSFQoNY29udGFpbmVyX2lkcxgEIAMoCRIdCg9jb250YWluZXJfbmFtZXMYBSADKAlCBJC1GAFiBnByb3RvMw", [file_tearleads_core_v1_rpc]);
-
-/**
- * How the last try of a change ended that is simply repeated, as after a 5xx. Nothing of it
- * is stored, and it is no refusal.
- *
- * @generated from message tearleads.engine.v1.FailedTry
- */
-export type FailedTry = Message<"tearleads.engine.v1.FailedTry"> & {
-  /**
-   * @generated from field: string error = 1;
-   */
-  error: string;
-
-  /**
-   * @generated from field: string failed_at = 2;
-   */
-  failedAt: string;
-};
-
-/**
- * Describes the message tearleads.engine.v1.FailedTry.
- * Use `create(FailedTrySchema)` to create a new message.
- */
-export const FailedTrySchema: GenMessage<FailedTry> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_queries_types, 0);
-
-/**
- * @generated from message tearleads.engine.v1.PendingQueuedUpdateItem
- */
-export type PendingQueuedUpdateItem = Message<"tearleads.engine.v1.PendingQueuedUpdateItem"> & {
-  /**
-   * @generated from field: string app_kind = 1;
-   */
-  appKind: string;
-
-  /**
-   * @generated from field: string local_id = 2;
-   */
-  localId: string;
-
-  /**
-   * @generated from field: optional string document_id = 3;
-   */
-  documentId?: string | undefined;
-
-  /**
-   * @generated from field: optional string container_id = 4;
-   */
-  containerId?: string | undefined;
-
-  /**
-   * @generated from field: optional string document_kind = 5;
-   */
-  documentKind?: string | undefined;
-
-  /**
-   * @generated from field: optional string title = 6;
-   */
-  title?: string | undefined;
-
-  /**
-   * @generated from field: uint64 update_count = 7;
-   */
-  updateCount: bigint;
-
-  /**
-   * @generated from field: optional string oldest_created_at = 8;
-   */
-  oldestCreatedAt?: string | undefined;
-
-  /**
-   * @generated from field: optional string newest_created_at = 9;
-   */
-  newestCreatedAt?: string | undefined;
-
-  /**
-   * @generated from field: optional string sync_failure_code = 10;
-   */
-  syncFailureCode?: string | undefined;
-
-  /**
-   * @generated from field: optional string sync_failure_message = 11;
-   */
-  syncFailureMessage?: string | undefined;
-
-  /**
-   * When the last attempt failed.
-   *
-   * @generated from field: optional string sync_failure_attempted_at = 12;
-   */
-  syncFailureAttemptedAt?: string | undefined;
-
-  /**
-   * @generated from field: optional string organization_id = 13;
-   */
-  organizationId?: string | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.FailedTry last_try = 14;
-   */
-  lastTry?: FailedTry | undefined;
-};
-
-/**
- * Describes the message tearleads.engine.v1.PendingQueuedUpdateItem.
- * Use `create(PendingQueuedUpdateItemSchema)` to create a new message.
- */
-export const PendingQueuedUpdateItemSchema: GenMessage<PendingQueuedUpdateItem> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_queries_types, 1);
-
-/**
- * @generated from message tearleads.engine.v1.PendingAttachmentUploadItem
- */
-export type PendingAttachmentUploadItem = Message<"tearleads.engine.v1.PendingAttachmentUploadItem"> & {
-  /**
-   * @generated from field: string local_id = 1;
-   */
-  localId: string;
-
-  /**
-   * @generated from field: string slot_id = 2;
-   */
-  slotId: string;
-
-  /**
-   * @generated from field: string name = 3;
-   */
-  name: string;
-
-  /**
-   * @generated from field: optional string mime_type = 4;
-   */
-  mimeType?: string | undefined;
-
-  /**
-   * @generated from field: uint64 byte_length = 5;
-   */
-  byteLength: bigint;
-
-  /**
-   * @generated from field: string created_at = 6;
-   */
-  createdAt: string;
-
-  /**
-   * @generated from field: bool requeued = 7;
-   */
-  requeued: boolean;
-
-  /**
-   * @generated from field: optional string document_id = 8;
-   */
-  documentId?: string | undefined;
-
-  /**
-   * @generated from field: optional string container_id = 9;
-   */
-  containerId?: string | undefined;
-
-  /**
-   * @generated from field: optional string title = 10;
-   */
-  title?: string | undefined;
-
-  /**
-   * @generated from field: optional string sync_failure_code = 11;
-   */
-  syncFailureCode?: string | undefined;
-
-  /**
-   * @generated from field: optional string organization_id = 12;
-   */
-  organizationId?: string | undefined;
-
-  /**
-   * @generated from field: optional tearleads.engine.v1.FailedTry last_try = 13;
-   */
-  lastTry?: FailedTry | undefined;
-};
-
-/**
- * Describes the message tearleads.engine.v1.PendingAttachmentUploadItem.
- * Use `create(PendingAttachmentUploadItemSchema)` to create a new message.
- */
-export const PendingAttachmentUploadItemSchema: GenMessage<PendingAttachmentUploadItem> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_queries_types, 2);
+  fileDesc("Cid0ZWFybGVhZHMvZW5naW5lL3YxL3F1ZXJpZXNfdHlwZXMucHJvdG8SE3RlYXJsZWFkcy5lbmdpbmUudjEiVAoNUGVuZGluZ0xlYXZlchIXCgRuYW1lGAEgASgJQgSQtRgBSACIAQESEQoJaXNfZm9sZGVyGAIgASgIEg4KBm90aGVycxgDIAEoBEIHCgVfbmFtZSJbChBQZW5kaW5nSGVsZFBsYWNlEhEKCWhlbGRfcGF0aBgBIAEoCRIVCg1jb250YWluZXJfaWRzGAIgAygJEh0KD2NvbnRhaW5lcl9uYW1lcxgDIAMoCUIEkLUYASKYBQoVUGVuZGluZ1dyaXRlT3BlcmF0aW9uEjwKBGtpbmQYASABKA4yLi50ZWFybGVhZHMuZW5naW5lLnYxLlBlbmRpbmdXcml0ZU9wZXJhdGlvbktpbmQSNwoGc3RhdHVzGAIgASgOMicudGVhcmxlYWRzLmVuZ2luZS52MS5QZW5kaW5nV3JpdGVTdGF0dXMSDQoFY291bnQYAyABKAQSEwoLYnl0ZV9sZW5ndGgYBCABKAQSFQoIY2F0ZWdvcnkYBSABKAlIAIgBARIZCgxyZWZ1c2FsX2NvZGUYBiABKAlIAYgBARIXCgpsYXN0X2Vycm9yGAcgASgJSAKIAQESGwoObGFzdF90cnlfZXJyb3IYCCABKAlIA4gBARIeChFsYXN0X2F0dGVtcHRlZF9hdBgJIAEoCUgEiAEBEiAKE3RhcmdldF9jb250YWluZXJfaWQYCiABKAlIBYgBARIXCgpjcmVhdGVkX2F0GAsgASgJSAaIAQESFwoKdXBkYXRlZF9hdBgMIAEoCUgHiAEBEjcKBmxlYXZlchgNIAEoCzIiLnRlYXJsZWFkcy5lbmdpbmUudjEuUGVuZGluZ0xlYXZlckgIiAEBEiAKE3JldHVybl9jb250YWluZXJfaWQYDiABKAlICYgBAUILCglfY2F0ZWdvcnlCDwoNX3JlZnVzYWxfY29kZUINCgtfbGFzdF9lcnJvckIRCg9fbGFzdF90cnlfZXJyb3JCFAoSX2xhc3RfYXR0ZW1wdGVkX2F0QhYKFF90YXJnZXRfY29udGFpbmVyX2lkQg0KC19jcmVhdGVkX2F0Qg0KC191cGRhdGVkX2F0QgkKB19sZWF2ZXJCFgoUX3JldHVybl9jb250YWluZXJfaWQiqgUKEFBlbmRpbmdXcml0ZUl0ZW0SQAoLb2JqZWN0X2tpbmQYASABKA4yKy50ZWFybGVhZHMuZW5naW5lLnYxLlBlbmRpbmdXcml0ZU9iamVjdEtpbmQSEAoIbG9jYWxfaWQYAiABKAkSFgoJcmVtb3RlX2lkGAMgASgJSACIAQESGQoMY29udGFpbmVyX2lkGAQgASgJSAGIAQESHAoPb3JnYW5pemF0aW9uX2lkGAUgASgJSAKIAQESFwoEbmFtZRgGIAEoCUIEkLUYAUgDiAEBEhYKCW5hbWVzcGFjZRgHIAEoCUgEiAEBEjcKBnN0YXR1cxgIIAEoDjInLnRlYXJsZWFkcy5lbmdpbmUudjEuUGVuZGluZ1dyaXRlU3RhdHVzEiEKFHByaW1hcnlfcmVmdXNhbF9jb2RlGAkgASgJSAWIAQESFQoIY2F0ZWdvcnkYCiABKAlIBogBARIXCgpjcmVhdGVkX2F0GAsgASgJSAeIAQESFwoKdXBkYXRlZF9hdBgMIAEoCUgIiAEBEj4KCmhlbGRfcGxhY2UYDSABKAsyJS50ZWFybGVhZHMuZW5naW5lLnYxLlBlbmRpbmdIZWxkUGxhY2VICYgBARI+CgpvcGVyYXRpb25zGA4gAygLMioudGVhcmxlYWRzLmVuZ2luZS52MS5QZW5kaW5nV3JpdGVPcGVyYXRpb25CDAoKX3JlbW90ZV9pZEIPCg1fY29udGFpbmVyX2lkQhIKEF9vcmdhbml6YXRpb25faWRCBwoFX25hbWVCDAoKX25hbWVzcGFjZUIXChVfcHJpbWFyeV9yZWZ1c2FsX2NvZGVCCwoJX2NhdGVnb3J5Qg0KC19jcmVhdGVkX2F0Qg0KC191cGRhdGVkX2F0Qg0KC19oZWxkX3BsYWNlIk8KE1JlZnVzZWREb2N1bWVudE1vdmUSIAoTcmV0dXJuX2NvbnRhaW5lcl9pZBgBIAEoCUgAiAEBQhYKFF9yZXR1cm5fY29udGFpbmVyX2lkKrsBChZQZW5kaW5nV3JpdGVPYmplY3RLaW5kEikKJVBFTkRJTkdfV1JJVEVfT0JKRUNUX0tJTkRfVU5TUEVDSUZJRUQQABInCiNQRU5ESU5HX1dSSVRFX09CSkVDVF9LSU5EX0NPTlRBSU5FUhABEiYKIlBFTkRJTkdfV1JJVEVfT0JKRUNUX0tJTkRfRE9DVU1FTlQQAhIlCiFQRU5ESU5HX1dSSVRFX09CSkVDVF9LSU5EX1VOS05PV04QAyrQAgoZUGVuZGluZ1dyaXRlT3BlcmF0aW9uS2luZBIsCihQRU5ESU5HX1dSSVRFX09QRVJBVElPTl9LSU5EX1VOU1BFQ0lGSUVEEAASKwonUEVORElOR19XUklURV9PUEVSQVRJT05fS0lORF9BVFRBQ0hNRU5UEAESJwojUEVORElOR19XUklURV9PUEVSQVRJT05fS0lORF9DUkVBVEUQAhIwCixQRU5ESU5HX1dSSVRFX09QRVJBVElPTl9LSU5EX0RFRkVSUkVEX1VQREFURRADEiUKIVBFTkRJTkdfV1JJVEVfT1BFUkFUSU9OX0tJTkRfTU9WRRAEEi0KKVBFTkRJTkdfV1JJVEVfT1BFUkFUSU9OX0tJTkRfUkVWQUxJREFUSU9OEAUSJwojUEVORElOR19XUklURV9PUEVSQVRJT05fS0lORF9VUERBVEUQBiqeAQoSUGVuZGluZ1dyaXRlU3RhdHVzEiQKIFBFTkRJTkdfV1JJVEVfU1RBVFVTX1VOU1BFQ0lGSUVEEAASIAocUEVORElOR19XUklURV9TVEFUVVNfUEVORElORxABEiAKHFBFTkRJTkdfV1JJVEVfU1RBVFVTX0JMT0NLRUQQAhIeChpQRU5ESU5HX1dSSVRFX1NUQVRVU19FUlJPUhADKuQBChJEb2N1bWVudFN5bmNTdGF0dXMSJAogRE9DVU1FTlRfU1lOQ19TVEFUVVNfVU5TUEVDSUZJRUQQABIfChtET0NVTUVOVF9TWU5DX1NUQVRVU19TWU5DRUQQARIjCh9ET0NVTUVOVF9TWU5DX1NUQVRVU19MT0NBTF9PTkxZEAISIAocRE9DVU1FTlRfU1lOQ19TVEFUVVNfUEVORElORxADEiAKHERPQ1VNRU5UX1NZTkNfU1RBVFVTX0JMT0NLRUQQBBIeChpET0NVTUVOVF9TWU5DX1NUQVRVU19FUlJPUhAFYgZwcm90bzM", [file_tearleads_core_v1_rpc]);
 
 /**
  * Something that has to leave a folder on the server before that folder is moved.
@@ -230,7 +44,7 @@ export type PendingLeaver = Message<"tearleads.engine.v1.PendingLeaver"> & {
  * Use `create(PendingLeaverSchema)` to create a new message.
  */
 export const PendingLeaverSchema: GenMessage<PendingLeaver> = /*@__PURE__*/
-  messageDesc(file_tearleads_engine_v1_queries_types, 3);
+  messageDesc(file_tearleads_engine_v1_queries_types, 0);
 
 /**
  * Unsent work waiting for confirmation of a changed verified signed folder path.
@@ -239,27 +53,17 @@ export const PendingLeaverSchema: GenMessage<PendingLeaver> = /*@__PURE__*/
  */
 export type PendingHeldPlace = Message<"tearleads.engine.v1.PendingHeldPlace"> & {
   /**
-   * @generated from field: string app_kind = 1;
-   */
-  appKind: string;
-
-  /**
-   * @generated from field: string local_id = 2;
-   */
-  localId: string;
-
-  /**
-   * @generated from field: string held_path = 3;
+   * @generated from field: string held_path = 1;
    */
   heldPath: string;
 
   /**
-   * @generated from field: repeated string container_ids = 4;
+   * @generated from field: repeated string container_ids = 2;
    */
   containerIds: string[];
 
   /**
-   * @generated from field: repeated string container_names = 5;
+   * @generated from field: repeated string container_names = 3;
    */
   containerNames: string[];
 };
@@ -269,5 +73,350 @@ export type PendingHeldPlace = Message<"tearleads.engine.v1.PendingHeldPlace"> &
  * Use `create(PendingHeldPlaceSchema)` to create a new message.
  */
 export const PendingHeldPlaceSchema: GenMessage<PendingHeldPlace> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_queries_types, 1);
+
+/**
+ * Safe, payload-free description of one kind of durable outbound work.
+ *
+ * @generated from message tearleads.engine.v1.PendingWriteOperation
+ */
+export type PendingWriteOperation = Message<"tearleads.engine.v1.PendingWriteOperation"> & {
+  /**
+   * @generated from field: tearleads.engine.v1.PendingWriteOperationKind kind = 1;
+   */
+  kind: PendingWriteOperationKind;
+
+  /**
+   * @generated from field: tearleads.engine.v1.PendingWriteStatus status = 2;
+   */
+  status: PendingWriteStatus;
+
+  /**
+   * @generated from field: uint64 count = 3;
+   */
+  count: bigint;
+
+  /**
+   * @generated from field: uint64 byte_length = 4;
+   */
+  byteLength: bigint;
+
+  /**
+   * @generated from field: optional string category = 5;
+   */
+  category?: string | undefined;
+
+  /**
+   * @generated from field: optional string refusal_code = 6;
+   */
+  refusalCode?: string | undefined;
+
+  /**
+   * @generated from field: optional string last_error = 7;
+   */
+  lastError?: string | undefined;
+
+  /**
+   * How the last try ended, if it is simply repeated. Nothing was refused.
+   *
+   * @generated from field: optional string last_try_error = 8;
+   */
+  lastTryError?: string | undefined;
+
+  /**
+   * @generated from field: optional string last_attempted_at = 9;
+   */
+  lastAttemptedAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string target_container_id = 10;
+   */
+  targetContainerId?: string | undefined;
+
+  /**
+   * @generated from field: optional string created_at = 11;
+   */
+  createdAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string updated_at = 12;
+   */
+  updatedAt?: string | undefined;
+
+  /**
+   * Of a folder's move that is kept back: what it waits for.
+   *
+   * @generated from field: optional tearleads.engine.v1.PendingLeaver leaver = 13;
+   */
+  leaver?: PendingLeaver | undefined;
+
+  /**
+   * Of a move: the folder that has the item once it is cancelled, if known.
+   *
+   * @generated from field: optional string return_container_id = 14;
+   */
+  returnContainerId?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.PendingWriteOperation.
+ * Use `create(PendingWriteOperationSchema)` to create a new message.
+ */
+export const PendingWriteOperationSchema: GenMessage<PendingWriteOperation> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_queries_types, 2);
+
+/**
+ * Identity-wide pending work grouped by its logical container, document, or
+ * otherwise unknown document namespace.
+ *
+ * @generated from message tearleads.engine.v1.PendingWriteItem
+ */
+export type PendingWriteItem = Message<"tearleads.engine.v1.PendingWriteItem"> & {
+  /**
+   * @generated from field: tearleads.engine.v1.PendingWriteObjectKind object_kind = 1;
+   */
+  objectKind: PendingWriteObjectKind;
+
+  /**
+   * @generated from field: string local_id = 2;
+   */
+  localId: string;
+
+  /**
+   * @generated from field: optional string remote_id = 3;
+   */
+  remoteId?: string | undefined;
+
+  /**
+   * @generated from field: optional string container_id = 4;
+   */
+  containerId?: string | undefined;
+
+  /**
+   * @generated from field: optional string organization_id = 5;
+   */
+  organizationId?: string | undefined;
+
+  /**
+   * @generated from field: optional string name = 6;
+   */
+  name?: string | undefined;
+
+  /**
+   * @generated from field: optional string namespace = 7;
+   */
+  namespace?: string | undefined;
+
+  /**
+   * @generated from field: tearleads.engine.v1.PendingWriteStatus status = 8;
+   */
+  status: PendingWriteStatus;
+
+  /**
+   * @generated from field: optional string primary_refusal_code = 9;
+   */
+  primaryRefusalCode?: string | undefined;
+
+  /**
+   * @generated from field: optional string category = 10;
+   */
+  category?: string | undefined;
+
+  /**
+   * @generated from field: optional string created_at = 11;
+   */
+  createdAt?: string | undefined;
+
+  /**
+   * @generated from field: optional string updated_at = 12;
+   */
+  updatedAt?: string | undefined;
+
+  /**
+   * @generated from field: optional tearleads.engine.v1.PendingHeldPlace held_place = 13;
+   */
+  heldPlace?: PendingHeldPlace | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.engine.v1.PendingWriteOperation operations = 14;
+   */
+  operations: PendingWriteOperation[];
+};
+
+/**
+ * Describes the message tearleads.engine.v1.PendingWriteItem.
+ * Use `create(PendingWriteItemSchema)` to create a new message.
+ */
+export const PendingWriteItemSchema: GenMessage<PendingWriteItem> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_queries_types, 3);
+
+/**
+ * The server refused a document's own move.
+ *
+ * @generated from message tearleads.engine.v1.RefusedDocumentMove
+ */
+export type RefusedDocumentMove = Message<"tearleads.engine.v1.RefusedDocumentMove"> & {
+  /**
+   * The folder that has the document once the move is cancelled, if known.
+   *
+   * @generated from field: optional string return_container_id = 1;
+   */
+  returnContainerId?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.RefusedDocumentMove.
+ * Use `create(RefusedDocumentMoveSchema)` to create a new message.
+ */
+export const RefusedDocumentMoveSchema: GenMessage<RefusedDocumentMove> = /*@__PURE__*/
   messageDesc(file_tearleads_engine_v1_queries_types, 4);
+
+/**
+ * @generated from enum tearleads.engine.v1.PendingWriteObjectKind
+ */
+export enum PendingWriteObjectKind {
+  /**
+   * @generated from enum value: PENDING_WRITE_OBJECT_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OBJECT_KIND_CONTAINER = 1;
+   */
+  CONTAINER = 1,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OBJECT_KIND_DOCUMENT = 2;
+   */
+  DOCUMENT = 2,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OBJECT_KIND_UNKNOWN = 3;
+   */
+  UNKNOWN = 3,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.PendingWriteObjectKind.
+ */
+export const PendingWriteObjectKindSchema: GenEnum<PendingWriteObjectKind> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_queries_types, 0);
+
+/**
+ * @generated from enum tearleads.engine.v1.PendingWriteOperationKind
+ */
+export enum PendingWriteOperationKind {
+  /**
+   * @generated from enum value: PENDING_WRITE_OPERATION_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OPERATION_KIND_ATTACHMENT = 1;
+   */
+  ATTACHMENT = 1,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OPERATION_KIND_CREATE = 2;
+   */
+  CREATE = 2,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OPERATION_KIND_DEFERRED_UPDATE = 3;
+   */
+  DEFERRED_UPDATE = 3,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OPERATION_KIND_MOVE = 4;
+   */
+  MOVE = 4,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OPERATION_KIND_REVALIDATION = 5;
+   */
+  REVALIDATION = 5,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_OPERATION_KIND_UPDATE = 6;
+   */
+  UPDATE = 6,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.PendingWriteOperationKind.
+ */
+export const PendingWriteOperationKindSchema: GenEnum<PendingWriteOperationKind> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_queries_types, 1);
+
+/**
+ * @generated from enum tearleads.engine.v1.PendingWriteStatus
+ */
+export enum PendingWriteStatus {
+  /**
+   * @generated from enum value: PENDING_WRITE_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_STATUS_PENDING = 1;
+   */
+  PENDING = 1,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_STATUS_BLOCKED = 2;
+   */
+  BLOCKED = 2,
+
+  /**
+   * @generated from enum value: PENDING_WRITE_STATUS_ERROR = 3;
+   */
+  ERROR = 3,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.PendingWriteStatus.
+ */
+export const PendingWriteStatusSchema: GenEnum<PendingWriteStatus> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_queries_types, 2);
+
+/**
+ * @generated from enum tearleads.engine.v1.DocumentSyncStatus
+ */
+export enum DocumentSyncStatus {
+  /**
+   * @generated from enum value: DOCUMENT_SYNC_STATUS_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: DOCUMENT_SYNC_STATUS_SYNCED = 1;
+   */
+  SYNCED = 1,
+
+  /**
+   * @generated from enum value: DOCUMENT_SYNC_STATUS_LOCAL_ONLY = 2;
+   */
+  LOCAL_ONLY = 2,
+
+  /**
+   * @generated from enum value: DOCUMENT_SYNC_STATUS_PENDING = 3;
+   */
+  PENDING = 3,
+
+  /**
+   * @generated from enum value: DOCUMENT_SYNC_STATUS_BLOCKED = 4;
+   */
+  BLOCKED = 4,
+
+  /**
+   * @generated from enum value: DOCUMENT_SYNC_STATUS_ERROR = 5;
+   */
+  ERROR = 5,
+}
+
+/**
+ * Describes the enum tearleads.engine.v1.DocumentSyncStatus.
+ */
+export const DocumentSyncStatusSchema: GenEnum<DocumentSyncStatus> = /*@__PURE__*/
+  enumDesc(file_tearleads_engine_v1_queries_types, 3);
 

@@ -7,7 +7,6 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intents::{LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::refused_roots::without_refused_roots;
-use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::{StringMap, sort_stable_by};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use tearleads_proto::engine::v1::window_item::Item as ItemProto;
@@ -19,6 +18,7 @@ use tearleads_proto::engine::v1::{
 use crate::cmd_errors::repo_err;
 use crate::commands_containers_summary::build_container_summaries;
 use crate::commands_document_summaries::list_summaries;
+use crate::commands_pending_writes::view::leading_refusal;
 use crate::commands_pending_writes::{WaitingWrites, list_waiting_writes};
 use crate::commands_queries::{
     ListAllDocumentsCoreInput, all_documents_filter, sql_raw_str, sql_str,
@@ -205,21 +205,6 @@ fn json_array(values: &[String]) -> String {
     serde_json::Value::from(values).to_string()
 }
 
-/// The reason that is shown, with the error of that same reason. What an item waits for comes
-/// after what was refused of it.
-fn leading_refusal(
-    refusals: [(Option<&str>, Option<&str>); 3],
-) -> (Option<SyncRefusalCode>, Option<String>) {
-    let refusals = refusals.map(|(code, error)| (code.and_then(SyncRefusalCode::parse), error));
-    let mut codes = refusals.iter().filter_map(|it| it.0);
-    let first = codes.clone().next();
-    let code = codes
-        .find(|it| *it != SyncRefusalCode::FolderMoveRefused)
-        .or(first);
-    let named = refusals.iter().find(|it| it.0 == code && it.1.is_some());
-    (code, named.and_then(|it| it.1).map(str::to_owned))
-}
-
 /// What waits of the item that `app_kind` and `local_id` name. `is_about` finds its intents.
 fn waiting_state(
     waiting: &WaitingWrites,
@@ -242,7 +227,7 @@ fn waiting_state(
         state.pending_attachment_bytes += file.byte_length;
     }
     let message = update.and_then(|it| it.sync_failure_message.as_deref());
-    let (code, last_error) = leading_refusal([
+    let (code, last_error) = leading_refusal(&[
         (
             update.and_then(|it| it.sync_failure_code.as_deref()),
             message,

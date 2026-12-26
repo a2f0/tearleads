@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ClearDownloadHistoryResponse, ConfirmHeldPlaceResponse, DigestDocumentFoldersResponse, DigestDocumentsResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDocumentFinalVoidUpdateIdsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
-import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, ConfirmHeldPlaceRequestSchema, ConfirmHeldPlaceResponseSchema, DigestDocumentFoldersRequestSchema, DigestDocumentFoldersResponseSchema, DigestDocumentsRequestSchema, DigestDocumentsResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
+import type { ClearDownloadHistoryResponse, ConfirmHeldPlaceResponse, DigestDocumentFoldersResponse, DigestDocumentsResponse, DismissLocalSyncNoticeResponse, FindDocumentSummaryResponse, ListAllDocumentsResponse, ListCalendarSourcesResponse, ListContactIdentityCandidatesResponse, ListContactsResponse, ListDocumentFinalVoidUpdateIdsResponse, ListDownloadHistoryResponse, ListPendingDownloadsResponse, ListPendingWritesResponse, LoadDocumentSummaryResponse, LoadDocumentSyncStateResponse, QueryCalendarResponse, SearchDocumentsResponse } from "./queries_pb";
+import { ClearDownloadHistoryRequestSchema, ClearDownloadHistoryResponseSchema, ConfirmHeldPlaceRequestSchema, ConfirmHeldPlaceResponseSchema, DigestDocumentFoldersRequestSchema, DigestDocumentFoldersResponseSchema, DigestDocumentsRequestSchema, DigestDocumentsResponseSchema, DismissLocalSyncNoticeRequestSchema, DismissLocalSyncNoticeResponseSchema, FindDocumentSummaryRequestSchema, FindDocumentSummaryResponseSchema, ListAllDocumentsRequestSchema, ListAllDocumentsResponseSchema, ListCalendarSourcesRequestSchema, ListCalendarSourcesResponseSchema, ListContactIdentityCandidatesRequestSchema, ListContactIdentityCandidatesResponseSchema, ListContactsRequestSchema, ListContactsResponseSchema, ListDocumentFinalVoidUpdateIdsRequestSchema, ListDocumentFinalVoidUpdateIdsResponseSchema, ListDownloadHistoryRequestSchema, ListDownloadHistoryResponseSchema, ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, LoadDocumentSummaryRequestSchema, LoadDocumentSummaryResponseSchema, LoadDocumentSyncStateRequestSchema, LoadDocumentSyncStateResponseSchema, QueryCalendarRequestSchema, QueryCalendarResponseSchema, SearchDocumentsRequestSchema, SearchDocumentsResponseSchema } from "./queries_pb";
 import type { ListItemWindowResponse } from "./item_window_pb";
 import { ListItemWindowRequestSchema, ListItemWindowResponseSchema } from "./item_window_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
@@ -32,6 +32,7 @@ export interface EngineQueryServiceClient {
   readonly listContacts: (request?: MessageInitShape<typeof ListContactsRequestSchema>) => ListContactsResponse;
   readonly listContactIdentityCandidates: (request?: MessageInitShape<typeof ListContactIdentityCandidatesRequestSchema>) => ListContactIdentityCandidatesResponse;
   readonly listPendingWrites: (request?: MessageInitShape<typeof ListPendingWritesRequestSchema>) => ListPendingWritesResponse;
+  readonly loadDocumentSyncState: (request?: MessageInitShape<typeof LoadDocumentSyncStateRequestSchema>) => LoadDocumentSyncStateResponse;
   readonly listPendingDownloads: (request?: MessageInitShape<typeof ListPendingDownloadsRequestSchema>) => ListPendingDownloadsResponse;
   readonly listDownloadHistory: (request?: MessageInitShape<typeof ListDownloadHistoryRequestSchema>) => ListDownloadHistoryResponse;
   readonly clearDownloadHistory: (request?: MessageInitShape<typeof ClearDownloadHistoryRequestSchema>) => ClearDownloadHistoryResponse;
@@ -156,6 +157,10 @@ export function createEngineQueryServiceClient(transport: CoreWasmTransport): En
     listPendingWrites(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/ListPendingWrites", ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, request);
     },
+    loadDocumentSyncState(request) {
+      assertWellFormedString("local id", request?.localId);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/LoadDocumentSyncState", LoadDocumentSyncStateRequestSchema, LoadDocumentSyncStateResponseSchema, request);
+    },
     listPendingDownloads(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineQueryService/ListPendingDownloads", ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, request);
     },
@@ -200,6 +205,7 @@ export interface AsyncEngineQueryServiceClient {
   readonly listContacts: (request?: MessageInitShape<typeof ListContactsRequestSchema>) => Promise<ListContactsResponse>;
   readonly listContactIdentityCandidates: (request?: MessageInitShape<typeof ListContactIdentityCandidatesRequestSchema>) => Promise<ListContactIdentityCandidatesResponse>;
   readonly listPendingWrites: (request?: MessageInitShape<typeof ListPendingWritesRequestSchema>) => Promise<ListPendingWritesResponse>;
+  readonly loadDocumentSyncState: (request?: MessageInitShape<typeof LoadDocumentSyncStateRequestSchema>) => Promise<LoadDocumentSyncStateResponse>;
   readonly listPendingDownloads: (request?: MessageInitShape<typeof ListPendingDownloadsRequestSchema>) => Promise<ListPendingDownloadsResponse>;
   readonly listDownloadHistory: (request?: MessageInitShape<typeof ListDownloadHistoryRequestSchema>) => Promise<ListDownloadHistoryResponse>;
   readonly clearDownloadHistory: (request?: MessageInitShape<typeof ClearDownloadHistoryRequestSchema>) => Promise<ClearDownloadHistoryResponse>;
@@ -323,6 +329,10 @@ export function createAsyncEngineQueryServiceClient(transport: CoreAsyncTranspor
     },
     listPendingWrites(request) {
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/ListPendingWrites", ListPendingWritesRequestSchema, ListPendingWritesResponseSchema, request);
+    },
+    async loadDocumentSyncState(request) {
+      assertWellFormedString("local id", request?.localId);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/LoadDocumentSyncState", LoadDocumentSyncStateRequestSchema, LoadDocumentSyncStateResponseSchema, request);
     },
     listPendingDownloads(request) {
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineQueryService/ListPendingDownloads", ListPendingDownloadsRequestSchema, ListPendingDownloadsResponseSchema, request);
