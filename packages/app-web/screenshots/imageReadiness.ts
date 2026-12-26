@@ -11,3 +11,30 @@ export async function assertImagesDecoded(
     await expect(images.nth(i)).not.toHaveJSProperty("naturalWidth", 0);
   }
 }
+
+// Virtualized views mount a viewport-dependent number of thumbnails; wait for
+// at least `minCount` images and require every mounted image to decode.
+export async function assertAtLeastImagesDecoded(
+  images: Locator,
+  minCount: number,
+): Promise<void> {
+  await expect
+    .poll(() => images.count(), { timeout: 20_000 })
+    .toBeGreaterThanOrEqual(minCount);
+  await expect
+    .poll(
+      () =>
+        images.evaluateAll(
+          (elements) =>
+            elements.length >= minCount &&
+            elements.every(
+              (el) =>
+                el instanceof HTMLImageElement &&
+                el.complete &&
+                el.naturalWidth > 0,
+            ),
+        ),
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+}

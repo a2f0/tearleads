@@ -6,7 +6,10 @@ import {
   seedExpectations,
 } from "./continuity";
 import { scrollToExplorerRow } from "./documentImages";
-import { assertImagesDecoded } from "./imageReadiness";
+import {
+  assertAtLeastImagesDecoded,
+  assertImagesDecoded,
+} from "./imageReadiness";
 
 /*
  * Schema-v9 showcase captures: Favorites (populated via Explorer's real
@@ -295,7 +298,7 @@ async function openExplorerGridDetail(scope: Scope): Promise<void> {
   await expect(
     gridFrame.getByText("2021 Vespera Ridgeway", { exact: true }).first(),
   ).toBeVisible({ timeout: 30_000 });
-  await assertImagesDecoded(gridFrame.locator("img"), 1);
+  await assertAtLeastImagesDecoded(gridFrame.locator("img"), 1);
 }
 
 async function resetExplorerItemView(page: Page): Promise<void> {
