@@ -114,16 +114,13 @@ export function createContainerWriterProjectionResponse(): ContainerWriterProjec
   };
 }
 
-export function createDocumentLinkSetMutationRequest(): DocumentLinkSetMutationRequest {
+function createDocumentLinkRequestBase() {
   return {
     event: { eventType: "document.link" },
     body: { eventType: "document.link" },
     expectedManifestHash: "document-manifest-hash",
     targetContainerPathRefs: [
       { containerId: "container-1", manifestHash: "container-manifest-hash" },
-    ],
-    authorizingContainerPathRefs: [
-      [{ containerId: "container-1", manifestHash: "container-manifest-hash" }],
     ],
     contentKeyBundle: {
       contentKeyCommitment: "c".repeat(64),
@@ -141,6 +138,15 @@ export function createDocumentLinkSetMutationRequest(): DocumentLinkSetMutationR
         },
       ],
     },
+  };
+}
+
+export function createDocumentLinkSetMutationRequest(): DocumentLinkSetMutationRequest {
+  return {
+    ...createDocumentLinkRequestBase(),
+    authorizingContainerPathRefs: [
+      [{ containerId: "container-1", manifestHash: "container-manifest-hash" }],
+    ],
   };
 }
 
@@ -267,30 +273,7 @@ export function createDocumentLinkSetMutationResponse(): DocumentLinkSetMutation
 }
 
 export function createDocumentCreateRequest(): DocumentCreateRequest {
-  return {
-    event: { eventType: "document.link" },
-    body: { eventType: "document.link" },
-    expectedManifestHash: "document-manifest-hash",
-    targetContainerPathRefs: [
-      { containerId: "container-1", manifestHash: "container-manifest-hash" },
-    ],
-    contentKeyBundle: {
-      contentKeyCommitment: "c".repeat(64),
-      contentKeyEpoch: 1,
-      linkSetManifestHash: "document-manifest-hash",
-      targetHash: "target-hash",
-      targets: [
-        {
-          containerId: "container-1",
-          containerManifestHash: "container-manifest-hash",
-          containerKeyEpochId: "container-key-epoch-id",
-          containerKeyEpoch: 1,
-          wrappedKey: "wrapped-key",
-          wrappingMetadata: { alg: "test" },
-        },
-      ],
-    },
-  };
+  return createDocumentLinkRequestBase();
 }
 
 export function createDocumentCreateResponse(): DocumentCreateResponse &

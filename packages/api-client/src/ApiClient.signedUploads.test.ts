@@ -41,6 +41,36 @@ function issuedSource() {
   };
 }
 
+function stubPartAuthorization(body = descriptor) {
+  let authorizations = 0;
+  server.use(
+    http.post(`${apiBaseUrl}${partPath}`, () => {
+      authorizations += 1;
+      return HttpResponse.json(body);
+    }),
+  );
+  return { getCount: () => authorizations };
+}
+
+async function uploadIssuedPart(
+  source: typeof descriptor.source,
+  onPut: (url: string) => Response,
+) {
+  const client = new ApiClient(apiBaseUrl);
+  const urls: string[] = [];
+  const uploaded = await uploadMultipartBlobPartBytes(
+    Reflect.get(Reflect.get(client, "context"), "transport"),
+    stageId,
+    1,
+    { ...request, source },
+    async (url) => {
+      urls.push(url);
+      return onPut(url);
+    },
+  );
+  return { uploaded, urls };
+}
+
 for (const invalid of [
   { byteLength: bytes.length + 1 },
   { sha256: "0".repeat(64) },
@@ -48,13 +78,7 @@ for (const invalid of [
   testApiClient(
     `reports invalid local part ${Object.keys(invalid)[0]} before authorization`,
     async () => {
-      let authorizations = 0;
-      server.use(
-        http.post(`${apiBaseUrl}${partPath}`, () => {
-          authorizations += 1;
-          return HttpResponse.json(descriptor);
-        }),
-      );
+      const auth = stubPartAuthorization();
       const client = new ApiClient(apiBaseUrl);
       const messages: string[] = [];
       client.setOnError((message) => messages.push(message));
@@ -64,7 +88,7 @@ for (const invalid of [
           ...invalid,
         }),
       ).toBeNull();
-      expect(authorizations).toBe(0);
+      expect(auth.getCount()).toBe(0);
       expect(messages).toHaveLength(1);
       expect(
         client.getRequestFailure({ method: "POST", path: partPath }),
@@ -385,96 +409,50 @@ testApiClient(
 testApiClient(
   "an initiation-issued part URL is used without an authorization request",
   async () => {
-    let authorizations = 0;
-    server.use(
-      http.post(`${apiBaseUrl}${partPath}`, () => {
-        authorizations += 1;
-        return HttpResponse.json(descriptor);
-      }),
-    );
-    const client = new ApiClient(apiBaseUrl);
-    const urls: string[] = [];
-    const uploaded = await uploadMultipartBlobPartBytes(
-      Reflect.get(Reflect.get(client, "context"), "transport"),
-      stageId,
-      1,
-      { ...request, source: issuedSource() },
-      async (url) => {
-        urls.push(url);
-        return new Response(null, { headers: { ETag: "issued-etag" } });
-      },
+    const auth = stubPartAuthorization();
+    const { uploaded, urls } = await uploadIssuedPart(
+      issuedSource(),
+      () => new Response(null, { headers: { ETag: "issued-etag" } }),
     );
     expect(uploaded).toMatchObject({ part: { etag: "issued-etag" } });
     expect(urls).toEqual([descriptor.source.url]);
-    expect(authorizations).toBe(0);
+    expect(auth.getCount()).toBe(0);
   },
 );
 
 testApiClient(
   "an expired initiation-issued part URL is renewed once",
   async () => {
-    let authorizations = 0;
     const renewed = `${storagePath}?signature=renewed`;
-    server.use(
-      http.post(`${apiBaseUrl}${partPath}`, () => {
-        authorizations += 1;
-        return HttpResponse.json({
-          ...descriptor,
-          source: { ...descriptor.source, url: renewed },
-        });
-      }),
-    );
-    const client = new ApiClient(apiBaseUrl);
-    const urls: string[] = [];
-    const uploaded = await uploadMultipartBlobPartBytes(
-      Reflect.get(Reflect.get(client, "context"), "transport"),
-      stageId,
-      1,
-      { ...request, source: issuedSource() },
-      async (url) => {
-        urls.push(url);
-        return url === renewed
-          ? new Response(null, { headers: { ETag: "renewed-etag" } })
-          : new Response(null, { status: 403 });
-      },
+    const auth = stubPartAuthorization({
+      ...descriptor,
+      source: { ...descriptor.source, url: renewed },
+    });
+    const { uploaded, urls } = await uploadIssuedPart(issuedSource(), (url) =>
+      url === renewed
+        ? new Response(null, { headers: { ETag: "renewed-etag" } })
+        : new Response(null, { status: 403 }),
     );
     expect(uploaded).toMatchObject({ part: { etag: "renewed-etag" } });
     expect(urls).toEqual([descriptor.source.url, renewed]);
-    expect(authorizations).toBe(1);
+    expect(auth.getCount()).toBe(1);
   },
 );
 
 testApiClient(
   "an issued part URL that has lapsed in the queue is not spent on a 403",
   async () => {
-    let authorizations = 0;
-    server.use(
-      http.post(`${apiBaseUrl}${partPath}`, () => {
-        authorizations += 1;
-        return HttpResponse.json(descriptor);
-      }),
-    );
-    const client = new ApiClient(apiBaseUrl);
-    const urls: string[] = [];
-    const uploaded = await uploadMultipartBlobPartBytes(
-      Reflect.get(Reflect.get(client, "context"), "transport"),
-      stageId,
-      1,
+    const auth = stubPartAuthorization();
+    const { uploaded, urls } = await uploadIssuedPart(
       {
-        ...request,
-        source: {
-          ...descriptor.source,
-          url: `${storagePath}?signature=lapsed`,
-          expiresAt: new Date(Date.now() + 10_000).toISOString(),
-        },
+        ...descriptor.source,
+        url: `${storagePath}?signature=lapsed`,
+        expiresAt: new Date(Date.now() + 10_000).toISOString(),
       },
-      async (url) => {
-        urls.push(url);
-        return new Response(null, { headers: { ETag: "fresh-etag" } });
-      },
+      () => new Response(null, { headers: { ETag: "fresh-etag" } }),
     );
     expect(uploaded).toMatchObject({ part: { etag: "fresh-etag" } });
     expect(urls).toEqual([descriptor.source.url]);
-    expect(authorizations).toBe(1);
+    expect(auth.getCount()).toBe(1);
   },
 );
