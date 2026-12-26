@@ -348,6 +348,7 @@ impl HydrateAttachmentsStep {
                 deps,
                 &self.local_id,
                 msg,
+                self.deferred_fallback_error.is_some(),
                 &state.slots,
                 &state.bindings,
             )?;

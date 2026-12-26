@@ -303,12 +303,12 @@ impl AttachmentSyncStepMachine {
         after_error: Option<Box<SyncError>>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        match sub.step(deps, incoming, &mut self.warmed_users)? {
-            SyncStepProgress::NeedHttp(req) => {
+        match sub.step(deps, incoming, &mut self.warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
                 self.phase = AttachPhase::HydrateMissing { sub, after_error };
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
-            SyncStepProgress::Done(()) => {
+            Ok(SyncStepProgress::Done(())) => {
                 let downloads = sub.take_completed_downloads();
                 let missing_blob_message = sub.take_missing_blob_bytes_message();
                 if let Some(err) = after_error {
@@ -316,6 +316,11 @@ impl AttachmentSyncStepMachine {
                     return Err(*err);
                 }
                 self.finish_hydrate_missing(deps, downloads, missing_blob_message)
+            }
+            Err(err) => {
+                self.completed_downloads
+                    .extend(sub.take_completed_downloads());
+                Err(err)
             }
         }
     }

@@ -22,8 +22,7 @@ use tearleads_client::repos::attachments::{
     upsert_pending_attachment,
 };
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
@@ -497,3 +496,5 @@ fn a_file_stays_if_the_rows_cannot_be_read() {
     delete_unnamed_local_file(&mut db, &mut blobs, &key);
     assert_eq!(blobs.read_blob(&key).unwrap().as_deref(), Some(SHARED));
 }
+#[path = "step_attach_missing_blob_tests.rs"]
+mod missing_blob_tests;

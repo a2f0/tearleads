@@ -1,6 +1,7 @@
 //! Coded `409 blob_bytes_missing` refusal tracking, slot loading, and
 //! reconciliation for [`super::step_attach_hydrate::HydrateAttachmentsStep`].
 
+use tearleads_client::ports::PortError;
 use tearleads_client::repos::documents::{
     BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, get_document, set_document_sync_failure,
 };
@@ -91,10 +92,16 @@ pub(super) fn settle_oversized_slot_download<P: StepPorts>(
     deferred_error: &mut Option<SyncError>,
 ) -> bool {
     match fallback_err {
-        Some(err)
-            if err.is_transient_failure()
-                || matches!(err, SyncError::HttpStatus(ref h) if h.status == 403) =>
-        {
+        Some(SyncError::HttpStatus(http)) if http.status == 403 => {
+            // Wrap expired signed-URL 403 as a transient network error so lane
+            // failure classification never mistakes it for `write_access_denied`.
+            let _ = deferred_error.get_or_insert(SyncError::Port(PortError::Network(format!(
+                "signed attachment download URL expired (HTTP 403): {}",
+                http.message
+            ))));
+            false
+        }
+        Some(err) if err.is_transient_failure() => {
             let _ = deferred_error.get_or_insert(err);
             false
         }
@@ -134,6 +141,7 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
     missing_message: Option<&str>,
+    has_deferred_error: bool,
     slots: &[DocumentAttachmentSlotIntent],
     bindings: &[BlobAttachmentSummaryWire],
 ) -> Result<Option<String>, SyncError> {
@@ -174,6 +182,8 @@ pub(super) fn reconcile_missing_blob_failure<P: StepPorts>(
         }
         return Ok(Some(message));
     }
-    clear_blob_bytes_missing_if_set(deps, local_id)?;
+    if !has_deferred_error {
+        clear_blob_bytes_missing_if_set(deps, local_id)?;
+    }
     Ok(None)
 }
