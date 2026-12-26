@@ -271,7 +271,7 @@ async function openOrgSwitcherDetail(scope: Scope): Promise<void> {
   await expect(listbox).toContainText(seedExpectations.organizationName, {
     timeout: 30_000,
   });
-  await expect(listbox).toContainText("New organization", {
+  await expect(listbox).toContainText("New Organization", {
     timeout: 30_000,
   });
 }
