@@ -167,3 +167,83 @@ export async function connectRealtimeSocket(
     },
   };
 }
+
+/** Observed `POST /auth/ws-ticket` exchanges for `device`. */
+export function ticketRequests(device: Device) {
+  return device.transport.history.filter(
+    ({ method, path }) => method === "POST" && path === "/auth/ws-ticket",
+  );
+}
+
+/** Observed `POST /auth/verify` session login exchanges for `device`. */
+export function authVerifyRequests(device: Device) {
+  return device.transport.history.filter(
+    ({ method, path }) => method === "POST" && path === "/auth/verify",
+  );
+}
+
+/** Current realtime state reported by `device`'s live sync engine. */
+export async function currentRealtimeState(
+  device: Device,
+): Promise<string | null> {
+  const status = await device.engine.dispatch({ method: "syncStatus" });
+  return status.kind === "syncStatus" ? status.status.realtimeState : null;
+}
+
+/**
+ * Waits for `device`'s automatic sync WebSocket to reach `acknowledged` and
+ * lets any initial/reconnect catch-up crawl settle.
+ */
+export async function waitForRealtimeAcknowledged(
+  device: Device,
+  label: string,
+  timeoutMs = 15_000,
+): Promise<void> {
+  await until(
+    async () => (await currentRealtimeState(device)) === "acknowledged",
+    label,
+    timeoutMs,
+  );
+  await device.idle();
+}
+
+/** Runs `run` while collecting `onSyncTrace` messages from `device`'s engine. */
+export async function withObservedSyncTraces(
+  device: Device,
+  run: (traces: readonly string[]) => Promise<void>,
+): Promise<void> {
+  if (!device.engine.onSyncTrace) {
+    throw device.failure("engine does not expose onSyncTrace");
+  }
+  const traces: string[] = [];
+  const unsubscribe = device.engine.onSyncTrace((message) => {
+    traces.push(message);
+  });
+  try {
+    await run(traces);
+  } finally {
+    unsubscribe();
+  }
+}
+
+/** Observed singular or batched pull requests referencing `documentId`. */
+export function documentSyncRequests(device: Device, documentId: string) {
+  const singularPath = `/documents/${documentId}/sync`;
+  return device.transport.history.filter((entry) => {
+    if (entry.path === singularPath) return true;
+    if (entry.path !== "/documents/pulls/query") return false;
+    const items =
+      typeof entry.body === "object" && entry.body !== null
+        ? Reflect.get(entry.body, "items")
+        : undefined;
+    return (
+      Array.isArray(items) &&
+      items.some(
+        (item) =>
+          typeof item === "object" &&
+          item !== null &&
+          Reflect.get(item, "documentId") === documentId,
+      )
+    );
+  });
+}
