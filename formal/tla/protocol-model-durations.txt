@@ -35,6 +35,7 @@
 1 formal/tla/document-sync/DiscoveryLaneResumption.tla|formal/tla/document-sync/DiscoveryLaneResumption.cfg
 1 formal/tla/document-sync/RootAccessPropagation.tla|formal/tla/document-sync/RootAccessPropagation.cfg
 1 formal/tla/local-trust/DocumentMovePlacement.tla|formal/tla/local-trust/DocumentMovePlacement.cfg
+1 formal/tla/local-trust/TypedPlaceConsent.tla|formal/tla/local-trust/TypedPlaceConsent.cfg
 1 formal/tla/realtime/ContainerInterest.tla|formal/tla/realtime/ContainerInterest.cfg
 1 formal/tla/realtime/MembershipRevision.tla|formal/tla/realtime/MembershipRevision.cfg
 0 formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla|formal/tla/blob-attachments/AttachmentRemovedSlotDetach.cfg
@@ -75,4 +76,5 @@
 0 formal/tla/local-trust/SessionRetryIdentity.tla|formal/tla/local-trust/SessionRetryIdentity.cfg
 0 formal/tla/local-trust/SubtreePurgeScope.tla|formal/tla/local-trust/SubtreePurgeScope.cfg
 0 formal/tla/local-trust/SystemDestination.tla|formal/tla/local-trust/SystemDestination.cfg
+0 formal/tla/local-trust/TrashPurgePlacement.tla|formal/tla/local-trust/TrashPurgePlacement.cfg
 0 formal/tla/local-trust/UnacknowledgedInput.tla|formal/tla/local-trust/UnacknowledgedInput.cfg

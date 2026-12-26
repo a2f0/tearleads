@@ -11,8 +11,8 @@ import {
 import {
   apiBaseUrl,
   type CapturedHttpCall,
-  captureHttpCall,
   createDeferred,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
@@ -27,6 +27,35 @@ const rangeAttributionHeaders = {
   "Cache-Control": "private, no-cache",
   Vary: "Accept-Encoding",
 };
+
+function stubDeferredAttributionGet() {
+  const started = createDeferred<void>();
+  const finish = createDeferred<void>();
+  let requestCount = 0;
+  const attributionResponse = {
+    attributionRevision: 0,
+    documentId: "document-1",
+    segments: [],
+  };
+  server.use(
+    http.get(`${apiBaseUrl}/documents/:documentId/attribution`, async () => {
+      requestCount += 1;
+      if (requestCount === 1) {
+        started.resolve();
+        await finish.promise;
+      }
+      return HttpResponse.json(attributionResponse, {
+        headers: compactAttributionHeaders,
+      });
+    }),
+  );
+  return {
+    attributionResponse,
+    finish: () => finish.resolve(),
+    getRequestCount: () => requestCount,
+    started: started.promise,
+  };
+}
 
 const attributionMutationCases = [
   {
@@ -83,14 +112,14 @@ testApiClient(
       nextCursor: "next-page",
     };
     server.use(
-      http.get(
-        `${apiBaseUrl}/documents/:documentId/attribution/ranges`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          return HttpResponse.json(response, {
+      recordedRoute(
+        "get",
+        "/documents/:documentId/attribution/ranges",
+        calls,
+        () =>
+          HttpResponse.json(response, {
             headers: rangeAttributionHeaders,
-          });
-        },
+          }),
       ),
     );
 
@@ -218,37 +247,18 @@ for (const mutationCase of attributionMutationCases) {
 testApiClient(
   "auth changes isolate in-flight attribution requests",
   async () => {
-    const requestStarted = createDeferred<void>();
-    const finishRequest = createDeferred<void>();
-    let requestCount = 0;
-    const attributionResponse = {
-      attributionRevision: 0,
-      documentId: "document-1",
-      segments: [],
-    };
-    server.use(
-      http.get(`${apiBaseUrl}/documents/:documentId/attribution`, async () => {
-        requestCount += 1;
-        if (requestCount === 1) {
-          requestStarted.resolve();
-          await finishRequest.promise;
-        }
-        return HttpResponse.json(attributionResponse, {
-          headers: compactAttributionHeaders,
-        });
-      }),
-    );
+    const stub = stubDeferredAttributionGet();
 
     const client = new ApiClient(apiBaseUrl);
     const anonymous = client.getDocumentEditAttribution("document-1");
-    await requestStarted.promise;
+    await stub.started;
     client.setAuthToken("fresh-session");
     await expect(
       client.getDocumentEditAttribution("document-1"),
-    ).resolves.toEqual(attributionResponse);
-    expect(requestCount).toBe(2);
+    ).resolves.toEqual(stub.attributionResponse);
+    expect(stub.getRequestCount()).toBe(2);
 
-    finishRequest.resolve();
+    stub.finish();
     await anonymous;
   },
 );
@@ -256,79 +266,41 @@ testApiClient(
 testApiClient(
   "dedupes only concurrent document attribution requests",
   async () => {
-    const requestStarted = createDeferred<void>();
-    const finishRequest = createDeferred<void>();
-    let requestCount = 0;
-    const attributionResponse = {
-      attributionRevision: 0,
-      documentId: "document-1",
-      segments: [],
-    };
-    server.use(
-      http.get(`${apiBaseUrl}/documents/:documentId/attribution`, async () => {
-        requestCount += 1;
-        if (requestCount === 1) {
-          requestStarted.resolve();
-          await finishRequest.promise;
-        }
-        return HttpResponse.json(attributionResponse, {
-          headers: compactAttributionHeaders,
-        });
-      }),
-    );
+    const stub = stubDeferredAttributionGet();
 
     const client = new ApiClient(apiBaseUrl);
     const first = client.getDocumentEditAttribution("document-1");
-    await requestStarted.promise;
+    await stub.started;
     const concurrent = client.getDocumentEditAttribution("document-1");
-    finishRequest.resolve();
+    stub.finish();
 
     await expect(Promise.all([first, concurrent])).resolves.toEqual([
-      attributionResponse,
-      attributionResponse,
+      stub.attributionResponse,
+      stub.attributionResponse,
     ]);
-    expect(requestCount).toBe(1);
+    expect(stub.getRequestCount()).toBe(1);
 
     await expect(
       client.getDocumentEditAttribution("document-1"),
-    ).resolves.toEqual(attributionResponse);
-    expect(requestCount).toBe(2);
+    ).resolves.toEqual(stub.attributionResponse);
+    expect(stub.getRequestCount()).toBe(2);
   },
 );
 
 testApiClient(
   "does not join attribution requests across freshness generations",
   async () => {
-    const firstRequestStarted = createDeferred<void>();
-    const finishFirstRequest = createDeferred<void>();
-    let requestCount = 0;
-    const attributionResponse = {
-      attributionRevision: 0,
-      documentId: "document-1",
-      segments: [],
-    };
-    server.use(
-      http.get(`${apiBaseUrl}/documents/:documentId/attribution`, async () => {
-        requestCount += 1;
-        if (requestCount === 1) {
-          firstRequestStarted.resolve();
-          await finishFirstRequest.promise;
-        }
-        return HttpResponse.json(attributionResponse, {
-          headers: compactAttributionHeaders,
-        });
-      }),
-    );
+    const stub = stubDeferredAttributionGet();
 
     const client = new ApiClient(apiBaseUrl);
     const stale = client.getDocumentEditAttribution("document-1", "event-1");
-    await firstRequestStarted.promise;
+    await stub.started;
     const fresh = client.getDocumentEditAttribution("document-1", "event-2");
 
-    await expect(fresh).resolves.toEqual(attributionResponse);
-    finishFirstRequest.resolve();
-    await expect(stale).resolves.toEqual(attributionResponse);
-    expect(requestCount).toBe(2);
+    await expect(fresh).resolves.toEqual(stub.attributionResponse);
+    stub.finish();
+    await expect(stale).resolves.toEqual(stub.attributionResponse);
+    expect(stub.getRequestCount()).toBe(2);
   },
 );
 

@@ -9,35 +9,11 @@ import type {
   MultipartBlobPartUploadRequest,
   MultipartBlobPartUploadResponse,
 } from "./multipartPartUploads";
-
-type IsEqual<Left, Right> =
-  (<Value>() => Value extends Left ? 1 : 2) extends <
-    Value,
-  >() => Value extends Right ? 1 : 2
-    ? (<Value>() => Value extends Right ? 1 : 2) extends <
-        Value,
-      >() => Value extends Left ? 1 : 2
-      ? true
-      : false
-    : false;
-type WithoutIndexSignatures<Value> = {
-  [Key in keyof Value as string extends Key
-    ? never
-    : number extends Key
-      ? never
-      : symbol extends Key
-        ? never
-        : Key]: Value[Key];
-};
-type NormalizeWireType<Value> = Value extends readonly (infer Item)[]
-  ? NormalizeWireType<Item>[]
-  : Value extends object
-    ? {
-        [Key in keyof WithoutIndexSignatures<Value>]: NormalizeWireType<
-          Exclude<WithoutIndexSignatures<Value>[Key], undefined>
-        >;
-      }
-    : Value;
+import {
+  assertType,
+  type IsEqual,
+  type NormalizeWireType,
+} from "./openApiTypeAssertions.testUtils";
 
 type InitiateOperation = operations["blobs.multipartStages.initiate"];
 type InitiateRequest =
@@ -48,8 +24,6 @@ type GetOperation = operations["blobs.multipartStages.get"];
 type GetResponse =
   GetOperation["responses"][200]["content"]["application/json"];
 type PartUploadOperation = operations["blobs.multipartStages.parts.authorize"];
-
-function assertType<Condition extends true>(_condition?: Condition): void {}
 
 test("generated OpenAPI types match part upload authorization", () => {
   assertType<

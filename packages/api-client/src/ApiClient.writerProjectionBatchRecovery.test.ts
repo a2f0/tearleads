@@ -1,72 +1,30 @@
 import { expect } from "bun:test";
-import {
-  encodeContainerWriterProjectionBatch,
-  encodeDocumentWriterProjectionBatch,
-} from "@tearleads/validators/response";
+import { encodeDocumentWriterProjectionBatch } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import {
-  createContainerWriterProjectionResponse,
   createDocumentSyncRequest,
   createDocumentSyncResponse,
-  createDocumentWriterProjectionResponse,
 } from "../test/helpers/apiClientTestFactories";
 import {
   apiBaseUrl,
-  createDeferred,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
 import {
+  createContainerProjectionFixture,
+  createDocumentProjectionFixture,
+  encodeContainerProjectionBatchForIds,
   encodeSingleContainerProjectionBatch,
-  encodeSingleDocumentProjectionBatch,
+  holdProjectionQuery,
+  serveMalformedProjectionBatchWithSingleFallback,
+  serveProjectionBatchStatus,
 } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
-
-function containerFixture(id: string) {
-  const base = createContainerWriterProjectionResponse();
-  return {
-    ...base,
-    containerId: id,
-    containerKeks: base.containerKeks.map((kek) => ({
-      ...kek,
-      accessManifestHash: `manifest-${id}`,
-      containerId: id,
-      keyEpoch: { ...kek.keyEpoch, containerId: id },
-    })),
-    path: base.path.map((entry) => ({
-      ...entry,
-      manifest: { objectId: id, objectKind: "container" },
-      manifestHash: `manifest-${id}`,
-      state: { containerId: id },
-    })),
-  };
-}
-
-function documentFixture(
-  id: string,
-  container: ReturnType<typeof containerFixture>,
-) {
-  const base = createDocumentWriterProjectionResponse();
-  return {
-    ...base,
-    authorizingContainerPaths: [container],
-    contentKeyBundle: { ...base.contentKeyBundle, documentId: id },
-    documentId: id,
-    documentKekTargets: { ...base.documentKekTargets, documentId: id },
-    documentManifest: {
-      ...base.documentManifest,
-      manifest: { objectId: id, objectKind: "document" },
-      manifestHash: `doc-manifest-${id}`,
-      state: { documentId: id },
-    },
-    policyEvidence: container.policyEvidence,
-  };
-}
 
 testApiClient(
   "POST batch read continues across a 202 preparation response and never caches across session sign-out",
   async () => {
-    const c1 = containerFixture("prep-c-1");
+    const c1 = createContainerProjectionFixture("prep-c-1");
     let attempts = 0;
 
     server.use(
@@ -82,14 +40,7 @@ testApiClient(
             { status: 202 },
           );
         }
-        return HttpResponse.json(
-          encodeContainerWriterProjectionBatch({
-            policyEvidenceByOrganization: {
-              [c1.organizationId]: c1.policyEvidence,
-            },
-            results: [{ containerId: c1.containerId, projection: c1 }],
-          }),
-        );
+        return HttpResponse.json(encodeSingleContainerProjectionBatch(c1));
       }),
     );
 
@@ -104,112 +55,63 @@ testApiClient(
     });
 
     // Sign-out mid-flight must not populate the container projection cache.
-    const cSignedOut = containerFixture("signed-out-c-1");
-    const postStarted = createDeferred<void>();
-    const gate = createDeferred<void>();
-    let postCalls = 0;
-
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async () => {
-          postCalls += 1;
-          if (postCalls === 1) {
-            postStarted.resolve();
-            await gate.promise;
-            return HttpResponse.json(
-              encodeSingleContainerProjectionBatch(cSignedOut),
-            );
-          }
-          return HttpResponse.json({ error: "missing" }, { status: 404 });
-        },
-      ),
+    const cSignedOut = createContainerProjectionFixture("signed-out-c-1");
+    const held = holdProjectionQuery("container", cSignedOut, () =>
+      HttpResponse.json({ error: "missing" }, { status: 404 }),
     );
 
     client.setAuthToken("token-1");
     const inFlight = client.queryContainerWriterProjections([
       { id: cSignedOut.containerId },
     ]);
-    await postStarted.promise;
+    await held.started;
     client.setAuthToken(null);
-    gate.resolve();
+    held.release();
     const afterSignOut = await inFlight;
     expect(afterSignOut.size).toBe(0);
 
     await client.getContainerWriterProjectionResult(cSignedOut.containerId, {
       reportErrors: false,
     });
-    expect(postCalls).toBe(2);
+    expect(held.calls).toHaveLength(2);
   },
 );
 
 testApiClient(
   "document coalescer falls back per entry to 1-item POST on shape failures and surfaces 405 without fallback",
   async () => {
-    const c1 = containerFixture("doc-fb-c-1");
-    const d1 = documentFixture("doc-fb-1", c1);
-    const d2 = documentFixture("doc-fb-2", c1);
+    const c1 = createContainerProjectionFixture("doc-fb-c-1");
+    const d1 = createDocumentProjectionFixture("doc-fb-1", c1);
+    const d2 = createDocumentProjectionFixture("doc-fb-2", c1);
     const byId = new Map([
       [d1.documentId, d1],
       [d2.documentId, d2],
     ]);
     let singleFallbackCalls = 0;
 
-    server.use(
-      http.post(
-        `${apiBaseUrl}/documents/writer-projections/query`,
-        async ({ request }) => {
-          const body = (await request.json()) as { documentIds: string[] };
-          if (body.documentIds.length === 1) {
-            singleFallbackCalls += 1;
-          }
-          return HttpResponse.json(
-            { error: "Method not allowed" },
-            { status: 405 },
-          );
-        },
-      ),
-    );
+    serveProjectionBatchStatus("document", 405, "Method not allowed", () => {
+      singleFallbackCalls += 1;
+    });
 
     const client = new ApiClient(apiBaseUrl);
-    const [m1, m2] = await Promise.all([
-      client.getDocumentWriterProjectionResult(d1.documentId, {
-        reportErrors: false,
-      }),
-      client.getDocumentWriterProjectionResult(d2.documentId, {
-        reportErrors: false,
-      }),
-    ]);
+    const readPair = () =>
+      Promise.all([
+        client.getDocumentWriterProjectionResult(d1.documentId, {
+          reportErrors: false,
+        }),
+        client.getDocumentWriterProjectionResult(d2.documentId, {
+          reportErrors: false,
+        }),
+      ]);
+    const [m1, m2] = await readPair();
     expect(m1).toMatchObject({ ok: false, status: 405 });
     expect(m2).toMatchObject({ ok: false, status: 405 });
     expect(singleFallbackCalls).toBe(0);
 
-    server.use(
-      http.post(
-        `${apiBaseUrl}/documents/writer-projections/query`,
-        async ({ request }) => {
-          const body = (await request.json()) as { documentIds: string[] };
-          if (body.documentIds.length > 1) {
-            return HttpResponse.json({ malformed: true }, { status: 200 });
-          }
-          singleFallbackCalls += 1;
-          const id = body.documentIds[0] ?? "";
-          const match = byId.get(id);
-          if (!match) {
-            return HttpResponse.json({ error: "missing" }, { status: 404 });
-          }
-          return HttpResponse.json(encodeSingleDocumentProjectionBatch(match));
-        },
-      ),
-    );
-    const [r1, r2] = await Promise.all([
-      client.getDocumentWriterProjectionResult(d1.documentId, {
-        reportErrors: false,
-      }),
-      client.getDocumentWriterProjectionResult(d2.documentId, {
-        reportErrors: false,
-      }),
-    ]);
+    serveMalformedProjectionBatchWithSingleFallback("document", byId, () => {
+      singleFallbackCalls += 1;
+    });
+    const [r1, r2] = await readPair();
     expect(r1).toEqual({ data: d1, ok: true });
     expect(r2).toEqual({ data: d2, ok: true });
     expect(singleFallbackCalls).toBe(2);
@@ -220,7 +122,7 @@ testApiClient(
   "queryContainerWriterProjections bounds multi-slice concurrency and per-slice fallback POST concurrency",
   async () => {
     const items = Array.from({ length: 70 }, (_, idx) =>
-      containerFixture(`multi-slice-c-${idx}`),
+      createContainerProjectionFixture(`multi-slice-c-${idx}`),
     );
     const byId = new Map(items.map((item) => [item.containerId, item]));
     let inFlightSlices = 0;
@@ -260,19 +162,8 @@ testApiClient(
           if (currentSlice === 2) {
             return HttpResponse.json({ malformed: true }, { status: 200 });
           }
-          const first = items[0];
-          if (!first) throw new Error("missing first fixture");
           return HttpResponse.json(
-            encodeContainerWriterProjectionBatch({
-              policyEvidenceByOrganization: {
-                [first.organizationId]: first.policyEvidence,
-              },
-              results: body.containerIds.map((id) => {
-                const match = byId.get(id);
-                if (!match) throw new Error(`missing fixture ${id}`);
-                return { containerId: id, projection: match };
-              }),
-            }),
+            encodeContainerProjectionBatchForIds(body.containerIds, byId),
           );
         },
       ),
@@ -291,21 +182,8 @@ testApiClient(
 testApiClient(
   "holdDocumentPullBatchSlot coalesces staggered document writer-projection reads and flushes mixed cache-hit waves without timer delay",
   async () => {
-    const base = createDocumentWriterProjectionResponse();
-    const orgId =
-      base.authorizingContainerPaths[0]?.organizationId ?? "org-batch";
-    const docFixture = (id: string) => ({
-      ...base,
-      contentKeyBundle: { ...base.contentKeyBundle, documentId: id },
-      documentId: id,
-      documentKekTargets: { ...base.documentKekTargets, documentId: id },
-      documentManifest: {
-        ...base.documentManifest,
-        manifest: { objectId: id, objectKind: "document" },
-        manifestHash: `manifest-${id}`,
-        state: { documentId: id },
-      },
-    });
+    const container = createContainerProjectionFixture("container-1");
+    const orgId = container.organizationId;
     const batchDocIds: string[][] = [];
     server.use(
       http.post(
@@ -315,10 +193,12 @@ testApiClient(
           batchDocIds.push(body.documentIds);
           return HttpResponse.json(
             encodeDocumentWriterProjectionBatch({
-              policyEvidenceByOrganization: { [orgId]: base.policyEvidence },
+              policyEvidenceByOrganization: {
+                [orgId]: container.policyEvidence,
+              },
               results: body.documentIds.map((id) => {
                 const { policyEvidence: _unused, ...projection } =
-                  docFixture(id);
+                  createDocumentProjectionFixture(id, container);
                 return { documentId: id, organizationId: orgId, projection };
               }),
             }),

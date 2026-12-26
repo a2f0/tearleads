@@ -5,17 +5,23 @@ import SectionHeader from "./SectionHeader.astro";
 
 /**
  * Section 05 on /security. Sources: docs/cipher-suites.md (primitives, KDF
- * parameters, and chunked blob format), docs/security-guarantees/ "Local
- * At-Rest Key Wrapping", packages/app-electrobun/src/renderer/index.tsx and
- * packages/app-capacitor/src/index.tsx (createWrappingKeyKeystore backed by OS
- * Keychain / Android Keystore), packages/app-electrobun/src/bun/nativeHost.ts,
- * packages/app-capacitor/src/native/tearleadsEnginePlugin.ts,
- * packages/core/crates/tearleads-host/src/keychain.rs, client-sdk
- * localKeyring/{types,browser,
- * indexedDbKeystore,localKeyringPinCodeSupport}.ts, client-sdk
- * data/blobs/encryptedBlobStore.ts, client-sdk data/backup/backupCrypto.ts, app
- * providers/local-keyring/pinCodePolicy.ts, and crypto
- * identity/identitySeedPhrase.ts.
+ * parameters, and chunked blob format), docs/storage-layout.md,
+ * docs/security-guarantees/access-and-content.md ("Local At-Rest Key
+ * Wrapping"), packages/app-electrobun/src/renderer/{electrobunHostConfig,
+ * electrobunNativeKeystore}.ts, packages/app-electrobun/src/bun/nativeHost.ts,
+ * packages/app-electrobun/src/nativeKeystoreManager.ts,
+ * packages/app-capacitor/src/native/{capacitorNativeKeystore,
+ * capacitorNativeManifestStore,capacitorStorageHostOptions}.ts,
+ * packages/app-capacitor/ios/App/TearleadsEngineState/Sources/
+ * TearleadsEngineState/{TearleadsNativeKeystore,TearleadsNativeManifestStore}.swift,
+ * packages/app-capacitor/android/app/src/main/java/com/tearleads/app/
+ * {TearleadsNativeKeystore,TearleadsNativeManifestStore}.kt,
+ * packages/core/crates/tearleads-host/src/keychain.rs,
+ * packages/core/crates/tearleads-native/src/keychain_windows.rs, client-sdk
+ * localKeyring/{types,browser,indexedDbKeystore,
+ * localKeyringPinCodeSupport}.ts, client-sdk data/blobs/encryptedBlobStore.ts,
+ * client-sdk data/backup/backupCrypto.ts, app providers/local-keyring/
+ * pinCodePolicy.ts, and crypto identity/identitySeedPhrase.ts.
  */
 interface Primitive {
   readonly purpose: string;
@@ -74,7 +80,7 @@ const tables: readonly {
       {
         purpose: "Local file store",
         tokens: ["AES-256-GCM"],
-        role: "Encrypts local OPFS files in authenticated chunks with namespace, storage key, and chunk index bound in AAD.",
+        role: "Encrypts local attachment files—in browser OPFS or native OS app-data storage—in authenticated chunks with namespace, storage key, and chunk index bound in AAD.",
       },
       {
         purpose: "PIN lock",
@@ -149,36 +155,49 @@ const tables: readonly {
       <p>
         The client isolates local at-rest keys across three keyring scopes—SQLite,
         the local file store, and persisted identities—each backed by its own
-        context-bound wrapped root key. In browsers, shipped mobile (Capacitor)
-        builds that do not yet link the mobile native library, and desktop
-        WebView fallback installs, persistent SQLite and file chunks live in the
-        Origin Private File System (OPFS); the desktop (Electrobun) shell and
-        Capacitor builds linking the mobile native library instead store
-        encrypted SQLite and file chunks in native OS app-data directories
-        through <code>libtearleads_native</code>. Across those shells, the
-        encrypted identity registry lives in <code>localStorage</code>, and the
-        host wrapping key and keyring manifest live in IndexedDB (only the
-        manifest store falls back to <code>localStorage</code> when IndexedDB is
-        unavailable).
+        context-bound wrapped root key. In web browsers, encrypted SQLite
+        databases and attachment files live in the Origin Private File System
+        (OPFS), keyring manifests live in IndexedDB (falling back to
+        <code>localStorage</code> only when IndexedDB is unavailable), and the
+        host wrapping key is persisted as a non-extractable Web Crypto
+        <code>CryptoKey</code> in IndexedDB. Across app shells, the encrypted
+        identity registry lives in <code>localStorage</code>.
       </p>
       <p>
-        The web app persists a non-extractable Web Crypto <code>CryptoKey</code> in
-        IndexedDB; the desktop and mobile shells store exported raw AES-256 key
-        bytes in IndexedDB instead (keeping optional PIN locking intact). The
-        command-line client stores its recovery credentials in the native OS
-        keychain; the web, desktop, and mobile app shells do not store their
-        wrapping key in a hardware-backed OS keychain or secure enclave, so their
-        at-rest protection relies on browser, WebView, and OS profile isolation.
+        Desktop (Electrobun) and mobile (Capacitor iOS and Android) builds store
+        encrypted SQLite databases and attachment files in native OS app-data
+        directories through <code>libtearleads_native</code> rather than WebView
+        OPFS; desktop aborts startup and mobile fails closed if native storage
+        is unavailable. On desktop, wrapping keys stay inside the Bun main
+        process—backed by macOS Keychain (<code>Security.framework</code>),
+        Windows Credential Manager, or Linux D-Bus Secret Service—and never
+        cross into the WebView (headless Linux environments without Secret
+        Service use a non-extractable Web Crypto <code>CryptoKey</code> in
+        Chromium IndexedDB), while keyring manifests live in WebView IndexedDB.
+        On mobile, wrapping keys stay inside iOS Keychain
+        (<code>kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly</code>,
+        non-synchronizable, with CryptoKit AES-256-GCM) or non-extractable
+        Android Keystore keys (hardware-backed where the device supports it) and
+        never cross into the WebView;
+        keyring manifests also live in backup-excluded native app storage
+        (<code>tearleads/keyring/</code>) outside WebView IndexedDB so WebView
+        eviction cannot strand local data. The standalone CLI stores encrypted
+        local state in a per-target OS app-data directory and its recovery
+        credentials in the native OS keychain (macOS or Linux).
       </p>
       <p>
         Configuring an optional PIN wraps the host-encrypted root-key envelope
         under a PBKDF2-SHA256 and AES-256-GCM key, requiring both the host
-        wrapping key and the PIN to reopen the scope. On desktop and mobile
-        shells (where the host key is stored as raw bytes), an attacker who
-        obtains a copy of the app's storage—such as an unencrypted device
-        backup—can test PINs offline, or decrypt the copy directly if no PIN was
-        set; a copy of a browser profile's storage can permit the same. No PIN
-        is set by default, and a local PIN does not alter remote access-plane
+        wrapping key and the PIN to reopen the scope. On iOS and Android,
+        non-synchronizable iOS Keychain keys or non-extractable Android Keystore
+        keys and backup-excluded native files keep an unencrypted filesystem or
+        cloud backup from unwrapping the host layer on its own. By contrast, a
+        copy of a browser profile's storage—or of a headless Linux desktop
+        profile running without Secret Service—or access to an unlocked OS user
+        session and credential store on desktop or mobile allows an attacker to
+        use the host wrapping key, leaving protection to offline PIN testing (or
+        permitting direct decryption if no PIN was set). No PIN is set by
+        default, and a local PIN does not alter remote access-plane
         authorization.
       </p>
     </div>

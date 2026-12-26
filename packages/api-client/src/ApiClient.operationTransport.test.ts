@@ -1,5 +1,4 @@
 import { expect } from "bun:test";
-import { base64ToBytes } from "@tearleads/encoding";
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import { DOCUMENT_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
@@ -10,15 +9,32 @@ import {
 import {
   apiBaseUrl,
   type CapturedHttpCall,
-  captureHttpCall,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
 import {
+  billingInactivePaymentRequiredResponse,
+  createPaymentRequiredTrackingClient,
+  paymentRequiredResponse,
+} from "../test/helpers/paymentRequiredTestHelpers";
+import {
   createOrganizationRequestFixture,
   createRegistrationRequestFixture,
+  registerUserWithFixture,
 } from "../test/helpers/provisioningFixtures";
 import { ApiClient } from "./ApiClient";
+
+function stubPaymentRequiredContainerCreate(
+  error = "Organization cannot sync",
+) {
+  server.use(
+    http.post(`${apiBaseUrl}/containers/with-metadata-document`, () =>
+      billingInactivePaymentRequiredResponse("organization-1", error),
+    ),
+  );
+  return createPaymentRequiredTrackingClient();
+}
 
 testApiClient(
   "auth challenge transport sends schema-derived JSON without a bearer",
@@ -27,10 +43,9 @@ testApiClient(
     const fingerprint = "b".repeat(64);
     const challenge = "a".repeat(64);
     server.use(
-      http.post(`${apiBaseUrl}/auth/challenge`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json({ challenge });
-      }),
+      recordedRoute("post", "/auth/challenge", calls, () =>
+        HttpResponse.json({ challenge }),
+      ),
     );
     expect(
       await new ApiClient(apiBaseUrl).requestAuthChallengeResult(fingerprint),
@@ -51,20 +66,18 @@ testApiClient(
   async () => {
     const calls: CapturedHttpCall[] = [];
     server.use(
-      http.post(`${apiBaseUrl}/auth/register`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json(
+      recordedRoute("post", "/auth/register", calls, () =>
+        HttpResponse.json(
           { error: "registration conflict" },
           { status: 409, statusText: "Conflict" },
-        );
-      }),
-      http.post(`${apiBaseUrl}/organizations`, async ({ request }) => {
-        calls.push(await captureHttpCall(request));
-        return HttpResponse.json(
+        ),
+      ),
+      recordedRoute("post", "/organizations", calls, () =>
+        HttpResponse.json(
           { error: "organization conflict" },
           { status: 409, statusText: "Conflict" },
-        );
-      }),
+        ),
+      ),
     );
     const registration = createRegistrationRequestFixture();
     const registrationClient = new ApiClient(apiBaseUrl);
@@ -72,25 +85,7 @@ testApiClient(
     registrationClient.setOnError((message) => errors.push(message));
 
     await expect(
-      registrationClient.registerUser(
-        registration.userId,
-        registration.organizationId,
-        registration.rootContainerId,
-        base64ToBytes(registration.signingPublicKey),
-        base64ToBytes(registration.encapsulationPublicKey),
-        registration.initialAdminGroup,
-        registration.initialMemberGroup,
-        registration.initialOrganizationPolicy,
-        registration.initialRootContainer,
-        registration.initialRootMetadataDocument,
-        registration.initialRosterProfileContainer,
-        registration.initialRosterProfileDocument,
-        registration.initialOrganizationMetadataContainer,
-        registration.initialOrganizationProfileDocument,
-        registration.initialSystemContainers,
-        registration.acceptedLegalTermsVersion,
-        registration.initialUserDeviceState,
-      ),
+      registerUserWithFixture(registrationClient, registration),
     ).resolves.toBeNull();
 
     const organization = createOrganizationRequestFixture();
@@ -258,23 +253,8 @@ testApiClient(
 testApiClient(
   "legacy requests notify from validated operation failures",
   async () => {
-    server.use(
-      http.post(`${apiBaseUrl}/containers/with-metadata-document`, () =>
-        HttpResponse.json(
-          {
-            error: "Organization cannot sync",
-            organizationId: "organization-1",
-            reason: "billing_inactive",
-          },
-          { status: 402, statusText: "Payment Required" },
-        ),
-      ),
-    );
-    const blockedOrganizations: (string | null)[] = [];
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnPaymentRequired((organizationId) => {
-      blockedOrganizations.push(organizationId);
-    });
+    const { blockedOrganizations, client } =
+      stubPaymentRequiredContainerCreate();
 
     await expect(
       client.createContainerWithMetadataDocumentResult(
@@ -293,23 +273,8 @@ testApiClient(
 testApiClient(
   "notifies from a validated payment target when its error is blank",
   async () => {
-    server.use(
-      http.post(`${apiBaseUrl}/containers/with-metadata-document`, () =>
-        HttpResponse.json(
-          {
-            error: "   ",
-            organizationId: "organization-1",
-            reason: "billing_inactive",
-          },
-          { status: 402, statusText: "Payment Required" },
-        ),
-      ),
-    );
-    const blockedOrganizations: (string | null)[] = [];
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnPaymentRequired((organizationId) => {
-      blockedOrganizations.push(organizationId);
-    });
+    const { blockedOrganizations, client } =
+      stubPaymentRequiredContainerCreate("   ");
 
     const result = await client.createContainerWithMetadataDocumentResult(
       createContainerCreateWithMetadataDocumentRequest(),
@@ -330,23 +295,8 @@ testApiClient(
 testApiClient(
   "validates payment failures without an organization callback binding",
   async () => {
-    server.use(
-      http.post(`${apiBaseUrl}/containers/with-metadata-document`, () =>
-        HttpResponse.json(
-          {
-            error: "Organization cannot sync",
-            organizationId: "organization-1",
-            reason: "billing_inactive",
-          },
-          { status: 402, statusText: "Payment Required" },
-        ),
-      ),
-    );
-    const blockedOrganizations: (string | null)[] = [];
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnPaymentRequired((organizationId) => {
-      blockedOrganizations.push(organizationId);
-    });
+    const { blockedOrganizations, client } =
+      stubPaymentRequiredContainerCreate();
 
     const result = await client.createContainerWithMetadataDocumentResult(
       createContainerCreateWithMetadataDocumentRequest(),
@@ -369,20 +319,14 @@ testApiClient(
   async () => {
     server.use(
       http.post(`${apiBaseUrl}/documents/:documentId/sync`, () =>
-        HttpResponse.json(
-          {
-            error: "Untrusted payment failure",
-            organizationId: "organization-1",
-          },
-          { status: 402, statusText: "Payment Required" },
-        ),
+        paymentRequiredResponse({
+          error: "Untrusted payment failure",
+          organizationId: "organization-1",
+        }),
       ),
     );
-    const blockedOrganizations: (string | null)[] = [];
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnPaymentRequired((organizationId) => {
-      blockedOrganizations.push(organizationId);
-    });
+    const { blockedOrganizations, client } =
+      createPaymentRequiredTrackingClient();
 
     const result = await client.syncDocumentResult(
       "document-1",
@@ -406,21 +350,14 @@ testApiClient(
   async () => {
     server.use(
       http.get(`${apiBaseUrl}/auth/user-identity/:userId`, () =>
-        HttpResponse.json(
-          {
-            error: "Untrusted payment failure",
-            organizationId: "organization-1",
-            reason: "billing_inactive",
-          },
-          { status: 402, statusText: "Payment Required" },
+        billingInactivePaymentRequiredResponse(
+          "organization-1",
+          "Untrusted payment failure",
         ),
       ),
     );
-    const blockedOrganizations: (string | null)[] = [];
-    const client = new ApiClient(apiBaseUrl);
-    client.setOnPaymentRequired((organizationId) => {
-      blockedOrganizations.push(organizationId);
-    });
+    const { blockedOrganizations, client } =
+      createPaymentRequiredTrackingClient();
 
     await expect(client.getUserIdentity("user-1")).resolves.toBeNull();
 

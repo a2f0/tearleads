@@ -3716,5 +3716,33 @@
     {"label":"honest","leaf":29,"leafIndex":29,"treeSize":32,"root":[0,32],"auditPath":[[28,1],[30,2],[24,4],[16,8],[0,16]],"expect":"ok"},
     {"label":"honest","leaf":30,"leafIndex":30,"treeSize":32,"root":[0,32],"auditPath":[[31,1],[28,2],[24,4],[16,8],[0,16]],"expect":"ok"},
     {"label":"honest","leaf":31,"leafIndex":31,"treeSize":32,"root":[0,32],"auditPath":[[30,1],[28,2],[24,4],[16,8],[0,16]],"expect":"ok"}
+  ],
+  "checkpointConsistency": [
+    {"label":"honest-empty-to-empty","previousLogId":0,"previousTreeSize":0,"previousRoot":[0,0],"currentLogId":0,"currentTreeSize":0,"currentRoot":[0,0],"proofPreviousTreeSize":0,"proofTreeSize":0,"nodes":[],"expect":"ok"},
+    {"label":"honest-empty-to-growth","previousLogId":0,"previousTreeSize":0,"previousRoot":[0,0],"currentLogId":0,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":0,"proofTreeSize":5,"nodes":[],"expect":"ok"},
+    {"label":"honest-same-size","previousLogId":1,"previousTreeSize":5,"previousRoot":[0,5],"currentLogId":1,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":5,"proofTreeSize":5,"nodes":[],"expect":"ok"},
+    {"label":"honest-growth-5-to-6","previousLogId":0,"previousTreeSize":5,"previousRoot":[0,5],"currentLogId":0,"currentTreeSize":6,"currentRoot":[0,6],"proofPreviousTreeSize":5,"proofTreeSize":6,"nodes":[[4,1],[5,1],[0,4]],"expect":"ok"},
+    {"label":"log-id-mismatch","previousLogId":0,"previousTreeSize":5,"previousRoot":[0,5],"currentLogId":1,"currentTreeSize":6,"currentRoot":[0,6],"proofPreviousTreeSize":5,"proofTreeSize":6,"nodes":[[4,1],[5,1],[0,4]],"expect":"object_mismatch"},
+    {"label":"log-id-mismatch-precedes-rollback","previousLogId":0,"previousTreeSize":6,"previousRoot":[0,6],"currentLogId":1,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":6,"proofTreeSize":5,"nodes":[],"expect":"object_mismatch"},
+    {"label":"log-id-mismatch-precedes-equivocation","previousLogId":0,"previousTreeSize":5,"previousRoot":[0,5],"currentLogId":1,"currentTreeSize":5,"currentRoot":[1,5],"proofPreviousTreeSize":5,"proofTreeSize":5,"nodes":[],"expect":"object_mismatch"},
+    {"label":"previous-size-mismatch","previousLogId":0,"previousTreeSize":5,"previousRoot":[0,5],"currentLogId":0,"currentTreeSize":6,"currentRoot":[0,6],"proofPreviousTreeSize":4,"proofTreeSize":6,"nodes":[[4,1],[5,1],[0,4]],"expect":"object_mismatch"},
+    {"label":"previous-size-mismatch-precedes-rollback","previousLogId":0,"previousTreeSize":6,"previousRoot":[0,6],"currentLogId":0,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":4,"proofTreeSize":5,"nodes":[],"expect":"object_mismatch"},
+    {"label":"tree-size-mismatch","previousLogId":0,"previousTreeSize":5,"previousRoot":[0,5],"currentLogId":0,"currentTreeSize":6,"currentRoot":[0,6],"proofPreviousTreeSize":5,"proofTreeSize":7,"nodes":[[4,1],[5,1],[0,4]],"expect":"object_mismatch"},
+    {"label":"tree-size-mismatch-precedes-rollback","previousLogId":0,"previousTreeSize":6,"previousRoot":[0,6],"currentLogId":0,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":6,"proofTreeSize":7,"nodes":[],"expect":"object_mismatch"},
+    {"label":"rollback-matching-checkpoints","previousLogId":0,"previousTreeSize":6,"previousRoot":[0,6],"currentLogId":0,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":6,"proofTreeSize":5,"nodes":[],"expect":"rollback"},
+    {"label":"equivocation-matching-checkpoints","previousLogId":0,"previousTreeSize":5,"previousRoot":[0,5],"currentLogId":0,"currentTreeSize":5,"currentRoot":[1,5],"proofPreviousTreeSize":5,"proofTreeSize":5,"nodes":[],"expect":"equivocation"},
+    {"label":"empty-proof-non-empty-nodes","previousLogId":0,"previousTreeSize":0,"previousRoot":[0,0],"currentLogId":0,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":0,"proofTreeSize":5,"nodes":[[63,1]],"expect":"invalid_shape"},
+    {"label":"empty-checkpoint-wrong-root","previousLogId":0,"previousTreeSize":0,"previousRoot":[0,1],"currentLogId":0,"currentTreeSize":5,"currentRoot":[0,5],"proofPreviousTreeSize":0,"proofTreeSize":5,"nodes":[],"expect":"hash_mismatch"}
+  ],
+  "checkpointInclusion": [
+    {"label":"honest-log-0","logId":0,"checkpointTreeSize":6,"root":[0,6],"leaf":3,"leafIndex":3,"proofTreeSize":6,"auditPath":[[2,1],[0,2],[4,2]],"expect":"ok"},
+    {"label":"honest-different-log-id","logId":7,"checkpointTreeSize":6,"root":[0,6],"leaf":3,"leafIndex":3,"proofTreeSize":6,"auditPath":[[2,1],[0,2],[4,2]],"expect":"ok"},
+    {"label":"proof-size-larger-than-checkpoint","logId":0,"checkpointTreeSize":5,"root":[0,5],"leaf":3,"leafIndex":3,"proofTreeSize":6,"auditPath":[[2,1],[0,2],[4,2]],"expect":"object_mismatch"},
+    {"label":"proof-size-smaller-than-checkpoint","logId":0,"checkpointTreeSize":6,"root":[0,6],"leaf":3,"leafIndex":3,"proofTreeSize":5,"auditPath":[[2,1],[0,2],[4,1]],"expect":"object_mismatch"},
+    {"label":"size-mismatch-precedes-out-of-bounds","logId":0,"checkpointTreeSize":5,"root":[0,5],"leaf":0,"leafIndex":9,"proofTreeSize":6,"auditPath":[],"expect":"object_mismatch"},
+    {"label":"size-mismatch-empty-checkpoint-nonzero-proof","logId":0,"checkpointTreeSize":0,"root":[0,0],"leaf":0,"leafIndex":0,"proofTreeSize":1,"auditPath":[],"expect":"object_mismatch"},
+    {"label":"empty-checkpoint-and-empty-proof","logId":0,"checkpointTreeSize":0,"root":[0,0],"leaf":0,"leafIndex":0,"proofTreeSize":0,"auditPath":[],"expect":"invalid_shape"},
+    {"label":"index-out-of-bounds-matching-size","logId":0,"checkpointTreeSize":6,"root":[0,6],"leaf":0,"leafIndex":6,"proofTreeSize":6,"auditPath":[],"expect":"invalid_shape"},
+    {"label":"wrong-leaf-matching-size","logId":0,"checkpointTreeSize":6,"root":[0,6],"leaf":63,"leafIndex":3,"proofTreeSize":6,"auditPath":[[2,1],[0,2],[4,2]],"expect":"hash_mismatch"}
   ]
 }

@@ -282,9 +282,11 @@ test("the database references have a page per table, and their links resolve", a
   );
 });
 
-test("the docs index lists the database references", () => {
-  const links = hrefs(pages.get("/docs/") ?? "");
-  for (const listing of databaseReferenceListings) {
-    expect(links, listing.path).toContain(listing.path);
+test("the docs index and security page list the database references", () => {
+  for (const path of ["/security/", "/docs/"]) {
+    const links = hrefs(pages.get(path) ?? "");
+    for (const listing of databaseReferenceListings) {
+      expect(links, `${path} -> ${listing.path}`).toContain(listing.path);
+    }
   }
 });

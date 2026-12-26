@@ -125,6 +125,23 @@ function resolveContainerPathUserAccessLevelAt(input: {
   return accessLevel;
 }
 
+/**
+ * Resolves a user's highest effective container access level across a
+ * root-to-target verified manifest path using `"current"` principal-policy
+ * membership.
+ *
+ * Fails closed synchronously via {@link assertContainerPathIntegrity} (labeled
+ * `"container authorization"`) before folding grants; see that helper for the
+ * exact check precedence (`missing_dependency` on non-root start, then
+ * per-entry `object_mismatch` before `missing_dependency`). Returns `null` for
+ * an empty path or when no grant reaches `userId`, and accepts honest F1
+ * ancestor advancement. Contrast with
+ * {@link resolveContainerStatePathUserAccessLevel}, which skips path topology
+ * validation over already-trusted states.
+ *
+ * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`
+ *   or `object_mismatch`) when `input.path` fails topology validation.
+ */
 export function resolveContainerPathUserAccessLevel(
   input: Omit<
     Parameters<typeof resolveContainerPathUserAccessLevelAt>[0],
@@ -138,6 +155,21 @@ export function resolveContainerPathUserAccessLevel(
   });
 }
 
+/**
+ * Resolves a user's highest effective container access level across a
+ * root-to-target verified manifest path using `"referenced"` (historical)
+ * principal-policy membership at the principal heads each manifest cites.
+ *
+ * Fails closed synchronously via {@link assertContainerPathIntegrity} (labeled
+ * `"historical container authorization"`) before folding grants; see that
+ * helper for the exact check precedence. Returns `null` for an empty path or
+ * when no historical grant reaches `userId`, and accepts honest F1 ancestor
+ * advancement. Contrast with {@link resolveContainerStatePathUserAccessLevel},
+ * which skips path topology validation over already-trusted states.
+ *
+ * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`
+ *   or `object_mismatch`) when `input.path` fails topology validation.
+ */
 export function resolveHistoricalContainerPathUserAccessLevel(
   input: Omit<
     Parameters<typeof resolveContainerPathUserAccessLevelAt>[0],
@@ -154,6 +186,27 @@ export function resolveHistoricalContainerPathUserAccessLevel(
   });
 }
 
+/**
+ * Fail-closed authorization guard requiring a non-empty, topologically sound
+ * verified manifest path that grants `input.userId` at least
+ * `input.minimumAccessLevel` (evaluated at `input.membershipAt`, defaulting to
+ * `"current"`).
+ *
+ * Throws {@link KeyingVerificationError} synchronously in exact precedence order:
+ * 1. Missing or empty path -> `KeyingVerificationError("missing_dependency",
+ *    "${input.label} path is required")`.
+ * 2. Path topology via {@link assertContainerPathIntegrity} (`input.label`;
+ *    see that helper for root, cross-organization, and contiguity precedence).
+ * 3. Insufficient effective access (`null` or rank below `minimumAccessLevel`) ->
+ *    `KeyingVerificationError("unauthorized", "${input.label} signer lacks ${input.minimumAccessLevel} access")`.
+ *
+ * Contrast with {@link resolveContainerStatePathUserAccessLevel}, which folds
+ * already-trusted states without requiring a path, checking topology, or
+ * throwing on insufficient access.
+ *
+ * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`,
+ *   `object_mismatch`, or `unauthorized`).
+ */
 export function requireContainerPathUserAccess(input: {
   readonly membershipAt?: "current" | "referenced";
   readonly label: string;
@@ -189,8 +242,17 @@ export function requireContainerPathUserAccess(input: {
 
 /**
  * Calculates current access from already-trusted states. This does not verify
- * signatures, brand manifests, or advance checkpoints. Locally acknowledged
- * plans and verified projections can both supply those immutable states.
+ * signatures, brand manifests, validate path topology, or advance checkpoints.
+ * Locally acknowledged plans and verified projections can both supply those
+ * immutable states.
+ *
+ * Contrast with {@link resolveContainerPathUserAccessLevel},
+ * {@link resolveHistoricalContainerPathUserAccessLevel}, and
+ * {@link requireContainerPathUserAccess}: this helper intentionally skips
+ * {@link assertContainerPathIntegrity} and does not throw
+ * {@link KeyingVerificationError} for non-root, cross-organization, cyclic, or
+ * non-contiguous state arrays. Callers handling untrusted or externally supplied
+ * manifest paths must use the fail-closed manifest-path resolvers instead.
  */
 export function resolveContainerStatePathUserAccessLevel(input: {
   readonly states: readonly ContainerAccessManifestState[];
