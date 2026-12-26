@@ -394,3 +394,105 @@ fn list_devices_and_root_actor_enforce_open_root_identity_binding() -> TestResul
     }
     Ok(())
 }
+
+#[test]
+fn sync_credentials_and_principal_signer_enforce_open_root_identity_binding() -> TestResult {
+    use tearleads_proto::engine::v1::{
+        RemotePrincipalSigner, SyncAuthorCredentials, SyncCallerUnwrapKeys,
+        SyncInstallCredentialsRequest,
+    };
+
+    let mut harness = ProtoHarness::open()?;
+    let (keys, opened) = open_fresh_identity(&mut harness)?;
+    let open = harness.state.open_root_identity();
+
+    let mut base_req = SyncInstallCredentialsRequest::default();
+    base_req.runtime_peer_seed = "peer-1".to_owned();
+    base_req.author = Some(SyncAuthorCredentials {
+        organization_id: "org-1".to_owned(),
+        signer_user_id: "u-1".to_owned(),
+        signer_device_id: Some("root-dev".to_owned()),
+        use_enrolled_device_signer: false,
+        signer_public_key: None,
+        signer_secret_key: None,
+        use_open_root_identity: true,
+        root_signing_key_fingerprint: Some(opened.signing_fingerprint.clone()),
+    });
+    let mut caller_keys = SyncCallerUnwrapKeys::default();
+    caller_keys.use_open_root_identity = true;
+    caller_keys.root_signing_key_fingerprint = Some(opened.signing_fingerprint.clone());
+    base_req.caller_keys = Some(caller_keys);
+    let decoded = crate::proto_sync_creds::decode_install_credentials_request(&base_req, open)
+        .map_err(|err| err.message)?;
+    let loaded = decoded.author.loaded()?;
+    assert_eq!(loaded.signer_public_key, keys.signing_public_key);
+    assert_eq!(*loaded.signer_secret_key, keys.signing_secret_key);
+    assert_eq!(
+        decoded
+            .caller_keys
+            .user_secret_keys_by_fingerprint
+            .get(&opened.encapsulation_fingerprint)
+            .map(|s| s.as_slice()),
+        Some(keys.encapsulation_secret_key.as_slice())
+    );
+
+    let mut conflicting_flags = base_req.clone();
+    conflicting_flags
+        .author
+        .as_mut()
+        .ok_or("no author")?
+        .use_enrolled_device_signer = true;
+    let mut secret_with_open = base_req.clone();
+    secret_with_open
+        .author
+        .as_mut()
+        .ok_or("no author")?
+        .signer_secret_key = Some(vec![7; 4]);
+    let mut bad_author_pub = base_req.clone();
+    bad_author_pub
+        .author
+        .as_mut()
+        .ok_or("no author")?
+        .signer_public_key = Some(vec![9; 4]);
+    let mut bad_caller_fp = base_req.clone();
+    bad_caller_fp
+        .caller_keys
+        .as_mut()
+        .ok_or("no callerKeys")?
+        .root_signing_key_fingerprint = Some("ff".repeat(32));
+
+    for (req, held) in [
+        (base_req, None),
+        (conflicting_flags, open),
+        (secret_with_open, open),
+        (bad_author_pub, open),
+        (bad_caller_fp, open),
+    ] {
+        let err = crate::proto_sync_creds::decode_install_credentials_request(&req, held)
+            .err()
+            .ok_or("expected sync credentials open root identity refusal")?;
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+    }
+
+    let valid_signer = RemotePrincipalSigner {
+        user_id: "u-1".to_owned(),
+        device_id: "root".to_owned(),
+        signing_public_key: keys.signing_public_key.clone(),
+        root_signing_key_fingerprint: opened.signing_fingerprint,
+    };
+    let decoded_signer =
+        crate::proto_remote_org_shared::decode_principal_signer_proto(Some(&valid_signer), open)
+            .map_err(|err| err.message)?;
+    assert_eq!(*decoded_signer.signing_secret_key, keys.signing_secret_key);
+
+    let mut bad_signer_pub = valid_signer.clone();
+    bad_signer_pub.signing_public_key = vec![9; 4];
+    for (signer, held) in [(valid_signer, None), (bad_signer_pub, open)] {
+        let err =
+            crate::proto_remote_org_shared::decode_principal_signer_proto(Some(&signer), held)
+                .err()
+                .ok_or("expected principal signer open root identity refusal")?;
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+    }
+    Ok(())
+}

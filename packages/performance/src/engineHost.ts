@@ -119,27 +119,15 @@ function isPlainRecord(
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function toBase64(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64");
-}
-
 function createRandomHex(byteLength: number): string {
   return Buffer.from(
     crypto.getRandomValues(new Uint8Array(byteLength)),
   ).toString("hex");
 }
 
-interface PerfSyncRootKeys {
-  readonly recoveryPublicKeyBase64: string;
-  readonly recoverySecretKeyBase64: string;
-  readonly signingPublicKeyBase64: string;
-  readonly signingSecretKeyBase64: string;
-}
-
 export interface GeneratedPerfIdentity {
   readonly encryptionFingerprint: string;
   readonly keyPairs: EngineOpenIdentityKeyPairsInput;
-  readonly rootKeys: PerfSyncRootKeys;
   readonly seedPhrase: string;
   readonly signingFingerprint: string;
 }
@@ -160,12 +148,6 @@ export async function generatePerfIdentity(
       encapsulationSecretKey: pairs.encapsulationKeyPair.secretKey,
       signingPublicKey: pairs.signingKeyPair.signingPublicKey,
       signingSecretKey: pairs.signingKeyPair.signingPrivateKey,
-    },
-    rootKeys: {
-      recoveryPublicKeyBase64: toBase64(pairs.encapsulationKeyPair.publicKey),
-      recoverySecretKeyBase64: toBase64(pairs.encapsulationKeyPair.secretKey),
-      signingPublicKeyBase64: toBase64(pairs.signingKeyPair.signingPublicKey),
-      signingSecretKeyBase64: toBase64(pairs.signingKeyPair.signingPrivateKey),
     },
     seedPhrase,
     signingFingerprint,
@@ -382,21 +364,21 @@ async function startPerfLiveSync(
     },
   });
   await client.dispatch({
+    keyPairs: syncInput.identity.keyPairs,
+    method: "openIdentity",
+  });
+  await client.dispatch({
     credentials: {
       author: {
         organizationId: syncInput.organizationId,
+        rootSigningKeyFingerprint: syncInput.identity.signingFingerprint,
         signerDeviceId: deviceId,
-        signerPublicKeyBase64:
-          syncInput.identity.rootKeys.signingPublicKeyBase64,
-        signerSecretKeyBase64:
-          syncInput.identity.rootKeys.signingSecretKeyBase64,
         signerUserId: syncInput.userId,
+        useOpenRootIdentity: true,
       },
       callerKeys: {
-        userSecretKeysByFingerprint: {
-          [syncInput.identity.encryptionFingerprint]:
-            syncInput.identity.rootKeys.recoverySecretKeyBase64,
-        },
+        rootSigningKeyFingerprint: syncInput.identity.signingFingerprint,
+        useOpenRootIdentity: true,
       },
     },
     method: "syncInstallCredentials",

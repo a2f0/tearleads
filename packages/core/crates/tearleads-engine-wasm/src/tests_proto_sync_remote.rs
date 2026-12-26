@@ -82,6 +82,8 @@ fn install_credentials(h: &mut ProtoHarness) -> TestRes<()> {
         use_enrolled_device_signer: false,
         signer_public_key: Some(pk),
         signer_secret_key: Some(sk),
+        use_open_root_identity: false,
+        root_signing_key_fingerprint: None,
     });
     cred_req.runtime_peer_seed = "seed-1".to_owned();
     let creds: SyncInstallCredentialsResponse =

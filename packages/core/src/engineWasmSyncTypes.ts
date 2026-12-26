@@ -33,6 +33,8 @@ export interface EngineWasmSyncCredentialsInput {
   readonly callerKeys?: {
     readonly userSecretKeysByFingerprint?: Readonly<Record<string, string>>;
     readonly groupSecretKeysByEpochId?: Readonly<Record<string, string>>;
+    readonly useOpenRootIdentity?: boolean;
+    readonly rootSigningKeyFingerprint?: string;
   };
   readonly userTargets?: ReadonlyArray<{
     readonly userId: string;

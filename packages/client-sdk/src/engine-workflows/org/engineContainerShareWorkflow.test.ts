@@ -14,10 +14,18 @@ import {
   GroupShareNameMismatchError,
   PendingPrincipalMutationError,
 } from "../../data/principals/principalMutationJournalRecord";
-import type { EngineClient } from "../../engine";
+import type { EngineClient, EngineClientCommand } from "../../engine";
 import { syncedContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
+import { answerTestOpenIdentity } from "../auth/engineKeyRotation.testFixtures";
+import {
+  closeEngineRootIdentityIfOpen,
+  ensureEngineRootIdentity,
+} from "../auth/engineOpenIdentity";
 import { createEngineContainerStoreOperations } from "../containers/engineContainerContentsOps";
-import { EngineRemoteWorkflowError } from "../engineRemoteWorkflow";
+import {
+  EngineRemoteWorkflowError,
+  enqueueClientWorkflow,
+} from "../engineRemoteWorkflow";
 import { shareFailureReason } from "../engineShareFailure";
 import { runEngineShareContainerWithGroup } from "./engineContainerShareWorkflow";
 
@@ -130,7 +138,11 @@ describe("runEngineShareContainerWithGroup", () => {
   });
 });
 
-function storeOperations(client: EngineClient) {
+function storeOperations(
+  client: EngineClient,
+  getRuntime: () => ContainerContentsStoreRuntime = () =>
+    AUTHOR_RUNTIME as unknown as ContainerContentsStoreRuntime,
+) {
   const logged: Array<string | Error> = [];
   const operations = createEngineContainerStoreOperations({
     client,
@@ -150,8 +162,7 @@ function storeOperations(client: EngineClient) {
       },
     ],
     getReady: () => true,
-    getRuntime: () =>
-      AUTHOR_RUNTIME as unknown as ContainerContentsStoreRuntime,
+    getRuntime,
     logError: (message) => {
       logged.push(message);
     },
@@ -199,4 +210,81 @@ test("the store throws only if the group has another name than the chosen one", 
   expect(failed.logged).toEqual([
     "Failed to share container with group in engine",
   ]);
+});
+
+test("queued user and group shares do not reopen root keys after recovery drops them", async () => {
+  const methods: string[] = [];
+  let hasOpenRoot = false;
+  const recoveryStarted = Promise.withResolvers<void>();
+  const releaseRecovery = Promise.withResolvers<void>();
+
+  const client = {
+    async dispatch(command: EngineClientCommand) {
+      methods.push(command.method);
+      if (command.method === "openIdentity") {
+        hasOpenRoot = true;
+        return answerTestOpenIdentity(command);
+      }
+      if (command.method === "closeIdentity") {
+        hasOpenRoot = false;
+        return { kind: "identityClosed" };
+      }
+      if (command.method === "getDeviceEnrollment") {
+        return { enrollment: null, kind: "deviceEnrollment" };
+      }
+      if (command.method === "syncInstallCredentials") {
+        return { kind: "syncStatus", status: { effects: [] } };
+      }
+      throw new Error(`unexpected dispatch after recovery: ${command.method}`);
+    },
+    onSyncStatus: () => () => undefined,
+  } as unknown as EngineClient;
+
+  let currentRuntime =
+    AUTHOR_RUNTIME as unknown as ContainerContentsStoreRuntime;
+  const { operations } = storeOperations(client, () => currentRuntime);
+
+  // Prime openIdentity so the tracker starts open before recovery runs.
+  await ensureEngineRootIdentity(client, AUTHOR_RUNTIME.crypto);
+  expect(hasOpenRoot).toBe(true);
+
+  // Hold the exclusive workflow lane with an in-flight recovery.
+  const recovery = enqueueClientWorkflow(client, async () => {
+    recoveryStarted.resolve();
+    await releaseRecovery.promise;
+    currentRuntime = {
+      ...AUTHOR_RUNTIME,
+      crypto: {
+        encapsulationKeyPair: null,
+        signingFingerprint: AUTHOR_RUNTIME.crypto.signingFingerprint,
+        signingKeyPair: null,
+        userEncryptionSecretKeys: [],
+      },
+    } as unknown as ContainerContentsStoreRuntime;
+    await closeEngineRootIdentityIfOpen(client, undefined, { force: true });
+  });
+  await recoveryStarted.promise;
+
+  const userShare = operations.shareWithUser(FOLDER_ID, "user-bob", "write");
+  const groupShare = operations.shareWithGroup(FOLDER_ID, GROUP_ID, "write", {
+    expectedGroupName: "Engineering",
+  });
+  // Let both shares pass getDeviceEnrollment and syncInstallCredentials and
+  // queue in the exclusive lane behind recovery before recovery finishes.
+  await Bun.sleep(10);
+  releaseRecovery.resolve();
+
+  const [, userResult, groupResult] = await Promise.all([
+    recovery,
+    userShare,
+    groupShare,
+  ]);
+  expect(userResult).toBe(false);
+  expect(groupResult).toBe(false);
+  const lastCloseIndex = methods.lastIndexOf("closeIdentity");
+  expect(lastCloseIndex).toBeGreaterThan(-1);
+  expect(methods.slice(lastCloseIndex + 1)).not.toContain("openIdentity");
+  expect(methods).not.toContain("remoteContainerMutation");
+  expect(methods).not.toContain("remoteOrgWorkflow");
+  expect(hasOpenRoot).toBe(false);
 });

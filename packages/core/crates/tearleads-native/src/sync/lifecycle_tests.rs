@@ -382,6 +382,8 @@ pub(super) fn cold_start_request_with_credentials(
             use_enrolled_device_signer: true,
             signer_public_key: None,
             signer_secret_key: None,
+            use_open_root_identity: false,
+            root_signing_key_fingerprint: None,
         }),
         caller_keys: None,
         user_targets: Vec::new(),

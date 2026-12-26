@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 use crate::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::proto_dispatch::{EngineProtoError, require_non_empty, require_opt_non_empty};
+use crate::proto_identity::InstalledRootIdentity;
 use crate::proto_org_encode::decode_journal_scope_proto;
 use crate::proto_remote_auth_shared::opt_string;
 use crate::proto_sync_creds::decode_author_proto;
@@ -56,6 +57,7 @@ fn decode_change(
 pub(crate) fn decode_group_commit(
     req: &RemoteOrgWorkflowRequest,
     operation: RemoteOrgWorkflowOperation,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
     let commit = req
         .group_commit
@@ -63,7 +65,7 @@ pub(crate) fn decode_group_commit(
         .ok_or_else(|| EngineProtoError::invalid_argument("missing required 'groupCommit'"))?;
     let change = decode_change(commit, operation)?;
     let scope = decode_journal_scope_proto(commit.scope.as_ref())?;
-    let author = decode_author_proto(commit.author.as_ref())?;
+    let author = decode_author_proto(commit.author.as_ref(), open_root_identity)?;
     if author.identity() != (&scope.organization_id, &scope.user_id) {
         return Err(EngineProtoError::invalid_argument(
             "'groupCommit.author' does not match its journal scope",

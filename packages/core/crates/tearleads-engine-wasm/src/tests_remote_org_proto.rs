@@ -15,6 +15,7 @@ use tearleads_proto::engine::v1::{
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::{LeaveOrgPayload, parse_extended_org_workflow_spec};
 use crate::proto_remote_org::{DecodedRemoteOrgWorkflow, decode_remote_org_workflow_request};
+use crate::tests_remote_auth_parse::sample_open_root_identity;
 use crate::tests_remote_container_proto::{HEX64_A, HEX64_B};
 
 pub(crate) fn org_req(
@@ -47,11 +48,12 @@ pub(crate) fn sample_scope() -> PolicyJournalScope {
 }
 
 pub(crate) fn sample_signer() -> RemotePrincipalSigner {
+    let open = sample_open_root_identity();
     RemotePrincipalSigner {
         user_id: "u-1".to_owned(),
         device_id: "d-1".to_owned(),
-        signing_public_key: vec![1; 4],
-        signing_secret_key: vec![2; 4],
+        signing_public_key: open.keys().signing_public_key.clone(),
+        root_signing_key_fingerprint: open.signing_fingerprint().to_owned(),
     }
 }
 
@@ -226,18 +228,24 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
     assert_eq!(organization_id, "org-1");
     assert!(matches!(payload, LeaveOrgPayload::Withdraw));
 
-    let OrgWorkflowSpec::LeaveOrganization { payload, .. } = decode_spec(&org_req(
-        RemoteOrgWorkflowOperation::LeaveOrganization,
-        |r| {
-            r.organization_id = Some("org-1".to_owned());
-            r.signer = Some(sample_signer());
-        },
-    )) else {
+    let open = sample_open_root_identity();
+    let leave_sign_req = org_req(RemoteOrgWorkflowOperation::LeaveOrganization, |r| {
+        r.organization_id = Some("org-1".to_owned());
+        r.signer = Some(sample_signer());
+    });
+    let DecodedRemoteOrgWorkflow::Spec(leave_sign_spec) =
+        decode_remote_org_workflow_request(&leave_sign_req, Some(&open)).unwrap()
+    else {
+        panic!("expected OrgWorkflowSpec");
+    };
+    let OrgWorkflowSpec::LeaveOrganization { payload, .. } = *leave_sign_spec else {
         panic!("expected LeaveOrganization sign");
     };
     assert!(matches!(
         payload,
-        LeaveOrgPayload::Sign { ref signer } if signer.device_id == "d-1"
+        LeaveOrgPayload::Sign { ref signer }
+            if signer.device_id == "d-1"
+                && signer.signing_secret_key.as_slice() == open.keys().signing_secret_key.as_slice()
     ));
 
     let OrgWorkflowSpec::UpdateOrgProfile {
