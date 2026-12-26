@@ -1,6 +1,13 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  jest,
+  mock,
+  test,
+} from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
-import { waitFor } from "@testing-library/react";
 import {
   installRecoveryQrCamera,
   recoveryQrSide,
@@ -11,6 +18,19 @@ import type { RecoveryQrFrame } from "./recoveryKeyScanState";
 
 let camera: ReturnType<typeof installRecoveryQrCamera> | undefined;
 let cancel: (() => void) | undefined;
+
+async function flush(): Promise<void> {
+  await jest.advanceTimersByTimeAsync(0);
+}
+
+beforeAll(async () => {
+  // Preload the lazy decoder module once so fake timers never wait on module I/O.
+  await import("qr/decode.js");
+});
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
 
 test("scanned phrases are normalized and oversized payloads are rejected", () => {
   const phrase = createIdentitySeedPhraseFromEntropy(
@@ -25,7 +45,10 @@ test("scanned phrases are normalized and oversized payloads are rejected", () =>
 });
 afterEach(() => {
   cancel?.();
+  cancel = undefined;
   camera?.restore();
+  camera = undefined;
+  jest.useRealTimers();
 });
 
 test("decodes frames once and releases the camera after acceptance", async () => {
@@ -34,7 +57,8 @@ test("decodes frames once and releases the camera after acceptance", async () =>
   const onDecode = mock(() => true);
   const onError = mock(() => undefined);
   cancel = startRecoveryKeyCamera(video, { onDecode, onError });
-  await waitFor(() => expect(onDecode).toHaveBeenCalledWith("recovery test"));
+  await flush();
+  expect(onDecode).toHaveBeenCalledWith("recovery test");
   expect(onDecode).toHaveBeenCalledTimes(1);
   expect(camera.stopTrack).toHaveBeenCalledTimes(1);
   expect(video.srcObject).toBeNull();
@@ -57,7 +81,8 @@ test("reports each unfinished frame with the code it located", async () => {
     onError: () => undefined,
     onFrame,
   });
-  await waitFor(() => expect(onFrame).toHaveBeenCalled());
+  await flush();
+  expect(onFrame).toHaveBeenCalled();
   const rejected = onFrame.mock.calls[0]?.[0];
   expect(rejected?.rejected).toBe(true);
   expect(rejected?.outline).toHaveLength(4);
@@ -66,9 +91,14 @@ test("reports each unfinished frame with the code it located", async () => {
 
   camera.clearFrame();
   const calls = onFrame.mock.calls.length;
-  await waitFor(() =>
-    expect(onFrame.mock.calls.length).toBeGreaterThan(calls + 1),
-  );
+  for (
+    let tick = 0;
+    tick < 3 && onFrame.mock.calls.length <= calls + 1;
+    tick += 1
+  ) {
+    await jest.advanceTimersByTimeAsync(100);
+  }
+  expect(onFrame.mock.calls.length).toBeGreaterThan(calls + 1);
   const empty = onFrame.mock.calls.at(-1)?.[0];
   expect(empty?.rejected).toBe(false);
   expect(empty?.outline).toBeUndefined();
@@ -85,7 +115,8 @@ test("outlines are in the decoded frame's own pixels on a wide frame", async () 
     onError: () => undefined,
     onFrame,
   });
-  await waitFor(() => expect(onFrame).toHaveBeenCalled());
+  await flush();
+  expect(onFrame).toHaveBeenCalled();
   const reported = onFrame.mock.calls[0]?.[0];
   expect(reported).toMatchObject({ width: 480, height: 320, rejected: true });
   for (const point of reported?.outline ?? []) {
@@ -109,8 +140,9 @@ test("a decode callback that closes the scan stops frame reports", async () => {
     onError: () => undefined,
     onFrame,
   });
-  await waitFor(() => expect(onDecode).toHaveBeenCalledTimes(1));
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await flush();
+  expect(onDecode).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(200);
   expect(onDecode).toHaveBeenCalledTimes(1);
   expect(onFrame).not.toHaveBeenCalled();
   expect(camera.stopTrack).toHaveBeenCalledTimes(1);
@@ -125,7 +157,8 @@ test("an accepted frame is not reported as feedback", async () => {
     onError: () => undefined,
     onFrame,
   });
-  await waitFor(() => expect(onDecode).toHaveBeenCalledTimes(1));
+  await flush();
+  expect(onDecode).toHaveBeenCalledTimes(1);
   expect(onFrame).not.toHaveBeenCalled();
 });
 
@@ -139,10 +172,12 @@ test("cancellation releases a stream granted after the scan closed", async () =>
     onDecode,
     onError: () => undefined,
   });
-  await waitFor(() => expect(camera?.getUserMedia).toHaveBeenCalled());
+  await flush();
+  expect(camera.getUserMedia).toHaveBeenCalled();
   cancel();
   pending.resolve(camera.stream);
-  await waitFor(() => expect(camera?.stopTrack).toHaveBeenCalledTimes(1));
+  await flush();
+  expect(camera.stopTrack).toHaveBeenCalledTimes(1);
   expect(camera.play).not.toHaveBeenCalled();
   expect(onDecode).not.toHaveBeenCalled();
 });
@@ -157,10 +192,9 @@ test("permission denial reports a safe actionable error", async () => {
     onDecode: () => true,
     onError,
   });
-  await waitFor(() =>
-    expect(onError).toHaveBeenCalledWith(
-      expect.stringContaining("Camera access was denied"),
-    ),
+  await flush();
+  expect(onError).toHaveBeenCalledWith(
+    expect.stringContaining("Camera access was denied"),
   );
   expect(camera.play).not.toHaveBeenCalled();
 });
@@ -171,7 +205,8 @@ test("failed video playback releases the acquired stream", async () => {
   const onError = mock(() => undefined);
   const video = document.createElement("video");
   cancel = startRecoveryKeyCamera(video, { onDecode: () => true, onError });
-  await waitFor(() => expect(onError).toHaveBeenCalled());
+  await flush();
+  expect(onError).toHaveBeenCalled();
   expect(camera.stopTrack).toHaveBeenCalledTimes(1);
   expect(video.srcObject).toBeNull();
 });
@@ -183,7 +218,7 @@ test("immediate cancellation never requests camera permission", async () => {
     onError: () => undefined,
   });
   cancel();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
   expect(camera.getUserMedia).not.toHaveBeenCalled();
 });
 
@@ -194,7 +229,8 @@ test("a scan leaves no frame pixels behind once it stops", async () => {
     onDecode,
     onError: () => undefined,
   });
-  await waitFor(() => expect(onDecode).toHaveBeenCalled());
+  await flush();
+  expect(onDecode).toHaveBeenCalled();
   expect(camera.canvases.length).toBeGreaterThan(0);
   for (const canvas of camera.canvases) {
     expect(canvas.width * canvas.height).toBeGreaterThan(0);

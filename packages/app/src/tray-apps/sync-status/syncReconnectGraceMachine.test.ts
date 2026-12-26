@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   IDLE_SYNC_RECONNECT_GRACE,
@@ -7,7 +7,10 @@ import {
 } from "./syncReconnectGraceMachine";
 import { useSyncReconnectGrace } from "./useSyncReconnectGrace";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  jest.useRealTimers();
+});
 
 test("transitions cleanly through idle -> grace -> reconnecting -> idle and preserves identity on no-ops", () => {
   const idle = IDLE_SYNC_RECONNECT_GRACE;
@@ -70,11 +73,12 @@ test("transitions cleanly through idle -> grace -> reconnecting -> idle and pres
 
 async function waitMs(ms: number): Promise<void> {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
+    await jest.advanceTimersByTimeAsync(ms);
   });
 }
 
 test("useSyncReconnectGrace stays quiet during a brief blip and escalates after graceMs", async () => {
+  jest.useFakeTimers();
   const { rerender, result } = renderHook(
     ({ retrying }: { retrying: boolean }) =>
       useSyncReconnectGrace(retrying, 40),

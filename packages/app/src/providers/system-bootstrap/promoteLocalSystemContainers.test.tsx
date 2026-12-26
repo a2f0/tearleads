@@ -1,10 +1,10 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, mock, test } from "bun:test";
 import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   accountNode,
   contactsSpec,
@@ -15,9 +15,21 @@ import {
 } from "./contactsSlot.testUtils";
 import { usePromoteLocalSystemContainers } from "./promoteLocalSystemContainers";
 
-afterEach(cleanup);
+beforeEach(() => {
+  jest.useFakeTimers();
+});
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
+afterEach(() => {
+  cleanup();
+  jest.useRealTimers();
+});
+
+const advance = (ms: number) =>
+  act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+
+const flush = () => advance(0);
 
 /**
  * A signed-in install holding `localNodes`, whose listing of the account root
@@ -97,10 +109,8 @@ function renderPromotion(input: {
 async function expectListedWithoutUpload(
   promotion: ReturnType<typeof renderPromotion>,
 ) {
-  await waitFor(() =>
-    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
-  );
   await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(promotion.refreshRootLane.mock.calls[0]).toEqual([
     { confirmRootChildListing: true, includeActiveRootChildLane: true },
   ]);
@@ -112,9 +122,8 @@ async function expectUploaded(
   promotion: ReturnType<typeof renderPromotion>,
   copyId: string,
 ) {
-  await waitFor(() =>
-    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
-  );
+  await flush();
+  expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1);
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(promotion.ensureSystemContainer.mock.calls[0]).toEqual([
     V2_SLOT,
@@ -198,18 +207,17 @@ test("asks again when the session's root changed while the upload was being queu
     spec: contactsSpec(),
     uploadGate: uploadGate.promise,
   });
-  await waitFor(() =>
-    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
-  );
+  await flush();
+  expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1);
 
   promotion.rerender({ online: true, rootId: "adopted-root" });
   await flush();
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
   uploadGate.resolve();
+  await flush();
+  await advance(30);
 
-  await waitFor(() =>
-    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(2),
-  );
+  expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(2);
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
 
@@ -237,10 +245,8 @@ test("defers promoting local-only Contacts while offline or when root refresh ca
     expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
 
     promotion.rerender({ online: true });
-    await waitFor(() =>
-      expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
-    );
     await flush();
+    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
     expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
     cleanup();
   }
@@ -253,16 +259,16 @@ test("asks the account again after a listing that could not answer, and uploads 
     localNodes: [localV2],
     spec: contactsSpec(),
   });
-  await waitFor(() =>
-    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
-  );
+  await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
 
   // Nothing in the tree changed; only the pause brings the next attempt.
   promotion.refreshRootLane.mockImplementation(async () => true);
-  await waitFor(() =>
-    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
-  );
+  await advance(29);
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
+  await advance(1);
+  expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1);
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
 
@@ -275,33 +281,31 @@ test("asks again after a listing that was refused outright", async () => {
     spec: contactsSpec(),
   });
 
-  await waitFor(() =>
-    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
-  );
+  await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
+  expect(promotion.ensureSystemContainer).not.toHaveBeenCalled();
+  await advance(30);
+  expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1);
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
 
 test("each unanswered listing doubles the pause before the next", async () => {
-  const asked: number[] = [];
   const promotion = renderPromotion({
     listedNodes: "unavailable",
     localNodes: [localNode("local-v2", V2_SLOT)],
     spec: contactsSpec(),
   });
-  promotion.refreshRootLane.mockImplementation(async () => {
-    asked.push(performance.now());
-    return false;
-  });
+  await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
 
-  await waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(4), {
-    timeout: 2_000,
-  });
-  const pauses = asked.slice(1, 4).map((at, index) => at - (asked[index] ?? 0));
-  // From the hook's shortened 30 ms: 30, 60, 120. A timer can run late,
-  // never early, so each pause is at least its length.
-  expect(pauses[0]).toBeGreaterThanOrEqual(28);
-  expect(pauses[1]).toBeGreaterThanOrEqual(58);
-  expect(pauses[2]).toBeGreaterThanOrEqual(118);
+  // From the hook's shortened 30 ms: 30, 60, 120.
+  for (const [index, pauseMs] of [30, 60, 120].entries()) {
+    const callsBefore = index + 1;
+    await advance(pauseMs - 1);
+    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(callsBefore);
+    await advance(1);
+    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(callsBefore + 1);
+  }
 });
 
 test("an ask that goes unanswered after the device went offline starts no pause", async () => {
@@ -313,21 +317,19 @@ test("an ask that goes unanswered after the device went offline starts no pause"
     localNodes: [localV2],
     spec: contactsSpec(),
   });
-  await waitFor(() =>
-    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
-  );
+  await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
 
   promotion.rerender({ online: false });
   listing.resolve(false);
   // Several pauses pass: nothing asks while asking cannot succeed.
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await advance(200);
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
 
   // Back online, the check runs at once, not after a pause left over.
   promotion.rerender({ online: true });
-  await waitFor(() =>
-    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2),
-  );
+  await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
 
 test("asks again when the session's root changed while the listing was in flight", async () => {
@@ -341,15 +343,14 @@ test("asks again when the session's root changed while the listing was in flight
     localNodes: [localV2],
     spec: contactsSpec(),
   });
-  await waitFor(() =>
-    expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1),
-  );
+  await flush();
+  expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);
 
   promotion.rerender({ online: true, rootId: "adopted-root" });
   listing.resolve(true);
+  await flush();
+  await advance(30);
 
-  await waitFor(() =>
-    expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1),
-  );
+  expect(promotion.ensureSystemContainer).toHaveBeenCalledTimes(1);
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(2);
 });
