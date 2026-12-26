@@ -44,22 +44,28 @@ The security properties assume:
 The properties are relative to the authenticity of registered [user identity
 keys](../developer/client-sdk/trusted-user-identity.md). The client fetches each
 complete user identity through one strict gateway, checks both key fingerprints,
-and durably [pins](../glossary/principals.md#identity-pin) the exact bundle by
-[trust domain](../glossary/principals.md#identity-trust-domain) and `userId`.
-The reverse signing-fingerprint-to-user binding is also unique within that trust
-domain and checked in the same durable transaction. A new session without
-restored acknowledgments cannot bind a known signing identity to a different
-user. Later substitutions hard-fail, and policy verification also checks the
-signing fingerprint in signed state. Verifying signed state pins a referenced
-user on first sight (`observed`). An independently exchanged [identity
-link](../glossary/principals.md#identity-link) (`link`) or the device's own keys
-(`self`) are admission anchors. Existing Members may also receive group
-membership and read, write, or admin shares through signed Members history that
-commits their complete identity bundle and reaches such an anchor. New or
-disabled Members enrollment, contacts, and roster-profile creation still require
-direct `self`/`link` trust. Chain admission trusts the assertions of every
-vouching admin, including careless or malicious ones; it does not upgrade pin
-provenance. Neither mechanism proves global currentness.
+and durably [pins](../glossary/principals.md#identity-pin) the exact bundle:
+verified pins (`self` and `link`) globally by
+[trust domain](../glossary/principals.md#identity-trust-domain) and `userId`,
+and online `observed` pins per `(trust domain, organizationId, userId)` (global
+`observed` rows remain from restored backups, pre-upgrade installs, or lookups
+without an organization ID). The reverse signing-fingerprint-to-user binding is
+unique within each scope and checked in the same durable transaction. A new
+session without restored acknowledgments cannot bind a known signing identity to
+a different user. Verified (`self`/`link`) pins never change and later
+substitutions hard-fail, while `observed` pins reject conflicting `observed`
+answers but are superseded by a verified `link` or `self` pin; policy
+verification also checks the signing fingerprint in signed state. Verifying
+signed state pins a referenced user on first sight (`observed`). An
+independently exchanged [identity link](../glossary/principals.md#identity-link)
+(`link`) or the device's own keys (`self`) are admission anchors. Existing
+Members may also receive group membership and read, write, or admin shares
+through signed Members history that commits their complete identity bundle and
+reaches such an anchor. New or disabled Members enrollment, contacts, and
+roster-profile creation still require direct `self`/`link` trust. Chain
+admission trusts the assertions of every vouching admin, including careless or
+malicious ones; it does not upgrade pin provenance. Neither mechanism proves
+global currentness.
 
 ## Root And System Destinations
 

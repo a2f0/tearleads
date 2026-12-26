@@ -86,7 +86,7 @@ a domain-separated HKDF-SHA-256 seed; signed container events and
 | DEK wrapping under a KEM shared secret (in the Rust core) | [`packages/crypto/src/encapsulation/wrapDek.ts`](../packages/crypto/src/encapsulation/wrapDek.ts), [`packages/core/crates/tearleads-core/src/envelope/dek.rs`](../packages/core/crates/tearleads-core/src/envelope/dek.rs) |
 | Local keyring root-key wrapping (`account-root` envelope) | [`packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts`](../packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts) |
 | Local identity package at rest | [`packages/app/src/providers/identity/localIdentityPackageCrypto.ts`](../packages/app/src/providers/identity/localIdentityPackageCrypto.ts) |
-| Local encrypted blob store at rest (authenticated 5 MiB chunks) | WebCrypto ([`packages/client-sdk/src/data/blobs/encryptedBlobStore.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts), [`encryptedBlobByteSource.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobByteSource.ts)), native Rust AEAD ([`native_crypto.rs`](../packages/core/crates/tearleads-ffi/src/native_crypto.rs)), and `tearleads-engine` (`PureRustBulkCrypto` in [`blobs/mod.rs`](../packages/core/crates/tearleads-engine/src/blobs/mod.rs)) |
+| Local encrypted blob store at rest (authenticated 5 MiB chunks) | WebCrypto ([`packages/client-sdk/src/data/blobs/encryptedBlobStore.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts), [`encryptedBlobByteSource.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobByteSource.ts)) and `tearleads-engine` (`PureRustBulkCrypto` in [`blobs/mod.rs`](../packages/core/crates/tearleads-engine/src/blobs/mod.rs)) |
 | Password-protected local `.tbu` backup (authenticated chunks; header + chunk header AAD) | [`packages/client-sdk/src/data/backup/backupCrypto.ts`](../packages/client-sdk/src/data/backup/backupCrypto.ts) and `tearleads-engine` ([`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs)) |
 | The API server's verified principal-policy history progress (`v3.<iv>.<ciphertext>`) | [`packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryProgressProtection.ts`](../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryProgressProtection.ts) |
 | Server-stored TOTP secret sealing (`userId` AAD) | [`packages/api/src/workflows/auth/twoFactor/secretSeal.ts`](../packages/api/src/workflows/auth/twoFactor/secretSeal.ts) |
@@ -101,23 +101,24 @@ Three implementations produce the same bytes:
 
 1. **WebCrypto (`crypto.subtle`)** handles browser, WebView, and API JavaScript
    payload encryption at every size (document updates, R2 blob chunks, keyring
-   and predecessor-key seals, default OPFS blobs, Electrobun and Capacitor
-   native disk blobs encrypted inside the WebView before writing through the
-   native backing store, and browser `.tbu` backups).
+   and predecessor-key seals, standalone SDK per-key OPFS blobs, and JS
+   `.tbu` backup helpers).
 2. **Native Rust hardware-accelerated `aes-gcm`** (`libtearleads_native` /
    `NativeBulkCrypto` built with `release-native` at `opt-level = 3`, using
    AES-NI / ARMv8 Crypto;
    [`native_crypto.rs`](../packages/core/crates/tearleads-ffi/src/native_crypto.rs),
    [`core_abi.rs`](../packages/core/crates/tearleads-native/src/core_abi.rs))
-   handles CLI local blob store chunks and CLI `.tbu` v19 backup chunks.
+   handles Electrobun OS-keychain wrapping AEAD (`nativeAes256GcmSeal` /
+   `nativeAes256GcmOpen`).
 3. **Pure-Rust `tearleads-engine` (`PureRustBulkCrypto`)** runs `aes-gcm` for
    local encrypted v2 blobs, `.tbu` v19 backup/restore, and Rust sync document
    and blob records
    ([`blobs/mod.rs`](../packages/core/crates/tearleads-engine/src/blobs/mod.rs),
    [`backup/codec.rs`](../packages/core/crates/tearleads-engine/src/backup/codec.rs),
    [`crypto_records.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs))
-   — natively in standalone Rust `tearleads-cli` and compiled to WebAssembly in
-   the co-located browser engine worker
+   — natively in Electrobun desktop, Capacitor iOS and Android, and standalone
+   Rust `tearleads-cli`, and compiled to WebAssembly in the co-located browser
+   engine worker
    ([`tearleads-engine-wasm`](../packages/core/crates/tearleads-engine-wasm/src/session_state.rs)).
    Inside the smaller `tearleads-wasm` core, portable WASM `aes-gcm` runs only
    inside [ML-KEM key wraps](#ml-kem-1024-key-encapsulation), where the 32-byte
@@ -198,7 +199,7 @@ PIN-code wrap suite: `pin-code-pbkdf2-sha256-aes-256-gcm`.
 | SHA-1 | Bare SHA-1 for deterministic v5-style document / child-container ids (non-security) | [`packages/client-sdk/src/data/keying/stableUuid.ts`](../packages/client-sdk/src/data/keying/stableUuid.ts) |
 | MD5 (RFC 1321) | S3/R2 multipart `Content-MD5` headers on already-encrypted upload parts (non-security, in-repo) | [`packages/api-client/src/routes/blobs/contentMd5.ts`](../packages/api-client/src/routes/blobs/contentMd5.ts), [`packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs) |
 | HMAC-SHA-1 | RFC 6238 6-digit TOTP codes for two-factor authentication | [`packages/api/src/workflows/auth/twoFactor/totp.ts`](../packages/api/src/workflows/auth/twoFactor/totp.ts) |
-| HMAC-SHA-256 | Deterministic container system-slot ids, document plaintext HMAC, container KEK cache tokens, and opaque CLI local blob filenames | [`packages/client-sdk/src/workflows/container-contents/systemSlot.ts`](../packages/client-sdk/src/workflows/container-contents/systemSlot.ts), [`packages/crypto/src/keying/core/canonical.ts`](../packages/crypto/src/keying/core/canonical.ts), [`containerKekCacheToken.ts`](../packages/crypto/src/keying/containerKek/containerKekCacheToken.ts), [`packages/core/crates/tearleads-host/src/disk_blobs.rs`](../packages/core/crates/tearleads-host/src/disk_blobs.rs) |
+| HMAC-SHA-256 | Deterministic container system-slot ids, document plaintext HMAC, container KEK cache tokens, and opaque native engine and CLI local blob filenames | [`packages/client-sdk/src/workflows/container-contents/systemSlot.ts`](../packages/client-sdk/src/workflows/container-contents/systemSlot.ts), [`packages/crypto/src/keying/core/canonical.ts`](../packages/crypto/src/keying/core/canonical.ts), [`containerKekCacheToken.ts`](../packages/crypto/src/keying/containerKek/containerKekCacheToken.ts), [`engine_blobs.rs`](../packages/core/crates/tearleads-native/src/engine_blobs.rs), [`packages/core/crates/tearleads-host/src/disk_blobs.rs`](../packages/core/crates/tearleads-host/src/disk_blobs.rs) |
 | HMAC-SHA-256 | Signed server pagination cursors, stored manifest verification markers, projection policy history grants, 2FA recovery-code hashes, and Stripe webhook verification | [`packages/api/src/workflows/documents/mutations/syncPullPagination.ts`](../packages/api/src/workflows/documents/mutations/syncPullPagination.ts), [`discoveryCursor.ts`](../packages/api/src/services/containers/discoveryCursor.ts), [`verificationMarkers.ts`](../packages/api/src/workflows/containers/writerProjection/verificationMarkers.ts), [`projectionPolicyHistoryGrant.ts`](../packages/api/src/workflows/principals/projectionPolicyHistoryGrant.ts), [`recoveryCodes.ts`](../packages/api/src/workflows/auth/twoFactor/recoveryCodes.ts), [`stripeWebhook.ts`](../packages/api/src/billing/stripeWebhook.ts) |
 
 ### At-rest database
@@ -236,10 +237,11 @@ PBKDF2-SHA-256 salt and iteration count. Raw 32-byte/AES-GCM keys, including
 the production local-keyring-derived blob key, do not use this PBKDF2 envelope.
 
 On browsers, [SQLite](./developer/client-sdk/sqlite-setup.md) uses the OPFS
-SyncAccessHandle Pool VFS and blobs live either in per-key files under
-`/tearleads/<fingerprint>/` or in the co-located Rust engine worker's dual-pack
-SAHPool under `/tearleads-blobs/scope-<sha256-40hex>/`
-([storage layout](./storage-layout.md#browser-opfs-storage)). The app requests
+SyncAccessHandle Pool VFS and the web app stores blobs in the co-located Rust
+engine worker's dual-pack SAHPool under `/tearleads-blobs/scope-<sha256-40hex>/`
+(while standalone SDK callers can store per-key files under
+`/tearleads/<fingerprint>/`;
+[storage layout](./storage-layout.md#browser-opfs-storage)). The app requests
 durable browser storage before the first persistent database write; a browser
 can still deny it ([soft limits](./limits-soft.md#browser-storage) gives quotas
 and eviction). Without OPFS the automatic storage policy selects in-memory
@@ -253,8 +255,9 @@ unencrypted files elsewhere.
 | Library | Provides |
 | --- | --- |
 | `@tearleads/core` (`tearleads-wasm` — `fips203`, `fips204`, RustCrypto `sha2`, `hmac`, `hkdf`, `aes-gcm`, in-crate BIP39) | ML-KEM-1024, ML-DSA-87, synchronous SHA-256 / HMAC-SHA-256 / HKDF-SHA-256 ([`hashClient.ts`](../packages/crypto/src/primitives/hashClient.ts)), AES-256-GCM inside ML-KEM wraps, 24-word mnemonics, and identity fingerprints ([`identity.rs`](../packages/core/crates/tearleads-core/src/identity.rs)) |
-| `@tearleads/core/native` (`libtearleads_native`, `TearleadsNative.xcframework`, `libtearleads_native_jni.so`) | Native C ABI build (`release-native`): native `SQLite3MultipleCiphers` (`sqlite3mc-src`) for CLI, Electrobun, iOS, and Android, plus hardware-accelerated bulk AES-256-GCM (`NativeBulkCrypto`) and native OS keychain access (`security-framework` on macOS, `secret-service` on Linux) for the CLI |
-| `tearleads-engine` & `tearleads-engine-wasm` | Pure-Rust bulk AES-256-GCM (`PureRustBulkCrypto`), PBKDF2-HMAC-SHA-256, RFC 1321 MD5, blob/record envelope framing, and `.tbu` v19 backup/restore for standalone Rust `tearleads-cli` and the co-located browser engine worker |
+| `@tearleads/core/native` (`libtearleads_native`, `TearleadsNative.xcframework`, `libtearleads_native_jni.so`) | Native C ABI build (`release-native`): native `SQLite3MultipleCiphers` (`sqlite3mc-src`) for Electrobun, iOS, and Android, plus hardware-accelerated bulk AES-256-GCM (`NativeBulkCrypto`, used for Electrobun OS-keychain wrapping AEAD) and Electrobun OS keychain access (`security-framework` on macOS, Windows Credential Manager, `secret-service` on Linux) |
+| `tearleads-host` & `tearleads-sqlite` (standalone Rust `tearleads-cli`) | Native `SQLite3MultipleCiphers` (`sqlite3mc-src`) and CLI OS keychain access (`security-framework` on macOS, `secret-service` on Linux; other platforms return unsupported in [`keychain.rs`](../packages/core/crates/tearleads-host/src/keychain.rs)) |
+| `tearleads-engine` & `tearleads-engine-wasm` | Pure-Rust bulk AES-256-GCM (`PureRustBulkCrypto`), PBKDF2-HMAC-SHA-256, RFC 1321 MD5, blob/record envelope framing, and `.tbu` v19 backup/restore for Electrobun desktop, Capacitor iOS and Android, standalone Rust `tearleads-cli`, and the co-located browser engine worker |
 | WebCrypto (`crypto.subtle`) | AES-GCM, HKDF, PBKDF2, HMAC, SHA-256, SHA-1 (client and server JS runtimes) |
 | `node:crypto` | SHA-256, HKDF (`hkdfSync`), HMAC, `randomBytes`, `timingSafeEqual` (server) |
 | In-repo RFC 1321 MD5 | Non-security `Content-MD5` hashing for R2/S3 uploads ([`contentMd5.ts`](../packages/api-client/src/routes/blobs/contentMd5.ts), [`crypto_blobs.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs)) |

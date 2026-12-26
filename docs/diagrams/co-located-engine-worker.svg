@@ -36,7 +36,7 @@
   <rect width="720" height="492" class="canvas"/>
 
   <rect x="16" y="14" width="688" height="106" rx="4" class="band"/>
-  <text x="28" y="36" class="colhead">Browser tabs · multi-tab leader coordination (SDK opt-in)</text>
+  <text x="28" y="36" class="colhead">Browser tabs · multi-tab leader coordination</text>
   <rect x="28" y="48" width="206" height="60" rx="4" class="box"/>
   <text x="38" y="68" class="name">Leader tab</text>
   <text x="38" y="86" class="meta">Holds dbName Web Lock;</text>
@@ -62,10 +62,10 @@
 
   <rect x="28" y="184" width="350" height="172" rx="4" class="box"/>
   <text x="40" y="206" class="name">tearleads_engine_wasm.wasm (wasm32-wasip1)</text>
-  <text x="40" y="224" class="meta">Loro CRDT · 81-table schema · 26 projectors · FTS5</text>
+  <text x="40" y="224" class="meta">Loro CRDT · 90-table schema · 26 projectors · FTS5</text>
   <text x="40" y="240" class="meta">Encrypted v2 blobs · .tbu v19 backup · WasmSyncRuntime</text>
-  <text x="40" y="264" class="mono">Exports: tearleads_engine_{alloc,free,call,</text>
-  <text x="40" y="280" class="mono">  result_len,version_ptr,version_len}</text>
+  <text x="40" y="264" class="mono">Exports: tearleads_engine_{alloc,free,</text>
+  <text x="40" y="280" class="mono">  proto_call,result_len,version_{ptr,len}}</text>
   <text x="40" y="304" class="mono">Imports (tearleads_host): host_sql_exec,</text>
   <text x="40" y="320" class="mono">  host_blob_op, host_last_len, host_now_ms,</text>
   <text x="40" y="336" class="mono">  host_random_bytes</text>
