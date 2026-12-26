@@ -5,54 +5,32 @@ import {
   documents,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { asc, eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  type CreatedDocumentFixture,
-  withDocumentMutationArtifacts,
-} from "../../../test/helpers/documentAcknowledgementFixture";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  linkDocumentToChild,
 } from "../../../test/helpers/documentLinkMutation";
+import {
+  createSeededDocumentRequest,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
-  createDocument,
-  createDocumentRequest,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { fixtureDocumentContentKeyCommitment } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
-import { routeApp } from "../../routeApp";
 
 const OTHER_COMMITMENT = "d".repeat(64);
 const ENVELOPE_MISMATCH =
   "Document update envelope does not commit to its epoch's content key";
 const BUNDLE_MISMATCH =
   "Document content-key commitment does not match its epoch";
-
-async function ownedDocument() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  return { created, owner, root };
-}
-
-async function postJson(token: string, path: string, body: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
 
 function storedCommitments(documentId: string) {
   return db
@@ -74,7 +52,7 @@ async function storedUpdateIds(documentId: string) {
 }
 
 test("a document's first epoch stores the commitment its create declared", async () => {
-  const { created } = await ownedDocument();
+  const { created } = await registeredRootDocument();
   expect(await storedCommitments(created.id)).toEqual([
     {
       contentKeyCommitment: created.contentKeyBundle.contentKeyCommitment,
@@ -84,7 +62,7 @@ test("a document's first epoch stores the commitment its create declared", async
 });
 
 test("an update committing to another key than its epoch's is refused", async () => {
-  const { created, owner, root } = await ownedDocument();
+  const { created, owner, root } = await registeredRootDocument();
   const mismatched = await createSignedDocumentSyncRequest({
     contentKeyCommitment: OTHER_COMMITMENT,
     created,
@@ -107,7 +85,7 @@ test("an update committing to another key than its epoch's is refused", async ()
 });
 
 test("a sync carrying its epoch's bundle must repeat its commitment", async () => {
-  const { created, owner, root } = await ownedDocument();
+  const { created, owner, root } = await registeredRootDocument();
   const carried = await createSignedDocumentSyncRequest({
     created,
     includeContentKeyBundle: true,
@@ -137,50 +115,40 @@ test("a sync carrying its epoch's bundle must repeat its commitment", async () =
 });
 
 test("a create's seed must commit to the key its bundle opens", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const create = await createDocumentRequest({ owner, root });
-  const documentId = String(Reflect.get(create.event, "objectId"));
-  const planned = {
-    accessManifest: { state: create.event },
-    contentKeyBundle: create.contentKeyBundle,
-    id: documentId,
-  } as unknown as CreatedDocumentFixture;
-  const seeded = async (contentKeyCommitment?: string) => {
-    const { request } = await createSignedDocumentSyncRequest({
-      contentKeyCommitment,
-      created: planned,
-      owner,
-      root,
-    });
-    return {
-      ...create,
-      initialSync: { outgoingUpdates: request.outgoingUpdates },
-    };
-  };
+  const { owner, root } = await registeredRoot();
+  const mismatched = await createSeededDocumentRequest({
+    contentKeyCommitment: OTHER_COMMITMENT,
+    owner,
+    root,
+  });
 
-  const refused = await postJson(
-    owner.token,
-    "/documents",
-    await seeded(OTHER_COMMITMENT),
-  );
+  const refused = await postJson({
+    path: "/documents",
+    request: mismatched.request,
+    token: owner.token,
+  });
   expect(refused.status).toBe(400);
   expect((await refused.json()).error).toBe(ENVELOPE_MISMATCH);
   const stored = await db
     .select({ id: documents.id })
     .from(documents)
-    .where(eq(documents.id, documentId));
+    .where(eq(documents.id, mismatched.documentId));
   expect(stored).toEqual([]);
 
+  const honest = await createSeededDocumentRequest({ owner, root });
   expect(
-    (await postJson(owner.token, "/documents", await seeded())).status,
+    (
+      await postJson({
+        path: "/documents",
+        request: honest.request,
+        token: owner.token,
+      })
+    ).status,
   ).toBe(200);
 });
 
 test("a link must repeat the commitment of the epoch it carries", async () => {
-  const { created, owner, root } = await ownedDocument();
+  const { created, owner, root } = await registeredRootDocument();
   const child = await createChildContainer({ parent: root, signer: owner });
   const linkRequest = await buildDocumentLinkRequest({
     child,
@@ -188,7 +156,7 @@ test("a link must repeat the commitment of the epoch it carries", async () => {
     owner,
     root,
   });
-  const refused = await postJson(owner.token, `/documents/${created.id}/link`, {
+  const refused = await postDocumentRoute(owner.token, created.id, "link", {
     ...linkRequest,
     contentKeyBundle: {
       ...linkRequest.contentKeyBundle,
@@ -204,16 +172,17 @@ test("a link must repeat the commitment of the epoch it carries", async () => {
     },
   ]);
 
-  const linked = await postJson(
+  const linked = await postDocumentRoute(
     owner.token,
-    `/documents/${created.id}/link`,
+    created.id,
+    "link",
     linkRequest,
   );
   expect(linked.status).toBe(200);
 });
 
 test("an unlink opens its epoch under a new commitment that subsequent updates must carry", async () => {
-  const { created, owner, root } = await ownedDocument();
+  const { created, owner, root } = await registeredRootDocument();
   const honest = await createSignedDocumentSyncRequest({
     created,
     owner,
@@ -223,22 +192,12 @@ test("an unlink opens its epoch under a new commitment that subsequent updates m
     (await postDocumentSync(owner, created.id, honest.request)).status,
   ).toBe(200);
   const child = await createChildContainer({ parent: root, signer: owner });
-  const linkRequest = await buildDocumentLinkRequest({
+  const { linkedDocument } = await linkDocumentToChild({
     child,
     createdDocument: created,
     owner,
     root,
   });
-  const linkResponse = await postJson(
-    owner.token,
-    `/documents/${created.id}/link`,
-    linkRequest,
-  );
-  expect(linkResponse.status).toBe(200);
-  const linkedDocument = withDocumentMutationArtifacts(
-    linkRequest,
-    await linkResponse.json(),
-  );
   const rotatedCommitment = await fixtureDocumentContentKeyCommitment(
     created.id,
     2,
@@ -249,9 +208,10 @@ test("an unlink opens its epoch under a new commitment that subsequent updates m
     owner,
     root,
   });
-  const unlinkedResponse = await postJson(
+  const unlinkedResponse = await postDocumentRoute(
     owner.token,
-    `/documents/${created.id}/unlink`,
+    created.id,
+    "unlink",
     unlinkRequest,
   );
   expect(unlinkedResponse.status).toBe(200);

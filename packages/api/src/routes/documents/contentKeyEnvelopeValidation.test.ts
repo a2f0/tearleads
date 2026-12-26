@@ -5,26 +5,24 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import { DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { buildMalformedContentKeyEnvelopes } from "../../../test/helpers/documents/routeFixtures";
 import {
-  bootstrapRoot,
-  createDocument,
   createDocumentRequest,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedDocumentProjection,
   queryDocumentWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { routeApp } from "../../routeApp";
 import {
   BlobMutationError,
   bindBlobAttachment,
@@ -32,57 +30,22 @@ import {
 import { createDocument as submitDocument } from "../../services/documents/documentMutations";
 
 test("document creation rejects malformed key envelopes without consuming the signed event", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const request = await createDocumentRequest({ owner, root });
   const target = request.contentKeyBundle.targets[0];
   if (!target) throw new Error("Expected document target");
   // Each case names the envelope diagnostic it must produce: a bare 400 would
   // also be returned by the coverage and signature guards that run first.
-  const malformed = [
-    {
-      envelope: { ...target, wrappingMetadata: { suite: "test-wrap" } },
-      expected: "Document content-key target metadata must contain exactly",
-    },
-    {
-      envelope: {
-        ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, suite: "test-wrap" },
-      },
-      expected: "Document content-key target uses an unknown suite",
-    },
-    {
-      envelope: {
-        ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, kemCipherText: "AA==" },
-      },
-      expected:
-        "Document content-key target KEM ciphertext has an invalid encoded length",
-    },
-    {
-      envelope: { ...target, wrappedKey: "AA==" },
-      expected:
-        "Document content-key target wrapped key has an invalid encoded length",
-    },
-    {
-      envelope: { ...target, wrappedKey: `${target.wrappedKey}\n` },
-      expected:
-        "Document content-key target wrapped key has an invalid encoded length",
-    },
-  ];
+  const malformed = buildMalformedContentKeyEnvelopes("Document", target);
   for (const { envelope, expected } of malformed) {
-    const response = await routeApp.request("/documents", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        ...request,
-        contentKeyBundle: { ...request.contentKeyBundle, targets: [envelope] },
-      }),
+    const mutatedRequest = {
+      ...request,
+      contentKeyBundle: { ...request.contentKeyBundle, targets: [envelope] },
+    };
+    const response = await postJson({
+      path: "/documents",
+      request: mutatedRequest,
+      token: owner.token,
     });
     const body = await response.text();
     expect({ status: response.status, body }).toMatchObject({ status: 400 });
@@ -92,85 +55,42 @@ test("document creation rejects malformed key envelopes without consuming the si
     await expect(
       submitDocument(blobAttachmentTestRuntime, {
         fingerprint: owner.fingerprint,
+        request: mutatedRequest,
         userId: owner.userId,
-        request: {
-          ...request,
-          contentKeyBundle: {
-            ...request.contentKeyBundle,
-            targets: [envelope],
-          },
-        },
       }),
     ).rejects.toThrow(expected);
   }
-  const accepted = await routeApp.request("/documents", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
+  const accepted = await postJson({
+    path: "/documents",
+    request,
+    token: owner.token,
   });
   expect(accepted.status, await accepted.clone().text()).toBe(200);
 });
 
 test("blob binding rejects malformed key envelopes without promoting or consuming the stage", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
+  const { created: document, owner, root } = await registeredRootDocument();
   const blobId = crypto.randomUUID();
   const { request } = await buildBind({
+    blobId,
+    document,
     owner,
     root,
-    document,
-    blobId,
     stagedBlob: await stageBlob(owner, blobId),
   });
   const target = request.contentKeyBundle.targets[0];
   if (!target) throw new Error("Expected blob target");
-  const malformed = [
-    {
-      envelope: { ...target, wrappingMetadata: { suite: "test-wrap" } },
-      expected: "Blob content-key target metadata must contain exactly",
-    },
-    {
-      envelope: {
-        ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, suite: "test-wrap" },
-      },
-      expected: "Blob content-key target uses an unknown suite",
-    },
-    {
-      envelope: {
-        ...target,
-        wrappingMetadata: { ...target.wrappingMetadata, kemCipherText: "AA==" },
-      },
-      expected:
-        "Blob content-key target KEM ciphertext has an invalid encoded length",
-    },
-    {
-      envelope: { ...target, wrappedKey: "AA==" },
-      expected:
-        "Blob content-key target wrapped key has an invalid encoded length",
-    },
-    {
-      envelope: { ...target, wrappedKey: `${target.wrappedKey}\n` },
-      expected:
-        "Blob content-key target wrapped key has an invalid encoded length",
-    },
-  ];
+  const malformed = buildMalformedContentKeyEnvelopes("Blob", target);
   for (const { envelope, expected } of malformed) {
     const rejected = bindBlobAttachment(blobAttachmentTestRuntime, {
       blobId,
-      userId: owner.userId,
       fingerprint: owner.fingerprint,
-      sessionId: "envelope-validation",
       request: {
         ...request,
         contentKeyBundle: { ...request.contentKeyBundle, targets: [envelope] },
       },
+      sessionId: "envelope-validation",
+      userId: owner.userId,
     });
     await expect(rejected).rejects.toBeInstanceOf(BlobMutationError);
     await expect(rejected).rejects.toMatchObject({ status: 400 });
@@ -178,10 +98,10 @@ test("blob binding rejects malformed key envelopes without promoting or consumin
   }
   const accepted = await bindBlobAttachment(blobAttachmentTestRuntime, {
     blobId,
-    userId: owner.userId,
     fingerprint: owner.fingerprint,
-    sessionId: "envelope-validation",
     request,
+    sessionId: "envelope-validation",
+    userId: owner.userId,
   });
   expect(accepted.blobId).toBe(blobId);
 });
@@ -193,11 +113,7 @@ test("blob binding rejects malformed key envelopes without promoting or consumin
 // fails it with `document_projection_state_invalid`, and no client-side heal
 // could reach that row.
 test("a stored envelope with an unrecognized metadata key still projects", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
+  const { created: document, owner } = await registeredRootDocument();
 
   const [epoch] = await db
     .select({ id: documentContentKeyEpochs.id })
