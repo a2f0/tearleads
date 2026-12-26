@@ -40,7 +40,8 @@ pub use super::document_local_helpers::{
     LocalSeedContainersReport, apply_file_addition_to_doc, apply_file_addition_to_doc_with_options,
     apply_note_addition_to_doc, create_seeded_containers_local,
 };
-use super::documents::{PreparedAttachment, SeedDocument};
+use super::documents::{OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument};
+use super::owner_merge::{owner_seed_row_id, record_initial_owner_seeded_markers};
 
 /// Options controlling CRDT snapshot construction for a single seeded document.
 #[derive(Clone)]
@@ -141,6 +142,8 @@ pub fn build_seeded_loro_document(
         write_structured_fields(&doc, &patch)?;
     }
 
+    let is_owner = input.document.key == OWNER_SEED_DOCUMENT_KEY;
+    let mut initial_owner_row_ids = Vec::new();
     if let Some(ref rows) = input.document.rows {
         let attribution = DocumentRowAttribution {
             user_id: input.writer_user_id.to_owned(),
@@ -149,10 +152,16 @@ pub fn build_seeded_loro_document(
         for (idx, row) in rows.iter().enumerate() {
             let row_id = match input.document.row_ids.get(idx).and_then(Option::as_deref) {
                 Some(explicit) => explicit.to_owned(),
+                None if is_owner => {
+                    owner_seed_row_id(input.signing_private_key, input.local_id, row)?
+                }
                 None => seed_row_id(input.signing_private_key, input.local_id, idx)?,
             };
             let row_map = row.to_string_map();
             upsert_document_row(&doc, &row_id, &row_map, &attribution)?;
+            if is_owner {
+                initial_owner_row_ids.push(row_id);
+            }
         }
     }
 
@@ -167,6 +176,10 @@ pub fn build_seeded_loro_document(
         .collect();
     if !intents.is_empty() {
         add_document_attachments(&doc, &intents)?;
+    }
+    if is_owner {
+        let slot_ids: Vec<String> = intents.iter().map(|i| i.slot_id.clone()).collect();
+        record_initial_owner_seeded_markers(&doc, &initial_owner_row_ids, &slot_ids)?;
     }
 
     let kind = read_document_kind(&doc);

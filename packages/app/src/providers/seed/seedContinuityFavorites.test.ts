@@ -148,4 +148,39 @@ describe("seedContinuityFavorites", () => {
     expect(await runSeed("2026-10-06T00:00:00.000Z")).toBe(0);
     expect(loadLocalFavorites(storageKey)).toHaveLength(11);
   });
+
+  test("does not persist favorites or marker when aborted mid-derivation", async () => {
+    const controller = new AbortController();
+    const originalSign = crypto.subtle.sign.bind(crypto.subtle);
+    let signCalls = 0;
+    crypto.subtle.sign = (async (...args: Parameters<SubtleCrypto["sign"]>) => {
+      signCalls += 1;
+      if (signCalls === 2) {
+        controller.abort();
+      }
+      return await originalSign(...args);
+    }) as SubtleCrypto["sign"];
+
+    try {
+      await expect(
+        seedLocalContinuityFavorites({
+          datasetSha256: DATASET_SHA,
+          nowIso: "2026-10-07T00:00:00.000Z",
+          rootId: ROOT_ID,
+          signal: controller.signal,
+          signingFingerprint: SIGNING_FP,
+          signingPrivateKey: SIGNING_KEY,
+          spec: SPEC,
+        }),
+      ).rejects.toThrow();
+    } finally {
+      crypto.subtle.sign = originalSign;
+    }
+
+    expect(signCalls).toBeGreaterThanOrEqual(2);
+    expect(loadLocalFavorites(getFavoritesStorageKey(SIGNING_FP))).toEqual([]);
+    expect(
+      localStorage.getItem(getSeededFavoritesMarkerKey(SIGNING_FP)),
+    ).toBeNull();
+  });
 });

@@ -281,15 +281,8 @@ export async function runEngineContinuitySeed(
     throw new Error("Local Continuity seed verification failed.");
   }
   throwIfSeedAborted(signal);
-  if (sdk.identity.signingFingerprint) {
-    await seedLocalContinuityFavorites({
-      datasetSha256: loadedAssets.datasetSha256,
-      rootId: scope.rootId,
-      signingFingerprint: sdk.identity.signingFingerprint,
-      signingPrivateKey: scope.signingPrivateKey,
-      spec: loadedAssets.spec,
-    });
-  }
+  await maybeSeedContinuityFavorites(sdk, scope, loadedAssets, signal);
+  throwIfSeedAborted(signal);
 
   if (sdk.session.isAuthenticated && sdk.session.syncEnabled) {
     await engineClient.dispatch({ method: "syncNow" }).catch(() => undefined);
@@ -300,6 +293,29 @@ export async function runEngineContinuitySeed(
     foldersVerified: verifiedRes.result.foldersVerified,
     seeded: seededRes.result,
     trace,
+  });
+}
+
+async function maybeSeedContinuityFavorites(
+  sdk: Tearleads,
+  scope: {
+    readonly rootId: string;
+    readonly signingPrivateKey: Uint8Array;
+  },
+  loadedAssets: {
+    readonly datasetSha256: string;
+    readonly spec: Parameters<typeof seedLocalContinuityFavorites>[0]["spec"];
+  },
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (!sdk.identity.signingFingerprint) return;
+  await seedLocalContinuityFavorites({
+    datasetSha256: loadedAssets.datasetSha256,
+    rootId: scope.rootId,
+    signal,
+    signingFingerprint: sdk.identity.signingFingerprint,
+    signingPrivateKey: scope.signingPrivateKey,
+    spec: loadedAssets.spec,
   });
 }
 

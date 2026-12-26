@@ -17,11 +17,7 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::blobs::BlobStorePort;
-use crate::crdt::document_shape::{
-    DocumentAttachment, DocumentRowAttribution, add_document_attachments,
-    list_document_attachments, list_document_rows, read_raw_structured_fields, read_seed_tag,
-    upsert_document_row, write_seed_tag, write_structured_fields,
-};
+use crate::crdt::document_shape::{list_document_attachments, read_seed_tag};
 use crate::crdt::{
     encode_base64, encode_version_vector, export_full_history_snapshot, export_updates_since,
     get_import_blob_metadata,
@@ -34,10 +30,12 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
-use super::document_builder::seed_row_id;
 use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, owner_seed_document,
     prepare_continuity_attachments, with_continuity_avatar,
+};
+use super::owner_merge::{
+    OWNER_SEEDED_SLOTS_KEY, apply_owner_merge_to_loro_doc, read_owner_seeded_set,
 };
 use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_docs::seed_one_document_local;
@@ -186,6 +184,7 @@ where
         .into_iter()
         .map(|a| a.slot_id)
         .collect();
+    let seeded_slots = read_owner_seeded_set(&recon.doc, OWNER_SEEDED_SLOTS_KEY);
     let existing_projections = list_attachment_blob_projections(storage, local_id)?;
     let held_slots: StringSet = existing_projections
         .iter()
@@ -201,7 +200,9 @@ where
         local_id,
         prepared,
         &held_slots,
-        tag_matches.then_some(&doc_slots),
+        &seeded_slots,
+        &doc_slots,
+        tag_matches,
         timestamp_iso,
     )?;
     if tag_matches && blob_records.is_empty() {
@@ -364,85 +365,20 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Merges `spec.owner` fields, missing rows, missing attachment intents
-/// (excluding any slots in `skipped_slots`, e.g. deliberately detached photos),
-/// and `seedTag` into `doc` in place without clobbering existing bootstrap keys
-/// absent from `doc_with_avatar.fields`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_owner_merge_to_loro_doc(
-    doc: &loro::LoroDoc,
-    doc_with_avatar: &SeedDocument,
-    prepared: &[PreparedAttachment],
-    skipped_slots: &StringSet,
-    seed_tag: &str,
-    local_id: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    timestamp_iso: &str,
-) -> Result<(), SeedError> {
-    if let Some(ref fields) = doc_with_avatar.fields {
-        let existing_fields = read_raw_structured_fields(doc);
-        let mut patch = StringMap::new();
-        for (k, v) in fields.iter() {
-            let current = match existing_fields.get(k) {
-                Some(tearleads_client::projectors::RawFieldValue::String(s)) => s.trim(),
-                _ => "",
-            };
-            let should_fill =
-                k == "isSelf" || current.is_empty() || (k == "firstName" && current == "You");
-            if should_fill && current != v {
-                patch.insert(k.to_owned(), Some(v.to_owned()));
-            }
-        }
-        if !patch.is_empty() {
-            write_structured_fields(doc, &patch)?;
-        }
-    }
-    if let Some(ref rows) = doc_with_avatar.rows {
-        let existing_rows = list_document_rows(doc);
-        let attr = DocumentRowAttribution {
-            user_id: writer_user_id.to_owned(),
-            at: timestamp_iso.to_owned(),
-        };
-        for (idx, row) in rows.iter().enumerate() {
-            let row_map = row.to_string_map();
-            if existing_rows.iter().any(|r| r.fields == row_map) {
-                continue;
-            }
-            let row_id = seed_row_id(signing_private_key, local_id, idx)?;
-            upsert_document_row(doc, &row_id, &row_map, &attr)?;
-        }
-    }
-    let existing_slots: StringSet = list_document_attachments(doc)
-        .into_iter()
-        .map(|a| a.slot_id)
-        .collect();
-    let missing_intents: Vec<DocumentAttachment> = prepared
-        .iter()
-        .filter(|p| {
-            !existing_slots.contains(p.intent.slot_id.as_str())
-                && !skipped_slots.contains(p.intent.slot_id.as_str())
-        })
-        .map(|p| p.intent.clone())
-        .collect();
-    if !missing_intents.is_empty() {
-        add_document_attachments(doc, &missing_intents)?;
-    }
-    write_seed_tag(doc, seed_tag)?;
-    Ok(())
-}
-
 type OwnerBlobWriteResult<'a> = (
     Vec<(AttachmentBlobProjectionRecord, &'a PreparedAttachment)>,
     Vec<String>,
 );
 
+#[allow(clippy::too_many_arguments)]
 fn write_missing_owner_blobs<'a, B>(
     blob_store: &mut B,
     local_id: &str,
     prepared: &'a [PreparedAttachment],
     held_slots: &StringSet,
-    only_doc_slots: Option<&StringSet>,
+    seeded_slots: &StringSet,
+    doc_slots: &StringSet,
+    tag_matches: bool,
     timestamp_iso: &str,
 ) -> Result<OwnerBlobWriteResult<'a>, SeedError>
 where
@@ -451,15 +387,14 @@ where
     let mut records = Vec::new();
     let mut newly_written_keys: Vec<String> = Vec::new();
     for att in prepared {
-        if held_slots.contains(att.intent.slot_id.as_str()) {
+        let slot = att.intent.slot_id.as_str();
+        if held_slots.contains(slot) {
             continue;
         }
-        // When `seedTag` already matches on a second device that never saw the
-        // local `detached_at` marker, restrict blob writes to slots still
-        // present on the synced document so removed photos are not revived.
-        if let Some(doc_slots) = only_doc_slots
-            && !doc_slots.contains(att.intent.slot_id.as_str())
-        {
+        // Skip slots previously seeded and later removed from the synced doc
+        // (detected via synced `seededOwnerSlots`, or via `doc_slots` when
+        // `seedTag` already matches on a second device without local markers).
+        if !doc_slots.contains(slot) && (tag_matches || seeded_slots.contains(slot)) {
             continue;
         }
         let storage_key = seed_file_key(&att.intent.content_sha256);

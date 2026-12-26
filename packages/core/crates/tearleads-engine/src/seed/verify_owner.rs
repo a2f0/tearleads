@@ -87,7 +87,7 @@ pub(super) fn check_owner_self_contact_content(
         }
     }
 
-    let expected_rows = fixture.rows.as_deref().unwrap_or(&[]);
+    let _ = writer_user_id;
     let actual_rows = list_document_rows(doc);
     let mut seen_ids = StringSet::new();
     for row in &actual_rows {
@@ -100,17 +100,6 @@ pub(super) fn check_owner_self_contact_content(
         {
             return Err(SeedError::VerificationFailed(format!(
                 "Owner self-contact row attribution invalid: {}",
-                fixture.key
-            )));
-        }
-    }
-    for exp_row in expected_rows {
-        let exp_map = exp_row.to_string_map();
-        if !actual_rows.iter().any(|r| {
-            r.fields == exp_map && r.created_by == writer_user_id && r.updated_by == writer_user_id
-        }) {
-            return Err(SeedError::VerificationFailed(format!(
-                "Owner self-contact missing expected row: {}",
                 fixture.key
             )));
         }

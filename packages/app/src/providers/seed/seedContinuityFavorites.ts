@@ -3,6 +3,7 @@ import type {
   SeedSpec,
 } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
 import { deriveSeedUuid } from "@tearleads/app-domain/providers/seed/seedAccount";
+import { throwIfSeedAborted } from "@tearleads/app-domain/providers/seed/seedSession";
 import { bytesToHex } from "@tearleads/crypto";
 import {
   addFavoriteRecord,
@@ -183,16 +184,19 @@ export async function seedLocalContinuityFavorites(input: {
   readonly datasetSha256: string;
   readonly nowIso?: string | undefined;
   readonly rootId: string;
+  readonly signal?: AbortSignal | undefined;
   readonly signingFingerprint: string;
   readonly signingPrivateKey: Uint8Array;
   readonly spec: SeedSpec;
 }): Promise<number> {
+  throwIfSeedAborted(input.signal);
   const markerKey = getSeededFavoritesMarkerKey(input.signingFingerprint);
   const markerValue = `${input.rootId}:${input.datasetSha256}`;
   if (readSeededFavoritesMarkers(markerKey).includes(markerValue)) {
     return 0;
   }
   const targets = await collectContinuityFavoriteTargets(input);
+  throwIfSeedAborted(input.signal);
   if (targets.length === 0) {
     recordSeededFavoritesMarker(markerKey, markerValue);
     return 0;

@@ -86,22 +86,28 @@ const SeedRunnerContext = createContext<SeedRunnerContextValue | null>(null);
 
 function useAbortSeedOnIdentityChange(
   signingFingerprint: string | null,
+  isAuthenticated: boolean,
   activeRunRef: RefObject<ActiveSeedRun | null>,
   dispatch: Dispatch<SeedRunnerEvent>,
 ): void {
   const previousFingerprintRef = useRef<string | null>(signingFingerprint);
+  const previousAuthenticatedRef = useRef<boolean>(isAuthenticated);
 
   useEffect(() => {
-    if (previousFingerprintRef.current === signingFingerprint) {
+    const fingerprintChanged =
+      previousFingerprintRef.current !== signingFingerprint;
+    const loggedOut = previousAuthenticatedRef.current && !isAuthenticated;
+    previousFingerprintRef.current = signingFingerprint;
+    previousAuthenticatedRef.current = isAuthenticated;
+    if (!fingerprintChanged && !loggedOut) {
       return;
     }
-    previousFingerprintRef.current = signingFingerprint;
-    // Abort any in-flight run and move the machine into `settling` so UI
-    // controls remain disabled until the aborted run's cleanup settles back
-    // into `idle` — keeping state and `activeRunRef` in lockstep.
+    // Abort any in-flight run on identity switch or logout and move the machine
+    // into `settling` so UI controls remain disabled until cleanup settles —
+    // preventing post-logout writes (e.g. local favorites) from racing with wipe.
     activeRunRef.current?.controller.abort();
     dispatch({ type: "identity-changed" });
-  }, [activeRunRef, dispatch, signingFingerprint]);
+  }, [activeRunRef, dispatch, isAuthenticated, signingFingerprint]);
 
   useEffect(() => {
     return () => {
@@ -421,6 +427,7 @@ export function SeedRunnerProvider({
   const preconditions = useSeedPreconditions(state);
   useAbortSeedOnIdentityChange(
     preconditions.signingFingerprint,
+    preconditions.isAuthenticated,
     activeRunRef,
     dispatch,
   );

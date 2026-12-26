@@ -40,6 +40,7 @@ mod document_online_recovery;
 mod documents_prepare;
 mod documents_v9;
 mod held_containers;
+mod owner_merge;
 mod refusals_blocked;
 mod refusals_local;
 mod refusals_recovery;
@@ -108,6 +109,8 @@ mod tests_v9;
 mod tests_v9_external_shares;
 #[cfg(test)]
 mod tests_v9_folder_icons;
+#[cfg(test)]
+mod tests_v9_owner_merge;
 #[cfg(test)]
 mod tests_v9_repairs;
 #[cfg(test)]

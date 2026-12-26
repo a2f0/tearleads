@@ -36,7 +36,7 @@ use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, owner_seed_document,
     prepare_continuity_attachments, with_continuity_avatar,
 };
-use super::runner_local_owner::apply_owner_merge_to_loro_doc;
+use super::owner_merge::apply_owner_merge_to_loro_doc;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::resume_existing_doc_vacant_attachments;
 use super::runner_online_docs::seed_one_document_online;

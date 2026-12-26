@@ -281,22 +281,34 @@ test("v9 normalization resolves calendar exdates, repeatUntil, additions, and to
     startDate: "2026-04-02",
   });
 
-  const todoDoc = seedFileDocument(
-    {
-      attachments: [],
-      fields: { title: "Weekend Prep" },
-      kind: "todo_list",
-      rows: [
-        { dueOffsetDays: "3", id: "parent-1", title: "Pack cabin bag" },
-        { dueOffsetDays: "1", parentRef: "parent-1", title: "Charge headlamp" },
-      ],
-    },
-    "file/0",
-    "2026-04-01",
-  );
-  expect(todoDoc.rows?.[0]).toMatchObject({ dueDate: "2026-04-04" });
-  expect(todoDoc.rows?.[1]).toMatchObject({
+  const todoFile = {
+    attachments: [],
+    fields: { title: "Weekend Prep" },
+    kind: "todo_list" as const,
+    rows: [
+      { dueOffsetDays: "3", id: "parent-1", title: "Pack cabin bag" },
+      {
+        assigneeContact: "rosa",
+        dueOffsetDays: "1",
+        parentRef: "parent-1",
+        title: "Charge headlamp",
+      },
+    ],
+  };
+  const unresolvedTodo = seedFileDocument(todoFile, "file/0", "2026-04-01");
+  expect(unresolvedTodo.rows?.[0]).toMatchObject({ dueDate: "2026-04-04" });
+  expect(unresolvedTodo.rows?.[1]).toEqual({
     dueDate: "2026-04-02",
-    parentId: "parent-1",
+    title: "Charge headlamp",
+  });
+
+  const resolvedTodo = seedFileDocument(todoFile, "file/0", "2026-04-01", {
+    resolveAssignee: (cid) => (cid === "rosa" ? "user-rosa" : undefined),
+    resolveParentId: (ref) => (ref === "parent-1" ? "row-uuid-1" : undefined),
+  });
+  expect(resolvedTodo.rows?.[1]).toMatchObject({
+    assignee: "user-rosa",
+    dueDate: "2026-04-02",
+    parentId: "row-uuid-1",
   });
 });

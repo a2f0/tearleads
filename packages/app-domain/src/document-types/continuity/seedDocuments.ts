@@ -85,29 +85,48 @@ export interface SeedDocument {
     | undefined;
 }
 
+export interface SeedTodoRowResolvers {
+  readonly resolveAssignee?:
+    | ((contactId: string) => string | undefined)
+    | undefined;
+  readonly resolveParentId?:
+    | ((parentRef: string) => string | undefined)
+    | undefined;
+}
+
+function normalizeTodoEntry(
+  key: string,
+  value: string,
+  referenceDate: string,
+  resolvers?: SeedTodoRowResolvers,
+): [string, string] | null {
+  if (key === "id") return null;
+  if (key === "parentRef") {
+    const resolved = resolvers?.resolveParentId?.(value);
+    return resolved ? ["parentId", resolved] : null;
+  }
+  if (key === "assigneeContact") {
+    const resolved = resolvers?.resolveAssignee?.(value);
+    return resolved ? ["assignee", resolved] : null;
+  }
+  if (key === "dueOffsetDays") {
+    if (!/^-?(0|[1-9][0-9]*)$/u.test(value)) {
+      throw new Error(`Invalid todo_list dueOffsetDays: ${value}`);
+    }
+    return ["dueDate", addDaysIso(referenceDate, Number(value))];
+  }
+  return [key, value];
+}
+
 function normalizeTodoRow(
   row: Readonly<Record<string, string>>,
   referenceDate: string,
+  resolvers?: SeedTodoRowResolvers,
 ): Readonly<Record<string, string>> {
   const entries: [string, string][] = [];
   for (const [key, value] of Object.entries(row)) {
-    if (key === "id") continue;
-    if (key === "parentRef") {
-      entries.push(["parentId", value]);
-      continue;
-    }
-    if (key === "assigneeContact") {
-      entries.push(["assignee", value]);
-      continue;
-    }
-    if (key === "dueOffsetDays") {
-      if (!/^-?(0|[1-9][0-9]*)$/u.test(value)) {
-        throw new Error(`Invalid todo_list dueOffsetDays: ${value}`);
-      }
-      entries.push(["dueDate", addDaysIso(referenceDate, Number(value))]);
-      continue;
-    }
-    entries.push([key, value]);
+    const entry = normalizeTodoEntry(key, value, referenceDate, resolvers);
+    if (entry) entries.push(entry);
   }
   return Object.fromEntries(entries);
 }
@@ -117,10 +136,11 @@ export function seedFileRows(
   kind: StoredDocumentKind,
   rows: SeedFile["rows"],
   referenceDate: string = localTodayIso(new Date()),
+  resolvers?: SeedTodoRowResolvers,
 ): SeedFile["rows"] {
   if (TRACKER_KINDS.has(kind)) return rows?.map(seedTrackerRow);
   if (kind === "todo_list") {
-    return rows?.map((row) => normalizeTodoRow(row, referenceDate));
+    return rows?.map((row) => normalizeTodoRow(row, referenceDate, resolvers));
   }
   return rows;
 }
@@ -129,6 +149,7 @@ export function seedFileDocument(
   file: SeedFile,
   key: string,
   referenceDate: string = localTodayIso(new Date()),
+  resolvers?: SeedTodoRowResolvers,
 ): SeedDocument {
   const used = new Set<string>();
   const hasRelativeDue =
@@ -153,7 +174,7 @@ export function seedFileDocument(
     kind: file.kind,
     ...(file.text !== undefined ? { text: file.text } : {}),
     fields: file.fields,
-    rows: seedFileRows(file.kind, file.rows, referenceDate),
+    rows: seedFileRows(file.kind, file.rows, referenceDate, resolvers),
     attachments,
     ...(file.favorite ? { favorite: true as const } : {}),
     ...(hasRelativeDue
