@@ -122,11 +122,6 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
       ErrorCode.UNIMPLEMENTED,
     );
 
-    const sync = createClientSyncServiceClient(pageCoreTransport);
-    expect(
-      sync.classifySyncRefusal({ refusalCode: "remotely_purged" }).valid,
-    ).toBe(true);
-
     const projector = createDocumentProjectorServiceClient(pageCoreTransport);
     expect(
       projector.inferFileMimeType({ fileName: "notes.pdf" }).inferredMimeType,
@@ -165,7 +160,6 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
     const deviceState = createUserDeviceStateServiceClient(pageCoreTransport);
     const persistence = createClientPersistenceServiceClient(pageCoreTransport);
     const backup = createClientBackupServiceClient(pageCoreTransport);
-    const sync = createClientSyncServiceClient(pageCoreTransport);
     const runtime = createRuntimeViewModelServiceClient(pageCoreTransport);
 
     const allowlistedCalls: ReadonlyArray<readonly [string, () => unknown]> = [
@@ -233,10 +227,6 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
       [
         "ClientBackupService/ParseBackupFileHeader",
         () => backup.parseBackupFileHeader({ bytes: new Uint8Array(0) }),
-      ],
-      [
-        "ClientSyncService/ClassifySyncRefusal",
-        () => sync.classifySyncRefusal({}),
       ],
       [
         "RuntimeViewModelService/ResolveAppHostProfile",
@@ -319,6 +309,11 @@ describe("slim page-helpers WASM (@tearleads/core/page-wasm)", () => {
     );
     expectUnimplemented(() =>
       createClientEngineServiceClient(pageCoreTransport).getEngineInfo({}),
+    );
+    expectUnimplemented(() =>
+      createClientSyncServiceClient(pageCoreTransport).classifySyncRefusal({
+        refusalCode: "remotely_purged",
+      }),
     );
     expectUnimplemented(() =>
       createViewModelServiceClient(pageCoreTransport).createViewModelSession({

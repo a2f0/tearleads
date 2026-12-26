@@ -11,6 +11,7 @@ import {
 
 const SENT: EngineItemSyncState = {
   blocked: false,
+  category: null,
   hasPendingIntent: false,
   lastError: null,
   localOnly: false,
@@ -151,10 +152,23 @@ test("the sidebar lists the documents alone, the last changed first", async () =
 test("a row shows why its changes wait", async () => {
   const lastError = "The edit was refused.";
   const { client } = engineWith(
-    waiting({ blocked: true, lastError, refusalCode: "request_too_large" }),
-    waiting({ blocked: true, lastError }),
-    waiting({ blocked: true, refusalCode: "two_factor_required" }),
-    waiting({ blocked: true, refusalCode: "unknown" }),
+    waiting({
+      blocked: true,
+      category: "limit-exceeded",
+      lastError,
+      refusalCode: "request_too_large",
+    }),
+    waiting({ blocked: true, category: "sync-problem", lastError }),
+    waiting({
+      blocked: true,
+      category: "waiting",
+      refusalCode: "two_factor_required",
+    }),
+    waiting({
+      blocked: true,
+      category: "sync-problem",
+      refusalCode: "unknown",
+    }),
   );
   const { rows } = await listEngineContainerItemWindow(client, {
     containerId: "folder",
@@ -163,11 +177,15 @@ test("a row shows why its changes wait", async () => {
     sort: { direction: "asc", key: "name" },
   });
   expect(
-    rows.map(({ syncState }) => [syncState.refusalCode, syncState.lastError]),
+    rows.map(({ syncState }) => [
+      syncState.refusalCode,
+      syncState.category,
+      syncState.lastError,
+    ]),
   ).toEqual([
-    ["request_too_large", lastError],
-    ["server_rejected", lastError],
-    ["two_factor_required", null],
-    [null, null],
+    ["request_too_large", "limit-exceeded", lastError],
+    ["server_rejected", "sync-problem", lastError],
+    ["two_factor_required", "waiting", null],
+    [null, null, null],
   ]);
 });

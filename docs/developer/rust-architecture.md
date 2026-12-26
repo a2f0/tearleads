@@ -47,7 +47,7 @@ options, and 7-effect host runtime specification, see
      stateless browser/renderer helper RPCs (`DocumentProjectorService`,
      `SliceViewModelService`, the 7 stateless `RuntimeViewModelService`
      methods, `ClassifyDatabaseErrorChain`, `ParseBackupFileHeader`,
-     `ClassifySyncRefusal`, `HashService` SHA-256/streaming/HMAC,
+     `HashService` SHA-256/streaming/HMAC,
      `CanonicalService` JSON/framing/signer helpers, seed-phrase
      normalization/validation, and pairing-token parse/format), stripping PQC,
      envelope, keying verification, transparency, and stateful ViewModel
@@ -126,10 +126,9 @@ stateful engine through the reactive `EngineClient`:
 
 - **Client SDK bridge
   ([`rustClient.ts`](../../packages/client-sdk/src/data/shared/rustClient.ts))**:
-  lazily constructs `ClientSyncServiceClient`, `ClientBackupServiceClient`,
-  and `ClientPersistenceServiceClient` plus `unwrapRustInvalidArgument`,
-  consumed by SDK backup, document-projection, SQLite-availability, and sync
-  modules under
+  lazily constructs `ClientBackupServiceClient` and
+  `ClientPersistenceServiceClient` plus `unwrapRustInvalidArgument`,
+  consumed by SDK backup and SQLite-availability modules under
   [`packages/client-sdk/src/data/`](../../packages/client-sdk/src/data/).
 - **App Domain ViewModel bridge
   ([`rustViewModels.ts`](../../packages/app-domain/src/utils/rustViewModels.ts))**:
