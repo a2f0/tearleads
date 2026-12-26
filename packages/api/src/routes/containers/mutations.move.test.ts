@@ -5,35 +5,34 @@ import {
   containers,
 } from "@tearleads/api-shared/schema";
 import { eq, inArray } from "drizzle-orm";
-import { buildMoveRequest } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   arrangeRootChild,
   createChild,
-  expectMutationSuccess,
-  kekStateFromResponse,
-  postMutation,
   shareWithUser,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
 import {
-  firstContainerTombstone as firstTombstone,
   requestSingleContainerParentLane as listContainersForUser,
-  readSingleContainerParentLane as readLane,
   readContainerParentLanePage as readLanePage,
 } from "../../../test/helpers/containerParentLaneQuery";
-import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registeredUser } from "../../../test/helpers/registerUser";
+import { arrangeOwnerRoot } from "../../../test/helpers/containers/createFixtures";
+import {
+  expectLaneBaselineContains,
+  expectSingleContainerTombstoneDelta,
+  expectWatermarkMatchesFirstTombstone,
+} from "../../../test/helpers/containers/laneFixtures";
+import {
+  createChildUnder,
+  moveContainer,
+  postContainerMove,
+} from "../../../test/helpers/containers/mutationFixtures";
 
 test("POST /containers/:containerId/move validates destination manifest heads", async () => {
   const { child: source, owner, recipient, root } = await arrangeRootChild();
-  const sourceBundle = accessManifestFromResponse(source);
-  const sourceKekState = kekStateFromResponse(source);
-  const grandchild = await createChild({
-    parent: sourceBundle,
-    parentContainerPath: [root.bundle, sourceBundle],
-    parentKekState: sourceKekState,
+  const grandchild = await createChildUnder({
+    ancestors: [root.bundle],
+    parent: source,
     signer: owner,
   });
   const destination = await createChild({
@@ -57,44 +56,22 @@ test("POST /containers/:containerId/move validates destination manifest heads", 
     signer: owner,
   });
 
-  const staleMoveRequest = await buildMoveRequest({
-    destinationParent: accessManifestFromResponse(destination),
-    destinationParentKekState: kekStateFromResponse(destination),
-    destinationParentPath: [
-      root.bundle,
-      accessManifestFromResponse(destination),
-    ],
-    previous: sourceBundle,
-    previousContainerPath: [root.bundle, sourceBundle],
-    previousKekState: sourceKekState,
+  const { response: staleResponse } = await postContainerMove({
+    destinationAncestors: [root.bundle],
+    destinationParent: destination,
+    head: source,
+    previousAncestors: [root.bundle],
     signer: owner,
-  });
-  const staleResponse = await postMutation({
-    path: `/containers/${source.containerId}/move`,
-    request: staleMoveRequest,
-    token: owner.token,
   });
   expect(staleResponse.status).toBe(409);
 
-  const moveRequest = await buildMoveRequest({
-    destinationParent: accessManifestFromResponse(updatedDestination),
-    destinationParentKekState: kekStateFromResponse(updatedDestination),
-    destinationParentPath: [
-      root.bundle,
-      accessManifestFromResponse(updatedDestination),
-    ],
-    previous: sourceBundle,
-    previousContainerPath: [root.bundle, sourceBundle],
-    previousKekState: sourceKekState,
+  const moved = await moveContainer({
+    destinationAncestors: [root.bundle],
+    destinationParent: updatedDestination,
+    head: source,
+    previousAncestors: [root.bundle],
     signer: owner,
   });
-  const moved = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${source.containerId}/move`,
-      request: moveRequest,
-      token: owner.token,
-    }),
-  );
 
   expect(moved.parentId).toBe(destination.containerId);
   expect(moved.containerKek.parentContainerKeyEpochId).toBe(
@@ -147,8 +124,7 @@ test("POST /containers/:containerId/move relocates a folder into a system (Trash
   // deliberately does NOT guard the destination's slot, so a normal folder can be
   // re-parented under Trash. This locks that in — a destination-slot guard would
   // silently break folder trashing — and confirms the round trip (restore) works.
-  const owner = await registeredUser();
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await arrangeOwnerRoot();
   const trash = await createChild({
     parent: root.bundle,
     parentKekState: root.kekState,
@@ -174,24 +150,14 @@ test("POST /containers/:containerId/move relocates a folder into a system (Trash
   });
 
   const trashBundle = accessManifestFromResponse(trash);
-  const trashKekState = kekStateFromResponse(trash);
 
-  const moveIntoTrash = await buildMoveRequest({
-    destinationParent: trashBundle,
-    destinationParentKekState: trashKekState,
-    destinationParentPath: [root.bundle, trashBundle],
-    previous: accessManifestFromResponse(folder),
-    previousContainerPath: [root.bundle, accessManifestFromResponse(folder)],
-    previousKekState: kekStateFromResponse(folder),
+  const trashed = await moveContainer({
+    destinationAncestors: [root.bundle],
+    destinationParent: trash,
+    head: folder,
+    previousAncestors: [root.bundle],
     signer: owner,
   });
-  const trashed = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${folder.containerId}/move`,
-      request: moveIntoTrash,
-      token: owner.token,
-    }),
-  );
   expect(trashed.parentId).toBe(trash.containerId);
 
   const [trashedRow] = await db
@@ -202,27 +168,13 @@ test("POST /containers/:containerId/move relocates a folder into a system (Trash
 
   // Restore: move the trashed folder back out to a normal folder. Content under a
   // system container is not pinned there, so the same move endpoint pulls it back.
-  const restoreTargetBundle = accessManifestFromResponse(restoreTarget);
-  const restoreOut = await buildMoveRequest({
-    destinationParent: restoreTargetBundle,
-    destinationParentKekState: kekStateFromResponse(restoreTarget),
-    destinationParentPath: [root.bundle, restoreTargetBundle],
-    previous: accessManifestFromResponse(trashed),
-    previousContainerPath: [
-      root.bundle,
-      trashBundle,
-      accessManifestFromResponse(trashed),
-    ],
-    previousKekState: kekStateFromResponse(trashed),
+  const restored = await moveContainer({
+    destinationAncestors: [root.bundle],
+    destinationParent: restoreTarget,
+    head: trashed,
+    previousAncestors: [root.bundle, trashBundle],
     signer: owner,
   });
-  const restored = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${folder.containerId}/move`,
-      request: restoreOut,
-      token: owner.token,
-    }),
-  );
   expect(restored.parentId).toBe(restoreTarget.containerId);
 });
 
@@ -236,11 +188,9 @@ test("POST /containers/:containerId/move emits tombstones when inherited access 
     signer: owner,
   });
   const sharedOldParentBundle = accessManifestFromResponse(sharedOldParent);
-  const sharedOldParentKekState = kekStateFromResponse(sharedOldParent);
-  const source = await createChild({
-    parent: sharedOldParentBundle,
-    parentContainerPath: [root.bundle, sharedOldParentBundle],
-    parentKekState: sharedOldParentKekState,
+  const source = await createChildUnder({
+    ancestors: [root.bundle],
+    parent: sharedOldParent,
     signer: owner,
   });
   const destination = await createChild({
@@ -248,123 +198,58 @@ test("POST /containers/:containerId/move emits tombstones when inherited access 
     parentKekState: root.kekState,
     signer: owner,
   });
-
-  const formerChild = await createChild({
-    parent: accessManifestFromResponse(source),
-    parentContainerPath: [
-      root.bundle,
-      sharedOldParentBundle,
-      accessManifestFromResponse(source),
-    ],
-    parentKekState: kekStateFromResponse(source),
-    signer: owner,
-  });
-  const recipientBaseline = await readLane({
-    parentId: oldParent.containerId,
-    token: recipient.token,
-  });
-  expect(
-    recipientBaseline.items.map((container: { id: string }) => container.id),
-  ).toContain(source.containerId);
-  expect(recipientBaseline.nextWatermark).toEqual({
-    id: expectedDiscoveryId(),
-    updatedAt: expect.any(String),
-  });
-
-  const sourceBundle = accessManifestFromResponse(source);
-  const moveRequest = await buildMoveRequest({
-    destinationParent: accessManifestFromResponse(destination),
-    destinationParentKekState: kekStateFromResponse(destination),
-    destinationParentPath: [
-      root.bundle,
-      accessManifestFromResponse(destination),
-    ],
-    previous: sourceBundle,
-    previousContainerPath: [root.bundle, sharedOldParentBundle, sourceBundle],
-    previousKekState: kekStateFromResponse(source),
+  const formerChild = await createChildUnder({
+    ancestors: [root.bundle, sharedOldParentBundle],
+    parent: source,
     signer: owner,
   });
 
-  const movedAway = await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${source.containerId}/move`,
-      request: moveRequest,
-      token: owner.token,
-    }),
-  );
-
-  const recipientDelta = await readLane({
+  const recipientBaseline = await expectLaneBaselineContains({
+    containerId: source.containerId,
     parentId: oldParent.containerId,
     token: recipient.token,
+  });
+
+  const movedAway = await moveContainer({
+    destinationAncestors: [root.bundle],
+    destinationParent: destination,
+    head: source,
+    previousAncestors: [root.bundle, sharedOldParentBundle],
+    signer: owner,
+  });
+
+  const recipientDelta = await expectSingleContainerTombstoneDelta({
+    containerId: source.containerId,
+    depth: 2,
+    laneParentId: oldParent.containerId,
+    reason: "access_revoked",
+    token: recipient.token,
+    tombstoneParentId: oldParent.containerId,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(
-    recipientDelta.items.map((container: { id: string }) => container.id),
-  ).not.toContain(source.containerId);
-  expect(recipientDelta.tombstones).toEqual([
-    {
-      containerId: source.containerId,
-      depth: 2,
-      parentId: oldParent.containerId,
-      reason: "access_revoked",
-      updatedAt: expect.any(String),
-    },
-  ]);
-  expect(recipientDelta.nextWatermark).toEqual({
-    id: expectedDiscoveryId(),
-    updatedAt: firstTombstone(recipientDelta).updatedAt,
-  });
+  expectWatermarkMatchesFirstTombstone(recipientDelta);
+
   const [historicalRemoval] = await db
     .select()
     .from(containerSyncTombstones)
     .where(eq(containerSyncTombstones.containerId, source.containerId));
   if (!historicalRemoval) throw new Error("Expected the loss to be recorded");
+  const destinationBundle = accessManifestFromResponse(destination);
   const movedBundle = accessManifestFromResponse(movedAway);
-  const formerChildBundle = accessManifestFromResponse(formerChild);
-  const relocateChild = await buildMoveRequest({
-    destinationParent: accessManifestFromResponse(destination),
-    destinationParentKekState: kekStateFromResponse(destination),
-    destinationParentPath: [
-      root.bundle,
-      accessManifestFromResponse(destination),
-    ],
-    previous: formerChildBundle,
-    previousContainerPath: [
-      root.bundle,
-      accessManifestFromResponse(destination),
-      movedBundle,
-      formerChildBundle,
-    ],
-    previousKekState: kekStateFromResponse(formerChild),
+  await moveContainer({
+    destinationAncestors: [root.bundle],
+    destinationParent: destination,
+    head: formerChild,
+    previousAncestors: [root.bundle, destinationBundle, movedBundle],
     signer: owner,
   });
-  await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${formerChild.containerId}/move`,
-      request: relocateChild,
-      token: owner.token,
-    }),
-  );
-  const restore = await buildMoveRequest({
-    destinationParent: sharedOldParentBundle,
-    destinationParentKekState: sharedOldParentKekState,
-    destinationParentPath: [root.bundle, sharedOldParentBundle],
-    previous: movedBundle,
-    previousContainerPath: [
-      root.bundle,
-      accessManifestFromResponse(destination),
-      movedBundle,
-    ],
-    previousKekState: kekStateFromResponse(movedAway),
+  await moveContainer({
+    destinationAncestors: [root.bundle],
+    destinationParent: sharedOldParent,
+    head: movedAway,
+    previousAncestors: [root.bundle, destinationBundle],
     signer: owner,
   });
-  await expectMutationSuccess(
-    await postMutation({
-      path: `/containers/${source.containerId}/move`,
-      request: restore,
-      token: owner.token,
-    }),
-  );
   expect(
     await db
       .select()

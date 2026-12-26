@@ -24,7 +24,7 @@
     "packages/api/src/routes/auth": 783,
     "packages/api/src/routes/billing": 1089,
     "packages/api/src/routes/blobs": 226,
-    "packages/api/src/routes/containers": 2486,
+    "packages/api/src/routes/containers": 1145,
     "packages/api/src/routes/documents": 2901,
     "packages/api/src/routes/organizations": 1203,
     "packages/api/src/routes/principals": 1258,
