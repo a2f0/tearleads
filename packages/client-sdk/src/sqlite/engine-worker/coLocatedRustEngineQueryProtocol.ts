@@ -11,6 +11,7 @@ import type {
   EngineDismissLocalSyncNoticeResult,
   EngineDocumentFolderDigest,
   EngineDocumentShardDigest,
+  EngineDocumentSyncState,
   EngineFindDocumentSummaryOptions,
   EngineIdentityAccountBindingResult,
   EngineListAllDocumentsOptions,
@@ -113,6 +114,11 @@ export type CoLocatedRustEngineQueryRequest =
     }
   | {
       readonly id: number;
+      readonly method: "loadDocumentSyncState";
+      readonly localId: string;
+    }
+  | {
+      readonly id: number;
       readonly method: "confirmHeldPlace";
       readonly input: EngineConfirmHeldPlaceInput;
     }
@@ -181,15 +187,14 @@ type OmitQueryRequestId<T> = T extends { readonly id: number }
 export type CoLocatedRustEngineQueryCommand =
   OmitQueryRequestId<CoLocatedRustEngineQueryRequest>;
 
+type QueryResult<K extends string, R> = {
+  readonly kind: K;
+  readonly result: R;
+};
+
 export type CoLocatedRustEngineQueryResultPayload =
-  | {
-      readonly kind: "localRootBootstrapped";
-      readonly result: EngineBootstrapLocalRootResult;
-    }
-  | {
-      readonly kind: "boundUserId";
-      readonly userId: string | null;
-    }
+  | QueryResult<"localRootBootstrapped", EngineBootstrapLocalRootResult>
+  | { readonly kind: "boundUserId"; readonly userId: string | null }
   | {
       readonly kind: "organizationRoot";
       readonly root: EngineOrganizationRootResult;
@@ -206,14 +211,8 @@ export type CoLocatedRustEngineQueryResultPayload =
       readonly kind: "localOrganizations";
       readonly organizations: ReadonlyArray<EngineLocalOrganizationSummary>;
     }
-  | {
-      readonly kind: "allDocuments";
-      readonly result: EngineListAllDocumentsResult;
-    }
-  | {
-      readonly kind: "itemWindow";
-      readonly result: EngineListItemWindowResult;
-    }
+  | QueryResult<"allDocuments", EngineListAllDocumentsResult>
+  | QueryResult<"itemWindow", EngineListItemWindowResult>
   | {
       readonly kind: "documentDigests";
       readonly shards: ReadonlyArray<EngineDocumentShardDigest>;
@@ -230,30 +229,16 @@ export type CoLocatedRustEngineQueryResultPayload =
       readonly kind: "documentFinalVoidUpdateIds";
       readonly updateIds: ReadonlyArray<string>;
     }
+  | QueryResult<"searchDocumentsDetailed", EngineSearchDocumentsDetailedResult>
+  | QueryResult<"calendarDetailed", EngineQueryCalendarDetailedResult>
+  | QueryResult<"calendarSources", EngineListCalendarSourcesResult>
+  | QueryResult<"pendingWrites", EnginePendingWritesResult>
   | {
-      readonly kind: "searchDocumentsDetailed";
-      readonly result: EngineSearchDocumentsDetailedResult;
+      readonly kind: "documentSyncState";
+      readonly state: EngineDocumentSyncState;
     }
-  | {
-      readonly kind: "calendarDetailed";
-      readonly result: EngineQueryCalendarDetailedResult;
-    }
-  | {
-      readonly kind: "calendarSources";
-      readonly result: EngineListCalendarSourcesResult;
-    }
-  | {
-      readonly kind: "pendingWrites";
-      readonly result: EnginePendingWritesResult;
-    }
-  | {
-      readonly kind: "heldPlaceConfirmed";
-      readonly result: EngineConfirmHeldPlaceResult;
-    }
-  | {
-      readonly kind: "localSyncNoticeDismissed";
-      readonly result: EngineDismissLocalSyncNoticeResult;
-    }
+  | QueryResult<"heldPlaceConfirmed", EngineConfirmHeldPlaceResult>
+  | QueryResult<"localSyncNoticeDismissed", EngineDismissLocalSyncNoticeResult>
   | {
       readonly kind: "blobThumbnail";
       readonly thumbnail: EngineBlobThumbnailRecord | null;

@@ -1,6 +1,9 @@
 //! The write queue names what a folder waits for that is kept back.
 
-use tearleads_proto::engine::v1::{ListPendingWritesRequest, ListPendingWritesResponse};
+use tearleads_proto::engine::v1::{
+    ListPendingWritesRequest, ListPendingWritesResponse, PendingWriteObjectKind,
+    PendingWriteOperationKind,
+};
 
 use super::*;
 use crate::tests_proto_dispatch::call_proto;
@@ -20,9 +23,17 @@ impl Device {
     /// many more there are.
     fn waited_for_by(&mut self, folder: &str) -> Option<(Option<String>, bool, u64)> {
         let writes = self.queue(true);
-        let mut intents = writes.local_intents.iter();
-        let moved = intents.find(|i| i.subject_id == folder).unwrap();
-        let leaver = writes.intent_leavers.get(&moved.id)?;
+        let item = writes
+            .items
+            .iter()
+            .find(|i| i.object_kind() == PendingWriteObjectKind::Container && i.local_id == folder)
+            .unwrap();
+        let moved = item
+            .operations
+            .iter()
+            .find(|op| op.kind() == PendingWriteOperationKind::Move)
+            .unwrap();
+        let leaver = moved.leaver.as_ref()?;
         Some((leaver.name.clone(), leaver.is_folder, leaver.others))
     }
 }
@@ -45,26 +56,39 @@ fn it_names_the_note_that_has_to_leave_until_it_has_left() {
     assert_eq!(device.waited_for_by(CTR_ID), None);
 }
 
+fn count_leavers(writes: &ListPendingWritesResponse) -> usize {
+    writes
+        .items
+        .iter()
+        .flat_map(|item| &item.operations)
+        .filter(|op| op.leaver.is_some())
+        .count()
+}
+
 /// The reason takes a while to work out if many notes wait.
 #[test]
 fn it_does_so_only_if_it_is_asked_to() {
     let mut device = Device::with_outer_and_inner();
     device.take_note(NOTE, CTR_ID, INNER);
     device.move_folder_to(CTR_ID, ARCHIVE);
-    assert_eq!(device.queue(true).intent_leavers.len(), 1);
-    assert!(device.queue(false).intent_leavers.is_empty());
+    assert_eq!(count_leavers(&device.queue(true)), 1);
+    assert_eq!(count_leavers(&device.queue(false)), 0);
 }
 
-#[test]
-fn it_is_shown_without_the_name_if_that_cannot_be_read() {
-    let mut device = Device::with_outer_and_inner();
-    device.take_note(NOTE, CTR_ID, INNER);
-    device.move_folder_to(CTR_ID, ARCHIVE);
-    let sql = r#"DROP TABLE "document_intent_link_targets""#;
-    exec_sql(&device.host, sql, Vec::new());
+fn assert_link_target_drop_reports_leavers_error(
+    device: &mut Device,
+    expected_items: Option<usize>,
+) {
+    exec_sql(
+        &device.host,
+        r#"DROP TABLE "document_intent_link_targets""#,
+        Vec::new(),
+    );
     let writes = device.queue(true);
-    assert_eq!(writes.local_intents.len(), 2);
-    assert!(writes.intent_leavers.is_empty());
+    if let Some(count) = expected_items {
+        assert_eq!(writes.items.len(), count);
+    }
+    assert_eq!(count_leavers(&writes), 0);
     assert!(
         writes
             .leavers_error
@@ -73,6 +97,14 @@ fn it_is_shown_without_the_name_if_that_cannot_be_read() {
         "expected leavers_error to name the failed table, got {:?}",
         writes.leavers_error
     );
+}
+
+#[test]
+fn it_is_shown_without_the_name_if_that_cannot_be_read() {
+    let mut device = Device::with_outer_and_inner();
+    device.take_note(NOTE, CTR_ID, INNER);
+    device.move_folder_to(CTR_ID, ARCHIVE);
+    assert_link_target_drop_reports_leavers_error(&mut device, Some(2));
     assert_eq!(device.queue(false).leavers_error, None);
     // The sync reports it.
     let sync = device.state.sync.as_ref().unwrap();
@@ -86,18 +118,7 @@ fn it_reports_leavers_error_when_all_folder_moves_wait_for_a_new_folder() {
     let new = device.create_folder_in(ROOT_ID);
     device.move_folder_to(CTR_ID, &new);
     // All folder moves are blocked on `new`, so sync's move selector skips `find_kept_back`.
-    let sql = r#"DROP TABLE "document_intent_link_targets""#;
-    exec_sql(&device.host, sql, Vec::new());
-    let writes = device.queue(true);
-    assert!(writes.intent_leavers.is_empty());
-    assert!(
-        writes
-            .leavers_error
-            .as_deref()
-            .is_some_and(|err| err.contains("document_intent_link_targets")),
-        "expected leavers_error when all folder moves wait on a new folder, got {:?}",
-        writes.leavers_error
-    );
+    assert_link_target_drop_reports_leavers_error(&mut device, None);
 }
 
 #[test]
@@ -112,8 +133,8 @@ fn it_reports_leavers_error_when_reading_the_leaver_name_fails() {
         vec![SqlValue::Text(NOTE.to_owned())],
     );
     let writes = device.queue(true);
-    assert_eq!(writes.local_intents.len(), 2);
-    assert!(writes.intent_leavers.is_empty());
+    assert_eq!(writes.items.len(), 2);
+    assert_eq!(count_leavers(&writes), 0);
     assert!(
         writes.leavers_error.is_some(),
         "expected leavers_error when moved_item fails"

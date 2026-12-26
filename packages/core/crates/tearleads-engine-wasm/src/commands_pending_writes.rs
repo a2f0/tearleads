@@ -13,9 +13,9 @@ use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
-use tearleads_proto::engine::v1::{PendingHeldPlace, PendingLeaver};
+use tearleads_proto::engine::v1::PendingLeaver;
 
-use crate::commands_held_places::name_held_places;
+use crate::commands_held_places::{HeldPlaceRow, name_held_places};
 use crate::commands_queries::{sql_str, sql_u64};
 use crate::document_placements::orphaned_documents_from_where;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
@@ -24,6 +24,8 @@ use crate::sync_failed_tries::FailedTry;
 #[cfg(test)]
 #[path = "commands_pending_writes_json.rs"]
 pub(crate) mod json;
+#[path = "commands_pending_writes_view.rs"]
+pub(crate) mod view;
 
 pub(crate) struct QueuedUpdateRow {
     pub(crate) app_kind: String,
@@ -31,7 +33,6 @@ pub(crate) struct QueuedUpdateRow {
     pub(crate) document_id: Option<String>,
     pub(crate) container_id: Option<String>,
     pub(crate) organization_id: Option<String>,
-    pub(crate) document_kind: Option<String>,
     pub(crate) title: Option<String>,
     pub(crate) oldest_created_at: Option<String>,
     pub(crate) newest_created_at: Option<String>,
@@ -45,12 +46,9 @@ pub(crate) struct QueuedUpdateRow {
 
 pub(crate) struct PendingAttachmentRow {
     pub(crate) local_id: String,
-    pub(crate) slot_id: String,
     pub(crate) name: String,
-    pub(crate) mime_type: Option<String>,
     pub(crate) byte_length: u64,
     pub(crate) created_at: String,
-    pub(crate) requeued: bool,
     pub(crate) document_id: Option<String>,
     pub(crate) container_id: Option<String>,
     pub(crate) organization_id: Option<String>,
@@ -70,7 +68,7 @@ pub(crate) struct PendingWritesCoreResult {
     pub(crate) retained_recovery_folder_count: usize,
     pub(crate) retained_recovery_folder_ids: Vec<String>,
     pub(crate) total_count: usize,
-    pub(crate) held_places: Vec<PendingHeldPlace>,
+    pub(crate) held_places: Vec<HeldPlaceRow>,
     pub(crate) intent_organization_ids: HashMap<String, String>,
     /// How the last try of an intent ended, if it is simply repeated.
     pub(crate) intent_last_tries: HashMap<String, FailedTry>,
@@ -87,7 +85,7 @@ pub(crate) struct WaitingWrites {
     pub(crate) queued_updates: Vec<QueuedUpdateRow>,
     pub(crate) pending_attachments: Vec<PendingAttachmentRow>,
     pub(crate) local_intents: Vec<LocalIntentRecord>,
-    held_places: Vec<PendingHeldPlace>,
+    pub(crate) held_places: Vec<HeldPlaceRow>,
     held_only_count: usize,
 }
 
@@ -248,7 +246,7 @@ fn query_queued_updates<H: EngineHostCallbacks>(
                       MAX(u.created_at) AS newest_created_at,
                       d.document_id, d.sync_failure_code, d.sync_failure_message,
                       d.sync_failure_attempted_at,
-                      p.container_id, p.document_kind, p.title,
+                      p.container_id, p.title,
                       COALESCE(NULLIF(c.organization_id, ''), NULLIF(p.organization_id, ''))
                         AS organization_id
                     FROM "document_history_updates" u
@@ -276,7 +274,6 @@ fn query_queued_updates<H: EngineHostCallbacks>(
             document_id: sql_str(row, "document_id"),
             container_id: sql_str(row, "container_id"),
             organization_id: sql_str(row, "organization_id"),
-            document_kind: sql_str(row, "document_kind"),
             title: sql_str(row, "title"),
             update_count: sql_u64(row, "update_count"),
             oldest_created_at: sql_str(row, "oldest_created_at"),
@@ -298,8 +295,8 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
     let att_res = storage
         .exec(&SqlQuery {
             sql: r#"SELECT
-                      a.local_id, a.slot_id, a.name, a.mime_type, a.byte_length,
-                      a.created_at, a.requeued, p.document_id, p.container_id, p.title,
+                      a.local_id, a.name, a.byte_length,
+                      a.created_at, p.document_id, p.container_id, p.title,
                       d.sync_failure_code, d.sync_failure_message,
                       COALESCE(NULLIF(c.organization_id, ''), NULLIF(p.organization_id, ''))
                         AS organization_id
@@ -320,12 +317,9 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
         .iter()
         .map(|row| PendingAttachmentRow {
             local_id: sql_str(row, "local_id").unwrap_or_default(),
-            slot_id: sql_str(row, "slot_id").unwrap_or_default(),
             name: sql_str(row, "name").unwrap_or_default(),
-            mime_type: sql_str(row, "mime_type"),
             byte_length: sql_u64(row, "byte_length"),
             created_at: sql_str(row, "created_at").unwrap_or_default(),
-            requeued: sql_u64(row, "requeued") != 0,
             document_id: sql_str(row, "document_id"),
             container_id: sql_str(row, "container_id"),
             organization_id: sql_str(row, "organization_id"),

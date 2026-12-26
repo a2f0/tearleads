@@ -40,30 +40,25 @@ function folderMove(
   };
 }
 
-/** Queries an engine with an empty queue that holds one document, or none. */
-function queriesOver(document: { readonly documentId: string | null } | null) {
+/** Queries an engine that returns one document sync state. */
+function queriesWithSyncState(status: "local-only" | "synced" | null) {
   const client = {
-    dispatch: async ({ method }: { readonly method: string }) =>
-      method === "listPendingWrites"
+    dispatch: async () =>
+      status
         ? {
-            kind: "pendingWrites",
-            result: {
-              heldPlaces: [],
-              localIntents: [],
-              orphanedDocumentIds: [],
-              pendingAttachments: [],
-              queuedUpdates: [],
+            kind: "documentSyncState",
+            state: {
+              category: null,
+              lastError: null,
+              pendingAttachmentBytes: 0,
+              pendingAttachmentCount: 0,
+              pendingUpdateCount: 0,
+              refusalCode: null,
+              status,
+              syncFailureAttemptedAt: null,
             },
           }
-        : {
-            document: document && {
-              ...document,
-              localId: "doc-import",
-              title: "report",
-              updatedAt: "2026-04-01T00:00:00Z",
-            },
-            kind: "documentSummary",
-          },
+        : { kind: "ok" },
   } as unknown as EngineClient;
   return createEngineDocumentQueries(client, {} as ContainerDocumentQueries);
 }
@@ -101,16 +96,16 @@ test("lists every unsettled folder move once, also one refused meanwhile", async
   ).toEqual(["waiting", "both", "refused", "forbidden", "astray"]);
 });
 
-test("a document that nothing has queued is synced only if the server has it", async () => {
-  const held = queriesOver({ documentId: null });
+test("a document sync state forwards engine status and defaults unexpected responses to synced", async () => {
+  const held = queriesWithSyncState("local-only");
   expect((await held.loadDocumentSyncState("doc-import"))?.status).toBe(
     "local-only",
   );
-  const sent = queriesOver({ documentId: "document-1" });
+  const sent = queriesWithSyncState("synced");
   expect((await sent.loadDocumentSyncState("doc-import"))?.status).toBe(
     "synced",
   );
-  const unknown = queriesOver(null);
+  const unknown = queriesWithSyncState(null);
   expect((await unknown.loadDocumentSyncState("doc-import"))?.status).toBe(
     "synced",
   );
@@ -163,7 +158,7 @@ test("only the write queue asks what each folder waits for", async () => {
     { method, withLeavers: true },
     { method },
     { method },
-    { method },
+    { localId: "doc-1", method: "loadDocumentSyncState" },
   ]);
 });
 
@@ -175,13 +170,10 @@ test("logs when working out folder move blockers fails without failing the list"
       return {
         kind: "pendingWrites",
         result: {
-          heldPlaces: [],
+          items: [],
           leaversError: currentError,
-          localIntents: [],
           orphanedDocumentCount: 0,
           orphanedDocumentIds: [],
-          pendingAttachments: [],
-          queuedUpdates: [],
           retainedRecoveryFolderCount: 0,
           retainedRecoveryFolderIds: [],
           totalCount: 0,

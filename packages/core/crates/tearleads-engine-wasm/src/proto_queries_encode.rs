@@ -7,29 +7,22 @@ use tearleads_proto::engine::v1::{
     CalendarItem, CalendarSourceSummary, CompletedAttachmentDownloadItem,
     CompletedContainerDownloadItem, CompletedDocumentDownloadItem,
     CompletedDownloadItem as ProtoCompletedDownloadItem, ContactIdentityCandidate,
-    ContainerSearchItem, DocumentSummary, FailedTry as ProtoFailedTry, ListAllDocumentsSort,
-    ListPendingWritesResponse, PendingAttachmentDownloadItem, PendingAttachmentUploadItem,
+    ContainerSearchItem, DocumentSummary, ListAllDocumentsSort, PendingAttachmentDownloadItem,
     PendingContentDownloadItem, PendingDownloadItem as ProtoPendingDownloadItem,
     PendingDownloadObjectKind as ProtoPendingDownloadObjectKind,
-    PendingDownloadReason as ProtoPendingDownloadReason, PendingQueuedUpdateItem, QueryScopeFilter,
-    QueryScopeKind, SearchDocumentsResponse, SearchItemKind, SearchItemKindFilter,
-    SearchResultItem, SearchSortDirection, SearchSortKey, SearchSortOption, StringListFilter,
+    PendingDownloadReason as ProtoPendingDownloadReason, QueryScopeFilter, QueryScopeKind,
+    SearchDocumentsResponse, SearchItemKind, SearchItemKindFilter, SearchResultItem,
+    SearchSortDirection, SearchSortKey, SearchSortOption, StringListFilter,
     completed_download_item, pending_download_item, search_result_item,
 };
 
 use crate::commands_calendar_queries::{CalendarItemJoined, CalendarSourceRow};
 use crate::commands_contacts::ContactIdentityCandidateRow;
-use crate::commands_pending_writes::{
-    PendingAttachmentRow, PendingWritesCoreResult, QueuedUpdateRow,
-};
 use crate::commands_query_scope::ParsedScopeParams;
 use crate::commands_search::{SearchResultItemCore, SearchSortDirCore, SearchSortKeyCore};
-use crate::host_bridge::format_epoch_ms_iso;
 use crate::proto_containers_recovery::usize_to_u64;
 use crate::proto_dispatch::{EngineProtoError, validate_opt_non_empty};
-use crate::proto_org_encode::encode_local_intent_proto;
 use crate::sync_download_history::CompletedDownloadItem;
-use crate::sync_failed_tries::FailedTry;
 
 pub(crate) fn decode_opt_offset(offset: Option<u64>) -> Result<usize, EngineProtoError> {
     offset
@@ -241,87 +234,6 @@ pub(crate) fn encode_identity_candidate_proto(
         encapsulation_public_key: r.encapsulation_public_key,
         is_self: r.is_self,
         updated_at: r.updated_at,
-    }
-}
-
-fn encode_failed_try_proto(failed: FailedTry) -> ProtoFailedTry {
-    ProtoFailedTry {
-        error: failed.message,
-        failed_at: format_epoch_ms_iso(failed.failed_at_ms),
-    }
-}
-
-fn encode_queued_update_proto(u: QueuedUpdateRow) -> PendingQueuedUpdateItem {
-    PendingQueuedUpdateItem {
-        app_kind: u.app_kind,
-        local_id: u.local_id,
-        document_id: u.document_id,
-        container_id: u.container_id,
-        document_kind: u.document_kind,
-        title: u.title,
-        update_count: u.update_count,
-        oldest_created_at: u.oldest_created_at,
-        newest_created_at: u.newest_created_at,
-        sync_failure_code: u.sync_failure_code,
-        sync_failure_message: u.sync_failure_message,
-        sync_failure_attempted_at: u.sync_failure_attempted_at,
-        organization_id: u.organization_id,
-        last_try: u.last_try.map(encode_failed_try_proto),
-    }
-}
-
-fn encode_pending_attachment_proto(a: PendingAttachmentRow) -> PendingAttachmentUploadItem {
-    PendingAttachmentUploadItem {
-        local_id: a.local_id,
-        slot_id: a.slot_id,
-        name: a.name,
-        mime_type: a.mime_type,
-        byte_length: a.byte_length,
-        created_at: a.created_at,
-        requeued: a.requeued,
-        document_id: a.document_id,
-        container_id: a.container_id,
-        title: a.title,
-        sync_failure_code: a.sync_failure_code,
-        organization_id: a.organization_id,
-        last_try: a.last_try.map(encode_failed_try_proto),
-    }
-}
-
-pub(crate) fn encode_pending_writes_proto(
-    res: PendingWritesCoreResult,
-    leavers_error: Option<String>,
-) -> ListPendingWritesResponse {
-    ListPendingWritesResponse {
-        queued_updates: res
-            .queued_updates
-            .into_iter()
-            .map(encode_queued_update_proto)
-            .collect(),
-        pending_attachments: res
-            .pending_attachments
-            .into_iter()
-            .map(encode_pending_attachment_proto)
-            .collect(),
-        local_intents: res
-            .local_intents
-            .into_iter()
-            .map(encode_local_intent_proto)
-            .collect(),
-        orphaned_document_count: usize_to_u64(res.orphaned_document_count),
-        orphaned_document_ids: res.orphaned_document_ids,
-        retained_recovery_folder_count: usize_to_u64(res.retained_recovery_folder_count),
-        retained_recovery_folder_ids: res.retained_recovery_folder_ids,
-        total_count: usize_to_u64(res.total_count),
-        held_places: res.held_places,
-        intent_organization_ids: res.intent_organization_ids,
-        intent_last_tries: res
-            .intent_last_tries
-            .into_iter()
-            .map(|(id, failed)| (id, encode_failed_try_proto(failed)))
-            .collect(),
-        intent_leavers: res.intent_leavers,
-        leavers_error,
     }
 }
 

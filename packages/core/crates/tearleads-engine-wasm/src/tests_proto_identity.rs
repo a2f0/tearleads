@@ -350,10 +350,43 @@ fn list_devices_and_root_actor_enforce_open_root_identity_binding() -> TestResul
     remove_req.target_device_id = Some("d-1".to_owned());
     let mut actor = tearleads_proto::engine::v1::RemoteDeviceActor::default();
     actor.kind = tearleads_proto::engine::v1::RemoteDeviceActorKind::Root.into();
-    actor.root_signing_key_fingerprint = Some(opened.signing_fingerprint);
+    actor.root_signing_key_fingerprint = Some(opened.signing_fingerprint.clone());
     remove_req.actor = Some(actor);
 
-    for (req, held) in [(list_root, None), (list_bad_pub, open), (remove_req, open)] {
+    let mut tf_setup = tearleads_proto::engine::v1::RemoteAuthWorkflowRequest::default();
+    tf_setup.operation =
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::TwoFactorSetup.into();
+    tf_setup.signing_public_key = Some(keys.signing_public_key.clone());
+    tf_setup.root_signing_key_fingerprint = Some(opened.signing_fingerprint.clone());
+    let decoded_tf = crate::proto_remote_auth::decode_remote_auth_workflow_request(&tf_setup, open)
+        .map_err(|err| err.message)?;
+    assert!(matches!(
+        decoded_tf,
+        crate::commands_remote_auth_parse::AuthWorkflowSpec::TwoFactorSetup {
+            ref root_signing_secret_key,
+            ..
+        } if root_signing_secret_key.as_slice() == keys.signing_secret_key.as_slice()
+    ));
+    let mut tf_missing_fp = tf_setup.clone();
+    tf_missing_fp.root_signing_key_fingerprint = None;
+    let mut tf_bad_pub = tf_setup.clone();
+    tf_bad_pub.signing_public_key = Some(vec![9; 4]);
+    let mut tf_enable_bad_fp = tf_setup.clone();
+    tf_enable_bad_fp.operation =
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::TwoFactorEnable.into();
+    tf_enable_bad_fp.root_signing_key_fingerprint = Some("ff".repeat(32));
+    tf_enable_bad_fp.setup_challenge = Some("ch-1".to_owned());
+    tf_enable_bad_fp.two_factor_code = Some("123456".to_owned());
+
+    for (req, held) in [
+        (list_root, None),
+        (list_bad_pub, open),
+        (remove_req, open),
+        (tf_setup, None),
+        (tf_missing_fp, open),
+        (tf_bad_pub, open),
+        (tf_enable_bad_fp, open),
+    ] {
         let err = crate::proto_remote_auth::decode_remote_auth_workflow_request(&req, held)
             .err()
             .ok_or("expected open root identity binding refusal")?;

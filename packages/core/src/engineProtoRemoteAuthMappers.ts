@@ -1,6 +1,5 @@
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import {
-  decodeSigningKeyPair,
   encodeRemoteDeviceActor,
   encodeRemoteDeviceDescriptor,
   encodeRemoteSystemContainers,
@@ -87,24 +86,19 @@ function applyDescriptorUpdate(
   }
 }
 
-function applyRootSigningKeypair(
+function applyOpenRootSigningKey(
   req: AuthReqInit,
   op: RemoteAuthWorkflowOperation,
   input: {
+    readonly rootSigningKeyFingerprint: string;
     readonly rootSigningPublicKeyBase64: string;
-    readonly rootSigningSecretKeyBase64: string;
   },
-  secrets: Uint8Array[],
 ): void {
   req.operation = op;
-  Object.assign(
-    req,
-    decodeSigningKeyPair(
-      input.rootSigningPublicKeyBase64,
-      input.rootSigningSecretKeyBase64,
-      "root",
-      secrets,
-    ),
+  req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
+  req.signingPublicKey = decodeCanonicalBase64Bytes(
+    input.rootSigningPublicKeyBase64,
+    "rootSigningPublicKeyBase64",
   );
 }
 
@@ -332,26 +326,23 @@ function applyAuthDevices(
 function applyAuthTwoFactorAndSessions(
   req: AuthReqInit,
   payload: NonNullable<ReturnType<typeof applyAuthDevices>>,
-  secrets: Uint8Array[],
 ): void {
   switch (payload.operation) {
     case "twoFactorStatus":
       setSimpleAuthOp(req, RemoteAuthWorkflowOperation.TWO_FACTOR_STATUS);
       return;
     case "twoFactorSetup":
-      applyRootSigningKeypair(
+      applyOpenRootSigningKey(
         req,
         RemoteAuthWorkflowOperation.TWO_FACTOR_SETUP,
         payload,
-        secrets,
       );
       return;
     case "twoFactorEnable":
-      applyRootSigningKeypair(
+      applyOpenRootSigningKey(
         req,
         RemoteAuthWorkflowOperation.TWO_FACTOR_ENABLE,
         payload,
-        secrets,
       );
       req.rememberDevice = Boolean(payload.rememberDevice);
       req.setupChallenge = payload.setupChallenge;
@@ -394,7 +385,7 @@ export function buildRemoteAuthWorkflowRequest(
       if (afterCore === null) return;
       const afterDevices = applyAuthDevices(req, afterCore, secrets);
       if (afterDevices === null) return;
-      applyAuthTwoFactorAndSessions(req, afterDevices, secrets);
+      applyAuthTwoFactorAndSessions(req, afterDevices);
     },
   );
 }

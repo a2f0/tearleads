@@ -202,7 +202,6 @@ fn auth_cases_login_pairing() -> Vec<(&'static str, bool, RemoteAuthWorkflowRequ
             false,
             req_with(RemoteAuthWorkflowOperation::Login, |r| {
                 r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
                 r.two_factor = Some(tf());
                 r.install_session = Some(false);
             }),
@@ -321,6 +320,7 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
 }
 
 fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWorkflowRequest)> {
+    let open = sample_open_root_identity();
     vec![
         (
             "twoFactorStatus",
@@ -331,16 +331,16 @@ fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWo
             "twoFactorSetup",
             true,
             req_with(RemoteAuthWorkflowOperation::TwoFactorSetup, |r| {
-                r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
+                r.signing_public_key = Some(open.keys().signing_public_key.clone());
+                r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             }),
         ),
         (
             "twoFactorEnable",
             true,
             req_with(RemoteAuthWorkflowOperation::TwoFactorEnable, |r| {
-                r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
+                r.signing_public_key = Some(open.keys().signing_public_key.clone());
+                r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
                 r.setup_challenge = Some("ch-1".to_owned());
                 r.two_factor_code = Some("123456".to_owned());
             }),

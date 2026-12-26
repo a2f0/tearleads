@@ -13,8 +13,8 @@ use rustls::{ClientConfig, RootCertStore};
 
 use crate::error::HostError;
 
-/// Returns the process-wide shared `ring` `CryptoProvider` and ensures it is
-/// registered as the `rustls` default when none has been installed yet.
+/// Returns the process-wide shared `ring` `CryptoProvider` passed explicitly
+/// to `ureq` and `rustls::ClientConfig::builder_with_provider`.
 pub(crate) fn shared_rustls_crypto_provider() -> Arc<CryptoProvider> {
     static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     Arc::clone(PROVIDER.get_or_init(|| {
@@ -24,9 +24,7 @@ pub(crate) fn shared_rustls_crypto_provider() -> Arc<CryptoProvider> {
         // post-quantum E2EE at the application layer, so `ring` keeps mobile
         // and Windows builds self-contained.
         #[allow(deprecated)]
-        let raw = rustls::crypto::ring::default_provider();
-        let _ = CryptoProvider::install_default(raw.clone());
-        Arc::new(raw)
+        Arc::new(rustls::crypto::ring::default_provider())
     }))
 }
 

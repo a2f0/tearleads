@@ -8,8 +8,8 @@ use tearleads_engine::auth::derive_stable_document_id;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_proto::engine::v1::{
-    FailedTry, ListPendingWritesRequest, ListPendingWritesResponse, LocalIntentSummary,
-    PendingQueuedUpdateItem,
+    ListPendingWritesRequest, ListPendingWritesResponse, PendingWriteItem, PendingWriteObjectKind,
+    PendingWriteOperation, PendingWriteOperationKind,
 };
 
 use crate::commands_pending_writes::{
@@ -51,11 +51,19 @@ struct Try {
     body: Value,
 }
 
-fn boom_at(at_ms: u64) -> FailedTry {
-    FailedTry {
-        error: "HTTP 500 (None): boom".to_owned(),
-        failed_at: format_epoch_ms_iso(at_ms),
-    }
+fn op_of(item: &PendingWriteItem, kind: PendingWriteOperationKind) -> &PendingWriteOperation {
+    item.operations.iter().find(|op| op.kind() == kind).unwrap()
+}
+
+fn last_try_of(op: &PendingWriteOperation) -> Option<(String, String)> {
+    Some((op.last_try_error.clone()?, op.last_attempted_at.clone()?))
+}
+
+fn boom_at(at_ms: u64) -> (String, String) {
+    (
+        "HTTP 500 (None): boom".to_owned(),
+        format_epoch_ms_iso(at_ms),
+    )
 }
 
 fn busy() -> SyncError {
@@ -137,9 +145,11 @@ impl Device {
         call_proto(&self.host, &mut self.state, LIST, &request).unwrap()
     }
 
-    fn queued_note(&mut self, local_id: &str) -> Option<PendingQueuedUpdateItem> {
-        let queued = self.queue().queued_updates;
-        queued.into_iter().find(|row| row.local_id == local_id)
+    fn queued_note(&mut self, local_id: &str) -> Option<PendingWriteItem> {
+        let items = self.queue().items;
+        items.into_iter().find(|row| {
+            row.object_kind() == PendingWriteObjectKind::Document && row.local_id == local_id
+        })
     }
 
     fn reads_the_queue_again(&self) -> bool {
@@ -166,12 +176,11 @@ fn a_new_note_that_the_server_fails_on_holds_up_no_other() {
     let accepted = build_doc_create_ack(&sent.body);
     device.answer(sent.request_id, 200, &accepted);
     let writes = device.queue();
-    assert!(
-        writes
-            .queued_updates
-            .iter()
-            .all(|row| row.local_id != SECOND || row.document_id.is_some())
-    );
+    assert!(writes.items.iter().all(|row| {
+        row.object_kind() != PendingWriteObjectKind::Document
+            || row.local_id != SECOND
+            || row.remote_id.is_some()
+    }));
 
     let sent = device.next_try();
     assert_eq!(
@@ -219,12 +228,16 @@ fn the_write_queue_shows_how_the_last_try_ended() {
     assert!(device.reads_the_queue_again());
 
     let failed = device.queued_note(FIRST).unwrap();
-    assert_eq!(failed.last_try, Some(boom_at(sent.at_ms)));
+    let update_op = op_of(&failed, PendingWriteOperationKind::Update);
+    assert_eq!(last_try_of(update_op), Some(boom_at(sent.at_ms)));
     // Nothing is refused, so the note does not ask its user for anything.
-    assert_eq!(failed.sync_failure_code, None);
-    assert_eq!(failed.sync_failure_message, None);
+    assert_eq!(failed.primary_refusal_code, None);
+    assert_eq!(update_op.last_error, None);
     let untried = device.queued_note(SECOND).unwrap();
-    assert_eq!(untried.last_try, None);
+    assert_eq!(
+        last_try_of(op_of(&untried, PendingWriteOperationKind::Update)),
+        None
+    );
 
     let sent = device.next_try();
     device.fail(&sent);
@@ -232,8 +245,10 @@ fn the_write_queue_shows_how_the_last_try_ended() {
     assert_eq!(sent.object_id, derive_stable_document_id(FIRST));
     let accepted = build_doc_create_ack(&sent.body);
     device.answer(sent.request_id, 200, &accepted);
-    let row = device.queued_note(FIRST);
-    assert_eq!(row.and_then(|row| row.last_try.clone()), None);
+    let cleared_try = device
+        .queued_note(FIRST)
+        .and_then(|row| last_try_of(op_of(&row, PendingWriteOperationKind::Update)));
+    assert_eq!(cleared_try, None);
 }
 
 #[test]
@@ -246,13 +261,16 @@ fn a_new_folder_that_the_server_fails_on_holds_up_no_note() {
     device.fail(&sent);
 
     let writes = device.queue();
-    let is_create = |it: &&LocalIntentSummary| it.subject_id == folder;
-    let create = writes.local_intents.iter().find(is_create).unwrap();
-    let last_try = writes.intent_last_tries.get(&create.id);
-    assert_eq!(last_try, Some(&boom_at(sent.at_ms)));
+    let folder_item = writes
+        .items
+        .iter()
+        .find(|it| it.object_kind() == PendingWriteObjectKind::Container && it.local_id == folder)
+        .unwrap();
+    let create = op_of(folder_item, PendingWriteOperationKind::Create);
+    assert_eq!(last_try_of(create), Some(boom_at(sent.at_ms)));
     // An error of the intent itself would be shown as a refusal.
     assert_eq!(create.last_error, None);
-    assert_eq!(create.failure_code, None);
+    assert_eq!(create.refusal_code, None);
 
     let sent = device.next_try();
     assert_eq!(sent.object_id, derive_stable_document_id(FIRST));
@@ -319,12 +337,12 @@ fn the_write_queue_shows_a_failed_update_of_a_note_that_the_server_has() {
     engine.settle_failed_lane(&format!("doc:{document_id}"), 0, now_ms, &err);
 
     let row = device.queued_note(FIRST).unwrap();
-    assert_eq!(row.document_id, Some(document_id));
-    let last_try = FailedTry {
-        error: err.to_string(),
-        failed_at: format_epoch_ms_iso(now_ms),
-    };
-    assert_eq!(row.last_try, Some(last_try));
+    assert_eq!(row.remote_id, Some(document_id));
+    let update_op = op_of(&row, PendingWriteOperationKind::Update);
+    assert_eq!(
+        last_try_of(update_op),
+        Some((err.to_string(), format_epoch_ms_iso(now_ms)))
+    );
 }
 
 #[test]
@@ -340,7 +358,8 @@ fn a_change_that_has_to_wait_keeps_how_its_last_try_ended() {
 
     device.pause(false);
     let failed = device.queued_note(FIRST).unwrap();
-    assert_eq!(failed.last_try, Some(boom_at(sent.at_ms)));
+    let update_op = op_of(&failed, PendingWriteOperationKind::Update);
+    assert_eq!(last_try_of(update_op), Some(boom_at(sent.at_ms)));
 }
 
 #[test]
@@ -378,7 +397,6 @@ fn last_tries_of_a_name_and_a_file(
         document_id: Some("name".to_owned()),
         container_id: None,
         organization_id: None,
-        document_kind: None,
         title: None,
         oldest_created_at: None,
         newest_created_at: None,
@@ -390,12 +408,9 @@ fn last_tries_of_a_name_and_a_file(
     };
     let file = PendingAttachmentRow {
         local_id: FIRST.to_owned(),
-        slot_id: "file".to_owned(),
         name: "photo.png".to_owned(),
-        mime_type: None,
         byte_length: 1,
         created_at: format_epoch_ms_iso(1_000),
-        requeued: false,
         document_id: note_on_server.map(str::to_owned),
         container_id: None,
         organization_id: None,
