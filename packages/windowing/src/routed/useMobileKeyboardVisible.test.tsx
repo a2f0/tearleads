@@ -156,14 +156,15 @@ test("keeps tracking the keyboard when iOS Safari shrinks innerHeight on scroll"
     });
   };
 
+  const { view, viewport } = mountKeyboardFixture();
   definePropertyWithRestore(document.documentElement, "clientHeight", 549);
   // iOS Safari shrinks `window.innerHeight` by `scrollY` (here 200px) while
   // `documentElement.clientHeight` keeps the full layout viewport height.
   definePropertyWithRestore(window, "innerHeight", 349);
 
-  const { view, viewport } = mountKeyboardFixture();
   const input = appendControl(document.createElement("input"));
   act(() => input.focus());
+  expect(view.getByText("false")).toBeTruthy();
 
   act(() => {
     viewport.viewport.height = 314;

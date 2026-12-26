@@ -49,6 +49,12 @@ const DEFAULT_MINI_APP_ENTRIES: ReadonlyArray<readonly [string, string]> = [
 export function createLauncherMiniApps(
   overrides: Readonly<Record<string, Partial<MiniAppDefinition>>> = {},
 ): Readonly<Record<string, MiniAppDefinition>> {
+  const knownAppIds = new Set(DEFAULT_MINI_APP_ENTRIES.map(([appId]) => appId));
+  for (const appId of Object.keys(overrides)) {
+    if (!knownAppIds.has(appId)) {
+      throw new Error(`Unknown launcher mini-app id in test fixture: ${appId}`);
+    }
+  }
   return Object.fromEntries(
     DEFAULT_MINI_APP_ENTRIES.map(([appId, title]) => [
       appId,

@@ -8,7 +8,7 @@ import {
 import { type ComponentType, useMemo } from "react";
 import { LauncherNavigationProvider } from "../launcher/LauncherNavigationProvider";
 import type { LauncherDefinition } from "../launcher/launcherDefinition";
-import { RoutedPane, type RoutedPaneProps } from "../routed/RoutedPane";
+import { RoutedPane } from "../routed/RoutedPane";
 import {
   createLauncherWithOverrides,
   type ForcedRoutedTier,
@@ -87,8 +87,7 @@ export function openExpandedTabletRail(
 }
 
 export function renderMemoryRoutedPane(
-  definition: LauncherDefinition = TEST_LAUNCHER,
-  props: Partial<RoutedPaneProps> = {},
+  definition: LauncherDefinition,
 ): RenderResult {
   return render(
     <WindowStateProvider>
@@ -97,7 +96,7 @@ export function renderMemoryRoutedPane(
         mode="routed"
         routing="memory"
       >
-        <RoutedPane menuIcon={<svg aria-hidden="true" />} {...props} />
+        <RoutedPane menuIcon={<svg aria-hidden="true" />} />
       </LauncherNavigationProvider>
     </WindowStateProvider>,
   );
