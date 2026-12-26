@@ -29,7 +29,6 @@ test.each(["INITIAL_PURCHASE", "NON_RENEWING_PURCHASE"] as const)(
       store: "APP_STORE",
       type,
     });
-    delete event.original_transaction_id;
 
     await expectUnclaimedRetry(event, MISSING_SUBSCRIPTION_REASON);
     expect(await readOrganizationBilling(organizationId)).toMatchObject({

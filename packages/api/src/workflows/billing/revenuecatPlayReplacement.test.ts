@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { buildNativeWebhookEvent } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import {
+  buildNativeWebhookEvent,
+  laterBareRevenueCatEvent,
+} from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { registerLocalPersonalOrg } from "../../../test/helpers/billingWorkflowFixtures";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
 import {
@@ -28,7 +31,7 @@ test("Play replacement retries on unindexed search lag and releases distinct sub
   await runRevenueCatWebhookWorkflow(db, initial);
   await runRevenueCatWebhookWorkflow(
     db,
-    laterRevenueCatEvent(initial, now + 1_000, {
+    laterBareRevenueCatEvent(initial, now + 1_000, {
       new_product_id: "sync_solo_monthly",
       type: "PRODUCT_CHANGE",
     }),
@@ -81,10 +84,7 @@ test("Play replacement retries on unindexed search lag and releases distinct sub
   // If predecessor EXPIRATION lands first, a verified replacement RENEWAL still settles on the disabled org.
   await runRevenueCatWebhookWorkflow(
     db,
-    laterRevenueCatEvent(initial, now + 4_000, {
-      subscriber_attributes: undefined,
-      type: "EXPIRATION",
-    }),
+    laterBareRevenueCatEvent(initial, now + 4_000, { type: "EXPIRATION" }),
   );
   const replacementToken = `GPA.repl-${crypto.randomUUID()}`;
   const replacementRenewal = await runRevenueCatWebhookWorkflow(

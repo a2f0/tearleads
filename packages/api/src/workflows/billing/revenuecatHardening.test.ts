@@ -5,6 +5,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import {
   buildNativeWebhookEvent,
+  laterBareRevenueCatEvent,
   readOrganizationBillingColumns,
 } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import {
@@ -141,21 +142,15 @@ test("disabled org with prior Play PRODUCT_CHANGE accepts a fresh Play INITIAL_P
   await runRevenueCatWebhookWorkflow(db, initial);
   await runRevenueCatWebhookWorkflow(
     db,
-    laterRevenueCatEvent(initial, now + 1_000, {
-      expiration_at_ms: undefined,
+    laterBareRevenueCatEvent(initial, now + 1_000, {
       new_product_id: "sync_solo_monthly",
-      purchased_at_ms: undefined,
+      subscriber_attributes: initial.subscriber_attributes,
       type: "PRODUCT_CHANGE",
     }),
   );
   await runRevenueCatWebhookWorkflow(
     db,
-    laterRevenueCatEvent(initial, now + 2_000, {
-      expiration_at_ms: undefined,
-      purchased_at_ms: undefined,
-      subscriber_attributes: undefined,
-      type: "EXPIRATION",
-    }),
+    laterBareRevenueCatEvent(initial, now + 2_000, { type: "EXPIRATION" }),
   );
 
   expect(

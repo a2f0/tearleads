@@ -17,6 +17,7 @@ import { createOrganizationRequestBody } from "../api";
 import { getDefaultOrganizationId } from "../principalPolicy";
 import { registerUser } from "../registerUser";
 import {
+  laterRevenueCatEvent,
   nativePlayEvent,
   readOrganizationBilling,
   revenuecatPurchaseEvent,
@@ -136,6 +137,19 @@ export function buildNativeWebhookEvent(input: {
   );
 }
 
+export function laterBareRevenueCatEvent(
+  initial: RevenueCatWebhookEvent,
+  at: number,
+  overrides: Partial<RevenueCatWebhookEvent>,
+): RevenueCatWebhookEvent {
+  return laterRevenueCatEvent(initial, at, {
+    expiration_at_ms: undefined,
+    purchased_at_ms: undefined,
+    subscriber_attributes: undefined,
+    ...overrides,
+  });
+}
+
 export async function readRevenueCatEventOutcome(
   eventId: string,
 ): Promise<string | undefined> {
@@ -166,20 +180,11 @@ export async function expectRevenueCatErrorAlert(
   event: RevenueCatWebhookEvent,
   expectedOutcome: RevenueCatWebhookOutcome,
   expectedErrorMessage: string,
-  options?: {
-    readonly deps?: Parameters<typeof runRevenueCatWebhookWorkflow>[3];
-    readonly now?: Date;
-  },
 ): Promise<void> {
   await withMutedConsoleError(async (errorSpy) => {
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        event,
-        options?.now,
-        options?.deps,
-      ),
-    ).toEqual(expectedOutcome);
+    expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual(
+      expectedOutcome,
+    );
     expect(errorSpy).toHaveBeenCalledWith(expectedErrorMessage);
   });
 }

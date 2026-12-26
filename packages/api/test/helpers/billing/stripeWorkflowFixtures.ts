@@ -80,14 +80,13 @@ export function claimNativeSubscription(
     ClaimNativeSubscriptionInput,
     "db" | "requireSessionAccess" | "sourceId"
   > & {
-    readonly requireSessionAccess?: boolean;
     readonly sourceId?: string;
   },
 ) {
   return runClaimNativeSubscriptionWorkflow({
     ...input,
     db,
-    requireSessionAccess: input.requireSessionAccess ?? false,
+    requireSessionAccess: false,
     sourceId: input.sourceId ?? crypto.randomUUID(),
   });
 }
