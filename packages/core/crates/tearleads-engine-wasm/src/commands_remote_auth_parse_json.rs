@@ -46,14 +46,16 @@ fn parse_device_field_update(
     params: &Value,
     update: DeviceFieldUpdate,
 ) -> Result<AuthWorkflowSpec, (&'static str, String)> {
-    Ok(AuthWorkflowSpec::UpdateDeviceField {
-        user_id: req_str(params, "userId")?.to_owned(),
-        root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-        root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-        actor: parse_device_actor(params)?,
-        target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
-        update,
-    })
+    Ok(AuthWorkflowSpec::UpdateDeviceField(Box::new(
+        crate::commands_remote_auth_parse::UpdateDeviceFieldSpec {
+            user_id: req_str(params, "userId")?.to_owned(),
+            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
+            actor: parse_device_actor(params)?,
+            target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
+            update,
+        },
+    )))
 }
 
 fn parse_two_factor_method(params: &Value) -> Result<TwoFactorMethod, (&'static str, String)> {
@@ -87,36 +89,44 @@ pub(crate) fn parse_auth_workflow_spec(
         "recoverWithSeedPhrase" => {
             crate::commands_remote_auth_login::parse_recover_seed_phrase_spec(params)
         }
-        "register" => Ok(AuthWorkflowSpec::Register {
-            root_keys: parse_root_keys(params)?,
-            accepted_legal_terms_version: req_str(params, "acceptedLegalTermsVersion")?.to_owned(),
-            user_id: opt_str(params, "userId")?.map(str::to_owned),
-            root_container_id: opt_str(params, "rootContainerId")?.map(str::to_owned),
-            device_label: opt_str(params, "deviceLabel")?.map(str::to_owned),
-            device_descriptor: parse_descriptor(params, "deviceDescriptor")?,
-            organization_profile_name: opt_str(params, "organizationProfileName")?
-                .map(str::to_owned),
-            roster_profile_nickname: opt_str(params, "rosterProfileNickname")?.map(str::to_owned),
-            system_containers: parse_system_containers(params)?,
-        }),
-        "enrollDevice" => Ok(AuthWorkflowSpec::EnrollDevice {
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_keys: parse_root_keys(params)?,
-            label: opt_str(params, "label")?.map(str::to_owned),
-            descriptor: parse_descriptor(params, "descriptor")?,
-            from_retry: false,
-        }),
-        "listDevices" => Ok(AuthWorkflowSpec::ListDevices {
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            unwrap_secret_key: params
-                .get("unwrapSecretKeyBase64")
-                .filter(|v| !v.is_null())
-                .map(|_| req_b64_secret(params, "unwrapSecretKeyBase64"))
-                .transpose()?,
-            current_device_id: opt_str(params, "currentDeviceId")?.map(str::to_owned),
-        }),
+        "register" => Ok(AuthWorkflowSpec::Register(Box::new(
+            crate::commands_remote_auth_parse::RegisterSpec {
+                root_keys: parse_root_keys(params)?,
+                accepted_legal_terms_version: req_str(params, "acceptedLegalTermsVersion")?
+                    .to_owned(),
+                user_id: opt_str(params, "userId")?.map(str::to_owned),
+                root_container_id: opt_str(params, "rootContainerId")?.map(str::to_owned),
+                device_label: opt_str(params, "deviceLabel")?.map(str::to_owned),
+                device_descriptor: parse_descriptor(params, "deviceDescriptor")?,
+                organization_profile_name: opt_str(params, "organizationProfileName")?
+                    .map(str::to_owned),
+                roster_profile_nickname: opt_str(params, "rosterProfileNickname")?
+                    .map(str::to_owned),
+                system_containers: parse_system_containers(params)?,
+            },
+        ))),
+        "enrollDevice" => Ok(AuthWorkflowSpec::EnrollDevice(Box::new(
+            crate::commands_remote_auth_parse::EnrollDeviceSpec {
+                user_id: req_str(params, "userId")?.to_owned(),
+                root_keys: parse_root_keys(params)?,
+                label: opt_str(params, "label")?.map(str::to_owned),
+                descriptor: parse_descriptor(params, "descriptor")?,
+                from_retry: false,
+            },
+        ))),
+        "listDevices" => Ok(AuthWorkflowSpec::ListDevices(Box::new(
+            crate::commands_remote_auth_parse::ListDevicesSpec {
+                user_id: req_str(params, "userId")?.to_owned(),
+                root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+                root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
+                unwrap_secret_key: params
+                    .get("unwrapSecretKeyBase64")
+                    .filter(|v| !v.is_null())
+                    .map(|_| req_b64_secret(params, "unwrapSecretKeyBase64"))
+                    .transpose()?,
+                current_device_id: opt_str(params, "currentDeviceId")?.map(str::to_owned),
+            },
+        ))),
         "renameDevice" => parse_device_field_update(
             params,
             DeviceFieldUpdate::Label(opt_str(params, "newLabel")?.map(str::to_owned)),
@@ -133,14 +143,16 @@ pub(crate) fn parse_auth_workflow_spec(
                 DeviceFieldUpdate::Descriptor(parse_descriptor(params, "descriptor")?),
             )
         }
-        "removeDevice" => Ok(AuthWorkflowSpec::RemoveDevice {
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            actor: parse_device_actor(params)?,
-            target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
-            organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
-        }),
+        "removeDevice" => Ok(AuthWorkflowSpec::RemoveDevice(Box::new(
+            crate::commands_remote_auth_parse::RemoveDeviceSpec {
+                user_id: req_str(params, "userId")?.to_owned(),
+                root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+                root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
+                actor: parse_device_actor(params)?,
+                target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
+                organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
+            },
+        ))),
         op @ ("twoFactorStatus"
         | "twoFactorSetup"
         | "twoFactorEnable"
@@ -166,13 +178,15 @@ fn parse_two_factor_or_session_spec(
             root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
             root_signing_secret_key: req_b64_secret(params, "rootSigningSecretKeyBase64")?,
         }),
-        "twoFactorEnable" => Ok(AuthWorkflowSpec::TwoFactorEnable {
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_signing_secret_key: req_b64_secret(params, "rootSigningSecretKeyBase64")?,
-            setup_challenge: req_str(params, "setupChallenge")?.to_owned(),
-            totp_code: Zeroizing::new(req_str(params, "totpCode")?.to_owned()),
-            remember_device: opt_bool(params, "rememberDevice", false)?,
-        }),
+        "twoFactorEnable" => Ok(AuthWorkflowSpec::TwoFactorEnable(Box::new(
+            crate::commands_remote_auth_parse::TwoFactorEnableSpec {
+                root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+                root_signing_secret_key: req_b64_secret(params, "rootSigningSecretKeyBase64")?,
+                setup_challenge: req_str(params, "setupChallenge")?.to_owned(),
+                totp_code: Zeroizing::new(req_str(params, "totpCode")?.to_owned()),
+                remember_device: opt_bool(params, "rememberDevice", false)?,
+            },
+        ))),
         "twoFactorDisable" => Ok(AuthWorkflowSpec::TwoFactorDisable {
             code: Zeroizing::new(req_str(params, "code")?.to_owned()),
             method: parse_two_factor_method(params)?,

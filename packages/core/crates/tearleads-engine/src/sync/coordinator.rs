@@ -116,10 +116,10 @@ impl SyncEngine {
     pub fn set_session(&mut self, next: SessionContext) -> Result<(), SyncError> {
         self.ensure_active()?;
         if next.user_id != self.config.user_id {
-            return Err(SyncError::SessionActorChanged {
-                expected_user_id: self.config.user_id.clone(),
-                actual_user_id: next.user_id,
-            });
+            return Err(SyncError::session_actor_changed(
+                self.config.user_id.clone(),
+                next.user_id,
+            ));
         }
         self.attempted_fenced_root_fallbacks.clear();
         if let Some(cur) = self.session.as_mut() {

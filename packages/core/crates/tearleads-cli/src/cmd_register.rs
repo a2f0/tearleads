@@ -201,10 +201,7 @@ pub(crate) fn probe_existing_account<K: KeychainBackend, F: HttpPortFactory, I: 
 }
 
 pub(crate) const fn is_unknown_account_error(err: &CliError) -> bool {
-    matches!(
-        err,
-        CliError::Sync(SyncError::HttpStatus { status: 404, .. })
-    )
+    matches!(err, CliError::Sync(SyncError::HttpStatus(http)) if http.status == 404)
 }
 
 pub(crate) fn verify_authenticated_account(

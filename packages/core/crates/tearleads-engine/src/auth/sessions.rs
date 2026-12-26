@@ -117,7 +117,7 @@ where
     let path = format!("/auth/sessions/{session_id}");
     match client.delete_json(&path, true) {
         Ok(_) => Ok(true),
-        Err(SyncError::HttpStatus { status: 404, .. }) => Ok(false),
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => Ok(false),
         Err(err) => Err(err),
     }
 }

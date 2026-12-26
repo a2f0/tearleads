@@ -92,8 +92,8 @@ fn assert_forbidden<T: std::fmt::Debug>(res: &Result<T, SyncError>) {
     assert!(
         matches!(
             res,
-            Err(SyncError::HttpStatus { status: 403, code: Some(c), .. })
-            if c == "root_access_required"
+            Err(SyncError::HttpStatus(http))
+                if http.status == 403 && http.code.as_deref() == Some("root_access_required")
         ),
         "expected 403 root_access_required, got {res:?}"
     );

@@ -258,14 +258,13 @@ impl ProjectionTarget {
                 | SyncError::Protocol(_)
                 | SyncError::Core(_)
                 | SyncError::Repo(
-                    RepoError::RollbackDetected { .. }
-                        | RepoError::EquivocationDetected { .. }
-                        | RepoError::OwnershipMismatch { .. }
+                    RepoError::RollbackDetected(_)
+                        | RepoError::EquivocationDetected(_)
+                        | RepoError::OwnershipMismatch(_)
                 )
-                | SyncError::HttpStatus {
-                    status: 403 | 404,
-                    ..
-                }
+        ) || matches!(
+            refusal,
+            SyncError::HttpStatus(http) if matches!(http.status, 403 | 404)
         );
         let alone = match self {
             _ if !is_of_answer => return false,

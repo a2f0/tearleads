@@ -268,7 +268,7 @@ where
             )?;
             Ok(document_id)
         }
-        Err(SyncError::HttpStatus { status: 409, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 409 => {
             let fallback_ctr =
                 projection_leaf_container_id(container_projection).unwrap_or(root_id);
             let title_prefix = text.lines().next().unwrap_or("");
@@ -292,7 +292,7 @@ where
             )?;
             Ok(document_id)
         }
-        Err(SyncError::HttpStatus { status: 410, .. }) => Ok(document_id),
+        Err(SyncError::HttpStatus(http)) if http.status == 410 => Ok(document_id),
         Err(err) => Err(SeedError::Sync(err)),
     }
 }

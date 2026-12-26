@@ -350,11 +350,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                     .get("progressToken")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                return Err(SyncError::PreparationExhausted {
-                    attempts: attempt,
+                return Err(SyncError::preparation_exhausted(
+                    attempt,
                     progress_token,
-                    retry_after_ms: Some(delay_ms),
-                });
+                    Some(delay_ms),
+                ));
             }
             if prep_state.saw_preparation() && resp.status == 503 {
                 let err = classify_http_error(&resp);
@@ -414,11 +414,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                         .as_mut()
                         .filter(|_| attempt < self.max_preparation_attempts)
                     else {
-                        return Err(SyncError::PreparationExhausted {
-                            attempts: attempt,
+                        return Err(SyncError::preparation_exhausted(
+                            attempt,
                             progress_token,
-                            retry_after_ms: Some(delay_ms),
-                        });
+                            Some(delay_ms),
+                        ));
                     };
                     wait_hook(delay_ms);
                     prep_state = PrepAttemptState::AfterPreparation {

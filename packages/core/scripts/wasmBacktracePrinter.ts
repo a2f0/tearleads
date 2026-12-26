@@ -36,7 +36,7 @@ const EMPTY_BODY = withLength(new Uint8Array([0x00, 0x00, 0x0b]));
  * `core`, which others then call as well.
  */
 const PRINTS_FRAMES =
-  /^<?&?(rustc_demangle::|std::backtrace_rs::print::BacktraceFrameFmt>::)/;
+  /^<?&?(rustc_demangle::|std::backtrace_rs::print::BacktraceFrameFmt>::|std::backtrace_rs::symbolize::SymbolName as core::fmt::Display>::fmt$|std::sys::backtrace::output_filename$)/;
 /** What would find the frames, were there an implementation for WebAssembly. */
 const WALKS_THE_STACK = /^<?std::backtrace_rs::backtrace::(?!noop\b)/;
 

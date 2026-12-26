@@ -84,11 +84,11 @@ impl ReadFolderAccessStepMachine {
         match self.fetch.step(deps, incoming, &mut self.warmed_users) {
             Ok(SyncStepProgress::Done(folder)) => Ok(SyncStepProgress::Done(show_access(&folder))),
             // The query itself was answered, so this is what it says of the folder.
-            Err(SyncError::HttpStatus {
-                status: 403 | 404, ..
-            }) if is_answered => Ok(SyncStepProgress::Done(
-                crate::json_obj! { "status": "unavailable" },
-            )),
+            Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) && is_answered => {
+                Ok(SyncStepProgress::Done(
+                    crate::json_obj! { "status": "unavailable" },
+                ))
+            }
             next => next,
         }
     }

@@ -179,10 +179,7 @@ pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
         "org_observed_identity:{}/{organization_id}/{}",
         pin.identity_trust_domain, pin.user_id
     );
-    let equiv = |detail: String| RepoError::EquivocationDetected {
-        scope: scope.clone(),
-        detail,
-    };
+    let equiv = |detail: String| RepoError::equivocation_detected(scope.clone(), detail);
     run_in_savepoint(storage, "upsert_org_identity_pin", |tx| {
         if let Some(global) =
             get_trusted_user_identity_pin(tx, &pin.identity_trust_domain, &pin.user_id)?

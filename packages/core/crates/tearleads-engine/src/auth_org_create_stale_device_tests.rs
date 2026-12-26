@@ -380,7 +380,7 @@ fn a_key_that_the_server_calls_stale_is_read_again_once() {
     devices.server.created.clear();
     devices.server.answers = vec![stale_epoch(), stale_epoch(), stale_epoch()];
     let err = devices.create_organization().unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 409, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 409));
     assert_eq!(devices.server.created.len(), 2);
 }
 

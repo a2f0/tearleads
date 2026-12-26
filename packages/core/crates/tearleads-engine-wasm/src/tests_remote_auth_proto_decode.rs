@@ -129,39 +129,32 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
         Some(&open),
     )
     .unwrap();
-    let AuthWorkflowSpec::Login {
-        offer,
-        challenge_hex,
-        two_factor,
-        two_factor_device_token,
-        install_session,
-        ..
-    } = login_explicit
-    else {
+    let AuthWorkflowSpec::Login(login) = login_explicit else {
         panic!("expected Login");
     };
-    assert_eq!(offer.user_id.as_deref(), Some("u-explicit"));
-    assert!(!offer.add_device && !offer.sign_in_only);
-    let kept = offer
+    assert_eq!(login.offer.user_id.as_deref(), Some("u-explicit"));
+    assert!(!login.offer.add_device && !login.offer.sign_in_only);
+    let kept = login
+        .offer
         .root_keys
         .expect("root keys resolved from open identity");
     assert_eq!(kept.signing_public_key, open.keys().signing_public_key);
     assert_eq!(*kept.signing_secret_key, *open.keys().signing_secret_key);
     assert_eq!(kept.recovery_public_key, open.keys().recovery_public_key);
     assert_eq!(*kept.recovery_secret_key, *open.keys().recovery_secret_key);
-    let described = offer.descriptor.expect("descriptor preserved");
+    let described = login.offer.descriptor.expect("descriptor preserved");
     assert_eq!(described.os.as_deref(), Some("macOS 15"));
-    assert_eq!(challenge_hex.as_deref(), Some("deadbeef"));
-    let tf_decoded = two_factor.expect("two_factor preserved");
+    assert_eq!(login.challenge_hex.as_deref(), Some("deadbeef"));
+    let tf_decoded = login.two_factor.expect("two_factor preserved");
     assert_eq!(tf_decoded.code.as_str(), "654321");
     assert_eq!(tf_decoded.method, TwoFactorMethod::RecoveryCode);
     assert!(tf_decoded.remember_device);
     assert!(tf_decoded.single_use_device_token);
     assert_eq!(
-        two_factor_device_token.as_deref().map(String::as_str),
+        login.two_factor_device_token.as_deref().map(String::as_str),
         Some("tf-dev-tok")
     );
-    assert_eq!(install_session, Some(false));
+    assert_eq!(login.install_session, Some(false));
 
     let login_offered = decode_remote_auth_workflow_request(
         &req_with(RemoteAuthWorkflowOperation::Login, |r| {
@@ -173,18 +166,13 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
         None,
     )
     .unwrap();
-    let AuthWorkflowSpec::Login {
-        offer,
-        install_session,
-        ..
-    } = login_offered
-    else {
+    let AuthWorkflowSpec::Login(offered) = login_offered else {
         panic!("expected Login");
     };
-    assert!(offer.add_device && offer.sign_in_only);
-    assert_eq!(offer.root_fingerprint.as_deref(), Some("fp-root"));
-    assert!(offer.root_keys.is_none());
-    assert_eq!(install_session, Some(true));
+    assert!(offered.offer.add_device && offered.offer.sign_in_only);
+    assert_eq!(offered.offer.root_fingerprint.as_deref(), Some("fp-root"));
+    assert!(offered.offer.root_keys.is_none());
+    assert_eq!(offered.install_session, Some(true));
 }
 
 #[test]
@@ -204,39 +192,29 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
         None,
     )
     .unwrap();
-    let AuthWorkflowSpec::RecoverWithSeedPhrase {
-        seed_phrase,
-        label,
-        descriptor,
-        remove_other_devices,
-        two_factor,
-        two_factor_device_token,
-        expected_root_fingerprint,
-        install_session,
-    } = recovery
-    else {
+    let AuthWorkflowSpec::RecoverWithSeedPhrase(rec) = recovery else {
         panic!("expected RecoverWithSeedPhrase");
     };
-    assert_eq!(seed_phrase.as_str(), "abandon ability able");
-    assert_eq!(label.as_deref(), Some("Recovered Mac"));
+    assert_eq!(rec.seed_phrase.as_str(), "abandon ability able");
+    assert_eq!(rec.label.as_deref(), Some("Recovered Mac"));
     assert_eq!(
-        descriptor,
+        rec.descriptor,
         Some(UserDeviceDescriptor {
             platform: UserDevicePlatform::Desktop,
             os: Some("macOS 15".to_owned()),
         })
     );
-    assert!(remove_other_devices);
+    assert!(rec.remove_other_devices);
     assert_eq!(
-        expected_root_fingerprint.as_deref(),
+        rec.expected_root_fingerprint.as_deref(),
         Some("fp-expected-root")
     );
-    assert_eq!(two_factor.unwrap().code.as_str(), "654321");
+    assert_eq!(rec.two_factor.unwrap().code.as_str(), "654321");
     assert_eq!(
-        two_factor_device_token.as_deref().map(String::as_str),
+        rec.two_factor_device_token.as_deref().map(String::as_str),
         Some("rec-tf-tok")
     );
-    assert_eq!(install_session, Some(false));
+    assert_eq!(rec.install_session, Some(false));
 
     let pairing_id = "0123456789abcdef0123456789abcdef";
     let handoff_json = build_valid_pairing_handoff_json(pairing_id);
@@ -249,18 +227,13 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
         None,
     )
     .unwrap();
-    let AuthWorkflowSpec::FinishDevicePairing {
-        pairing_id: decoded_pid,
-        handoff,
-        two_factor,
-        two_factor_device_token,
-        install_session,
-    } = finish
-    else {
+    let AuthWorkflowSpec::FinishDevicePairing(fin) = finish else {
         panic!("expected FinishDevicePairing");
     };
-    assert_eq!(decoded_pid, pairing_id);
-    let imported = handoff.expect("cryptographically verified handoff decoded");
+    assert_eq!(fin.pairing_id, pairing_id);
+    let imported = fin
+        .handoff
+        .expect("cryptographically verified handoff decoded");
     assert_eq!(imported.pairing_id, pairing_id);
     assert_eq!(
         imported.device_keys.device_id,
@@ -270,12 +243,15 @@ fn typed_decoder_preserves_recovery_and_verified_pairing_handoff_fields() {
         imported.state,
         InitiatorPairingState::Approved(ref ap) if ap.user_id == "11111111-1111-4111-8111-111111111111"
     ));
-    assert_eq!(two_factor.unwrap().method, TwoFactorMethod::RecoveryCode);
     assert_eq!(
-        two_factor_device_token.as_deref().map(String::as_str),
+        fin.two_factor.unwrap().method,
+        TwoFactorMethod::RecoveryCode
+    );
+    assert_eq!(
+        fin.two_factor_device_token.as_deref().map(String::as_str),
         Some("pair-tf-tok")
     );
-    assert_eq!(install_session, Some(false));
+    assert_eq!(fin.install_session, Some(false));
 }
 
 #[test]
@@ -303,40 +279,29 @@ fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
         Some(&open),
     )
     .unwrap();
-    let AuthWorkflowSpec::Register {
-        root_keys,
-        accepted_legal_terms_version,
-        user_id,
-        root_container_id,
-        device_label,
-        device_descriptor,
-        organization_profile_name,
-        roster_profile_nickname,
-        system_containers,
-    } = reg
-    else {
+    let AuthWorkflowSpec::Register(reg) = reg else {
         panic!("expected Register");
     };
-    assert_eq!(root_keys.signing_public_key, vec![1; 4]);
-    assert_eq!(*root_keys.signing_secret_key, vec![2; 4]);
-    assert_eq!(root_keys.recovery_public_key, vec![3; 4]);
-    assert_eq!(*root_keys.recovery_secret_key, vec![4; 4]);
-    assert_eq!(accepted_legal_terms_version, "2026-06");
-    assert_eq!(user_id.as_deref(), Some("u-reg"));
-    assert_eq!(root_container_id.as_deref(), Some("rc-1"));
-    assert_eq!(device_label.as_deref(), Some("Laptop"));
+    assert_eq!(reg.root_keys.signing_public_key, vec![1; 4]);
+    assert_eq!(*reg.root_keys.signing_secret_key, vec![2; 4]);
+    assert_eq!(reg.root_keys.recovery_public_key, vec![3; 4]);
+    assert_eq!(*reg.root_keys.recovery_secret_key, vec![4; 4]);
+    assert_eq!(reg.accepted_legal_terms_version, "2026-06");
+    assert_eq!(reg.user_id.as_deref(), Some("u-reg"));
+    assert_eq!(reg.root_container_id.as_deref(), Some("rc-1"));
+    assert_eq!(reg.device_label.as_deref(), Some("Laptop"));
     assert_eq!(
-        device_descriptor,
+        reg.device_descriptor,
         Some(UserDeviceDescriptor {
             platform: UserDevicePlatform::Cli,
             os: None,
         })
     );
-    assert_eq!(organization_profile_name.as_deref(), Some("Personal"));
-    assert_eq!(roster_profile_nickname.as_deref(), Some("Alice"));
-    assert_eq!(system_containers.len(), 1);
-    assert_eq!(system_containers[0].slot_namespace, "contacts");
-    assert_eq!(system_containers[0].icon.as_deref(), Some("users"));
+    assert_eq!(reg.organization_profile_name.as_deref(), Some("Personal"));
+    assert_eq!(reg.roster_profile_nickname.as_deref(), Some("Alice"));
+    assert_eq!(reg.system_containers.len(), 1);
+    assert_eq!(reg.system_containers[0].slot_namespace, "contacts");
+    assert_eq!(reg.system_containers[0].icon.as_deref(), Some("users"));
 }
 
 #[test]
@@ -354,24 +319,20 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
         Some(&open),
     )
     .unwrap();
-    let AuthWorkflowSpec::ListDevices {
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        unwrap_secret_key,
-        current_device_id,
-    } = list
-    else {
+    let AuthWorkflowSpec::ListDevices(list) = list else {
         panic!("expected ListDevices");
     };
-    assert_eq!(user_id, "u-list");
-    assert_eq!(root_signing_public_key, open.keys().signing_public_key);
-    assert_eq!(root_recovery_public_key, open.keys().recovery_public_key);
+    assert_eq!(list.user_id, "u-list");
+    assert_eq!(list.root_signing_public_key, open.keys().signing_public_key);
     assert_eq!(
-        unwrap_secret_key.as_deref().map(Vec::as_slice),
+        list.root_recovery_public_key,
+        open.keys().recovery_public_key
+    );
+    assert_eq!(
+        list.unwrap_secret_key.as_deref().map(Vec::as_slice),
         Some(open.keys().recovery_secret_key.as_slice())
     );
-    assert_eq!(current_device_id.as_deref(), Some("dev-cur"));
+    assert_eq!(list.current_device_id.as_deref(), Some("dev-cur"));
 
     let approve_root = decode_remote_auth_workflow_request(
         &req_with(RemoteAuthWorkflowOperation::ApproveDevicePairing, |r| {
@@ -389,11 +350,9 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
     .unwrap();
     assert!(matches!(
         approve_root,
-        AuthWorkflowSpec::ApproveDevicePairing {
-            actor: OwnedDeviceActor::Root(_),
-            label: Some(ref lbl),
-            ..
-        } if lbl == "New Tablet"
+        AuthWorkflowSpec::ApproveDevicePairing(ref approve)
+            if matches!(approve.actor, OwnedDeviceActor::Root(_))
+                && approve.label.as_deref() == Some("New Tablet")
     ));
 
     let remove_with_org = decode_remote_auth_workflow_request(
@@ -410,10 +369,8 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
     .unwrap();
     assert!(matches!(
         remove_with_org,
-        AuthWorkflowSpec::RemoveDevice {
-            organization_id: Some(ref org_id),
-            ..
-        } if org_id == "org-personal"
+        AuthWorkflowSpec::RemoveDevice(ref remove)
+            if remove.organization_id.as_deref() == Some("org-personal")
     ));
 }
 

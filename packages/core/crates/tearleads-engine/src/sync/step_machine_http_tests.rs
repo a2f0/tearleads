@@ -183,11 +183,8 @@ fn blocking_step_runner_preserves_ambiguous_503_and_prep_exhausted_attempts() {
     assert!(
         matches!(
             err2,
-            SyncError::PreparationExhausted {
-                attempts: 3,
-                progress_token: Some(ref tok),
-                ..
-            } if tok == "tok-prep"
+            SyncError::PreparationExhausted(ref ex)
+                if ex.attempts == 3 && ex.progress_token.as_deref() == Some("tok-prep")
         ),
         "expected PreparationExhausted with attempts=3, got {err2:?}"
     );
@@ -328,11 +325,8 @@ fn ranged_blob_download_assembles_chunks_and_enforces_unranged_limit() {
         .expect("oversized unranged Api blob must fail");
     assert!(matches!(
         err,
-        SyncError::BlobExceedsHydrationLimit {
-            byte_length: 2500,
-            limit_bytes: 1024,
-            ..
-        }
+        SyncError::BlobExceedsHydrationLimit(lim)
+            if lim.byte_length == 2500 && lim.limit_bytes == 1024
     ));
 
     // 4) SignedUrl > MAX_HYDRATE_BLOB_BYTES fails terminally BEFORE any HTTP request.
@@ -350,10 +344,7 @@ fn ranged_blob_download_assembles_chunks_and_enforces_unranged_limit() {
         .expect("blob over MAX_HYDRATE_BLOB_BYTES must fail");
     assert!(matches!(
         huge_err,
-        SyncError::BlobExceedsHydrationLimit {
-            limit_bytes: MAX_HYDRATE_BLOB_BYTES,
-            ..
-        }
+        SyncError::BlobExceedsHydrationLimit(lim) if lim.limit_bytes == MAX_HYDRATE_BLOB_BYTES
     ));
 
     // 5) Default (native/CLI) limits leave max_download_bytes unbounded and start ranged GET.

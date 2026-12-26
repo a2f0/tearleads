@@ -107,21 +107,21 @@ fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
     assert_eq!(query.cursor.as_deref(), Some("c-1"));
     assert_eq!(query.limit, Some(25));
 
-    let OrgWorkflowSpec::PolicyJournalRecover {
-        scope,
-        signing_public_key,
-        read_model_cursor,
-    } = decode_spec(&org_req(
+    let OrgWorkflowSpec::PolicyJournalRecover(recover) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::PolicyJournalRecover,
         |r| {
             r.scope = Some(sample_scope());
             r.signing_public_key = Some(vec![9; 4]);
             r.read_model_cursor = Some("cur-1".to_owned());
         },
-    ))
-    else {
+    )) else {
         panic!("expected PolicyJournalRecover");
     };
+    let crate::commands_remote_org_local::PolicyJournalRecoverSpec {
+        scope,
+        signing_public_key,
+        read_model_cursor,
+    } = *recover;
     assert_eq!(scope.organization_id, "org-1");
     assert_eq!(signing_public_key, vec![9; 4]);
     assert_eq!(read_model_cursor.as_deref(), Some("cur-1"));
@@ -188,7 +188,10 @@ fn org_decoder_preserves_finalize_and_provision_modes() {
             name: "Contacts".to_owned(),
             icon: Some("users".to_owned()),
         });
-    let OrgWorkflowSpec::ProvisionOrganization {
+    let OrgWorkflowSpec::ProvisionOrganization(prov) = decode_spec(&prov_req) else {
+        panic!("expected ProvisionOrganization");
+    };
+    let crate::commands_remote_org_local::ProvisionOrganizationSpec {
         user_id,
         organization_profile_name,
         roster_profile_nickname,
@@ -196,10 +199,7 @@ fn org_decoder_preserves_finalize_and_provision_modes() {
         replaces_organization_id,
         #[cfg(feature = "billing")]
         native_subscription_restore,
-    } = decode_spec(&prov_req)
-    else {
-        panic!("expected ProvisionOrganization");
-    };
+    } = *prov;
     assert_eq!(user_id, "u-1");
     assert_eq!(organization_profile_name.as_deref(), Some("Work"));
     assert_eq!(roster_profile_nickname.as_deref(), Some("Alice"));
@@ -212,19 +212,19 @@ fn org_decoder_preserves_finalize_and_provision_modes() {
 
 #[test]
 fn org_decoder_preserves_all_leave_and_profile_modes() {
-    let OrgWorkflowSpec::LeaveOrganization {
-        organization_id,
-        payload,
-    } = decode_spec(&org_req(
+    let OrgWorkflowSpec::LeaveOrganization(leave) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::LeaveOrganization,
         |r| {
             r.organization_id = Some("org-1".to_owned());
             r.withdraw = true;
         },
-    ))
-    else {
+    )) else {
         panic!("expected LeaveOrganization withdraw");
     };
+    let crate::commands_remote_org_local::LeaveOrganizationSpec {
+        organization_id,
+        payload,
+    } = *leave;
     assert_eq!(organization_id, "org-1");
     assert!(matches!(payload, LeaveOrgPayload::Withdraw));
 
@@ -238,9 +238,10 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
     else {
         panic!("expected OrgWorkflowSpec");
     };
-    let OrgWorkflowSpec::LeaveOrganization { payload, .. } = *leave_sign_spec else {
+    let OrgWorkflowSpec::LeaveOrganization(leave_sign) = *leave_sign_spec else {
         panic!("expected LeaveOrganization sign");
     };
+    let payload = leave_sign.payload;
     assert!(matches!(
         payload,
         LeaveOrgPayload::Sign { ref signer }
@@ -310,16 +311,7 @@ fn org_decoder_preserves_all_leave_and_profile_modes() {
 
 #[test]
 fn org_decoder_preserves_verified_user_fields() {
-    let OrgWorkflowSpec::ImportVerifiedUser {
-        organization_id,
-        user_id,
-        provenance,
-        expected_signing_key_fingerprint,
-        expected_encapsulation_key_fingerprint,
-        expected_bundle_fingerprint,
-        use_cached_pin,
-        pin_only,
-    } = decode_spec(&org_req(
+    let OrgWorkflowSpec::ImportVerifiedUser(import) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::ImportVerifiedUser,
         |r| {
             r.organization_id = Some("org-1".to_owned());
@@ -331,10 +323,19 @@ fn org_decoder_preserves_verified_user_fields() {
             r.use_cached_pin = true;
             r.pin_only = true;
         },
-    ))
-    else {
+    )) else {
         panic!("expected ImportVerifiedUser");
     };
+    let crate::commands_remote_org_local::ImportVerifiedUserSpec {
+        organization_id,
+        user_id,
+        provenance,
+        expected_signing_key_fingerprint,
+        expected_encapsulation_key_fingerprint,
+        expected_bundle_fingerprint,
+        use_cached_pin,
+        pin_only,
+    } = *import;
     assert_eq!(organization_id.as_deref(), Some("org-1"));
     assert_eq!(
         (user_id.as_str(), provenance, use_cached_pin, pin_only),

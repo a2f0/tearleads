@@ -67,13 +67,7 @@ fn boom_at(at_ms: u64) -> (String, String) {
 }
 
 fn busy() -> SyncError {
-    SyncError::HttpStatus {
-        status: 503,
-        code: None,
-        message: "busy".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    }
+    SyncError::http_status(503, None, "busy".to_owned(), None, None)
 }
 
 impl Device {
@@ -429,9 +423,9 @@ fn last_tries_of_a_name_and_a_file(
         retained_recovery_folder_ids: Vec::new(),
         total_count: 2,
         held_places: Vec::new(),
-        intent_organization_ids: std::collections::HashMap::new(),
-        intent_last_tries: std::collections::HashMap::new(),
-        intent_leavers: std::collections::HashMap::new(),
+        intent_organization_ids: tearleads_core::canonical::StringMap::new(),
+        intent_last_tries: tearleads_core::canonical::StringMap::new(),
+        intent_leavers: tearleads_core::canonical::StringMap::new(),
     };
     sync.name_failed_tries(&mut writes);
     [

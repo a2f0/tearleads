@@ -89,7 +89,7 @@ fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
     };
     assert!(matches!(
         upsert_container(&mut conn, &wrong_org),
-        Err(RepoError::OwnershipMismatch { .. })
+        Err(RepoError::OwnershipMismatch(_))
     ));
     assert_eq!(list_child_containers(&mut conn, "root-1").unwrap().len(), 1);
     assert_eq!(

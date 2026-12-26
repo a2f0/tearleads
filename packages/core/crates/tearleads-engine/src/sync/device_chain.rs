@@ -242,12 +242,7 @@ pub(crate) fn verify_chain_extends_checkpoint(
 ) -> Result<(), SyncError> {
     let scope = device_chain_scope(api_origin, user_id);
     if head_ver_i64 < cp.version {
-        return Err(RepoError::RollbackDetected {
-            scope,
-            stored_version: cp.version,
-            candidate_version: head_ver_i64,
-        }
-        .into());
+        return Err(RepoError::rollback_detected(scope, cp.version, head_ver_i64).into());
     }
     let cp_ver_u64 = u64::try_from(cp.version)
         .map_err(|_| SyncError::protocol("stored device chain checkpoint version < 0"))?;
@@ -256,26 +251,20 @@ pub(crate) fn verify_chain_extends_checkpoint(
             .map_err(|_| SyncError::protocol("checkpoint offset out of usize range"))?;
         let observed = advance_state_hashes.get(offset).map(|h| hex_lower(h));
         if observed.as_deref() != Some(cp.state_hash.as_str()) {
-            return Err(RepoError::EquivocationDetected {
-                scope,
-                detail: format!(
+            return Err(RepoError::equivocation_detected(scope, format!(
                     "verified device chain state at version {} ({observed:?}) forked from stored checkpoint ({})",
                     cp.version, cp.state_hash
-                ),
-            }
+                ))
             .into());
         }
         return Ok(());
     }
     if cp_ver_u64 == start_version {
         if starting_head_hash != Some(cp.state_hash.as_str()) {
-            return Err(RepoError::EquivocationDetected {
-                scope,
-                detail: format!(
+            return Err(RepoError::equivocation_detected(scope, format!(
                     "starting_chain head at version {} ({starting_head_hash:?}) conflicts with stored checkpoint ({})",
                     cp.version, cp.state_hash
-                ),
-            }
+                ))
             .into());
         }
         return Ok(());

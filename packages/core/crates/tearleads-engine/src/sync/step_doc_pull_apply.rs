@@ -38,11 +38,10 @@ impl DrainPullPagesStep {
     ) -> Result<(), SyncError> {
         let resp_val = match decode_step_json_response(raw) {
             Ok(val) => val,
-            Err(SyncError::HttpStatus {
-                status: 409,
-                code: Some(ref code),
-                ..
-            }) if code == "document_sync_state_stale" => {
+            Err(SyncError::HttpStatus(http))
+                if http.status == 409
+                    && http.code.as_deref() == Some("document_sync_state_stale") =>
+            {
                 self.phase = PullPhase::StartFirstPull { stale_attempt: 1 };
                 return Ok(());
             }
@@ -86,12 +85,10 @@ impl DrainPullPagesStep {
                 }));
                 Ok(())
             }
-            Err(SyncError::HttpStatus {
-                status: 409,
-                code: Some(ref code),
-                ..
-            }) if code == "document_sync_state_stale"
-                && stale_attempt < MAX_STATE_STALE_RETRIES =>
+            Err(SyncError::HttpStatus(http))
+                if http.status == 409
+                    && http.code.as_deref() == Some("document_sync_state_stale")
+                    && stale_attempt < MAX_STATE_STALE_RETRIES =>
             {
                 self.phase = PullPhase::RefreshStaleProjection {
                     next_stale_attempt: stale_attempt.saturating_add(1),

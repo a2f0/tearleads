@@ -266,7 +266,7 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
     let err1 = run_pass(&mut db, &mut blobs).unwrap_err();
     assert!(matches!(
         err1,
-        SeedError::Sync(SyncError::HttpStatus { status: 503, .. })
+        SeedError::Sync(SyncError::HttpStatus(http)) if http.status == 503
     ));
     let contacts_id = seed_system_container_id(&[41_u8; 32], "ctr-root", "contacts").unwrap();
     assert!(

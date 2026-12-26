@@ -370,8 +370,9 @@ fn a_link_surfaces_two_factor_required_from_blob_download() {
     assert!(
         matches!(
             &result,
-            Err(SyncError::HttpStatus { status: 403, code: Some(code), .. })
-                if code == "organization_two_factor_required"
+            Err(SyncError::HttpStatus(http))
+                if http.status == 403
+                    && http.code.as_deref() == Some("organization_two_factor_required")
         ),
         "{result:?}"
     );

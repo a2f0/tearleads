@@ -143,10 +143,12 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
                     end_vv.clone()
                 } else {
                     merge_version_vectors(&[&doc_row.snapshot_end_version, &end_vv]).map_err(
-                        |err| RepoError::CorruptRow {
-                            table: "documents",
-                            column: "snapshot_end_version",
-                            detail: err.to_string(),
+                        |err| {
+                            RepoError::corrupt_row(
+                                "documents",
+                                "snapshot_end_version",
+                                err.to_string(),
+                            )
                         },
                     )?
                 };

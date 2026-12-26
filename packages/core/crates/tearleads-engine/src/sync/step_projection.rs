@@ -416,8 +416,7 @@ impl FetchVerifiedProjectionStep {
                 Ok(Some(req))
             }
             Err(err)
-                if !matches!(err, SyncError::HttpStatus { .. })
-                    && self.target.drop_extras(&err) =>
+                if !matches!(err, SyncError::HttpStatus(_)) && self.target.drop_extras(&err) =>
             {
                 Ok(Some(self.start_query_request(deps)?))
             }

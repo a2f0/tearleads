@@ -191,7 +191,7 @@ fn a_held_copy_behind_the_verified_state_is_fetched_again() {
         assert_eq!(opened_by_bob(&sent.writes, &world), 0, "{label}");
         assert!(head.is_none_or(|head| sent.cites(head)), "{label}");
         assert!(
-            matches!(sent.result, Err(SyncError::HttpStatus { status: 500, .. })),
+            matches!(sent.result, Err(SyncError::HttpStatus(ref http)) if http.status == 500),
             "{label}: {:?}",
             sent.result
         );

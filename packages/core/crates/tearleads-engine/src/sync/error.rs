@@ -13,6 +13,15 @@ use super::recipient_checkpoints::Recipient;
 use crate::blobs::BlobError;
 use crate::crdt::EngineCrdtError;
 
+#[path = "error_types.rs"]
+mod error_types;
+#[cfg(feature = "billing")]
+pub use error_types::PaymentRequiredError;
+pub use error_types::{
+    BlobExceedsHydrationLimitError, HttpStatusError, PreparationExhaustedError,
+    SessionActorChangedError, TwoFactorRequiredError,
+};
+
 #[path = "own_device_fault.rs"]
 mod own_device_fault;
 pub use own_device_fault::OwnDeviceFault;
@@ -22,63 +31,28 @@ pub use own_device_fault::OwnDeviceFault;
 #[derive(Debug, Error)]
 pub enum SyncError {
     /// Non-2xx HTTP response carrying structured server error metadata.
-    #[error("HTTP {status} ({code:?}): {message}")]
-    HttpStatus {
-        /// HTTP status code (e.g. `400`, `403`, `404`, `409`, `503`).
-        status: u16,
-        /// Optional machine-readable server error code (`body.code`).
-        code: Option<String>,
-        /// Human-readable server error message (`body.error` or fallback).
-        message: String,
-        /// Optional `Retry-After` hint parsed into milliseconds.
-        retry_after_ms: Option<u64>,
-        /// Parsed JSON error body when present.
-        body: Option<Value>,
-    },
+    #[error(transparent)]
+    HttpStatus(Box<HttpStatusError>),
     /// HTTP `402` billing/payment-required pause for an organization.
     #[cfg(feature = "billing")]
-    #[error("organization payment required: {message}")]
-    PaymentRequired {
-        /// Organization identifier named by the billing error, if present.
-        organization_id: Option<String>,
-        /// Server billing error message.
-        message: String,
-    },
+    #[error(transparent)]
+    PaymentRequired(Box<PaymentRequiredError>),
     /// Authentication requires a two-factor code or is rate-limited (`401`/`429`).
-    #[error("two-factor authentication required ({code}): {message}")]
-    TwoFactorRequired {
-        /// Exact error code (`two_factor_required`, `two_factor_invalid`, `two_factor_locked`).
-        code: String,
-        /// Human-readable message.
-        message: String,
-        /// Optional `Retry-After` lockout duration in milliseconds (for `429 two_factor_locked`).
-        retry_after_ms: Option<u64>,
-    },
+    #[error(transparent)]
+    TwoFactorRequired(Box<TwoFactorRequiredError>),
     /// HTTP `403` `account_suspended` (terminal for this account/session).
     #[error("account suspended: {0}")]
     AccountSuspended(String),
     /// Server remained in `202 principal_history_preparation_pending` past max retries.
-    #[error("principal history preparation did not settle after {attempts} attempts")]
-    PreparationExhausted {
-        /// Total attempts performed.
-        attempts: u32,
-        /// Last `progressToken` returned by the server, if any.
-        progress_token: Option<String>,
-        /// Optional `Retry-After` delay hint in milliseconds from the final `202`.
-        retry_after_ms: Option<u64>,
-    },
+    #[error(transparent)]
+    PreparationExhausted(Box<PreparationExhaustedError>),
     /// Server `503` did NOT prove `principal_history_preparation_unavailable` + `committed: false`.
     /// Preserves the underlying [`SyncError`] (`status`, `code`, `retry_after_ms`, `body`).
     #[error("ambiguous 503 during principal history preparation (rollback unproven): {0}")]
     AmbiguousPreparationOutcome(Box<SyncError>),
     /// Session retry violated `SessionRetryIdentity.tla` by switching actors.
-    #[error("session actor changed from {expected_user_id} to {actual_user_id}")]
-    SessionActorChanged {
-        /// User ID bound to the active session.
-        expected_user_id: String,
-        /// Conflicting user ID returned on retry/renewal.
-        actual_user_id: String,
-    },
+    #[error(transparent)]
+    SessionActorChanged(Box<SessionActorChangedError>),
     /// Cryptographic keying verifier or ML-DSA-87 obligation refused the artifact.
     #[error("keying verification refused ({:?}): {}", .0.kind, .0.message)]
     Keying(KeyingRefusal),
@@ -140,7 +114,7 @@ pub enum SyncError {
     /// holds only an older one of than the folder names. Each comes with the device states
     /// that the verified folder names.
     #[error("the keys of the people {0:?} have to be read first")]
-    PeopleUnread(StringMap<Vec<String>>),
+    PeopleUnread(Box<StringMap<Vec<String>>>),
     /// Somebody replaced their key, and the folder has to get a new one before it is shared
     /// with them again. It could not now but may later, so nothing was shared. A reason that
     /// means more than that is returned by itself.
@@ -182,17 +156,8 @@ pub enum SyncError {
     #[error("the folder is signed in a place that the user has not seen")]
     HeldByPlace,
     /// Attachment blob exceeds the runtime's local hydration limit (terminal for this host).
-    #[error(
-        "attachment blob {blob_id} size {byte_length} exceeds hydration limit {limit_bytes} bytes"
-    )]
-    BlobExceedsHydrationLimit {
-        /// Server blob identifier.
-        blob_id: String,
-        /// Server-reported encrypted byte length.
-        byte_length: u64,
-        /// Enforced limit in bytes.
-        limit_bytes: u64,
-    },
+    #[error(transparent)]
+    BlobExceedsHydrationLimit(Box<BlobExceedsHydrationLimitError>),
     /// `tearleads-core` envelope/PQC/canonicalization error.
     #[error(transparent)]
     Core(#[from] CoreError),
@@ -209,6 +174,9 @@ pub enum SyncError {
     #[error(transparent)]
     Crdt(#[from] EngineCrdtError),
 }
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<SyncError>() <= 24);
 
 impl From<KeyingRefusal> for SyncError {
     fn from(refusal: KeyingRefusal) -> Self {
@@ -230,32 +198,29 @@ impl SyncError {
     /// user-facing refusal code.
     #[must_use]
     pub const fn is_transient_failure(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Self::Port(PortError::Network(_))
-                | Self::PreparationExhausted { .. }
-                | Self::AmbiguousPreparationOutcome(_)
-                | Self::RecipientBehind(_)
-                | Self::PeopleUnread(_)
-                | Self::SignersUnread(_)
-                | Self::MembersChanged
-                | Self::ReadDeferred(_)
-                | Self::ContainerKekRepairRequired { .. }
-                | Self::HttpStatus {
-                    status: 401 | 408 | 429 | 500..=599,
-                    ..
-                }
-        )
+            | Self::PreparationExhausted(_)
+            | Self::AmbiguousPreparationOutcome(_)
+            | Self::RecipientBehind(_)
+            | Self::PeopleUnread(_)
+            | Self::SignersUnread(_)
+            | Self::MembersChanged
+            | Self::ReadDeferred(_)
+            | Self::ContainerKekRepairRequired { .. } => true,
+            Self::HttpStatus(http) => matches!(http.status, 401 | 408 | 429 | 500..=599),
+            _ => false,
+        }
     }
 
     /// Whether the failure says nothing about what was read or sent.
     #[must_use]
     pub(crate) fn is_temporary(&self) -> bool {
         #[cfg(feature = "billing")]
-        if matches!(self, Self::PaymentRequired { .. }) {
+        if matches!(self, Self::PaymentRequired(_)) {
             return true;
         }
-        if matches!(self, Self::Repo(RepoError::FalseGroupPolicy { .. })) {
+        if matches!(self, Self::Repo(RepoError::FalseGroupPolicy(_))) {
             return false;
         }
         self.is_transient_failure()
@@ -264,13 +229,13 @@ impl SyncError {
                 self,
                 Self::Port(_)
                     | Self::Repo(_)
-                    | Self::TwoFactorRequired { .. }
+                    | Self::TwoFactorRequired(_)
                     | Self::AccountSuspended(_)
-                    | Self::SessionActorChanged { .. }
-                    | Self::HttpStatus {
-                        status: 401 | 402 | 409 | 429,
-                        ..
-                    }
+                    | Self::SessionActorChanged(_)
+            )
+            || matches!(
+                self,
+                Self::HttpStatus(http) if matches!(http.status, 401 | 402 | 409 | 429)
             )
     }
 
@@ -282,11 +247,8 @@ impl SyncError {
     pub fn is_not_found_with_code(&self, expected_code: &str) -> bool {
         matches!(
             self,
-            Self::HttpStatus {
-                status: 404,
-                code: Some(code),
-                ..
-            } if code == expected_code
+            Self::HttpStatus(http)
+                if http.status == 404 && http.code.as_deref() == Some(expected_code)
         )
     }
 
@@ -295,11 +257,8 @@ impl SyncError {
     pub fn is_conflict_with_code(&self, expected_code: &str) -> bool {
         matches!(
             self,
-            Self::HttpStatus {
-                status: 409,
-                code: Some(code),
-                ..
-            } if code == expected_code
+            Self::HttpStatus(http)
+                if http.status == 409 && http.code.as_deref() == Some(expected_code)
         )
     }
 
@@ -310,13 +269,15 @@ impl SyncError {
     pub fn proves_preparation_rollback(&self) -> bool {
         matches!(
             self,
-            Self::HttpStatus {
-                status: 503,
-                code: Some(code),
-                body: Some(body),
-                ..
-            } if code == "principal_history_preparation_unavailable"
-                && body.get("committed").and_then(Value::as_bool) == Some(false)
+            Self::HttpStatus(http)
+                if http.status == 503
+                    && http.code.as_deref() == Some("principal_history_preparation_unavailable")
+                    && http
+                        .body
+                        .as_ref()
+                        .and_then(|b| b.get("committed"))
+                        .and_then(Value::as_bool)
+                        == Some(false)
         )
     }
 }
@@ -344,6 +305,12 @@ impl SyncError {
     #[must_use]
     pub fn crypto(msg: &str) -> Self {
         Self::Crypto(msg.to_owned())
+    }
+
+    /// Returns `true` when this error is an HTTP status error with `status`.
+    #[must_use]
+    pub const fn is_http_status(&self, status: u16) -> bool {
+        matches!(self, Self::HttpStatus(http) if http.status == status)
     }
 }
 
@@ -426,10 +393,7 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
             .and_then(|v| v.get("organizationId"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        return SyncError::PaymentRequired {
-            organization_id,
-            message,
-        };
+        return SyncError::payment_required(organization_id, message);
     }
     if resp.status == 403 && code.as_deref() == Some("account_suspended") {
         return SyncError::AccountSuspended(message);
@@ -439,20 +403,10 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
         (401, Some("two_factor_required" | "two_factor_invalid"))
             | (429, Some("two_factor_locked"))
     ) {
-        return SyncError::TwoFactorRequired {
-            code: code.unwrap_or_default(),
-            message,
-            retry_after_ms,
-        };
+        return SyncError::two_factor_required(code.unwrap_or_default(), message, retry_after_ms);
     }
 
-    SyncError::HttpStatus {
-        status: resp.status,
-        code,
-        message,
-        retry_after_ms,
-        body: parsed_body,
-    }
+    SyncError::http_status(resp.status, code, message, retry_after_ms, parsed_body)
 }
 
 #[cfg(test)]

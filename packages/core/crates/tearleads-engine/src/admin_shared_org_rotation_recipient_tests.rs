@@ -122,7 +122,7 @@ fn a_signer_whose_devices_cannot_be_read_now_is_not_refused() {
 
     let err = org.rotate(&mut rng).unwrap_err();
     assert!(
-        matches!(err, SyncError::HttpStatus { status: 503, .. }),
+        matches!(err, SyncError::HttpStatus(ref http) if http.status == 503),
         "{err}"
     );
     assert_eq!(org.rotate_all(&mut rng), [""; 0]);

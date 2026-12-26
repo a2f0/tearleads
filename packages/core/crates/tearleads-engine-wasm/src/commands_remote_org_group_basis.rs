@@ -67,11 +67,7 @@ pub(crate) enum Settled {
 const fn is_unexplained(err: &SyncError) -> bool {
     matches!(
         err,
-        SyncError::HttpStatus {
-            status: 409,
-            code: None,
-            ..
-        }
+        SyncError::HttpStatus(http) if http.status == 409 && http.code.is_none()
     )
 }
 

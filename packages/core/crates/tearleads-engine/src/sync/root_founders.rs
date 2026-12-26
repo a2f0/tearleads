@@ -216,13 +216,13 @@ fn check_new_roots<S: StoragePort + ?Sized>(
             // Not a refusal: a queued change waits, and the user learns why.
             Some(Founder::Unusable(message)) => return Err(SyncError::Protocol(message.clone())),
             Some(Founder::NeedsTwoFactors(message)) => {
-                return Err(SyncError::HttpStatus {
-                    status: 403,
-                    code: Some(NEEDS_TWO_FACTORS.to_owned()),
-                    message: message.clone(),
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(SyncError::http_status(
+                    403,
+                    Some(NEEDS_TWO_FACTORS.to_owned()),
+                    message.clone(),
+                    None,
+                    None,
+                ));
             }
             None => stored_founder(storage, root.organization_id)?.ok_or_else(|| {
                 SyncError::RecipientBehind(Recipient::Folder(root.folder_id.to_owned()))

@@ -382,11 +382,11 @@ impl GroupPolicyWarmupStep {
     ) -> Result<PrincipalPolicyCheckpoint, SyncError> {
         validate_path_segment(pid, "principalId")?;
         match get_principal_policy_checkpoint(deps.storage, principal_type, pid)? {
-            Some(cp) if cp.organization_id != org_id => Err(RepoError::OwnershipMismatch {
-                scope: format!("principal_policy:{principal_type}/{pid}"),
-                expected_org: cp.organization_id,
-                actual_org: org_id.to_owned(),
-            }
+            Some(cp) if cp.organization_id != org_id => Err(RepoError::ownership_mismatch(
+                format!("principal_policy:{principal_type}/{pid}"),
+                cp.organization_id,
+                org_id.to_owned(),
+            )
             .into()),
             Some(cp) => Ok(cp),
             None => Ok(PrincipalPolicyCheckpoint {

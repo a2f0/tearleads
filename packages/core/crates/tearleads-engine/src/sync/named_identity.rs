@@ -212,7 +212,7 @@ impl UnstoredIdentity {
         };
         match advance_user_device_chain_checkpoint(tx, &devices.checkpoint) {
             // The app has read them further meanwhile.
-            Ok(_) | Err(RepoError::RollbackDetected { .. }) => Ok(()),
+            Ok(_) | Err(RepoError::RollbackDetected(_)) => Ok(()),
             Err(err) => Err(err),
         }
     }

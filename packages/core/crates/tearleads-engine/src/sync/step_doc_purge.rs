@@ -41,14 +41,7 @@ use super::{SyncError, is_sha256_hex, validate_path_segment};
 /// Returns `true` iff `err` is an authoritative coded `404 document_not_found`.
 #[must_use]
 pub(super) fn is_authoritative_doc_not_found(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus {
-            status: 404,
-            code: Some(code),
-            ..
-        } if code == "document_not_found"
-    )
+    err.is_not_found_with_code("document_not_found")
 }
 
 /// What is under way.
@@ -160,7 +153,7 @@ impl RecoverDocumentPurgeStep {
                     let raw = require_incoming_response(incoming.take(), "doc_purge_proof")?;
                     let proof = match decode_step_json_response(raw) {
                         Ok(val) => val,
-                        Err(SyncError::HttpStatus { status: 404, .. }) => {
+                        Err(SyncError::HttpStatus(http)) if http.status == 404 => {
                             return Err(SyncError::MissingPurgeProof);
                         }
                         Err(err) => return Err(err),

@@ -44,7 +44,7 @@ pub(crate) fn parse_pairing_spec(
 ) -> Result<AuthWorkflowSpec, (&'static str, String)> {
     match op {
         "startDevicePairing" => Ok(AuthWorkflowSpec::StartDevicePairing {
-            descriptor: parse_descriptor(params, "descriptor")?,
+            descriptor: parse_descriptor(params, "descriptor")?.map(Box::new),
             user_id: opt_str(params, "userId")?.map(str::to_owned),
         }),
         "pollDevicePairingStatus" => Ok(AuthWorkflowSpec::PollDevicePairingStatus {
@@ -59,26 +59,30 @@ pub(crate) fn parse_pairing_spec(
         "finishDevicePairing" => {
             let pairing_id = req_str(params, "pairingId")?.to_owned();
             let handoff = parse_optional_pairing_handoff(params, &pairing_id)?.map(Box::new);
-            Ok(AuthWorkflowSpec::FinishDevicePairing {
-                pairing_id,
-                handoff,
-                two_factor: parse_optional_two_factor(params)?,
-                two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
-                    .map(|s| Zeroizing::new(s.to_owned())),
-                install_session: opt_bool_tri(params, "installSession")?,
-            })
+            Ok(AuthWorkflowSpec::FinishDevicePairing(Box::new(
+                crate::commands_remote_auth_parse::FinishDevicePairingSpec {
+                    pairing_id,
+                    handoff,
+                    two_factor: parse_optional_two_factor(params)?,
+                    two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
+                        .map(|s| Zeroizing::new(s.to_owned())),
+                    install_session: opt_bool_tri(params, "installSession")?,
+                },
+            )))
         }
         "inspectDevicePairing" => Ok(AuthWorkflowSpec::InspectDevicePairing {
             pairing_token: Zeroizing::new(req_str(params, "pairingToken")?.to_owned()),
         }),
-        "approveDevicePairing" => Ok(AuthWorkflowSpec::ApproveDevicePairing {
-            pairing_id: req_str(params, "pairingId")?.to_owned(),
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            actor: parse_device_actor(params)?,
-            label: opt_str(params, "label")?.map(str::to_owned),
-        }),
+        "approveDevicePairing" => Ok(AuthWorkflowSpec::ApproveDevicePairing(Box::new(
+            crate::commands_remote_auth_parse::ApproveDevicePairingSpec {
+                pairing_id: req_str(params, "pairingId")?.to_owned(),
+                user_id: req_str(params, "userId")?.to_owned(),
+                root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
+                root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
+                actor: parse_device_actor(params)?,
+                label: opt_str(params, "label")?.map(str::to_owned),
+            },
+        ))),
         other => Err((
             "invalid_params",
             format!("unknown device pairing operation '{other}'"),
@@ -90,13 +94,10 @@ impl AuthWorkflowSpec {
     /// Gives a workflow that finishes a pairing its own copy of it. An export is
     /// local and never waits, so it may take the live one away between two steps.
     pub(crate) fn keep_pairing(&mut self, live: &StringMap<InitiatorPairingSession>) {
-        if let Self::FinishDevicePairing {
-            pairing_id,
-            handoff: handoff @ None,
-            ..
-        } = self
+        if let Self::FinishDevicePairing(finish) = self
+            && finish.handoff.is_none()
         {
-            *handoff = live.get(pairing_id).cloned().map(Box::new);
+            finish.handoff = live.get(&finish.pairing_id).cloned().map(Box::new);
         }
     }
 }
@@ -117,7 +118,7 @@ pub(crate) fn execute_device_pairing<H: EngineHostCallbacks>(
                 let http = ctx.client.http_mut();
                 require_stored_device_unknown(ctx.storage, http, &api_origin, user_id)?;
             }
-            exec_start_pairing(&api_origin, ctx, scratch, descriptor.as_ref())
+            exec_start_pairing(&api_origin, ctx, scratch, descriptor.as_deref())
         }
         AuthWorkflowSpec::PollDevicePairingStatus { pairing_id } => {
             exec_poll_pairing(&api_origin, ctx, scratch, pairing_id)
@@ -128,41 +129,31 @@ pub(crate) fn execute_device_pairing<H: EngineHostCallbacks>(
         AuthWorkflowSpec::ExportPairingSession { pairing_id } => {
             exec_export_pairing(scratch, pairing_id)
         }
-        AuthWorkflowSpec::FinishDevicePairing {
-            pairing_id,
-            handoff,
-            two_factor,
-            two_factor_device_token,
-            install_session,
-        } => exec_finish_pairing(
+        AuthWorkflowSpec::FinishDevicePairing(finish) => exec_finish_pairing(
             ctx,
             scratch,
-            pairing_id,
-            handoff.as_deref(),
-            two_factor.as_ref(),
-            two_factor_device_token.as_deref().map(String::as_str),
-            *install_session,
+            &finish.pairing_id,
+            finish.handoff.as_deref(),
+            finish.two_factor.as_ref(),
+            finish
+                .two_factor_device_token
+                .as_deref()
+                .map(String::as_str),
+            finish.install_session,
         ),
         AuthWorkflowSpec::InspectDevicePairing { pairing_token } => {
             exec_inspect_pairing(ctx, scratch, pairing_token.as_str())
         }
-        AuthWorkflowSpec::ApproveDevicePairing {
-            pairing_id,
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-            label,
-        } => exec_approve_pairing(
+        AuthWorkflowSpec::ApproveDevicePairing(approve) => exec_approve_pairing(
             &api_origin,
             ctx,
             scratch,
-            pairing_id,
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-            label.as_deref(),
+            &approve.pairing_id,
+            &approve.user_id,
+            &approve.root_signing_public_key,
+            &approve.root_recovery_public_key,
+            &approve.actor,
+            approve.label.as_deref(),
         ),
         _ => Err(SyncError::Protocol(
             "unexpected auth workflow variant in device pairing handler".to_owned(),
@@ -199,20 +190,31 @@ fn exec_start_pairing<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
+fn missing_initiator_pairing(pairing_id: &str) -> SyncError {
+    SyncError::Protocol(format!(
+        "no active initiator pairing session '{pairing_id}'"
+    ))
+}
+
+#[inline(never)]
+fn require_initiator_pairing_mut<'a>(
+    scratch: &'a mut AuthRuntimeScratch,
+    pairing_id: &str,
+) -> Result<&'a mut InitiatorPairingSession, SyncError> {
+    scratch
+        .initiator_pairings
+        .get_mut(pairing_id)
+        .ok_or_else(|| missing_initiator_pairing(pairing_id))
+}
+
+#[inline(never)]
 fn exec_poll_pairing<H: EngineHostCallbacks>(
     api_origin: &str,
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
     scratch: &mut AuthRuntimeScratch,
     pairing_id: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let session = scratch
-        .initiator_pairings
-        .get_mut(pairing_id)
-        .ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "no active initiator pairing session '{pairing_id}'"
-            ))
-        })?;
+    let session = require_initiator_pairing_mut(scratch, pairing_id)?;
     let outcome = poll_device_pairing(api_origin, ctx.client.http_mut(), session)?;
     let data = match outcome {
         DevicePairingPollOutcome::Pending { expires_at } => tearleads_engine::json_obj! {
@@ -246,14 +248,7 @@ fn exec_cancel_pairing<H: EngineHostCallbacks>(
     scratch: &mut AuthRuntimeScratch,
     pairing_id: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let session = scratch
-        .initiator_pairings
-        .get_mut(pairing_id)
-        .ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "no active initiator pairing session '{pairing_id}'"
-            ))
-        })?;
+    let session = require_initiator_pairing_mut(scratch, pairing_id)?;
     let cancelled = cancel_device_pairing(api_origin, ctx.client.http_mut(), session)?;
     scratch.initiator_pairings.remove(pairing_id);
     Ok((
@@ -267,11 +262,10 @@ fn exec_export_pairing(
     scratch: &mut AuthRuntimeScratch,
     pairing_id: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let session = scratch.initiator_pairings.get(pairing_id).ok_or_else(|| {
-        SyncError::Protocol(format!(
-            "no active initiator pairing session '{pairing_id}'"
-        ))
-    })?;
+    let session = scratch
+        .initiator_pairings
+        .get(pairing_id)
+        .ok_or_else(|| missing_initiator_pairing(pairing_id))?;
     let handoff = encode_approved_pairing_handoff(session)?;
     scratch.initiator_pairings.remove(pairing_id);
     Ok((
@@ -300,14 +294,7 @@ fn exec_finish_pairing<H: EngineHostCallbacks>(
             .initiator_pairings
             .insert(pairing_id.to_owned(), imported.clone());
     }
-    let session = scratch
-        .initiator_pairings
-        .get_mut(pairing_id)
-        .ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "no active initiator pairing session '{pairing_id}'"
-            ))
-        })?;
+    let session = require_initiator_pairing_mut(scratch, pairing_id)?;
     let (root_signing_pk_b64, root_encap_pk_b64) = match &session.state {
         InitiatorPairingState::Approved(payload) | InitiatorPairingState::Finishing(payload) => (
             Some(encode_canonical_base64(&payload.root_signing_public_key)),

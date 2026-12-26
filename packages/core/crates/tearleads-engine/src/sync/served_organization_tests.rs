@@ -214,7 +214,7 @@ fn a_new_document_is_sent_to_a_folder_shared_from_another_organization() {
     let (sent, result) = promote(&mut world, server);
     assert!(sent.iter().any(|req| req.url.ends_with("/documents")));
     assert!(
-        matches!(result, Err(SyncError::HttpStatus { status: 500, .. })),
+        matches!(result, Err(SyncError::HttpStatus(ref http)) if http.status == 500),
         "{result:?}"
     );
     assert!(world.knows_the_stranger() && world.refusals().is_empty());

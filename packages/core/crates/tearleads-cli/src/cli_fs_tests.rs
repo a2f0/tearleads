@@ -160,13 +160,13 @@ fn bounded_reader_helpers_and_error_sanitization_guard_untrusted_inputs() -> Res
 
     // 3. Final error formatter escapes ESC & bidi overrides from both server errors
     // and malicious `.tbu` manifest fingerprints (even with multi-byte UTF-8).
-    let srv_err = CliError::Sync(SyncError::HttpStatus {
-        status: 400,
-        code: Some("bad_request".to_owned()),
-        message: "bad\x1b[31m\u{202e}msg".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    });
+    let srv_err = CliError::Sync(SyncError::http_status(
+        400,
+        Some("bad_request".to_owned()),
+        "bad\x1b[31m\u{202e}msg".to_owned(),
+        None,
+        None,
+    ));
     let formatted_srv = format_cli_error(&srv_err);
     assert!(!formatted_srv.contains('\x1b'));
     assert!(!formatted_srv.contains('\u{202e}'));

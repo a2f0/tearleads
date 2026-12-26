@@ -2,7 +2,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
+use super::{RepoError, RowReader, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
 
 /// Maximum `local_sync_notices` rows retained locally.
 pub const MAX_LOCAL_SYNC_NOTICES: usize = 200;
@@ -94,15 +94,17 @@ pub fn list_local_sync_notices<S: StoragePort + ?Sized>(
         .rows
         .iter()
         .map(|row| {
-            Ok(LocalSyncNoticeRecord {
-                id: req_text(row, "local_sync_notices", "id")?,
-                kind: req_text(row, "local_sync_notices", "kind")?,
-                organization_id: opt_text(row, "local_sync_notices", "organization_id")?,
-                object_id: req_text(row, "local_sync_notices", "object_id")?,
-                refusal_code: req_text(row, "local_sync_notices", "refusal_code")?,
-                message: req_text(row, "local_sync_notices", "message")?,
-                created_at: req_text(row, "local_sync_notices", "created_at")?,
-            })
+            let mut r = RowReader::new(row, "local_sync_notices");
+            let rec = LocalSyncNoticeRecord {
+                id: r.req_text("id"),
+                kind: r.req_text("kind"),
+                organization_id: r.opt_text("organization_id"),
+                object_id: r.req_text("object_id"),
+                refusal_code: r.req_text("refusal_code"),
+                message: r.req_text("message"),
+                created_at: r.req_text("created_at"),
+            };
+            r.finish(rec)
         })
         .collect::<Result<_, RepoError>>()?;
     notices.extend(list_folders_left_out(storage)?);

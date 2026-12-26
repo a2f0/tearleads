@@ -23,16 +23,16 @@ pub(crate) fn prepare_device_list<S: StoragePort + ?Sized>(
     api_origin: &str,
     spec: AuthWorkflowSpec,
 ) -> Result<PreparedRead, SyncError> {
-    let AuthWorkflowSpec::ListDevices {
+    let AuthWorkflowSpec::ListDevices(list) = spec else {
+        return Err(SyncError::Protocol("expected ListDevices spec".to_owned()));
+    };
+    let crate::commands_remote_auth_parse::ListDevicesSpec {
         user_id,
         root_signing_public_key,
         root_recovery_public_key,
         unwrap_secret_key,
         current_device_id,
-    } = spec
-    else {
-        return Err(SyncError::Protocol("expected ListDevices spec".to_owned()));
-    };
+    } = *list;
     // Without its keys, a removed device is not the one in use, even if it is on the list.
     // One whose enrollment is still pending here can be.
     let own = get_user_device_enrollment(storage, api_origin, &user_id)?

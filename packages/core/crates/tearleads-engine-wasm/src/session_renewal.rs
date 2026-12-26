@@ -342,20 +342,22 @@ impl WasmSyncRuntime {
         };
         // The replaced token proves that a host held this session.
         let claim_token_digest = sha256_bytes(session.token.as_bytes());
-        let spec = RemoteTapeSpec::AuthWorkflow(Box::new(AuthWorkflowSpec::Login {
-            offer: SignInOffer {
-                user_id: Some(session.user_id.clone()),
-                root_keys: None,
-                root_fingerprint: None,
-                add_device: false,
-                sign_in_only: false,
-                descriptor: None,
+        let spec = RemoteTapeSpec::AuthWorkflow(Box::new(AuthWorkflowSpec::Login(Box::new(
+            crate::commands_remote_auth_parse::LoginSpec {
+                offer: SignInOffer {
+                    user_id: Some(session.user_id.clone()),
+                    root_keys: None,
+                    root_fingerprint: None,
+                    add_device: false,
+                    sign_in_only: false,
+                    descriptor: None,
+                },
+                challenge_hex: None,
+                two_factor: None,
+                two_factor_device_token: self.session_renewal.trusted_device_for(&session.user_id),
+                install_session: Some(true),
             },
-            challenge_hex: None,
-            two_factor: None,
-            two_factor_device_token: self.session_renewal.trusted_device_for(&session.user_id),
-            install_session: Some(true),
-        }));
+        ))));
         let started = self.start_remote_tape(
             host,
             RemoteWorkflowStart {

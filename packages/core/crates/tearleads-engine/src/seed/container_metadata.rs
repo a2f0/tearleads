@@ -269,7 +269,7 @@ where
             )?;
             Ok(NamedContainerOutcome::Created(created.writer_projection))
         }
-        Err(SyncError::HttpStatus { status: 409, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 409 => {
             let proj = fetch_single_container_projection(
                 storage,
                 sync_client,

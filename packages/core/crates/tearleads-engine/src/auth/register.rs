@@ -129,24 +129,19 @@ where
 
     let resp = match client.post_json("/auth/register", Some(&req_body), false) {
         Ok(val) => val,
-        Err(SyncError::HttpStatus {
-            status: 409,
-            code: Some(code),
-            message,
-            ..
-        }) if code == LEGAL_TERMS_OUTDATED_ERROR_CODE => {
+        Err(SyncError::HttpStatus(http))
+            if http.status == 409
+                && http.code.as_deref() == Some(LEGAL_TERMS_OUTDATED_ERROR_CODE) =>
+        {
             return Ok(RegisterUserOutcome::LegalTermsOutdated {
                 accepted_version: input.accepted_legal_terms_version.to_owned(),
-                message,
+                message: http.message,
             });
         }
-        Err(SyncError::HttpStatus {
-            status: 409,
-            code: None,
-            message,
-            ..
-        }) => {
-            return Ok(RegisterUserOutcome::DuplicateSigningKey { message });
+        Err(SyncError::HttpStatus(http)) if http.status == 409 && http.code.is_none() => {
+            return Ok(RegisterUserOutcome::DuplicateSigningKey {
+                message: http.message,
+            });
         }
         Err(err) => return Err(err),
     };

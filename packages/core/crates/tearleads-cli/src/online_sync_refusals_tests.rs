@@ -113,13 +113,13 @@ fn cli_err_is_item_refusal_classifies_aead_and_repo_refusals_and_excludes_faults
         )),
         SyncError::Crypto("failed to persist hydrated blob: disk full".to_owned()),
         SyncError::Crypto("failed to read local attachment blob: permission denied".to_owned()),
-        SyncError::HttpStatus {
-            status: 403,
-            code: Some("FORBIDDEN".to_owned()),
-            message: "denied".to_owned(),
-            retry_after_ms: None,
-            body: None,
-        },
+        SyncError::http_status(
+            403,
+            Some("FORBIDDEN".to_owned()),
+            "denied".to_owned(),
+            None,
+            None,
+        ),
     ] {
         assert!(
             !is_item_verification_refusal(&fatal),
@@ -133,20 +133,16 @@ fn cli_err_is_item_refusal_classifies_aead_and_repo_refusals_and_excludes_faults
 
     // Direct repository checkpoint/ownership refusals from policy persistence.
     for refusal in [
-        RepoError::RollbackDetected {
-            scope: "principal:organization:org-team".to_owned(),
-            stored_version: 2,
-            candidate_version: 1,
-        },
-        RepoError::EquivocationDetected {
-            scope: "principal:organization:org-team".to_owned(),
-            detail: "conflicting state hash".to_owned(),
-        },
-        RepoError::OwnershipMismatch {
-            scope: "container:ctr-team".to_owned(),
-            expected_org: "org-team".to_owned(),
-            actual_org: "org-evil".to_owned(),
-        },
+        RepoError::rollback_detected("principal:organization:org-team".to_owned(), 2, 1),
+        RepoError::equivocation_detected(
+            "principal:organization:org-team".to_owned(),
+            "conflicting state hash".to_owned(),
+        ),
+        RepoError::ownership_mismatch(
+            "container:ctr-team".to_owned(),
+            "org-team".to_owned(),
+            "org-evil".to_owned(),
+        ),
     ] {
         assert!(cli_err_is_item_refusal(&CliError::Repo(refusal)));
     }

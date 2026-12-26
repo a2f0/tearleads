@@ -479,13 +479,13 @@ impl DrainPullPagesStep {
                 };
                 Ok(())
             }
-            PrimaryBatchOutcome::Stale => Err(SyncError::HttpStatus {
-                status: 409,
-                code: Some("document_sync_state_stale".to_owned()),
-                message: "document sync state stale".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            }),
+            PrimaryBatchOutcome::Stale => Err(SyncError::http_status(
+                409,
+                Some("document_sync_state_stale".to_owned()),
+                "document sync state stale".to_owned(),
+                None,
+                None,
+            )),
         }
     }
 }

@@ -67,13 +67,14 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     match spec {
-        AuthWorkflowSpec::EnrollDevice {
-            user_id,
-            root_keys,
-            label,
-            descriptor,
-            from_retry,
-        } => {
+        AuthWorkflowSpec::EnrollDevice(enroll) => {
+            let crate::commands_remote_auth_parse::EnrollDeviceSpec {
+                user_id,
+                root_keys,
+                label,
+                descriptor,
+                from_retry,
+            } = enroll.as_ref();
             if *from_retry
                 && let Some(existing) =
                     get_user_device_enrollment(ctx.storage, ctx.client.api_origin(), user_id)?
@@ -143,14 +144,15 @@ pub(crate) fn execute_device_field_update<H: EngineHostCallbacks>(
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let crypto = &PureRustBulkCrypto;
     match spec {
-        AuthWorkflowSpec::UpdateDeviceField {
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-            target_device_id,
-            update,
-        } => {
+        AuthWorkflowSpec::UpdateDeviceField(field) => {
+            let crate::commands_remote_auth_parse::UpdateDeviceFieldSpec {
+                user_id,
+                root_signing_public_key,
+                root_recovery_public_key,
+                actor,
+                target_device_id,
+                update,
+            } = field.as_ref();
             let api_origin = ctx.client.api_origin();
             let signer = DeviceChangeSigner::pick(ctx.storage, api_origin, user_id, actor)?;
             let outcome = update_user_device_field(

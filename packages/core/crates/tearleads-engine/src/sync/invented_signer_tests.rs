@@ -426,10 +426,7 @@ fn a_signer_who_cannot_be_read_now_is_read_again() {
             };
             let failed = read(&mut here);
             assert!(
-                matches!(
-                    failed,
-                    Err(SyncError::HttpStatus { .. } | SyncError::Port(_))
-                ),
+                matches!(failed, Err(SyncError::HttpStatus(_) | SyncError::Port(_))),
                 "{case}: {failed:?}"
             );
             here.assert_knows_nothing_of(dana.id(), &case);

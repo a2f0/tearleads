@@ -385,7 +385,7 @@ pub(crate) fn of_devices(user_id: &str, err: SyncError) -> SyncError {
                 "the devices served for user {user_id} are refused: {}",
                 refusal.message
             );
-            refusal.devices_of = Some(user_id.into());
+            refusal.devices_of = Some(Box::new(user_id.to_owned()));
             SyncError::Keying(refusal)
         }
         err => err,
@@ -397,7 +397,7 @@ pub(super) fn refused_devices(err: &SyncError) -> Option<&str> {
     let SyncError::Keying(refusal) = err else {
         return None;
     };
-    refusal.devices_of.as_deref()
+    refusal.devices_of.as_deref().map(String::as_str)
 }
 
 /// Compares the devices of `user_id` with `named_states`, the ones that folders name. The
@@ -431,6 +431,6 @@ pub(super) fn check_named_devices(
             "the devices served for user {user_id} are not the ones that a folder is shared with"
         ),
     );
-    refusal.devices_of = Some(user_id.into());
+    refusal.devices_of = Some(Box::new(user_id.to_owned()));
     Err(SyncError::Keying(refusal))
 }

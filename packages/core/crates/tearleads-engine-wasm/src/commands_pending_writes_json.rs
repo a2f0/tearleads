@@ -87,7 +87,13 @@ pub(crate) fn cmd_list_pending_writes<H: EngineHostCallbacks>(
         "retainedRecoveryFolderCount": res.retained_recovery_folder_count,
         "retainedRecoveryFolderIds": res.retained_recovery_folder_ids,
         "totalCount": res.total_count,
-        "intentOrganizationIds": res.intent_organization_ids,
+        "intentOrganizationIds": Value::Object(
+            res.intent_organization_ids
+                .into_sorted_vec()
+                .into_iter()
+                .map(|(k, v)| (k, Value::String(v)))
+                .collect(),
+        ),
         "heldPlaces": crate::commands_held_places::held_places_json(res.held_places),
     }))
 }

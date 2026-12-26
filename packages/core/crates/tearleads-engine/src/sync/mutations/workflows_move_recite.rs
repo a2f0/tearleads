@@ -171,8 +171,8 @@ where
         .map_err(classify_container_mutation_http_error)
     {
         Ok(resp) => resp,
-        Err(SyncError::HttpStatus { status, .. })
-            if (400..500).contains(&status) && status != 401 =>
+        Err(SyncError::HttpStatus(http))
+            if (400..500).contains(&http.status) && http.status != 401 =>
         {
             return Ok(false);
         }

@@ -126,7 +126,7 @@ where
             },
         ) {
             Ok(synced) => synced,
-            Err(SyncError::HttpStatus { status: 404, .. }) => continue,
+            Err(SyncError::HttpStatus(http)) if http.status == 404 => continue,
             Err(err) => return Err(err),
         };
         register_synced_chain_signers(&mut scratch_histories, signers, &root_sig, &synced)?;

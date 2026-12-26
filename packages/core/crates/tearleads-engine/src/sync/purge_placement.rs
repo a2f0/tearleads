@@ -389,16 +389,19 @@ where
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     ) {
         Ok(_) => Ok(true),
-        Err(
-            ref err @ (SyncError::MissingPurgeProof
-            | SyncError::HttpStatus { status: 404, .. }
-            | SyncError::Keying(_)
-            | SyncError::Crypto(_)
-            | SyncError::Protocol(_)
-            | SyncError::Repo(
-                RepoError::RollbackDetected { .. } | RepoError::EquivocationDetected { .. },
-            )),
-        ) => {
+        Err(ref err)
+            if err.is_http_status(404)
+                || matches!(
+                    err,
+                    SyncError::MissingPurgeProof
+                        | SyncError::Keying(_)
+                        | SyncError::Crypto(_)
+                        | SyncError::Protocol(_)
+                        | SyncError::Repo(
+                            RepoError::RollbackDetected(_) | RepoError::EquivocationDetected(_),
+                        )
+                ) =>
+        {
             record_keying_security_incident(
                 storage,
                 Some(client.api_origin()),

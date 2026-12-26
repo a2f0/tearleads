@@ -72,13 +72,13 @@ pub(crate) const fn spec_requires_claim_token(spec: &RemoteTapeSpec) -> bool {
     match spec {
         RemoteTapeSpec::AuthWorkflow(s) => matches!(
             **s,
-            AuthWorkflowSpec::Login { .. }
+            AuthWorkflowSpec::Login(_)
                 | AuthWorkflowSpec::StartDevicePairing { .. }
                 | AuthWorkflowSpec::ExportPairingSession { .. }
-                | AuthWorkflowSpec::FinishDevicePairing { .. }
-                | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+                | AuthWorkflowSpec::FinishDevicePairing(_)
+                | AuthWorkflowSpec::RecoverWithSeedPhrase(_)
                 | AuthWorkflowSpec::TwoFactorSetup { .. }
-                | AuthWorkflowSpec::TwoFactorEnable { .. }
+                | AuthWorkflowSpec::TwoFactorEnable(_)
                 | AuthWorkflowSpec::TwoFactorRegenerateRecoveryCodes { .. }
         ),
         #[cfg(feature = "billing")]

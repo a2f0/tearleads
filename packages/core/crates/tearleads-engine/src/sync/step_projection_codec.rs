@@ -121,13 +121,7 @@ pub(super) fn build_projection_query_body(
 pub(super) type DecodedProjectionQuery = (Value, Vec<(String, Value)>, UsedHeldCitations);
 
 fn batch_failure_to_sync_error(failure: ProjectionBatchFailure) -> SyncError {
-    SyncError::HttpStatus {
-        status: failure.status,
-        code: failure.code,
-        message: failure.error,
-        retry_after_ms: None,
-        body: None,
-    }
+    SyncError::http_status(failure.status, failure.code, failure.error, None, None)
 }
 
 #[inline(never)]

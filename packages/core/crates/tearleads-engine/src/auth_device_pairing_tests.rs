@@ -384,7 +384,7 @@ fn approve_with_transient_complete_retry(
         "2026-06-01T00:02:00.000Z",
     )
     .unwrap_err();
-    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
     let puts_after_first = client_a.http().chain.put_count;
     let outcome = approve_device_pairing(
         db_a,

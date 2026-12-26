@@ -106,11 +106,11 @@ pub fn upsert_container<S: StoragePort + ?Sized>(
         };
         for known_org in known_orgs {
             if !known_org.is_empty() && known_org != record.organization_id {
-                return Err(RepoError::OwnershipMismatch {
-                    scope: format!("container:{}", record.id),
-                    expected_org: known_org,
-                    actual_org: record.organization_id.clone(),
-                });
+                return Err(RepoError::ownership_mismatch(
+                    format!("container:{}", record.id),
+                    known_org,
+                    record.organization_id.clone(),
+                ));
             }
         }
         let _ = exec_sql(
@@ -336,10 +336,12 @@ pub fn record_container_tombstone<S: StoragePort + ?Sized>(
             r#"DELETE FROM "container_restorations" WHERE container_id = ?1"#,
             vec![SqlValue::Text(container_id.to_owned())],
         )?;
-        get_container_tombstone(tx, container_id)?.ok_or_else(|| RepoError::CorruptRow {
-            table: "container_hydration_tombstones",
-            column: "container_id",
-            detail: "tombstone disappeared after upsert".to_owned(),
+        get_container_tombstone(tx, container_id)?.ok_or_else(|| {
+            RepoError::corrupt_row(
+                "container_hydration_tombstones",
+                "container_id",
+                "tombstone disappeared after upsert".to_owned(),
+            )
         })
     })
 }
@@ -362,10 +364,12 @@ pub fn get_container_tombstone<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     let raw_reason = req_text(row, "container_hydration_tombstones", "reason")?;
-    let reason = TombstoneReason::parse(&raw_reason).ok_or_else(|| RepoError::CorruptRow {
-        table: "container_hydration_tombstones",
-        column: "reason",
-        detail: format!("unknown reason {raw_reason}"),
+    let reason = TombstoneReason::parse(&raw_reason).ok_or_else(|| {
+        RepoError::corrupt_row(
+            "container_hydration_tombstones",
+            "reason",
+            format!("unknown reason {raw_reason}"),
+        )
     })?;
     Ok(Some(ContainerHydrationTombstone {
         container_id: req_text(row, "container_hydration_tombstones", "container_id")?,

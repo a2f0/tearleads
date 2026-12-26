@@ -281,7 +281,7 @@ fn check_unread_people_of_folders_slice(
             checkpoints,
         ) {
             Err(SyncError::PeopleUnread(people)) => {
-                for (id, states) in people {
+                for (id, states) in *people {
                     if let Some(entry) = unread.get_or_insert_default(&id) {
                         for state in states {
                             if !entry.contains(&state) {
@@ -297,7 +297,7 @@ fn check_unread_people_of_folders_slice(
     if unread.is_empty() {
         Ok(())
     } else {
-        Err(SyncError::PeopleUnread(unread))
+        Err(SyncError::people_unread(unread))
     }
 }
 

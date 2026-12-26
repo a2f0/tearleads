@@ -258,7 +258,7 @@ fn replay_woken_err(responses: &[(u16, Value)]) -> (SyncError, usize, RefusedMov
 fn woken_move_transient_503_on_batch_or_fallback_keeps_woken_move_pending() {
     let err503 = (503, json!({ "error": "unavailable" }));
     let (err, calls, state) = replay_woken_err(std::slice::from_ref(&err503));
-    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
     assert_eq!(
         (calls, state),
         (1, RefusedMoveState::WokenForRetry),
@@ -270,7 +270,7 @@ fn woken_move_transient_503_on_batch_or_fallback_keeps_woken_move_pending() {
         json!({ "code": "container_not_found", "error": "gone" }),
     );
     let (err, calls, state) = replay_woken_err(&[err404, err503]);
-    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
     assert_eq!(
         (calls, state),
         (2, RefusedMoveState::WokenForRetry),
@@ -381,23 +381,23 @@ fn structural_limits_classify_park_and_never_wake() {
             "carried_rekey_limit_reached",
         ),
         (
-            SyncError::HttpStatus {
-                status: 409,
-                code: Some(CODE_CONTAINER_PATH_TOO_DEEP.to_owned()),
-                message: "deep".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            },
+            SyncError::http_status(
+                409,
+                Some(CODE_CONTAINER_PATH_TOO_DEEP.to_owned()),
+                "deep".to_owned(),
+                None,
+                None,
+            ),
             "path_too_deep",
         ),
         (
-            SyncError::HttpStatus {
-                status: 409,
-                code: Some(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED.to_owned()),
-                message: "too many".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            },
+            SyncError::http_status(
+                409,
+                Some(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED.to_owned()),
+                "too many".to_owned(),
+                None,
+                None,
+            ),
             "carried_rekey_limit_reached",
         ),
     ] {

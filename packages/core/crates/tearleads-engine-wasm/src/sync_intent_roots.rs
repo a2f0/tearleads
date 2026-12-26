@@ -389,7 +389,7 @@ impl WasmSyncRuntime {
             return false;
         }
         let without_verdict = match err {
-            SyncError::HttpStatus { status, .. } => *status != 401,
+            SyncError::HttpStatus(http) => http.status != 401,
             SyncError::Port(_)
             | SyncError::Protocol(_)
             | SyncError::MetadataDocumentMissing { .. } => true,

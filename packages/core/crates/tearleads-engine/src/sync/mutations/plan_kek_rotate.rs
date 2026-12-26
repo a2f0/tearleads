@@ -362,6 +362,6 @@ pub(super) fn refresh_user_device_heads(
     if unread.is_empty() {
         Ok(out)
     } else {
-        Err(SyncError::PeopleUnread(unread))
+        Err(SyncError::people_unread(unread))
     }
 }

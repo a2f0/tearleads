@@ -474,7 +474,7 @@ fn a_device_signed_founder_org_and_members_chain_anchors_leave_checks() {
 
     // 3. Transient 503 fetching the founder's device chain propagates as 503, not Equivocation.
     let err = world.verify_dave_with_alice_device_503(&device_fp);
-    assert!(matches!(err, SyncError::HttpStatus { status: 503, .. }));
+    assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
 
     // 4. Mismatched fingerprint is still refused as equivocation.
     world.exec(r#"DELETE FROM "organization_leave_request_checks""#, &[]);

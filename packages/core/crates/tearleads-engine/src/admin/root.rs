@@ -72,14 +72,13 @@ impl RootAdminContext {
         if self.is_root {
             Ok(())
         } else {
-            Err(SyncError::HttpStatus {
-                status: 403,
-                code: Some("root_access_required".to_owned()),
-                message: "root administrator privileges are required for /root operations"
-                    .to_owned(),
-                retry_after_ms: None,
-                body: None,
-            })
+            Err(SyncError::http_status(
+                403,
+                Some("root_access_required".to_owned()),
+                "root administrator privileges are required for /root operations".to_owned(),
+                None,
+                None,
+            ))
         }
     }
 }

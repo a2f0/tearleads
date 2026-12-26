@@ -111,7 +111,7 @@ fn link_verified_before_no_chain_404_does_not_restore_superseded_org_signer() {
         matches!(
             after_404,
             Err(SyncError::Repo(
-                tearleads_client::repos::RepoError::EquivocationDetected { .. }
+                tearleads_client::repos::RepoError::EquivocationDetected(_)
             ))
         ),
         "expected EquivocationDetected when pin changed before 404, got {after_404:?}"

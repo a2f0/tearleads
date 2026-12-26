@@ -121,13 +121,13 @@ pub(super) fn settle_bind_post_response<P: StepPorts>(
         }
         Err(ref err) if is_attachment_access_state_stale(err) => {
             if active.access_refreshes >= MAX_ACCESS_STATE_REFRESHES {
-                return Err(SyncError::HttpStatus {
-                    status: 409,
-                    code: Some("attachment_access_state_stale".to_owned()),
-                    message: "attachment access state stale retries exhausted".to_owned(),
-                    retry_after_ms: None,
-                    body: None,
-                });
+                return Err(SyncError::http_status(
+                    409,
+                    Some("attachment_access_state_stale".to_owned()),
+                    "attachment access state stale retries exhausted".to_owned(),
+                    None,
+                    None,
+                ));
             }
             active.access_refreshes = active.access_refreshes.saturating_add(1);
             Ok(BindPostOutcome::RefreshAccess)

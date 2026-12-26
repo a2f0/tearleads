@@ -246,7 +246,7 @@ pub fn change_stripe_plan<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         true,
     ) {
         Ok(v) => v,
-        Err(SyncError::HttpStatus { status: 503, .. }) => return Ok(None),
+        Err(SyncError::HttpStatus(http)) if http.status == 503 => return Ok(None),
         Err(err) => return Err(err),
     };
     let root = req_obj(&resp, "stripe_plan_change")?;

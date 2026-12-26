@@ -281,7 +281,7 @@ fn document_discovery_heads_monotonic_equivocation_and_reset() {
     fork_head.manifest_hash = "mh-fork".to_owned();
     assert!(matches!(
         save_document_discovery_head(&mut db, &fork_head, Some(gen3)),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
     assert!(
         get_document_discovery_head(&mut db, "doc-1", "mh-1")

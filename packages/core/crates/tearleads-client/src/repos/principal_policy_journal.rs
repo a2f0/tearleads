@@ -69,13 +69,13 @@ pub fn index_principal_policy_bundle_references<S: StoragePort + ?Sized>(
                 let stored_ver = req_i64(row, table, "bundle_version")?;
                 let stored_hash = req_text(row, table, "bundle_state_hash")?;
                 if stored_ver != r.bundle_version || stored_hash != r.bundle_state_hash {
-                    return Err(RepoError::EquivocationDetected {
-                        scope: format!("{}:{}", r.principal_type, r.principal_id),
-                        detail: format!(
+                    return Err(RepoError::equivocation_detected(
+                        format!("{}:{}", r.principal_type, r.principal_id),
+                        format!(
                             "conflicting bundle reference head ({stored_ver}, {stored_hash}) vs ({}, {})",
                             r.bundle_version, r.bundle_state_hash
                         ),
-                    });
+                    ));
                 }
             }
             let _ = exec_sql(
@@ -146,10 +146,10 @@ pub fn find_indexed_bundle_heads<S: StoragePort + ?Sized>(
             && pv == b_ver
             && ph != &b_hash
         {
-            return Err(RepoError::EquivocationDetected {
-                scope: format!("{principal_type}:{principal_id}"),
-                detail: format!("duplicate bundle_version {b_ver} with distinct heads"),
-            });
+            return Err(RepoError::equivocation_detected(
+                format!("{principal_type}:{principal_id}"),
+                format!("duplicate bundle_version {b_ver} with distinct heads"),
+            ));
         }
         prev = Some((b_ver, b_hash.clone()));
         out.push((b_hash, b_ver));

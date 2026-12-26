@@ -268,37 +268,37 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
 
 #[test]
 fn descendant_409_parser_and_share_target_mismatch_refused() {
-    let doc_code_err = SyncError::HttpStatus {
-        status: 409,
-        code: Some(CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED.to_owned()),
-        message: "doc sync".to_owned(),
-        body: Some(json!({ "requiredContainerIds": ["ctr-1"] })),
-        retry_after_ms: None,
-    };
+    let doc_code_err = SyncError::http_status(
+        409,
+        Some(CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED.to_owned()),
+        "doc sync".to_owned(),
+        None,
+        Some(json!({ "requiredContainerIds": ["ctr-1"] })),
+    );
     assert_eq!(
         parse_descendant_rekeys_required(&doc_code_err).unwrap(),
         None
     );
 
-    let missing_ids = SyncError::HttpStatus {
-        status: 409,
-        code: Some(CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED.to_owned()),
-        message: "missing".to_owned(),
-        body: Some(json!({})),
-        retry_after_ms: None,
-    };
+    let missing_ids = SyncError::http_status(
+        409,
+        Some(CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED.to_owned()),
+        "missing".to_owned(),
+        None,
+        Some(json!({})),
+    );
     assert!(matches!(
         parse_descendant_rekeys_required(&missing_ids),
         Err(SyncError::Protocol(_))
     ));
 
-    let empty_ids = SyncError::HttpStatus {
-        status: 409,
-        code: Some(CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED.to_owned()),
-        message: "empty".to_owned(),
-        body: Some(json!({ "requiredContainerIds": [] })),
-        retry_after_ms: None,
-    };
+    let empty_ids = SyncError::http_status(
+        409,
+        Some(CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED.to_owned()),
+        "empty".to_owned(),
+        None,
+        Some(json!({ "requiredContainerIds": [] })),
+    );
     assert!(matches!(
         parse_descendant_rekeys_required(&empty_ids),
         Err(SyncError::Protocol(_))
@@ -412,7 +412,7 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
             &known_keks,
         )
         .unwrap_err();
-        assert!(matches!(err, SyncError::HttpStatus { status: 403, .. }));
+        assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 403));
     }
 
     // 3. share_container recovers once from 409 container_ancestor_rekeys_required.

@@ -266,9 +266,7 @@ impl ContainerRestorationStep {
         for folder in asked {
             match answer_about(&answer, Queried::Folders, &folder.owed.container_id) {
                 Ok(part) => answered.push((folder, part)),
-                Err(SyncError::HttpStatus {
-                    status: 403 | 404, ..
-                }) => {
+                Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) => {
                     self.note(RestorationResult::TurnedDown);
                     let _ = settle_container_restoration(deps.storage, &folder.owed)?;
                 }

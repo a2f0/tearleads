@@ -117,8 +117,8 @@ where
             input.now_iso,
         )?;
         match provision_with_enrollment(storage, client, crypto, rng, input, &enrollment) {
-            Err(SyncError::HttpStatus { code, .. })
-                if !read_again && code.as_deref() == Some(USER_KEY_EPOCH_STALE_ERROR_CODE) =>
+            Err(SyncError::HttpStatus(http))
+                if !read_again && http.code.as_deref() == Some(USER_KEY_EPOCH_STALE_ERROR_CODE) =>
             {
                 read_again = true;
             }
@@ -324,24 +324,23 @@ where
             adopted_replacement,
         } => (response, adopted_replacement),
         CreateOrganizationOutcome::StaleUserKeyEpoch => {
-            return Err(SyncError::HttpStatus {
-                status: 409,
-                code: Some(USER_KEY_EPOCH_STALE_ERROR_CODE.to_owned()),
-                message:
-                    "User key epoch is stale; refresh device chain before creating organization"
-                        .to_owned(),
-                retry_after_ms: None,
-                body: None,
-            });
+            return Err(SyncError::http_status(
+                409,
+                Some(USER_KEY_EPOCH_STALE_ERROR_CODE.to_owned()),
+                "User key epoch is stale; refresh device chain before creating organization"
+                    .to_owned(),
+                None,
+                None,
+            ));
         }
         CreateOrganizationOutcome::CreationPurged => {
-            return Err(SyncError::HttpStatus {
-                status: 410,
-                code: Some("organization_creation_purged".to_owned()),
-                message: "Organization creation was purged".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            });
+            return Err(SyncError::http_status(
+                410,
+                Some("organization_creation_purged".to_owned()),
+                "Organization creation was purged".to_owned(),
+                None,
+                None,
+            ));
         }
     };
 

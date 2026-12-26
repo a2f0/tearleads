@@ -58,10 +58,10 @@ impl SyncEngine {
         if let Some(requested_user_id) = options.user_id
             && requested_user_id != self.config().user_id
         {
-            return Err(SyncError::SessionActorChanged {
-                expected_user_id: self.config().user_id.clone(),
-                actual_user_id: requested_user_id.to_owned(),
-            });
+            return Err(SyncError::session_actor_changed(
+                self.config().user_id.clone(),
+                requested_user_id.to_owned(),
+            ));
         }
         let expected_user_id = self.config().user_id.clone();
         let scoped_options = AuthenticateOptions {

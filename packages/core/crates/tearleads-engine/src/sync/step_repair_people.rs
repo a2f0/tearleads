@@ -161,11 +161,8 @@ impl RepairPhase {
 fn may_try_again(err: &SyncError) -> bool {
     let is_about_people = matches!(
         err,
-        SyncError::RecipientBehind(_)
-            | SyncError::PeopleUnread(_)
-            | SyncError::SignersUnread(_)
-            | SyncError::HttpStatus { status: 409, .. }
-    );
+        SyncError::RecipientBehind(_) | SyncError::PeopleUnread(_) | SyncError::SignersUnread(_)
+    ) || err.is_http_status(409);
     !is_about_people && err.is_temporary()
 }
 
@@ -248,7 +245,7 @@ impl RepairDocumentAncestorsStep {
                 return Ok(Some(request));
             }
             Ok(SyncStepProgress::Done(())) => deps.exec.note_answer(question),
-            Err(err @ SyncError::SessionActorChanged { .. }) => return Err(err),
+            Err(err @ SyncError::SessionActorChanged(_)) => return Err(err),
             // Another operation has read them further meanwhile.
             Err(err) if self.rollback.excuses(&err) => {}
             Err(err) => {
@@ -427,7 +424,7 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         let missing = missing.users.into_iter().map(|id| (id, Vec::new()));
-        Err(SyncError::PeopleUnread(StringMap::from_pairs(missing)))
+        Err(SyncError::people_unread(StringMap::from_pairs(missing)))
     }
 
     /// Goes on after the `failure` of a phase if nothing depends on it, and returns it
@@ -445,7 +442,7 @@ impl RepairDocumentAncestorsStep {
             OnFailure::ReadAgain(kept) => (kept, None, true),
         };
         let err = failure.into_sync_error();
-        if matches!(err, SyncError::SessionActorChanged { .. }) {
+        if matches!(err, SyncError::SessionActorChanged(_)) {
             return Err(err.into());
         }
         if !may_try_again(&err) {

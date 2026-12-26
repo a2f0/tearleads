@@ -378,13 +378,7 @@ fn classify_http_response(resp: &HttpResponse) -> SyncError {
     let retry_after_ms = find_header(&resp.headers, "retry-after")
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .map(|secs| secs.saturating_mul(1_000));
-    SyncError::HttpStatus {
-        status: resp.status,
-        code,
-        message,
-        retry_after_ms,
-        body: parsed_body,
-    }
+    SyncError::http_status(resp.status, code, message, retry_after_ms, parsed_body)
 }
 
 #[inline(never)]

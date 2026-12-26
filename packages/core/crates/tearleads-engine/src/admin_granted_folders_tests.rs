@@ -166,10 +166,10 @@ fn any_other_answer_stops_the_change() {
         (409, Some("container_not_found")),
     ] {
         let (found, _) = folders.query(&["gone"], &["gone"], &[], failure);
-        let Err(SyncError::HttpStatus { status, code, .. }) = found else {
+        let Err(SyncError::HttpStatus(http)) = found else {
             panic!("{failure:?}: {found:?}");
         };
-        assert_eq!((status, code.as_deref()), failure);
+        assert_eq!((http.status, http.code.as_deref()), failure);
     }
 }
 
@@ -179,7 +179,7 @@ fn a_folder_that_no_verified_policy_grants_is_not_left_out() {
     let mut folders = Folders::new();
     let (found, _) = folders.query(&["gone", "kept"], &["kept"], &[], DELETED);
     let status = match found {
-        Err(SyncError::HttpStatus { status, .. }) => status,
+        Err(SyncError::HttpStatus(http)) => http.status,
         other => panic!("{other:?}"),
     };
     assert_eq!(status, 404);

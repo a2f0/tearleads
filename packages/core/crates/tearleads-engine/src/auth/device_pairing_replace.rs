@@ -24,7 +24,7 @@ const UNKNOWN_KEY: &str = "Unknown fingerprint";
 /// a proxy's, says nothing about the key.
 #[must_use]
 pub fn is_unknown_sign_in_key(err: &SyncError) -> bool {
-    matches!(err, SyncError::HttpStatus { status: 404, message, .. } if message == UNKNOWN_KEY)
+    matches!(err, SyncError::HttpStatus(http) if http.status == 404 && http.message == UNKNOWN_KEY)
 }
 
 /// What this install stored of its device, unless that one is known to be removed.

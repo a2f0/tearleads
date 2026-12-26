@@ -19,10 +19,10 @@ const ORG: &str = "11111111-1111-4111-8111-111111111111";
 const TEAM: &str = "22222222-2222-4222-8222-222222222222";
 
 fn false_group() -> SyncError {
-    SyncError::Repo(RepoError::FalseGroupPolicy {
-        organization_id: ORG.to_owned(),
-        group_id: TEAM.to_owned(),
-    })
+    SyncError::Repo(RepoError::false_group_policy(
+        ORG.to_owned(),
+        TEAM.to_owned(),
+    ))
 }
 
 /// The error that is kept of a run that ends with `err`.

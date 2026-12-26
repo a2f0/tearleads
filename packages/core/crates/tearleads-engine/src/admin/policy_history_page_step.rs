@@ -370,11 +370,7 @@ impl GroupReads {
     fn is_deleted_by(&self, answer: Option<&Result<Value, SyncError>>, route: GroupRoute) -> bool {
         let refused = matches!(
             answer,
-            Some(Err(SyncError::HttpStatus {
-                status: 403,
-                code: None,
-                ..
-            }))
+            Some(Err(SyncError::HttpStatus(http))) if http.status == 403 && http.code.is_none()
         );
         refused
             && route == GroupRoute::OwnPolicy
@@ -443,7 +439,7 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
 /// Whether the server gave no answer that a later try might not. An expired
 /// session is one: the caller renews it and reads again.
 const fn is_unanswered(err: &SyncError) -> bool {
-    err.is_transient_failure() && !matches!(err, SyncError::HttpStatus { status: 401, .. })
+    err.is_transient_failure() && !matches!(err, SyncError::HttpStatus(http) if http.status == 401)
 }
 
 fn grant_for(sources: &[HistoryGrant], group_id: &str) -> Result<HistoryGrant, SyncError> {

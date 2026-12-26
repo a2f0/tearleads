@@ -110,11 +110,11 @@ fn checkpoint_from_row(row: &SqlRow) -> Result<PrincipalPolicyCheckpoint, RepoEr
             updated_at,
         },
         _ => {
-            return Err(RepoError::CorruptRow {
-                table: "principal_policy_checkpoints",
-                column: "version",
-                detail: "partially populated pin columns".to_owned(),
-            });
+            return Err(RepoError::corrupt_row(
+                "principal_policy_checkpoints",
+                "version",
+                "partially populated pin columns".to_owned(),
+            ));
         }
     };
     Ok(PrincipalPolicyCheckpoint {
@@ -153,11 +153,11 @@ pub fn pin_principal_policy_owner<S: StoragePort + ?Sized>(
         match decision {
             PrincipalPolicyCheckpointDecision::OwnershipMismatch => {
                 let expected_org = existing.map_or_else(String::new, |row| row.organization_id);
-                return Err(RepoError::OwnershipMismatch {
+                return Err(RepoError::ownership_mismatch(
                     scope,
                     expected_org,
-                    actual_org: organization_id.to_owned(),
-                });
+                    organization_id.to_owned(),
+                ));
             }
             PrincipalPolicyCheckpointDecision::KeepExisting => {
                 let Some(row) = existing else {
@@ -274,29 +274,29 @@ pub fn advance_principal_policy_checkpoint_along<S: StoragePort + ?Sized>(
             }
             PrincipalPolicyCheckpointDecision::OwnershipMismatch => {
                 let expected_org = existing.map_or_else(String::new, |row| row.organization_id);
-                return Err(RepoError::OwnershipMismatch {
+                return Err(RepoError::ownership_mismatch(
                     scope,
                     expected_org,
-                    actual_org: organization_id.to_owned(),
-                });
+                    organization_id.to_owned(),
+                ));
             }
             PrincipalPolicyCheckpointDecision::Rollback {
                 stored_version,
                 candidate_version,
             } => {
-                return Err(RepoError::RollbackDetected {
+                return Err(RepoError::rollback_detected(
                     scope,
                     stored_version,
                     candidate_version,
-                });
+                ));
             }
             PrincipalPolicyCheckpointDecision::Equivocation {
                 version: stored_version,
             } => {
-                return Err(RepoError::EquivocationDetected {
+                return Err(RepoError::equivocation_detected(
                     scope,
-                    detail: format!("version {stored_version} state hash mismatch"),
-                });
+                    format!("version {stored_version} state hash mismatch"),
+                ));
             }
             PrincipalPolicyCheckpointDecision::KeepExisting
             | PrincipalPolicyCheckpointDecision::Advance => {}

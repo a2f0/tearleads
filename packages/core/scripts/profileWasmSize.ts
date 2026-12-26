@@ -78,6 +78,12 @@ function buildWasmCargoEnv(): NodeJS.ProcessEnv {
     ...existing,
     `--remap-path-prefix=${cargoHome}=/cargo`,
     `--remap-path-prefix=${PKG_ROOT}=.`,
+    "-C",
+    "llvm-args=--max-store-memcpy=1",
+    "-C",
+    "llvm-args=--max-store-memmove=1",
+    "-C",
+    "llvm-args=--max-store-memset=1",
   ].join(us);
   return {
     ...process.env,
@@ -103,6 +109,7 @@ function rebuildControlFlow(path: string, rounds: number): void {
         "--rereloop",
         "-Oz",
         "-Oz",
+        "--merge-similar-functions",
         ...SIZE_OPTIONS,
         "--debuginfo",
         ...WASM_FEATURES,

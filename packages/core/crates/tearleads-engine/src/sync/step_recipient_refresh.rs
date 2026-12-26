@@ -184,15 +184,15 @@ impl OutdatedRecipients {
         exec: &DefaultSyncLaneExecutor,
     ) -> Result<Self, SyncError> {
         let mut named = Self::for_org(organization_id);
-        let SyncError::HttpStatus {
-            status: 409,
-            code: Some(code),
-            body: Some(body),
-            ..
-        } = err
-        else {
+        let SyncError::HttpStatus(http) = err else {
             return Ok(named);
         };
+        let (Some(code), Some(body)) = (http.code.as_deref(), http.body.as_ref()) else {
+            return Ok(named);
+        };
+        if http.status != 409 {
+            return Ok(named);
+        }
         if code == USER_KEY_EPOCH_STALE_ERROR_CODE {
             let people = body.get("userIds").and_then(Value::as_array);
             let people = people.into_iter().flatten().filter_map(Value::as_str);
@@ -245,7 +245,7 @@ impl OutdatedRecipients {
             SyncError::PeopleUnread(people) if reads.allow_unread() => Self {
                 organization_id: organization_id.filter(|o| !o.is_empty()).map(str::to_owned),
                 users: people.keys().cloned().collect(),
-                named_states: people.clone(),
+                named_states: (**people).clone(),
                 ..Self::default()
             },
             SyncError::SignersUnread(folders) if reads.allow_unread() => Self {

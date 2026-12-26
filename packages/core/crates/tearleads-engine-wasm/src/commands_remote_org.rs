@@ -321,16 +321,12 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             let _page = list_organization_pending_blob_deletions(client, organization_id, query)?;
             Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
         }
-        OrgWorkflowSpec::PolicyJournalRecover {
-            scope,
-            signing_public_key,
-            read_model_cursor,
-        } => recover_saved_change(
+        OrgWorkflowSpec::PolicyJournalRecover(recover) => recover_saved_change(
             storage,
             client,
-            scope,
-            signing_public_key,
-            read_model_cursor.as_deref(),
+            &recover.scope,
+            &recover.signing_public_key,
+            recover.read_model_cursor.as_deref(),
             now_iso,
         ),
         other => crate::commands_remote_org_mutations::execute_extended_org_workflow(

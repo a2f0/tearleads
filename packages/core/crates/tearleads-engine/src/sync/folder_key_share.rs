@@ -40,7 +40,7 @@ fn leaf_names_older_key(projection: &Value, user: &UserEncryptionTarget) -> bool
 /// tells no more than that.
 const fn may_get_key_later(reason: &SyncError) -> bool {
     match reason {
-        SyncError::HttpStatus { status, .. } => matches!(*status, 408 | 409 | 429 | 500..=599),
+        SyncError::HttpStatus(http) => matches!(http.status, 408 | 409 | 429 | 500..=599),
         other => other.is_transient_failure(),
     }
 }
@@ -166,7 +166,7 @@ where
                 let container_id = container_id.to_owned();
                 SyncError::ContainerKekRepairRequired { container_id }
             });
-            let is_conflict = matches!(refusal, SyncError::HttpStatus { status: 409, .. });
+            let is_conflict = refusal.is_http_status(409);
             if is_last || !is_conflict {
                 return Err(refusal);
             }

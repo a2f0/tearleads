@@ -258,7 +258,7 @@ impl PeerChainWarmupStep {
                     let raw = require_incoming_response(incoming.take(), "peer_warmup_identity")?;
                     let resp = match decode_step_json_response(raw) {
                         Ok(val) => val,
-                        Err(SyncError::HttpStatus { status: 404, .. }) => continue,
+                        Err(SyncError::HttpStatus(http)) if http.status == 404 => continue,
                         Err(err) => return Err(err),
                     };
                     if let Some(progress) =
@@ -277,8 +277,8 @@ impl PeerChainWarmupStep {
                     let (person, pages) = &mut *read;
                     let is_last = match decode_step_json_response(raw) {
                         // The server has no devices of theirs.
-                        Err(SyncError::HttpStatus { status: 404, .. })
-                            if pages.is_at_first_page() =>
+                        Err(SyncError::HttpStatus(http))
+                            if http.status == 404 && pages.is_at_first_page() =>
                         {
                             true
                         }

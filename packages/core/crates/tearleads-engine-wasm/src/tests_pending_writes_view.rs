@@ -2,11 +2,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::HashMap;
-
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use tearleads_proto::engine::v1::{
     PendingLeaver, PendingWriteObjectKind, PendingWriteOperation, PendingWriteOperationKind,
@@ -36,9 +35,9 @@ fn empty_core() -> PendingWritesCoreResult {
         retained_recovery_folder_ids: Vec::new(),
         total_count: 1,
         held_places: Vec::new(),
-        intent_organization_ids: HashMap::new(),
-        intent_last_tries: HashMap::new(),
-        intent_leavers: HashMap::new(),
+        intent_organization_ids: StringMap::new(),
+        intent_last_tries: StringMap::new(),
+        intent_leavers: StringMap::new(),
     }
 }
 

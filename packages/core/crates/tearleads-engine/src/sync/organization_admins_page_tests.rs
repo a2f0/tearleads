@@ -160,8 +160,8 @@ impl Install {
         assert!(
             matches!(
                 &read,
-                Err(SyncError::Repo(RepoError::FalseGroupPolicy { organization_id, group_id }))
-                    if organization_id == ORG_ID && group_id == at_fault
+                Err(SyncError::Repo(RepoError::FalseGroupPolicy(false_group)))
+                    if false_group.organization_id == ORG_ID && false_group.group_id == at_fault
             ),
             "{read:?}"
         );

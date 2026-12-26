@@ -74,7 +74,7 @@ fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
     let third_bob = pin("bob", "third-s", "third-e", IdentityPinProvenance::Observed);
     assert!(matches!(
         upsert_org_observed_identity_pin(&mut conn, "org-evil", &third_bob),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     // Reusing Alice's globally pinned signing key for another user inside an org is refused.
@@ -86,7 +86,7 @@ fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
     );
     assert!(matches!(
         upsert_org_observed_identity_pin(&mut conn, "org-evil", &steal_alice),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     // Distinct per-org device-chain checkpoints coexist and list_verified_user_identities
@@ -139,7 +139,7 @@ fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
     // Org Evil can no longer pin Fake Bob once the global Link exists.
     assert!(matches!(
         upsert_org_observed_identity_pin(&mut conn, "org-evil", &fake_bob),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
     // Re-observing Real Bob in Org Good returns the global Link cleanly.
     assert_eq!(
@@ -181,7 +181,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
     // Another unverified `Observed` pin with different keys is still refused.
     assert!(matches!(
         upsert_trusted_user_identity_pin(&mut conn, &real_bob_obs),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     // A checked `Link` stealing Alice's signing key is still refused.
@@ -192,7 +192,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
     };
     assert!(matches!(
         upsert_trusted_user_identity_pin(&mut conn, &steals_alice),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     // A checked `Link` with Real Bob's keys cleanly replaces the global `Observed` pin.
@@ -218,7 +218,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
     );
     assert!(matches!(
         upsert_trusted_user_identity_pin(&mut conn, &third_link),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     // A checked `Link` evicts another user's stale global `Observed` pin binding the
@@ -239,7 +239,7 @@ fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_
     );
     assert!(matches!(
         upsert_trusted_user_identity_pin(&mut conn, &carol_obs),
-        Err(RepoError::EquivocationDetected { .. })
+        Err(RepoError::EquivocationDetected(_))
     ));
 
     let carol_link = TrustedUserIdentityPin {

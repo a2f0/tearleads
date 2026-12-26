@@ -11,7 +11,10 @@ use tearleads_proto::engine::v1::{
 
 use crate::commands_remote_auth_parse::OwnedDeviceActor;
 use crate::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
-use crate::commands_remote_org_local::OrgWorkflowSpec;
+use crate::commands_remote_org_local::{
+    ImportVerifiedUserSpec, LeaveOrganizationSpec, OrgWorkflowSpec, PolicyJournalRecoverSpec,
+    ProvisionOrganizationSpec,
+};
 use crate::commands_remote_org_parse::LeaveOrgPayload;
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty};
 use crate::proto_identity::InstalledRootIdentity;
@@ -126,6 +129,7 @@ fn decode_create_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, 
     })
 }
 
+#[inline(never)]
 fn decode_provision_org(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
@@ -143,17 +147,20 @@ fn decode_provision_org(
         req.roster_profile_nickname.as_deref(),
         &req.system_containers,
     )?;
-    Ok(OrgWorkflowSpec::ProvisionOrganization {
-        user_id,
-        organization_profile_name: profile.organization_profile_name,
-        roster_profile_nickname: profile.roster_profile_nickname,
-        system_containers: profile.system_containers,
-        replaces_organization_id,
-        #[cfg(feature = "billing")]
-        native_subscription_restore,
-    })
+    Ok(OrgWorkflowSpec::ProvisionOrganization(Box::new(
+        ProvisionOrganizationSpec {
+            user_id,
+            organization_profile_name: profile.organization_profile_name,
+            roster_profile_nickname: profile.roster_profile_nickname,
+            system_containers: profile.system_containers,
+            replaces_organization_id,
+            #[cfg(feature = "billing")]
+            native_subscription_restore,
+        },
+    )))
 }
 
+#[inline(never)]
 fn decode_leave_org(
     req: &RemoteOrgWorkflowRequest,
     open_root_identity: Option<&InstalledRootIdentity>,
@@ -182,12 +189,15 @@ fn decode_leave_org(
             signer: decode_principal_signer_proto(req.signer.as_ref(), open_root_identity)?,
         }
     };
-    Ok(OrgWorkflowSpec::LeaveOrganization {
-        organization_id,
-        payload,
-    })
+    Ok(OrgWorkflowSpec::LeaveOrganization(Box::new(
+        LeaveOrganizationSpec {
+            organization_id,
+            payload,
+        },
+    )))
 }
 
+#[inline(never)]
 fn decode_load_policy_history_page(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
@@ -216,6 +226,7 @@ fn decode_load_policy_history_page(
     )))
 }
 
+#[inline(never)]
 fn decode_import_verified_user(
     req: &RemoteOrgWorkflowRequest,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
@@ -237,16 +248,18 @@ fn decode_import_verified_user(
         req.expected_bundle_fingerprint.as_deref(),
         "expectedBundleFingerprint",
     )?;
-    Ok(OrgWorkflowSpec::ImportVerifiedUser {
-        organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
-        user_id,
-        provenance,
-        expected_signing_key_fingerprint,
-        expected_encapsulation_key_fingerprint,
-        expected_bundle_fingerprint,
-        use_cached_pin: req.use_cached_pin,
-        pin_only: req.pin_only,
-    })
+    Ok(OrgWorkflowSpec::ImportVerifiedUser(Box::new(
+        ImportVerifiedUserSpec {
+            organization_id: opt_string(req.organization_id.as_deref(), "organizationId")?,
+            user_id,
+            provenance,
+            expected_signing_key_fingerprint,
+            expected_encapsulation_key_fingerprint,
+            expected_bundle_fingerprint,
+            use_cached_pin: req.use_cached_pin,
+            pin_only: req.pin_only,
+        },
+    )))
 }
 
 fn decode_org_and_user_ids(
@@ -338,11 +351,16 @@ pub(crate) fn decode_remote_org_workflow_request(
                 },
             }
         }
-        RemoteOrgWorkflowOperation::PolicyJournalRecover => OrgWorkflowSpec::PolicyJournalRecover {
-            scope: decode_journal_scope_proto(req.scope.as_ref())?,
-            signing_public_key: require_bytes(req.signing_public_key.as_ref(), "signingPublicKey")?,
-            read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
-        },
+        RemoteOrgWorkflowOperation::PolicyJournalRecover => {
+            OrgWorkflowSpec::PolicyJournalRecover(Box::new(PolicyJournalRecoverSpec {
+                scope: decode_journal_scope_proto(req.scope.as_ref())?,
+                signing_public_key: require_bytes(
+                    req.signing_public_key.as_ref(),
+                    "signingPublicKey",
+                )?,
+                read_model_cursor: opt_string(req.read_model_cursor.as_deref(), "readModelCursor")?,
+            }))
+        }
         RemoteOrgWorkflowOperation::CreateOrganization => decode_create_org(req)?,
         RemoteOrgWorkflowOperation::ProvisionOrganization => decode_provision_org(req)?,
         RemoteOrgWorkflowOperation::LeaveOrganization => decode_leave_org(req, open_root_identity)?,

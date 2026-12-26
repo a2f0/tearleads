@@ -234,7 +234,7 @@ where
             }
             Ok(())
         }
-        Err(SyncError::HttpStatus { status: 409, .. }) => handle_409_recovered_doc(
+        Err(SyncError::HttpStatus(http)) if http.status == 409 => handle_409_recovered_doc(
             storage,
             blob_store,
             sync_client,
@@ -252,7 +252,7 @@ where
             timestamp_iso,
             report,
         ),
-        Err(SyncError::HttpStatus { status: 410, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 410 => {
             verify_and_pin_purged_online_document(
                 storage,
                 sync_client,
@@ -317,9 +317,7 @@ where
         timestamp_iso,
     ) {
         Ok(rec) => rec,
-        Err(SeedError::Sync(SyncError::HttpStatus {
-            status: 404 | 410, ..
-        })) => {
+        Err(SeedError::Sync(SyncError::HttpStatus(http))) if matches!(http.status, 404 | 410) => {
             verify_and_pin_purged_online_document(
                 storage,
                 sync_client,

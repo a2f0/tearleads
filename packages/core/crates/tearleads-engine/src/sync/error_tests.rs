@@ -59,7 +59,7 @@ fn unauthorized_401_vs_two_factor_401_classification() {
         br#"{"error":"expired token"}"#,
     ));
     assert!(expired.is_transient_failure());
-    assert!(matches!(expired, SyncError::HttpStatus { status: 401, .. }));
+    assert!(matches!(expired, SyncError::HttpStatus(http) if http.status == 401));
 
     let two_factor = classify_http_error(&resp(
         401,
@@ -67,7 +67,7 @@ fn unauthorized_401_vs_two_factor_401_classification() {
         br#"{"code":"two_factor_required","error":"2FA code needed"}"#,
     ));
     assert!(!two_factor.is_transient_failure());
-    assert!(matches!(two_factor, SyncError::TwoFactorRequired { .. }));
+    assert!(matches!(two_factor, SyncError::TwoFactorRequired(_)));
 }
 
 #[test]
@@ -75,12 +75,14 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
     use crate::sync::coordinator::classify_sync_error;
     use tearleads_client::sync::attention::SyncRefusalCode;
 
-    let http = |status: u16, code: Option<&str>| SyncError::HttpStatus {
-        status,
-        code: code.map(str::to_owned),
-        message: format!("HTTP {status}"),
-        retry_after_ms: None,
-        body: None,
+    let http = |status: u16, code: Option<&str>| {
+        SyncError::http_status(
+            status,
+            code.map(str::to_owned),
+            format!("HTTP {status}"),
+            None,
+            None,
+        )
     };
     for status in [401, 408, 429, 500, 502, 503, 504] {
         assert_eq!(classify_sync_error(&http(status, None)), None);
@@ -90,11 +92,7 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
         None
     );
     assert_eq!(
-        classify_sync_error(&SyncError::PreparationExhausted {
-            attempts: 4,
-            progress_token: None,
-            retry_after_ms: None,
-        }),
+        classify_sync_error(&SyncError::preparation_exhausted(4, None, None)),
         None
     );
     assert_eq!(
@@ -111,19 +109,19 @@ fn classify_sync_error_handles_transient_and_refusal_variants() {
         None
     );
     assert_eq!(
-        classify_sync_error(&SyncError::TwoFactorRequired {
-            code: "two_factor_required".to_owned(),
-            message: "2FA".to_owned(),
-            retry_after_ms: None,
-        }),
+        classify_sync_error(&SyncError::two_factor_required(
+            "two_factor_required".to_owned(),
+            "2FA".to_owned(),
+            None
+        )),
         Some(SyncRefusalCode::TwoFactorRequired)
     );
     #[cfg(feature = "billing")]
     assert_eq!(
-        classify_sync_error(&SyncError::PaymentRequired {
-            organization_id: Some("org-1".to_owned()),
-            message: "billing paused".to_owned(),
-        }),
+        classify_sync_error(&SyncError::payment_required(
+            Some("org-1".to_owned()),
+            "billing paused".to_owned()
+        )),
         Some(SyncRefusalCode::BillingPaused)
     );
     assert_eq!(

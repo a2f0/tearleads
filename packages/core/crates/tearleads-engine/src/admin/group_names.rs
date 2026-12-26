@@ -79,7 +79,7 @@ impl GroupNamesReport {
 /// The group of which this device holds a false policy.
 fn false_group(err: &SyncError) -> Option<&str> {
     match err {
-        SyncError::Repo(RepoError::FalseGroupPolicy { group_id, .. }) => Some(group_id),
+        SyncError::Repo(RepoError::FalseGroupPolicy(false_group)) => Some(&false_group.group_id),
         _ => None,
     }
 }
@@ -150,14 +150,11 @@ where
 fn miss_of(err: &SyncError) -> NameMiss {
     match err {
         // The user can turn that on at any time.
-        SyncError::HttpStatus { code, .. } if code.as_deref() == Some(NEEDS_TWO_FACTORS) => {
+        SyncError::HttpStatus(http) if http.code.as_deref() == Some(NEEDS_TWO_FACTORS) => {
             NameMiss::Missed
         }
-        SyncError::Repo(RepoError::FalseGroupPolicy { .. })
-        | SyncError::HttpStatus {
-            status: 403 | 404 | 410,
-            ..
-        } => NameMiss::Refused,
+        SyncError::HttpStatus(http) if matches!(http.status, 403 | 404 | 410) => NameMiss::Refused,
+        SyncError::Repo(RepoError::FalseGroupPolicy(_)) => NameMiss::Refused,
         _ => NameMiss::Missed,
     }
 }
@@ -346,10 +343,10 @@ mod tests {
             SyncError::Keying(KeyingRefusal::verification(code, "older"))
         };
         let is_false = |group_id: &str| {
-            SyncError::Repo(RepoError::FalseGroupPolicy {
-                organization_id: "org".to_owned(),
-                group_id: group_id.to_owned(),
-            })
+            SyncError::Repo(RepoError::false_group_policy(
+                "org".to_owned(),
+                group_id.to_owned(),
+            ))
         };
         let hidden = || SyncError::protocol("no signature is wrong");
         let kept = |found: Vec<(&str, SyncError)>| {

@@ -294,15 +294,17 @@ fn false_key(blob_id: &str) -> SyncError {
 /// the organization requires two-factor authentication.
 fn not_read(error: SyncError) -> SyncError {
     match &error {
-        SyncError::HttpStatus {
-            status: 403, code, ..
-        } if code.as_deref() == Some("organization_two_factor_required") => error,
-        SyncError::HttpStatus {
-            status: 400 | 403 | 404 | 409 | 422,
-            ..
-        } => SyncError::Port(PortError::Network(format!(
-            "an attachment could not be read: {error}"
-        ))),
+        SyncError::HttpStatus(http)
+            if http.status == 403
+                && http.code.as_deref() == Some("organization_two_factor_required") =>
+        {
+            error
+        }
+        SyncError::HttpStatus(http) if matches!(http.status, 400 | 403 | 404 | 409 | 422) => {
+            SyncError::Port(PortError::Network(format!(
+                "an attachment could not be read: {error}"
+            )))
+        }
         _ => error,
     }
 }

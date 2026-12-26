@@ -122,7 +122,7 @@ pub(crate) fn start_auth_spec_raw<H: EngineHostCallbacks>(
     now_iso: Option<&str>,
     claim_token: Option<&str>,
 ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
-    if matches!(parsed, AuthWorkflowSpec::ListDevices { .. }) {
+    if matches!(parsed, AuthWorkflowSpec::ListDevices(_)) {
         let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
         return require_sync(state)?.start_verified_read(
             host,
@@ -158,8 +158,7 @@ pub(crate) fn start_org_workflow_decoded_raw<H: EngineHostCallbacks>(
         DecodedRemoteOrgWorkflow::Spec(parsed) => {
             if matches!(
                 *parsed,
-                OrgWorkflowSpec::ImportVerifiedUser { .. }
-                    | OrgWorkflowSpec::LoadPolicyHistoryPage(_)
+                OrgWorkflowSpec::ImportVerifiedUser(_) | OrgWorkflowSpec::LoadPolicyHistoryPage(_)
             ) {
                 let resolved_now_iso = resolve_opt_now_iso(now_iso, host.now_ms())?;
                 return require_sync(state)?.start_verified_read(
@@ -289,7 +288,7 @@ impl WasmSyncRuntime {
         ) || matches!(
             &spec,
             RemoteTapeSpec::AuthWorkflow(auth)
-                if matches!(**auth, crate::commands_remote_auth_parse::AuthWorkflowSpec::RemoveDevice { .. })
+                if matches!(**auth, crate::commands_remote_auth_parse::AuthWorkflowSpec::RemoveDevice(_))
         ))
         .then(|| Box::new(self.engine.held_citations_mut().clone()));
         // ContainerDeletePurge runs in an exclusive slot with no concurrent
