@@ -1,33 +1,21 @@
 import { afterAll, expect, test } from "bun:test";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
 import invariant from "invariant";
-import {
-  requestChallenge,
-  submitRegistration,
-} from "../../../test/helpers/api";
+import { requestChallenge } from "../../../test/helpers/api";
+import { registerFreshKeys } from "../../../test/helpers/auth/registrationFixtures";
 import { del } from "../../adapters/keyValueStore";
 import { routeApp } from "../../routeApp";
 
-const signingKeys = generateSigningSeedAndKeyPair();
-const kemKeys = generateKemSeedAndKeyPair();
-let fingerprint: string;
+let fingerprint: string | undefined;
 
 afterAll(async () => {
-  await del(fingerprint);
-  await del(`challenge:${fingerprint}`);
+  if (fingerprint) {
+    await del(fingerprint);
+    await del(`challenge:${fingerprint}`);
+  }
 });
 
 test("returns a challenge for a known fingerprint", async () => {
-  fingerprint = await toFingerprint(signingKeys.signingPublicKey);
-  await submitRegistration(
-    signingKeys.signingPublicKey,
-    signingKeys.signingPrivateKey,
-    kemKeys.publicKey,
-  );
+  ({ fingerprint } = await registerFreshKeys());
 
   const res = await requestChallenge(fingerprint);
   expect(res.status).toBe(200);

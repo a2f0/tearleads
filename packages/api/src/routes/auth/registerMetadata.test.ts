@@ -1,17 +1,15 @@
 import { afterAll, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers, organizations, users } from "@tearleads/api-shared/schema";
-import {
-  deriveOrganizationMetadataContainerSystemSlot,
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { createRegistrationRequestBody } from "../../../test/helpers/api";
+import {
+  buildRegistrationRequest,
+  expectRegistrationRejected,
+  postRegistration,
+} from "../../../test/helpers/auth/registrationFixtures";
 import { del } from "../../adapters/keyValueStore";
-import { routeApp } from "../../routeApp";
 import { listOrganizationContainerGrantRows } from "../../workflows/organizations/containerGrants";
 
 const fingerprints: string[] = [];
@@ -22,24 +20,13 @@ afterAll(async () => {
 test.each([false, true])(
   "POST /auth/register always provisions metadata with reserved grants (profile=%s)",
   async (includeOrganizationProfileDocument) => {
-    const { signingPrivateKey, signingPublicKey } =
-      generateSigningSeedAndKeyPair();
-    const { publicKey } = generateKemSeedAndKeyPair();
-    fingerprints.push(await toFingerprint(signingPublicKey));
-
     // Group-name keying requires this root even without an organization profile.
-    const requestBody = await createRegistrationRequestBody(
-      signingPublicKey,
-      signingPrivateKey,
-      publicKey,
-      { includeOrganizationProfileDocument },
-    );
-
-    const response = await routeApp.request("/auth/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(requestBody),
+    const { body: requestBody, fingerprint } = await buildRegistrationRequest({
+      includeOrganizationProfileDocument,
     });
+    fingerprints.push(fingerprint);
+
+    const response = await postRegistration(requestBody);
     expect(response.status, await response.clone().text()).toBe(200);
     const body = await response.json();
     invariant(
@@ -117,24 +104,12 @@ test.each([false, true])(
 );
 
 test("POST /auth/register rejects a profile-less request that omits the metadata root", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const fingerprint = await toFingerprint(signingPublicKey);
+  const { body: requestBody, fingerprint } = await buildRegistrationRequest();
   fingerprints.push(fingerprint);
-  const requestBody = await createRegistrationRequestBody(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
   Reflect.deleteProperty(requestBody, "initialOrganizationMetadataContainer");
-  const response = await routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(requestBody),
+  await expectRegistrationRejected(requestBody, 400, {
+    error: "Invalid request",
   });
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: "Invalid request" });
   expect(
     await db
       .select({ id: users.id })
@@ -144,26 +119,13 @@ test("POST /auth/register rejects a profile-less request that omits the metadata
 });
 
 test("POST /auth/register binds the required metadata root to the organization's reserved slot", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  fingerprints.push(await toFingerprint(signingPublicKey));
-  const requestBody = await createRegistrationRequestBody(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
+  const { body: requestBody, fingerprint } = await buildRegistrationRequest();
+  fingerprints.push(fingerprint);
   requestBody.initialOrganizationMetadataContainer.systemSlot =
     await deriveOrganizationMetadataContainerSystemSlot({
       organizationId: crypto.randomUUID(),
     });
-  const response = await routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(requestBody),
-  });
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
+  await expectRegistrationRejected(requestBody, 400, {
     error: "Initial organization metadata container has the wrong system slot",
   });
 });
