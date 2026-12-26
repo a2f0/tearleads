@@ -6,9 +6,7 @@
 //! (`SystemDestination.tla::RefuseRootSwap`). This module is the one place that
 //! decides which signature an organization's root needs.
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
     ContainerRecord, VerifiedSessionRoot, get_verified_root_signer, list_all_containers,
     list_verified_organization_roots, upsert_verified_session_root,
@@ -19,7 +17,6 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_client::repos::incidents::{
     SecurityIncidentWrite, append_security_incident, has_security_incident,
 };
-use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
@@ -30,21 +27,21 @@ use super::local_root_reconcile::{
     is_personal_root, organization_root, require_personal_root, root_creator_in_history,
     verify_root_projection, verify_root_reconciliation_target,
 };
-use super::projections_wire::{
-    HeldProjectionCitations, complete_served_access_manifest_bundle,
-    compute_access_manifest_bundle_digest,
-};
+use super::projections_wire::HeldProjectionCitations;
 #[path = "session_root_proof.rs"]
 pub(crate) mod proof;
 
-pub use self::proof::verify_personal_root_proof;
+pub use self::proof::{
+    PersonalRootProofBackfill, backfill_personal_root_proof_from_stored_manifests,
+    verify_personal_root_proof,
+};
 use self::proof::{
-    record_personal_root_proof_from_projection, verified_personal_root_proof_creator,
+    load_verified_container_manifest_bundles, record_personal_root_proof_from_projection,
+    verified_personal_root_proof_creator,
 };
 use super::step_projection_checkpoints::keying_incident_code;
 
 const ROOT_INCIDENT_OPERATION: &str = "session.root.acknowledge";
-const MAX_ROOT_HISTORY: i64 = 2_048;
 
 /// Whose signature the creation of an organization's root has to carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,33 +242,13 @@ fn root_creator_on_record<S: StoragePort + ?Sized>(
     organization_id: &str,
     container_id: &str,
 ) -> Result<Option<String>, SyncError> {
-    let Some(pinned) =
-        get_access_manifest_checkpoint(storage, "container", organization_id, container_id)?
+    let Some((head_hash, bundles)) =
+        load_verified_container_manifest_bundles(storage, organization_id, container_id)?
     else {
         return Ok(None);
     };
-    let rows = list_object_manifest_bundles(
-        storage,
-        organization_id,
-        "container",
-        container_id,
-        MAX_ROOT_HISTORY,
-    )?;
-    let mut bundles: StringMap<Value> = StringMap::new();
-    for row in rows {
-        // Stored as the server sends it, without what can be computed again.
-        if let Ok(served) = serde_json::from_str::<Value>(&row.bundle_json)
-            && compute_access_manifest_bundle_digest(&served)
-                .is_ok_and(|digest| digest == row.bundle_digest)
-            && let Ok(bundle) = complete_served_access_manifest_bundle(&served)
-            && bundle.get("manifestHash").and_then(Value::as_str)
-                == Some(row.manifest_hash.as_str())
-        {
-            let _ = bundles.insert(row.manifest_hash, bundle);
-        }
-    }
     // A missing or damaged row only means that the server has to be asked.
-    Ok(bundles.get(&pinned.manifest_hash).and_then(|head| {
+    Ok(bundles.get(&head_hash).and_then(|head| {
         root_creator_in_history(head, &bundles, container_id, organization_id).ok()
     }))
 }

@@ -39,13 +39,17 @@ const NOTE = "My restored note";
 const ON_A_NEW_FOLDER = /Until you sign in, Explorer opens on a new, empty/;
 
 /** An account with a folder and a note in it, and a backup of its device. */
-async function backUpAnAccount() {
-  const { hostConfig, install } = await renderPersistedLifecyclePane("backup");
+async function backUpAnAccount(options?: { readonly dropRootProof?: boolean }) {
+  const { hostConfig, install, storage } =
+    await renderPersistedLifecyclePane("backup");
   const rootId = install.sdk().session.documentContainerId;
   await openExplorer(install.pane);
   await createChildContainer(install.pane, "Plans");
   await createNoteInContainer(install.pane, "Plans", NOTE);
   await waitForLifecycleQuiet();
+  if (options?.dropRootProof) {
+    storage.execEngineSql('DELETE FROM "personal_root_proofs"');
+  }
   const engine = install.engineClient();
   invariant(engine && rootId, "Expected an account.");
   const { bytes } = await exportLocalBackupViaEngineClient(engine, {
@@ -178,4 +182,53 @@ test("a new device opens directly on restored folders before sign-in using the s
   await expectOneOfEach(second.install);
   await waitForLifecycleQuiet();
   expect(foldersIn(second.storage, "Contacts")).toEqual([known]);
+}, 180_000);
+
+// An older backup without `personal_root_proofs` still warns and opens on a
+// fresh local folder offline, then folds everything into the verified root once
+// the user signs in.
+test("an older backup without a root proof opens on a new folder and folds on sign-in", async () => {
+  let isOffline = false;
+  useTestApiAppHandlers({
+    holdRequest: () =>
+      isOffline ? Promise.reject(new Error("no network")) : undefined,
+  });
+  const { bytes, hostConfig, rootId } = await backUpAnAccount({
+    dropRootProof: true,
+  });
+
+  isOffline = true;
+  const { config, install, storage } = await newDevice(hostConfig);
+  await restoreOnThePage(install, bytes);
+  expect(within(install.pane).getByText(ON_A_NEW_FOLDER)).toBeTruthy();
+  await unmountLifecyclePane(install);
+
+  const restored = await start(config);
+  await openExplorer(restored.pane);
+  await waitFor(() => {
+    expect(foldersIn(storage, "Contacts")).toHaveLength(2);
+  }, TIMEOUT);
+
+  isOffline = false;
+  const manager = await openIdentityManagerForPane(restored.pane);
+  const signIn = await within(manager).findByRole(
+    "button",
+    { name: /^(Login|Add This Device)$/ },
+    TIMEOUT,
+  );
+  await interact(() => {
+    fireEvent.click(signIn);
+  });
+  await waitFor(() => expect(signedIn(restored)).toBe(true), TIMEOUT);
+  await expectOneOfEach(restored);
+  await waitForLifecycleQuiet();
+  const [known] = foldersIn(storage, "Contacts");
+  invariant(known, "Expected one folded Contacts folder.");
+  expect(known.parentId).toBe(rootId);
+  expect(restored.sdk().session.documentContainerId).toBe(rootId);
+  expect(contactsInUse(storage)).toEqual([known]);
+  expect(
+    storage.execEngineSql('SELECT "code" FROM "security_incidents"'),
+  ).toEqual([]);
+  await unmountLifecyclePane(restored);
 }, 180_000);

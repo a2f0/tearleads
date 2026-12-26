@@ -316,6 +316,7 @@ where
             root_id,
             organization_id,
             own,
+            ..
         } => ctx.verify_root(root_id, organization_id, *own),
         ReplayWorkItem::ReconcileLocalRoot {
             local_root_id,

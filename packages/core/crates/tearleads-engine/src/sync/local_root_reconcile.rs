@@ -230,7 +230,9 @@ pub fn verify_root_reconciliation_target(
 /// Whether `root_id` is the root of a personal organization. A registration derives
 /// the organization's id from it. The user has signed the roots of other organizations
 /// that they founded too, and those may be shared.
-pub(super) fn is_personal_root(organization_id: &str, root_id: &str) -> bool {
+/// Whether `organization_id` is the personal organization derived from `root_id`.
+#[must_use]
+pub fn is_personal_root(organization_id: &str, root_id: &str) -> bool {
     organization_id == derive_registration_organization_id(root_id)
 }
 

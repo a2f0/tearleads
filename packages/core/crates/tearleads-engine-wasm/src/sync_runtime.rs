@@ -121,6 +121,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) unused_files: UnusedFilesSchedule,
     /// Requests with a lower ID were sent before the last restore of a backup.
     pub(crate) first_request_since_restore: u64,
+    /// Personal roots whose one-time proof backfill already completed this session.
+    pub(crate) attempted_root_proof_backfills: StringSet,
 }
 
 impl WasmSyncRuntime {
@@ -163,6 +165,7 @@ impl WasmSyncRuntime {
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
+            attempted_root_proof_backfills: StringSet::new(),
         }
     }
 
@@ -208,6 +211,7 @@ impl WasmSyncRuntime {
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.rejected_reconcile_targets.clear();
+            self.attempted_root_proof_backfills.clear();
             self.unsettled_deletion_orgs.clear();
             self.pending_deleted_create_widening.clear();
             self.held_by_moves.clear();
@@ -405,6 +409,30 @@ impl WasmSyncRuntime {
                 None
             }
             PendingHttpOp::Logout { .. } => None,
+        }
+    }
+
+    pub(crate) fn note_completed_root_check(
+        &mut self,
+        work: &crate::sync_intent_roots::ReplayWorkItem,
+        payload: &serde_json::Value,
+    ) {
+        if let crate::sync_intent_roots::ReplayWorkItem::VerifyOrganizationRoot {
+            organization_id,
+            root_id,
+            own,
+            ..
+        } = work
+        {
+            self.clear_adoption_retry_for(root_id);
+            if *own
+                && payload.get("outcome").and_then(serde_json::Value::as_str)
+                    == Some("verified_root")
+            {
+                let _ = self.attempted_root_proof_backfills.insert(
+                    crate::sync_intent_roots::root_proof_backfill_key(organization_id, root_id),
+                );
+            }
         }
     }
 }

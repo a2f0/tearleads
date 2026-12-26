@@ -137,16 +137,20 @@ it:
   but it shares nothing and changes no group.
 - **How far the server had got:** see [below](#how-far-the-server-had-got).
 - **Which root folder is the user's:** new notes go there. Cached
-  `verified_session_roots` bindings are dropped on restore (so exporting and
-  restoring a backup clears any false root binding alongside saved policies) and
-  any `verified_session_roots` rows inside the file are ignored. Instead, a
-  backup carries the user's ML-DSA-87-signed epoch-1 `container.create`
-  statement (`personal_root_proofs`), which the engine cryptographically
-  verifies offline against the unlocked local identity's own root signing public
-  key. If no valid proof matches (or the file lacks the personal root folder),
-  the device opens a new local folder until the next sign-in verifies the root
-  from the server. The content then moves to the real one. A note in it is sent
-  when the user has confirmed its new place.
+  `verified_session_roots` bindings are device-local: exports leave them out,
+  any `verified_session_roots` rows inside a backup file are ignored, and a
+  device that has already synced keeps its own verified pins on restore (so
+  shared-organization root pins are never weakened). Instead, a backup carries
+  the user's ML-DSA-87-signed epoch-1 `container.create` statement
+  (`personal_root_proofs`), merged monotonically on restore so an older file
+  never removes a valid proof this device already holds; the engine
+  cryptographically verifies it offline against the unlocked local identity's
+  own root signing public key. Upgraded installs backfill `personal_root_proofs`
+  from stored verified manifests or one background root check. If no valid
+  proof matches (or the file lacks the personal root folder), a new device opens
+  a new local folder until the next sign-in verifies the root from the server.
+  The content then moves to the real one. A note in it is sent when the user has
+  confirmed its new place.
 - **Whom the user has checked:** a file can bring the identities of other people,
   but not that the user has verified them. On a new device the user opens their
   [identity links](./glossary/principals.md#identity-link) again. The sign-in

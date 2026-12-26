@@ -7,11 +7,13 @@ use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intents::LocalIntentRecord;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::sync::SyncError;
+use tearleads_engine::sync::local_root_reconcile::is_personal_root;
 use tearleads_engine::sync::session_root::{
-    RootAuthority, keep_known_organization_root, own_identity_is_pinned, record_refused_root,
+    PersonalRootProofBackfill, RootAuthority, backfill_personal_root_proof_from_stored_manifests,
+    keep_known_organization_root, own_identity_is_pinned, record_refused_root,
 };
 
-use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::sync_intent_reconcile::listed_group_names_roots;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -23,6 +25,9 @@ pub(crate) enum ReplayWorkItem {
         organization_id: String,
         /// Whether it has to be the session user's own root.
         own: bool,
+        /// Whether this check is a one-time background proof backfill for an
+        /// already-verified personal root.
+        backfill: bool,
     },
     ReconcileLocalRoot {
         local_root_id: String,
@@ -164,6 +169,82 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         };
         *retry_at_ms = Some(retry_at_ms.map_or(until, |earlier| earlier.min(until)));
     }
+    select_personal_root_proof_backfill(
+        runtime,
+        storage,
+        &all,
+        &names_roots,
+        user_id,
+        now_ms,
+        retry_at_ms,
+    )
+}
+
+pub(crate) fn root_proof_backfill_key(organization_id: &str, root_id: &str) -> String {
+    format!("{organization_id}\0{root_id}")
+}
+
+/// Backfills `personal_root_proofs` for an already-verified personal root on an
+/// upgraded install, first locally from stored manifests (zero network) and
+/// otherwise via one low-priority `VerifyOrganizationRoot` read.
+fn select_personal_root_proof_backfill<S: StoragePort + ?Sized>(
+    runtime: &WasmSyncRuntime,
+    storage: &mut S,
+    all: &[ContainerRecord],
+    names_roots: &StringSet,
+    user_id: &str,
+    now_ms: u64,
+    retry_at_ms: &mut Option<u64>,
+) -> Result<Option<ReplayWorkItem>, SyncError> {
+    let api_origin = &runtime.engine.config().api_origin;
+    let now_iso = format_epoch_ms_iso(now_ms);
+    for c in all {
+        if !is_remote_root(c)
+            || names_roots.contains(&c.id)
+            || !is_personal_root(&c.organization_id, &c.id)
+            || runtime
+                .engine
+                .is_organization_sync_blocked(&c.organization_id)
+            || runtime.is_refused_target(&c.organization_id, &c.id, true)
+            || runtime
+                .attempted_root_proof_backfills
+                .contains(&root_proof_backfill_key(&c.organization_id, &c.id))
+        {
+            continue;
+        }
+        let known = keep_known_organization_root(
+            storage,
+            api_origin,
+            &c.organization_id,
+            RootAuthority::Owner(user_id),
+        )?;
+        if known.as_deref() != Some(c.id.as_str()) {
+            continue;
+        }
+        if backfill_personal_root_proof_from_stored_manifests(
+            storage,
+            api_origin,
+            &c.organization_id,
+            &c.id,
+            user_id,
+            &now_iso,
+        )? != PersonalRootProofBackfill::BirthEventMissing
+        {
+            continue;
+        }
+        let waits_until = runtime
+            .adoption_retry_until_ms(&c.id)
+            .filter(|until| now_ms < *until);
+        let Some(until) = waits_until else {
+            return Ok(Some(ReplayWorkItem::VerifyOrganizationRoot {
+                root_id: c.id.clone(),
+                organization_id: c.organization_id.clone(),
+                own: true,
+                backfill: true,
+            }));
+        };
+        *retry_at_ms = Some(retry_at_ms.map_or(until, |earlier| earlier.min(until)));
+    }
     Ok(None)
 }
 
@@ -201,6 +282,7 @@ fn select_unverified_root<S: StoragePort + ?Sized>(
         root_id: root_id.to_owned(),
         organization_id: organization_id.to_owned(),
         own: owner.is_some(),
+        backfill: false,
     }))
 }
 
@@ -328,12 +410,16 @@ impl WasmSyncRuntime {
     ) -> bool {
         let ReplayWorkItem::VerifyOrganizationRoot {
             root_id,
-            own: false,
+            own,
+            backfill,
             ..
         } = work
         else {
             return false;
         };
+        if *own && !*backfill {
+            return false;
+        }
         let without_verdict = match err {
             SyncError::HttpStatus { status, .. } => *status != 401,
             SyncError::Port(_)

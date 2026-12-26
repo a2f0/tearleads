@@ -283,48 +283,17 @@ fn empty_new_device() -> NativeCallbackHost {
 
 #[test]
 fn a_restored_backup_does_not_choose_who_reads_new_notes() {
-    // Case 1: forged backup with fake verified_session_roots=SHARED and no proof
-    // clears verified_session_roots on restore (refuses SHARED), and after sign-in
-    // re-verifies ROOT_ID so new notes go only to ROOT_ID.
     let (host, _, actor) = device_with_root(Some(ROOT_ID));
     let folders = folders(&host, &actor);
     let [root, shared] = &folders;
     prepared_file().restore_onto(&host);
-    assert_eq!(
-        ask_root(&host, ORG_ID, Some(USER_ID)).root_container_id,
-        None
-    );
     let mut state = start_authed_engine(&host, &actor, true);
-    name_root(&mut state, ROOT_ID);
-    assert_eq!(
-        selected_root(&host, &state),
-        Some((ROOT_ID.to_owned(), true))
-    );
-    let _ = replay_answer(&host, &mut state, 200, &projection_batch(ORG_ID, &[root]));
 
     let sent = send_new_note(&host, &mut state, &folders);
     assert_eq!(
         (
             is_opened_by(&sent, root, ROOT_CONTAINER_KEK),
             is_opened_by(&sent, shared, SHARED_KEK),
-        ),
-        (true, false)
-    );
-
-    // Case 2: forged backup that carries the genuine signed personal_root_proofs
-    // for ROOT_ID while trying to swap verified_session_roots to SHARED ignores
-    // the fake verified_session_roots and encrypts directly for ROOT_ID.
-    let (honest, _, actor2) = device_with_root(Some(SHARED));
-    let _ = store_root_proof(&honest, ORG_ID, ROOT_ID, &actor2);
-    let forged_with_proof = BackupFile::of(&honest).with(&honest, "verified_session_roots");
-    let (target, _, _) = device_with_root(Some(ROOT_ID));
-    forged_with_proof.restore_onto(&target);
-    let mut state2 = start_authed_engine(&target, &actor2, true);
-    let sent2 = send_new_note(&target, &mut state2, &folders);
-    assert_eq!(
-        (
-            is_opened_by(&sent2, root, ROOT_CONTAINER_KEK),
-            is_opened_by(&sent2, shared, SHARED_KEK),
         ),
         (true, false)
     );
