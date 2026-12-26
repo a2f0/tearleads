@@ -8,9 +8,7 @@ import type {
 } from "@tearleads/validators/request";
 import {
   type DocumentSyncResponse,
-  type DocumentWriterProjectionResponse,
   isDocumentSyncResponse,
-  isDocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
 import { getCurrentContainerKeyEpoch } from "../../../src/access/read/containerKekStore";
 import { postJson } from "../containerMutationRoutes";
@@ -21,7 +19,7 @@ import {
   createDocumentRequest,
   type StoredRootFixture,
 } from "../keyingWriterProjectionKit";
-import { getWriterProjection, postDocumentSync } from "../staleBundleHealKit";
+import { postDocumentSync } from "../staleBundleHealKit";
 
 export function postCreateDocument(
   owner: Pick<TestUser, "token">,
@@ -30,7 +28,7 @@ export function postCreateDocument(
   return postJson({ path: "/documents", request, token: owner.token });
 }
 
-export function postContainerRekey(
+export function postContainerRekeyRequest(
   owner: Pick<TestUser, "token">,
   containerId: string,
   request: unknown,
@@ -43,7 +41,7 @@ export function postContainerRekey(
 }
 
 export function postReadOnlyDocumentSync(
-  actor: Pick<TestUser, "token">,
+  actor: TestUser,
   documentId: string,
   target: {
     readonly contentKeyEpoch: number;
@@ -51,7 +49,7 @@ export function postReadOnlyDocumentSync(
     readonly targetHash: string;
   },
 ): Promise<Response> {
-  return postDocumentSync(actor as TestUser, documentId, {
+  return postDocumentSync(actor, documentId, {
     contentKeyEpoch: target.contentKeyEpoch,
     expectedLinkSetManifestHash: target.manifestHash,
     expectedTargetHash: target.targetHash,
@@ -70,16 +68,6 @@ export async function expectDocumentSyncResponse(
   return body as DocumentSyncResponse;
 }
 
-export async function expectServedWriterProjection(
-  owner: TestUser,
-  documentId: string,
-): Promise<DocumentWriterProjectionResponse> {
-  const { response, projection } = await getWriterProjection(owner, documentId);
-  expect(response.status).toBe(200);
-  expect(isDocumentWriterProjectionResponse(projection)).toBe(true);
-  return projection as DocumentWriterProjectionResponse;
-}
-
 export async function commitSignedDocumentUpdate(input: {
   readonly created: CreatedDocumentFixture;
   readonly owner: TestUser;
@@ -92,7 +80,7 @@ export async function commitSignedDocumentUpdate(input: {
     sync.request,
   );
   expect(response.status).toBe(200);
-  return { ...sync, response };
+  return sync;
 }
 
 export async function prepareDocumentCreateWithInlineRootRekeys(input: {

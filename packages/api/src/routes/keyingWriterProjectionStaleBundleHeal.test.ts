@@ -11,9 +11,9 @@ import {
   buildHealedDocumentSyncRequest,
   commitSignedDocumentUpdate,
   expectDocumentSyncResponse,
-  expectServedWriterProjection,
   postReadOnlyDocumentSync,
 } from "../../test/helpers/routes/writerProjectionFixtures";
+import { expectServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
 import {
   buildHealedContentKeyBundle,
   postDocumentSync,
@@ -126,9 +126,9 @@ test("a heal that advances the content-key epoch enforces signed bundle, commitm
   );
   expect(healed.acceptedOutgoingUpdateIds).toEqual([winningHeal.updateId]);
 
-  const healedProjection = await expectServedWriterProjection(
-    owner,
+  const healedProjection = await expectServedDocumentProjection(
     created.id,
+    owner.token,
   );
   expect(healedProjection.contentKeyBundleStale).toBeUndefined();
   expect(healedProjection.contentKeyBundle.contentKeyEpoch).toBe(
@@ -244,9 +244,9 @@ test("a heal advances the content-key epoch over committed history and preserves
   ).toContain(1);
 
   // Writer projection reflects epoch 2 and exposes its sealedKeyring.
-  const healedProjection = await expectServedWriterProjection(
-    owner,
+  const healedProjection = await expectServedDocumentProjection(
     created.id,
+    owner.token,
   );
   expect(healedProjection.contentKeyBundleStale).toBeUndefined();
   expect(healedProjection.contentKeyBundle.contentKeyEpoch).toBe(2);

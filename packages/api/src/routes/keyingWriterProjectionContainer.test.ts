@@ -18,7 +18,7 @@ import {
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { moveContainer } from "../../test/helpers/keyingWriterProjectionMove";
 import { registeredUser } from "../../test/helpers/registerUser";
-import { postContainerRekey } from "../../test/helpers/routes/writerProjectionFixtures";
+import { postContainerRekeyRequest } from "../../test/helpers/routes/writerProjectionFixtures";
 import {
   expectServedContainerProjection,
   queryContainerProjectionItem,
@@ -142,7 +142,7 @@ test("container projections and mutations preserve current KEKs across damaged h
     previous: root,
     signer: owner,
   });
-  const firstResponse = await postContainerRekey(
+  const firstResponse = await postContainerRekeyRequest(
     owner,
     root.kekState.containerId,
     firstRekey.request,
@@ -184,7 +184,7 @@ test("container projections and mutations preserve current KEKs across damaged h
     previous: firstRekey.container,
     signer: owner,
   });
-  const secondResponse = await postContainerRekey(
+  const secondResponse = await postContainerRekeyRequest(
     owner,
     root.kekState.containerId,
     secondRekey.request,

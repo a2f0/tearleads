@@ -9,10 +9,8 @@ import type { TestUser } from "@tearleads/test-utils";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
 import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
 import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
-import {
-  expectServedWriterProjection,
-  postContainerRekey,
-} from "../../test/helpers/routes/writerProjectionFixtures";
+import { postContainerRekeyRequest } from "../../test/helpers/routes/writerProjectionFixtures";
+import { expectServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
 import { shareAndRevokeRoot } from "../../test/helpers/staleBundleHealKit";
 
 function rootContainerKek(projection: DocumentWriterProjectionResponse) {
@@ -28,7 +26,7 @@ async function commitRekey(
   containerId: string,
   request: unknown,
 ): Promise<void> {
-  const response = await postContainerRekey(owner, containerId, request);
+  const response = await postContainerRekeyRequest(owner, containerId, request);
   expect(response.status).toBe(200);
 }
 
@@ -36,7 +34,7 @@ test("the projection ships the sealed keyring in place of predecessor KEKs", asy
   const { created, owner, root } = await registeredRootDocument();
 
   const initial = rootContainerKek(
-    await expectServedWriterProjection(owner, created.id),
+    await expectServedDocumentProjection(created.id, owner.token),
   );
   expect(initial.containerKeyEpoch).toBe(1);
   // Epoch 1 has no history to seal, so its projection carries no keyring.
@@ -45,7 +43,7 @@ test("the projection ships the sealed keyring in place of predecessor KEKs", asy
 
   const { revokedKek } = await shareAndRevokeRoot({ owner, root });
   const current = rootContainerKek(
-    await expectServedWriterProjection(owner, created.id),
+    await expectServedDocumentProjection(created.id, owner.token),
   );
   expect(current.containerKeyEpochId).toBe(revokedKek.containerKeyEpochId);
   expect("predecessorKeks" in current).toBe(false);
@@ -71,7 +69,7 @@ test("opening the served keyring under the current KEK yields the full history",
   await commitRekey(owner, root.kekState.containerId, secondRekey.request);
 
   const current = rootContainerKek(
-    await expectServedWriterProjection(owner, created.id),
+    await expectServedDocumentProjection(created.id, owner.token),
   );
   expect(current.containerKeyEpoch).toBe(3);
   expect(current.containerKeyEpochId).toBe(

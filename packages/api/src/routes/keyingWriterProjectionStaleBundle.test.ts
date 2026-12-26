@@ -4,9 +4,9 @@ import {
   buildHealedDocumentSyncRequest,
   commitSignedDocumentUpdate,
   expectDocumentSyncResponse,
-  expectServedWriterProjection,
   postReadOnlyDocumentSync,
 } from "../../test/helpers/routes/writerProjectionFixtures";
+import { expectServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
 import {
   buildHealedContentKeyBundle,
   getWriterProjection,
@@ -41,7 +41,10 @@ test("POST /documents/writer-projections/query serves the stale bundle with curr
   // rotation, but it must not 409: a writer that spans the rotation needs the
   // stale bundle AND the current targets in one self-consistent response to
   // heal the document.
-  const staleProjection = await expectServedWriterProjection(owner, created.id);
+  const staleProjection = await expectServedDocumentProjection(
+    created.id,
+    owner.token,
+  );
   expect(staleProjection.contentKeyBundleStale).toBe(true);
   expect(staleProjection.contentKeyBundle.contentKeyEpoch).toBe(
     created.contentKeyEpoch,
@@ -113,9 +116,9 @@ test("a write-bearing sync heals the stale bundle at the next content-key epoch"
 
   // The document is healed for everyone: the projection is current again and
   // no longer flags the bundle.
-  const healedProjection = await expectServedWriterProjection(
-    owner,
+  const healedProjection = await expectServedDocumentProjection(
     created.id,
+    owner.token,
   );
   expect(healedProjection.contentKeyBundleStale).toBeUndefined();
   expect(healedProjection.contentKeyBundle.contentKeyEpoch).toBe(

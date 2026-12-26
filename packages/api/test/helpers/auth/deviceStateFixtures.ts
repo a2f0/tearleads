@@ -37,7 +37,6 @@ export async function loadVerifiedUserDeviceChain(
 interface AddDeviceSpec {
   readonly descriptor?: UserDeviceDescriptor | null | undefined;
   readonly device: UserDeviceKeys;
-  readonly label?: string | null | undefined;
 }
 
 export function authorUserDeviceTransition(input: {
@@ -45,19 +44,17 @@ export function authorUserDeviceTransition(input: {
   readonly keyEpochSecrets?: readonly Uint8Array[] | undefined;
   readonly progress: UserDeviceChainProgress;
   readonly removeDeviceIds?: readonly string[] | undefined;
-  readonly signedAt?: string | undefined;
   readonly signer: "root" | UserDeviceKeys;
   readonly user: TestUser;
 }) {
   const addDevices = (input.addDevices ?? []).map((entry) => {
     const device = "device" in entry ? entry.device : entry;
     const descriptor = "device" in entry ? (entry.descriptor ?? null) : null;
-    const label = "device" in entry ? (entry.label ?? null) : null;
     return {
       descriptor,
       deviceId: device.deviceId,
       encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-      label,
+      label: null,
       signingPublicKey: device.signingKeyPair.signingPublicKey,
     };
   });
@@ -78,7 +75,7 @@ export function authorUserDeviceTransition(input: {
     keyEpochSecrets: input.keyEpochSecrets ?? [input.user.userKeyEpochSecret],
     progress: input.progress,
     removeDeviceIds: input.removeDeviceIds ?? [],
-    signedAt: input.signedAt ?? new Date().toISOString(),
+    signedAt: new Date().toISOString(),
     signer,
   });
 }

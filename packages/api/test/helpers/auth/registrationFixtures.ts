@@ -48,17 +48,16 @@ export async function postRegistration(body: unknown): Promise<Response> {
   });
 }
 
-export async function registerFreshKeys(options?: RegistrationRequestOptions) {
+export async function registerFreshKeys() {
   const keys = await generateRegistrationKeys();
   const response = await submitRegistration(
     keys.signingPublicKey,
     keys.signingPrivateKey,
     keys.publicKey,
-    options,
   );
   expect(response.status, await response.clone().text()).toBe(200);
   const body = await response.json();
-  return { ...keys, body, response };
+  return { ...keys, body };
 }
 
 export async function expectRegistrationRejected(
