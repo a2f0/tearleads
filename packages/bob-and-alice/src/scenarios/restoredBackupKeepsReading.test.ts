@@ -141,6 +141,12 @@ test("the first sync after a restore shows folders and notes where the server ha
 
   const phone = await current.newDevice(bob);
   await phone.holdFolder(own.id);
+  // Wait for the initial metadata pull before renaming: renaming an unhydrated
+  // folder writes at Lamport 0 and can lose LWW tie-breaking to "Diary".
+  await until(
+    async () => (await readFolderName(phone, own.id)) === "Diary",
+    "phone to read Diary's initial name",
+  );
   await (await phone.tree()).renameContainer(own.id, "Journal");
   await phone.idle();
 
