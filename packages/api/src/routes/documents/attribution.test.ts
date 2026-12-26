@@ -29,26 +29,7 @@ function authenticated(userId = "user-1") {
   });
 }
 
-test("attribution ETags use weak If-None-Match comparison", () => {
-  const etag = createDocumentAttributionEtag(7, ATTRIBUTION_SCOPE);
-  expect(ifNoneMatchMatches(undefined, etag)).toBe(false);
-  expect(
-    ifNoneMatchMatches(
-      `"document-attribution-v2-${ATTRIBUTION_SCOPE}-7"`,
-      etag,
-    ),
-  ).toBe(true);
-  expect(ifNoneMatchMatches(`"other", ${etag}`, etag)).toBe(true);
-  expect(ifNoneMatchMatches("*", etag)).toBe(true);
-  expect(
-    ifNoneMatchMatches(
-      `W/"document-attribution-v2-${ATTRIBUTION_SCOPE}-8"`,
-      etag,
-    ),
-  ).toBe(false);
-});
-
-test("default attribution revalidates after authorization without loading spans", async () => {
+function createAttributionServiceMocks() {
   const prepareAttribution = mock(
     async (
       _runtime: ApiServiceRuntime,
@@ -77,6 +58,31 @@ test("default attribution revalidates after authorization without loading spans"
       }),
     }),
   );
+  return { loadAttribution, prepareAttribution };
+}
+
+test("attribution ETags use weak If-None-Match comparison", () => {
+  const etag = createDocumentAttributionEtag(7, ATTRIBUTION_SCOPE);
+  expect(ifNoneMatchMatches(undefined, etag)).toBe(false);
+  expect(
+    ifNoneMatchMatches(
+      `"document-attribution-v2-${ATTRIBUTION_SCOPE}-7"`,
+      etag,
+    ),
+  ).toBe(true);
+  expect(ifNoneMatchMatches(`"other", ${etag}`, etag)).toBe(true);
+  expect(ifNoneMatchMatches("*", etag)).toBe(true);
+  expect(
+    ifNoneMatchMatches(
+      `W/"document-attribution-v2-${ATTRIBUTION_SCOPE}-8"`,
+      etag,
+    ),
+  ).toBe(false);
+});
+
+test("default attribution revalidates after authorization without loading spans", async () => {
+  const { loadAttribution, prepareAttribution } =
+    createAttributionServiceMocks();
   const app = createDocumentAttributionRoute({
     loadAttribution,
     prepareAttribution,
@@ -104,34 +110,8 @@ test("default attribution revalidates after authorization without loading spans"
 });
 
 test("an unauthorized attribution request cannot receive a cached 304", async () => {
-  const prepareAttribution = mock(
-    async (
-      _runtime: ApiServiceRuntime,
-      _input: { documentId: string; userId: string },
-    ) => ({
-      attributionScope: ATTRIBUTION_SCOPE,
-      attributionRevision: 4,
-      documentId: "document-1",
-      documentIncarnation: DOCUMENT_INCARNATION,
-    }),
-  );
-  const loadAttribution = mock(
-    async (
-      _runtime: ApiServiceRuntime,
-      _input: {
-        attributionScope: string;
-        attributionRevision: number;
-        documentId: string;
-      },
-    ) => ({
-      attributionRevision: 4,
-      json: JSON.stringify({
-        attributionRevision: 4,
-        documentId: "document-1",
-        segments: [],
-      }),
-    }),
-  );
+  const { loadAttribution, prepareAttribution } =
+    createAttributionServiceMocks();
   const app = createDocumentAttributionRoute({
     loadAttribution,
     prepareAttribution,

@@ -6,15 +6,30 @@ import { eq } from "drizzle-orm";
 import {
   buildDocumentPullQueryItem,
   createSharedAndPersonalPullBatch,
+  runDocumentPullsWorkflow,
 } from "../../../test/helpers/documents/pullQueryFixtures";
 import { postDocumentPullsQuery } from "../../../test/helpers/documents/routeFixtures";
 import {
   createDocument,
   registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { withRequestTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
-import { runQueryDocumentPullsWorkflow } from "../../workflows/documents/mutations";
+
+function expectPersonalSucceededAndSharedFailed(
+  results: QueryDocumentPullsResponse["results"],
+  docPersonalId: string,
+  docSharedId: string,
+  expectedFailure: { readonly body: unknown; readonly status: number },
+): void {
+  expect(results[0]).toMatchObject({
+    documentId: docPersonalId,
+    sync: { documentId: docPersonalId },
+  });
+  expect<unknown>(results[1]).toEqual({
+    documentId: docSharedId,
+    failure: expectedFailure,
+  });
+}
 
 test("billing-disabled and two-factor-enforced organizations fail only their own items in a batch", async () => {
   const { docPersonal, docShared, items, shared, sharedOrgId } =
@@ -27,23 +42,17 @@ test("billing-disabled and two-factor-enforced organizations fail only their own
       twoFactorVerified: false,
     },
     () =>
-      runQueryDocumentPullsWorkflow(
-        db,
-        {
-          fingerprint: shared.writer.fingerprint,
-          request: { items },
-          userId: shared.writer.userId,
-        },
-        getDefaultApiServiceRuntime().documentSyncCursorHmacKey,
-      ),
+      runDocumentPullsWorkflow({
+        fingerprint: shared.writer.fingerprint,
+        items,
+        userId: shared.writer.userId,
+      }),
   );
-  expect(twoFactorResult.results[0]).toMatchObject({
-    documentId: docPersonal.id,
-    sync: { documentId: docPersonal.id },
-  });
-  expect(twoFactorResult.results[1]).toEqual({
-    documentId: docShared.id,
-    failure: {
+  expectPersonalSucceededAndSharedFailed(
+    twoFactorResult.results,
+    docPersonal.id,
+    docShared.id,
+    {
       body: {
         code: "organization_two_factor_required",
         error: expect.any(String),
@@ -51,7 +60,7 @@ test("billing-disabled and two-factor-enforced organizations fail only their own
       },
       status: 403,
     },
-  });
+  );
 });
 
 test("billing-deleting organization fails only its own items with 402 in a batch", async () => {
@@ -67,13 +76,11 @@ test("billing-deleting organization fails only its own items with 402 in a batch
   });
   expect(billingResp.status).toBe(200);
   const billingBody = (await billingResp.json()) as QueryDocumentPullsResponse;
-  expect(billingBody.results[0]).toMatchObject({
-    documentId: docPersonal.id,
-    sync: { documentId: docPersonal.id },
-  });
-  expect(billingBody.results[1]).toEqual({
-    documentId: docShared.id,
-    failure: {
+  expectPersonalSucceededAndSharedFailed(
+    billingBody.results,
+    docPersonal.id,
+    docShared.id,
+    {
       body: {
         error: "Organization sync is not active",
         organizationId: sharedOrgId,
@@ -81,7 +88,7 @@ test("billing-deleting organization fails only its own items with 402 in a batch
       },
       status: 402,
     },
-  });
+  );
 });
 
 test("an unregistered or revoked signer fingerprint refuses every item in the batch with 403", async () => {
@@ -89,20 +96,11 @@ test("an unregistered or revoked signer fingerprint refuses every item in the ba
   const docA = await createDocument({ owner, root });
   const docB = await createDocument({ owner, root });
 
-  const result = await runQueryDocumentPullsWorkflow(
-    db,
-    {
-      fingerprint: "0".repeat(64),
-      request: {
-        items: [
-          buildDocumentPullQueryItem(docA),
-          buildDocumentPullQueryItem(docB),
-        ],
-      },
-      userId: owner.userId,
-    },
-    getDefaultApiServiceRuntime().documentSyncCursorHmacKey,
-  );
+  const result = await runDocumentPullsWorkflow({
+    fingerprint: "0".repeat(64),
+    items: [buildDocumentPullQueryItem(docA), buildDocumentPullQueryItem(docB)],
+    userId: owner.userId,
+  });
   expect(result.results).toEqual([
     {
       documentId: docA.id,

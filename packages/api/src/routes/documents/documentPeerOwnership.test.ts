@@ -13,26 +13,23 @@ import {
   sharedWriterDocument,
   syncPeerSpans,
 } from "../../../test/helpers/documentPeerOwnership";
+import { sharedWriterWithCommittedOwnerPeer } from "../../../test/helpers/documents/pullQueryFixtures";
 
 const ownerPeer = "900";
 const otherOwnerPeer = "1000";
 const freshPeer = "777";
 
 test("another user may re-assert a peer's committed counters", async () => {
-  const fixture = await sharedWriterDocument();
-  const { owner, writer } = fixture;
-  expect(
-    (await syncPeerSpans(fixture, owner, [peerSpan(ownerPeer, 0, 5)])).response
-      .status,
-  ).toBe(200);
-
-  const reassertion = await syncPeerSpans(fixture, writer, [
+  const fixture = await sharedWriterWithCommittedOwnerPeer(ownerPeer, 5);
+  const reassertion = await syncPeerSpans(fixture, fixture.writer, [
     peerSpan(ownerPeer, 2, 5),
   ]);
 
   expect(reassertion.response.status).toBe(200);
   expect(await committedUpdateIds(reassertion.updateIds)).toHaveLength(1);
-  expect(await peerOwner(fixture.created.id, ownerPeer)).toBe(owner.userId);
+  expect(await peerOwner(fixture.created.id, ownerPeer)).toBe(
+    fixture.owner.userId,
+  );
 }, 30_000);
 
 test("extending an unowned peer claims it for the writer, who may extend it again", async () => {
@@ -103,12 +100,7 @@ test("one request may chain updates on a new peer", async () => {
 }, 30_000);
 
 test("a peer with spans but no owner row is never claimed by a re-assertion", async () => {
-  const fixture = await sharedWriterDocument();
-  const { owner, writer } = fixture;
-  expect(
-    (await syncPeerSpans(fixture, owner, [peerSpan(ownerPeer, 0, 5)])).response
-      .status,
-  ).toBe(200);
+  const fixture = await sharedWriterWithCommittedOwnerPeer(ownerPeer, 5);
   await db
     .delete(documentPeerOwners)
     .where(
@@ -119,16 +111,18 @@ test("a peer with spans but no owner row is never claimed by a re-assertion", as
     );
 
   expect(
-    (await syncPeerSpans(fixture, writer, [peerSpan(ownerPeer, 0, 5)])).response
-      .status,
+    (await syncPeerSpans(fixture, fixture.writer, [peerSpan(ownerPeer, 0, 5)]))
+      .response.status,
   ).toBe(200);
   expect(await peerOwner(fixture.created.id, ownerPeer)).toBeNull();
 
   expect(
-    (await syncPeerSpans(fixture, writer, [peerSpan(ownerPeer, 5, 6)])).response
-      .status,
+    (await syncPeerSpans(fixture, fixture.writer, [peerSpan(ownerPeer, 5, 6)]))
+      .response.status,
   ).toBe(200);
-  expect(await peerOwner(fixture.created.id, ownerPeer)).toBe(writer.userId);
+  expect(await peerOwner(fixture.created.id, ownerPeer)).toBe(
+    fixture.writer.userId,
+  );
 }, 30_000);
 
 test("an owned peer with no committed spans refuses another user from counter 0", async () => {

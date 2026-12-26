@@ -1,22 +1,12 @@
 import { expect, test } from "bun:test";
+import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import {
-  type ApiDatabase,
-  createDefaultManagedApiDatabase,
-  db,
-} from "@tearleads/api-shared/postgres";
-import { documentUpdates } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { buildMetadataDocumentCreateRequest } from "../../../test/helpers/containerCreateRequests";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
-import type { CreatedDocumentFixture } from "../../../test/helpers/documentAcknowledgementFixture";
-import { createFirstUpdateSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import {
-  bootstrapRoot,
-  createDocumentRequest,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+  createPlannedMetadataDocumentSeed,
+  createSeededDocumentRequest,
+} from "../../../test/helpers/documents/createDocumentFixtures";
+import { withPrimaryOnlyDatabase } from "../../../test/helpers/documents/primaryOnlyFixtures";
+import { listStoredDocumentUpdateIds } from "../../../test/helpers/documents/routeFixtures";
+import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   commitLsnEvents,
   traceSyncQueries,
@@ -48,55 +38,40 @@ function holdCommit(database: ApiDatabase) {
 }
 
 async function seedPlan(kind: "document" | "metadata") {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const container = await buildChildCreateRequest({ root, signer: owner });
-  const request =
-    kind === "document"
-      ? await createDocumentRequest({ owner, root })
-      : await buildMetadataDocumentCreateRequest({
-          containerId: String(Reflect.get(container.event, "objectId")),
-          containerRequest: container,
-          parent: root.bundle,
-          signer: owner,
-        });
-  const document = {
-    accessManifest: { state: request.event },
-    contentKeyBundle: request.contentKeyBundle,
-    id: String(Reflect.get(request.event, "objectId")),
-  } as unknown as CreatedDocumentFixture;
-  const sync = await createFirstUpdateSyncRequest({
-    owner,
-    root,
-    document,
-    authorizingContainerPathRefs: request.targetContainerPathRefs
-      ? [request.targetContainerPathRefs]
-      : undefined,
-  });
-  // A seed carries its update alone.
-  const seed = { outgoingUpdates: sync.request.outgoingUpdates };
-  return {
-    documentId: document.id,
-    updateId: sync.id,
-    run: async (database: ApiDatabase) => {
-      const identity = { fingerprint: owner.fingerprint, userId: owner.userId };
-      if (kind === "document") {
+  const { owner, root } = await registeredRoot();
+  const identity = { fingerprint: owner.fingerprint, userId: owner.userId };
+  if (kind === "document") {
+    const { documentId, request, updateId } = await createSeededDocumentRequest(
+      { owner, root },
+    );
+    return {
+      documentId,
+      updateId,
+      run: async (database: ApiDatabase) => {
         const result = await runCreateDocumentWorkflow(database, {
           ...identity,
-          request: { ...request, initialSync: seed },
+          request,
         });
         return result.response.initialSync;
-      }
+      },
+    };
+  }
+  const { container, document, metadataDocument, seed } =
+    await createPlannedMetadataDocumentSeed({ owner, root });
+  return {
+    documentId: document.id,
+    updateId: seed.id,
+    run: async (database: ApiDatabase) => {
       const result = await runCreateContainerWithMetadataDocumentWorkflow(
         database,
         {
           ...identity,
           request: {
             container,
-            metadataDocument: request,
-            initialMetadataSync: seed,
+            metadataDocument,
+            initialMetadataSync: {
+              outgoingUpdates: seed.request.outgoingUpdates,
+            },
           },
         },
       );
@@ -107,31 +82,14 @@ async function seedPlan(kind: "document" | "metadata") {
 
 const { API_DATABASE } = process.env;
 const pgTest = test.skipIf(API_DATABASE !== "postgres");
+
 pgTest.each(["document", "metadata"] as const)(
   "primary-only %s seed acknowledges only after real commit",
-  async (kind) => {
-    const { DATABASE_URL: connectionString } = process.env;
-    if (!connectionString) throw new Error("DATABASE_URL is required");
-    const primary = createDefaultManagedApiDatabase(
-      { API_DATABASE: "postgres", DATABASE_URL: connectionString },
-      {
-        readRouting: {
-          connectionString,
-          transport: "direct",
-          readTarget: "primary",
-          queryCache: "disabled",
-        },
-      },
-    );
-    try {
+  (kind) =>
+    withPrimaryOnlyDatabase(async (primaryDb) => {
       const plan = await seedPlan(kind);
-      const stored = () =>
-        db
-          .select({ id: documentUpdates.id })
-          .from(documentUpdates)
-          .where(eq(documentUpdates.documentId, plan.documentId));
       const { events, result } = await traceSyncQueries(
-        primary.db,
+        primaryDb,
         async (database) => {
           const held = holdCommit(database);
           let settled = false;
@@ -146,7 +104,9 @@ pgTest.each(["document", "metadata"] as const)(
               }),
             ]);
             expect(settled).toBe(false);
-            expect(await stored()).toEqual([]);
+            expect(await listStoredDocumentUpdateIds(plan.documentId)).toEqual(
+              [],
+            );
             expect(settled).toBe(false);
           } finally {
             held.release();
@@ -160,11 +120,10 @@ pgTest.each(["document", "metadata"] as const)(
         commitLsn: "0/0",
         commitLsnMode: "untracked",
       });
-      expect(await stored()).toEqual([{ id: plan.updateId }]);
+      expect(await listStoredDocumentUpdateIds(plan.documentId)).toEqual([
+        plan.updateId,
+      ]);
       expect(commitLsnEvents(events)).toEqual([]);
       expect(events).toContainEqual({ kind: "committed" });
-    } finally {
-      await primary.close();
-    }
-  },
+    }),
 );

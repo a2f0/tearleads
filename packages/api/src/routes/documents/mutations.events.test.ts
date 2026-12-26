@@ -26,6 +26,23 @@ function mutationRequest(
   } as unknown as DocumentLinkSetMutationRequest;
 }
 
+async function expectPublishFailureSwallowed(
+  run: (publish: () => Promise<void>) => Promise<void>,
+  expectedMessage: string,
+): Promise<void> {
+  const publish = mock(async () => {
+    throw new Error("broker unavailable");
+  });
+  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    await expect(run(publish)).resolves.toBeUndefined();
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(errorSpy).toHaveBeenCalledWith(expectedMessage, expect.any(Error));
+  } finally {
+    errorSpy.mockRestore();
+  }
+}
+
 test("document mutation events scope link and unlink to the prior/current union", () => {
   expect(
     createDocumentMutationCreatedEvent({
@@ -60,32 +77,34 @@ test("document mutation events scope link and unlink to the prior/current union"
   });
 });
 
-test("document mutations remain successful when realtime publication fails", async () => {
-  const publish = mock(async () => {
-    throw new Error("broker unavailable");
-  });
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-
-  try {
-    await expect(
+test.each([
+  {
+    expectedMessage: "Failed to publish document mutation event:",
+    name: "document mutations remain successful when realtime publication fails",
+    run: (publish: () => Promise<void>) =>
       publishDocumentMutationCreatedEvent({
         documentId: "document-1",
         eventType: "document.unlink",
+        linkedContainerIds: ["trash"],
         origin: ORIGIN,
         publish,
         request: mutationRequest("root"),
-        linkedContainerIds: ["trash"],
       }),
-    ).resolves.toBeUndefined();
-    expect(publish).toHaveBeenCalledTimes(1);
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Failed to publish document mutation event:",
-      expect.any(Error),
-    );
-  } finally {
-    errorSpy.mockRestore();
-  }
-});
+  },
+  {
+    expectedMessage: "Failed to publish document purge event:",
+    name: "document purge remains successful when realtime publication fails",
+    run: (publish: () => Promise<void>) =>
+      publishDocumentPurgeEvent({
+        containerIds: ["trash"],
+        documentId: "document-1",
+        origin: ORIGIN,
+        publish,
+      }),
+  },
+])("$name", ({ expectedMessage, run }) =>
+  expectPublishFailureSwallowed(run, expectedMessage),
+);
 
 test("document updates publish a lossy document update hint", async () => {
   const event = createDocumentUpdateCreatedEvent({
@@ -102,12 +121,8 @@ test("document updates publish a lossy document update hint", async () => {
     origin: ORIGIN,
   });
 
-  const publish = mock(async () => {
-    throw new Error("broker unavailable");
-  });
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    await expect(
+  await expectPublishFailureSwallowed(
+    (publish) =>
       publishDocumentUpdateCreatedEvent({
         documentId: "document-1",
         containerIds: ["root"],
@@ -115,14 +130,8 @@ test("document updates publish a lossy document update hint", async () => {
         publish,
         updateIds: ["update-1"],
       }),
-    ).resolves.toBeUndefined();
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Failed to publish document update event:",
-      expect.any(Error),
-    );
-  } finally {
-    errorSpy.mockRestore();
-  }
+    "Failed to publish document update event:",
+  );
 });
 
 // A rekey rotates key material without changing membership, so it must not
@@ -174,29 +183,4 @@ test("document purge events carry every tombstone container and origin", () => {
     eventType: "document.purge",
     origin: ORIGIN,
   });
-});
-
-test("document purge remains successful when realtime publication fails", async () => {
-  const publish = mock(async () => {
-    throw new Error("broker unavailable");
-  });
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-
-  try {
-    await expect(
-      publishDocumentPurgeEvent({
-        containerIds: ["trash"],
-        documentId: "document-1",
-        origin: ORIGIN,
-        publish,
-      }),
-    ).resolves.toBeUndefined();
-    expect(publish).toHaveBeenCalledTimes(1);
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Failed to publish document purge event:",
-      expect.any(Error),
-    );
-  } finally {
-    errorSpy.mockRestore();
-  }
 });

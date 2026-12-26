@@ -70,6 +70,28 @@ async function seedExternalBlobAttachment(input: {
   return { bindingId, blobId, storageKey };
 }
 
+async function seedSharedAttachmentAcrossTwoDocuments() {
+  const purger = await registeredRoot();
+  const documentToPurge = await createDocument(purger);
+  const survivingDocument = await createDocument(purger);
+  const shared = await seedExternalBlobAttachment({
+    document: documentToPurge,
+    slotId: "slot_shared_image",
+  });
+  const survivingBinding = await seedExternalBlobAttachment({
+    document: survivingDocument,
+    shared,
+    slotId: "slot_shared_image",
+  });
+  return {
+    documentToPurge,
+    purger,
+    shared,
+    survivingBinding,
+    survivingDocument,
+  };
+}
+
 // Bytes are retained for a later GC sweep, not reclaimed synchronously: a
 // concurrent bind to a shared blob is a phantom this purge cannot see, so the
 // irreversible byte deletion is deferred until reachability is re-checked.
@@ -144,20 +166,8 @@ test("POST document purge soft-deletes an orphaned blob and retains its bytes", 
 });
 
 test("POST document purge preserves a blob shared with another document", async () => {
-  const purger = await registeredRoot();
-  const documentToPurge = await createDocument(purger);
-  const survivingDocument = await createDocument(purger);
-
-  // Bind the same blob (and the same object-store bytes) to both documents.
-  const shared = await seedExternalBlobAttachment({
-    document: documentToPurge,
-    slotId: "slot_shared_image",
-  });
-  await seedExternalBlobAttachment({
-    document: survivingDocument,
-    shared,
-    slotId: "slot_shared_image",
-  });
+  const { documentToPurge, purger, shared, survivingDocument } =
+    await seedSharedAttachmentAcrossTwoDocuments();
 
   // The blob still has an active binding on the surviving document, so its
   // bytes must not be reclaimed.
@@ -190,21 +200,8 @@ async function markBindingDetached(bindingId: string): Promise<void> {
 // bytes. A purge that removes the final active binding starts the GC grace
 // clock even if another document's detached binding still names the blob.
 test("POST document purge dereferences a blob retained only in another document's history", async () => {
-  const purger = await registeredRoot();
-  const documentToPurge = await createDocument(purger);
-  const survivingDocument = await createDocument(purger);
-
-  // The blob is actively bound on the document we purge...
-  const shared = await seedExternalBlobAttachment({
-    document: documentToPurge,
-    slotId: "slot_shared_image",
-  });
-  // ...and only retained as a detached binding on the surviving document.
-  const survivingBinding = await seedExternalBlobAttachment({
-    document: survivingDocument,
-    shared,
-    slotId: "slot_shared_image",
-  });
+  const { documentToPurge, purger, shared, survivingBinding } =
+    await seedSharedAttachmentAcrossTwoDocuments();
   await markBindingDetached(survivingBinding.bindingId);
   // The blob registry row a bind writes before live pruning.
   await db
