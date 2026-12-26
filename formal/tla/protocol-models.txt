@@ -77,6 +77,8 @@ formal/tla/local-trust/SubtreePurgeScope.tla|formal/tla/local-trust/SubtreePurge
 formal/tla/local-trust/SystemDestination.tla|formal/tla/local-trust/SystemDestination.cfg
 formal/tla/local-trust/SystemSlotFold.tla|formal/tla/local-trust/SystemSlotFold.cfg
 formal/tla/local-trust/SystemSlotVersions.tla|formal/tla/local-trust/SystemSlotVersions.cfg
+formal/tla/local-trust/TrashPurgePlacement.tla|formal/tla/local-trust/TrashPurgePlacement.cfg
+formal/tla/local-trust/TypedPlaceConsent.tla|formal/tla/local-trust/TypedPlaceConsent.cfg
 formal/tla/local-trust/UnacknowledgedInput.tla|formal/tla/local-trust/UnacknowledgedInput.cfg
 formal/tla/local-trust/UserDeviceChain.tla|formal/tla/local-trust/UserDeviceChain.cfg
 formal/tla/realtime/ContainerInterest.tla|formal/tla/realtime/ContainerInterest.cfg

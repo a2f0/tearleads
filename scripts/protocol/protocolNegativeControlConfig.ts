@@ -154,3 +154,73 @@ export function violationPattern(expect: ExpectedViolation): RegExp {
       return /^Error: Temporal properties were violated\.$/m;
   }
 }
+
+function parseOverrides(overrides: string): Readonly<Record<string, string>> {
+  const seen = new Set<string>();
+  const entries = overrides.split(",").map((part) => {
+    const pieces = part.split("=");
+    const key = pieces[0]?.trim() ?? "";
+    const value = pieces[1]?.trim() ?? "";
+    if (pieces.length !== 2 || key === "" || value === "") {
+      throw new Error(`invalid negative-control override: ${part}`);
+    }
+    if (seen.has(key)) {
+      throw new Error(`duplicate negative-control override: ${key}`);
+    }
+    seen.add(key);
+    return [key, value] as const;
+  });
+  return Object.fromEntries(entries);
+}
+
+function parseExpected(expect: string): ExpectedViolation {
+  const pieces = expect.split(":");
+  if (pieces.length === 1) {
+    const name = pieces[0]?.trim() ?? "";
+    if (name === "") {
+      throw new Error(`invalid negative-control expectation: ${expect}`);
+    }
+    return { kind: "invariant", name };
+  }
+  const prefix = pieces[0]?.trim() ?? "";
+  const name = pieces[1]?.trim() ?? "";
+  if (
+    pieces.length === 2 &&
+    name !== "" &&
+    (prefix === "invariant" || prefix === "action" || prefix === "liveness")
+  ) {
+    return { kind: prefix, name };
+  }
+  throw new Error(`invalid negative-control expectation: ${expect}`);
+}
+
+/**
+ * Builds negative controls sharing one registered `<stem>.{tla,cfg}` pair from
+ * `id | Key=Val,... | [kind:]Check | why` rows.
+ */
+export function modelNegativeControls(
+  stem: string,
+  table: string,
+): readonly NegativeControl[] {
+  const module = `${stem}.tla`;
+  const config = `${stem}.cfg`;
+  return table
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .map((line) => {
+      const parts = line.split("|").map((part) => part.trim());
+      const [id, overrides, expect, why] = parts;
+      if (parts.length !== 4 || !id || !overrides || !expect || !why) {
+        throw new Error(`malformed negative-control row: ${line}`);
+      }
+      return {
+        id,
+        module,
+        config,
+        constants: parseOverrides(overrides),
+        expect: parseExpected(expect),
+        why,
+      };
+    });
+}
