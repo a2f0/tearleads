@@ -369,6 +369,19 @@ bug the test correctly detected.
   first. Workerd's alarm runs on the real clock, so the test passes an absolute
   `checkAt`, and an attempt whose eviction ends after it retries with a longer
   delay instead of asserting.
+- [`folderChangedMeanwhile.test.ts`](../../../packages/bob-and-alice/src/scenarios/folderChangedMeanwhile.test.ts)
+  failed `Test (bob-and-alice 1/2)` on `main` (run `51945340869`) and on PRs
+  #4470 and #4475 with `Timed out waiting for the folder's new name`.
+  `phone.holdFolder(shelf.id)` returns once the parent-lane listing inserts the
+  container row, before `phone` has pulled `shelf`'s `container-metadata`
+  document (`"Shelf"`). Renaming immediately writes `"Board"` at Loro Lamport 0
+  concurrently with `"Shelf"`, so LWW tie-breaking lets `"Shelf"` win whenever
+  `laptop`'s peer ID exceeds `phone`'s (widening the race with a temporary 503
+  on the metadata pull reproduced `laptop="Shelf"` / `phone="Shelf"` directly).
+  Both `folderChangedMeanwhile.test.ts` and
+  [`restoredBackupKeepsReading.test.ts`](../../../packages/bob-and-alice/src/scenarios/restoredBackupKeepsReading.test.ts)
+  now await `readFolderName` matching the initial name before calling
+  `renameContainer` so the rename causally descends from the initial name.
 
 ## API test timeout
 
