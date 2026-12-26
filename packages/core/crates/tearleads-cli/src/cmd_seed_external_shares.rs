@@ -366,5 +366,36 @@ fn admit_owner_and_seed_peer_folders<F: HttpPortFactory>(
     )?;
     drop(trust_scope);
     peer_account.sync.held_citations = held_citations;
-    Ok((share_report.folders_seeded, share_report.grants_created))
+    Ok((share_report.folders_created, share_report.grants_created))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_member(user_key_epoch: u64) -> RegisteredSeedMember {
+        RegisteredSeedMember {
+            created: false,
+            user_id: "user-maya".to_owned(),
+            organization_id: "org-1".to_owned(),
+            device_id: "dev-1".to_owned(),
+            signing_public_key: vec![1; 32],
+            encapsulation_public_key: vec![2; 32],
+            user_encryption_public_key: vec![3; 64],
+            user_device_state_hash: "a".repeat(64),
+            user_key_epoch,
+        }
+    }
+
+    #[test]
+    fn build_owner_user_encryption_target_validates_epoch_and_computes_fingerprint() {
+        assert!(build_owner_user_encryption_target(&sample_member(0)).is_err());
+        assert!(
+            build_owner_user_encryption_target(&sample_member(u64::from(u32::MAX) + 1)).is_err()
+        );
+        let ok = build_owner_user_encryption_target(&sample_member(2)).unwrap();
+        assert_eq!(ok.user_id, "user-maya");
+        assert_eq!(ok.user_key_epoch, 2);
+        assert_eq!(ok.key_fingerprint, hex_lower(&sha256_bytes(&[3; 64])));
+    }
 }

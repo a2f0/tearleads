@@ -168,6 +168,8 @@ where
     )?;
     let recon =
         reconstruct_document_from_storage(store.db_mut(), DOCUMENTS_APP_KIND, &local_id, peer_id)?;
+    let had_queued =
+        !list_queued_history_updates(store.db_mut(), DOCUMENTS_APP_KIND, &local_id)?.is_empty();
     let current_name = read_raw_structured_fields(&recon.doc)
         .into_iter()
         .find_map(|(k, v)| match (k.as_str(), v) {
@@ -175,36 +177,40 @@ where
             _ => None,
         })
         .unwrap_or_default();
-    if !current_name.trim().is_empty() && current_name.trim() != "Personal Org" {
+    let already_named = !current_name.trim().is_empty() && current_name.trim() != "Personal Org";
+    if already_named && !had_queued {
         return Ok(false);
     }
-    let before_vv = encode_version_vector(&recon.doc);
-    let mut patch = StringMap::new();
-    patch.insert("name".to_owned(), Some(trimmed.to_owned()));
-    write_structured_fields(&recon.doc, &patch).map_err(|e| CliError::Runtime(e.to_string()))?;
-    let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))
-        .map_err(|e| CliError::Runtime(e.to_string()))?;
-    let meta =
-        get_import_blob_metadata(&delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
-    let update_id = random_uuid_v4(rng)?;
-    append_history_updates(
-        store.db_mut(),
-        &[DocumentHistoryUpdate {
-            id: format!("local:{update_id}"),
-            app_kind: DOCUMENTS_APP_KIND.to_owned(),
-            local_id: local_id.clone(),
-            update_data: encode_base64(&delta_bytes),
-            created_at: now_iso.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id,
-                partial: Some(PartialVersionRange {
-                    start_version_vector: meta.partial_start_version_vector,
-                    end_version_vector: meta.partial_end_version_vector,
-                }),
-                rekey_count: 0,
-            },
-        }],
-    )?;
+    if !already_named {
+        let before_vv = encode_version_vector(&recon.doc);
+        let mut patch = StringMap::new();
+        patch.insert("name".to_owned(), Some(trimmed.to_owned()));
+        write_structured_fields(&recon.doc, &patch)
+            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))
+            .map_err(|e| CliError::Runtime(e.to_string()))?;
+        let meta =
+            get_import_blob_metadata(&delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
+        let update_id = random_uuid_v4(rng)?;
+        append_history_updates(
+            store.db_mut(),
+            &[DocumentHistoryUpdate {
+                id: format!("local:{update_id}"),
+                app_kind: DOCUMENTS_APP_KIND.to_owned(),
+                local_id: local_id.clone(),
+                update_data: encode_base64(&delta_bytes),
+                created_at: now_iso.to_owned(),
+                state: HistoryUpdateState::QueuedLocal {
+                    update_id,
+                    partial: Some(PartialVersionRange {
+                        start_version_vector: meta.partial_start_version_vector,
+                        end_version_vector: meta.partial_end_version_vector,
+                    }),
+                    rekey_count: 0,
+                },
+            }],
+        )?;
+    }
     let _ = account.sync.sync_single_document(
         store.db_mut(),
         client,
@@ -344,26 +350,35 @@ where
         folder_id,
         peer_id,
     )?;
+    let had_queued =
+        !list_queued_history_updates(store.db_mut(), CONTAINER_METADATA_APP_KIND, folder_id)?
+            .is_empty();
     let map = recon.doc.get_map("container");
-    if let Some(loro::ValueOrContainer::Value(loro::LoroValue::String(existing))) =
-        map.get("primaryDocumentId")
-        && !existing.trim().is_empty()
-    {
+    let already_set = matches!(
+        map.get("primaryDocumentId"),
+        Some(loro::ValueOrContainer::Value(loro::LoroValue::String(ref existing)))
+            if !existing.trim().is_empty()
+    );
+    if already_set && !had_queued {
         return Ok(false);
     }
-    let writer = RecordWriter {
-        peer_id,
-        new_row_salt: None,
-    };
-    let _ = set_container_primary_document(
-        store.db_mut(),
-        rng,
-        folder_id,
-        Some(primary_doc_id),
-        &writer,
-        now_iso,
-    )
-    .map_err(|err| CliError::Runtime(format!("set_container_primary_document failed: {err}")))?;
+    if !already_set {
+        let writer = RecordWriter {
+            peer_id,
+            new_row_salt: None,
+        };
+        let _ = set_container_primary_document(
+            store.db_mut(),
+            rng,
+            folder_id,
+            Some(primary_doc_id),
+            &writer,
+            now_iso,
+        )
+        .map_err(|err| {
+            CliError::Runtime(format!("set_container_primary_document failed: {err}"))
+        })?;
+    }
     let _ = account.sync.executor.sync_document_with_prefetch(
         store.db_mut(),
         client,
@@ -376,5 +391,12 @@ where
         DocumentSyncPrefetchOptions::default(),
         now_iso,
     )?;
+    let remaining =
+        list_queued_history_updates(store.db_mut(), CONTAINER_METADATA_APP_KIND, folder_id)?;
+    if !remaining.is_empty() {
+        return Err(CliError::Runtime(format!(
+            "failed to settle primaryDocumentId update for {folder_id}"
+        )));
+    }
     Ok(true)
 }

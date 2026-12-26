@@ -12,6 +12,7 @@ use std::path::Path;
 use loro::LoroDoc;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::crdt::document_shape::{initialize_document_kind, write_structured_fields};
@@ -22,11 +23,12 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
+use crate::args::GlobalOptions;
 use crate::cli_transfer_mock_server::TransferMockServer;
 use crate::cli_transfer_mock_state::StoredDoc;
 use crate::cli_transfer_tests::make_transfer_env;
 use crate::error::CliError;
-use crate::io_ctx::CliEnv;
+use crate::io_ctx::{CliEnv, open_account_store, resolve_credential};
 use crate::online_sync_mock_crypto::{CTR_ROOT, ORG_PERSONAL, USER_ID};
 use crate::online_sync_mock_docs::{BuildDocSpec, build_document};
 use crate::runner::run_cli;
@@ -385,5 +387,95 @@ fn mock_http_seed_v9_renames_org_links_primary_merges_self_contact_and_verifies(
         verify_out.contains("Verified 5 documents, 0 attachments and 0 plaintext bytes."),
         "unexpected verify-seed output: {verify_out}"
     );
+    Ok(())
+}
+
+fn inject_write_sync_failure(server: &TransferMockServer, doc_id: &str) -> Result<(), CliError> {
+    let mut st = server
+        .state
+        .lock()
+        .map_err(|_| CliError::Runtime("lock".to_owned()))?;
+    let _ = st.fail_next_write_sync.insert(doc_id.to_owned(), 1);
+    Ok(())
+}
+
+#[test]
+fn mock_http_seed_v9_retries_failed_pushes_on_persistent_store_and_preserves_lsn()
+-> Result<(), CliError> {
+    let server = TransferMockServer::start(0x74, TargetName::Development.api_origin().to_owned())?;
+    let tmp = TempDirGuard::new("seed-v9-cli-retry")?;
+    let data_dir = tmp.path().join("data");
+    let dataset_dir = tmp.path().join("v9-genesis");
+    fs::create_dir_all(&data_dir)?;
+    write_v9_cli_dataset(&dataset_dir)?;
+    let dataset_arg = dataset_dir.to_string_lossy().into_owned();
+    let mut env = make_transfer_env(Some(data_dir), &server, 0x74)?;
+    let (org_profile_id, self_doc_id) = preseed_bootstrap_docs(&server, &mut env, &tmp)?;
+    inject_write_sync_failure(&server, &self_doc_id)?;
+    inject_write_sync_failure(&server, &org_profile_id)?;
+
+    // Persistent store (no `--ephemeral`): run 1 fails pushing merged owner self-contact.
+    let seed_args = argv(&[
+        "seed",
+        "--env",
+        "development",
+        "--dataset-dir",
+        &dataset_arg,
+    ]);
+    assert!(run_cli(&seed_args, &mut env, &mut MockIo::new()).is_err());
+    assert_doc_updates(&server, &self_doc_id, 1)?;
+
+    // Run 2 retries the queued owner merge (even though seedTag is already in local tail),
+    // settles it on the server, then fails on org-profile push.
+    assert!(run_cli(&seed_args, &mut env, &mut MockIo::new()).is_err());
+    assert_doc_updates(&server, &self_doc_id, 2)?;
+    assert_doc_updates(&server, &org_profile_id, 1)?;
+
+    // Family container was already created on Run 2; inject 500 on its `primaryDocumentId` push.
+    let family_meta_id = {
+        let st = server
+            .state
+            .lock()
+            .map_err(|_| CliError::Runtime("lock".to_owned()))?;
+        st.containers
+            .values()
+            .find(|c| c.id != CTR_ROOT && c.system_slot.is_none())
+            .map(|c| c.meta_doc_id.clone())
+            .ok_or_else(|| CliError::Runtime("expected Family container after Run 2".to_owned()))?
+    };
+    inject_write_sync_failure(&server, &family_meta_id)?;
+
+    // Run 3 settles queued org-profile rename, then fails on Family primaryDocumentId push.
+    assert!(run_cli(&seed_args, &mut env, &mut MockIo::new()).is_err());
+    assert_doc_updates(&server, &org_profile_id, 2)?;
+
+    // Run 4 settles queued Family primaryDocumentId update on the same persistent store.
+    let mut io4 = MockIo::new();
+    run_cli(&seed_args, &mut env, &mut io4)?;
+    {
+        let st = server
+            .state
+            .lock()
+            .map_err(|_| CliError::Runtime("lock".to_owned()))?;
+        assert_eq!(
+            st.meta_docs.get(&family_meta_id).map(|d| d.updates.len()),
+            Some(2),
+            "expected Family metadata primaryDocumentId update settled on server after retry"
+        );
+    }
+    assert_doc_updates(&server, &self_doc_id, 2)?;
+
+    // Confirm persistent SQLite retained `last_commit_lsn` and `committed_version` on self-contact.
+    let global = GlobalOptions {
+        target: TargetName::Development,
+        ..GlobalOptions::default()
+    };
+    let cred = resolve_credential(&env, &global, &mut MockIo::new())?;
+    let mut store = open_account_store(&env, &global, &cred)?;
+    let row = find_document_by_server_id(store.db_mut(), "documents", &self_doc_id)?
+        .ok_or_else(|| CliError::Runtime("missing persisted self-contact row".to_owned()))?;
+    assert_eq!(row.last_commit_lsn.as_deref(), Some("0/20"));
+    assert!(row.committed_version.is_some());
+    store.close_now();
     Ok(())
 }

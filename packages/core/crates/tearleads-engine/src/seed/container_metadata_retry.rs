@@ -20,7 +20,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::{
-    CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields, read_display_from_updates,
+    CONTAINER_METADATA_APP_KIND, queue_container_metadata_fields, read_display_from_storage,
 };
 use super::container_metadata_pull::pull_remote_container_metadata;
 
@@ -85,7 +85,6 @@ where
             writer_projection,
             &doc_projection,
             existing.as_ref(),
-            &queued,
             last_queued,
             display_name,
             icon,
@@ -161,7 +160,6 @@ fn flush_queued_container_metadata<S, H, K, C, R>(
     writer_projection: &Value,
     doc_projection: &Value,
     existing: Option<&ContainerRecord>,
-    queued: &[DocumentHistoryUpdate],
     last_queued: &DocumentHistoryUpdate,
     display_name: &str,
     icon: Option<&str>,
@@ -175,7 +173,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (queued_name, queued_icon) = read_display_from_updates(queued)?;
+    let (queued_name, queued_icon) = read_display_from_storage(storage, container_id)?;
     let local_vv = queued_end_version_vector(last_queued);
     let had_remote_updates = push_and_require_settled(
         storage,

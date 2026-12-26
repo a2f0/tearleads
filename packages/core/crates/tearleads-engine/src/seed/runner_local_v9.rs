@@ -8,8 +8,8 @@ use tearleads_client::repos::containers::{
     ContainerRecord, list_child_containers, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
-    replace_document_container_links, upsert_document,
+    DocumentSyncFailure, find_document_by_server_id, get_document, get_document_projection,
+    upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
@@ -25,7 +25,10 @@ use crate::crdt::{
     encode_base64, encode_version_vector, export_full_history_snapshot, export_updates_since,
     get_import_blob_metadata,
 };
-use crate::editing::{CONTAINER_METADATA_APP_KIND, set_container_primary_document};
+use crate::editing::{
+    CONTAINER_METADATA_APP_KIND, RelinkDocumentInput, relink_document,
+    set_container_primary_document,
+};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::document_write::random_uuid_v4;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
@@ -332,12 +335,38 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
             let Some(doc_id) = doc_ids_by_symbolic_id.get(sym_id) else {
                 continue;
             };
-            let mut links = list_document_container_links(storage, doc_id)?;
-            if !links.iter().any(|existing| existing == folder_id) {
-                links.push(folder_id.clone());
-                let refs: Vec<&str> = links.iter().map(String::as_str).collect();
-                replace_document_container_links(storage, doc_id, &refs, timestamp_iso)?;
-            }
+            let row = match find_document_by_server_id(storage, "documents", doc_id)? {
+                Some(r) => Some(r),
+                None => get_document(storage, "documents", doc_id)?,
+            };
+            let Some(row) = row else {
+                continue;
+            };
+            let mut rng = SeedDeterministicRng::new(
+                signing_private_key,
+                "folder-link",
+                &format!("{folder_id}:{doc_id}"),
+                timestamp_iso,
+            );
+            let _ = relink_document(
+                storage,
+                &mut rng,
+                &RelinkDocumentInput {
+                    local_id: Some(&row.local_id),
+                    document_id: row.document_id.as_deref(),
+                    target_container_id: None,
+                    source_container_id: None,
+                    add_container_ids: std::slice::from_ref(folder_id),
+                    remove_container_ids: &[],
+                    replace_linked_containers: false,
+                    now_iso: timestamp_iso,
+                },
+            )
+            .map_err(|err| {
+                SeedError::InvalidSpec(format!(
+                    "failed to link document {doc_id} into folder {folder_id}: {err}"
+                ))
+            })?;
         }
         if let Some(ref primary_sym) = folder.primary_document
             && let Some(doc_id) = doc_ids_by_symbolic_id.get(primary_sym)

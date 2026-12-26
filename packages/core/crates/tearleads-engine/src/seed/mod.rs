@@ -109,6 +109,8 @@ mod tests_v9_external_shares;
 #[cfg(test)]
 mod tests_v9_repairs;
 #[cfg(test)]
+mod tests_v9_round2;
+#[cfg(test)]
 mod tests_verify_local;
 
 pub use self::container_metadata::validate_online_epoch1_contacts_key;

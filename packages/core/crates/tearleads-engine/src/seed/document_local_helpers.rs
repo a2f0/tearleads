@@ -84,6 +84,12 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 report.left += 1;
                 continue;
             }
+            if existing.icon.is_none() && folder.icon.is_some() {
+                let mut updated = existing.clone();
+                updated.icon.clone_from(&folder.icon);
+                timestamp_iso.clone_into(&mut updated.local_updated_at);
+                upsert_container(storage, &updated)?;
+            }
             report.existing += 1;
         } else {
             let siblings = list_child_containers(storage, parent_id)?;

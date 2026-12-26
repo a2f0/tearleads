@@ -102,7 +102,11 @@ pub(crate) fn report_seed_summary<I: CliIo>(
 }
 
 fn format_v9_enhancements_line(v9: &SeedV9Report) -> Option<String> {
-    if v9.links_created == 0 && v9.primary_docs_set == 0 && v9.external_share_folders == 0 {
+    if v9.links_created == 0
+        && v9.primary_docs_set == 0
+        && v9.external_share_folders == 0
+        && v9.external_share_grants == 0
+    {
         return None;
     }
     let mut parts = Vec::new();
@@ -112,12 +116,38 @@ fn format_v9_enhancements_line(v9: &SeedV9Report) -> Option<String> {
     if v9.primary_docs_set > 0 {
         parts.push(plural(v9.primary_docs_set, "primary document", None));
     }
-    if v9.external_share_folders > 0 {
+    if v9.external_share_folders > 0 || v9.external_share_grants > 0 {
         parts.push(format!(
             "{} ({})",
-            plural(v9.external_share_folders, "external shared folder", None),
+            plural(
+                v9.external_share_folders,
+                "new external shared folder",
+                None
+            ),
             plural(v9.external_share_grants, "new grant", None)
         ));
     }
     Some(format!("Applied v9 enhancements: {}.", parts.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_v9_enhancements_line_omits_noop_reruns_and_formats_new_changes() {
+        assert_eq!(format_v9_enhancements_line(&SeedV9Report::default()), None);
+        let with_changes = SeedV9Report {
+            links_created: 1,
+            primary_docs_set: 2,
+            external_share_folders: 1,
+            external_share_grants: 1,
+        };
+        assert_eq!(
+            format_v9_enhancements_line(&with_changes).as_deref(),
+            Some(
+                "Applied v9 enhancements: 1 document link, 2 primary documents, 1 new external shared folder (1 new grant)."
+            )
+        );
+    }
 }

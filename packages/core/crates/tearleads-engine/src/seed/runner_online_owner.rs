@@ -8,7 +8,7 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    append_history_updates, save_history_checkpoint_cas,
+    append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
@@ -188,6 +188,7 @@ where
         .map_err(|e| SeedError::Sync(SyncError::Protocol(e.to_string())))?;
     let peer_id = derive_peer_id(&peer_seed);
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)?;
+    let mut has_queued = !list_queued_history_updates(storage, "documents", local_id)?.is_empty();
     if read_seed_tag(&recon.doc).as_deref() != Some(seed_tag) {
         let before_vv = encode_version_vector(&recon.doc);
         apply_owner_merge_to_loro_doc(
@@ -203,23 +204,45 @@ where
         recon.doc.commit();
         let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))?;
         if !delta_bytes.is_empty() {
-            push_and_persist_owner_merge_online(
+            let delta_meta = get_import_blob_metadata(&delta_bytes)?;
+            let update_id = random_uuid_v4(rng)?;
+            append_history_updates(
                 storage,
-                sync_client,
-                crypto,
-                rng,
-                held_citations,
-                existing,
-                local_id,
-                document_id,
-                contacts_container_id,
-                &recon.doc,
-                recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
-                &delta_bytes,
-                input,
-                timestamp_iso,
+                &[DocumentHistoryUpdate {
+                    id: format!("local:{update_id}"),
+                    app_kind: "documents".to_owned(),
+                    local_id: local_id.to_owned(),
+                    update_data: encode_base64(&delta_bytes),
+                    created_at: timestamp_iso.to_owned(),
+                    state: HistoryUpdateState::QueuedLocal {
+                        update_id,
+                        partial: Some(PartialVersionRange {
+                            start_version_vector: delta_meta.partial_start_version_vector,
+                            end_version_vector: delta_meta.partial_end_version_vector,
+                        }),
+                        rekey_count: 0,
+                    },
+                }],
             )?;
+            has_queued = true;
         }
+    }
+    if has_queued {
+        push_and_persist_owner_merge_online(
+            storage,
+            sync_client,
+            crypto,
+            rng,
+            held_citations,
+            existing,
+            local_id,
+            document_id,
+            contacts_container_id,
+            &recon.doc,
+            recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+            input,
+            timestamp_iso,
+        )?;
     }
     if !prepared.is_empty()
         && let Some(refreshed) = get_document(storage, "documents", local_id)?
@@ -257,7 +280,6 @@ fn push_and_persist_owner_merge_online<S, H, C, R, K>(
     contacts_container_id: &str,
     doc: &loro::LoroDoc,
     expected_rev: Option<&str>,
-    delta_bytes: &[u8],
     input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError>
@@ -268,32 +290,12 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let delta_meta = get_import_blob_metadata(delta_bytes)?;
     let snapshot = export_full_history_snapshot(doc)?;
     let end_vv = encode_version_vector(doc);
-    let update_id = random_uuid_v4(rng)?;
     let next_rev = match expected_rev {
         Some(prev) => format!("{prev}+owner-seed"),
         None => "seed-owner-merge".to_owned(),
     };
-    append_history_updates(
-        storage,
-        &[DocumentHistoryUpdate {
-            id: format!("local:{update_id}"),
-            app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
-            update_data: encode_base64(delta_bytes),
-            created_at: timestamp_iso.to_owned(),
-            state: HistoryUpdateState::QueuedLocal {
-                update_id,
-                partial: Some(PartialVersionRange {
-                    start_version_vector: delta_meta.partial_start_version_vector,
-                    end_version_vector: delta_meta.partial_end_version_vector,
-                }),
-                rekey_count: 0,
-            },
-        }],
-    )?;
     let doc_projection = fetch_single_document_projection(
         storage,
         sync_client,
@@ -330,6 +332,11 @@ where
                 other.kind_name()
             ))));
         }
+    }
+    if !list_queued_history_updates(storage, "documents", local_id)?.is_empty() {
+        return Err(SeedError::Sync(SyncError::Protocol(format!(
+            "merged owner self-contact update still queued after push for {document_id}"
+        ))));
     }
     persist_owner_merge_online(
         storage,
@@ -382,7 +389,10 @@ fn persist_owner_merge_online<S: StoragePort + ?Sized>(
                 "checkpoint CAS conflict persisting merged owner self-contact {local_id}"
             )));
         }
-        let mut next_row = existing.clone();
+        // Re-read the row inside the savepoint so `committed_version` and
+        // `last_commit_lsn` stored by `settle_push_success` are preserved.
+        let mut next_row =
+            get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
         end_vv.clone_into(&mut next_row.snapshot_end_version);
         next_row.pending_base_version = Some(end_vv.to_owned());
         if let Some(mh) = manifest_hash {

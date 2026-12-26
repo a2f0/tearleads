@@ -140,6 +140,7 @@ fn build_initial_transfer_state(
         logout_calls: 0,
         omit_device_chain: false,
         misnamed: BTreeMap::new(),
+        fail_next_write_sync: BTreeMap::new(),
     })
 }
 
@@ -434,7 +435,7 @@ fn route(
             let doc_id = p
                 .trim_start_matches("/documents/")
                 .trim_end_matches("/sync");
-            (200, st.handle_doc_sync(doc_id, body))
+            st.handle_doc_sync(doc_id, body)
         }
         _ => (404, json!({ "error": "not found" })),
     }

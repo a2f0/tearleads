@@ -13,8 +13,7 @@ use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
 use zeroize::Zeroizing;
 
 use crate::crdt::{
-    EngineCrdtError, create_document, decode_base64, encode_base64, export_all_updates,
-    get_import_blob_metadata, import_updates,
+    EngineCrdtError, create_document, encode_base64, export_all_updates, get_import_blob_metadata,
 };
 use crate::sync::SyncError;
 use crate::sync::document_push::{
@@ -442,18 +441,17 @@ pub(super) fn extract_container_path_refs(
     Ok((path_refs, dep_hashes))
 }
 
-pub(super) fn read_display_from_updates(
-    updates: &[DocumentHistoryUpdate],
+pub(super) fn read_display_from_storage<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
 ) -> Result<(Option<String>, Option<String>), SeedError> {
-    let doc = create_document(b"container-metadata-queued")?;
-    let decoded: Vec<Vec<u8>> = updates
-        .iter()
-        .map(|row| decode_base64(&row.update_data))
-        .collect::<Result<Vec<_>, _>>()?;
-    if !decoded.is_empty() {
-        import_updates(&doc, &decoded)?;
-    }
-    Ok(read_container_map_display(&doc))
+    let recon = crate::sync::tail_settlement::reconstruct_document_from_storage(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        1,
+    )?;
+    Ok(read_container_map_display(&recon.doc))
 }
 
 pub(super) fn read_container_map_display(doc: &LoroDoc) -> (Option<String>, Option<String>) {

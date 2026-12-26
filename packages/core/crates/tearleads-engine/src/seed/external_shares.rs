@@ -29,6 +29,8 @@ use super::spec::{LoadedContinuityAssets, SeedAssetSource, SeedExternalShare};
 pub struct ExternalShareSeedReport {
     /// Folders created or reused under the peer's personal root.
     pub folders_seeded: usize,
+    /// Newly created folders under the peer's personal root (excludes reused).
+    pub folders_created: usize,
     /// Documents created or reused inside those shared folders.
     pub documents_seeded: usize,
     /// New direct user grants created via `share_container`.
@@ -94,7 +96,7 @@ where
     for (folder_idx, share_folder) in share.folders.iter().enumerate() {
         let folder_id =
             seed_folder_id(input.signing_private_key, input.root_id, &share_folder.name)?;
-        let Some(folder_proj) = ensure_peer_folder(
+        let Some((created, folder_proj)) = ensure_peer_folder(
             storage,
             sync_client,
             crypto,
@@ -109,6 +111,9 @@ where
             continue;
         };
         report.folders_seeded += 1;
+        if created {
+            report.folders_created += 1;
+        }
         report.documents_seeded += seed_peer_folder_documents(
             storage,
             blob_store,
@@ -242,7 +247,7 @@ fn ensure_peer_folder<S, H, K, C, R>(
     folder_name: &str,
     folder_icon: Option<&str>,
     input: &mut SeedContinuityOnlineInput<'_>,
-) -> Result<Option<Value>, SeedError>
+) -> Result<Option<(bool, Value)>, SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -278,10 +283,10 @@ where
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;
-        return Ok(Some(proj));
+        return Ok(Some((false, proj)));
     }
     let display_name = unique_child_folder_name(storage, input.root_id, folder_name)?;
-    let proj = match create_or_fetch_named_container(
+    let (created, proj) = match create_or_fetch_named_container(
         storage,
         sync_client,
         crypto,
@@ -295,11 +300,12 @@ where
         &input.mutation_ctx,
         &mut input.known_keks,
     )? {
-        NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
+        NamedContainerOutcome::Created(p) => (true, p),
+        NamedContainerOutcome::ExistingInPlace(p) => (false, p),
         NamedContainerOutcome::MovedElsewhere(_) => return Ok(None),
     };
     input
         .container_projections
         .insert(folder_id.to_owned(), proj.clone());
-    Ok(Some(proj))
+    Ok(Some((created, proj)))
 }

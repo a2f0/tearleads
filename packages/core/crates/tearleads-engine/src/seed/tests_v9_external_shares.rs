@@ -223,10 +223,10 @@ fn online_external_shares_seed_rerun_and_upgrade_access_level() {
     };
     let recipient = UserEncryptionTarget {
         user_id: "maya".to_owned(),
-        user_device_state_hash: owner.target.user_device_state_hash.clone(),
+        user_device_state_hash: owner.target.user_device_state_hash,
         user_key_epoch: 1,
-        public_key: owner.target.public_key.clone(),
-        key_fingerprint: owner.target.key_fingerprint.clone(),
+        public_key: owner.target.public_key,
+        key_fingerprint: owner.target.key_fingerprint,
     };
 
     let share_read = sample_external_share(SeedFolderAccess::Read);
@@ -251,15 +251,13 @@ fn online_external_shares_seed_rerun_and_upgrade_access_level() {
         .unwrap()
     };
     let r1 = run(&share_read);
+    assert_eq!(r1.folders_seeded, 1);
     assert_eq!(
-        (r1.folders_seeded, r1.documents_seeded, r1.grants_created),
+        (r1.folders_created, r1.documents_seeded, r1.grants_created),
         (1, 1, 1)
     );
     let r2 = run(&share_read);
-    assert_eq!(
-        r2.grants_created, 0,
-        "matching read grant must be idempotent"
-    );
+    assert_eq!((r2.folders_created, r2.grants_created), (0, 0));
     let r3 = run(&share_write);
     assert_eq!(r3.grants_created, 1);
     assert_eq!(

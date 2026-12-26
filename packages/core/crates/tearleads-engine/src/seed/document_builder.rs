@@ -149,11 +149,7 @@ pub fn build_seeded_loro_document(
         for (idx, row) in rows.iter().enumerate() {
             let row_id = match input.document.row_ids.get(idx).and_then(Option::as_deref) {
                 Some(explicit) => explicit.to_owned(),
-                None => derive_seed_uuid(
-                    input.signing_private_key,
-                    CONTINUITY_NAMESPACE,
-                    &format!("{}/row/{idx}", input.local_id),
-                )?,
+                None => seed_row_id(input.signing_private_key, input.local_id, idx)?,
             };
             let row_map = row.to_string_map();
             upsert_document_row(&doc, &row_id, &row_map, &attribution)?;
@@ -408,4 +404,20 @@ fn persist_seeded_document_local<S: StoragePort + ?Sized>(
         Ok(())
     })?;
     Ok(())
+}
+
+/// Deterministic RFC-4122 row UUID for Continuity seed rows (`{local_id}/row/{idx}`).
+///
+/// # Errors
+/// Returns [`SeedError`] if deterministic UUID derivation fails.
+pub(super) fn seed_row_id(
+    signing_private_key: &[u8],
+    local_id: &str,
+    idx: usize,
+) -> Result<String, SeedError> {
+    derive_seed_uuid(
+        signing_private_key,
+        CONTINUITY_NAMESPACE,
+        &format!("{local_id}/row/{idx}"),
+    )
 }

@@ -19,8 +19,8 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments,
-    list_document_attachments, list_document_rows, read_seed_tag, upsert_document_row,
-    write_seed_tag, write_structured_fields,
+    list_document_attachments, list_document_rows, read_raw_structured_fields, read_seed_tag,
+    upsert_document_row, write_seed_tag, write_structured_fields,
 };
 use crate::crdt::{
     encode_base64, encode_version_vector, export_full_history_snapshot, export_updates_since,
@@ -33,9 +33,8 @@ use crate::sync::resolve_record_writer;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
-use super::deterministic::{
-    CONTINUITY_NAMESPACE, derive_seed_uuid, derive_stable_document_id, seed_local_id,
-};
+use super::deterministic::{derive_stable_document_id, seed_local_id};
+use super::document_builder::seed_row_id;
 use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, owner_seed_document,
     prepare_continuity_attachments, with_continuity_avatar,
@@ -355,11 +354,22 @@ pub(super) fn apply_owner_merge_to_loro_doc(
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
     if let Some(ref fields) = doc_with_avatar.fields {
+        let existing_fields = read_raw_structured_fields(doc);
         let mut patch = StringMap::new();
         for (k, v) in fields.iter() {
-            patch.insert(k.to_owned(), Some(v.to_owned()));
+            let current = match existing_fields.get(k) {
+                Some(tearleads_client::projectors::RawFieldValue::String(s)) => s.trim(),
+                _ => "",
+            };
+            let should_fill =
+                k == "isSelf" || current.is_empty() || (k == "firstName" && current == "You");
+            if should_fill && current != v {
+                patch.insert(k.to_owned(), Some(v.to_owned()));
+            }
         }
-        write_structured_fields(doc, &patch)?;
+        if !patch.is_empty() {
+            write_structured_fields(doc, &patch)?;
+        }
     }
     if let Some(ref rows) = doc_with_avatar.rows {
         let existing_rows = list_document_rows(doc);
@@ -372,11 +382,7 @@ pub(super) fn apply_owner_merge_to_loro_doc(
             if existing_rows.iter().any(|r| r.fields == row_map) {
                 continue;
             }
-            let row_id = derive_seed_uuid(
-                signing_private_key,
-                CONTINUITY_NAMESPACE,
-                &format!("row:{local_id}:{idx}"),
-            )?;
+            let row_id = seed_row_id(signing_private_key, local_id, idx)?;
             upsert_document_row(doc, &row_id, &row_map, &attr)?;
         }
     }

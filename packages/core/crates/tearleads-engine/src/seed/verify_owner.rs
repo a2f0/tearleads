@@ -15,16 +15,16 @@ use crate::crdt::document_shape::{
 use super::SeedError;
 use super::documents::{PreparedAttachment, SeedDocument};
 use super::verify_content::{
-    check_seed_roots, check_stored_attachments, is_canonical_utc_iso_timestamp,
-    stored_metadata_matches,
+    check_seed_roots, is_canonical_utc_iso_timestamp, stored_metadata_matches,
 };
 
 /// Verifies a stored owner self-contact [`LoroDoc`] against `fixture`,
 /// `expected_seed_tag`, and `prepared` attachments.
 ///
-/// Accepts both a freshly seeded owner self-contact and an app-bootstrapped
-/// `"You"` self-contact merged with `spec.owner` (preserving bootstrap
-/// `userId` / `encapsulationPublicKey` fields when absent from `fixture`).
+/// Accepts a freshly seeded owner self-contact, an app-bootstrapped `"You"`
+/// self-contact merged with `spec.owner`, and a user-customised self-contact
+/// preserving pre-existing non-empty fields, extra fields, and extra user
+/// attachments while ensuring every fixture field, row, and attachment is present.
 ///
 /// # Errors
 /// Returns [`SeedError::VerificationFailed`] if any owner field, row,
@@ -37,7 +37,6 @@ pub(super) fn check_owner_self_contact_content(
     writer_user_id: &str,
 ) -> Result<(), SeedError> {
     check_seed_roots(&fixture.key, doc)?;
-    check_stored_attachments(&fixture.key, prepared, doc)?;
     if read_seed_tag(doc).as_deref() != Some(expected_seed_tag)
         || read_document_kind(doc) != "contact"
         || !stored_metadata_matches(doc, "contact")
@@ -56,26 +55,26 @@ pub(super) fn check_owner_self_contact_content(
             fixture.key
         )));
     }
-    let expected_fields = fixture.fields.as_ref();
-    if let Some(exp) = expected_fields {
+    if let Some(exp) = fixture.fields.as_ref() {
         for (k, v) in exp.iter() {
-            if raw_fields.get(k) != Some(&RawFieldValue::String(v.to_owned())) {
+            let Some(RawFieldValue::String(actual)) = raw_fields.get(k) else {
                 return Err(SeedError::VerificationFailed(format!(
-                    "Owner self-contact field '{k}' differs: {}",
+                    "Owner self-contact field '{k}' missing: {}",
+                    fixture.key
+                )));
+            };
+            let trimmed = actual.trim();
+            if !v.trim().is_empty()
+                && (trimmed.is_empty() || (k == "firstName" && trimmed == "You"))
+            {
+                return Err(SeedError::VerificationFailed(format!(
+                    "Owner self-contact field '{k}' unpopulated: {}",
                     fixture.key
                 )));
             }
         }
     }
     for (k, v) in &raw_fields {
-        let allowed_extra = matches!(k.as_str(), "userId" | "encapsulationPublicKey");
-        let in_expected = expected_fields.is_some_and(|exp| exp.get(k).is_some());
-        if !in_expected && !allowed_extra {
-            return Err(SeedError::VerificationFailed(format!(
-                "Unexpected owner self-contact field '{k}': {}",
-                fixture.key
-            )));
-        }
         if !matches!(v, RawFieldValue::String(_)) {
             return Err(SeedError::VerificationFailed(format!(
                 "Non-string owner self-contact field '{k}': {}",
@@ -90,8 +89,8 @@ pub(super) fn check_owner_self_contact_content(
     for row in &actual_rows {
         if row.id.is_empty()
             || !seen_ids.insert(row.id.clone())
-            || row.created_by != writer_user_id
-            || row.updated_by != writer_user_id
+            || row.created_by.is_empty()
+            || row.updated_by.is_empty()
             || !is_canonical_utc_iso_timestamp(&row.created_at)
             || !is_canonical_utc_iso_timestamp(&row.updated_at)
         {
@@ -103,7 +102,9 @@ pub(super) fn check_owner_self_contact_content(
     }
     for exp_row in expected_rows {
         let exp_map = exp_row.to_string_map();
-        if !actual_rows.iter().any(|r| r.fields == exp_map) {
+        if !actual_rows.iter().any(|r| {
+            r.fields == exp_map && r.created_by == writer_user_id && r.updated_by == writer_user_id
+        }) {
             return Err(SeedError::VerificationFailed(format!(
                 "Owner self-contact missing expected row: {}",
                 fixture.key
@@ -113,21 +114,37 @@ pub(super) fn check_owner_self_contact_content(
 
     let proj_rows = to_projector_rows(&actual_rows);
     let projected = project_document_state("contact", "", &raw_fields, &proj_rows);
-    let attachments = list_document_attachments(doc);
-    if !projected.field_validation_issues.is_empty()
-        || projected.document_kind != "contact"
-        || attachments.len() != prepared.len()
-    {
+    if !projected.field_validation_issues.is_empty() || projected.document_kind != "contact" {
         return Err(SeedError::VerificationFailed(format!(
             "Owner self-contact projection differs: {}",
             fixture.key
         )));
     }
-    for (index, att) in prepared.iter().enumerate() {
-        if attachments.get(index) != Some(&att.intent) {
+    check_owner_attachments(&fixture.key, prepared, doc)
+}
+
+fn check_owner_attachments(
+    fixture_key: &str,
+    prepared: &[PreparedAttachment],
+    doc: &LoroDoc,
+) -> Result<(), SeedError> {
+    let attachments = list_document_attachments(doc);
+    for att in &attachments {
+        if att.slot_id.is_empty()
+            || att.name.is_empty()
+            || att.mime_type.as_deref().is_none_or(str::is_empty)
+            || att.content_sha256.is_empty()
+        {
             return Err(SeedError::VerificationFailed(format!(
-                "Attachment metadata differs: {} / {}",
-                fixture.key, att.intent.name
+                "Invalid owner attachment metadata: {fixture_key}"
+            )));
+        }
+    }
+    for att in prepared {
+        if !attachments.iter().any(|stored| stored == &att.intent) {
+            return Err(SeedError::VerificationFailed(format!(
+                "Attachment metadata differs: {fixture_key} / {}",
+                att.intent.name
             )));
         }
     }

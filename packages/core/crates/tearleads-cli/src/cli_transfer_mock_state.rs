@@ -47,6 +47,8 @@ pub(crate) struct TransferState {
     pub(crate) omit_device_chain: bool,
     /// Folders that the listing gives another name document than their signed head.
     pub(crate) misnamed: BTreeMap<String, String>,
+    /// Remaining one-shot HTTP 500 write-sync failures injected per document ID.
+    pub(crate) fail_next_write_sync: BTreeMap<String, usize>,
 }
 
 impl TransferState {
@@ -230,7 +232,7 @@ impl TransferState {
         let mut bundles = Map::new();
         let mut results = Vec::new();
         for did in ids.iter().filter_map(Value::as_str) {
-            let Some(doc) = self.docs.get(did) else {
+            let Some(doc) = self.docs.get(did).or_else(|| self.meta_docs.get(did)) else {
                 continue;
             };
             let linked_cids = doc_linked_container_ids(doc);
@@ -335,11 +337,18 @@ impl TransferState {
         Ok((200, ack))
     }
 
-    pub(crate) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> Value {
+    pub(crate) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> (u16, Value) {
         let outgoing = body
             .get("outgoingUpdates")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
+        if !outgoing.is_empty()
+            && let Some(rem) = self.fail_next_write_sync.get_mut(doc_id)
+            && *rem > 0
+        {
+            *rem -= 1;
+            return (500, json!({ "error": "injected transient sync failure" }));
+        }
         let processed_through = body.get("processedThroughUpdateId").and_then(Value::as_str);
 
         let mut accepted = Vec::new();
@@ -384,20 +393,23 @@ impl TransferState {
             .and_then(|u| u.get("id"))
             .cloned()
             .unwrap_or(Value::Null);
-        json!({
-            "documentId": doc_id,
-            "commitLsn": "0/20",
-            "commitLsnMode": "tracked",
-            "acceptedOutgoingUpdateIds": accepted,
-            "contentKeyBundles": [],
-            "pullPage": {
-                "hasMore": false,
-                "nextCursor": Value::Null,
-                "throughUpdateCount": updates.len(),
-                "throughUpdateId": through_id,
-            },
-            "updates": updates,
-        })
+        (
+            200,
+            json!({
+                "documentId": doc_id,
+                "commitLsn": "0/20",
+                "commitLsnMode": "tracked",
+                "acceptedOutgoingUpdateIds": accepted,
+                "contentKeyBundles": [],
+                "pullPage": {
+                    "hasMore": false,
+                    "nextCursor": Value::Null,
+                    "throughUpdateCount": updates.len(),
+                    "throughUpdateId": through_id,
+                },
+                "updates": updates,
+            }),
+        )
     }
 }
 
