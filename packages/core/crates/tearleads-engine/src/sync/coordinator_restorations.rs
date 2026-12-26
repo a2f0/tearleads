@@ -178,6 +178,13 @@ impl SyncEngine {
         }
     }
 
+    /// Returns whether `document_id` currently owes a holder-side missing-blob
+    /// repair check on its next `AttachmentSync` pass.
+    #[must_use]
+    pub fn has_attachment_repair_check(&self, document_id: &str) -> bool {
+        self.attachment_repair_document_ids.contains(document_id)
+    }
+
     /// Takes and clears whether `document_id` owes a holder-side missing-blob
     /// repair check on its next `AttachmentSync` pass.
     pub fn take_attachment_repair_check(&mut self, document_id: &str) -> bool {

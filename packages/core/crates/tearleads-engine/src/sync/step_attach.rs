@@ -338,7 +338,7 @@ impl AttachmentSyncStepMachine {
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
             Ok(SyncStepProgress::Done(DetachStepOutcome::AccessLost(proj))) => {
-                self.check_refreshed_projection(proj);
+                self.check_refreshed_projection(proj, FolderKeys::AsServed, false);
                 Ok(None)
             }
             Ok(SyncStepProgress::Done(DetachStepOutcome::Done {
@@ -432,18 +432,17 @@ impl AttachmentSyncStepMachine {
                 self.phase = AttachPhase::UploadPending(sub);
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
-            Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(_))) if is_repair => {
-                sub.mark_remaining_repairs_attempted(deps);
-                self.check_repair = false;
-                self.clear_durable_repair_request(deps)?;
-                deps.exec.stats_mut().incr_attachment_sync();
-                Ok(Some(SyncStepProgress::Done(())))
+            Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(proj))) if is_repair => {
+                self.pending_repairs = sub.take_remaining_repair_tasks();
+                self.check_refreshed_projection(proj, FolderKeys::AsServed, true);
+                Ok(None)
             }
             Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready { outgoing, .. }))
                 if is_repair =>
             {
-                self.check_repair = false;
+                self.outgoing = outgoing;
                 if outgoing == OutgoingWrites::Send {
+                    self.check_repair = false;
                     self.clear_durable_repair_request(deps)?;
                 }
                 deps.exec.stats_mut().incr_attachment_sync();
@@ -461,7 +460,7 @@ impl AttachmentSyncStepMachine {
                 Err(err)
             }
             Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(proj))) => {
-                self.check_refreshed_projection(proj);
+                self.check_refreshed_projection(proj, FolderKeys::AsServed, false);
                 Ok(None)
             }
             Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready {

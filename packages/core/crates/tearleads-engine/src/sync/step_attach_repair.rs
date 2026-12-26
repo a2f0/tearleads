@@ -346,11 +346,11 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
         folders: FolderKeys,
     ) -> Result<bool, SyncError> {
-        if outgoing_attachments(deps, &self.local_id, &self.document_id, &doc_projection)?
-            != OutgoingWrites::Send
-        {
+        let outgoing =
+            outgoing_attachments(deps, &self.local_id, &self.document_id, &doc_projection)?;
+        if outgoing != OutgoingWrites::Send {
+            self.outgoing = outgoing;
             self.pending_repairs.clear();
-            self.check_repair = false;
             return Ok(false);
         }
         self.outgoing = OutgoingWrites::Send;

@@ -275,7 +275,7 @@ impl SyncEngine {
             document_id,
             now_iso,
         );
-        if res.is_err() && executor.take_attachment_repair_retry(document_id) {
+        if executor.take_attachment_repair_retry(document_id) {
             self.mark_attachment_repair_check(document_id.to_owned());
         }
         res?;

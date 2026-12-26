@@ -53,7 +53,7 @@ where
         now_iso,
         |deps, incoming| machine.step(deps, incoming),
     );
-    if res.is_err() && machine.needs_repair_retry() {
+    if machine.needs_repair_retry() {
         let _ = exec.repair_retry_documents.insert(document_id.to_owned());
     }
     res

@@ -178,11 +178,16 @@ impl AttachmentSyncStepMachine {
         }
     }
 
-    pub(super) fn check_refreshed_projection(&mut self, doc_projection: Value) {
+    pub(super) fn check_refreshed_projection(
+        &mut self,
+        doc_projection: Value,
+        folders: FolderKeys,
+        is_repair: bool,
+    ) {
         self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
             refusal: None,
-            folders: FolderKeys::AsServed,
-            is_repair: false,
+            folders,
+            is_repair,
             evidence: AttachEvidenceRead::HydrateKeks {
                 sub: Box::new(HydrateContainerKeksStep::new(
                     doc_projection.clone(),
@@ -249,7 +254,7 @@ impl AttachmentSyncStepMachine {
     ) -> Result<(), SyncError> {
         if !self.pending_repairs.is_empty() {
             if !may_write_with_complete_links(deps.exec, &doc_projection)? {
-                self.finish_repair_access_lost(deps)?;
+                self.check_refreshed_projection(doc_projection, folders, true);
             } else if !self.enter_repair_upload(deps, doc_projection, folders)? {
                 deps.exec.stats_mut().incr_attachment_sync();
                 self.phase = AttachPhase::Done;

@@ -3,6 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::document_discovery::{
     DocumentListingRevalidation, request_document_listing_revalidations,
 };
@@ -15,11 +16,15 @@ use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
 };
 
-use crate::host_bridge::{HostRng, HostStoragePort};
-use crate::session_state::WasmEngineState;
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort};
+use crate::session_state::{InstalledBlobEncryption, SyncHostDeps, WasmEngineState};
+use crate::sync_effects::AttachmentSyncOpState;
+use crate::sync_requeue::HeldWrites;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_query_ops::exec_sql;
 use crate::tests_wave8b_runtime::{init_authed_sync, seed_doc_row};
+use tearleads_engine::sync::step_attach::AttachmentSyncStepMachine;
+use zeroize::Zeroizing;
 
 const NOW: &str = "2026-12-20T00:00:00.000Z";
 const NOTE: &str = "note-1";
@@ -169,4 +174,100 @@ fn another_failure_is_not_tried_again_by_a_launch() {
         assert!(!is_asked_for(work, "write", Some("quota")), "{work:?}");
         assert!(is_asked_for(work, "write", None), "{work:?}");
     }
+}
+
+fn setup_hint_repair_state() -> (NativeCallbackHost, WasmEngineState) {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    init_authed_sync(&host, &mut state);
+    state.blob_encryption = Some(InstalledBlobEncryption::new(
+        Zeroizing::new([0x42; 32]),
+        "scope-a".to_owned(),
+    ));
+    seed_doc_row(&host, NOTE, DOCUMENT, "vv-1");
+    state
+        .sync
+        .as_mut()
+        .unwrap()
+        .engine
+        .mark_attachment_repair_check(DOCUMENT.to_owned());
+    (host, state)
+}
+
+fn assert_attachment_lane_queued(state: &WasmEngineState, ctx: &str) {
+    let queued = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
+    assert!(
+        queued.contains(&format!(
+            "AttachmentSync {{ local_id: \"{NOTE}\", document_id: \"{DOCUMENT}\" }}"
+        )),
+        "{ctx}: {queued}"
+    );
+}
+
+#[test]
+fn interrupted_hint_only_repair_pass_preserves_repair_check_on_requeue() {
+    let (host, mut state) = setup_hint_repair_state();
+    let runtime = state.sync.as_mut().unwrap();
+    runtime
+        .engine
+        .request_attachment_sync(NOTE.to_owned(), DOCUMENT.to_owned());
+    let admitted = runtime
+        .engine
+        .scheduler_mut()
+        .admit_next(host.now_ms())
+        .expect("attachment lane admitted");
+
+    let mut effects: Vec<HostEffect> = Vec::new();
+    let mut deps = SyncHostDeps {
+        blob_encryption: state.blob_encryption.as_ref(),
+        editing_sessions: &mut state.editing_sessions,
+    };
+    let _ = runtime.start_live_attachment_sync(
+        &host,
+        &mut deps,
+        &admitted,
+        NOTE,
+        DOCUMENT,
+        &mut effects,
+    );
+    assert!(
+        !runtime.engine.has_attachment_repair_check(DOCUMENT),
+        "start_live_attachment_sync consumes the repair flag into the in-flight machine"
+    );
+
+    runtime.cancel_inflight_http(&host, &mut effects);
+    assert!(
+        runtime.engine.has_attachment_repair_check(DOCUMENT),
+        "interrupted repair pass must re-arm the hint-only repair check"
+    );
+    assert_attachment_lane_queued(
+        &state,
+        "interrupted repair pass must requeue AttachmentSync",
+    );
+}
+
+#[test]
+fn held_hint_only_repair_resumes_after_waiting_move_clears() {
+    let (host, mut state) = setup_hint_repair_state();
+    let held = HeldWrites::of_attachments(&AttachmentSyncOpState {
+        request_id: 1,
+        admitted_key: format!("blob:{DOCUMENT}"),
+        admitted_token: 1,
+        local_id: NOTE.to_owned(),
+        document_id: DOCUMENT.to_owned(),
+        machine: AttachmentSyncStepMachine::new(NOTE, DOCUMENT)
+            .with_check_repair(true)
+            .with_hydrate_only(false),
+        cancelled: false,
+    });
+    assert!(held.is_none(), "unheld machine produces no HeldWrites");
+
+    // Simulate a held attachment pass resuming once its waiting move clears.
+    let runtime = state.sync.as_mut().unwrap();
+    runtime.note_held_writes(Some(HeldWrites::for_attachments_test(NOTE, DOCUMENT)));
+    runtime.resume_writes_after_moves(&host);
+    assert_attachment_lane_queued(
+        &state,
+        "hint-only held repair must re-enqueue AttachmentSync after move clears",
+    );
 }

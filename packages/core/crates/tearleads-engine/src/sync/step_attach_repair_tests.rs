@@ -59,7 +59,7 @@ pub(super) fn dummy_summary(
     })
 }
 
-fn multipart_stage_resp(req: &HttpRequest) -> HttpResponse {
+pub(super) fn multipart_stage_resp(req: &HttpRequest) -> HttpResponse {
     let body: Value = serde_json::from_slice(&req.body).unwrap();
     let first = &body["firstParts"][0];
     status_resp(
@@ -87,7 +87,7 @@ fn multipart_stage_resp(req: &HttpRequest) -> HttpResponse {
     )
 }
 
-fn bind_ack_resp(req: &HttpRequest) -> (String, Option<String>, HttpResponse) {
+pub(super) fn bind_ack_resp(req: &HttpRequest) -> (String, Option<String>, HttpResponse) {
     let blob_id = req
         .url
         .split("/blobs/")

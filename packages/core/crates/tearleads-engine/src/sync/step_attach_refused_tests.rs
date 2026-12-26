@@ -447,3 +447,6 @@ mod repair_tests;
 
 #[path = "step_attach_repair_durable_tests.rs"]
 mod repair_durable_tests;
+
+#[path = "step_attach_repair_access_tests.rs"]
+mod repair_access_tests;

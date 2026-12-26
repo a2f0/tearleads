@@ -19,9 +19,7 @@ use super::step_attach_bind::{
     BindPostOutcome, StageActivation, activate_stage_for_upload, settle_bind_post_response,
     settle_verify_repair_conflict, verify_grant_and_build_put, verify_part_put_etag,
 };
-use super::step_attach_repair::{
-    RepairAttachmentTask, mark_repair_key_attempted, mark_repair_tasks_attempted,
-};
+use super::step_attach_repair::{RepairAttachmentTask, mark_repair_key_attempted};
 use super::step_attach_stage::{
     ActiveAttachmentUpload, NextPartAction, UploadKind, build_list_attachments_request,
     build_signed_bind_http_request, prepare_next_part_action,
@@ -89,14 +87,6 @@ impl UploadPendingAttachmentsStep {
             tasks.extend(queue.drain(..));
         }
         tasks
-    }
-
-    pub(super) fn mark_remaining_repairs_attempted<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-    ) {
-        let tasks = self.take_remaining_repair_tasks();
-        mark_repair_tasks_attempted(deps, &tasks);
     }
 
     pub(super) fn all_pending_fresh<P: StepPorts>(
