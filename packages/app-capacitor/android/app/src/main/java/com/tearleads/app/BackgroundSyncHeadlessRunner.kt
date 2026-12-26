@@ -65,6 +65,8 @@ internal class BackgroundSyncHeadlessRunner(
     fun runExitGraceDrain(
         budgetMs: Long = 20_000L,
         token: BackgroundSyncCancellationToken? = null,
+        wakeIfOffline: Boolean = false,
+        initialCrawl: Boolean = false,
     ): BackgroundSyncRunSummary {
         if (token?.isCancelled == true) return BackgroundSyncRunSummary.CANCELLED
         val handles = activeForegroundHandles()
@@ -96,11 +98,16 @@ internal class BackgroundSyncHeadlessRunner(
                     break
                 }
                 setDrainHandle(runId, handle)
-                val reqBytes = JSONObject()
+                val reqObj = JSONObject()
                     .put("mode", "drain")
                     .put("budgetMs", remainingMs.coerceAtLeast(500L))
-                    .toString()
-                    .toByteArray(Charsets.UTF_8)
+                if (wakeIfOffline) {
+                    reqObj.put("wakeIfOffline", true)
+                }
+                if (initialCrawl) {
+                    reqObj.put("initialCrawl", true)
+                }
+                val reqBytes = reqObj.toString().toByteArray(Charsets.UTF_8)
                 val summary = try {
                     val responseBytes = backend.runBackgroundSync(handle, reqBytes)
                     try {
@@ -139,7 +146,13 @@ internal class BackgroundSyncHeadlessRunner(
     ): BackgroundSyncRunSummary {
         if (token?.isCancelled == true) return BackgroundSyncRunSummary.CANCELLED
         if (activeForegroundHandles().isNotEmpty()) {
-            return runExitGraceDrain(budgetMs, token)
+            val wakeSuspended = taskKind == BackgroundSyncTaskKind.PERIODIC
+            return runExitGraceDrain(
+                budgetMs = budgetMs,
+                token = token,
+                wakeIfOffline = wakeSuspended,
+                initialCrawl = wakeSuspended && taskKind.shouldCrawl,
+            )
         }
         return runHeadlessColdStart(taskKind, budgetMs, token)
     }

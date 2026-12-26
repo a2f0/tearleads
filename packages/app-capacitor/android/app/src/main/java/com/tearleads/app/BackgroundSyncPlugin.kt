@@ -23,9 +23,11 @@ class BackgroundSyncPlugin : Plugin() {
     override fun handleOnStop() {
         super.handleOnStop()
         val appContext = context?.applicationContext ?: return
+        val coordinator = BackgroundSyncCoordinator.forContext(appContext)
+        val bgGen = coordinator.markAppBackgrounded()
         try {
             executor.execute {
-                BackgroundSyncCoordinator.forContext(appContext).onAppBackgrounded()
+                coordinator.scheduleOnAppBackgrounded(bgGen)
             }
         } catch (_: RejectedExecutionException) {
             // Plugin shutting down.
@@ -35,7 +37,15 @@ class BackgroundSyncPlugin : Plugin() {
     override fun handleOnResume() {
         super.handleOnResume()
         val appContext = context?.applicationContext ?: return
-        BackgroundSyncCoordinator.forContext(appContext).onAppForegrounded()
+        val coordinator = BackgroundSyncCoordinator.forContext(appContext)
+        coordinator.markAppForegrounded()
+        try {
+            executor.execute {
+                coordinator.cancelQueuedExitDrainIfForegrounded()
+            }
+        } catch (_: RejectedExecutionException) {
+            coordinator.cancelQueuedExitDrainIfForegrounded()
+        }
     }
 
     override fun handleOnDestroy() {

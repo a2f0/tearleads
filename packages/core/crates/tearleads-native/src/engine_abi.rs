@@ -365,6 +365,19 @@ pub unsafe extern "C" fn tearleads_native_engine_proto_call(
                     return STATUS_ERROR;
                 };
                 let mut resp = Zeroizing::new(inst.dispatch_raw(req));
+                if matches!(
+                    crate::sync::proto::peek_rpc_method(req),
+                    Some(
+                        "tearleads.engine.v1.EngineSyncService/SyncSetOnline"
+                            | "tearleads.engine.v1.EngineSyncService/SyncInit"
+                            | "tearleads.engine.v1.EngineSyncService/SyncLogout"
+                            | "tearleads.engine.v1.EngineSystemService/ClearSession"
+                    )
+                ) {
+                    entry
+                        .external_online_epoch
+                        .fetch_add(1, std::sync::atomic::Ordering::Release);
+                }
                 if let Some(driver) = proto_guard.driver.as_ref()
                     && let Some(stripped) = driver.on_proto_call_completed(req, &resp)
                 {

@@ -87,11 +87,14 @@ class TearleadsEnginePlugin : Plugin() {
             executor.execute {
                 val token = engineProviderToken
                 engineProviderToken = null
-                if (token != null && appContext != null) {
-                    BackgroundSyncCoordinator.forContext(appContext).detachEngineProvider(token)
-                }
-                if (initializedOnIo) {
-                    engineManager?.closeAll()
+                try {
+                    if (initializedOnIo) {
+                        engineManager?.closeAll()
+                    }
+                } finally {
+                    if (token != null && appContext != null) {
+                        BackgroundSyncCoordinator.forContext(appContext).detachEngineProvider(token)
+                    }
                 }
             }
         } catch (_: RejectedExecutionException) {

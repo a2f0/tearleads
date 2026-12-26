@@ -65,10 +65,13 @@ class BackgroundSyncHeadlessRunnerTest {
         assertEquals(BackgroundSyncOutcome.SKIPPED, runner.runHeadlessColdStart(BackgroundSyncTaskKind.PERIODIC).outcome)
         assertTrue(backend.openedPersistent.isEmpty())
 
-        // Waking with open foreground handles drains all of them via runScheduledSync.
+        // Waking with open foreground handles drains all of them via runScheduledSync
+        // with wakeIfOffline + initialCrawl so a suspended live process still syncs.
         val drainedHandles = mutableListOf<Long>()
-        backend.backgroundSyncHandler = { handle, _ ->
+        val capturedReqs = mutableListOf<JSONObject>()
+        backend.backgroundSyncHandler = { handle, reqBytes ->
             drainedHandles.add(handle)
+            capturedReqs.add(JSONObject(String(reqBytes, Charsets.UTF_8)))
             """{"ok":true,"outcome":"settled","invalidatedSlices":["explorer"],"httpRequestsCompleted":1}"""
                 .toByteArray(Charsets.UTF_8)
         }
@@ -76,6 +79,12 @@ class BackgroundSyncHeadlessRunnerTest {
         assertEquals(BackgroundSyncOutcome.SETTLED, summary.outcome)
         assertEquals(2L, summary.httpRequestsCompleted)
         assertEquals(listOf(99L, 100L), drainedHandles)
+        assertTrue(capturedReqs.all { it.optBoolean("wakeIfOffline") && it.optBoolean("initialCrawl") })
+
+        // Exit-grace drain does NOT set wakeIfOffline or initialCrawl.
+        capturedReqs.clear()
+        assertEquals(BackgroundSyncOutcome.SETTLED, runner.runExitGraceDrain().outcome)
+        assertTrue(capturedReqs.all { !it.optBoolean("wakeIfOffline") && !it.optBoolean("initialCrawl") })
     }
 
     @Test

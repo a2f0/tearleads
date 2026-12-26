@@ -42,6 +42,7 @@ internal class StubEngineBackend : TearleadsEngineBackend {
     val pollResponses = ArrayDeque<ByteArray>()
     var backgroundSyncHandler: ((Long, ByteArray) -> ByteArray)? = null
     var installBlobKeyHook: ((Long) -> Unit)? = null
+    var onCancelHook: ((Long) -> Unit)? = null
     val cancelledHandles = mutableListOf<Long>()
     private val lock = Any()
 
@@ -125,6 +126,7 @@ internal class StubEngineBackend : TearleadsEngineBackend {
 
     override fun cancelBackgroundSync(handle: Long): Boolean {
         synchronized(lock) { cancelledHandles.add(handle) }
+        onCancelHook?.invoke(handle)
         return true
     }
 

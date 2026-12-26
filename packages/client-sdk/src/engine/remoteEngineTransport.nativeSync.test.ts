@@ -191,4 +191,73 @@ describe("createRemoteEngineTransport nativeSyncTransport mode", () => {
 
     await transport.close?.();
   });
+
+  test("resolves local writes and emits onSyncError once when native-sync kickAfterWrite SyncStep rejects", async () => {
+    const decodeMethod = (bytes: Uint8Array): string => {
+      if (bytes[0] !== 0x0a) return "";
+      const len = bytes[1] ?? 0;
+      return new TextDecoder().decode(bytes.subarray(2, 2 + len));
+    };
+    const activeStatus = (): number[] => {
+      const inner = [
+        ...pbVarintField(1, 1),
+        ...pbVarintField(2, 1),
+        ...pbVarintField(4, 1),
+        ...pbVarintField(21, 1),
+      ];
+      return [0x0a, inner.length, ...inner];
+    };
+
+    let failStep = false;
+    const transport = createRemoteEngineTransport(
+      {
+        callRawProto: async (req) => {
+          const method = decodeMethod(req);
+          if (method.endsWith("/SyncInit")) {
+            return rpcOk(activeStatus());
+          }
+          if (method.endsWith("/SyncStep")) {
+            if (failStep) {
+              throw new Error("native SyncStep unavailable");
+            }
+            return rpcOk(activeStatus());
+          }
+          return rpcOk([]);
+        },
+      },
+      {
+        nativeSyncTransport: { subscribe: () => () => undefined },
+      },
+    );
+
+    const errors: string[] = [];
+    transport.subscribePushEvents?.({
+      onSyncError: (msg) => errors.push(msg),
+    });
+
+    await transport.execute({
+      config: {
+        apiOrigin: "https://api.example.test",
+        appKind: "documents",
+        deviceId: "dev-1",
+        userId: "user-1",
+      },
+      method: "syncStart",
+    });
+
+    failStep = true;
+    const saved = await transport.execute({
+      method: "saveDocument",
+      params: {
+        containerId: "c-1",
+        documentKind: "note",
+        localId: "doc-err-1",
+        text: "still saved",
+      },
+    });
+    expect(saved.kind).toBe("documentSaved");
+    expect(errors).toEqual(["native SyncStep unavailable"]);
+
+    await transport.close?.();
+  });
 });
