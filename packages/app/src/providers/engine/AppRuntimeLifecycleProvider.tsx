@@ -34,6 +34,7 @@ import {
   type AppRuntimeLifecycleContextValue,
   useAppRuntimeEngineBridge,
 } from "./useAppRuntimeEngineBridge";
+import { useBackgroundSyncBridge } from "./useBackgroundSyncBridge";
 import { useEngineHttpMetricsBridge } from "./useEngineHttpMetricsBridge";
 import { useEngineLiveSync } from "./useEngineLiveSync";
 import { useEngineThumbnailRunner } from "./useEngineThumbnailRunner";
@@ -149,18 +150,30 @@ function useCommitEngineLifecycleSnapshot(
 function useAppEngineLiveSyncBridge(input: {
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
+  readonly persistence: ReturnType<
+    typeof resolveStoragePersistencePolicy
+  >["databasePersistence"];
   readonly signingFingerprint: string | null;
 }): void {
   const hostConfig = useAppHostConfig();
+  const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
   const cryptoSession = useCryptoSession();
   const runtimeSnapshot = useOptionalTearleadsRuntime();
   const syncMode = useOptionalAppSyncMode();
   const session = useOptionalTearleads()?.session;
+  const authToken =
+    cryptoSession.authToken ?? runtimeSnapshot?.auth.authToken ?? null;
+  const organizationId =
+    cryptoSession.organizationId ??
+    runtimeSnapshot?.auth.organizationId ??
+    runtimeSnapshot?.auth.defaultOrganizationId ??
+    null;
+  const syncEnabled = syncMode?.syncEnabled ?? true;
+  const userId = cryptoSession.userId ?? runtimeSnapshot?.auth.userId ?? null;
   useEngineLiveSync({
     apiBaseUrl: hostConfig.apiBaseUrl,
-    authToken:
-      cryptoSession.authToken ?? runtimeSnapshot?.auth.authToken ?? null,
+    authToken,
     crypto: runtimeSnapshot?.crypto ?? null,
     enabled: input.enabled,
     engineClient: input.engineClient,
@@ -171,15 +184,31 @@ function useAppEngineLiveSyncBridge(input: {
     // It ends the session with that reason, which every sign-in view explains.
     onDeviceRemoved: () => void session?.renewExpired(),
     online: runtimeSnapshot?.state.online ?? true,
-    organizationId:
-      cryptoSession.organizationId ??
-      runtimeSnapshot?.auth.organizationId ??
-      runtimeSnapshot?.auth.defaultOrganizationId ??
-      null,
+    organizationId,
     signingFingerprint: input.signingFingerprint,
     subscribeHostConnection: hostConfig.subscribeHostConnection,
-    syncEnabled: syncMode?.syncEnabled ?? true,
-    userId: cryptoSession.userId ?? runtimeSnapshot?.auth.userId ?? null,
+    syncEnabled,
+    userId,
+  });
+  useBackgroundSyncBridge({
+    apiBaseUrl: hostConfig.apiBaseUrl,
+    authToken,
+    controller: hostConfig.backgroundSyncController,
+    createLocalKeyring: localKeyringLock.createLocalKeyring,
+    crypto: runtimeSnapshot?.crypto ?? null,
+    engineClient: input.engineClient,
+    isAuthenticated: cryptoSession.isAuthenticated,
+    isLocked: localKeyringLock.isLocked,
+    localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
+    logError,
+    organizationId,
+    persistence: input.persistence,
+    pinCodeEnabled: localKeyringLock.pinCodeEnabled,
+    runtimeReady: input.enabled,
+    sessionRestoreSettled: cryptoSession.sessionRestoreSettled,
+    signingFingerprint: input.signingFingerprint,
+    syncEnabled,
+    userId,
   });
 }
 
@@ -260,6 +289,7 @@ export function AppRuntimeLifecycleProvider({ children }: PropsWithChildren) {
   useAppEngineLiveSyncBridge({
     enabled: value.state.status === "ready",
     engineClient: engineHost?.client ?? null,
+    persistence: persistencePolicy.databasePersistence,
     signingFingerprint,
   });
   useEngineThumbnailRunner({

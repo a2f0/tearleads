@@ -416,6 +416,8 @@ export {
   type EngineTransport,
   type EngineTransportPushHandlers,
   type EngineWasmSyncStatus,
+  type NativeSyncPushEvent,
+  type NativeSyncTransportSource,
   type RemoteEngineChannel,
   type RemoteEngineOpenOptions,
   remoteEngineOpenParams,

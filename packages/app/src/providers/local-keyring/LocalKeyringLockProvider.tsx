@@ -191,7 +191,8 @@ function useLocalKeyringLockRuntime(
 }
 
 export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
-  const { backgroundAudioPlayer } = useAppHostConfig();
+  const { backgroundAudioPlayer, backgroundSyncController } =
+    useAppHostConfig();
   const environment = useLocalKeyringLockEnvironment();
   const runtime = useLocalKeyringLockRuntime(environment);
 
@@ -202,6 +203,23 @@ export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
       void backgroundAudioPlayer?.stop().catch(() => undefined);
     }
   }, [backgroundAudioPlayer, runtime.lockState.status]);
+
+  // PIN lock and native background sync are mutually exclusive: enabling a PIN
+  // or locking the vault clears any sealed background sync profile immediately
+  // so PIN protection at rest is never weakened.
+  useEffect(() => {
+    if (
+      runtime.lockState.pinCodeEnabled ||
+      runtime.lockState.status === "locked"
+    ) {
+      backgroundSyncController?.setPendingWriteCount(0);
+      void backgroundSyncController?.clearProfile().catch(() => undefined);
+    }
+  }, [
+    backgroundSyncController,
+    runtime.lockState.pinCodeEnabled,
+    runtime.lockState.status,
+  ]);
   const verifyPinCode = useVerifyPinCodeAction(environment);
   const createLocalKeyring = useDynamicLocalKeyringFactory({
     environment,
@@ -248,13 +266,16 @@ export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
   );
 }
 
+export function useOptionalLocalKeyringLock(): LocalKeyringLockContextValue | null {
+  return useContext(LocalKeyringLockContext);
+}
+
 export function useLocalKeyringLock(): LocalKeyringLockContextValue {
-  const context = useContext(LocalKeyringLockContext);
-  if (!context) {
+  const context = useOptionalLocalKeyringLock();
+  if (context === null) {
     throw new Error(
       "useLocalKeyringLock must be used within LocalKeyringLockProvider.",
     );
   }
-
   return context;
 }

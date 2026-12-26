@@ -55,3 +55,28 @@
 :root[data-navigation-mode="routed"] .app-settings-choices label {
   min-height: var(--control-height);
 }
+
+.app-settings-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-settings-switch:has(input:disabled) {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.app-settings-note {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+}
+
+:root[data-navigation-mode="routed"] .app-settings-switch {
+  min-height: var(--control-height);
+}

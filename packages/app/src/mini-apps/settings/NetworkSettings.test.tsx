@@ -1,0 +1,162 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  createMemoryLocalKeyringManifestStore,
+  createMemoryWrappingKeyKeystore,
+} from "@tearleads/client-sdk";
+import { MiniAppRouteSegmentsProvider } from "@tearleads/windowing";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import { createStubBackgroundSyncController } from "../../../test/helpers/backgroundSyncControllerStub";
+import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import { BACKGROUND_SYNC_STORAGE_KEY } from "../../host/BackgroundSyncController";
+import { AppCapabilitiesProvider } from "../../providers/host/AppCapabilitiesProvider";
+import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
+import {
+  LocalKeyringLockProvider,
+  useLocalKeyringLock,
+} from "../../providers/local-keyring/LocalKeyringLockProvider";
+import { LOCAL_SQLITE_SCOPE_NAMESPACE } from "../../providers/local-keyring/localKeyringScopes";
+import { LogProvider } from "../../providers/logging/LogProvider";
+import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
+import { NetworkSettings } from "./NetworkSettings";
+
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.clear();
+});
+
+function LockHelper({
+  onLock,
+}: {
+  readonly onLock: (lock: ReturnType<typeof useLocalKeyringLock>) => void;
+}) {
+  onLock(useLocalKeyringLock());
+  return null;
+}
+
+function renderNetworkSettings(
+  hostConfig: ReturnType<typeof createHostConfigForTest>,
+  onLock?: (lock: ReturnType<typeof useLocalKeyringLock>) => void,
+) {
+  const content = (
+    <MiniAppRouteSegmentsProvider
+      appId="display-properties"
+      canGoBack={false}
+      goBack={() => {}}
+      pathSegments={[]}
+      setPathSegments={() => {}}
+      windowId="settings"
+    >
+      <NetworkSettings />
+    </MiniAppRouteSegmentsProvider>
+  );
+  return render(
+    <AppHostConfigProvider value={hostConfig}>
+      <LogProvider>
+        <AppCapabilitiesProvider>
+          <LocalKeyringLockProvider>
+            <TearleadsProvider>
+              {onLock && <LockHelper onLock={onLock} />}
+              {content}
+            </TearleadsProvider>
+          </LocalKeyringLockProvider>
+        </AppCapabilitiesProvider>
+      </LogProvider>
+    </AppHostConfigProvider>,
+  );
+}
+
+describe("NetworkSettings background sync switch", () => {
+  test("hides the background sync section when the host provides no controller", () => {
+    const view = renderNetworkSettings(
+      createHostConfigForTest({
+        apiBaseUrl: "http://localhost:3001",
+        wsUrl: "ws://localhost:3001/events",
+      }),
+    );
+
+    expect(
+      view.queryByRole("switch", { name: "Sync in background" }),
+    ).toBeNull();
+  });
+
+  test("starts disabled by default, toggles preference, and disables + clears when PIN lock is set", async () => {
+    const controller = createStubBackgroundSyncController();
+    const manifestStore = createMemoryLocalKeyringManifestStore();
+    const keystore = createMemoryWrappingKeyKeystore();
+    const lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null } =
+      { current: null };
+
+    const view = renderNetworkSettings(
+      createHostConfigForTest({
+        apiBaseUrl: "http://localhost:3001",
+        backgroundSyncController: controller,
+        createLocalKeyringManifestStore: () => manifestStore,
+        createWrappingKeyKeystore: () => keystore,
+        wsUrl: "ws://localhost:3001/events",
+      }),
+      (lock) => {
+        lockRef.current = lock;
+      },
+    );
+
+    await waitFor(() => {
+      expect(lockRef.current?.status).toBe("unlocked");
+    });
+
+    const toggle = () =>
+      view.getByRole("switch", {
+        name: "Sync in background",
+      }) as HTMLInputElement;
+
+    // Disabled by default.
+    expect(toggle().checked).toBe(false);
+    expect(toggle().disabled).toBe(false);
+    expect(view.container.textContent).toContain("Off by default.");
+
+    // User opts in.
+    fireEvent.click(toggle());
+    await waitFor(() => {
+      expect(toggle().checked).toBe(true);
+    });
+    expect(controller.isEnabled()).toBe(true);
+    expect(globalThis.localStorage.getItem(BACKGROUND_SYNC_STORAGE_KEY)).toBe(
+      "enabled",
+    );
+
+    // Seed a manifest so setPinCode activates PIN lock.
+    const keyring = lockRef.current?.createLocalKeyring?.();
+    const session = await keyring?.getOrCreateSession({
+      namespace: LOCAL_SQLITE_SCOPE_NAMESPACE,
+    });
+    session?.dispose();
+
+    const clearsBeforePin = controller.clearCalls;
+    await act(async () => {
+      await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(toggle().disabled).toBe(true);
+      expect(toggle().checked).toBe(false);
+    });
+    expect(controller.clearCalls).toBeGreaterThan(clearsBeforePin);
+    expect(view.container.textContent).toContain(
+      "Paused while PIN lock is enabled.",
+    );
+
+    // Clearing the PIN resumes the opted-in enabled state cleanly.
+    await act(async () => {
+      await expect(lockRef.current?.clearPinCode("824913")).resolves.toBe(true);
+    });
+    await waitFor(() => {
+      expect(toggle().disabled).toBe(false);
+      expect(toggle().checked).toBe(true);
+    });
+  });
+});
