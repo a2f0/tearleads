@@ -10,9 +10,10 @@ import { assertImagesDecoded } from "./imageReadiness";
 
 /*
  * Schema-v9 showcase captures: Favorites (populated via Explorer's real
- * Add to Favorites action), Search + Include Trash, Shared with Me,
- * OrgSwitcher (showing personal + inbound peer organizations), Explorer Grid
- * view, ContactContainerView (`Family/Health/Mom`), and the owner's populated
+ * Add to Favorites action), Search + Include Trash, Shared with Me (showing
+ * personal + inbound peer organizations), OrgSwitcher (showing the renamed
+ * household workspace and New organization action), Explorer Grid view,
+ * ContactContainerView (`Family/Health/Mom`), and the owner's populated
  * self-contact (`Maya Reyes`).
  */
 
@@ -219,6 +220,9 @@ export async function assertSharedWithMeCaptureReady(
     exact: true,
   });
   await expect(table).toBeVisible({ timeout: 60_000 });
+  await expect(table).toContainText(seedExpectations.organizationName, {
+    timeout: 60_000,
+  });
   for (const share of seedExpectations.externalShares) {
     await expect(table).toContainText(share.organizationName, {
       timeout: 60_000,
@@ -267,11 +271,9 @@ async function openOrgSwitcherDetail(scope: Scope): Promise<void> {
   await expect(listbox).toContainText(seedExpectations.organizationName, {
     timeout: 30_000,
   });
-  for (const share of seedExpectations.externalShares) {
-    await expect(listbox).toContainText(share.organizationName, {
-      timeout: 30_000,
-    });
-  }
+  await expect(listbox).toContainText("New organization", {
+    timeout: 30_000,
+  });
 }
 
 async function openExplorerGridDetail(scope: Scope): Promise<void> {
