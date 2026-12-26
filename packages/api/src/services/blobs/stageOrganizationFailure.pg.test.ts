@@ -27,7 +27,6 @@ postgresTest(
     const runtime = createServiceTestRuntime();
     const tracking = wrapRuntimeAbortTracking(runtime, {
       abortFails: false,
-      onCreateMultipartUpload: async () => {},
     });
     await expect(
       initiateMultipartBlobStage(runtime, {

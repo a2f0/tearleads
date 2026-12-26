@@ -254,5 +254,8 @@ export async function loadStageCompletedAt(stageId: string) {
     .select({ completedAt: blobStages.completedAt })
     .from(blobStages)
     .where(eq(blobStages.id, stageId));
-  return row?.completedAt ?? null;
+  if (!row) {
+    throw new Error(`Expected blob stage row ${stageId}`);
+  }
+  return row.completedAt;
 }

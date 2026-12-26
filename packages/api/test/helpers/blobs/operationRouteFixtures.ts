@@ -47,13 +47,13 @@ export function expectRegisteredBlobOperations(
   route: BlobOperationRoute,
   operations: readonly Pick<HttpOperation, "method" | "path">[],
 ): void {
-  const registered = new Set(
-    route.routes.map((entry) => `${entry.method} ${entry.path}`),
-  );
+  const registered = [
+    ...new Set(route.routes.map((entry) => `${entry.method} ${entry.path}`)),
+  ];
   for (const operation of operations) {
-    expect(
-      registered.has(`${operation.method} ${operationRoutePath(operation)}`),
-    ).toBe(true);
+    expect(registered).toContain(
+      `${operation.method} ${operationRoutePath(operation)}`,
+    );
   }
 }
 

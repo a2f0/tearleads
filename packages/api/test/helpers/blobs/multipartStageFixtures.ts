@@ -167,16 +167,12 @@ export function wrapRuntimeAbortTracking(
   let aborts = 0;
   runtime.blobObjectStore = {
     ...store,
-    ...(options.onCreateMultipartUpload
-      ? {
-          createMultipartUpload: async (request) => {
-            const upload = await store.createMultipartUpload(request);
-            uploads += 1;
-            await options.onCreateMultipartUpload?.();
-            return upload;
-          },
-        }
-      : {}),
+    createMultipartUpload: async (request) => {
+      uploads += 1;
+      const upload = await store.createMultipartUpload(request);
+      await options.onCreateMultipartUpload?.();
+      return upload;
+    },
     abortMultipartUpload: async (request) => {
       aborts += 1;
       if (options.abortFails) throw new Error("abort unavailable");

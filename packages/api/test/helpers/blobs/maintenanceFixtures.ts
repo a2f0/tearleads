@@ -20,6 +20,7 @@ const MAINTENANCE_ORGANIZATION_ID = "fd48148f-2bb0-420d-925a-7007d5c1c40f";
 
 export const MAINTENANCE_HOUR_MS = 60 * 60 * 1000;
 
+/** Pins the expected org-scoped stage object-key layout independently of production code. */
 export function blobStageStorageKey(
   organizationId: string,
   stageOrBlobId: string,
@@ -30,7 +31,6 @@ export function blobStageStorageKey(
 export async function withMigratedMemoryDatabase<T>(
   work: (context: {
     readonly db: ManagedApiDatabase["db"];
-    readonly managed: ManagedApiDatabase;
     readonly runtime: ApiServiceRuntime;
   }) => Promise<T>,
 ): Promise<T> {
@@ -39,7 +39,6 @@ export async function withMigratedMemoryDatabase<T>(
     await managed.migrate();
     return await work({
       db: managed.db,
-      managed,
       runtime: createServiceTestRuntime(managed.db),
     });
   } finally {
@@ -52,8 +51,6 @@ export async function seedReclaimableBlob(
   input: {
     readonly bytes: string;
     readonly corruptAuditSha256?: string;
-    readonly dereferencedAgeHours?: number;
-    readonly organizationId?: string;
     readonly upload?: boolean;
   },
 ): Promise<{
@@ -62,9 +59,8 @@ export async function seedReclaimableBlob(
   readonly sha256: string;
   readonly storageKey: string;
 }> {
-  const organizationId = input.organizationId ?? MAINTENANCE_ORGANIZATION_ID;
   const blobId = crypto.randomUUID();
-  const storageKey = blobStageStorageKey(organizationId, blobId);
+  const storageKey = blobStageStorageKey(MAINTENANCE_ORGANIZATION_ID, blobId);
   const sha256 = sha256Hex(input.bytes);
   const byteLength = input.bytes.length;
   if (input.upload !== false) {
@@ -72,9 +68,7 @@ export async function seedReclaimableBlob(
   }
   await runtime.db.insert(blobs).values({
     byteLength,
-    dereferencedAt: new Date(
-      Date.now() - (input.dereferencedAgeHours ?? 48) * MAINTENANCE_HOUR_MS,
-    ),
+    dereferencedAt: new Date(Date.now() - 48 * MAINTENANCE_HOUR_MS),
     id: blobId,
     sha256,
     storageKey,
@@ -84,7 +78,7 @@ export async function seedReclaimableBlob(
     byteLength,
     historicalBytesRetained: false,
     liveStorageKey: storageKey,
-    organizationId,
+    organizationId: MAINTENANCE_ORGANIZATION_ID,
     retentionMode: "live_only",
     sha256: input.corruptAuditSha256 ?? sha256,
   });
@@ -96,7 +90,6 @@ export async function seedPrunedPendingAuditBlob(
   input: {
     readonly bytes: string;
     readonly deleteAttemptedAgeHours?: number;
-    readonly organizationId?: string;
     readonly prunedAgeHours?: number;
   },
 ): Promise<{
@@ -104,9 +97,8 @@ export async function seedPrunedPendingAuditBlob(
   readonly bytes: string;
   readonly storageKey: string;
 }> {
-  const organizationId = input.organizationId ?? MAINTENANCE_ORGANIZATION_ID;
   const blobId = crypto.randomUUID();
-  const storageKey = blobStageStorageKey(organizationId, blobId);
+  const storageKey = blobStageStorageKey(MAINTENANCE_ORGANIZATION_ID, blobId);
   await uploadBlobObject(runtime.blobObjectStore, storageKey, input.bytes);
   await runtime.db.insert(blobAuditObjects).values({
     blobId,
@@ -120,7 +112,7 @@ export async function seedPrunedPendingAuditBlob(
             Date.now() - input.deleteAttemptedAgeHours * MAINTENANCE_HOUR_MS,
           ),
         }),
-    organizationId,
+    organizationId: MAINTENANCE_ORGANIZATION_ID,
     prunedAt: new Date(
       Date.now() - (input.prunedAgeHours ?? 1) * MAINTENANCE_HOUR_MS,
     ),
@@ -133,8 +125,6 @@ export async function seedPrunedPendingAuditBlob(
 export async function seedExpiredBlobStage(
   runtime: ApiServiceRuntime,
   input: {
-    readonly expiresAt?: Date;
-    readonly organizationId?: string;
     readonly sha256?: string;
   } = {},
 ): Promise<{
@@ -142,17 +132,16 @@ export async function seedExpiredBlobStage(
   readonly storageKey: string;
   readonly uploadId: string;
 }> {
-  const organizationId = input.organizationId ?? MAINTENANCE_ORGANIZATION_ID;
   const stageId = crypto.randomUUID();
-  const storageKey = blobStageStorageKey(organizationId, stageId);
+  const storageKey = blobStageStorageKey(MAINTENANCE_ORGANIZATION_ID, stageId);
   const { uploadId } = await runtime.blobObjectStore.createMultipartUpload({
     key: storageKey,
   });
   await runtime.db.insert(blobStages).values({
     byteLength: 1,
-    expiresAt: input.expiresAt ?? new Date("2000-01-01T00:00:00.000Z"),
+    expiresAt: new Date("2000-01-01T00:00:00.000Z"),
     id: stageId,
-    organizationId,
+    organizationId: MAINTENANCE_ORGANIZATION_ID,
     ownerUserId: crypto.randomUUID(),
     sha256: input.sha256 ?? "expired-stage-digest",
     storageKey,
