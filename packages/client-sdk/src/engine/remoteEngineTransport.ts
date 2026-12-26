@@ -1,13 +1,16 @@
 import {
   type AsyncEngineHost,
   createAsyncEngineHost,
+  decodeEngineSyncStatusProto,
   diffEngineSliceRevisions,
   type EngineSliceId,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
+import { base64ToBytes } from "@tearleads/encoding";
 import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
+import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import type {
   CoLocatedRustSyncEffectRunner,
   CoLocatedSyncNetworkOptions,
@@ -40,11 +43,56 @@ export interface RemoteEngineChannel {
   close?(): Promise<void> | void;
 }
 
+/**
+ * Push event emitted by the in-process Rust `NativeSyncDriver`
+ * (`tearleads_native_engine_poll_events`).
+ */
+export type NativeSyncPushEvent =
+  | {
+      readonly sliceKeys: ReadonlyArray<string>;
+      readonly type: "invalidateSlices";
+    }
+  | {
+      readonly statusProtoBase64: string;
+      readonly type: "syncStatus";
+    }
+  | {
+      readonly organizationId: string;
+      readonly type: "paymentRequired";
+    }
+  | {
+      readonly event: EngineHttpMetricEvent;
+      readonly type: "httpMetric";
+    }
+  | {
+      readonly message: string;
+      readonly type: "syncError";
+    }
+  | {
+      readonly message: string;
+      readonly type: "syncTrace";
+    };
+
+/**
+ * Push-event subscription source for a remote engine whose sync effects run
+ * natively in Rust (`NativeSyncDriver`) rather than via JS `syncNetwork`.
+ */
+export interface NativeSyncTransportSource {
+  subscribe(listener: (event: NativeSyncPushEvent) => void): () => void;
+}
+
 export interface CreateRemoteEngineTransportOptions {
   /** Optional device-local CRDT peer seed forwarded to `saveDocument`. */
   readonly runtimePeerSeed?: string | undefined;
   /** Optional network/timer bindings for driving Rust sync effects from the renderer. */
   readonly syncNetwork?: CoLocatedSyncNetworkOptions | undefined;
+  /**
+   * Optional native Rust sync push-event source (mutually exclusive with
+   * {@link syncNetwork}). When set, sync HTTP/WebSocket/timer effects run
+   * inside `libtearleads_native` and pushed events route directly into the
+   * transport's push hub.
+   */
+  readonly nativeSyncTransport?: NativeSyncTransportSource | undefined;
   /** When `true`, `EngineClient.close()` also invokes `channel.close?.()`. Defaults to `true`. */
   readonly closeChannelOnClose?: boolean | undefined;
   /** Maximum milliseconds `close()` waits for in-flight RPCs to drain before closing the channel (default 5000). */
@@ -155,6 +203,104 @@ function createRemoteAsyncEngineHost(
   );
 }
 
+function dispatchNativeSyncPushEvent(
+  event: NativeSyncPushEvent,
+  pushHub: CoLocatedRustPushEventHub,
+): void {
+  switch (event.type) {
+    case "invalidateSlices":
+      if (event.sliceKeys.length > 0) {
+        pushHub.emitInvalidation(event.sliceKeys);
+      }
+      return;
+    case "syncStatus":
+      try {
+        const bytes = base64ToBytes(event.statusProtoBase64);
+        pushHub.emitSyncStatus(decodeEngineSyncStatusProto(bytes));
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error ? error.message : "Invalid syncStatus proto.";
+        pushHub.emitSyncError(
+          `Failed to decode native syncStatus push event: ${message}`,
+        );
+      }
+      return;
+    case "paymentRequired":
+      pushHub.emitPaymentRequired(event.organizationId);
+      return;
+    case "httpMetric":
+      pushHub.emitHttpMetric(event.event);
+      return;
+    case "syncError":
+      pushHub.emitSyncError(event.message);
+      return;
+    case "syncTrace":
+      pushHub.emitSyncTrace(event.message);
+      return;
+  }
+}
+
+function subscribeNativeSyncPush(
+  source: NativeSyncTransportSource | undefined,
+  isClosed: () => boolean,
+  pushHub: CoLocatedRustPushEventHub,
+): (() => void) | undefined {
+  return source?.subscribe((event) => {
+    if (!isClosed()) {
+      dispatchNativeSyncPushEvent(event, pushHub);
+    }
+  });
+}
+
+function createRemoteTransportCloser(input: {
+  readonly channel: RemoteEngineChannel;
+  readonly closeChannelOnClose: boolean;
+  readonly closeTimeoutMs: number;
+  readonly getQueue: () => Promise<void>;
+  readonly markClosed: () => void;
+  readonly pushHub: CoLocatedRustPushEventHub;
+  readonly syncRunner: CoLocatedRustSyncEffectRunner | undefined;
+  readonly unsubscribeNativePush: (() => void) | undefined;
+}): () => Promise<boolean> {
+  let closePromise: Promise<boolean> | null = null;
+  return () => {
+    closePromise ??= (async () => {
+      input.markClosed();
+      input.unsubscribeNativePush?.();
+      input.syncRunner?.stop();
+      input.pushHub.clear();
+      const drained = await drainQueueWithTimeout(
+        input.getQueue(),
+        input.closeTimeoutMs,
+      );
+      if (input.closeChannelOnClose) {
+        await input.channel.close?.();
+      }
+      return drained;
+    })();
+    return closePromise;
+  };
+}
+
+function createRemoteDeleteHandler(
+  deleteDatabase: (() => Promise<void> | void) | undefined,
+  closeTransportAndDrain: () => Promise<boolean>,
+  closeTimeoutMs: number,
+): Partial<Pick<EngineTransport, "deleteDatabase">> {
+  if (!deleteDatabase) return {};
+  return {
+    async deleteDatabase() {
+      const drained = await closeTransportAndDrain();
+      if (!drained) {
+        throw new Error(
+          `Timed out after ${closeTimeoutMs}ms waiting for in-flight remote engine RPCs to drain before deleting database.`,
+        );
+      }
+      await deleteDatabase();
+    },
+  };
+}
+
 /**
  * Wraps an async remote native engine channel (Electrobun loopback bridge or
  * Capacitor Android/iOS plugin bridge) as an {@link EngineTransport} for
@@ -165,6 +311,11 @@ export function createRemoteEngineTransport(
   channel: RemoteEngineChannel,
   options: CreateRemoteEngineTransportOptions = {},
 ): EngineTransport {
+  if (options.syncNetwork && options.nativeSyncTransport) {
+    throw new Error(
+      "createRemoteEngineTransport cannot configure both syncNetwork and nativeSyncTransport.",
+    );
+  }
   const pushHub = new CoLocatedRustPushEventHub({});
   const batcher: EngineInvalidationBatcher = { pendingSlices: null };
   const closeChannelOnClose = options.closeChannelOnClose ?? true;
@@ -173,6 +324,11 @@ export function createRemoteEngineTransport(
   let queue: Promise<void> = Promise.resolve();
 
   const engine = createRemoteAsyncEngineHost(channel, options.runtimePeerSeed);
+  const unsubscribeNativePush = subscribeNativeSyncPush(
+    options.nativeSyncTransport,
+    () => closed,
+    pushHub,
+  );
 
   const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = queue.then(() => {
@@ -208,39 +364,29 @@ export function createRemoteEngineTransport(
       )
     : undefined;
 
-  let closePromise: Promise<boolean> | null = null;
-  const closeTransportAndDrain = (): Promise<boolean> => {
-    closePromise ??= (async () => {
+  const closeTransportAndDrain = createRemoteTransportCloser({
+    channel,
+    closeChannelOnClose,
+    closeTimeoutMs,
+    getQueue: () => queue,
+    markClosed: () => {
       closed = true;
-      syncRunner?.stop();
-      pushHub.clear();
-      const drained = await drainQueueWithTimeout(queue, closeTimeoutMs);
-      if (closeChannelOnClose) {
-        await channel.close?.();
-      }
-      return drained;
-    })();
-    return closePromise;
-  };
+    },
+    pushHub,
+    syncRunner,
+    unsubscribeNativePush,
+  });
 
   return {
     async close() {
       await closeTransportAndDrain();
     },
     isClosed: () => closed,
-    ...(options.deleteDatabase
-      ? {
-          async deleteDatabase() {
-            const drained = await closeTransportAndDrain();
-            if (!drained) {
-              throw new Error(
-                `Timed out after ${closeTimeoutMs}ms waiting for in-flight remote engine RPCs to drain before deleting database.`,
-              );
-            }
-            await options.deleteDatabase?.();
-          },
-        }
-      : {}),
+    ...createRemoteDeleteHandler(
+      options.deleteDatabase,
+      closeTransportAndDrain,
+      closeTimeoutMs,
+    ),
     execute(command: EngineClientCommand): Promise<EngineClientCommandResult> {
       return runSerialized(async () => {
         assertLocalSeedingAllowed(command.method, options.allowLocalSeeding);

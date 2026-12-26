@@ -1,3 +1,4 @@
+import { create, toBinary } from "@bufbuild/protobuf";
 import { toOptionalUint32 } from "./engineProtoBackupMethods";
 import { toRequiredBigInt } from "./engineProtoDocumentShared";
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
@@ -17,7 +18,10 @@ import type {
   EngineClearRemoteSyncStateResult,
 } from "./engineWorkflowTypes";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
-import type { ClearRemoteSyncStateResponse } from "./generated/tearleads/engine/v1/sync_pb";
+import {
+  type ClearRemoteSyncStateResponse,
+  SyncInstallCredentialsRequestSchema,
+} from "./generated/tearleads/engine/v1/sync_pb";
 import type { SyncStatus } from "./generated/tearleads/engine/v1/sync_types_pb";
 import { assertWellFormedString, TearleadsCoreError } from "./rpc";
 
@@ -290,6 +294,29 @@ export function buildSyncInstallCredentialsRequest(
   } catch (error) {
     zeroizeBuffers(secrets);
     throw error;
+  }
+}
+
+/**
+ * Serializes sync credentials into a binary `SyncInstallCredentialsRequest`
+ * protobuf payload suitable for headless native background sync (`cold_start`),
+ * zeroizing temporary decoded secret buffers before returning.
+ */
+export function encodeSyncInstallCredentialsRequestProto(
+  credentials: EngineWasmSyncCredentialsInput,
+  runtimePeerSeed: string,
+): Uint8Array {
+  const { request, secrets } = buildSyncInstallCredentialsRequest(
+    credentials,
+    runtimePeerSeed,
+  );
+  try {
+    return toBinary(
+      SyncInstallCredentialsRequestSchema,
+      create(SyncInstallCredentialsRequestSchema, request),
+    );
+  } finally {
+    zeroizeBuffers(secrets);
   }
 }
 

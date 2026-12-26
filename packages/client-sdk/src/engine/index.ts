@@ -33,6 +33,8 @@ export {
 export {
   type CreateRemoteEngineTransportOptions,
   createRemoteEngineTransport,
+  type NativeSyncPushEvent,
+  type NativeSyncTransportSource,
   type RemoteEngineChannel,
 } from "./remoteEngineTransport";
 export {
