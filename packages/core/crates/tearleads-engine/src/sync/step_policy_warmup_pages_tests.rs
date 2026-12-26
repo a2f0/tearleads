@@ -3,7 +3,10 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::checkpoints::{PrincipalPolicyCheckpoint, PrincipalPolicyPin};
+use tearleads_client::repos::checkpoints::{
+    PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
+};
+use tearleads_client::repos::principal_history::clear_principal_policy_caches;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 
 use crate::admin::policy_mutations::GroupPolicyUpdateContext;
@@ -276,4 +279,109 @@ fn a_server_cannot_keep_a_device_reading() {
         assert!(reason.contains("malformed"), "{why}: {reason}");
         assert_eq!(answers, 1);
     }
+}
+
+/// Damage inside `previous_states_json` passes the head-hash check and causes
+/// multi-page sync to splice the damaged states on every retry. Clearing the
+/// derived principal policy caches (as Rebuild Sync State does) drops the
+/// damaged cache while keeping the monotonic checkpoint so a rollback is still
+/// refused and an honest server answer recovers from page 1.
+#[test]
+fn clearing_policy_caches_recovers_damaged_earlier_states_and_keeps_checkpoint() {
+    let mut organization = LongOrganization::new(70);
+    assert_eq!(organization.read_after_a_restart(), [0, 32, 64]);
+    assert_eq!(organization.stored_versions(), Some(70));
+
+    // Corrupt an earlier state inside `previous_states_json` while leaving
+    // `current_state_json` and all current-head hashes intact.
+    {
+        let db = &mut organization.world.install.db;
+        let stored = get_current_principal_policy_bundle(db, "organization", ORG_ID)
+            .unwrap()
+            .unwrap();
+        let mut previous: Vec<Value> = serde_json::from_str(&stored.previous_states_json).unwrap();
+        previous[5]["state"]["signedAt"] = json!("2026-01-01T00:00:00.000Z");
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "principal_policy_bundles"
+                        SET "previous_states_json" = ?1
+                        WHERE "principal_type" = 'organization' AND "principal_id" = ?2"#
+                    .to_owned(),
+                bindings: vec![
+                    SqlValue::Text(Value::Array(previous).to_string()),
+                    SqlValue::Text(ORG_ID.to_owned()),
+                ],
+            })
+            .unwrap();
+    }
+
+    // Normal sync is now stuck: it splices the damaged cached earlier states.
+    organization.grow_to(73);
+    organization.world.install.restart();
+    let stuck = organization.world.install.read_folder_while(|_, _| ());
+    assert!(matches!(stuck, Err(SyncError::Keying(_))), "{stuck:?}");
+    assert_eq!(organization.world.install.reported(), [ORG_ID]);
+
+    // Simulate Rebuild Sync State clearing SQLite + live group policy caches.
+    assert_eq!(
+        clear_principal_policy_caches(&mut organization.world.install.db, None).unwrap(),
+        None
+    );
+    organization.world.install.lane.clear_group_policies();
+    assert_eq!(organization.stored_versions(), None);
+    let cp =
+        get_principal_policy_checkpoint(&mut organization.world.install.db, "organization", ORG_ID)
+            .unwrap()
+            .unwrap();
+    assert!(matches!(
+        cp.pin,
+        PrincipalPolicyPin::Pinned { version: 70, .. }
+    ));
+    assert_eq!(organization.world.install.reported(), [ORG_ID]);
+
+    // Anti-rollback: serving version 69 (below preserved checkpoint 70) MUST still be refused.
+    {
+        let install = &mut organization.world.install;
+        let first = install.directory.clone();
+        let mut rolled_back = vec![&*first, &*organization.world.directory];
+        rolled_back.extend(&organization.later[..67]);
+        assert_eq!(rolled_back.len(), 69);
+        install.serve_directory(&rolled_back);
+        install.restart();
+        let rollback = install.read_folder_while(|_, _| ());
+        assert!(
+            matches!(rollback, Err(SyncError::Keying(_))),
+            "{rollback:?}"
+        );
+        assert_eq!(install.reported(), [ORG_ID, ORG_ID]);
+    }
+    assert_eq!(organization.stored_versions(), None);
+
+    // Honest 73-version policy now recovers cleanly from page 1, records no new
+    // incident, caches version 73, and advances the checkpoint to 73.
+    organization.grow_to(73);
+    organization.world.install.server.requests.clear();
+    organization.world.install.restart();
+    organization.world.install.read_folder();
+    assert_eq!(organization.world.install.reported(), [ORG_ID, ORG_ID]);
+    assert_eq!(
+        cursors(&mut organization.world.install, "organization", ORG_ID),
+        [0, 32, 64]
+    );
+    assert_eq!(organization.stored_versions(), Some(73));
+    let cp_after =
+        get_principal_policy_checkpoint(&mut organization.world.install.db, "organization", ORG_ID)
+            .unwrap()
+            .unwrap();
+    assert!(matches!(
+        cp_after.pin,
+        PrincipalPolicyPin::Pinned { version: 73, .. }
+    ));
+    organization.world.install.restart();
+    organization.world.install.read_folder();
+    assert_eq!(
+        cursors(&mut organization.world.install, "organization", ORG_ID),
+        [0]
+    );
+    assert_eq!(organization.world.install.reported(), [ORG_ID, ORG_ID]);
 }

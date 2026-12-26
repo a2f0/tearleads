@@ -376,6 +376,19 @@ impl DefaultSyncLaneExecutor {
         &self.group_policies
     }
 
+    /// Clears all cached in-memory verified group policies so later sync passes
+    /// re-fetch and re-verify them against durable checkpoints.
+    pub fn clear_group_policies(&mut self) {
+        self.group_policies.clear();
+    }
+
+    /// Removes cached in-memory verified group policies for `group_ids`.
+    pub fn remove_group_policies(&mut self, group_ids: &[String]) {
+        for id in group_ids {
+            let _ = self.group_policies.remove(id);
+        }
+    }
+
     /// Cached unwrapped container KEKs keyed by `containerKeyEpochId`.
     #[must_use]
     pub const fn known_container_keks(&self) -> &StringMap<Zeroizing<[u8; 32]>> {

@@ -14,6 +14,9 @@ use tearleads_client::repos::intents::{
     LocalIntentLane, LocalIntentSyncStatus, list_all_local_intents, list_local_sync_notices,
 };
 
+#[path = "tests_rebuild_policy_caches.rs"]
+pub(crate) mod rebuild_policy_caches;
+
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,

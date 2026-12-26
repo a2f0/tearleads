@@ -7,7 +7,7 @@ saves](principal-history-recovery.md#what-is-saved), and what it removes.
   Its head, its signed entries and the nodes of its index are saved, and an
   older history never replaces a newer one
   ([`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)).
-- **Signed entries** are never removed.
+- **Signed entries** are never removed by normal retention.
 - **Nodes of the index** are counted by what refers to them. Each newer history
   gives up the root before it, and up to 64 nodes that nothing refers to any
   more are removed. More of them go with later histories
@@ -19,14 +19,18 @@ saves](principal-history-recovery.md#what-is-saved), and what it removes.
   ([`principal_policy.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs)).
 - **[Checkpoints](../../glossary/sync.md#checkpoint)** always stay.
 
-The saved histories of a principal therefore grow with its versions. Two things
-remove them and keep the checkpoints. The [recovery of a purged
-organization](../billing/billing-purge-recovery.md) does it for that
+The saved histories of a principal therefore grow with its versions. Three
+things remove them and keep the checkpoints: **Rebuild Sync State** clears them
+across local storage (via `syncRefreshRootLane` with
+`clearPrincipalPolicyCaches`;
+[`principal_key_archive.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_key_archive.rs)),
+the [recovery of a purged
+organization](../billing/billing-purge-recovery.md) deletes them for that
 [organization](../../glossary/principals.md#organization)
 ([`remote_reset_clear.rs`](../../../packages/core/crates/tearleads-engine/src/sync/remote_reset_clear.rs)),
 and a [restored
 backup](../../backup-and-restore.md#what-a-restore-does-not-take-from-the-file)
-starts without any. **Rebuild Sync State** leaves them alone.
+starts without any.
 
 The tables `principal_history_stages` and `principal_key_envelope_archive` are
 for unfinished reads and for a member's older group keys. The engine fills

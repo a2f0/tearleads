@@ -313,6 +313,7 @@ fn an_open_document_knows_of_its_release_by_a_root_refresh() {
         confirm_root_child_listing: false,
         include_active_root_child_lane: false,
         organization_id: None,
+        clear_principal_policy_caches: false,
     };
     let _: SyncRefreshRootLaneResponse = engine
         .call(&sync_rpc("SyncRefreshRootLane"), &request)

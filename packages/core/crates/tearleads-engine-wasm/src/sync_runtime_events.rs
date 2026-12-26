@@ -21,6 +21,7 @@ use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
+use crate::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_runtime::shared_org_rotation_retry::SharedOrgRotationEvent;
 use crate::sync_state::{DriverEvent, IntentReplayWaitState, RootListingRefreshEvent};
@@ -248,6 +249,7 @@ impl WasmSyncRuntime {
         self.held_by_moves.clear();
         self.intent_replay_wait = IntentReplayWaitState::Idle;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
+        self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;
         self.primary_doc_cache_dirty = false;
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
@@ -302,12 +304,9 @@ impl WasmSyncRuntime {
             self.cancel_inflight_http(host, &mut effects);
             self.driver
                 .transition(DriverEvent::SuspendOffline, &mut effects);
-            let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-            self.engine.realtime_mut().suspend_for_offline(&mut ws);
-            let (ws_state, ws_effects) = ws.into_parts();
-            self.driver
-                .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
-            effects.extend(ws_effects);
+            self.drive_ws(&mut effects, |engine, ws| {
+                engine.realtime_mut().suspend_for_offline(ws);
+            });
             return (effects, self.cancelled_workflow_results.first().cloned());
         }
         if self.clear_adoption_retry_backoff() {
@@ -367,12 +366,9 @@ impl WasmSyncRuntime {
         );
         self.driver
             .transition(DriverEvent::ResetForLogout, &mut effects);
-        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        self.engine.realtime_mut().stop(&mut ws);
-        let (ws_state, ws_effects) = ws.into_parts();
-        self.driver
-            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
-        effects.extend(ws_effects);
+        self.drive_ws(&mut effects, |engine, ws| {
+            engine.realtime_mut().stop(ws);
+        });
         self.engine.scheduler_mut().dispose();
 
         if revoke_session && self.engine.session().is_some() {
@@ -465,5 +461,21 @@ impl WasmSyncRuntime {
 
     pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
         self.engine.request_attachment_sync(local_id, document_id);
+    }
+
+    fn drive_ws(
+        &mut self,
+        effects: &mut Vec<HostEffect>,
+        update: impl FnOnce(
+            &mut tearleads_engine::sync::coordinator::SyncEngine,
+            &mut EffectWebSocketPort,
+        ),
+    ) {
+        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
+        update(&mut self.engine, &mut ws);
+        let (ws_state, ws_effects) = ws.into_parts();
+        self.driver
+            .transition(DriverEvent::WsStateChanged(ws_state), effects);
+        effects.extend(ws_effects);
     }
 }

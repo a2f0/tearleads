@@ -40,6 +40,8 @@ mod deleted_folders;
 mod names;
 #[path = "tests_remote_org_group_names_readers.rs"]
 mod names_readers;
+#[path = "tests_remote_org_group_rebuild.rs"]
+mod rebuild;
 #[path = "tests_remote_org_group_recipients.rs"]
 mod recipients;
 pub(crate) use asking::known_organization;

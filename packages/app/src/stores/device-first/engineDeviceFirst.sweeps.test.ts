@@ -55,6 +55,7 @@ async function openSweeps(
   listingConfirmed: boolean,
   documents: readonly HeldDocument[] = [],
   onCommand: (command: EngineClientCommand) => void = () => undefined,
+  deferredClearError?: string,
 ): Promise<Sweeps> {
   const client: EngineClient = await openEngineClientForTest({
     allowLocalSeeding: true,
@@ -75,6 +76,7 @@ async function openSweeps(
   }
 
   let generation = 1;
+  let refreshStarted = false;
   const status = (
     rootRefreshInProgress = false,
   ): EngineClientCommandResult => ({
@@ -83,6 +85,9 @@ async function openSweeps(
       authenticated: true,
       credentialsInstalled: true,
       effects: [],
+      ...(deferredClearError && refreshStarted && !rootRefreshInProgress
+        ? { lastLaneErrors: { policy_cache_clear: deferredClearError } }
+        : {}),
       lastWorkflowResult: null,
       lifecycle: "active",
       pendingAttachmentSyncs: [],
@@ -132,6 +137,7 @@ async function openSweeps(
     if (command.method === "syncStatus") return status();
     commands.push(command);
     if (command.method !== "syncRefreshRootLane") return status();
+    refreshStarted = true;
     const begun = status(true);
     if (listingConfirmed) generation += 1;
     return begun;
@@ -147,9 +153,15 @@ async function openSweeps(
 
 const listsFolders = (
   confirmRootChildListing: boolean,
+  clearPrincipalPolicyCaches?: boolean,
 ): EngineClientCommand => ({
   method: "syncRefreshRootLane",
-  options: { confirmRootChildListing },
+  options: {
+    ...(clearPrincipalPolicyCaches !== undefined
+      ? { clearPrincipalPolicyCaches }
+      : {}),
+    confirmRootChildListing,
+  },
 });
 const listsDocuments: readonly EngineClientCommand[] = [
   { containerId: PLANS, method: "syncNow" },
@@ -182,7 +194,7 @@ test("Rebuild Sync State does what Refresh does, then syncs every document the d
   ]);
   await reconciler.reconcileNow();
   const [first, ...rest] = commands();
-  expect(first).toEqual(listsFolders(true));
+  expect(first).toEqual(listsFolders(true, true));
   expect(byFolder(rest.slice(0, 2))).toEqual([...listsDocuments]);
   expect(byFolder(rest.slice(2))).toEqual(
     byFolder(
@@ -256,4 +268,49 @@ test("a cancelled Refresh asks for nothing more", async () => {
   const { commands, reconciler } = await openSweeps(true);
   await reconciler.catchUpNow({ signal: AbortSignal.abort() });
   expect(commands()).toEqual([]);
+});
+
+test("Rebuild surfaces a failed policy-cache clear instead of falling back to Sync now", async () => {
+  const { commands, reconciler } = await openSweeps(
+    true,
+    [heldNote(0)],
+    (command) => {
+      if (command.method === "syncRefreshRootLane") {
+        throw new Error("[repo_error] SQLITE_CORRUPT");
+      }
+    },
+  );
+  await expect(reconciler.reconcileNow()).rejects.toThrow("SQLITE_CORRUPT");
+  expect(commands()).toEqual([]);
+});
+
+test("Rebuild surfaces a failed deferred policy-cache clear instead of falling back to Sync now", async () => {
+  const { commands, reconciler } = await openSweeps(
+    false,
+    [heldNote(0)],
+    undefined,
+    "SQLITE_CORRUPT",
+  );
+  await expect(reconciler.reconcileNow()).rejects.toThrow("SQLITE_CORRUPT");
+  expect(commands()).toEqual([listsFolders(true, true)]);
+});
+
+test("signed-out or offline Rebuild does not fail and falls back cleanly", async () => {
+  for (const code of [
+    "sync_logged_out",
+    "sync_not_authenticated",
+    "sync_offline",
+  ]) {
+    const { commands, reconciler } = await openSweeps(
+      true,
+      [heldNote(0)],
+      (command) => {
+        if (command.method === "syncRefreshRootLane") {
+          throw new Error(`[${code}] unavailable`);
+        }
+      },
+    );
+    await reconciler.reconcileNow();
+    expect(commands()[0]).toEqual({ method: "syncNow" });
+  }
 });
