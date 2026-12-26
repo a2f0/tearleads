@@ -33,8 +33,9 @@ export type Install = ReturnType<typeof renderLifecyclePane>;
 /**
  * An install with its own storage. One that `remembers` its identity has it
  * again after a reload. One that does not could register it for a moment while
- * its recovery opens the database again. Non-reopening installs keep their
- * engine vault in memory unless `reopenable: true` is passed.
+ * its recovery opens the database again. Reopenable file-backed engine vaults
+ * default to `remembers`, and `reopenable: false` overrides a remembered
+ * namespace when the test deletes rather than reopens the closed vault.
  */
 export function installConfig(
   name: string,

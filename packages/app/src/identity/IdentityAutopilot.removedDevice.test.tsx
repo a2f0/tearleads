@@ -13,6 +13,7 @@ import {
   renderLifecyclePane,
   setLifecycleNetworkMode,
   unmountLifecyclePane,
+  waitForLifecycleQuiet,
   waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -93,8 +94,13 @@ for (const [removed, reload] of CASES) {
       expect(signedIn(install)).toBe(true);
       await setLifecycleNetworkMode(install.pane, false);
       await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);
-      await waitForLifecycleSettled();
       const identityManager = await openIdentityManagerForPane(install.pane);
+      await within(identityManager).findByText(
+        DEVICE_REMOVED_MESSAGE,
+        {},
+        TIMEOUT,
+      );
+      await waitForLifecycleQuiet();
       const reasonsShown = within(identityManager).queryAllByText(
         DEVICE_REMOVED_MESSAGE,
       ).length;
@@ -102,14 +108,15 @@ for (const [removed, reload] of CASES) {
         await unmountLifecyclePane(install);
         expectStoredPrivateKeys(configs[removed].localIdentityNamespace);
         install = renderLifecyclePane(configs[removed]);
-        await waitForLifecycleSettled();
+        await waitFor(
+          () => expect(install.engineClient()).not.toBeNull(),
+          TIMEOUT,
+        );
+        await waitForLifecycleQuiet();
       }
 
       // The server's word alone costs the install its sign-in and nothing else.
-      await waitFor(
-        async () => expect(await storedDevice(install)).toEqual(device),
-        TIMEOUT,
-      );
+      expect(await storedDevice(install)).toEqual(device);
       expect(install.sdk().identity.snapshot.seedPhrase).toBe(storedPhrase);
       await writeNote(install, SIGNED_OUT_NOTE);
       const ownNotes = [SENT_NOTE, UNSENT_NOTE, SIGNED_OUT_NOTE];
@@ -117,7 +124,8 @@ for (const [removed, reload] of CASES) {
 
       const phraseAt = listProxiedApiRequests().length;
       await restorePaneRecoveryKey(install.pane, seedPhrase);
-      await waitForLifecycleSettled();
+      await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+      await waitForLifecycleQuiet();
       await expectNoLateLifecycleRequests();
 
       expect(signedIn(install)).toBe(true);

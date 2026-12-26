@@ -260,12 +260,20 @@ test(
     const seedPhrase = await waitForCreatedAccount(created);
 
     // Its enrollment is refused, so it is signed in and holds no device keys.
+    const enrolledAt = listProxiedApiRequests().length;
     const config = installConfig("restored", true);
     let install = renderLifecyclePane(config);
     enrolls = false;
     await enterPhrase(install, seedPhrase);
     await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
-    await waitForLifecycleSettled();
+    await waitFor(
+      () =>
+        expect(sentSince(enrolledAt, "PUT", "/auth/device-state")).toHaveLength(
+          1,
+        ),
+      TIMEOUT,
+    );
+    await waitForLifecycleQuiet();
     expect(await storedDevice(install)).toBeNull();
     await unmountLifecyclePane(install);
     for (const key of Object.keys(localStorage)) {

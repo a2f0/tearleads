@@ -88,8 +88,13 @@ Some of that cost is deliberate:
   `importPeerIntoRoster`, `addPeerToAdminsGroup`, and
   [`shareContainerWithGroup`](../../../packages/app/test/helpers/dual-pane/dualPaneSharingKit.tsx)
   use it and assert the result, so a stall fails at the step that caused it.
-  `waitForLifecycleQuiet` waits for one quiet span in slices of 50 ms, through
-  `waitForAppTestRuntimeQuiet`. Other call sites wrap
+  `waitForLifecycleQuiet` waits for one 500 ms quiet span in slices of 50 ms,
+  through `waitForAppTestRuntimeQuiet`, spanning the 250 ms bootstrap and
+  provisioned-pull polls before request-count, request-volume, absence, or
+  UI-stability assertions. `waitForLifecycleSettled` uses the same sliced wait
+  with a 50 ms span for intermediate setup and teardown transitions whose next
+  step awaits a positive condition; never use it before absence or stability
+  checks. Other call sites wrap
   `waitForAppTestRuntimeToSettle` in one `act` scope; a stall there shows up as
   `App runtime settle timed out` in the app log.
 - **Sign a single successor in-process.**

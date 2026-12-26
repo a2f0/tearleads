@@ -12,7 +12,7 @@ import { isContactsNode, listVaultContainers } from "./paneContactsFolders";
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-  waitForLifecycleSettled,
+  waitForLifecycleQuiet,
 } from "./paneLifecycleTestUtils";
 import {
   createAccount,
@@ -147,7 +147,7 @@ export async function closeUnfinishedInstall(
       TIMEOUT,
     );
   }
-  await waitForLifecycleSettled();
+  await waitForLifecycleQuiet();
   const deviceId = (await storedDevice(install))?.deviceId;
   await use(install);
   await unmountLifecyclePane(install);

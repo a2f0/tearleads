@@ -64,7 +64,7 @@ for (const removed of ["created", "paired"] as const) {
       await waitForLifecycleSettled();
       await setLifecycleNetworkMode(install.pane, false);
       await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);
-      await waitForLifecycleSettled();
+      await waitForLifecycleQuiet();
       // Nothing that is signed told it, so its record still has the old device.
       expect(await storedDevice(install)).toEqual(before);
 
