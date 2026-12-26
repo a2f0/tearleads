@@ -412,27 +412,4 @@ impl WasmSyncRuntime {
             PendingHttpOp::Logout { .. } => None,
         }
     }
-
-    pub(crate) fn note_completed_root_check(
-        &mut self,
-        work: &crate::sync_intent_roots::ReplayWorkItem,
-        payload: &serde_json::Value,
-    ) {
-        if let crate::sync_intent_roots::ReplayWorkItem::VerifyOrganizationRoot {
-            organization_id,
-            root_id,
-            kind,
-        } = work
-        {
-            self.clear_adoption_retry_for(root_id);
-            if kind.is_own()
-                && payload.get("outcome").and_then(serde_json::Value::as_str)
-                    == Some("verified_root")
-            {
-                let _ = self.attempted_root_proof_backfills.get_mut().insert(
-                    crate::sync_intent_roots::root_proof_backfill_key(organization_id, root_id),
-                );
-            }
-        }
-    }
 }

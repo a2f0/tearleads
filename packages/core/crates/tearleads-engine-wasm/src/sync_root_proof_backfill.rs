@@ -19,6 +19,32 @@ pub(crate) fn root_proof_backfill_key(organization_id: &str, root_id: &str) -> S
     format!("{organization_id}\0{root_id}")
 }
 
+impl WasmSyncRuntime {
+    pub(crate) fn note_completed_root_check(
+        &mut self,
+        work: &ReplayWorkItem,
+        payload: &serde_json::Value,
+    ) {
+        if let ReplayWorkItem::VerifyOrganizationRoot {
+            organization_id,
+            root_id,
+            kind,
+        } = work
+        {
+            self.clear_adoption_retry_for(root_id);
+            if kind.is_own()
+                && payload.get("outcome").and_then(serde_json::Value::as_str)
+                    == Some("verified_root")
+            {
+                let _ = self
+                    .attempted_root_proof_backfills
+                    .get_mut()
+                    .insert(root_proof_backfill_key(organization_id, root_id));
+            }
+        }
+    }
+}
+
 /// Backfills `personal_root_proofs` for an already-verified personal root,
 /// first locally from stored verified manifests (zero network) and otherwise
 /// via one low-priority `VerifyOrganizationRoot` read.
