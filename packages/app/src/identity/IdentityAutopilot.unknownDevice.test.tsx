@@ -16,13 +16,13 @@ import {
   setLifecycleNetworkMode,
   unmountLifecyclePane,
   waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../test/helpers/paneTestUtils";
 import {
-  createAccount,
   enterPhrase,
   expectNotes,
   expectPlatforms,
@@ -35,6 +35,7 @@ import {
   signedIn,
   storedDevice,
   TIMEOUT,
+  waitForCreatedAccount,
   writeNote,
 } from "../../test/helpers/removedInstallKit";
 import { sqliteDbNameForSigningFingerprint } from "../providers/db/sqliteDbName";
@@ -104,6 +105,7 @@ async function logOutDeletingData(install: Install): Promise<void> {
   });
   observer.observe(install.pane, { childList: true, subtree: true });
   await logOut(install, false);
+  await waitForLifecycleQuiet();
   observer.disconnect();
   within(install.pane).getByRole("button", { name: "Add This Device" });
   expect(sawLogin).toBe(false);
@@ -114,14 +116,18 @@ for (const lost of ["at the log out", "with its database"] as const) {
     `a removed install that lost its device keys ${lost} is added again by one click and not by itself`,
     async () => {
       useTestApiAppHandlers();
-      const config = installConfig("created", true);
+      const config = installConfig("created", true, {
+        promptAccountName: false,
+        reopenable: false,
+      });
       let install = renderLifecyclePane(config);
-      await createAccount(install);
+      await waitForCreatedAccount(install);
       const other = renderLifecyclePane(installConfig("paired", false));
       await pairInstall(other, install);
       const device = await storedDevice(install);
       await writeNote(install, EARLIER_NOTE);
-      await waitForLifecycleQuiet();
+      await expectNotes(other, [EARLIER_NOTE]);
+      await waitForLifecycleSettled();
       if (lost === "at the log out") await logOutDeletingData(install);
       else await loseDatabase(install, config);
       await removeOtherDevice(other);
@@ -154,8 +160,10 @@ test(
   "the recovery phrase entered on an install without device keys needs no further click",
   async () => {
     useTestApiAppHandlers();
-    const install = renderLifecyclePane(installConfig("created", true));
-    const seedPhrase = await createAccount(install);
+    const install = renderLifecyclePane(
+      installConfig("created", true, { promptAccountName: false }),
+    );
+    const seedPhrase = await waitForCreatedAccount(install);
     await logOut(install, false);
     const enteredAt = listProxiedApiRequests().length;
     await restorePaneRecoveryKey(install.pane, seedPhrase);
@@ -179,8 +187,13 @@ test(
           ? response
           : Response.error(),
     });
-    const install = renderLifecyclePane(installConfig("created", true));
-    await createAccount(install);
+    const install = renderLifecyclePane(
+      installConfig("created", true, {
+        promptAccountName: false,
+        reopenable: false,
+      }),
+    );
+    await waitForCreatedAccount(install);
     await logOut(install, false);
     connected = false;
     await setLifecycleNetworkMode(install.pane, true);
@@ -200,8 +213,13 @@ test(
           ? response
           : new Response(null, { status: 503 }),
     });
-    const install = renderLifecyclePane(installConfig("created", true));
-    await createAccount(install);
+    const install = renderLifecyclePane(
+      installConfig("created", true, {
+        promptAccountName: false,
+        reopenable: false,
+      }),
+    );
+    await waitForCreatedAccount(install);
     await logOut(install, false);
     answersDeviceList = false;
     await addThisDevice(install);
@@ -212,9 +230,10 @@ test(
         expect((await storedDevice(install))?.status).toBe("enrolled"),
       TIMEOUT,
     );
-    await waitForLifecycleQuiet();
+    await waitForLifecycleSettled();
 
     await logOut(install);
+    await waitForLifecycleQuiet();
     const window = await openIdentityManagerForPane(install.pane);
     await within(window).findByRole("button", { name: "Login" }, TIMEOUT);
     expect(within(window).queryByText(DEVICE_UNKNOWN_MESSAGE)).toBeNull();
@@ -238,15 +257,25 @@ test(
           : response;
       },
     });
-    const created = renderLifecyclePane(installConfig("created", false));
-    const seedPhrase = await createAccount(created);
+    const created = renderLifecyclePane(
+      installConfig("created", false, { promptAccountName: false }),
+    );
+    const seedPhrase = await waitForCreatedAccount(created);
 
     // Its enrollment is refused, so it is signed in and holds no device keys.
+    const enrolledAt = listProxiedApiRequests().length;
     const config = installConfig("restored", true);
     let install = renderLifecyclePane(config);
     enrolls = false;
     await enterPhrase(install, seedPhrase);
     await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+    await waitFor(
+      () =>
+        expect(
+          sentSince(enrolledAt, "PUT", "/auth/device-state").length,
+        ).toBeGreaterThanOrEqual(1),
+      TIMEOUT,
+    );
     await waitForLifecycleQuiet();
     expect(await storedDevice(install)).toBeNull();
     await unmountLifecyclePane(install);

@@ -25,12 +25,13 @@ import {
   renderLifecyclePane,
   unmountLifecyclePane,
   waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
-import { renderPersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
+import { renderNativePersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
 import {
   forceTabletRoutedTier,
   renderRoutedPane,
@@ -39,7 +40,9 @@ import { SYNC_MODE_STORAGE_KEY } from "../../../providers/sync-mode/syncModePref
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-type PersistedPane = Awaited<ReturnType<typeof renderPersistedLifecyclePane>>;
+type PersistedPane = Awaited<
+  ReturnType<typeof renderNativePersistedLifecyclePane>
+>;
 type Install = PersistedPane["install"];
 
 const NOTICE = "This organization requires two-factor authentication";
@@ -114,7 +117,7 @@ async function requireTwoFactor(install: Install) {
     timeout: 20_000,
   });
   expect(session.isAuthenticated).toBe(true);
-  await waitForLifecycleQuiet();
+  await waitForLifecycleSettled();
 }
 
 /** Starts the closed install again at each address in turn. */
@@ -150,7 +153,7 @@ test(
   async () => {
     useTestApiAppHandlers();
     const { hostConfig, install, storage } =
-      await renderPersistedLifecyclePane("opened-by-address");
+      await renderNativePersistedLifecyclePane("opened-by-address");
     await requireTwoFactor(install);
     await unmountLifecyclePane(install);
 
@@ -189,10 +192,9 @@ test(
   "a page opened by its address sends no content while sync is off",
   async () => {
     useTestApiAppHandlers();
-    const { hostConfig, install, storage } = await renderPersistedLifecyclePane(
-      "sync-off-by-address",
-    );
-    await waitForLifecycleQuiet();
+    const { hostConfig, install, storage } =
+      await renderNativePersistedLifecyclePane("sync-off-by-address");
+    await waitForLifecycleSettled();
     await unmountLifecyclePane(install);
     const pendingWrites = () =>
       listLifecyclePendingWritesCount(
@@ -216,6 +218,10 @@ test(
         getExplorerWindowRoot(writer.pane),
         "Private",
         createTinySvgImageFile(),
+      );
+      await waitFor(
+        async () => expect(await pendingWrites()).toBeGreaterThanOrEqual(3),
+        { timeout: 20_000 },
       );
       await waitForLifecycleQuiet();
       const written = await pendingWrites();

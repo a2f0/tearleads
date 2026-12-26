@@ -18,7 +18,7 @@ import { requestPath } from "./dualPaneRequestSummary";
 import { listProxiedApiRequests } from "./msw/server";
 import {
   renderLifecyclePane,
-  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "./paneLifecycleTestUtils";
 import {
   createTestHostConfig,
@@ -33,16 +33,25 @@ export type Install = ReturnType<typeof renderLifecyclePane>;
 /**
  * An install with its own storage. One that `remembers` its identity has it
  * again after a reload. One that does not could register it for a moment while
- * its recovery opens the database again.
+ * its recovery opens the database again. Reopenable file-backed engine vaults
+ * default to `remembers`, and `reopenable: false` overrides a remembered
+ * namespace when the test deletes rather than reopens the closed vault.
  */
-export function installConfig(name: string, remembers: boolean) {
+export function installConfig(
+  name: string,
+  remembers: boolean,
+  options?: {
+    readonly promptAccountName?: boolean | undefined;
+    readonly reopenable?: boolean | undefined;
+  },
+) {
   return createTestHostConfig({
     autoProvisionIdentity: true,
     localIdentityNamespace: remembers
       ? `${name}-${crypto.randomUUID()}`
       : undefined,
-    reopenableEngineVaults: true,
-    promptAccountName: true,
+    reopenableEngineVaults: options?.reopenable ?? remembers,
+    promptAccountName: options?.promptAccountName ?? true,
   });
 }
 
@@ -147,8 +156,17 @@ export async function createAccount(install: Install): Promise<string> {
   await chooseNewIdentity(install.pane);
   await answerAccountNamePrompt(install.pane);
   await confirmRecoveryKeyBackup(install.pane);
+  return waitForCreatedAccount(install);
+}
+
+/**
+ * Waits for an auto-provisioned install (`promptAccountName: false`) to finish
+ * signing in and returns its recovery phrase. Use when the test does not cover
+ * first-launch onboarding prompts or the prompted self-contact name.
+ */
+export async function waitForCreatedAccount(install: Install): Promise<string> {
   await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
-  await waitForLifecycleQuiet();
+  await waitForLifecycleSettled();
   const { seedPhrase } = install.sdk().identity.snapshot;
   if (!seedPhrase) throw new Error("Expected a recovery phrase.");
   return seedPhrase;
@@ -199,7 +217,7 @@ export async function logOut(
     fireEvent.click(within(dialog).getByRole("button", { name: "Log Out" }));
   });
   await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);
-  await waitForLifecycleQuiet();
+  await waitForLifecycleSettled();
 }
 
 /** Opens the dialog behind the button in the tray. */
@@ -249,13 +267,15 @@ export async function pairInstall(
   );
   await approvePairing(install, approver, beforeApproval);
   await clickOnScreen("Done");
-  await waitForLifecycleQuiet();
+  await waitForLifecycleSettled();
 }
 
 /** An account on two installs: one created it, the other was paired with it. */
 export async function openPairedInstalls(created: string, paired: string) {
-  const first = renderLifecyclePane(installConfig(created, false));
-  await createAccount(first);
+  const first = renderLifecyclePane(
+    installConfig(created, false, { promptAccountName: false }),
+  );
+  await waitForCreatedAccount(first);
   const second = renderLifecyclePane(installConfig(paired, false));
   await pairInstall(second, first);
   return [first, second] as const;

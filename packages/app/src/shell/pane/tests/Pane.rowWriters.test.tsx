@@ -21,7 +21,7 @@ import {
   renderLifecyclePane,
   unmountLifecyclePane,
   waitForLifecycleConnection,
-  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
@@ -31,7 +31,6 @@ import {
   waitForPersistedPaneLocalIdentity,
 } from "../../../../test/helpers/paneTestUtils";
 import { writersInAttribution } from "../../../../test/helpers/rowWriters";
-import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 
 const NOT_VERIFIED = ", writer not verified";
 const WAIT_OPTIONS = { timeout: DUAL_PANE_TEST_TIMEOUT_MS };
@@ -77,12 +76,12 @@ async function renderRestartedPane(): Promise<HTMLElement> {
   const hostConfig = createTestHostConfig({
     autoProvisionIdentity: true,
     localIdentityNamespace,
-  }).withOverrides(createWasmPersistedPaneStorage().hostOverrides());
+  });
   const first = renderLifecyclePane(hostConfig);
   await waitForSinglePaneProvisioning(first.pane);
   await waitForLifecycleConnection(first.sdk(), 1, first.engineClient);
   await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
-  await waitForLifecycleQuiet();
+  await waitForLifecycleSettled();
   await unmountLifecyclePane(first);
   const { pane } = renderLifecyclePane(hostConfig);
   await waitForSinglePaneProvisioning(pane);
