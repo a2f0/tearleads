@@ -334,6 +334,7 @@ fn assert_local_online_db_mixing_rejected(
             apply_member_additions: false,
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
+            runtime_peer_seed: None,
         },
     )
     .unwrap();

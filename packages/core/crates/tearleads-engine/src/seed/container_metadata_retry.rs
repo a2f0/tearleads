@@ -275,7 +275,7 @@ where
     }
 }
 
-fn build_frontier_from_doc_projection(
+pub(super) fn build_frontier_from_doc_projection(
     document_id: &str,
     doc_projection: &Value,
     local_version_vector: Option<String>,

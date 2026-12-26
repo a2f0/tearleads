@@ -2,7 +2,6 @@
 //! roster groups/profiles, and top-level root/contact documents.
 
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::documents::find_document_by_server_id;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
@@ -13,8 +12,7 @@ use super::SeedError;
 use super::container_metadata::ensure_trash_container_online;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::documents::{
-    SeedDocument, continuity_groups, owner_seed_document, resolve_seed_document_for_account,
-    trash_seed_documents,
+    SeedDocument, continuity_groups, resolve_seed_document_for_account, trash_seed_documents,
 };
 use super::roster::{
     MemberRegistrar, RosterProvisioningContext, RosterSeedReport,
@@ -25,79 +23,6 @@ use super::roster_rematerialize::RosterRematContext;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_docs::seed_one_document_online;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn seed_owner_contact_online<S, B, H, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
-    owner_user_id: &str,
-    contacts_container_id: &str,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
-    report: &mut SeedContinuityOnlineReport,
-    on_progress: &mut dyn FnMut(&str),
-) -> Result<(), SeedError>
-where
-    S: StoragePort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
-    A: SeedAssetSource + ?Sized,
-{
-    let Some(owner_doc) = owner_seed_document(
-        &assets.spec,
-        Some(owner_user_id),
-        input.owner_encapsulation_public_key_b64,
-    ) else {
-        return Ok(());
-    };
-    on_progress("seed owner self-contact");
-    let preferred_local_id = match input.owner_self_contact_local_id {
-        Some(explicit) => explicit.to_owned(),
-        None => seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
-            &owner_doc.key,
-        )?,
-    };
-    let document_id = derive_stable_document_id(&preferred_local_id);
-    let local_id = find_document_by_server_id(storage, "documents", &document_id)?
-        .map_or(preferred_local_id, |doc| doc.local_id);
-    let purged_before = report.documents_skipped_purged;
-    seed_one_document_online(
-        storage,
-        blob_store,
-        sync_client,
-        crypto,
-        rng,
-        asset_source,
-        held_citations,
-        assets,
-        &local_id,
-        &owner_doc,
-        contacts_container_id,
-        input,
-        timestamp_iso,
-        report,
-    )?;
-    if report.documents_skipped_purged == purged_before
-        && let Some(ref sym_id) = owner_doc.id
-    {
-        report
-            .seeded_document_ids_by_symbolic_id
-            .insert(sym_id.clone(), document_id);
-    }
-    Ok(())
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn seed_trash_documents_online<S, B, H, C, R, K, A>(

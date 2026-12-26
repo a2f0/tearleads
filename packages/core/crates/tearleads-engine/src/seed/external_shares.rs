@@ -35,7 +35,7 @@ pub struct ExternalShareSeedReport {
     pub grants_created: usize,
 }
 
-fn projection_already_grants_user(projection: &Value, user_id: &str) -> bool {
+fn projection_already_grants_user(projection: &Value, user_id: &str, access_level: &str) -> bool {
     projection
         .get("path")
         .and_then(Value::as_array)
@@ -47,6 +47,7 @@ fn projection_already_grants_user(projection: &Value, user_id: &str) -> bool {
             grants.iter().any(|grant| {
                 grant.get("subjectType").and_then(Value::as_str) == Some("user")
                     && grant.get("subjectId").and_then(Value::as_str) == Some(user_id)
+                    && grant.get("accessLevel").and_then(Value::as_str) == Some(access_level)
             })
         })
 }
@@ -126,7 +127,11 @@ where
             input,
             &mut doc_report,
         )?;
-        if !projection_already_grants_user(&folder_proj, &recipient.user_id) {
+        if !projection_already_grants_user(
+            &folder_proj,
+            &recipient.user_id,
+            share_folder.access.as_str(),
+        ) {
             let _ = share_container(
                 storage,
                 sync_client,

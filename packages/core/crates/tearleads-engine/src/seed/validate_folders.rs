@@ -4,6 +4,7 @@
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::ordered_json::OrderedJson;
+use super::todo_resolve::valid_todo_list_file_rows;
 use super::validate::{
     ROW_KINDS, is_string_record, optional_array, valid_folder_icon, valid_note, valid_seed_file,
 };
@@ -13,6 +14,7 @@ pub(super) fn valid_seed_folders(
     folders: Option<&OrderedJson>,
     groups: &[OrderedJson],
     linkable_ids: &StringSet,
+    known_assignee_ids: &StringSet,
 ) -> bool {
     let mut group_names: StringSet = StringSet::new();
     for g in groups {
@@ -26,6 +28,7 @@ pub(super) fn valid_seed_folders(
         &group_names,
         &StringSet::new(),
         linkable_ids,
+        known_assignee_ids,
     )
 }
 
@@ -135,7 +138,11 @@ fn fresh_field_values(owner_fields: Option<&OrderedJson>, additions: &[OrderedJs
             .all(|add| take_fresh_fields(&mut held, add.get("fields")))
 }
 
-fn valid_folder_files(files: Option<&OrderedJson>, authors: &StringSet) -> bool {
+fn valid_folder_files(
+    files: Option<&OrderedJson>,
+    authors: &StringSet,
+    known_assignee_ids: &StringSet,
+) -> bool {
     optional_array(files, |file| {
         if !valid_seed_file(file) {
             return false;
@@ -149,7 +156,7 @@ fn valid_folder_files(files: Option<&OrderedJson>, authors: &StringSet) -> bool 
         {
             return false;
         }
-        optional_array(file.get("additions"), |addition| {
+        let additions_ok = optional_array(file.get("additions"), |addition| {
             let Some(author) = addition.get("author").and_then(OrderedJson::as_str) else {
                 return false;
             };
@@ -171,7 +178,18 @@ fn valid_folder_files(files: Option<&OrderedJson>, authors: &StringSet) -> bool 
                 && rows_allowed
                 && rows_ok
                 && (has_fields || has_rows)
-        })
+        });
+        if !additions_ok {
+            return false;
+        }
+        if kind == "todo_list" {
+            return valid_todo_list_file_rows(
+                file.get("rows"),
+                file.get("additions"),
+                known_assignee_ids,
+            );
+        }
+        true
     })
 }
 
@@ -181,6 +199,7 @@ fn valid_folder_level(
     group_names: &StringSet,
     inherited_authors: &StringSet,
     linkable_ids: &StringSet,
+    known_assignee_ids: &StringSet,
 ) -> bool {
     let Some(val) = folders else {
         return true;
@@ -220,7 +239,7 @@ fn valid_folder_level(
             }
         }
         if !valid_folder_notes(folder.get("notes"), &authors)
-            || !valid_folder_files(folder.get("files"), &authors)
+            || !valid_folder_files(folder.get("files"), &authors, known_assignee_ids)
             || !valid_seed_calendars(folder.get("calendars"), &authors)
             || !valid_folder_level(
                 folder.get("folders"),
@@ -228,6 +247,7 @@ fn valid_folder_level(
                 group_names,
                 &authors,
                 linkable_ids,
+                known_assignee_ids,
             )
         {
             return false;

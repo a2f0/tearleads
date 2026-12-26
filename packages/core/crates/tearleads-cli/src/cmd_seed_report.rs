@@ -4,12 +4,14 @@ use tearleads_engine::seed::runner::SeedContinuityOnlineReport;
 
 use crate::args::GlobalOptions;
 use crate::cmd_seed_additions::MemberAdditionsReport;
+use crate::cmd_seed_v9::SeedV9Report;
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, printable};
 use crate::sync_transfer::{api_label, plural};
 
 pub(crate) struct SeedRunSummary {
     pub(crate) report: SeedContinuityOnlineReport,
+    pub(crate) v9: SeedV9Report,
     pub(crate) additions: MemberAdditionsReport,
     pub(crate) root_docs_total: usize,
 }
@@ -81,6 +83,9 @@ pub(crate) fn report_seed_summary<I: CliIo>(
             plural(seeded_folders, "folder", None)
         )))?;
     }
+    if let Some(v9_line) = format_v9_enhancements_line(&summary.v9) {
+        io.write_stdout_line(&printable(&v9_line))?;
+    }
     if summary.additions.moved_docs > 0 {
         io.write_stdout_line(&printable(&format!(
             "Skipped member additions for {} moved out of the seeded folder; only that folder is shared.",
@@ -94,4 +99,25 @@ pub(crate) fn report_seed_summary<I: CliIo>(
         )))?;
     }
     Ok(())
+}
+
+fn format_v9_enhancements_line(v9: &SeedV9Report) -> Option<String> {
+    if v9.links_created == 0 && v9.primary_docs_set == 0 && v9.external_share_folders == 0 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if v9.links_created > 0 {
+        parts.push(plural(v9.links_created, "document link", None));
+    }
+    if v9.primary_docs_set > 0 {
+        parts.push(plural(v9.primary_docs_set, "primary document", None));
+    }
+    if v9.external_share_folders > 0 {
+        parts.push(format!(
+            "{} ({})",
+            plural(v9.external_share_folders, "external shared folder", None),
+            plural(v9.external_share_grants, "new grant", None)
+        ));
+    }
+    Some(format!("Applied v9 enhancements: {}.", parts.join(", ")))
 }

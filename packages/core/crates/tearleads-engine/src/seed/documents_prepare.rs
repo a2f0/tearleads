@@ -441,11 +441,17 @@ pub fn founding_seed_matches(
         .as_ref()
         .map(|r| tearleads_core::canonical::StringSet::from_iter(r.row_keys.iter().cloned()))
         .unwrap_or_default();
+    let is_todo_list = expected_document.kind == "todo_list";
     for (stored, expected) in stored_rows.iter().zip(expected_rows.iter()) {
-        if stored.fields.len() != expected.len() {
-            return false;
-        }
         for (k, v) in expected.iter() {
+            if is_todo_list && k == "assignee" {
+                if let Some(actual) = stored.fields.get(k)
+                    && actual != v
+                {
+                    return false;
+                }
+                continue;
+            }
             let Some(actual) = stored.fields.get(k) else {
                 return false;
             };
@@ -454,6 +460,14 @@ pub fn founding_seed_matches(
                     return false;
                 }
             } else if actual != v {
+                return false;
+            }
+        }
+        for (k, actual) in &stored.fields {
+            if expected.get(k).is_none() {
+                if is_todo_list && k == "assignee" && !actual.trim().is_empty() {
+                    continue;
+                }
                 return false;
             }
         }

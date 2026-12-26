@@ -89,6 +89,8 @@ mod cmd_seed_contacts_slot_tests;
 #[cfg(test)]
 mod cmd_seed_tests;
 #[cfg(test)]
+mod cmd_seed_v9_tests;
+#[cfg(test)]
 mod keepass_compat_tests;
 #[cfg(test)]
 mod keepass_map_tests;

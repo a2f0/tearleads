@@ -265,7 +265,7 @@ fn stored_seed_rows_match_with_relative_keys(
     true
 }
 
-fn is_canonical_utc_iso_timestamp(value: &str) -> bool {
+pub(super) fn is_canonical_utc_iso_timestamp(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 24
         || bytes.get(10) != Some(&b'T')
@@ -325,6 +325,15 @@ pub fn check_document_content_with_seed_tag(
     doc: &LoroDoc,
     writer_user_id: &str,
 ) -> Result<(), SeedError> {
+    if fixture.key == "owner" {
+        return super::verify_owner::check_owner_self_contact_content(
+            fixture,
+            expected_seed_tag,
+            prepared,
+            doc,
+            writer_user_id,
+        );
+    }
     check_seed_roots(&fixture.key, doc)?;
     check_stored_attachments(&fixture.key, prepared, doc)?;
 
@@ -335,19 +344,8 @@ pub fn check_document_content_with_seed_tag(
         )));
     }
 
-    // Reject formatting-only edits by checking `text.to_delta()` has no attributes.
     let expected_text = fixture.text.as_deref().unwrap_or("");
-    let delta = doc.get_text(DOCUMENT_TEXT_KEY).to_delta();
-    let delta_matches = if expected_text.is_empty() {
-        delta.is_empty()
-    } else {
-        matches!(
-            delta.as_slice(),
-            [TextDelta::Insert { insert, attributes }]
-                if insert == expected_text && attributes.as_ref().is_none_or(std::collections::HashMap::is_empty)
-        )
-    };
-    if !delta_matches {
+    if !text_delta_matches(expected_text, doc) {
         return Err(SeedError::VerificationFailed(format!(
             "Fixture content differs: {}",
             fixture.key
@@ -429,7 +427,7 @@ pub fn check_document_content_with_seed_tag(
     Ok(())
 }
 
-fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
+pub(super) fn stored_metadata_matches(doc: &LoroDoc, kind: &str) -> bool {
     let meta = doc.get_map(DOCUMENT_METADATA_MAP_KEY);
     let mut entries = 0_usize;
     let mut kind_ok = false;
@@ -482,4 +480,18 @@ fn row_fields_match(
         }
     }
     true
+}
+
+fn text_delta_matches(expected_text: &str, doc: &LoroDoc) -> bool {
+    let delta = doc.get_text(DOCUMENT_TEXT_KEY).to_delta();
+    if expected_text.is_empty() {
+        delta.is_empty()
+    } else {
+        matches!(
+            delta.as_slice(),
+            [TextDelta::Insert { insert, attributes }]
+                if insert == expected_text
+                    && attributes.as_ref().is_none_or(std::collections::HashMap::is_empty)
+        )
+    }
 }

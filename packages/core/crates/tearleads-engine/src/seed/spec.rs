@@ -1,4 +1,4 @@
-//! Continuity schema v8 dataset types, manifest verification, and
+//! Continuity schema v9 dataset types, manifest verification, and
 //! target-neutral [`SeedAssetSource`] trait (no `std::fs` dependency so both
 //! `wasm32` browsers and native CLI hosts share one asset loader).
 

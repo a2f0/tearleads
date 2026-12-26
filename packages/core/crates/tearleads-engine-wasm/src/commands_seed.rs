@@ -2,6 +2,7 @@
 //! local seed verification (`seedLocalContinuity`, `seedLocalSyncRefusals`,
 //! `seedVerifyLocal`) backed by `tearleads-engine::seed` with zero `std::fs`.
 
+use tearleads_client::ports::RngPort;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
@@ -18,10 +19,11 @@ use tearleads_engine::seed::runner::{
 use tearleads_engine::seed::spec::MemoryAssetSource;
 use tearleads_engine::seed::verify::{VerifySeedLocalInput, VerifySeedReport, verify_seed_local};
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
+use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroizing;
 
 use crate::commands_backup::HostEncryptedBlobStore;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
 #[cfg(test)]
@@ -186,6 +188,11 @@ pub(crate) fn seed_local_continuity_core<H: EngineHostCallbacks>(
                     Some(encode_canonical_base64(&id.keys().recovery_public_key)),
                 )
             });
+    let mut peer_seed_bytes = [0_u8; 16];
+    HostRng::new(host)
+        .fill_bytes(&mut peer_seed_bytes)
+        .map_err(|e| ("seed_error", e.to_string()))?;
+    let runtime_peer_seed = hex_lower(&peer_seed_bytes);
     let res = seed_continuity_local(
         &mut storage,
         &mut blob_store,
@@ -201,6 +208,7 @@ pub(crate) fn seed_local_continuity_core<H: EngineHostCallbacks>(
             apply_member_additions,
             owner_self_contact_local_id: owner_self_local_id.as_deref(),
             owner_encapsulation_public_key_b64: owner_enc_pub_b64.as_deref(),
+            runtime_peer_seed: Some(&runtime_peer_seed),
         },
     )
     .map_err(|e| ("seed_error", e.to_string()))?;

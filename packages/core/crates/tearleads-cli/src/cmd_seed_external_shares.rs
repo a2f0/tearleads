@@ -42,7 +42,7 @@ pub(crate) fn provision_external_shares_online<F: HttpPortFactory, I: CliIo>(
     report: &mut SeedV9Report,
 ) -> Result<(), CliError> {
     let owner_member = build_owner_as_registered_member(account, params.derived)?;
-    let owner_target = build_owner_user_encryption_target(&owner_member);
+    let owner_target = build_owner_user_encryption_target(&owner_member)?;
     for (share_idx, share) in params.assets.spec.external_shares.iter().enumerate() {
         tracer.span(
             &format!(
@@ -93,14 +93,25 @@ fn build_owner_as_registered_member(
     })
 }
 
-fn build_owner_user_encryption_target(member: &RegisteredSeedMember) -> UserEncryptionTarget {
-    UserEncryptionTarget {
+fn build_owner_user_encryption_target(
+    member: &RegisteredSeedMember,
+) -> Result<UserEncryptionTarget, CliError> {
+    let user_key_epoch = u32::try_from(member.user_key_epoch)
+        .ok()
+        .filter(|&epoch| epoch > 0)
+        .ok_or_else(|| {
+            CliError::Runtime(format!(
+                "Invalid owner user_key_epoch {} for externalShares.",
+                member.user_key_epoch
+            ))
+        })?;
+    Ok(UserEncryptionTarget {
         user_id: member.user_id.clone(),
         user_device_state_hash: member.user_device_state_hash.clone(),
-        user_key_epoch: u32::try_from(member.user_key_epoch).unwrap_or(1),
+        user_key_epoch,
         public_key: member.user_encryption_public_key.clone(),
         key_fingerprint: hex_lower(&sha256_bytes(&member.user_encryption_public_key)),
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

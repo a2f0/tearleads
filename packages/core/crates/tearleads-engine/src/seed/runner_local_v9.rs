@@ -1,40 +1,104 @@
 //! Local schema-v9 Continuity seeding helpers: Trash system container,
-//! local `organization_profile` name, multi-folder `linkedDocuments` DAG links,
-//! and local `container-metadata` `primaryDocumentId`.
+//! local `organization_profile` rename (with tail reconstruction & queued
+//! delta), multi-folder `linkedDocuments` DAG links, and
+//! `set_container_primary_document` (`primaryDocumentId`).
 
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{PortError, RngPort, StoragePort};
 use tearleads_client::repos::containers::{
-    ContainerRecord, get_container, list_all_containers, list_child_containers, upsert_container,
+    ContainerRecord, list_child_containers, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
+    DocumentSyncFailure, get_document, get_document_projection, list_document_container_links,
     replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, get_history_checkpoint, save_history_checkpoint_cas,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
+    append_history_updates, save_history_checkpoint_cas,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::hash::sha256_bytes;
 
 use crate::auth::derive_system_container_id;
-use crate::crdt::document_shape::{
-    initialize_document_kind, read_raw_structured_fields, write_structured_fields,
-};
+use crate::crdt::document_shape::{read_raw_structured_fields, write_structured_fields};
 use crate::crdt::{
-    create_document, decode_base64, encode_base64, encode_version_vector,
-    export_full_history_snapshot, import_snapshot,
+    encode_base64, encode_version_vector, export_full_history_snapshot, export_updates_since,
+    get_import_blob_metadata,
 };
+use crate::editing::{CONTAINER_METADATA_APP_KIND, set_container_primary_document};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+use crate::sync::document_write::random_uuid_v4;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
+use crate::sync::{hex_lower, resolve_record_writer};
 
 use super::SeedError;
-use super::container_metadata::CONTAINER_METADATA_APP_KIND;
 use super::deterministic::{
-    ORGANIZATION_METADATA_CONTAINER_NAME, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME,
-    derive_organization_metadata_system_slot, derive_organization_trash_system_slot,
-    derive_stable_document_id, seed_system_container_id,
+    TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME, derive_organization_trash_system_slot,
 };
 use super::documents::ContinuityFolder;
+
+/// Deterministic counter-mode SHA-256 [`RngPort`] scoped to a local seed edit
+/// so offline unit tests stay reproducible while producing valid RFC-4122 UUIDs.
+pub(super) struct SeedDeterministicRng {
+    seed: [u8; 32],
+    counter: u64,
+}
+
+impl SeedDeterministicRng {
+    pub(super) fn new(signing_private_key: &[u8], domain: &str, scope: &str, salt: &str) -> Self {
+        let mut buf = Vec::with_capacity(
+            signing_private_key.len() + domain.len() + scope.len() + salt.len() + 3,
+        );
+        buf.extend_from_slice(signing_private_key);
+        buf.push(0);
+        buf.extend_from_slice(domain.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(scope.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(salt.as_bytes());
+        Self {
+            seed: sha256_bytes(&buf),
+            counter: 0,
+        }
+    }
+}
+
+impl RngPort for SeedDeterministicRng {
+    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
+        let mut offset = 0;
+        while offset < dest.len() {
+            let mut input = [0_u8; 40];
+            input[..32].copy_from_slice(&self.seed);
+            input[32..].copy_from_slice(&self.counter.to_le_bytes());
+            self.counter = self.counter.wrapping_add(1);
+            let block = sha256_bytes(&input);
+            let remaining = dest.len() - offset;
+            let take = remaining.min(block.len());
+            if let (Some(dst), Some(src)) = (dest.get_mut(offset..offset + take), block.get(..take))
+            {
+                dst.copy_from_slice(src);
+            }
+            offset += take;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn effective_runtime_seed(
+    runtime_peer_seed: Option<&str>,
+    signing_private_key: &[u8],
+    writer_user_id: &str,
+) -> String {
+    if let Some(seed) = runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+        return seed.to_owned();
+    }
+    let mut buf = Vec::with_capacity(signing_private_key.len() + writer_user_id.len() + 24);
+    buf.extend_from_slice(b"tearleads:seed-peer:v1:");
+    buf.extend_from_slice(signing_private_key);
+    buf.push(0);
+    buf.extend_from_slice(writer_user_id.as_bytes());
+    hex_lower(&sha256_bytes(&buf))
+}
 
 /// Ensures the local Trash child system container exists under `root_id`,
 /// reusing an existing container carrying the organization's Trash slot.
@@ -74,13 +138,21 @@ pub(super) fn ensure_trash_container_local<S: StoragePort + ?Sized>(
     Ok(container_id)
 }
 
-/// Ensures the local `organization_profile` document (`org-profile:{org_id}`)
-/// carries `organization_name` when missing or still on the default `"Personal Org"`.
+/// Renames an already-present local `organization_profile` document
+/// (`org-profile:{org_id}`) to `organization_name` if its reconstructed state
+/// (checkpoint + tail updates) is blank or still `"Personal Org"`, queueing a
+/// `QueuedLocal` delta so signed-in accounts upload the rename cleanly.
+///
+/// If `org-profile:{org_id}` is not stored locally yet, this skips silently:
+/// `Organization Metadata` is server-provisioned at organization creation and
+/// must never be created device-first (`systemBootstrapRun.ts`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
-    root_id: &str,
+    writer_user_id: &str,
     signing_private_key: &[u8],
+    runtime_peer_seed: Option<&str>,
     organization_name: &str,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
@@ -89,47 +161,31 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
         return Ok(());
     }
     let local_id = format!("org-profile:{organization_id}");
-    if let Some(existing) = get_document(storage, "documents", &local_id)? {
-        return update_existing_local_org_profile(
-            storage,
-            &existing,
-            organization_id,
-            &local_id,
-            trimmed,
-            timestamp_iso,
-        );
-    }
-    create_local_org_profile(
-        storage,
-        organization_id,
-        root_id,
-        signing_private_key,
-        &local_id,
-        trimmed,
-        timestamp_iso,
-    )
-}
-
-fn update_existing_local_org_profile<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    existing: &DocumentRecord,
-    organization_id: &str,
-    local_id: &str,
-    trimmed_name: &str,
-    timestamp_iso: &str,
-) -> Result<(), SeedError> {
+    let Some(existing) = get_document(storage, "documents", &local_id)? else {
+        return Ok(());
+    };
     if matches!(
         existing.sync_failure,
         DocumentSyncFailure::RemotelyPurged { .. }
     ) {
         return Ok(());
     }
-    let Some(cp) = get_history_checkpoint(storage, "documents", local_id)? else {
+    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
+    let mut rng =
+        SeedDeterministicRng::new(signing_private_key, "org-profile", &local_id, timestamp_iso);
+    let writer = resolve_record_writer(
+        storage,
+        &mut rng,
+        "documents",
+        &local_id,
+        &rt_seed,
+        Some(writer_user_id),
+    )?;
+    let recon = reconstruct_document_from_storage(storage, "documents", &local_id, writer.peer_id)?;
+    if recon.checkpoint.is_none() && recon.tail_rows.is_empty() {
         return Ok(());
-    };
-    let doc = create_document(format!("local-org-profile:{organization_id}").as_bytes())?;
-    import_snapshot(&doc, &decode_base64(&cp.snapshot)?)?;
-    let current_name = read_raw_structured_fields(&doc)
+    }
+    let current_name = read_raw_structured_fields(&recon.doc)
         .into_iter()
         .find_map(|(k, v)| match (k.as_str(), v) {
             ("name", tearleads_client::projectors::RawFieldValue::String(s)) => Some(s),
@@ -139,156 +195,108 @@ fn update_existing_local_org_profile<S: StoragePort + ?Sized>(
     if !current_name.trim().is_empty() && current_name.trim() != "Personal Org" {
         return Ok(());
     }
+
+    let before_vv = encode_version_vector(&recon.doc);
     let mut patch = StringMap::new();
-    patch.insert("name".to_owned(), Some(trimmed_name.to_owned()));
-    write_structured_fields(&doc, &patch)?;
-    let snapshot = export_full_history_snapshot(&doc)?;
-    let vv = encode_version_vector(&doc);
-    let container_id =
-        tearleads_client::repos::documents::get_document_projection(storage, local_id)?
-            .and_then(|p| p.container_id);
+    patch.insert("name".to_owned(), Some(trimmed.to_owned()));
+    write_structured_fields(&recon.doc, &patch)?;
+    recon.doc.commit();
+    let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))?;
+    if delta_bytes.is_empty() {
+        return Ok(());
+    }
+    let delta_meta = get_import_blob_metadata(&delta_bytes)?;
+    let snapshot = export_full_history_snapshot(&recon.doc)?;
+    let end_vv = encode_version_vector(&recon.doc);
+    let update_id = random_uuid_v4(&mut rng)?;
+    let container_id = get_document_projection(storage, &local_id)?.and_then(|p| p.container_id);
+    let partial = PartialVersionRange {
+        start_version_vector: delta_meta.partial_start_version_vector,
+        end_version_vector: delta_meta.partial_end_version_vector,
+    };
+    persist_local_org_profile_rename(
+        storage,
+        &existing,
+        &local_id,
+        organization_id,
+        container_id.as_deref(),
+        &recon.doc,
+        &snapshot,
+        &end_vv,
+        recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+        &delta_bytes,
+        &partial,
+        &update_id,
+        timestamp_iso,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    existing: &tearleads_client::repos::documents::DocumentRecord,
+    local_id: &str,
+    organization_id: &str,
+    container_id: Option<&str>,
+    doc: &loro::LoroDoc,
+    snapshot: &[u8],
+    end_vv: &str,
+    expected_rev: Option<&str>,
+    delta_bytes: &[u8],
+    partial: &PartialVersionRange,
+    update_id: &str,
+    timestamp_iso: &str,
+) -> Result<(), SeedError> {
     let doc_id_owned = existing.document_id.clone();
+    let next_rev = match expected_rev {
+        Some(prev) => format!("{prev}+org-name"),
+        None => "seed-org-profile".to_owned(),
+    };
     run_in_savepoint(storage, "seed_update_local_org_profile", |tx| {
         let saved = save_history_checkpoint_cas(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
                 local_id: local_id.to_owned(),
-                snapshot: encode_base64(&snapshot),
-                end_version_vector: vv.clone(),
-                revision: format!("{}+org-name", cp.revision),
+                snapshot: encode_base64(snapshot),
+                end_version_vector: end_vv.to_owned(),
+                revision: next_rev.clone(),
                 updated_at: timestamp_iso.to_owned(),
             },
-            Some(&cp.revision),
+            expected_rev,
         )?;
         if !saved {
             return Err(RepoError::Conflict(format!(
                 "history checkpoint CAS conflict updating local org profile {local_id}"
             )));
         }
+        append_history_updates(
+            tx,
+            &[DocumentHistoryUpdate {
+                id: format!("local:{update_id}"),
+                app_kind: "documents".to_owned(),
+                local_id: local_id.to_owned(),
+                update_data: encode_base64(delta_bytes),
+                created_at: timestamp_iso.to_owned(),
+                state: HistoryUpdateState::QueuedLocal {
+                    update_id: update_id.to_owned(),
+                    partial: Some(partial.clone()),
+                    rekey_count: 0,
+                },
+            }],
+        )?;
         let mut next_row = existing.clone();
-        next_row.snapshot_end_version.clone_from(&vv);
-        next_row.pending_base_version = Some(vv.clone());
+        end_vv.clone_into(&mut next_row.snapshot_end_version);
+        next_row.pending_base_version = Some(end_vv.to_owned());
         timestamp_iso.clone_into(&mut next_row.updated_at);
         upsert_document(tx, &next_row)?;
         let _ = materialize_document_projections(
             tx,
-            &doc,
+            doc,
             &DocumentMaterializationInput {
                 local_id,
                 document_id: doc_id_owned.as_deref(),
-                container_id: container_id.as_deref(),
-                organization_id: Some(organization_id),
-                icon: None,
-                updated_at: timestamp_iso,
-            },
-        )?;
-        Ok(())
-    })?;
-    Ok(())
-}
-
-fn create_local_org_profile<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    root_id: &str,
-    signing_private_key: &[u8],
-    local_id: &str,
-    trimmed_name: &str,
-    timestamp_iso: &str,
-) -> Result<(), SeedError> {
-    let document_id = derive_stable_document_id(local_id);
-    let meta_slot = derive_organization_metadata_system_slot(organization_id);
-    let all_containers = list_all_containers(storage)?;
-    let meta_container_id = if let Some(existing_meta) = all_containers.iter().find(|c| {
-        c.organization_id == organization_id
-            && c.parent_id.is_none()
-            && c.system_slot.as_deref() == Some(meta_slot.as_str())
-    }) {
-        existing_meta.id.clone()
-    } else {
-        let cid = seed_system_container_id(signing_private_key, root_id, "organization-metadata")?;
-        upsert_container(
-            storage,
-            &ContainerRecord {
-                id: cid.clone(),
-                organization_id: organization_id.to_owned(),
-                parent_id: None,
-                system_slot: Some(meta_slot),
-                metadata_document_id: None,
-                effective_access_level: "admin".to_owned(),
-                display_name: Some(ORGANIZATION_METADATA_CONTAINER_NAME.to_owned()),
-                icon: None,
-                root_lane_member: true,
-                local_created_at: timestamp_iso.to_owned(),
-                local_updated_at: timestamp_iso.to_owned(),
-                server_created_at: None,
-                server_updated_at: None,
-            },
-        )?;
-        cid
-    };
-
-    let doc = create_document(format!("local-org-profile:{organization_id}").as_bytes())?;
-    initialize_document_kind(&doc, "organization_profile")?;
-    let mut patch = StringMap::new();
-    patch.insert("name".to_owned(), Some(trimmed_name.to_owned()));
-    write_structured_fields(&doc, &patch)?;
-    let snapshot = export_full_history_snapshot(&doc)?;
-    let vv = encode_version_vector(&doc);
-    run_in_savepoint(storage, "seed_create_local_org_profile", |tx| {
-        upsert_document(
-            tx,
-            &DocumentRecord {
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                document_id: Some(document_id.clone()),
-                access_epoch: 1,
-                access_state_hash: None,
-                effective_access_level: "admin".to_owned(),
-                last_commit_lsn: None,
-                pending_base_version: Some(vv.clone()),
-                pull_continuation: None,
-                peer_salt: None,
-                committed_version: None,
-                recovery_generation: 0,
-                recovery_document_id: None,
-                snapshot_end_version: vv.clone(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
-                updated_at: timestamp_iso.to_owned(),
-            },
-        )?;
-        let saved = save_history_checkpoint_cas(
-            tx,
-            &DocumentHistoryCheckpoint {
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                snapshot: encode_base64(&snapshot),
-                end_version_vector: vv.clone(),
-                revision: "seed-org-profile".to_owned(),
-                updated_at: timestamp_iso.to_owned(),
-            },
-            None,
-        )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict creating local org profile {local_id}"
-            )));
-        }
-        replace_document_container_links(
-            tx,
-            &document_id,
-            &[meta_container_id.as_str()],
-            timestamp_iso,
-        )?;
-        let _ = materialize_document_projections(
-            tx,
-            &doc,
-            &DocumentMaterializationInput {
-                local_id,
-                document_id: Some(&document_id),
-                container_id: Some(&meta_container_id),
+                container_id,
                 organization_id: Some(organization_id),
                 icon: None,
                 updated_at: timestamp_iso,
@@ -300,7 +308,8 @@ fn create_local_org_profile<S: StoragePort + ?Sized>(
 }
 
 /// Applies `folder.linked_documents` multi-folder DAG links and
-/// `folder.primary_document` container-metadata entries locally.
+/// `folder.primary_document` container-metadata entries locally using the
+/// device's real per-record peer ID and [`set_container_primary_document`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -308,8 +317,12 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
     prefix: &str,
     folder_ids_by_path: &StringMap<String>,
     doc_ids_by_symbolic_id: &StringMap<String>,
+    signing_private_key: &[u8],
+    writer_user_id: &str,
+    runtime_peer_seed: Option<&str>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
+    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
     for (idx, folder) in folders.iter().enumerate() {
         let path_key = format!("{prefix}folder/{idx}");
         let Some(folder_id) = folder_ids_by_path.get(&path_key) else {
@@ -332,8 +345,10 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
             ensure_local_primary_document_metadata(
                 storage,
                 folder_id,
-                folder,
                 doc_id,
+                signing_private_key,
+                writer_user_id,
+                &rt_seed,
                 timestamp_iso,
             )?;
         }
@@ -343,6 +358,9 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
             &format!("{path_key}/"),
             folder_ids_by_path,
             doc_ids_by_symbolic_id,
+            signing_private_key,
+            writer_user_id,
+            runtime_peer_seed,
             timestamp_iso,
         )?;
     }
@@ -352,13 +370,28 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
 fn ensure_local_primary_document_metadata<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder_id: &str,
-    folder: &ContinuityFolder,
     primary_doc_id: &str,
+    signing_private_key: &[u8],
+    writer_user_id: &str,
+    runtime_seed: &str,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
-    let existing_ctr = get_container(storage, folder_id)?;
-    let recon =
-        reconstruct_document_from_storage(storage, CONTAINER_METADATA_APP_KIND, folder_id, 1)?;
+    let mut rng =
+        SeedDeterministicRng::new(signing_private_key, "primary-doc", folder_id, timestamp_iso);
+    let writer = resolve_record_writer(
+        storage,
+        &mut rng,
+        CONTAINER_METADATA_APP_KIND,
+        folder_id,
+        runtime_seed,
+        Some(writer_user_id),
+    )?;
+    let recon = reconstruct_document_from_storage(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        folder_id,
+        writer.peer_id,
+    )?;
     let map = recon.doc.get_map("container");
     if let Some(loro::ValueOrContainer::Value(loro::LoroValue::String(current))) =
         map.get("primaryDocumentId")
@@ -366,77 +399,16 @@ fn ensure_local_primary_document_metadata<S: StoragePort + ?Sized>(
     {
         return Ok(());
     }
-    if map.get("name").is_none() {
-        let display_name = existing_ctr
-            .as_ref()
-            .and_then(|c| c.display_name.as_deref())
-            .unwrap_or(&folder.name);
-        map.insert("name", display_name)
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-    }
-    if map.get("icon").is_none()
-        && let Some(ref icon) = folder.icon
-    {
-        map.insert("icon", icon.as_str())
-            .map_err(crate::crdt::EngineCrdtError::from)?;
-    }
-    map.insert("primaryDocumentId", primary_doc_id)
-        .map_err(crate::crdt::EngineCrdtError::from)?;
-    recon.doc.commit();
-
-    let snapshot = export_full_history_snapshot(&recon.doc)?;
-    let vv = encode_version_vector(&recon.doc);
-    let existing_doc = get_document(storage, CONTAINER_METADATA_APP_KIND, folder_id)?;
-    let expected_rev = recon.checkpoint.as_ref().map(|c| c.revision.as_str());
-    run_in_savepoint(storage, "seed_set_local_primary_doc", |tx| {
-        let next_record = match existing_doc {
-            Some(mut prev) => {
-                prev.snapshot_end_version.clone_from(&vv);
-                prev.pending_base_version = Some(vv.clone());
-                prev.updated_at = timestamp_iso.to_owned();
-                prev
-            }
-            None => DocumentRecord {
-                app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-                local_id: folder_id.to_owned(),
-                document_id: existing_ctr
-                    .as_ref()
-                    .and_then(|c| c.metadata_document_id.clone()),
-                access_epoch: 1,
-                access_state_hash: None,
-                effective_access_level: "admin".to_owned(),
-                last_commit_lsn: None,
-                pending_base_version: Some(vv.clone()),
-                pull_continuation: None,
-                peer_salt: None,
-                committed_version: None,
-                recovery_generation: 0,
-                recovery_document_id: None,
-                snapshot_end_version: vv.clone(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
-                updated_at: timestamp_iso.to_owned(),
-            },
-        };
-        upsert_document(tx, &next_record)?;
-        let saved = save_history_checkpoint_cas(
-            tx,
-            &DocumentHistoryCheckpoint {
-                app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
-                local_id: folder_id.to_owned(),
-                snapshot: encode_base64(&snapshot),
-                end_version_vector: vv.clone(),
-                revision: format!("seed-primary-{primary_doc_id}"),
-                updated_at: timestamp_iso.to_owned(),
-            },
-            expected_rev,
-        )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "container-metadata checkpoint CAS conflict setting primaryDocumentId for {folder_id}"
-            )));
-        }
-        Ok(())
+    let _ = set_container_primary_document(
+        storage,
+        &mut rng,
+        folder_id,
+        Some(primary_doc_id),
+        &writer,
+        timestamp_iso,
+    )
+    .map_err(|err| {
+        SeedError::InvalidSpec(format!("set_container_primary_document failed: {err}"))
     })?;
     Ok(())
 }

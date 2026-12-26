@@ -171,7 +171,7 @@ fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
         tracer,
         inner_io,
     )?;
-    let _ = apply_online_v9_enhancements(
+    let v9 = apply_online_v9_enhancements(
         store,
         client,
         rng,
@@ -206,6 +206,7 @@ fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
     )?;
     Ok(SeedRunSummary {
         report,
+        v9,
         additions,
         root_docs_total,
     })

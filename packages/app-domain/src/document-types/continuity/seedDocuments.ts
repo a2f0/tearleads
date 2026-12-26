@@ -101,10 +101,10 @@ function normalizeTodoRow(
       continue;
     }
     if (key === "dueOffsetDays") {
-      const days = Number(value);
-      if (Number.isInteger(days)) {
-        entries.push(["dueDate", addDaysIso(referenceDate, days)]);
+      if (!/^-?(0|[1-9][0-9]*)$/u.test(value)) {
+        throw new Error(`Invalid todo_list dueOffsetDays: ${value}`);
       }
+      entries.push(["dueDate", addDaysIso(referenceDate, Number(value))]);
       continue;
     }
     entries.push([key, value]);
@@ -223,9 +223,4 @@ export function continuityDocuments(
       seedFileDocument(file, `file/${index}`, referenceDate),
     ),
   ];
-}
-
-export function ownerSeedDocument(spec: SeedSpec): SeedDocument | null {
-  if (!spec.owner) return null;
-  return seedContactDocument(spec.owner, "owner", { isSelf: "1" });
 }

@@ -20,7 +20,9 @@ use tearleads_client::repos::history::{
 };
 use zeroize::Zeroizing;
 
-use crate::crdt::document_shape::{DocumentAttachment, read_document_kind, read_document_text};
+use crate::crdt::document_shape::{
+    DocumentAttachment, read_document_kind, read_document_text, read_raw_structured_fields,
+};
 use crate::crdt::{
     create_document, decode_base64, encode_base64, encode_version_vector,
     export_full_history_snapshot, import_updates,
@@ -32,6 +34,7 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
+use tearleads_client::projectors::RawFieldValue;
 
 use super::SeedError;
 use super::container_metadata_pull::{
@@ -50,6 +53,10 @@ pub(super) enum FoundingContentCheck<'a> {
         seed_tag: &'a str,
         prepared: &'a [PreparedAttachment],
     },
+    /// Owner self-contact (`self_contact_v1_<fingerprint>`), accepting either a
+    /// freshly seeded owner contact or a pre-existing app-bootstrapped `"You"`
+    /// self-contact (`kind == "contact"` and `isSelf == "1"`).
+    OwnerSelfContact,
     /// Deterministic remote sync-refusal note validated against kind `"note"` and title prefix.
     RefusalNote { expected_title_prefix: &'a str },
 }
@@ -294,6 +301,17 @@ fn verify_founding_content(
                 return Err(SeedError::VerificationFailed(format!(
                     "existing remote document {document_id} ({}) disagrees with founding Continuity fixture",
                     doc_spec.key
+                )));
+            }
+            Ok(())
+        }
+        FoundingContentCheck::OwnerSelfContact => {
+            let kind = read_document_kind(founding_doc);
+            let fields = read_raw_structured_fields(founding_doc);
+            let is_self = fields.get("isSelf") == Some(&RawFieldValue::String("1".to_owned()));
+            if kind != "contact" || !is_self {
+                return Err(SeedError::VerificationFailed(format!(
+                    "existing remote self-contact {document_id} disagrees with expected self-contact shape"
                 )));
             }
             Ok(())

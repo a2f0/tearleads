@@ -6,14 +6,16 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::containers::{get_container, list_all_containers};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_container_links, upsert_document,
 };
-use tearleads_client::repos::history::get_history_checkpoint;
+use tearleads_client::repos::history::{
+    HistoryUpdateState, get_history_checkpoint, list_queued_history_updates,
+};
 
 use crate::blobs::MemoryBlobStore;
-use crate::crdt::document_shape::{list_document_rows, read_raw_structured_fields};
+use crate::crdt::document_shape::list_document_rows;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
 
@@ -101,7 +103,7 @@ fn v9_showcase_folders_json() -> Value {
     }])
 }
 
-fn build_v9_showcase_source() -> MemoryAssetSource {
+pub(super) fn build_v9_showcase_source() -> MemoryAssetSource {
     let seed_json = json!({
         "schemaVersion": 9,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -184,16 +186,19 @@ fn assert_v9_org_and_folders(
     contacts_container_id: &str,
     self_local_id: &str,
 ) {
-    let org_profile =
-        reconstruct_document_from_storage(db, "documents", "org-profile:org-1", 1).unwrap();
-    let org_fields = read_raw_structured_fields(&org_profile.doc);
-    assert!(org_fields.iter().any(|(k, v)| {
-        k == "name"
-            && *v
-                == tearleads_client::projectors::RawFieldValue::String(
-                    "Reyes-Okafor Household".to_owned(),
-                )
-    }));
+    // Organization Metadata is server-provisioned: local seeding must NOT create
+    // a colliding device-first container or org-profile document when absent.
+    assert!(
+        get_document(db, "documents", "org-profile:org-1")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        list_all_containers(db)
+            .unwrap()
+            .iter()
+            .all(|c| c.system_slot.as_deref() != Some("org-metadata:org-1"))
+    );
     assert!(
         get_document(db, "documents", self_local_id)
             .unwrap()
@@ -226,6 +231,18 @@ fn assert_v9_org_and_folders(
         mom_meta.doc.get_map("container").get("primaryDocumentId"),
         Some(loro::ValueOrContainer::Value(loro::LoroValue::String(s))) if *s == rosa_doc_id
     ));
+    let mom_queued = list_queued_history_updates(db, CONTAINER_METADATA_APP_KIND, &mom_id).unwrap();
+    assert!(
+        mom_queued
+            .iter()
+            .any(|row| matches!(row.state, HistoryUpdateState::Outbox { .. })),
+        "expected Outbox history update queued for primaryDocumentId"
+    );
+    assert_ne!(
+        mom_meta.doc.oplog_vv().keys().copied().collect::<Vec<_>>(),
+        vec![1_u64],
+        "primaryDocumentId must not be written under hard-coded Loro peer 1"
+    );
 }
 
 fn assert_v9_todo_and_calendar(db: &mut impl StoragePort, key: &[u8; 32], dataset_sha256: &str) {
@@ -291,6 +308,7 @@ fn schema_v9_local_seed_and_verify_covers_all_features_and_is_multiday_idempoten
         apply_member_additions: true,
         owner_self_contact_local_id: Some(self_local_id),
         owner_encapsulation_public_key_b64: Some(enc_pub_b64),
+        runtime_peer_seed: Some("device-seed-a"),
     };
     let r1 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input_day1).unwrap();
     assert_eq!(r1.documents_created, 9);
@@ -363,6 +381,22 @@ fn schema_v9_validation_rejects_invalid_v9_fields() {
             "externalShare owner not in groups",
             r#"{"schemaVersion":9,"identitySeedPhrase":"ok","contacts":[{"id":"a","fields":{"firstName":"A","lastName":"B"}}],"externalShares":[{"owner":"a","organizationName":"Org","folders":[{"name":"Shared","access":"read"}]}]}"#,
         ),
+        (
+            "duplicate symbolic document id",
+            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","notes":[{"id":"dup","text":"A"},{"id":"dup","text":"B"}]}"#,
+        ),
+        (
+            "invalid todo dueOffsetDays",
+            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","dueOffsetDays":"soon"}]}]}"#,
+        ),
+        (
+            "unknown todo parentRef",
+            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","parentRef":"missing"}]}]}"#,
+        ),
+        (
+            "unknown todo assigneeContact",
+            r#"{"schemaVersion":9,"identitySeedPhrase":"ok","files":[{"kind":"todo_list","fields":{"title":"T"},"attachments":[],"rows":[{"title":"X","assigneeContact":"stranger"}]}]}"#,
+        ),
     ];
     for (label, raw) in invalid_cases {
         assert!(
@@ -392,6 +426,7 @@ fn local_seeding_skips_member_additions_on_remotely_purged_folder_docs() {
         apply_member_additions: false,
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
+        runtime_peer_seed: None,
     };
     let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &base_input).unwrap();
 

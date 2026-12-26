@@ -25,9 +25,9 @@ use super::documents::{continuity_documents, continuity_folders};
 use super::roster::{MemberRegistrar, RosterProvisioningContext, RosterSeedReport};
 use super::roster_rematerialize::pin_roster_group_owners;
 use super::runner_online_folders::seed_folders_online;
+use super::runner_online_owner::seed_owner_contact_online;
 use super::runner_online_steps::{
-    seed_owner_contact_online, seed_root_documents_online, seed_roster_online,
-    seed_trash_documents_online,
+    seed_root_documents_online, seed_roster_online, seed_trash_documents_online,
 };
 use super::spec::{SeedAssetSource, load_continuity_assets};
 

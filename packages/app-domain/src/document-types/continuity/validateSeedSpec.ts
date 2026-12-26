@@ -62,10 +62,68 @@ function validAvatar(kind: unknown, attachments: readonly unknown[]): boolean {
 
 const TEXT_KINDS = new Set(["json_file"]);
 
-function validSeedFile(value: unknown): boolean {
+const TODO_OFFSET_RE = /^-?(0|[1-9][0-9]*)$/u;
+
+function validTodoRowEntry(
+  row: Record<string, unknown>,
+  declaredIds: Set<string>,
+  knownAssigneeIds: ReadonlySet<unknown>,
+): boolean {
+  const { assigneeContact, dueOffsetDays, id, parentRef } = row;
+  if (
+    dueOffsetDays !== undefined &&
+    (typeof dueOffsetDays !== "string" ||
+      !TODO_OFFSET_RE.test(dueOffsetDays) ||
+      Math.abs(Number(dueOffsetDays)) > 36_500)
+  ) {
+    return false;
+  }
+  if (assigneeContact !== undefined && !knownAssigneeIds.has(assigneeContact)) {
+    return false;
+  }
+  if (
+    parentRef !== undefined &&
+    (typeof parentRef !== "string" || !declaredIds.has(parentRef))
+  ) {
+    return false;
+  }
+  if (id !== undefined) {
+    if (typeof id !== "string" || id.trim().length === 0 || id === parentRef) {
+      return false;
+    }
+    if (declaredIds.has(id)) return false;
+    declaredIds.add(id);
+  }
+  return true;
+}
+
+function validTodoListFileRows(
+  rows: unknown,
+  additions: unknown,
+  knownAssigneeIds: ReadonlySet<unknown>,
+): boolean {
+  const declaredIds = new Set<string>();
+  const checkRows = (candidate: unknown): boolean =>
+    optionalArray(
+      candidate,
+      (row) =>
+        record(row) && validTodoRowEntry(row, declaredIds, knownAssigneeIds),
+    );
+  if (!checkRows(rows)) return false;
+  return optionalArray(additions, (addition) => {
+    if (!record(addition)) return false;
+    const { rows: addRows } = addition;
+    return checkRows(addRows);
+  });
+}
+
+function validSeedFile(
+  value: unknown,
+  knownAssigneeIds?: ReadonlySet<unknown>,
+): boolean {
   if (!record(value)) return false;
   const { attachments, favorite, fields, id, kind, rows, text } = value;
-  return (
+  const baseValid =
     (id === undefined || nonEmptyString(id)) &&
     (favorite === undefined || favorite === true) &&
     APP_DOCUMENT_PROJECTOR_DEFINITIONS.some(
@@ -79,8 +137,12 @@ function validSeedFile(value: unknown): boolean {
     optionalArray(rows, strings) &&
     (rows === undefined || ROW_KINDS.has(String(kind))) &&
     (text === undefined ||
-      (typeof text === "string" && TEXT_KINDS.has(String(kind))))
-  );
+      (typeof text === "string" && TEXT_KINDS.has(String(kind))));
+  if (!baseValid) return false;
+  if (kind === "todo_list" && knownAssigneeIds) {
+    return validTodoListFileRows(rows, undefined, knownAssigneeIds);
+  }
+  return true;
 }
 
 function validContact(item: unknown): boolean {
@@ -111,11 +173,17 @@ function validNote(item: unknown): boolean {
   );
 }
 
-function validTrash(trash: unknown): boolean {
+function validTrash(
+  trash: unknown,
+  knownAssigneeIds: ReadonlySet<unknown>,
+): boolean {
   if (trash === undefined) return true;
   if (!record(trash)) return false;
   const { files, notes } = trash;
-  return optionalArray(notes, validNote) && optionalArray(files, validSeedFile);
+  return (
+    optionalArray(notes, validNote) &&
+    optionalArray(files, (file) => validSeedFile(file, knownAssigneeIds))
+  );
 }
 
 const SHARE_ACCESS = new Set(["read", "write"]);
@@ -123,6 +191,7 @@ const SHARE_ACCESS = new Set(["read", "write"]);
 function validExternalShares(
   shares: unknown,
   groupedContactIds: ReadonlySet<unknown>,
+  knownAssigneeIds: ReadonlySet<unknown>,
 ): boolean {
   return (
     optionalArray(shares, (share) => {
@@ -130,7 +199,8 @@ function validExternalShares(
       const { folders, organizationName, owner } = share;
       return (
         groupedContactIds.has(owner) &&
-        nonEmptyString(organizationName) &&
+        typeof organizationName === "string" &&
+        organizationName.trim().length > 0 &&
         Array.isArray(folders) &&
         folders.length > 0 &&
         distinct(
@@ -150,7 +220,9 @@ function validExternalShares(
             validFolderIcon(icon) &&
             SHARE_ACCESS.has(String(access)) &&
             optionalArray(notes, validNote) &&
-            optionalArray(files, validSeedFile) &&
+            optionalArray(files, (file) =>
+              validSeedFile(file, knownAssigneeIds),
+            ) &&
             validSeedCalendars(calendars)
           );
         })
@@ -199,37 +271,55 @@ function validGroups(groups: unknown, contactIds: ReadonlySet<unknown>) {
   );
 }
 
-function addItemIds(items: unknown, out: Set<unknown>): void {
-  if (!Array.isArray(items)) return;
+function addUniqueItemIds(items: unknown, out: Set<unknown>): boolean {
+  if (!Array.isArray(items)) return true;
   for (const item of items) {
     if (!record(item)) continue;
     const { id } = item;
-    if (nonEmptyString(id)) out.add(id);
+    if (nonEmptyString(id)) {
+      if (out.has(id)) return false;
+      out.add(id);
+    }
   }
+  return true;
 }
 
-function collectFolderItemIds(folders: unknown, out: Set<unknown>): void {
-  if (!Array.isArray(folders)) return;
+function collectUniqueFolderItemIds(
+  folders: unknown,
+  out: Set<unknown>,
+): boolean {
+  if (!Array.isArray(folders)) return true;
   for (const folder of folders) {
     if (!record(folder)) continue;
     const { files, folders: children, notes } = folder;
-    addItemIds(notes, out);
-    addItemIds(files, out);
-    collectFolderItemIds(children, out);
+    if (
+      !addUniqueItemIds(notes, out) ||
+      !addUniqueItemIds(files, out) ||
+      !collectUniqueFolderItemIds(children, out)
+    ) {
+      return false;
+    }
   }
+  return true;
 }
 
-function collectLinkableIds(value: Record<string, unknown>): Set<unknown> {
+function collectLinkableIds(
+  value: Record<string, unknown>,
+): Set<unknown> | null {
   const out = new Set<unknown>();
   const { contacts, files, folders, notes, owner } = value;
   if (record(owner)) {
     const { id } = owner;
     if (nonEmptyString(id)) out.add(id);
   }
-  addItemIds(contacts, out);
-  addItemIds(notes, out);
-  addItemIds(files, out);
-  collectFolderItemIds(folders, out);
+  if (
+    !addUniqueItemIds(contacts, out) ||
+    !addUniqueItemIds(notes, out) ||
+    !addUniqueItemIds(files, out) ||
+    !collectUniqueFolderItemIds(folders, out)
+  ) {
+    return null;
+  }
   return out;
 }
 
@@ -250,9 +340,19 @@ function validateSeedHeader(value: Record<string, unknown>): void {
     throw new Error(
       "Unsupported or invalid Continuity seed: expected schemaVersion 9 and an identity seed phrase",
     );
-  if (organizationName !== undefined && !nonEmptyString(organizationName)) {
+  if (
+    organizationName !== undefined &&
+    (typeof organizationName !== "string" ||
+      organizationName.trim().length === 0)
+  ) {
     throw new Error("Invalid Continuity seed organizationName");
   }
+}
+
+function ownerIdOf(owner: unknown): string | undefined {
+  if (!record(owner)) return undefined;
+  const { id } = owner;
+  return nonEmptyString(id) ? id : undefined;
 }
 
 export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
@@ -274,8 +374,6 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     !optionalArray(notes, validNote)
   )
     throw new Error("Invalid seed contacts or notes");
-  if (!optionalArray(files, validSeedFile))
-    throw new Error("Invalid seed document, attachment, or tracker rows");
   const contactList: ReadonlyArray<{
     readonly fields: {
       readonly firstName?: unknown;
@@ -284,6 +382,11 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     readonly id: unknown;
   }> = Array.isArray(contacts) ? contacts : [];
   const contactIds = contactList.map(({ id }) => id);
+  const knownAssigneeIds = new Set<unknown>(contactIds);
+  const ownerId = ownerIdOf(owner);
+  if (ownerId) knownAssigneeIds.add(ownerId);
+  if (!optionalArray(files, (file) => validSeedFile(file, knownAssigneeIds)))
+    throw new Error("Invalid seed document, attachment, or tracker rows");
   const namedContactIds = new Set(
     contactList
       .filter(
@@ -296,19 +399,24 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     throw new Error("Invalid seed contact ids or groups");
   const groupList = Array.isArray(groups) ? groups : [];
   const linkableIds = collectLinkableIds(value);
+  if (!linkableIds) {
+    throw new Error("Duplicate Continuity seed symbolic document id");
+  }
   if (
     !validSeedFolders(folders, groupList, {
       attachment,
-      file: validSeedFile,
+      file: (file) => validSeedFile(file, knownAssigneeIds),
       linkableIds,
       rows: (kind) => ROW_KINDS.has(String(kind)),
+      todoRows: (rows, additions) =>
+        validTodoListFileRows(rows, additions, knownAssigneeIds),
     })
   )
     throw new Error("Invalid seed folders, grants, files, calendars, or notes");
   const groupedContactIds = collectGroupedContactIds(groupList);
   if (
-    !validTrash(trash) ||
-    !validExternalShares(externalShares, groupedContactIds)
+    !validTrash(trash, knownAssigneeIds) ||
+    !validExternalShares(externalShares, groupedContactIds, knownAssigneeIds)
   )
     throw new Error("Invalid seed trash or external shares");
 }

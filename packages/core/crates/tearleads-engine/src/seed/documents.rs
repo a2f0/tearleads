@@ -371,11 +371,16 @@ pub fn seed_file_document(file: &SeedFile, key: &str) -> Result<SeedDocument, Se
         }
     }
     let rows = seed_file_rows(&file.kind, file.rows.as_deref())?;
-    let has_relative_todo = file.kind == "todo_list"
-        && rows
-            .as_ref()
-            .is_some_and(|list| list.iter().any(|row| row.get("dueOffsetDays").is_some()));
-    let relative_dates = has_relative_todo.then(|| {
+    let has_dynamic_todo = file.kind == "todo_list"
+        && rows.as_ref().is_some_and(|list| {
+            list.iter().any(|row| {
+                row.get("dueOffsetDays").is_some()
+                    || row.get("assigneeContact").is_some()
+                    || row.get("parentRef").is_some()
+                    || row.get("id").is_some()
+            })
+        });
+    let relative_dates = has_dynamic_todo.then(|| {
         let mut basis_entries = vec![
             ("key".to_owned(), OrderedJson::String(key.to_owned())),
             ("kind".to_owned(), OrderedJson::String(file.kind.clone())),

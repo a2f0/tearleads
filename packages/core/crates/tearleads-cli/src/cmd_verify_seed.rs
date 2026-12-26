@@ -5,11 +5,13 @@ use std::path::Path;
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::deterministic::{
-    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2,
+    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2, derive_member_recovery_key,
     derive_organization_trash_system_slot, derive_stable_document_id, seed_local_id,
 };
 use tearleads_engine::seed::documents::{
@@ -27,8 +29,8 @@ use crate::args::GlobalOptions;
 use crate::cmd_verify_seed_content::{check_projection_placement, verify_pulled_fixture_content};
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, printable, resolve_api_origin, resolve_credential,
-    with_authenticated_session,
+    CliEnv, CliIo, HttpPortFactory, derive_identity_from_phrase, printable, resolve_api_origin,
+    resolve_credential, with_authenticated_session,
 };
 use crate::seed_assets::FsSeedAssetSource;
 use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
@@ -113,7 +115,7 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 assets: &assets,
                 now_iso: &now_iso,
             };
-            verify_all_fixtures(&mut run, client, rng, &cred.derived, tracer)
+            verify_all_fixtures(&mut run, client, rng, &cred.derived, &api_origin, tracer)
         },
     );
     store.close_now();
@@ -130,6 +132,7 @@ fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort +
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     derived: &crate::io_ctx::DerivedIdentity,
+    api_origin: &str,
     tracer: &Tracer,
 ) -> Result<VerifySummary, CliError> {
     let signing_sk = &derived.keys.signing_secret_key;
@@ -140,10 +143,13 @@ fn verify_all_fixtures<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort +
     } else {
         Some(find_trash_container(run.account)?)
     };
+    let member_user_ids =
+        resolve_admitted_member_user_ids(run.account, run.assets, derived, api_origin)?;
     let mut expected = build_expected_fixtures(
         run.assets,
         derived,
         &run.account.author.signer_user_id,
+        &member_user_ids,
         &run.account.root_id,
         &contacts_id,
         trash_id.as_deref(),
@@ -259,10 +265,69 @@ fn find_trash_container(account: &PersonalAccountContext) -> Result<String, CliE
         })
 }
 
+fn resolve_admitted_member_user_ids(
+    account: &PersonalAccountContext,
+    assets: &LoadedContinuityAssets,
+    derived: &crate::io_ctx::DerivedIdentity,
+    api_origin: &str,
+) -> Result<StringMap<String>, CliError> {
+    let owner_contact_id = assets.spec.owner.as_ref().map(|o| o.id.as_str());
+    let mut needed_contacts = StringSet::new();
+    let collect_from_files = |files: &[tearleads_engine::seed::spec::SeedFile],
+                              out: &mut StringSet| {
+        for file in files {
+            if file.kind != "todo_list" {
+                continue;
+            }
+            if let Some(ref rows) = file.rows {
+                for row in rows {
+                    if let Some(cid) = row.get("assigneeContact").map(str::trim)
+                        && !cid.is_empty()
+                        && owner_contact_id != Some(cid)
+                    {
+                        out.insert(cid.to_owned());
+                    }
+                }
+            }
+        }
+    };
+    collect_from_files(&assets.spec.files, &mut needed_contacts);
+    if let Some(ref trash) = assets.spec.trash {
+        collect_from_files(&trash.files, &mut needed_contacts);
+    }
+    if needed_contacts.is_empty() {
+        return Ok(StringMap::new());
+    }
+    let Some(org_snap) = account.sync.principal_policy_snapshots.get(&(
+        "organization".to_owned(),
+        account.author.organization_id.clone(),
+    )) else {
+        return Ok(StringMap::new());
+    };
+    let mut resolved = StringMap::new();
+    for contact_id in &needed_contacts {
+        let phrase = derive_member_recovery_key(&derived.keys.signing_secret_key, contact_id)?;
+        let member_derived = derive_identity_from_phrase(&phrase)?;
+        if let Some(entry) = org_snap.projection.iter().find(|entry| {
+            entry.identity_bundle_fingerprint
+                == user_identity_bundle_fingerprint(
+                    api_origin,
+                    &entry.user_id,
+                    &member_derived.keys.signing_public_key,
+                    &member_derived.keys.encapsulation_public_key,
+                )
+        }) {
+            resolved.insert(contact_id.clone(), entry.user_id.clone());
+        }
+    }
+    Ok(resolved)
+}
+
 fn build_expected_fixtures(
     assets: &LoadedContinuityAssets,
     derived: &crate::io_ctx::DerivedIdentity,
     owner_user_id: &str,
+    member_user_ids: &StringMap<String>,
     root_id: &str,
     contacts_id: &str,
     trash_id: Option<&str>,
@@ -273,7 +338,7 @@ fn build_expected_fixtures(
         if owner_contact_id == Some(contact_id) {
             Some(owner_user_id.to_owned())
         } else {
-            None
+            member_user_ids.get(contact_id).cloned()
         }
     };
     let mut expected = BTreeMap::new();

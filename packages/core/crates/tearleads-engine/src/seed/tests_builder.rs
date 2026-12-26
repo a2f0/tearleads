@@ -366,6 +366,7 @@ fn local_seeding_is_idempotent_respects_purged_and_moved_folders_and_additions()
         apply_member_additions: true,
         owner_self_contact_local_id: None,
         owner_encapsulation_public_key_b64: None,
+        runtime_peer_seed: None,
     };
 
     let first = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();

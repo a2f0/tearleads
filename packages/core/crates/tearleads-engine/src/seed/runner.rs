@@ -22,12 +22,11 @@ use super::deterministic::{
     derive_contacts_system_slot_v2, seed_system_container_id,
 };
 use super::document_builder::create_seeded_containers_local;
-use super::documents::{
-    continuity_documents, continuity_folders, owner_seed_document, trash_seed_documents,
-};
+use super::documents::{continuity_documents, continuity_folders, trash_seed_documents};
 pub use super::documents_prepare::founding_seed_matches;
 use super::roster::{MemberRegistrar, RosterProvisioningContext};
 use super::runner_local_docs::{seed_folder_contents_local, seed_one_document_local};
+use super::runner_local_owner::seed_owner_self_contact_local;
 use super::runner_local_v9::{
     apply_local_folder_links_and_primary_docs, ensure_local_org_profile_name,
     ensure_trash_container_local,
@@ -107,6 +106,10 @@ pub struct SeedContinuityLocalInput<'a> {
     pub owner_self_contact_local_id: Option<&'a str>,
     /// Optional base64 ML-KEM-1024 root encapsulation public key stamped on `spec.owner`.
     pub owner_encapsulation_public_key_b64: Option<&'a str>,
+    /// Optional per-device runtime peer seed so local edits to synced records
+    /// (`org-profile`, pre-existing self-contact, `container-metadata`) use
+    /// unique per-device CRDT peer IDs.
+    pub runtime_peer_seed: Option<&'a str>,
 }
 
 impl std::fmt::Debug for SeedContinuityLocalInput<'_> {
@@ -197,21 +200,17 @@ where
         ensure_local_org_profile_name(
             storage,
             input.organization_id,
-            input.root_id,
+            input.writer_user_id,
             input.signing_private_key,
+            input.runtime_peer_seed,
             org_name,
             &timestamp_iso,
         )?;
     }
 
     let owner_contact_id = assets.spec.owner.as_ref().map(|o| o.id.as_str());
-    let resolve_assignee = |contact_id: &str| -> Option<String> {
-        if owner_contact_id == Some(contact_id) {
-            Some(input.writer_user_id.to_owned())
-        } else {
-            None
-        }
-    };
+    let resolve_assignee =
+        |cid: &str| (owner_contact_id == Some(cid)).then(|| input.writer_user_id.to_owned());
     let mut doc_ids_by_symbolic_id: StringMap<String> = StringMap::new();
     seed_root_and_owner_docs_local(
         storage,
@@ -272,6 +271,9 @@ where
         "",
         &folder_report.folder_ids_by_path,
         &doc_ids_by_symbolic_id,
+        input.signing_private_key,
+        input.writer_user_id,
+        input.runtime_peer_seed,
         &timestamp_iso,
     )?;
 
@@ -297,27 +299,19 @@ where
     B: BlobStorePort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    if let Some(owner_doc) = owner_seed_document(
-        &assets.spec,
-        Some(input.writer_user_id),
-        input.owner_encapsulation_public_key_b64,
-    ) && let Some((_, doc_id)) = seed_one_document_local(
+    seed_owner_self_contact_local(
         storage,
         blob_store,
         asset_source,
         assets,
-        &owner_doc,
-        input.owner_self_contact_local_id,
         contacts_container_id,
         reference_date,
         resolve_assignee,
+        doc_ids_by_symbolic_id,
         input,
         timestamp_iso,
         report,
-    )? && let Some(ref sym_id) = owner_doc.id
-    {
-        doc_ids_by_symbolic_id.insert(sym_id.clone(), doc_id);
-    }
+    )?;
 
     for doc_spec in continuity_documents(&assets.spec)? {
         let container_id = if doc_spec.kind == "contact" {

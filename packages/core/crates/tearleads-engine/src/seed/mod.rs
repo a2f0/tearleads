@@ -22,9 +22,9 @@ pub mod refusals;
 pub mod roster;
 /// Local/demo and online API Continuity seeding orchestrators and founding-seed check.
 pub mod runner;
-/// Continuity schema-v8 dataset model, manifest verification, and [`spec::SeedAssetSource`].
+/// Continuity schema-v9 dataset model, manifest verification, and [`spec::SeedAssetSource`].
 pub mod spec;
-/// Strict Continuity schema-v8 specification validator.
+/// Strict Continuity schema-v9 specification validator.
 pub mod validate;
 /// `verify-seed` local and online content, placement, binding, and byte-level verifier.
 pub mod verify;
@@ -51,12 +51,14 @@ mod roster_profiles;
 mod roster_rematerialize;
 mod runner_local_additions;
 mod runner_local_docs;
+mod runner_local_owner;
 mod runner_local_v9;
 mod runner_online;
 mod runner_online_attachments;
 mod runner_online_attachments_reconcile;
 mod runner_online_docs;
 mod runner_online_folders;
+mod runner_online_owner;
 mod runner_online_purge;
 mod runner_online_steps;
 mod spec_decode;
@@ -68,6 +70,7 @@ mod validate_folders;
 mod verify_content;
 mod verify_local_folders;
 mod verify_online;
+mod verify_owner;
 
 #[cfg(test)]
 mod tests_builder;
@@ -101,6 +104,10 @@ mod tests_roster_profiles;
 mod tests_spec;
 #[cfg(test)]
 mod tests_v9;
+#[cfg(test)]
+mod tests_v9_external_shares;
+#[cfg(test)]
+mod tests_v9_repairs;
 #[cfg(test)]
 mod tests_verify_local;
 

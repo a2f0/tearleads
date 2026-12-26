@@ -83,6 +83,10 @@ interface SeedFileRules {
   readonly linkableIds?: ReadonlySet<unknown> | undefined;
   /** Whether a file of this kind has rows. */
   readonly rows: (kind: unknown) => boolean;
+  /** Optional `todo_list` row & addition validator (`id`, `parentRef`, `assigneeContact`, `dueOffsetDays`). */
+  readonly todoRows?:
+    | ((rows: unknown, additions: unknown) => boolean)
+    | undefined;
 }
 
 /**
@@ -120,10 +124,10 @@ function validFiles(
 ) {
   return optionalArray(files, (file) => {
     if (!record(file) || !rules.file(file)) return false;
-    const { additions, fields: ownerFields, kind } = file;
+    const { additions, fields: ownerFields, kind, rows: ownerRows } = file;
     if (Array.isArray(additions) && !freshFieldValues(ownerFields, additions))
       return false;
-    return optionalArray(additions, (addition) => {
+    const additionsValid = optionalArray(additions, (addition) => {
       if (!record(addition)) return false;
       const { author, fields, rows } = addition;
       return (
@@ -138,6 +142,11 @@ function validFiles(
           (Array.isArray(rows) && rows.length > 0))
       );
     });
+    if (!additionsValid) return false;
+    if (kind === "todo_list" && rules.todoRows) {
+      return rules.todoRows(ownerRows, additions);
+    }
+    return true;
   });
 }
 

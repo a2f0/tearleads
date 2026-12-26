@@ -6,7 +6,7 @@ const seed = {
   identitySeedPhrase: "validated by the SDK",
 };
 
-test("schema v8 accepts contact rows, file text, new row kinds, and nested folders with inherited grants", () => {
+test("schema v9 accepts contact rows, file text, new row kinds, and nested folders with inherited grants", () => {
   const contacts = [
     {
       id: "rosa",
@@ -82,6 +82,50 @@ test("schema v8 accepts contact rows, file text, new row kinds, and nested folde
     {
       ...valid,
       organizationName: "",
+    },
+    {
+      ...valid,
+      organizationName: "   ",
+    },
+    {
+      ...valid,
+      notes: [
+        { id: "dup-id", text: "One" },
+        { id: "dup-id", text: "Two" },
+      ],
+    },
+    {
+      ...valid,
+      files: [
+        {
+          kind: "todo_list",
+          fields: { title: "Bad offset" },
+          attachments: [],
+          rows: [{ title: "Item", dueOffsetDays: "tomorrow" }],
+        },
+      ],
+    },
+    {
+      ...valid,
+      files: [
+        {
+          kind: "todo_list",
+          fields: { title: "Bad parent" },
+          attachments: [],
+          rows: [{ title: "Item", parentRef: "nonexistent" }],
+        },
+      ],
+    },
+    {
+      ...valid,
+      files: [
+        {
+          kind: "todo_list",
+          fields: { title: "Bad assignee" },
+          attachments: [],
+          rows: [{ title: "Item", assigneeContact: "stranger" }],
+        },
+      ],
     },
     {
       ...valid,

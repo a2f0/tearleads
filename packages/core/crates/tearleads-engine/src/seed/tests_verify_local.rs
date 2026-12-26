@@ -197,6 +197,7 @@ fn local_seed_then_verify_passes_and_detects_every_tamper_class() {
             apply_member_additions: false,
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
+            runtime_peer_seed: None,
         },
     )
     .unwrap();
@@ -415,6 +416,7 @@ fn verify_seed_local_supports_applied_member_additions_flag() {
             apply_member_additions: true,
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
+            runtime_peer_seed: None,
         },
     )
     .unwrap();

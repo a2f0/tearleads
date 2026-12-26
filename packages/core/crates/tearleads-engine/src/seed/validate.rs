@@ -1,4 +1,4 @@
-//! Strict Continuity schema v8 specification validator matching
+//! Strict Continuity schema v9 specification validator matching
 //! `validateSeedSpec.ts` and `validateSeedFolders.ts` rule-for-rule.
 
 use tearleads_client::projectors::{ALL_REGISTERED_DOCUMENT_KINDS, avatar_gallery_slot};
@@ -6,6 +6,7 @@ use tearleads_core::canonical::StringSet;
 
 use super::SeedError;
 use super::ordered_json::OrderedJson;
+use super::todo_resolve::valid_todo_list_file_rows;
 use super::validate_calendar::valid_seed_calendars;
 use super::validate_folders::valid_seed_folders;
 
@@ -86,12 +87,65 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
             "Invalid seed contacts or notes".to_owned(),
         ));
     }
-    if !optional_array(value.get("files"), valid_seed_file) {
+    let (named_contact_ids, known_assignee_ids) = collect_contact_id_sets(contacts, owner)?;
+    if !optional_array(value.get("files"), |file| {
+        valid_seed_file_with_assignees(file, &known_assignee_ids)
+    }) {
         return Err(SeedError::InvalidSpec(
             "Invalid seed document, attachment, or tracker rows".to_owned(),
         ));
     }
 
+    let groups_val = value.get("groups");
+    if !valid_groups(groups_val, &named_contact_ids) {
+        return Err(SeedError::InvalidSpec(
+            "Invalid seed contact ids or groups".to_owned(),
+        ));
+    }
+    let groups_slice = groups_val.and_then(OrderedJson::as_array).unwrap_or(&[]);
+    let Some(linkable_ids) = collect_linkable_ids(value) else {
+        return Err(SeedError::InvalidSpec(
+            "Duplicate Continuity seed symbolic document id".to_owned(),
+        ));
+    };
+    if !valid_seed_folders(
+        value.get("folders"),
+        groups_slice,
+        &linkable_ids,
+        &known_assignee_ids,
+    ) {
+        return Err(SeedError::InvalidSpec(
+            "Invalid seed folders, grants, files, calendars, or notes".to_owned(),
+        ));
+    }
+    let mut grouped_contact_ids: StringSet = StringSet::new();
+    for group in groups_slice {
+        if let Some(members) = group.get("members").and_then(OrderedJson::as_array) {
+            for member in members {
+                if let Some(cid) = member.as_str() {
+                    grouped_contact_ids.insert(cid.to_owned());
+                }
+            }
+        }
+    }
+    if !valid_trash(value.get("trash"), &known_assignee_ids)
+        || !valid_external_shares(
+            value.get("externalShares"),
+            &grouped_contact_ids,
+            &known_assignee_ids,
+        )
+    {
+        return Err(SeedError::InvalidSpec(
+            "Invalid seed trash or external shares".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn collect_contact_id_sets(
+    contacts: Option<&OrderedJson>,
+    owner: Option<&OrderedJson>,
+) -> Result<(StringSet, StringSet), SeedError> {
     let contact_list = contacts.and_then(OrderedJson::as_array).unwrap_or(&[]);
     let mut seen_contact_ids: StringSet = StringSet::new();
     let mut named_contact_ids: StringSet = StringSet::new();
@@ -118,38 +172,14 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
             named_contact_ids.insert(id.to_owned());
         }
     }
-
-    let groups_val = value.get("groups");
-    if !valid_groups(groups_val, &named_contact_ids) {
-        return Err(SeedError::InvalidSpec(
-            "Invalid seed contact ids or groups".to_owned(),
-        ));
-    }
-    let groups_slice = groups_val.and_then(OrderedJson::as_array).unwrap_or(&[]);
-    let linkable_ids = collect_linkable_ids(value);
-    if !valid_seed_folders(value.get("folders"), groups_slice, &linkable_ids) {
-        return Err(SeedError::InvalidSpec(
-            "Invalid seed folders, grants, files, calendars, or notes".to_owned(),
-        ));
-    }
-    let mut grouped_contact_ids: StringSet = StringSet::new();
-    for group in groups_slice {
-        if let Some(members) = group.get("members").and_then(OrderedJson::as_array) {
-            for member in members {
-                if let Some(cid) = member.as_str() {
-                    grouped_contact_ids.insert(cid.to_owned());
-                }
-            }
-        }
-    }
-    if !valid_trash(value.get("trash"))
-        || !valid_external_shares(value.get("externalShares"), &grouped_contact_ids)
+    if let Some(owner_id) = owner
+        .and_then(|o| o.get("id"))
+        .and_then(OrderedJson::as_str)
+        .filter(|s| !s.is_empty())
     {
-        return Err(SeedError::InvalidSpec(
-            "Invalid seed trash or external shares".to_owned(),
-        ));
+        seen_contact_ids.insert(owner_id.to_owned());
     }
-    Ok(())
+    Ok((named_contact_ids, seen_contact_ids))
 }
 
 pub(super) fn is_non_empty_string(val: &OrderedJson) -> bool {
@@ -272,7 +302,20 @@ pub(super) fn valid_folder_icon(val: Option<&OrderedJson>) -> bool {
     })
 }
 
-fn valid_trash(trash: Option<&OrderedJson>) -> bool {
+pub(super) fn valid_seed_file_with_assignees(
+    val: &OrderedJson,
+    known_assignee_ids: &StringSet,
+) -> bool {
+    if !valid_seed_file(val) {
+        return false;
+    }
+    if val.get("kind").and_then(OrderedJson::as_str) == Some("todo_list") {
+        return valid_todo_list_file_rows(val.get("rows"), None, known_assignee_ids);
+    }
+    true
+}
+
+fn valid_trash(trash: Option<&OrderedJson>, known_assignee_ids: &StringSet) -> bool {
     let Some(val) = trash else {
         return true;
     };
@@ -280,10 +323,16 @@ fn valid_trash(trash: Option<&OrderedJson>) -> bool {
         return false;
     }
     optional_array(val.get("notes"), valid_note)
-        && optional_array(val.get("files"), valid_seed_file)
+        && optional_array(val.get("files"), |file| {
+            valid_seed_file_with_assignees(file, known_assignee_ids)
+        })
 }
 
-fn valid_external_shares(shares: Option<&OrderedJson>, grouped_contact_ids: &StringSet) -> bool {
+fn valid_external_shares(
+    shares: Option<&OrderedJson>,
+    grouped_contact_ids: &StringSet,
+    known_assignee_ids: &StringSet,
+) -> bool {
     let Some(val) = shares else {
         return true;
     };
@@ -334,7 +383,9 @@ fn valid_external_shares(shares: Option<&OrderedJson>, grouped_contact_ids: &Str
                 || !matches!(access, "read" | "write")
                 || !valid_folder_icon(folder.get("icon"))
                 || !optional_array(folder.get("notes"), valid_note)
-                || !optional_array(folder.get("files"), valid_seed_file)
+                || !optional_array(folder.get("files"), |file| {
+                    valid_seed_file_with_assignees(file, known_assignee_ids)
+                })
                 || !valid_seed_calendars(folder.get("calendars"), &empty_authors)
             {
                 return false;
@@ -383,9 +434,9 @@ fn valid_groups(groups: Option<&OrderedJson>, named_contact_ids: &StringSet) -> 
     true
 }
 
-fn collect_folder_linkable_ids(folders: Option<&OrderedJson>, out: &mut StringSet) {
+fn collect_folder_linkable_ids(folders: Option<&OrderedJson>, out: &mut StringSet) -> bool {
     let Some(arr) = folders.and_then(OrderedJson::as_array) else {
-        return;
+        return true;
     };
     for folder in arr {
         for list_key in ["notes", "files"] {
@@ -393,17 +444,21 @@ fn collect_folder_linkable_ids(folders: Option<&OrderedJson>, out: &mut StringSe
                 for item in items {
                     if let Some(id) = item.get("id").and_then(OrderedJson::as_str)
                         && !id.is_empty()
+                        && !out.insert(id.to_owned())
                     {
-                        out.insert(id.to_owned());
+                        return false;
                     }
                 }
             }
         }
-        collect_folder_linkable_ids(folder.get("folders"), out);
+        if !collect_folder_linkable_ids(folder.get("folders"), out) {
+            return false;
+        }
     }
+    true
 }
 
-fn collect_linkable_ids(spec: &OrderedJson) -> StringSet {
+fn collect_linkable_ids(spec: &OrderedJson) -> Option<StringSet> {
     let mut out = StringSet::new();
     if let Some(id) = spec
         .get("owner")
@@ -418,12 +473,15 @@ fn collect_linkable_ids(spec: &OrderedJson) -> StringSet {
             for item in items {
                 if let Some(id) = item.get("id").and_then(OrderedJson::as_str)
                     && !id.is_empty()
+                    && !out.insert(id.to_owned())
                 {
-                    out.insert(id.to_owned());
+                    return None;
                 }
             }
         }
     }
-    collect_folder_linkable_ids(spec.get("folders"), &mut out);
-    out
+    if !collect_folder_linkable_ids(spec.get("folders"), &mut out) {
+        return None;
+    }
+    Some(out)
 }

@@ -80,22 +80,24 @@ where
                 )));
             }
             report.documents_skipped_existing += 1;
-            report.attachments_uploaded += resume_existing_doc_vacant_attachments(
-                storage,
-                blob_store,
-                sync_client,
-                crypto,
-                rng,
-                asset_source,
-                assets,
-                doc_spec,
-                &existing,
-                existing_doc_id,
-                local_id,
-                container_id,
-                input,
-                timestamp_iso,
-            )?;
+            if doc_spec.key != "owner" {
+                report.attachments_uploaded += resume_existing_doc_vacant_attachments(
+                    storage,
+                    blob_store,
+                    sync_client,
+                    crypto,
+                    rng,
+                    asset_source,
+                    assets,
+                    doc_spec,
+                    &existing,
+                    existing_doc_id,
+                    local_id,
+                    container_id,
+                    input,
+                    timestamp_iso,
+                )?;
+            }
             return Ok(());
         }
     }
@@ -296,6 +298,15 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let founding_check = if doc_with_avatar.key == "owner" {
+        FoundingContentCheck::OwnerSelfContact
+    } else {
+        FoundingContentCheck::Continuity {
+            doc_spec: doc_with_avatar,
+            seed_tag,
+            prepared,
+        }
+    };
     let recovered = match recover_409_online_document(
         storage,
         sync_client,
@@ -307,11 +318,7 @@ where
         container_id,
         Some(container_proj),
         input.organization_id,
-        &FoundingContentCheck::Continuity {
-            doc_spec: doc_with_avatar,
-            seed_tag,
-            prepared,
-        },
+        &founding_check,
         &input.mutation_ctx,
         &mut input.known_keks,
         timestamp_iso,
@@ -333,7 +340,7 @@ where
         Err(err) => return Err(err),
     };
     report.documents_skipped_existing += 1;
-    if !prepared.is_empty() {
+    if !prepared.is_empty() && doc_with_avatar.key != "owner" {
         report.attachments_uploaded += upload_vacant_seed_attachments(
             storage,
             blob_store,
