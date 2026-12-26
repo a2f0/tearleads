@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  organizationBilling,
-  organizationBillingStripeSeats,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+  registerBillingOrg,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
+import {
+  applyNativePlayPurchase,
+  readStripeSeatBinding,
+  seedMinimalStripeSeatRow,
+} from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
 import {
   expectRevenueCatApplied,
@@ -23,20 +25,12 @@ const NATIVE_BINDING_CONFLICT_REASON =
   "Native event conflicts with an existing native subscription";
 
 test("native preflight rejects a second subscription on another store", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const event = {
-    ...nativePlayEvent({
-      appUserId: admin.userId,
-      eventTimestamp: Date.now(),
-      organizationId,
-      subscriptionId: "apple_subscription",
-    }),
-    store: "APP_STORE",
-  };
-  expect(await runRevenueCatWebhookWorkflow(db, event)).toMatchObject({
+  const { organizationId, user: admin } = await registerBillingOrg();
+  await applyNativePlayPurchase({
+    appUserId: admin.userId,
     organizationId,
-    status: "applied",
+    store: "APP_STORE",
+    subscriptionId: "apple_subscription",
   });
 
   expect(
@@ -61,20 +55,14 @@ test("native preflight rejects a second subscription on another store", async ()
 });
 
 test("a second native purchase cannot replace a live binding", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   const now = Date.now();
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      nativePlayEvent({
-        appUserId: admin.userId,
-        eventTimestamp: now,
-        organizationId,
-        subscriptionId: "first_subscription",
-      }),
-    ),
-  ).toMatchObject({ status: "applied" });
+  await applyNativePlayPurchase({
+    appUserId: admin.userId,
+    eventTimestamp: now,
+    organizationId,
+    subscriptionId: "first_subscription",
+  });
   const conflicting = nativePlayEvent({
     appUserId: admin.userId,
     eventTimestamp: now + 1,
@@ -92,25 +80,16 @@ test("a second native purchase cannot replace a live binding", async () => {
 test.each(["RENEWAL", "UNCANCELLATION"] as const)(
   "an unrelated %s cannot replace a disabled native binding",
   async (type) => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
+    const { organizationId, user: admin } = await registerBillingOrg();
     const now = Date.now();
     const retainedSubscriptionId = `disabled_${crypto.randomUUID()}`;
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        nativePlayEvent({
-          appUserId: admin.userId,
-          eventTimestamp: now,
-          organizationId,
-          subscriptionId: retainedSubscriptionId,
-        }),
-      ),
-    ).toMatchObject({ status: "applied" });
-    await db
-      .update(organizationBilling)
-      .set({ status: "disabled" })
-      .where(eq(organizationBilling.organizationId, organizationId));
+    await applyNativePlayPurchase({
+      appUserId: admin.userId,
+      eventTimestamp: now,
+      organizationId,
+      subscriptionId: retainedSubscriptionId,
+    });
+    await updateOrganizationBillingRow(organizationId, { status: "disabled" });
 
     const conflicting = nativePlayEvent({
       appUserId: admin.userId,
@@ -130,39 +109,25 @@ test.each(["RENEWAL", "UNCANCELLATION"] as const)(
 test.each(["INITIAL_PURCHASE", "NON_RENEWING_PURCHASE"] as const)(
   "an explicit %s can rebind a disabled native subscription",
   async (type) => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
+    const { organizationId, user: admin } = await registerBillingOrg();
     const now = Date.now();
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        nativePlayEvent({
-          appUserId: admin.userId,
-          eventTimestamp: now,
-          organizationId,
-          subscriptionId: `expired_${crypto.randomUUID()}`,
-        }),
-      ),
-    ).toMatchObject({ status: "applied" });
-    await db
-      .update(organizationBilling)
-      .set({ status: "disabled" })
-      .where(eq(organizationBilling.organizationId, organizationId));
+    await applyNativePlayPurchase({
+      appUserId: admin.userId,
+      eventTimestamp: now,
+      organizationId,
+      subscriptionId: `expired_${crypto.randomUUID()}`,
+    });
+    await updateOrganizationBillingRow(organizationId, { status: "disabled" });
 
     const replacementSubscriptionId = `replacement_${crypto.randomUUID()}`;
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        nativePlayEvent({
-          appUserId: admin.userId,
-          eventTimestamp: now + 1,
-          organizationId,
-          productId: "sync_team_5_monthly",
-          subscriptionId: replacementSubscriptionId,
-          type,
-        }),
-      ),
-    ).toMatchObject({ organizationId, status: "applied" });
+    await applyNativePlayPurchase({
+      appUserId: admin.userId,
+      eventTimestamp: now + 1,
+      organizationId,
+      productId: "sync_team_5_monthly",
+      subscriptionId: replacementSubscriptionId,
+      type,
+    });
     expect(await readOrganizationBilling(organizationId)).toMatchObject({
       providerProductId: "sync_team_5_monthly",
       providerSubscriptionId: replacementSubscriptionId,
@@ -177,21 +142,15 @@ test.each([
 ] as const)(
   "a tokenless %s native purchase cannot erase a live binding",
   async (identity, type) => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
+    const { organizationId, user: admin } = await registerBillingOrg();
     const now = Date.now();
     const durableSubscriptionId = `durable_${crypto.randomUUID()}`;
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        nativePlayEvent({
-          appUserId: admin.userId,
-          eventTimestamp: now,
-          organizationId,
-          subscriptionId: durableSubscriptionId,
-        }),
-      ),
-    ).toMatchObject({ status: "applied" });
+    await applyNativePlayPurchase({
+      appUserId: admin.userId,
+      eventTimestamp: now,
+      organizationId,
+      subscriptionId: durableSubscriptionId,
+    });
     const tokenless = nativePlayEvent({
       appUserId: admin.userId,
       eventTimestamp: now + 1,
@@ -215,32 +174,25 @@ test.each([
 );
 
 test("a Play replacement-token renewal follows an accepted product change", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   const now = Date.now();
   const initialToken = `initial_${crypto.randomUUID()}`;
   const replacementToken = `replacement_${crypto.randomUUID()}`;
-  const initial = nativePlayEvent({
+  const initial = await applyNativePlayPurchase({
     appUserId: admin.userId,
     eventTimestamp: now,
     organizationId,
     subscriptionId: initialToken,
   });
-  expect(await runRevenueCatWebhookWorkflow(db, initial)).toMatchObject({
-    status: "applied",
-  });
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      laterRevenueCatEvent(initial, now + 1, {
-        new_product_id: "sync_team_5_monthly",
-        original_transaction_id: initialToken,
-        type: "PRODUCT_CHANGE",
-      }),
-    ),
-  ).toMatchObject({ status: "applied" });
-  await db.insert(organizationBillingStripeSeats).values({
+  await expectRevenueCatApplied(
+    laterRevenueCatEvent(initial, now + 1, {
+      new_product_id: "sync_team_5_monthly",
+      original_transaction_id: initialToken,
+      type: "PRODUCT_CHANGE",
+    }),
     organizationId,
+  );
+  await seedMinimalStripeSeatRow(organizationId, {
     priceId: "price_retained",
     subscriptionId: "sub_replacement_retained",
     subscriptionItemId: "si_replacement_retained",
@@ -268,7 +220,7 @@ test("a Play replacement-token renewal follows an accepted product change", asyn
         },
       ),
     ).toEqual({
-      reason: "Native event conflicts with an existing native subscription",
+      reason: NATIVE_BINDING_CONFLICT_REASON,
       status: "retry",
     });
     await expectRevenueCatApplied(
@@ -292,14 +244,7 @@ test("a Play replacement-token renewal follows an accepted product change", asyn
     providerProductId: "sync_team_5_monthly",
     providerSubscriptionId: replacementToken,
   });
-  const [binding] = await db
-    .select({
-      priceId: organizationBillingStripeSeats.priceId,
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-    })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  expect(binding).toEqual({
+  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
     priceId: null,
     subscriptionId: "sub_replacement_retained",
   });

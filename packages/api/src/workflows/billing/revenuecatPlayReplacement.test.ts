@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { buildNativeWebhookEvent } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { registerLocalPersonalOrg } from "../../../test/helpers/billingWorkflowFixtures";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
 import {
-  revenuecatPurchaseEvent,
+  laterRevenueCatEvent,
   THIRTY_DAYS_MS,
 } from "../../../test/helpers/revenuecatWebhook";
 import { workersFetch } from "../../../test/helpers/workersFetch";
@@ -16,40 +17,32 @@ test("Play replacement retries on unindexed search lag and releases distinct sub
   const oldToken = `GPA.lag-old-${crypto.randomUUID()}`;
   const newToken = `GPA.lag-new-${crypto.randomUUID()}`;
 
+  const initial = buildNativeWebhookEvent({
+    appUserId: user.userId,
+    at: now,
+    organizationId,
+    productId: "sync_team_5_monthly",
+    store: "PLAY_STORE",
+    subscriptionId: oldToken,
+  });
+  await runRevenueCatWebhookWorkflow(db, initial);
   await runRevenueCatWebhookWorkflow(
     db,
-    revenuecatPurchaseEvent(
-      { appUserId: user.userId, at: now, organizationId },
-      {
-        original_transaction_id: oldToken,
-        product_id: "sync_team_5_monthly",
-        store: "PLAY_STORE",
-      },
-    ),
+    laterRevenueCatEvent(initial, now + 1_000, {
+      new_product_id: "sync_solo_monthly",
+      type: "PRODUCT_CHANGE",
+    }),
   );
-  await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: user.userId,
-    event_timestamp_ms: now + 1_000,
-    id: crypto.randomUUID(),
-    new_product_id: "sync_solo_monthly",
-    original_transaction_id: oldToken,
-    product_id: "sync_team_5_monthly",
-    store: "PLAY_STORE",
-    type: "PRODUCT_CHANGE",
-  });
 
   // Unindexed search lag retries instead of falling back to bootstrap routing.
   const unindexedOutcome = await runRevenueCatWebhookWorkflow(
     db,
-    revenuecatPurchaseEvent(
-      { appUserId: user.userId, at: now + 2_000, organizationId },
-      {
-        expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
-        original_transaction_id: newToken,
-        product_id: "sync_solo_monthly",
-        store: "PLAY_STORE",
-      },
-    ),
+    laterRevenueCatEvent(initial, now + 2_000, {
+      expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
+      original_transaction_id: newToken,
+      product_id: "sync_solo_monthly",
+      type: "INITIAL_PURCHASE",
+    }),
     new Date(now + 2_000),
     {
       revenuecat: {
@@ -76,42 +69,34 @@ test("Play replacement retries on unindexed search lag and releases distinct sub
       replacementRevenueCatSubscriptionId: "sub_distinct_other",
       replacementSubscriptionId: newToken,
     }),
-    event: {
-      app_user_id: user.userId,
-      event_timestamp_ms: now + 3_000,
-      id: crypto.randomUUID(),
+    event: laterRevenueCatEvent(initial, now + 3_000, {
       original_transaction_id: newToken,
       product_id: "sync_solo_monthly",
-      store: "PLAY_STORE",
+      subscriber_attributes: undefined,
       type: "INITIAL_PURCHASE",
-    },
+    }),
   });
   expect(distinctResolution).toBeNull();
 
   // If predecessor EXPIRATION lands first, a verified replacement RENEWAL still settles on the disabled org.
-  await runRevenueCatWebhookWorkflow(db, {
-    app_user_id: user.userId,
-    event_timestamp_ms: now + 4_000,
-    id: crypto.randomUUID(),
-    original_transaction_id: oldToken,
-    product_id: "sync_team_5_monthly",
-    store: "PLAY_STORE",
-    type: "EXPIRATION",
-  });
+  await runRevenueCatWebhookWorkflow(
+    db,
+    laterRevenueCatEvent(initial, now + 4_000, {
+      subscriber_attributes: undefined,
+      type: "EXPIRATION",
+    }),
+  );
   const replacementToken = `GPA.repl-${crypto.randomUUID()}`;
   const replacementRenewal = await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: user.userId,
-      event_timestamp_ms: now + 5_000,
+    laterRevenueCatEvent(initial, now + 5_000, {
       expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
-      id: crypto.randomUUID(),
       original_transaction_id: replacementToken,
       product_id: "sync_solo_monthly",
       purchased_at_ms: now + 5_000,
-      store: "PLAY_STORE",
+      subscriber_attributes: undefined,
       type: "RENEWAL",
-    },
+    }),
     new Date(now + 5_000),
     {
       revenuecat: playReplacementApiDeps({

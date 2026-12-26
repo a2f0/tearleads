@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizationBilling } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import {
+  registerBillingOrg,
+  updateOrganizationBillingRow,
+} from "../../../test/helpers/billing/billingRouteFixtures";
+import { buildNativeWebhookEvent } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import {
   applyInitialRevenueCatPurchase,
   expectUnclaimedRetry,
@@ -22,19 +22,14 @@ const MISSING_SUBSCRIPTION_REASON =
 test.each(["INITIAL_PURCHASE", "NON_RENEWING_PURCHASE"] as const)(
   "a tokenless native %s cannot create an incomplete binding",
   async (type) => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
-    const event: RevenueCatWebhookEvent = {
-      app_user_id: admin.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: Date.now(),
-      expiration_at_ms: Date.now() + 30 * 24 * 60 * 60 * 1_000,
-      id: crypto.randomUUID(),
-      product_id: "sync_solo_monthly",
+    const { organizationId, user: admin } = await registerBillingOrg();
+    const event = buildNativeWebhookEvent({
+      appUserId: admin.userId,
+      organizationId,
       store: "APP_STORE",
-      subscriber_attributes: { orgId: { value: organizationId } },
       type,
-    };
+    });
+    delete event.original_transaction_id;
 
     await expectUnclaimedRetry(event, MISSING_SUBSCRIPTION_REASON);
     expect(await readOrganizationBilling(organizationId)).toMatchObject({
@@ -77,34 +72,22 @@ test.each([
 test.each(["RENEWAL", "EXPIRATION"] as const)(
   "an exact-token %s cannot bypass missing audit store lineage",
   async (type) => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
-    const now = Date.now();
+    const { organizationId, user: admin } = await registerBillingOrg();
     const subscriptionId = `legacy_${crypto.randomUUID()}`;
-    await db
-      .update(organizationBilling)
-      .set({
-        provider: "revenuecat",
-        providerCustomerId: admin.userId,
-        providerProductId: "sync_solo_monthly",
-        providerSubscriptionId: subscriptionId,
-        status: "active",
-      })
-      .where(eq(organizationBilling.organizationId, organizationId));
-
-    const event: RevenueCatWebhookEvent = {
-      app_user_id: admin.userId,
-      entitlement_ids: ["sync"],
-      event_timestamp_ms: now,
-      expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
-      id: crypto.randomUUID(),
-      original_transaction_id: subscriptionId,
-      product_id: "sync_solo_monthly",
-      purchased_at_ms: now,
+    await updateOrganizationBillingRow(organizationId, {
+      provider: "revenuecat",
+      providerCustomerId: admin.userId,
+      providerProductId: "sync_solo_monthly",
+      providerSubscriptionId: subscriptionId,
+      status: "active",
+    });
+    const event = buildNativeWebhookEvent({
+      appUserId: admin.userId,
+      organizationId,
       store: "APP_STORE",
-      subscriber_attributes: { orgId: { value: organizationId } },
+      subscriptionId,
       type,
-    };
+    });
 
     await withMutedConsoleError(async () => {
       expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual({
