@@ -14,6 +14,7 @@ import {
   OPTION,
   renderBillingActions,
 } from "../../../../test/helpers/billingActionsTestKit";
+import { NON_ADMIN_BILLING_SCOPE } from "../../../../test/helpers/org-manager/billingFixtures";
 import { ORG_MANAGER_LABELS } from "../labels";
 
 beforeEach(() => {
@@ -31,6 +32,27 @@ const advance = (ms: number) =>
   });
 
 const flush = () => advance(0);
+
+function stubPendingIdentifyThenResolve(purchases: PurchasesCapability): void {
+  let identityAttempts = 0;
+  purchases.identify = mock(() => {
+    identityAttempts += 1;
+    return identityAttempts === 1
+      ? Promise.reject(new PurchaseIdentityPendingError())
+      : Promise.resolve();
+  });
+}
+
+function stubHeldNativeMove(purchases: PurchasesCapability): () => void {
+  let finishMove = () => {};
+  purchases.moveNativeSubscription = mock(
+    () =>
+      new Promise<{ organizationId: string }>((resolve) => {
+        finishMove = () => resolve({ organizationId: "restored-org" });
+      }),
+  );
+  return () => finishMove();
+}
 
 test("identifies the buyer before loading subscription options", async () => {
   const calls: string[] = [];
@@ -198,13 +220,7 @@ test("shows retry guidance when option loading waits too long", async () => {
 
 test("keeps loaded options when a later provider retry fails", async () => {
   const purchases = createPurchases({ syncEntitlementActive: false });
-  let identityAttempts = 0;
-  purchases.identify = mock(() => {
-    identityAttempts += 1;
-    return identityAttempts === 1
-      ? Promise.reject(new PurchaseIdentityPendingError())
-      : Promise.resolve();
-  });
+  stubPendingIdentifyThenResolve(purchases);
   let optionAttempts = 0;
   purchases.listSyncOptions = mock(() => {
     optionAttempts += 1;
@@ -271,20 +287,8 @@ test("manual retry preserves the last options until reload settles", async () =>
 
 test("billing actions pause option retries and hide their stale error", async () => {
   const purchases = createPurchases({ syncEntitlementActive: false });
-  let identityAttempts = 0;
-  purchases.identify = mock(() => {
-    identityAttempts += 1;
-    return identityAttempts === 1
-      ? Promise.reject(new PurchaseIdentityPendingError())
-      : Promise.resolve();
-  });
-  let finishMove = () => {};
-  purchases.moveNativeSubscription = mock(
-    () =>
-      new Promise<{ organizationId: string }>((resolve) => {
-        finishMove = () => resolve({ organizationId: "restored-org" });
-      }),
-  );
+  stubPendingIdentifyThenResolve(purchases);
+  const finishMove = stubHeldNativeMove(purchases);
   const { result } = renderBillingActions({
     optionsRetryDelaysMs: [200],
     purchases,
@@ -315,13 +319,7 @@ test("billing actions pause option retries and hide their stale error", async ()
 
 test("revoking purchase eligibility clears options during a native action", async () => {
   const purchases = createPurchases({ syncEntitlementActive: true });
-  let finishMove = () => {};
-  purchases.moveNativeSubscription = mock(
-    () =>
-      new Promise<{ organizationId: string }>((resolve) => {
-        finishMove = () => resolve({ organizationId: "restored-org" });
-      }),
-  );
+  const finishMove = stubHeldNativeMove(purchases);
   const { result, rerender } = renderBillingActions({ purchases });
   await flush();
   expect(result.current.options).toEqual([OPTION]);
@@ -329,12 +327,7 @@ test("revoking purchase eligibility clears options during a native action", asyn
   act(() => result.current.confirmSubscriptionMove());
   await flush();
   expect(result.current.busy).toBe("restore");
-  rerender({
-    billingIsActive: false,
-    isOrgAdmin: false,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  rerender(NON_ADMIN_BILLING_SCOPE);
 
   await flush();
   expect(result.current.options).toEqual([]);
@@ -349,13 +342,7 @@ test("billing actions do not reset an exhausted options retry budget", async () 
   purchases.identify = mock(() =>
     Promise.reject(new PurchaseIdentityPendingError()),
   );
-  let finishMove = () => {};
-  purchases.moveNativeSubscription = mock(
-    () =>
-      new Promise<{ organizationId: string }>((resolve) => {
-        finishMove = () => resolve({ organizationId: "restored-org" });
-      }),
-  );
+  const finishMove = stubHeldNativeMove(purchases);
   const { result } = renderBillingActions({
     optionsRetryDelaysMs: [100],
     purchases,

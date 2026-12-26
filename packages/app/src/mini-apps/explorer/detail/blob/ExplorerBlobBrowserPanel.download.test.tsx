@@ -1,103 +1,33 @@
 import { afterEach, expect, test } from "bun:test";
-import type { BlobBytes, BlobInfo, BlobStore } from "@tearleads/client-sdk";
+import type { BlobBytes, BlobStore } from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
   fireEvent,
+  type RenderResult,
   render,
   waitFor,
 } from "@testing-library/react";
-import type { BlobPickTarget } from "../../../shared/blob-pick/BlobPickProvider";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
+import {
+  createBlobBrowserElement,
+  createSequentialBlobRows,
+  createTestBlobRow,
+  createTestBlobStore,
+  DEFAULT_BLOB_PICK_TARGET,
+  renderBlobBrowserPanel,
+} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 
 afterEach(cleanup);
 
-function createBlobRow(input: {
-  blobId: string;
-  byteLength?: number | undefined;
-  mimeType: string;
-  name?: string | null | undefined;
-  storageKey: string;
-  updatedAt?: string | null | undefined;
-}): BlobInfo {
-  return {
-    blobId: input.blobId,
-    byteLength: input.byteLength ?? 1,
-    createdAt: null,
-    documentCount: 1,
-    key: `blob:${input.blobId}`,
-    mimeType: input.mimeType,
-    name: input.name ?? null,
-    organizationId: null,
-    referenceCount: 0,
-    references: [],
-    storageKey: input.storageKey,
-    updatedAt: input.updatedAt ?? null,
-  };
-}
-
-function createBlobRows(): BlobInfo[] {
-  return Array.from({ length: 2 }, (_, index) =>
-    createBlobRow({
-      blobId: `blob-${index + 1}`,
-      byteLength: index + 1,
-      mimeType: (index + 1) % 2 === 0 ? "image/png" : "text/plain",
-      storageKey: `storage-${index + 1}`,
-      updatedAt: `2026-05-17T00:0${index}:00.000Z`,
-    }),
-  );
-}
-
-function createBlobStore(overrides: Partial<BlobStore> = {}): BlobStore {
-  return {
-    deleteBytes: async () => undefined,
-    openByteSource: async () => null,
-    readBytes: async () => null,
-    writeByteSource: async () => undefined,
-    writeBytes: async () => undefined,
-    ...overrides,
-  };
-}
-
 function renderBrowsePanel(blobStore: BlobStore) {
-  const rows = createBlobRows();
   return renderBlobBrowserPanel({
     blobStore,
-    rows,
-    route: { blobId: null, storageKey: null, view: "blob-browser" },
+    rows: createSequentialBlobRows(2),
+    route: { blobId: null, storageKey: null },
   });
 }
 
-function renderBlobBrowserPanel(input: {
-  blobStore: BlobStore;
-  rows: ReadonlyArray<BlobInfo>;
-  route: {
-    blobId: string | null;
-    storageKey: string | null;
-    view: "blob-browser";
-  };
-}) {
-  return render(
-    <ExplorerBlobBrowserPanel
-      blobStore={input.blobStore}
-      loadBlobInfo={async () => ({
-        rows: input.rows,
-        totalCount: input.rows.length,
-      })}
-      nodes={[]}
-      online={true}
-      onCancelBlobPick={() => undefined}
-      openDocumentInfoRoute={() => undefined}
-      route={input.route}
-      selectDocumentProjection={() => undefined}
-    />,
-  );
-}
-
-async function openRowContextMenu(
-  view: ReturnType<typeof render>,
-  blobLabel: string,
-) {
+async function openRowContextMenu(view: RenderResult, blobLabel: string) {
   const rowButton = await view.findByRole("button", { name: blobLabel });
   const row = rowButton.closest("tr");
   expect(row).not.toBeNull();
@@ -112,7 +42,7 @@ test.each([
   async (name, expected) => {
     const bytes = new Uint8Array([1, 2, 3]) as BlobBytes;
     const readKeys: string[] = [];
-    const blobStore = createBlobStore({
+    const blobStore = createTestBlobStore({
       readBytes: async (storageKey) => {
         readKeys.push(storageKey);
         return bytes;
@@ -133,14 +63,13 @@ test.each([
       const view = renderBlobBrowserPanel({
         blobStore,
         rows: [
-          createBlobRow({
+          createTestBlobRow({
             name,
             blobId: "blob-1",
             storageKey: "storage-1",
             mimeType: "application/pdf",
           }),
         ],
-        route: { blobId: null, storageKey: null, view: "blob-browser" },
       });
       await openRowContextMenu(view, "blob-1");
       fireEvent.click(await view.findByText("Download"));
@@ -157,7 +86,7 @@ test.each([
 
 test("right-click download reports when local bytes are unavailable", async () => {
   const view = renderBrowsePanel(
-    createBlobStore({ readBytes: async () => null }),
+    createTestBlobStore({ readBytes: async () => null }),
   );
 
   await openRowContextMenu(view, "blob-1");
@@ -170,7 +99,7 @@ test("right-click download reports when local bytes are unavailable", async () =
 
 test("changing the search query clears a stale download message", async () => {
   const view = renderBrowsePanel(
-    createBlobStore({ readBytes: async () => null }),
+    createTestBlobStore({ readBytes: async () => null }),
   );
 
   await openRowContextMenu(view, "blob-1");
@@ -192,7 +121,7 @@ test("changing the search query clears a stale download message", async () => {
 test("a download resolving after a query change shows no stale message", async () => {
   // Hold the read open so it resolves only after the user has moved on.
   let resolveRead: ((value: BlobBytes | null) => void) | null = null;
-  const blobStore = createBlobStore({
+  const blobStore = createTestBlobStore({
     readBytes: () =>
       new Promise<BlobBytes | null>((resolve) => {
         resolveRead = resolve;
@@ -223,7 +152,6 @@ test("right-click opens the menu without bubbling to the pane menu", async () =>
   // The blob browser renders inside a Pane whose own onContextMenu opens the
   // desktop menu; the row right-click must stop there so both do not appear.
   let ancestorContextMenus = 0;
-  const rows = createBlobRows();
   const view = render(
     // Mirrors the real Pane: a role="application" section that opens the desktop
     // menu on right-click.
@@ -234,16 +162,7 @@ test("right-click opens the menu without bubbling to the pane menu", async () =>
       }}
       role="application"
     >
-      <ExplorerBlobBrowserPanel
-        blobStore={createBlobStore()}
-        loadBlobInfo={async () => ({ rows, totalCount: rows.length })}
-        nodes={[]}
-        online={true}
-        onCancelBlobPick={() => undefined}
-        openDocumentInfoRoute={() => undefined}
-        route={{ blobId: null, storageKey: null }}
-        selectDocumentProjection={() => undefined}
-      />
+      {createBlobBrowserElement({ rows: createSequentialBlobRows(2) })}
     </section>,
   );
 
@@ -255,30 +174,26 @@ test("right-click opens the menu without bubbling to the pane menu", async () =>
 
 test("blob detail previews audio and video with shared playback controls", async () => {
   const rows = [
-    createBlobRow({
+    createTestBlobRow({
       blobId: "blob-audio",
       mimeType: "audio/mpeg",
       name: "voice.mp3",
       storageKey: "storage-audio",
     }),
-    createBlobRow({
+    createTestBlobRow({
       blobId: "blob-video",
       mimeType: "video/mp4",
       name: "clip.mp4",
       storageKey: "storage-video",
     }),
   ];
-  const blobStore = createBlobStore({
+  const blobStore = createTestBlobStore({
     readBytes: async () => new Uint8Array([1, 2, 3]) as BlobBytes,
   });
   const audioView = renderBlobBrowserPanel({
     blobStore,
     rows,
-    route: {
-      blobId: "blob-audio",
-      storageKey: null,
-      view: "blob-browser",
-    },
+    route: { blobId: "blob-audio", storageKey: null },
   });
 
   const audio = (await audioView.findByLabelText(
@@ -292,11 +207,7 @@ test("blob detail previews audio and video with shared playback controls", async
   const videoView = renderBlobBrowserPanel({
     blobStore,
     rows,
-    route: {
-      blobId: "blob-video",
-      storageKey: null,
-      view: "blob-browser",
-    },
+    route: { blobId: "blob-video", storageKey: null },
   });
   const video = (await videoView.findByLabelText(
     "clip.mp4",
@@ -313,9 +224,8 @@ test("blob detail previews audio and video with shared playback controls", async
 
 test("blob detail renders the preview above the metadata", async () => {
   const view = renderBlobBrowserPanel({
-    blobStore: createBlobStore(),
-    rows: createBlobRows(),
-    route: { blobId: "blob-1", storageKey: null, view: "blob-browser" },
+    rows: createSequentialBlobRows(2),
+    route: { blobId: "blob-1", storageKey: null },
   });
 
   const preview = await view.findByText("Preview");
@@ -336,9 +246,8 @@ test("blob detail renders the preview above the metadata", async () => {
 test("image rows show a thumbnail while other rows show a file icon", async () => {
   const bytes = new Uint8Array([1, 2, 3]) as BlobBytes;
   const view = renderBlobBrowserPanel({
-    blobStore: createBlobStore({ readBytes: async () => bytes }),
-    rows: createBlobRows(),
-    route: { blobId: null, storageKey: null, view: "blob-browser" },
+    blobStore: createTestBlobStore({ readBytes: async () => bytes }),
+    rows: createSequentialBlobRows(2),
   });
 
   // blob-2 is image/png: its bytes load into an inline <img> thumbnail.
@@ -355,25 +264,21 @@ test("image rows show a thumbnail while other rows show a file icon", async () =
 
 test("large blobs skip automatic preview and thumbnail reads", async () => {
   const readKeys: string[] = [];
-  const largeImage = createBlobRow({
+  const largeImage = createTestBlobRow({
     blobId: "blob-large",
     byteLength: 5 * 1024 * 1024 + 1,
     mimeType: "image/png",
     storageKey: "storage-large",
   });
   const view = renderBlobBrowserPanel({
-    blobStore: createBlobStore({
+    blobStore: createTestBlobStore({
       readBytes: async (storageKey) => {
         readKeys.push(storageKey);
         return new Uint8Array([1, 2, 3]) as BlobBytes;
       },
     }),
     rows: [largeImage],
-    route: {
-      blobId: largeImage.blobId,
-      storageKey: null,
-      view: "blob-browser",
-    },
+    route: { blobId: largeImage.blobId, storageKey: null },
   });
 
   await view.findByText("No inline preview for this blob.");
@@ -382,7 +287,7 @@ test("large blobs skip automatic preview and thumbnail reads", async () => {
 });
 
 test("the blob id is hidden from the row but stays the button's label", async () => {
-  const view = renderBrowsePanel(createBlobStore());
+  const view = renderBrowsePanel(createTestBlobStore());
 
   // The compact id text is gone from the cell, but the row action button keeps
   // the full id as its accessible name (and cell tooltip).
@@ -390,30 +295,12 @@ test("the blob id is hidden from the row but stays the button's label", async ()
   expect(button.textContent).toBe("");
 });
 
-const PICK_TARGET: BlobPickTarget = {
-  containerId: "container-1",
-  localId: "local-document-1",
-  slotAccept: "image",
-  slotId: "front-image",
-  slotLabel: "Front Image",
-};
-
 test("pick mode does not offer a row download context menu", async () => {
-  const rows = createBlobRows();
-  const view = render(
-    <ExplorerBlobBrowserPanel
-      blobStore={createBlobStore()}
-      loadBlobInfo={async () => ({ rows, totalCount: rows.length })}
-      nodes={[]}
-      online={true}
-      onCancelBlobPick={() => undefined}
-      onPickBlob={() => undefined}
-      openDocumentInfoRoute={() => undefined}
-      pickTarget={PICK_TARGET}
-      route={{ blobId: null, storageKey: null }}
-      selectDocumentProjection={() => undefined}
-    />,
-  );
+  const view = renderBlobBrowserPanel({
+    onPickBlob: () => undefined,
+    pickTarget: DEFAULT_BLOB_PICK_TARGET,
+    rows: createSequentialBlobRows(2),
+  });
 
   await openRowContextMenu(view, "blob-2");
   expect(view.queryByText("Download")).toBeNull();

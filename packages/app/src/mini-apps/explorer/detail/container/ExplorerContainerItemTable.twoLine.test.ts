@@ -4,13 +4,16 @@ import {
   type ContainerItemSort,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
-import { cleanup, fireEvent, type render } from "@testing-library/react";
+import { cleanup, fireEvent, type RenderResult } from "@testing-library/react";
 import {
   type ExplorerContainerItemTableProps,
   noteRow,
   renderContainerItemTable,
 } from "../../../../../test/helpers/explorer/containerItemTableFixtures";
+import {
+  mockExplorerLayout,
+  restoreAllLifo,
+} from "../../../../../test/helpers/explorer/layoutMockFixtures";
 import { EXPLORER_LABELS } from "../../labels";
 
 /**
@@ -20,55 +23,17 @@ import { EXPLORER_LABELS } from "../../labels";
  * frame's CSS variable all agree on is asserted here, because a mismatch shows
  * up as blank bands while scrolling rather than as a visibly broken row.
  */
-const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.window ?? {},
-  "matchMedia",
-);
+const restorers: Array<() => void> = [];
 
 afterEach(() => {
   cleanup();
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  document.documentElement.removeAttribute("data-navigation-mode");
-
-  if (originalMatchMediaDescriptor) {
-    Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
-    return;
-  }
-
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: undefined,
-  });
+  restoreAllLifo(restorers);
 });
 
-function mockLayout(params: {
-  navigationMode: "routed" | "windowed";
-  tier: "mobile" | "tablet";
-}) {
-  document.documentElement.setAttribute(
-    "data-navigation-mode",
-    params.navigationMode,
-  );
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: (query: string) => ({
-      addEventListener: () => undefined,
-      addListener: () => undefined,
-      dispatchEvent: () => false,
-      matches: query === ROUTED_TABLET_QUERY && params.tier === "tablet",
-      media: query,
-      onchange: null,
-      removeEventListener: () => undefined,
-      removeListener: () => undefined,
-    }),
-  });
-}
-
 function mockPhoneLayout() {
-  mockLayout({ navigationMode: "routed", tier: "mobile" });
+  restorers.push(
+    mockExplorerLayout({ navigationMode: "routed", tablet: false }),
+  );
 }
 
 const archiveRow: ContainerItemRow = {
@@ -103,7 +68,7 @@ function renderFoldedItemTable(
   });
 }
 
-function getItemTableFrame(view: ReturnType<typeof render>): HTMLElement {
+function getItemTableFrame(view: RenderResult): HTMLElement {
   const frame = view.container.querySelector(".explorer-item-table-wrap");
   if (!(frame instanceof HTMLElement)) {
     throw new Error("Expected the explorer item table frame.");
@@ -407,7 +372,9 @@ test("unfolded container item table keeps its wide columns and pitch", () => {
   // The detail pane decides the fold; the table renders what it is handed. Its
   // half of the contract is that an unfolded render keeps every data column and
   // the pitch it was given.
-  mockLayout({ navigationMode: "routed", tier: "tablet" });
+  restorers.push(
+    mockExplorerLayout({ navigationMode: "routed", tablet: true }),
+  );
   const view = renderContainerItemTable({
     rowHeight: 44,
     rows: [archiveRow],

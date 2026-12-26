@@ -1,66 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
-import type {
-  OrganizationBillingView,
-  SyncSubscriptionOption,
-} from "@tearleads/client-sdk";
+import type { SyncSubscriptionOption } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  createBillingViewFixture as billingView,
+  createBillingViewProps,
+} from "../../../../test/helpers/org-manager/billingFixtures";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { allowsNativePurchase } from "./BillingPanel";
 import { BillingView, type BillingViewProps } from "./BillingView";
 import { BILLING_STATUS_COPY } from "./checkoutCopy";
 
 afterEach(() => cleanup());
-
-function billingView(
-  overrides: Partial<OrganizationBillingView>,
-): OrganizationBillingView {
-  return {
-    status: "local",
-    canSync: false,
-    isLocal: true,
-    isTrialing: false,
-    isActive: false,
-    trialDaysRemaining: null,
-    trialEndsAtMs: null,
-    currentPeriodStartsAtMs: null,
-    currentPeriodEndsAtMs: null,
-    seatCount: 0,
-    assignedSeatCount: 0,
-    currentUserHasSyncSeat: false,
-    syncSeatUnavailable: false,
-    pendingSeatCount: null,
-    canCancelDirectly: false,
-    subscriptionSource: null,
-    needsAttention: false,
-    ...overrides,
-  };
-}
-
-function props(overrides: Partial<BillingViewProps>): BillingViewProps {
-  return {
-    view: billingView({}),
-    loading: false,
-    error: null,
-    isOrgAdmin: true,
-    purchaseAvailable: false,
-    restoreAvailable: false,
-    canSubscribe: false,
-    minimumSeatCount: 1,
-    options: [],
-    managementUrl: null,
-    busy: null,
-    activationPending: false,
-    actionError: null,
-    actionErrorIsOptionsError: false,
-    optionsRetryAvailable: false,
-    onManageSubscription: () => undefined,
-    onStartTrial: () => undefined,
-    onSubscribe: () => undefined,
-    onRestore: () => undefined,
-    onRetryOptions: () => undefined,
-    ...overrides,
-  };
-}
 
 const OPTION: SyncSubscriptionOption = {
   tierId: "solo",
@@ -82,32 +32,32 @@ const TEAM_OPTION: SyncSubscriptionOption = {
   priceLabel: "$9.99",
 };
 
+function renderBillingView(overrides: Partial<BillingViewProps> = {}) {
+  return render(<BillingView {...createBillingViewProps(overrides)} />);
+}
+
+function disabledBillingView() {
+  return billingView({ status: "disabled", isLocal: false });
+}
+
 test("shows a loading hint before billing resolves", () => {
-  const view = render(
-    <BillingView {...props({ view: null, loading: true })} />,
-  );
+  const view = renderBillingView({ view: null, loading: true });
   expect(view.getByText(ORG_MANAGER_LABELS.loadingBilling)).toBeDefined();
 });
 
 test("shows an unavailable hint when billing failed to load", () => {
-  const view = render(
-    <BillingView {...props({ view: null, loading: false })} />,
-  );
+  const view = renderBillingView({ view: null, loading: false });
   expect(view.getByText(ORG_MANAGER_LABELS.billingUnavailable)).toBeDefined();
 });
 
 test("an admin can start the free trial from a local organization", () => {
   let started = 0;
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "local" }),
-        onStartTrial: () => {
-          started += 1;
-        },
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: billingView({ status: "local" }),
+    onStartTrial: () => {
+      started += 1;
+    },
+  });
   expect(view.getByText(ORG_MANAGER_LABELS.billingSyncOff)).toBeDefined();
   fireEvent.click(
     view.getByRole("button", { name: ORG_MANAGER_LABELS.billingStartTrial }),
@@ -116,19 +66,15 @@ test("an admin can start the free trial from a local organization", () => {
 });
 
 test("a trialing organization shows the days remaining and can sync", () => {
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({
-          status: "trialing",
-          canSync: true,
-          isLocal: false,
-          isTrialing: true,
-          trialDaysRemaining: 3,
-        }),
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: billingView({
+      status: "trialing",
+      canSync: true,
+      isLocal: false,
+      isTrialing: true,
+      trialDaysRemaining: 3,
+    }),
+  });
   expect(view.getByText(ORG_MANAGER_LABELS.billingSyncOn)).toBeDefined();
   expect(view.getByText("3 days left")).toBeDefined();
   // No trial button once the trial is already running.
@@ -138,7 +84,7 @@ test("a trialing organization shows the days remaining and can sync", () => {
 });
 
 test("non-admins see a read-only notice and no actions", () => {
-  const view = render(<BillingView {...props({ isOrgAdmin: false })} />);
+  const view = renderBillingView({ isOrgAdmin: false });
   expect(view.getByText(ORG_MANAGER_LABELS.billingAdminOnly)).toBeDefined();
   expect(
     view.queryByRole("button", { name: ORG_MANAGER_LABELS.billingStartTrial }),
@@ -147,17 +93,13 @@ test("non-admins see a read-only notice and no actions", () => {
 
 test("subscribe options invoke onSubscribe with the chosen package", () => {
   const chosen: string[] = [];
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "disabled", isLocal: false }),
-        purchaseAvailable: true,
-        canSubscribe: true,
-        options: [OPTION],
-        onSubscribe: (option) => chosen.push(option.packageId),
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: disabledBillingView(),
+    purchaseAvailable: true,
+    canSubscribe: true,
+    options: [OPTION],
+    onSubscribe: (option) => chosen.push(option.packageId),
+  });
   fireEvent.click(
     view.getByRole("button", { name: ORG_MANAGER_LABELS.billingSubscribe }),
   );
@@ -165,51 +107,39 @@ test("subscribe options invoke onSubscribe with the chosen package", () => {
 });
 
 test("native purchase options exclude tiers below the active roster", () => {
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "trialing", isLocal: false }),
-        purchaseAvailable: true,
-        canSubscribe: true,
-        minimumSeatCount: 2,
-        options: [OPTION, TEAM_OPTION],
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: billingView({ status: "trialing", isLocal: false }),
+    purchaseAvailable: true,
+    canSubscribe: true,
+    minimumSeatCount: 2,
+    options: [OPTION, TEAM_OPTION],
+  });
 
   expect(view.queryByText(OPTION.title)).toBeNull();
   expect(view.getByText(TEAM_OPTION.title)).toBeDefined();
 });
 
 test("native options wait for the authoritative roster count", () => {
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "trialing", isLocal: false }),
-        purchaseAvailable: true,
-        canSubscribe: true,
-        minimumSeatCount: null,
-        options: [OPTION],
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: billingView({ status: "trialing", isLocal: false }),
+    purchaseAvailable: true,
+    canSubscribe: true,
+    minimumSeatCount: null,
+    options: [OPTION],
+  });
 
   expect(view.getByText(ORG_MANAGER_LABELS.loadingBilling)).toBeDefined();
   expect(view.queryByText(ORG_MANAGER_LABELS.billingNoOptions)).toBeNull();
 });
 
 test("subscription actions use the standard button styling", () => {
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "disabled", isLocal: false }),
-        purchaseAvailable: true,
-        canSubscribe: true,
-        options: [OPTION],
-        managementUrl: "https://billing.example/manage",
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: disabledBillingView(),
+    purchaseAvailable: true,
+    canSubscribe: true,
+    options: [OPTION],
+    managementUrl: "https://billing.example/manage",
+  });
 
   for (const button of view.getAllByRole("button")) {
     expect(button.classList.contains("mini-app-button")).toBe(true);
@@ -218,29 +148,21 @@ test("subscription actions use the standard button styling", () => {
 });
 
 test("platforms without purchases show the unavailable-purchases hint", () => {
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "disabled", isLocal: false }),
-        purchaseAvailable: false,
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: disabledBillingView(),
+    purchaseAvailable: false,
+  });
   expect(
     view.getByText(ORG_MANAGER_LABELS.billingPurchaseUnavailable),
   ).toBeDefined();
 });
 
 test("native checkout directs custom organizations to the web", () => {
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "disabled", isLocal: false }),
-        nativePurchaseRestricted: true,
-        purchaseAvailable: false,
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: disabledBillingView(),
+    nativePurchaseRestricted: true,
+    purchaseAvailable: false,
+  });
   expect(
     view.getByText(ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly),
   ).toBeDefined();
@@ -253,15 +175,11 @@ test("the direct-checkout path shows no subscribe list and no unavailable hint",
   // `purchaseAvailable` is off (the container hides the RC list where the card
   // checkout is the path), but a purchase path DOES exist — the checkout mounts
   // below this view — so the "unavailable" hint must stay hidden.
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "disabled", isLocal: false }),
-        purchaseAvailable: false,
-        directCheckoutAvailable: true,
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: disabledBillingView(),
+    purchaseAvailable: false,
+    directCheckoutAvailable: true,
+  });
   expect(
     view.queryByText(ORG_MANAGER_LABELS.billingPurchaseUnavailable),
   ).toBeNull();
@@ -270,19 +188,11 @@ test("the direct-checkout path shows no subscribe list and no unavailable hint",
 
 test("subscription management delegates to the platform override", () => {
   const managed: string[] = [];
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({
-          status: "active",
-          isLocal: false,
-          isActive: true,
-        }),
-        managementUrl: "https://apps.apple.com/account/subscriptions",
-        onManageSubscription: (url) => managed.push(url),
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: billingView({ status: "active", isLocal: false, isActive: true }),
+    managementUrl: "https://apps.apple.com/account/subscriptions",
+    onManageSubscription: (url) => managed.push(url),
+  });
 
   fireEvent.click(
     view.getByRole("button", {
@@ -294,14 +204,10 @@ test("subscription management delegates to the platform override", () => {
 });
 
 test("no manage button renders without a management URL", () => {
-  const view = render(
-    <BillingView
-      {...props({
-        view: billingView({ status: "active", isLocal: false, isActive: true }),
-        managementUrl: null,
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    view: billingView({ status: "active", isLocal: false, isActive: true }),
+    managementUrl: null,
+  });
   expect(
     view.queryByRole("button", {
       name: ORG_MANAGER_LABELS.billingManageSubscription,
@@ -337,18 +243,14 @@ test.each(["deleting", "purged"] as const)(
 
 test("shows error message and retry button when initial billing load failed", () => {
   let retries = 0;
-  const view = render(
-    <BillingView
-      {...props({
-        error: "Failed to load organization billing.",
-        loading: false,
-        onRetryBilling: () => {
-          retries += 1;
-        },
-        view: null,
-      })}
-    />,
-  );
+  const view = renderBillingView({
+    error: "Failed to load organization billing.",
+    loading: false,
+    onRetryBilling: () => {
+      retries += 1;
+    },
+    view: null,
+  });
   expect(view.getByText("Failed to load organization billing.")).toBeDefined();
   fireEvent.click(
     view.getByRole("button", { name: BILLING_STATUS_COPY.retryLoad }),
@@ -364,14 +266,10 @@ test.each([
 ] as const)(
   "renders accurate non-sync copy for %s billing status",
   (status, expectedLabel, hidesPurchaseUnavailable) => {
-    const view = render(
-      <BillingView
-        {...props({
-          purchaseAvailable: false,
-          view: billingView({ canSync: false, isLocal: false, status }),
-        })}
-      />,
-    );
+    const view = renderBillingView({
+      purchaseAvailable: false,
+      view: billingView({ canSync: false, isLocal: false, status }),
+    });
     expect(view.getByText(expectedLabel)).toBeDefined();
     expect(view.queryByText(ORG_MANAGER_LABELS.billingSyncOff)).toBeNull();
     if (hidesPurchaseUnavailable) {

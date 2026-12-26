@@ -1,6 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { act, renderHook, waitFor } from "@testing-library/react";
-import type { PropsWithChildren } from "react";
+import { act, waitFor } from "@testing-library/react";
 import {
   capabilityWith,
   createCapturingDiagnostics,
@@ -9,12 +8,11 @@ import {
   restoreDirectCheckoutSpies,
   stubTearleads,
 } from "../../../../test/helpers/directCheckoutTestKit";
-import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
-import { DirectCheckoutProvider } from "../../../providers/direct-checkout/DirectCheckoutProvider";
-import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
-import { LogProvider } from "../../../providers/logging/LogProvider";
+import {
+  openCollectingCheckout,
+  openControlledDirectCheckout,
+} from "../../../../test/helpers/org-manager/directCheckoutHarness";
 import { CHECKOUT_LABELS } from "./checkoutCopy";
-import { useDirectCheckoutFlow } from "./useDirectCheckout";
 
 afterEach(restoreDirectCheckoutSpies);
 
@@ -29,14 +27,8 @@ test("loads the purchasable option when the platform supports checkout", async (
 });
 
 test("begin mounts into the panel's host and tracks the form's email", async () => {
-  stubTearleads();
-  const { capability, mounted } = capabilityWith({});
-  const { result, host } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
+  const { host, mounted, result } = await openCollectingCheckout();
 
-  await act(async () => result.current.begin(OPTION));
-
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
   expect(mounted[0]?.host).toBe(host);
   expect(result.current.billingEmailComplete).toBe(false);
 
@@ -48,12 +40,7 @@ test("begin mounts into the panel's host and tracks the form's email", async () 
 });
 
 test("an abandoned element's email event cannot unlock Pay", async () => {
-  stubTearleads();
-  const { capability, mounted } = capabilityWith({});
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
+  const { mounted, result } = await openCollectingCheckout();
   act(() => result.current.cancel());
 
   await act(async () => result.current.begin(OPTION));
@@ -64,17 +51,14 @@ test("an abandoned element's email event cannot unlock Pay", async () => {
 });
 
 test("a declined card keeps the element mounted so it can be corrected", async () => {
-  stubTearleads();
   const unmount = mock(() => undefined);
-  const { capability } = capabilityWith({
-    confirm: () =>
-      Promise.resolve({ kind: "declined", message: "Card declined." }),
-    unmount,
+  const { result } = await openCollectingCheckout({
+    session: {
+      confirm: () =>
+        Promise.resolve({ kind: "declined", message: "Card declined." }),
+      unmount,
+    },
   });
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   await act(async () => result.current.confirm());
 
@@ -84,17 +68,15 @@ test("a declined card keeps the element mounted so it can be corrected", async (
 });
 
 test("a successful payment tears down and hands off to activation", async () => {
-  stubTearleads();
   const unmount = mock(() => undefined);
   const onActivated = mock(() => undefined);
-  const { capability } = capabilityWith({
-    confirm: () => Promise.resolve({ kind: "succeeded" }),
-    unmount,
+  const { result } = await openCollectingCheckout({
+    onPaid: onActivated,
+    session: {
+      confirm: () => Promise.resolve({ kind: "succeeded" }),
+      unmount,
+    },
   });
-  const { result } = renderFlow(capability, onActivated);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   await act(async () => result.current.confirm());
 
@@ -108,13 +90,8 @@ test("a successful payment tears down and hands off to activation", async () => 
 });
 
 test("cancel unmounts the element and returns to idle", async () => {
-  stubTearleads();
   const unmount = mock(() => undefined);
-  const { capability } = capabilityWith({ unmount });
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
+  const { result } = await openCollectingCheckout({ session: { unmount } });
 
   act(() => result.current.cancel());
 
@@ -124,13 +101,10 @@ test("cancel unmounts the element and returns to idle", async () => {
 });
 
 test("unmounting the panel tears the element down", async () => {
-  stubTearleads();
   const unmount = mock(() => undefined);
-  const { capability } = capabilityWith({ unmount });
-  const { result, unmount: unmountHook } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
+  const { unmount: unmountHook } = await openCollectingCheckout({
+    session: { unmount },
+  });
 
   unmountHook();
 
@@ -157,13 +131,7 @@ test("a form that cannot mount surfaces an error and stays idle", async () => {
 });
 
 test("the form opens for the offer, and only Pay starts the subscription", async () => {
-  const organizations = stubTearleads();
-  const { capability, mounted } = capabilityWith({});
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
+  const { mounted, organizations, result } = await openCollectingCheckout();
   expect(mounted[0]?.price).toEqual({ amount: 99, currency: "usd" });
   expect(organizations.createStripeCheckout).not.toHaveBeenCalled();
 
@@ -180,27 +148,25 @@ test("a Pay for a plan no longer offered closes the form and offers the current 
   const team = { ...OPTION, priceId: "price_team_5", unitAmount: 1000 };
   const reloaded = Promise.withResolvers<{ options: (typeof OPTION)[] }>();
   let loads = 0;
-  const organizations = stubTearleads({
-    createStripeCheckout: () =>
-      Promise.reject(
-        Object.assign(new Error("plan unavailable"), {
-          code: "billing_checkout_plan_unavailable",
-        }),
-      ),
-    loadStripeCheckoutOptions: () => {
-      loads += 1;
-      return loads === 1
-        ? Promise.resolve({ options: [OPTION] })
-        : reloaded.promise;
-    },
-  });
   const unmount = mock(() => undefined);
-  const { capability, mounted } = capabilityWith({ unmount });
-  const { captured, diagnostics } = createCapturingDiagnostics();
-  const { result } = renderFlow(capability, undefined, "org-1", diagnostics);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
+  const { captured, mounted, organizations, result } =
+    await openCollectingCheckout({
+      session: { unmount },
+      tearleads: {
+        createStripeCheckout: () =>
+          Promise.reject(
+            Object.assign(new Error("plan unavailable"), {
+              code: "billing_checkout_plan_unavailable",
+            }),
+          ),
+        loadStripeCheckoutOptions: () => {
+          loads += 1;
+          return loads === 1
+            ? Promise.resolve({ options: [OPTION] })
+            : reloaded.promise;
+        },
+      },
+    });
 
   await act(async () => result.current.confirm());
 
@@ -227,15 +193,13 @@ test("a Pay for a plan no longer offered closes the form and offers the current 
 
 test("switching plans re-prices the open form, and Pay starts the new plan", async () => {
   const team = { ...OPTION, priceId: "price_team_5", unitAmount: 1000 };
-  const organizations = stubTearleads({
-    loadStripeCheckoutOptions: () =>
-      Promise.resolve({ options: [OPTION, team] }),
+  const { organizations, prices, result } = await openCollectingCheckout({
+    expectedOptions: [OPTION, team],
+    tearleads: {
+      loadStripeCheckoutOptions: () =>
+        Promise.resolve({ options: [OPTION, team] }),
+    },
   });
-  const { capability, prices } = capabilityWith({});
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION, team]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   act(() => result.current.changePlan(team));
 
@@ -250,18 +214,14 @@ test("switching plans re-prices the open form, and Pay starts the new plan", asy
 });
 
 test("a thrown confirm keeps the element mounted and is reported", async () => {
-  stubTearleads();
   const failure = new Error("network dropped");
   const unmount = mock(() => undefined);
-  const { capability } = capabilityWith({
-    confirm: () => Promise.reject(failure),
-    unmount,
+  const { captured, result } = await openCollectingCheckout({
+    session: {
+      confirm: () => Promise.reject(failure),
+      unmount,
+    },
   });
-  const { captured, diagnostics } = createCapturingDiagnostics();
-  const { result } = renderFlow(capability, undefined, "org-1", diagnostics);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   await act(async () => result.current.confirm());
 
@@ -272,15 +232,11 @@ test("a thrown confirm keeps the element mounted and is reported", async () => {
 });
 
 test("a paid checkout marks activation pending rather than a lone refresh", async () => {
-  stubTearleads();
   const onPaid = mock(() => undefined);
-  const { capability } = capabilityWith({
-    confirm: () => Promise.resolve({ kind: "succeeded" }),
+  const { result } = await openCollectingCheckout({
+    onPaid,
+    session: { confirm: () => Promise.resolve({ kind: "succeeded" }) },
   });
-  const { result } = renderFlow(capability, onPaid);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   await act(async () => result.current.confirm());
 
@@ -290,37 +246,17 @@ test("a paid checkout marks activation pending rather than a lone refresh", asyn
 });
 
 test("switching organizations tears down an in-flight checkout", async () => {
-  stubTearleads();
   const unmount = mock(() => undefined);
-  const { capability } = capabilityWith({ unmount });
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost",
-    createDirectCheckout: () => capability,
-    wsUrl: "ws://localhost",
-  });
-  const wrapper = ({ children }: PropsWithChildren) => (
-    <AppHostConfigProvider value={hostConfig}>
-      <LogProvider>
-        <DirectCheckoutProvider>{children}</DirectCheckoutProvider>
-      </LogProvider>
-    </AppHostConfigProvider>
+  const { rerender, result } = await openControlledDirectCheckout(
+    { organizationId: "org-1" },
+    ({ organizationId }) => ({
+      canSubscribe: true,
+      enabled: true,
+      organizationId,
+      onPaid: () => undefined,
+    }),
+    { unmount },
   );
-  const { result, rerender } = renderHook(
-    ({ organizationId }: { organizationId: string }) =>
-      useDirectCheckoutFlow({
-        canSubscribe: true,
-        enabled: true,
-        organizationId,
-        onPaid: () => undefined,
-      }),
-    { wrapper, initialProps: { organizationId: "org-1" } },
-  );
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  result.current.hostRef.current = host;
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   rerender({ organizationId: "org-2" });
 
@@ -331,37 +267,17 @@ test("switching organizations tears down an in-flight checkout", async () => {
 });
 
 test("disabling the checkout mid-flow tears the element down", async () => {
-  stubTearleads();
   const unmount = mock(() => undefined);
-  const { capability } = capabilityWith({ unmount });
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost",
-    createDirectCheckout: () => capability,
-    wsUrl: "ws://localhost",
-  });
-  const wrapper = ({ children }: PropsWithChildren) => (
-    <AppHostConfigProvider value={hostConfig}>
-      <LogProvider>
-        <DirectCheckoutProvider>{children}</DirectCheckoutProvider>
-      </LogProvider>
-    </AppHostConfigProvider>
+  const { rerender, result } = await openControlledDirectCheckout(
+    { enabled: true },
+    ({ enabled }) => ({
+      canSubscribe: true,
+      enabled,
+      organizationId: "org-1",
+      onPaid: () => undefined,
+    }),
+    { unmount },
   );
-  const { result, rerender } = renderHook(
-    ({ enabled }: { enabled: boolean }) =>
-      useDirectCheckoutFlow({
-        canSubscribe: true,
-        enabled,
-        organizationId: "org-1",
-        onPaid: () => undefined,
-      }),
-    { wrapper, initialProps: { enabled: true } },
-  );
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  result.current.hostRef.current = host;
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   // e.g. another admin's purchase lands and the org starts syncing: the panel
   // stops rendering the checkout, so its host would vanish under a live

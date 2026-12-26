@@ -7,8 +7,8 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createElement } from "react";
 import {
   createSnapshot,
+  lane,
   stubPhoneMatchMedia,
-  updatedAt,
 } from "../../../../../test/helpers/explorer/syncPanelFixtures";
 import {
   ExplorerSyncLanesPanelView,
@@ -24,40 +24,27 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
-function createLaneSnapshot(
-  overrides: Partial<SyncLaneSnapshot>,
+function docLane(
+  id: string,
+  overrides: Partial<SyncLaneSnapshot> = {},
 ): SyncLaneSnapshot {
-  return {
-    blobStorageKey: null,
-    errorCount: 0,
-    key: "container-contents",
-    label: "Container contents",
-    lastAction: "registered",
-    lastActionAt: updatedAt,
-    lastCompletedAt: null,
-    lastError: null,
-    lastFailedAt: null,
-    lastRequestedAt: null,
-    lastStartedAt: null,
-    phase: "structural",
-    progress: null,
-    registrationIndex: 0,
-    requestCount: 0,
-    requested: false,
-    runAbandoned: false,
-    runCount: 0,
-    runDurations: null,
-    running: false,
-    status: "idle",
+  return lane({
+    key: `documents:${id}`,
+    label: `Document ${id}`,
+    phase: "document",
     ...overrides,
-  };
+  });
 }
 
 function renderSyncLanesPanel(input: {
   onOpenLaneDetail?: ((laneKey: string) => void) | undefined;
+  phone?: boolean;
   selectedLaneKey?: string | null | undefined;
   snapshot: DomainSyncSnapshot;
 }) {
+  if (input.phone) {
+    restorePhoneMatchMedia = stubPhoneMatchMedia();
+  }
   return render(
     createElement(ExplorerSyncLanesPanelView, {
       onOpenLaneDetail: input.onOpenLaneDetail ?? (() => undefined),
@@ -67,33 +54,18 @@ function renderSyncLanesPanel(input: {
   );
 }
 
-function renderSyncLanesPanelOnPhone(input: {
-  onOpenLaneDetail?: ((laneKey: string) => void) | undefined;
-  snapshot: DomainSyncSnapshot;
-}) {
-  restorePhoneMatchMedia = stubPhoneMatchMedia();
-  return renderSyncLanesPanel(input);
-}
-
 test("ExplorerSyncLanesPanelView renders lane status, progress, and counts", () => {
   const snapshot = createSnapshot([
-    createLaneSnapshot({
-      key: "documents:local-1",
-      label: "Document local-1",
+    docLane("local-1", {
       lastAction: "started",
-      phase: "document",
       requestCount: 1,
       runCount: 1,
-      running: true,
       status: "running",
     }),
-    createLaneSnapshot({
+    docLane("local-2", {
       errorCount: 1,
-      key: "documents:local-2",
-      label: "Document local-2",
       lastAction: "failed",
       lastError: "boom",
-      phase: "document",
       requestCount: 2,
       runCount: 2,
       status: "error",
@@ -123,47 +95,38 @@ test("ExplorerSyncLanesPanelView renders lane status, progress, and counts", () 
   ).toBe("65");
 });
 
-test("ExplorerSyncLanesPanelView opens lane details from the responsive list", () => {
-  const snapshot = createSnapshot([
-    createLaneSnapshot({
-      key: "documents:local-1",
-      label: "Document local-1",
-      phase: "document",
-    }),
-  ]);
-  const openedLaneKeys: string[] = [];
+test.each([
+  ["responsive", false],
+  ["compact", true],
+] as const)(
+  "ExplorerSyncLanesPanelView opens lane details from the %s list",
+  (_label, phone) => {
+    const openedLaneKeys: string[] = [];
+    const view = renderSyncLanesPanel({
+      onOpenLaneDetail: (laneKey) => openedLaneKeys.push(laneKey),
+      phone,
+      snapshot: createSnapshot([docLane("local-1")]),
+    });
 
-  const view = renderSyncLanesPanel({
-    onOpenLaneDetail: (laneKey) => {
-      openedLaneKeys.push(laneKey);
-    },
-    snapshot,
-  });
+    fireEvent.click(
+      view.getByRole("button", { name: "Open lane detail: Document local-1" }),
+    );
 
-  fireEvent.click(
-    view.getByRole("button", {
-      name: "Open lane detail: Document local-1",
-    }),
-  );
-
-  expect(openedLaneKeys).toEqual(["documents:local-1"]);
-});
+    expect(openedLaneKeys).toEqual(["documents:local-1"]);
+  },
+);
 
 test("ExplorerSyncLanesPanelView trims the list to lane and status on phones", () => {
   const snapshot = createSnapshot([
-    createLaneSnapshot({
-      key: "documents:local-1",
-      label: "Document local-1",
+    docLane("local-1", {
       lastAction: "started",
-      phase: "document",
       requestCount: 1,
       runCount: 1,
-      running: true,
       status: "running",
     }),
   ]);
 
-  const view = renderSyncLanesPanelOnPhone({ snapshot });
+  const view = renderSyncLanesPanel({ phone: true, snapshot });
 
   const headerCells = Array.from(view.container.querySelectorAll("thead th"));
   expect(headerCells.map((cell) => cell.textContent)).toEqual([
@@ -183,48 +146,12 @@ test("ExplorerSyncLanesPanelView trims the list to lane and status on phones", (
   expect(table.style.minWidth).toBe("");
 });
 
-test("ExplorerSyncLanesPanelView opens lane details from the compact list", () => {
-  const snapshot = createSnapshot([
-    createLaneSnapshot({
-      key: "documents:local-1",
-      label: "Document local-1",
-      phase: "document",
-    }),
-  ]);
-  const openedLaneKeys: string[] = [];
-
-  const view = renderSyncLanesPanelOnPhone({
-    onOpenLaneDetail: (laneKey) => {
-      openedLaneKeys.push(laneKey);
-    },
-    snapshot,
-  });
-
-  fireEvent.click(
-    view.getByRole("button", {
-      name: "Open lane detail: Document local-1",
-    }),
-  );
-
-  expect(openedLaneKeys).toEqual(["documents:local-1"]);
-});
-
 test("ExplorerSyncLanesPanelView opens lane details from a tap on the row body", () => {
-  const snapshot = createSnapshot([
-    createLaneSnapshot({
-      key: "documents:local-1",
-      label: "Document local-1",
-      phase: "document",
-      status: "running",
-    }),
-  ]);
   const openedLaneKeys: string[] = [];
-
-  const view = renderSyncLanesPanelOnPhone({
-    onOpenLaneDetail: (laneKey) => {
-      openedLaneKeys.push(laneKey);
-    },
-    snapshot,
+  const view = renderSyncLanesPanel({
+    onOpenLaneDetail: (laneKey) => openedLaneKeys.push(laneKey),
+    phone: true,
+    snapshot: createSnapshot([docLane("local-1", { status: "running" })]),
   });
 
   // Tapping a non-interactive part of the row (the status cell, outside the lane
@@ -242,16 +169,9 @@ test("ExplorerSyncLanesPanelView opens lane details from a tap on the row body",
 });
 
 test("ExplorerSyncLanesPanelView places the column menu in the rightmost status header", () => {
-  const snapshot = createSnapshot([
-    createLaneSnapshot({
-      key: "documents:local-1",
-      label: "Document local-1",
-      phase: "document",
-      status: "running",
-    }),
-  ]);
-
-  const view = renderSyncLanesPanel({ snapshot });
+  const view = renderSyncLanesPanel({
+    snapshot: createSnapshot([docLane("local-1", { status: "running" })]),
+  });
   const headerCells = Array.from(view.container.querySelectorAll("thead th"));
   const columnsButton = view.getByRole("button", { name: "Columns" });
   const table = view.getByRole("table", { name: "Sync Lanes" }) as HTMLElement;
@@ -272,17 +192,14 @@ test("ExplorerSyncLanesPanelView places the column menu in the rightmost status 
 
 test("ExplorerSyncLanesPanelView renders lane detail metadata", () => {
   const snapshot = createSnapshot([
-    createLaneSnapshot({
+    docLane("local-2", {
       errorCount: 1,
-      key: "documents:local-2",
-      label: "Document local-2",
       lastAction: "failed",
       lastCompletedAt: "2026-06-15T12:02:00.000Z",
       lastError: "boom",
       lastFailedAt: "2026-06-15T12:03:00.000Z",
       lastRequestedAt: "2026-06-15T12:00:30.000Z",
       lastStartedAt: "2026-06-15T12:01:00.000Z",
-      phase: "document",
       registrationIndex: 4,
       requestCount: 2,
       requested: true,
@@ -319,7 +236,7 @@ test("ExplorerSyncLanesPanelView renders lane detail metadata", () => {
 
 function createMultipartUploadSnapshot(): DomainSyncSnapshot {
   return createSnapshot([
-    createLaneSnapshot({
+    lane({
       key: "blob-upload:slot-1",
       label: "Upload report.pdf",
       lastAction: "started",
@@ -331,7 +248,6 @@ function createMultipartUploadSnapshot(): DomainSyncSnapshot {
         partsTotal: 5,
       },
       runCount: 1,
-      running: true,
       status: "running",
     }),
   ]);

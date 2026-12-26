@@ -1,110 +1,66 @@
 import { afterEach, expect, test } from "bun:test";
-import type {
-  OrganizationDirectory,
-  OrganizationDirectoryUser,
-} from "@tearleads/client-sdk";
-import { ROUTED_TABLET_QUERY } from "@tearleads/windowing";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import type { ComponentProps } from "react";
+import {
+  createDirectoryFixture,
+  createRosterUserFixture,
+  createTableLayoutController,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import { compactFingerprint } from "../display";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { DirectoryTable } from "./DirectoryTable";
 
-const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.window ?? {},
-  "matchMedia",
-);
-const originalClientWidthDescriptor = Object.getOwnPropertyDescriptor(
-  globalThis.HTMLElement?.prototype ?? {},
-  "clientWidth",
-);
+const layout = createTableLayoutController();
 
 afterEach(() => {
   cleanup();
-  document.documentElement.removeAttribute("data-navigation-mode");
-  globalThis.localStorage.clear();
-
-  if (originalClientWidthDescriptor) {
-    Object.defineProperty(
-      HTMLElement.prototype,
-      "clientWidth",
-      originalClientWidthDescriptor,
-    );
-  }
-
-  if (originalMatchMediaDescriptor) {
-    Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
-  } else {
-    Reflect.deleteProperty(window, "matchMedia");
-  }
+  layout.restore();
 });
 
-// happy-dom has no layout engine, so every clientWidth is 0 — which the fold
-// predicate reads as "not measured" and ignores. Stand in for the layout the
-// browser would do, which is the only way to exercise the width-driven fold
-// outside Playwright.
-function mockFrameWidth(width: number) {
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-    configurable: true,
-    get: () => width,
-  });
-}
+const rosterUser = createRosterUserFixture();
+const directory = createDirectoryFixture({ users: [rosterUser] });
+const rowActionsLabel = `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${compactFingerprint(rosterUser.userId)}`;
 
-function mockRoutedLayout(tablet = false) {
-  document.documentElement.setAttribute("data-navigation-mode", "routed");
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: (query: string) => ({
-      addEventListener: () => undefined,
-      addListener: () => undefined,
-      dispatchEvent: () => false,
-      matches: query === ROUTED_TABLET_QUERY && tablet,
-      media: query,
-      onchange: null,
-      removeEventListener: () => undefined,
-      removeListener: () => undefined,
-    }),
-  });
-}
-
-const rosterUser: OrganizationDirectoryUser = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  disabledAt: null,
-  disabledByUserId: null,
-  twoFactorRequired: false,
-  encapsulationKeyFingerprint: "encapsulation-fingerprint",
-  isPersonalOrganizationOwner: false,
-  isSelf: false,
-  joinedAt: "2026-05-20T12:00:00.000Z",
-  leaveRequest: null,
-  profileDocumentId: "550e8400-e29b-41d4-a716-446655440001",
-  signingKeyFingerprint: "signing-fingerprint",
-  status: "active",
-  updatedAt: "2026-05-20T12:00:00.000Z",
-  userId: "550e8400-e29b-41d4-a716-446655440000",
-};
-
-const directory: OrganizationDirectory = {
-  currentUser: { isOrgAdmin: true },
-  organizationId: "organization-1",
-  profileDocumentId: null,
-  users: [rosterUser],
-};
-
-test("org manager directory table renders two-line rows on phones", () => {
-  mockRoutedLayout();
-  const view = render(
+function renderTableWithMenu(
+  overrides: Partial<ComponentProps<typeof DirectoryTable>> = {},
+) {
+  return render(
     <DirectoryTable
       directory={directory}
       pending={false}
       openRosterUserContextMenu={() => undefined}
       selectedUserId={null}
       selectUser={() => undefined}
+      {...overrides}
     />,
   );
-  const table = view.getByRole("table", {
-    name: ORG_MANAGER_LABELS.directory,
-  });
+}
+
+function getDirectoryTable(view: ReturnType<typeof render>): HTMLElement {
+  return view.getByRole("table", { name: ORG_MANAGER_LABELS.directory });
+}
+
+function expectFoldedLayout(table: HTMLElement, folded: boolean): void {
+  const lines = table.querySelector(".mini-app-compact-table-lines");
+  if (folded) {
+    expect(lines).not.toBeNull();
+  } else {
+    expect(lines).toBeNull();
+  }
+  const frame = table.parentElement;
+  expect(frame?.classList.contains("mini-app-table-frame--two-line")).toBe(
+    folded,
+  );
+  expect(frame?.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
+    folded ? "56px" : "36px",
+  );
+}
+
+test("org manager directory table renders two-line rows on phones", () => {
+  layout.mockRoutedLayout();
+  const view = renderTableWithMenu();
+  const table = getDirectoryTable(view);
   const headerLines = Array.from(
     table.querySelectorAll("thead .mini-app-compact-table-line"),
   );
@@ -143,79 +99,35 @@ test("org manager directory table renders two-line rows on phones", () => {
   const columnsButton = view.getByRole("button", {
     name: ORG_MANAGER_LABELS.columns,
   });
-  const actionsButton = view.getByRole("button", {
-    name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${compactFingerprint(rosterUser.userId)}`,
-  });
+  const actionsButton = view.getByRole("button", { name: rowActionsLabel });
   expect(table.querySelector("thead")?.contains(columnsButton)).toBe(true);
   expect(table.querySelector("tbody")?.contains(actionsButton)).toBe(true);
-
-  const frame = table.parentElement;
-  expect(frame?.classList.contains("mini-app-table-frame--two-line")).toBe(
-    true,
-  );
-  expect(frame?.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
-    "56px",
-  );
+  expectFoldedLayout(table, true);
 });
 
 test("org manager directory table stays single-line in narrow windowed mode", () => {
-  mockRoutedLayout();
+  layout.mockRoutedLayout();
   document.documentElement.setAttribute("data-navigation-mode", "windowed");
-  const view = render(
-    <DirectoryTable
-      directory={directory}
-      pending={false}
-      openRosterUserContextMenu={() => undefined}
-      selectedUserId={null}
-      selectUser={() => undefined}
-    />,
-  );
-  const table = view.getByRole("table", {
-    name: ORG_MANAGER_LABELS.directory,
-  });
+  const view = renderTableWithMenu();
+  const table = getDirectoryTable(view);
 
-  expect(table.querySelector(".mini-app-compact-table-lines")).toBeNull();
   // Three data cells plus the row actions cell.
   expect(
     table.querySelectorAll(
       "tbody .mini-app-table-row:not(.mini-app-virtual-table-spacer-row) td",
     ),
   ).toHaveLength(4);
-  const frame = table.parentElement;
-  expect(frame?.classList.contains("mini-app-table-frame--two-line")).toBe(
-    false,
-  );
-  expect(frame?.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
-    "36px",
-  );
+  expectFoldedLayout(table, false);
 });
 
 test("org manager directory table folds when its own frame is narrow", () => {
   // A desktop window squeezed narrow, or a table beside a dragged-open sidebar:
   // the viewport is wide and windowed, but the table's frame is not.
   document.documentElement.setAttribute("data-navigation-mode", "windowed");
-  mockFrameWidth(320);
-  const view = render(
-    <DirectoryTable
-      directory={directory}
-      pending={false}
-      openRosterUserContextMenu={() => undefined}
-      selectedUserId={null}
-      selectUser={() => undefined}
-    />,
-  );
-  const table = view.getByRole("table", {
-    name: ORG_MANAGER_LABELS.directory,
-  });
+  layout.mockFrameWidth(320);
+  const view = renderTableWithMenu();
 
-  expect(table.querySelector(".mini-app-compact-table-lines")).not.toBeNull();
-  const frame = table.parentElement;
-  expect(frame?.classList.contains("mini-app-table-frame--two-line")).toBe(
-    true,
-  );
-  expect(frame?.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
-    "56px",
-  );
+  expectFoldedLayout(getDirectoryTable(view), true);
   // The columns menu survives the fold on a pane-driven table — unlike a phone,
   // a desktop user can still reach it.
   expect(
@@ -225,53 +137,17 @@ test("org manager directory table folds when its own frame is narrow", () => {
 
 test("org manager directory table stays single-line in a wide frame", () => {
   document.documentElement.setAttribute("data-navigation-mode", "windowed");
-  mockFrameWidth(900);
-  const view = render(
-    <DirectoryTable
-      directory={directory}
-      pending={false}
-      openRosterUserContextMenu={() => undefined}
-      selectedUserId={null}
-      selectUser={() => undefined}
-    />,
-  );
-  const table = view.getByRole("table", {
-    name: ORG_MANAGER_LABELS.directory,
-  });
+  layout.mockFrameWidth(900);
+  const view = renderTableWithMenu();
 
-  expect(table.querySelector(".mini-app-compact-table-lines")).toBeNull();
-  const frame = table.parentElement;
-  expect(frame?.classList.contains("mini-app-table-frame--two-line")).toBe(
-    false,
-  );
-  expect(frame?.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
-    "36px",
-  );
+  expectFoldedLayout(getDirectoryTable(view), false);
 });
 
 test("org manager directory table stays single-line on routed tablets", () => {
-  mockRoutedLayout(true);
-  const view = render(
-    <DirectoryTable
-      directory={directory}
-      pending={false}
-      openRosterUserContextMenu={() => undefined}
-      selectedUserId={null}
-      selectUser={() => undefined}
-    />,
-  );
-  const table = view.getByRole("table", {
-    name: ORG_MANAGER_LABELS.directory,
-  });
+  layout.mockRoutedLayout(true);
+  const view = renderTableWithMenu();
 
-  expect(table.querySelector(".mini-app-compact-table-lines")).toBeNull();
-  const frame = table.parentElement;
-  expect(frame?.classList.contains("mini-app-table-frame--two-line")).toBe(
-    false,
-  );
-  expect(frame?.style.getPropertyValue("--mini-app-virtual-row-height")).toBe(
-    "36px",
-  );
+  expectFoldedLayout(getDirectoryTable(view), false);
 });
 
 test("org manager directory table has no kebab without a row context menu", () => {
@@ -284,41 +160,25 @@ test("org manager directory table has no kebab without a row context menu", () =
     />,
   );
 
-  expect(
-    view.queryByRole("button", {
-      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${compactFingerprint(rosterUser.userId)}`,
-    }),
-  ).toBeNull();
+  expect(view.queryByRole("button", { name: rowActionsLabel })).toBeNull();
 });
 
 for (const mode of ["windowed", "routed"] as const) {
   test(`org manager directory table opens the row context menu from the kebab (${mode})`, () => {
     document.documentElement.setAttribute("data-navigation-mode", mode);
     const contextMenuUserIds: string[] = [];
-    const view = render(
-      <DirectoryTable
-        directory={directory}
-        pending={false}
-        openRosterUserContextMenu={(event, userId) => {
-          event.preventDefault();
-          contextMenuUserIds.push(userId);
-        }}
-        selectedUserId={null}
-        selectUser={() => undefined}
-      />,
-    );
-    const table = view.getByRole("table", {
-      name: ORG_MANAGER_LABELS.directory,
+    const view = renderTableWithMenu({
+      openRosterUserContextMenu: (event, userId) => {
+        event.preventDefault();
+        contextMenuUserIds.push(userId);
+      },
     });
+    const table = getDirectoryTable(view);
 
     expect(
       table.querySelector("thead th.mini-app-row-actions-column"),
     ).toBeTruthy();
-    fireEvent.click(
-      view.getByRole("button", {
-        name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${compactFingerprint(rosterUser.userId)}`,
-      }),
-    );
+    fireEvent.click(view.getByRole("button", { name: rowActionsLabel }));
 
     expect(contextMenuUserIds).toEqual([rosterUser.userId]);
   });
@@ -326,15 +186,7 @@ for (const mode of ["windowed", "routed"] as const) {
 
 test("org manager directory columns menu rides the touch actions header", () => {
   document.documentElement.setAttribute("data-navigation-mode", "routed");
-  const view = render(
-    <DirectoryTable
-      directory={directory}
-      pending={false}
-      openRosterUserContextMenu={() => undefined}
-      selectedUserId={null}
-      selectUser={() => undefined}
-    />,
-  );
+  const view = renderTableWithMenu();
   const lastHeaderCell = Array.from(
     view.container.querySelectorAll("thead th"),
   ).at(-1);
@@ -355,18 +207,10 @@ test("org manager directory kebab keeps keyboard activation off the row", () => 
   // navigate into the user detail instead of opening the kebab menu.
   document.documentElement.setAttribute("data-navigation-mode", "routed");
   const selectedUserIds: string[] = [];
-  const view = render(
-    <DirectoryTable
-      directory={directory}
-      pending={false}
-      openRosterUserContextMenu={() => undefined}
-      selectedUserId={null}
-      selectUser={(userId) => selectedUserIds.push(userId)}
-    />,
-  );
-  const actionsButton = view.getByRole("button", {
-    name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${compactFingerprint(rosterUser.userId)}`,
+  const view = renderTableWithMenu({
+    selectUser: (userId) => selectedUserIds.push(userId),
   });
+  const actionsButton = view.getByRole("button", { name: rowActionsLabel });
 
   fireEvent.keyDown(actionsButton, { key: "Enter" });
   fireEvent.keyDown(actionsButton, { key: " " });

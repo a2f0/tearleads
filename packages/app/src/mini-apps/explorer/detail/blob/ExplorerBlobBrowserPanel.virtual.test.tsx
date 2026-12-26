@@ -1,19 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
-import type {
-  BlobInfo,
-  BlobInfoDocumentReference,
-  BlobInfoInput,
-  BlobStore,
-} from "@tearleads/client-sdk";
+import type { BlobInfo, BlobInfoInput } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
+  type RenderResult,
   waitFor,
 } from "@testing-library/react";
-import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
+import {
+  createSequentialBlobRows,
+  createTestBlobReference,
+  renderBlobBrowserPanel,
+} from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 
 afterEach(() => {
   cleanup();
@@ -22,57 +21,20 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
-function createBlobRows(count: number): BlobInfo[] {
-  return Array.from({ length: count }, (_, index) => {
-    const rowNumber = index + 1;
-    return {
-      blobId: `blob-${rowNumber}`,
-      byteLength: rowNumber,
-      createdAt: null,
-      documentCount: 1,
-      key: `blob:blob-${rowNumber}`,
-      mimeType: rowNumber % 2 === 0 ? "image/png" : "text/plain",
-      name: null,
-      organizationId: null,
-      referenceCount: 0,
-      references: [],
-      storageKey: `storage-${rowNumber}`,
-      updatedAt: `2026-05-17T00:${String(index).padStart(2, "0")}:00.000Z`,
-    };
-  });
-}
-
-function createBlobStore(): BlobStore {
+function sliceBlobWindow(
+  rows: ReadonlyArray<BlobInfo>,
+  input: BlobInfoInput = {},
+) {
+  const limit = input.limit ?? 24;
+  const offset = input.offset ?? 0;
   return {
-    deleteBytes: async () => undefined,
-    openByteSource: async () => null,
-    readBytes: async () => null,
-    writeByteSource: async () => undefined,
-    writeBytes: async () => undefined,
+    rows: rows.slice(offset, offset + limit),
+    totalCount: rows.length,
   };
 }
 
-type LoadBlobInfo = (
-  input?: BlobInfoInput,
-) => Promise<{ rows: BlobInfo[]; totalCount: number }>;
-
-function renderBlobBrowser(loadBlobInfo: LoadBlobInfo) {
-  return render(
-    <ExplorerBlobBrowserPanel
-      blobStore={createBlobStore()}
-      loadBlobInfo={loadBlobInfo}
-      nodes={[]}
-      online={true}
-      onCancelBlobPick={() => undefined}
-      openDocumentInfoRoute={() => undefined}
-      route={{ blobId: null, storageKey: null }}
-      selectDocumentProjection={() => undefined}
-    />,
-  );
-}
-
 /** Scroll the blob table far enough to request the window at offset 12. */
-function scrollBlobTable(view: ReturnType<typeof render>) {
+function scrollBlobTable(view: RenderResult) {
   const frame = view.container.querySelector<HTMLDivElement>(
     ".explorer-blob-browser-table-wrap",
   );
@@ -83,41 +45,11 @@ function scrollBlobTable(view: ReturnType<typeof render>) {
   fireEvent.scroll(frame);
 }
 
-function createBlobReference(
-  overrides: Partial<BlobInfoDocumentReference> = {},
-): BlobInfoDocumentReference {
-  return {
-    attachmentKind: "local",
-    blobId: "blob-1",
-    byteLength: 1,
-    containerId: "container-1",
-    createdAt: null,
-    documentId: "document-1",
-    documentKind: "note",
-    documentTitle: "Linked Note",
-    localId: "local-document-1",
-    mimeType: "text/plain",
-    name: "linked-note.txt",
-    slotId: "slot-1",
-    storageKey: "storage-1",
-    updatedAt: null,
-    ...overrides,
-  };
-}
-
 test("blob browser opens list rows in the detail screen", async () => {
-  const rows = createBlobRows(3);
-  const loadBlobInfo = async (
-    input: BlobInfoInput = {},
-  ): Promise<{ rows: BlobInfo[]; totalCount: number }> => {
-    const limit = input.limit ?? 24;
-    const offset = input.offset ?? 0;
-    return {
-      rows: rows.slice(offset, offset + limit),
-      totalCount: rows.length,
-    };
-  };
-  const view = renderBlobBrowser(loadBlobInfo);
+  const rows = createSequentialBlobRows(3);
+  const view = renderBlobBrowserPanel({
+    loadBlobInfo: async (input) => sliceBlobWindow(rows, input),
+  });
 
   // List screen: the table is visible, the detail metadata heading is not.
   await waitFor(() => {
@@ -148,49 +80,37 @@ test("blob browser opens list rows in the detail screen", async () => {
 });
 
 test("blob browser document links open documents and expose get info from the row context menu", async () => {
-  const rows = createBlobRows(1);
+  const rows = createSequentialBlobRows(1);
   const firstRow = rows[0];
   if (!firstRow) {
     throw new Error("Expected a blob row.");
   }
   rows[0] = {
     ...firstRow,
-    references: [createBlobReference()],
+    references: [createTestBlobReference()],
   };
   const selectedDocuments: Array<[string, string]> = [];
   const openedInfoRoutes: Array<[string, string]> = [];
-  const loadBlobInfo = async (): Promise<{
-    rows: BlobInfo[];
-    totalCount: number;
-  }> => ({
+  const view = renderBlobBrowserPanel({
+    nodes: [
+      {
+        id: "container-1",
+        kind: "container",
+        name: "Projects",
+        organizationId: "org-1",
+        parentId: null,
+        syncState: syncedContainerDocumentObjectSyncState,
+      },
+    ],
+    openDocumentInfoRoute: (localId, containerId) => {
+      openedInfoRoutes.push([localId, containerId]);
+    },
+    route: { blobId: "blob-1", storageKey: null },
     rows,
-    totalCount: rows.length,
+    selectDocumentProjection: (localId, containerId) => {
+      selectedDocuments.push([localId, containerId]);
+    },
   });
-  const view = render(
-    <ExplorerBlobBrowserPanel
-      blobStore={createBlobStore()}
-      loadBlobInfo={loadBlobInfo}
-      nodes={[
-        {
-          id: "container-1",
-          kind: "container",
-          name: "Projects",
-          organizationId: "org-1",
-          parentId: null,
-          syncState: syncedContainerDocumentObjectSyncState,
-        },
-      ]}
-      online={true}
-      onCancelBlobPick={() => undefined}
-      openDocumentInfoRoute={(localId, containerId) => {
-        openedInfoRoutes.push([localId, containerId]);
-      }}
-      route={{ blobId: "blob-1", storageKey: null }}
-      selectDocumentProjection={(localId, containerId) => {
-        selectedDocuments.push([localId, containerId]);
-      }}
-    />,
-  );
 
   const documentLink = await view.findByRole("button", {
     name: "Linked Note",
@@ -223,20 +143,14 @@ test("blob browser document links open documents and expose get info from the ro
 });
 
 test("blob browser requests a new blob window when the table scrolls", async () => {
-  const rows = createBlobRows(80);
+  const rows = createSequentialBlobRows(80);
   const calls: BlobInfoInput[] = [];
-  const loadBlobInfo = async (
-    input: BlobInfoInput = {},
-  ): Promise<{ rows: BlobInfo[]; totalCount: number }> => {
-    calls.push(input);
-    const limit = input.limit ?? 24;
-    const offset = input.offset ?? 0;
-    return {
-      rows: rows.slice(offset, offset + limit),
-      totalCount: rows.length,
-    };
-  };
-  const view = renderBlobBrowser(loadBlobInfo);
+  const view = renderBlobBrowserPanel({
+    loadBlobInfo: async (input = {}) => {
+      calls.push(input);
+      return sliceBlobWindow(rows, input);
+    },
+  });
 
   await waitFor(() => {
     expect(calls).toEqual([
@@ -262,29 +176,23 @@ test("blob browser requests a new blob window when the table scrolls", async () 
 });
 
 test("blob browser keeps current rows visible while the next scroll window loads", async () => {
-  const rows = createBlobRows(80);
+  const rows = createSequentialBlobRows(80);
   const calls: BlobInfoInput[] = [];
   let resolveScrolledWindow:
     | ((value: { rows: BlobInfo[]; totalCount: number }) => void)
     | undefined;
-  const loadBlobInfo = async (
-    input: BlobInfoInput = {},
-  ): Promise<{ rows: BlobInfo[]; totalCount: number }> => {
-    calls.push(input);
-    const limit = input.limit ?? 24;
-    const offset = input.offset ?? 0;
-    if (calls.length === 1) {
-      return {
-        rows: rows.slice(offset, offset + limit),
-        totalCount: rows.length,
-      };
-    }
+  const view = renderBlobBrowserPanel({
+    loadBlobInfo: async (input = {}) => {
+      calls.push(input);
+      if (calls.length === 1) {
+        return sliceBlobWindow(rows, input);
+      }
 
-    return new Promise((resolve) => {
-      resolveScrolledWindow = resolve;
-    });
-  };
-  const view = renderBlobBrowser(loadBlobInfo);
+      return new Promise((resolve) => {
+        resolveScrolledWindow = resolve;
+      });
+    },
+  });
 
   expect(await view.findByRole("button", { name: "blob-1" })).toBeTruthy();
 
@@ -306,29 +214,23 @@ test("blob browser keeps current rows visible while the next scroll window loads
 });
 
 test("blob browser resets the blob window when sorting changes", async () => {
-  const rows = createBlobRows(80);
+  const rows = createSequentialBlobRows(80);
   const calls: BlobInfoInput[] = [];
   let resolveSortedWindow:
     | ((value: { rows: BlobInfo[]; totalCount: number }) => void)
     | undefined;
-  const loadBlobInfo = async (
-    input: BlobInfoInput = {},
-  ): Promise<{ rows: BlobInfo[]; totalCount: number }> => {
-    calls.push(input);
-    const limit = input.limit ?? 24;
-    const offset = input.offset ?? 0;
-    if (input.sort?.key === "mimeType") {
-      return new Promise((resolve) => {
-        resolveSortedWindow = resolve;
-      });
-    }
+  const view = renderBlobBrowserPanel({
+    loadBlobInfo: async (input = {}) => {
+      calls.push(input);
+      if (input.sort?.key === "mimeType") {
+        return new Promise((resolve) => {
+          resolveSortedWindow = resolve;
+        });
+      }
 
-    return {
-      rows: rows.slice(offset, offset + limit),
-      totalCount: rows.length,
-    };
-  };
-  const view = renderBlobBrowser(loadBlobInfo);
+      return sliceBlobWindow(rows, input);
+    },
+  });
 
   await waitFor(() => {
     expect(calls.length).toBe(1);
@@ -362,29 +264,18 @@ test("blob browser resets the blob window when sorting changes", async () => {
 });
 
 test("blob browser renders row sync badges in the rightmost column", async () => {
-  const rows = createBlobRows(1);
+  const rows = createSequentialBlobRows(1);
   const firstRow = rows[0] as BlobInfo;
   rows[0] = {
     ...firstRow,
     blobId: null,
     key: "storage:storage-1",
     references: [
-      createBlobReference({ attachmentKind: "pending", blobId: null }),
+      createTestBlobReference({ attachmentKind: "pending", blobId: null }),
     ],
   };
 
-  const view = render(
-    <ExplorerBlobBrowserPanel
-      blobStore={createBlobStore()}
-      loadBlobInfo={async () => ({ rows, totalCount: rows.length })}
-      nodes={[]}
-      online={true}
-      onCancelBlobPick={() => undefined}
-      openDocumentInfoRoute={() => undefined}
-      route={{ blobId: null, storageKey: null }}
-      selectDocumentProjection={() => undefined}
-    />,
-  );
+  const view = renderBlobBrowserPanel({ rows });
 
   // Sync is hidden by default (a folded row spends the width on its two lines),
   // so wait on the row itself and then enable the column.

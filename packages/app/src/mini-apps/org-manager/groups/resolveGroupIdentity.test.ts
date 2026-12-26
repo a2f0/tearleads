@@ -2,15 +2,21 @@ import { expect, mock, test } from "bun:test";
 import type { OrganizationDirectory } from "@tearleads/client-sdk";
 import { resolveGroupIdentity } from "./resolveGroupIdentity";
 
-test("an active roster selection reaches SDK admission through the trusted identity", async () => {
+function createIdentityMocks(status: "active" | "disabled") {
   const directoryUser = {
     userId: "bob",
-    status: "active",
+    status,
   } as OrganizationDirectory["users"][number];
   const resolveVerified = mock(async () => null);
   const verifyLink = mock(async () => {
     throw new Error("Expected an identity link");
   });
+  return { directoryUser, resolveVerified, verifyLink };
+}
+
+test("an active roster selection reaches SDK admission through the trusted identity", async () => {
+  const { directoryUser, resolveVerified, verifyLink } =
+    createIdentityMocks("active");
   expect(
     await resolveGroupIdentity({
       directoryUser,
@@ -24,14 +30,8 @@ test("an active roster selection reaches SDK admission through the trusted ident
 });
 
 test("a disabled directory entry still needs direct verification before re-enrollment", async () => {
-  const directoryUser = {
-    userId: "bob",
-    status: "disabled",
-  } as OrganizationDirectory["users"][number];
-  const resolveVerified = mock(async () => null);
-  const verifyLink = mock(async () => {
-    throw new Error("Expected an identity link");
-  });
+  const { directoryUser, resolveVerified, verifyLink } =
+    createIdentityMocks("disabled");
   await expect(
     resolveGroupIdentity({
       directoryUser,

@@ -3,34 +3,14 @@ import { WindowStateProvider } from "@tearleads/windowing";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
-import type { MiniAppDefinition, MiniAppId } from "../../types";
+import {
+  createMiniApps,
+  EmptyMiniApp,
+} from "../../../../test/helpers/miniAppBusFixtures";
 import { useOrgManagerRoute } from "./useOrgManagerRoute";
 
 const groups = [{ groupId: "admins" }, { groupId: "members" }] as const;
-
-const EmptyMiniApp = () => null;
-
-const TEST_MINI_APPS: Readonly<Record<MiniAppId, MiniAppDefinition>> = {
-  "backup-restore": { createComponent: () => EmptyMiniApp, title: "Backup" },
-  calendar: { createComponent: () => EmptyMiniApp, title: "Calendar" },
-  contacts: { createComponent: () => EmptyMiniApp, title: "Contacts" },
-  "display-properties": {
-    createComponent: () => EmptyMiniApp,
-    title: "Display",
-  },
-  explorer: { createComponent: () => EmptyMiniApp, title: "Explorer" },
-  favorites: { createComponent: () => EmptyMiniApp, title: "Favorites" },
-  "identity-manager": { createComponent: () => EmptyMiniApp, title: "ID" },
-  notes: { createComponent: () => EmptyMiniApp, title: "Notes" },
-  "org-manager": { createComponent: () => EmptyMiniApp, title: "Org Manager" },
-  root: { createComponent: () => () => null, title: "Root" },
-  search: { createComponent: () => EmptyMiniApp, title: "Search" },
-  "shared-with-me": { createComponent: () => EmptyMiniApp, title: "Shared" },
-  "system-monitor": {
-    createComponent: () => EmptyMiniApp,
-    title: "System Monitor",
-  },
-};
+const TEST_MINI_APPS = createMiniApps(EmptyMiniApp);
 
 function RoutedWrapper({ children }: { children: ReactNode }) {
   return (

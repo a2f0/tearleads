@@ -1,11 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import type {
-  DocumentHistoryView,
   DocumentRestoreOptions,
   DocumentSnapshot,
   DocumentStore,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { act } from "react";
 import {
   DocumentContext,
@@ -13,19 +12,15 @@ import {
   DocumentWriteScopeContext,
 } from "../../../../stores/documents/DocumentsProvider";
 import { EXPLORER_LABELS } from "../../labels";
+import {
+  expectConfirmationCancelClosesDialog,
+  expectConfirmationEscapeRestoresFocus,
+  expectNoticeClearedOnStopChange,
+  VIEW,
+} from "./DocumentHistoryCopy.testFixtures";
 import { DocumentHistoryRestore } from "./DocumentHistoryRestore";
 
 afterEach(cleanup);
-
-const VIEW: DocumentHistoryView = {
-  attachments: [],
-  documentKind: "note",
-  fieldValidationIssues: [],
-  rows: [],
-  structuredFields: {},
-  text: "an earlier version",
-  title: "an earlier version",
-};
 
 const SNAPSHOT: DocumentSnapshot = {
   attachments: [],
@@ -117,12 +112,19 @@ function mount(
   };
 }
 
-async function confirmRestore(view: ReturnType<typeof mount>) {
+function openRestoreDialog(view: ReturnType<typeof mount>) {
   fireEvent.click(
     view.getByRole("button", {
       name: EXPLORER_LABELS.documentHistoryRestoreAction,
     }),
   );
+  return view.findByRole("dialog", {
+    name: EXPLORER_LABELS.documentHistoryRestoreTitle,
+  });
+}
+
+async function confirmRestore(view: ReturnType<typeof mount>) {
+  await openRestoreDialog(view);
   fireEvent.click(
     await view.findByRole("button", {
       name: EXPLORER_LABELS.documentHistoryRestoreConfirm,
@@ -154,14 +156,7 @@ test("asking to restore tells the host to hold the timeline before confirming", 
   const order: string[] = [];
   const view = mount(live.store, { onRequested: () => order.push("held") });
 
-  fireEvent.click(
-    view.getByRole("button", {
-      name: EXPLORER_LABELS.documentHistoryRestoreAction,
-    }),
-  );
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryRestoreTitle,
-  });
+  await openRestoreDialog(view);
 
   // During playback the next tick would otherwise move to another stop and
   // dismiss this confirmation.
@@ -173,21 +168,11 @@ test("nothing is written until the restore is confirmed, and cancelling abandons
   const live = liveDocument();
   const view = mount(live.store);
 
-  fireEvent.click(
-    view.getByRole("button", {
-      name: EXPLORER_LABELS.documentHistoryRestoreAction,
-    }),
-  );
-  await view.findByRole("dialog", {
-    name: EXPLORER_LABELS.documentHistoryRestoreTitle,
+  await openRestoreDialog(view);
+  await expectConfirmationCancelClosesDialog({
+    cancelLabel: EXPLORER_LABELS.documentHistoryRestoreCancel,
+    view,
   });
-  fireEvent.click(
-    view.getByRole("button", {
-      name: EXPLORER_LABELS.documentHistoryRestoreCancel,
-    }),
-  );
-
-  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
   expect(live.calls).toHaveLength(0);
 });
 
@@ -197,18 +182,12 @@ test("the confirmation takes focus, closes on Escape, and gives focus back", asy
   const trigger = view.getByRole("button", {
     name: EXPLORER_LABELS.documentHistoryRestoreAction,
   });
-  trigger.focus();
-  fireEvent.click(trigger);
-
-  const cancel = await view.findByRole("button", {
-    name: EXPLORER_LABELS.documentHistoryRestoreCancel,
-  });
   // Focus starts on the safe choice, not on Restore.
-  expect(document.activeElement).toBe(cancel);
-
-  fireEvent.keyDown(document, { key: "Escape" });
-  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
-  expect(document.activeElement).toBe(trigger);
+  await expectConfirmationEscapeRestoresFocus({
+    cancelLabel: EXPLORER_LABELS.documentHistoryRestoreCancel,
+    trigger,
+    view,
+  });
   expect(live.calls).toHaveLength(0);
 });
 
@@ -225,31 +204,40 @@ test("the restore is not offered on the newest stop or a document that cannot be
   expect(loading.queryByRole("button")).toBeNull();
 });
 
-test("a queued restore is refused once the document turns read-only", async () => {
+async function expectQueuedRestoreRefusedOn(change: {
+  newScope?: boolean;
+  readOnly?: boolean;
+}) {
   const live = liveDocument();
   const view = mount(live.store);
   await confirmRestore(view);
   const guard = live.calls[0]?.guard;
   expect(guard?.stillCurrent?.()).toBe(true);
+  view.update(change);
+  expect(guard?.stillCurrent?.()).toBe(false);
+}
 
+test("a queued restore is refused once the document turns read-only", async () => {
   // The document is moved to the Trash while the write waits in the queue.
   // The control stops rendering but stays mounted, so only the guard stops it.
-  view.update({ readOnly: true });
-
-  expect(guard?.stillCurrent?.()).toBe(false);
+  await expectQueuedRestoreRefusedOn({ readOnly: true });
 });
 
 test("a queued restore is refused once the write scope changes", async () => {
-  const live = liveDocument();
-  const view = mount(live.store);
-  await confirmRestore(view);
-  const guard = live.calls[0]?.guard;
-  expect(guard?.stillCurrent?.()).toBe(true);
-
   // Another database, account, or key set: the confirmation was not for it.
-  view.update({ newScope: true });
+  await expectQueuedRestoreRefusedOn({ newScope: true });
+});
 
-  expect(guard?.stillCurrent?.()).toBe(false);
+test("attachment recovery stops if the document turns read-only or write scope changes", async () => {
+  for (const change of [{ readOnly: true }, { newScope: true }]) {
+    const live = liveDocument();
+    const view = mount(live.store);
+    await confirmRestore(view);
+    expect(live.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(true);
+    view.update(change);
+    expect(live.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(false);
+    view.unmount();
+  }
 });
 
 test("a queued restore is refused once the control is gone, while attachment recovery continues", async () => {
@@ -264,23 +252,6 @@ test("a queued restore is refused once the control is gone, while attachment rec
   // Once the text restore commits, unmounting the history drawer must not
   // silently abort detached attachment recovery.
   expect(guard?.attachmentStillCurrent?.()).toBe(true);
-});
-
-test("attachment recovery stops if the document turns read-only or write scope changes", async () => {
-  const liveReadOnly = liveDocument();
-  const readOnlyView = mount(liveReadOnly.store);
-  await confirmRestore(readOnlyView);
-  expect(liveReadOnly.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(true);
-  readOnlyView.update({ readOnly: true });
-  expect(liveReadOnly.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(false);
-  readOnlyView.unmount();
-
-  const liveScope = liveDocument();
-  const scopeView = mount(liveScope.store);
-  await confirmRestore(scopeView);
-  expect(liveScope.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(true);
-  scopeView.update({ newScope: true });
-  expect(liveScope.calls[0]?.guard?.attachmentStillCurrent?.()).toBe(false);
 });
 
 test("partial attachment recovery shows a warning instead of closing as full success", async () => {
@@ -303,18 +274,11 @@ test("partial attachment recovery shows a warning instead of closing as full suc
   });
 
   expect(restoredCalls).toBe(0);
-  expect(
-    view.getByText(EXPLORER_LABELS.documentHistoryRestoreAttachmentsPartial(1)),
-  ).toBeTruthy();
-
-  view.update({ index: 1 });
-  await waitFor(() =>
-    expect(
-      view.queryByText(
-        EXPLORER_LABELS.documentHistoryRestoreAttachmentsPartial(1),
-      ),
-    ).toBeNull(),
-  );
+  await expectNoticeClearedOnStopChange({
+    index: 1,
+    noticeText: EXPLORER_LABELS.documentHistoryRestoreAttachmentsPartial(1),
+    view,
+  });
 });
 
 test("a restore that did not persist is reported, and moving on clears it", async () => {
@@ -323,16 +287,11 @@ test("a restore that did not persist is reported, and moving on clears it", asyn
   await confirmRestore(view);
 
   await act(async () => live.calls[0]?.settle(false));
-  expect(
-    view.getByText(EXPLORER_LABELS.documentHistoryRestoreRefused),
-  ).toBeTruthy();
-
-  view.update({ index: 1 });
-  await waitFor(() =>
-    expect(
-      view.queryByText(EXPLORER_LABELS.documentHistoryRestoreRefused),
-    ).toBeNull(),
-  );
+  await expectNoticeClearedOnStopChange({
+    index: 1,
+    noticeText: EXPLORER_LABELS.documentHistoryRestoreRefused,
+    view,
+  });
 });
 
 test("an open confirmation keeps the time it was asked with", () => {

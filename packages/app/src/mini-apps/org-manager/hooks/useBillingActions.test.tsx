@@ -104,6 +104,13 @@ test("does not mark activation pending when purchase returns no sync entitlement
   expect(refresh).not.toHaveBeenCalled();
 });
 
+const ACTIVE_OPTION_SCOPE = {
+  billingIsActive: true,
+  billingSeatCount: OPTION.seatLimit,
+  organizationId: "org-1",
+  userId: "user-1",
+} as const;
+
 test("clears purchase pending once the paid tier becomes effective", async () => {
   const purchases = createPurchases({ syncEntitlementActive: true });
   const { result, rerender } = renderBillingActions({ purchases });
@@ -114,12 +121,7 @@ test("clears purchase pending once the paid tier becomes effective", async () =>
 
   await waitFor(() => expect(result.current.activationPending).toBe(true));
 
-  rerender({
-    billingIsActive: true,
-    billingSeatCount: OPTION.seatLimit,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  rerender(ACTIVE_OPTION_SCOPE);
 
   await waitFor(() => expect(result.current.activationPending).toBe(false));
 });
@@ -330,12 +332,7 @@ test("polls billing after a successful purchase until the tier is reflected", as
 
   // Once billing reports the purchased tier, the pending flag clears and
   // polling stops — the refresh count no longer grows.
-  rerender({
-    billingIsActive: true,
-    billingSeatCount: OPTION.seatLimit,
-    organizationId: "org-1",
-    userId: "user-1",
-  });
+  rerender(ACTIVE_OPTION_SCOPE);
   await waitFor(() => expect(result.current.activationPending).toBe(false));
   const callsAfterActive = refresh.mock.calls.length;
   await act(async () => {

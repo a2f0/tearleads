@@ -8,44 +8,27 @@ import {
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { Dispatch, SetStateAction } from "react";
+import { createDeferred } from "../../../../test/helpers/deferred";
+import {
+  createDirectoryFixture,
+  createRosterUserFixture,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
 import { useEnsureRosterProfileDocument } from "../hooks/useEnsureRosterProfileDocument";
 
 type EnsureParams = Parameters<typeof useEnsureRosterProfileDocument>[0];
 
 afterEach(() => cleanup());
 
-const ROSTER_USER: OrganizationDirectoryUser = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  disabledAt: null,
-  disabledByUserId: null,
-  twoFactorRequired: false,
-  encapsulationKeyFingerprint: "encapsulation-fingerprint",
-  isPersonalOrganizationOwner: false,
-  isSelf: false,
-  joinedAt: "2026-05-20T12:00:00.000Z",
-  leaveRequest: null,
+const ROSTER_USER = createRosterUserFixture({
   profileDocumentId: null,
-  signingKeyFingerprint: "signing-fingerprint",
-  status: "active",
-  updatedAt: "2026-05-20T12:00:00.000Z",
   userId: "roster-user",
-};
+});
 
-const DIRECTORY: OrganizationDirectory = {
-  currentUser: { isOrgAdmin: true },
+const DIRECTORY = createDirectoryFixture({
   organizationId: "org-b",
-  profileDocumentId: null,
   users: [ROSTER_USER],
-};
+});
 const DOMAIN_SCOPE = {} as DomainScope;
-
-function deferred<T>() {
-  let resolvePromise: (value: T) => void = () => {};
-  const promise = new Promise<T>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return { promise, resolve: resolvePromise };
-}
 
 function runtimeForOrganization(
   organizationId: string,
@@ -63,8 +46,8 @@ function applyStateUpdate<T>(update: SetStateAction<T>, current: T): T {
 }
 
 test("roster profile setup ignores an old organization result after switching", async () => {
-  const orgAProfile = deferred<OrganizationDirectoryUser | null>();
-  const orgBProfile = deferred<OrganizationDirectoryUser | null>();
+  const orgAProfile = createDeferred<OrganizationDirectoryUser | null>();
+  const orgBProfile = createDeferred<OrganizationDirectoryUser | null>();
   const pendingProfiles = [orgAProfile, orgBProfile];
   const ensureRosterProfileDocument = mock(() => {
     const pending = pendingProfiles.shift();
@@ -151,7 +134,7 @@ test("roster profile setup ignores an old organization result after switching", 
 });
 
 test("roster profile setup reuses pending work across a layout remount", async () => {
-  const pendingProfile = deferred<OrganizationDirectoryUser | null>();
+  const pendingProfile = createDeferred<OrganizationDirectoryUser | null>();
   const ensureRosterProfileDocument = mock(() => pendingProfile.promise);
   const orgManagerActions = {
     ensureRosterProfileDocument,
