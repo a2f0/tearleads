@@ -1,214 +1,122 @@
 import { expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
-import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
+import {
+  createFirstPullPage,
+  createPullSyncRequest,
+  expectPullStateStale,
+  PULL_AFTER_UPDATE_ID,
+  PULL_CURSOR_HMAC_KEY,
+  PULL_IDENTITY,
+  PULL_LATER_UPDATE_ID,
+  PULL_UPPER_BOUND_UPDATE_ID,
+  resolvePullPlan,
+} from "../../../../test/helpers/documentWorkflows/syncPullFixtures";
 import { DocumentUpdateReadError } from "../../../documents/documentUpdateStore";
 import {
   assertSyncPullResponseFits,
   createSyncPullPageResponse,
-  resolveSyncPullPagePlan,
 } from "./syncPullPagination";
 
-const AFTER_UPDATE_ID = "11111111-1111-4111-8111-111111111111";
-const UPPER_BOUND_UPDATE_ID = "22222222-2222-4222-8222-222222222222";
-const LATER_UPDATE_ID = "33333333-3333-4333-8333-333333333333";
-const CURSOR_HMAC_KEY = "tearleads-test-document-sync-cursor-hmac-key";
-const IDENTITY = {
-  contentKeyEpoch: 3,
-  documentId: "document-1",
-  linkSetManifestHash: "manifest-3",
-  targetHash: "targets-3",
+const EXPECTED_FROZEN_BOUND = {
+  upperBoundSequence: 42,
+  upperBoundUpdateCount: 21,
+  upperBoundUpdateId: PULL_UPPER_BOUND_UPDATE_ID,
 };
 
-function request(
-  overrides: Partial<DocumentSyncRequest> = {},
-): DocumentSyncRequest {
-  return {
-    contentKeyEpoch: 3,
-    expectedLinkSetManifestHash: "manifest-3",
-    expectedTargetHash: "targets-3",
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-    ...overrides,
-  };
-}
-
-/** The document holds half as many updates as the global sequence. */
-const countUpdatesThrough = async (sequence: number) => sequence / 2;
-
-const resolveCursorBounds = async () => ({
-  afterSequence: 12,
-  upperBoundSequence: 42,
-});
-
 test("pull cursor retains the first page upper bound", async () => {
-  const firstPlan = await resolveSyncPullPagePlan({
-    countUpdatesThrough,
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    identity: IDENTITY,
-    request: request(),
-    resolveCursorBounds,
-    upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
-  });
-  expect(firstPlan).toEqual({
+  const { nextCursor, plan } = await createFirstPullPage();
+  expect(plan).toEqual({
     afterSequence: 0,
-    upperBoundSequence: 42,
-    upperBoundUpdateCount: 21,
-    upperBoundUpdateId: UPPER_BOUND_UPDATE_ID,
+    ...EXPECTED_FROZEN_BOUND,
   });
 
-  const firstPage = createSyncPullPageResponse({
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    hasMore: true,
-    identity: IDENTITY,
-    lastUpdateId: AFTER_UPDATE_ID,
-    plan: firstPlan,
-  });
   const normalCursorWire = JSON.parse(
-    Buffer.from(firstPage.nextCursor ?? "", "base64url").toString("utf8"),
+    Buffer.from(nextCursor, "base64url").toString("utf8"),
   ) as unknown[];
   expect(normalCursorWire).toHaveLength(8);
   expect(normalCursorWire[0]).toBe(1);
   expect(
-    await resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
-      request: request({ pullCursor: firstPage.nextCursor ?? undefined }),
-      resolveCursorBounds,
+    await resolvePullPlan({
+      request: createPullSyncRequest({ pullCursor: nextCursor }),
       upperBound: { id: crypto.randomUUID(), sequence: 99 },
     }),
   ).toEqual({
     afterSequence: 12,
-    upperBoundSequence: 42,
-    upperBoundUpdateCount: 21,
-    upperBoundUpdateId: UPPER_BOUND_UPDATE_ID,
+    ...EXPECTED_FROZEN_BOUND,
   });
 });
 
 test("a processed cursor skips judged updates on continuation pages, within the frozen bound", async () => {
-  const firstPage = createSyncPullPageResponse({
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    hasMore: true,
-    identity: IDENTITY,
-    lastUpdateId: AFTER_UPDATE_ID,
-    plan: {
-      afterSequence: 0,
-      upperBoundSequence: 42,
-      upperBoundUpdateCount: 21,
-      upperBoundUpdateId: UPPER_BOUND_UPDATE_ID,
-    },
-  });
+  const { nextCursor } = await createFirstPullPage();
   const continuation = (processedThroughSequence: number) =>
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
+    resolvePullPlan({
       processedThroughSequence,
-      request: request({ pullCursor: firstPage.nextCursor ?? undefined }),
-      resolveCursorBounds,
-      upperBound: { id: LATER_UPDATE_ID, sequence: 99 },
+      request: createPullSyncRequest({ pullCursor: nextCursor }),
+      upperBound: { id: PULL_LATER_UPDATE_ID, sequence: 99 },
     });
-  const bound = {
-    upperBoundSequence: 42,
-    upperBoundUpdateCount: 21,
-    upperBoundUpdateId: UPPER_BOUND_UPDATE_ID,
-  };
 
   // Past the continuation's position: start after what the reader judged.
-  expect(await continuation(30)).toEqual({ afterSequence: 30, ...bound });
+  expect(await continuation(30)).toEqual({
+    afterSequence: 30,
+    ...EXPECTED_FROZEN_BOUND,
+  });
   // Behind it: the continuation's position stands.
-  expect(await continuation(5)).toEqual({ afterSequence: 12, ...bound });
+  expect(await continuation(5)).toEqual({
+    afterSequence: 12,
+    ...EXPECTED_FROZEN_BOUND,
+  });
   // Past the frozen bound: the page ends at the bound, never beyond it.
-  expect(await continuation(60)).toEqual({ afterSequence: 42, ...bound });
+  expect(await continuation(60)).toEqual({
+    afterSequence: 42,
+    ...EXPECTED_FROZEN_BOUND,
+  });
 });
 
 test("pull cursor fails stale when key state rotates", async () => {
-  const plan = await resolveSyncPullPagePlan({
-    countUpdatesThrough,
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    identity: IDENTITY,
-    request: request(),
-    resolveCursorBounds,
-    upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
-  });
-  const page = createSyncPullPageResponse({
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    hasMore: true,
-    identity: IDENTITY,
-    lastUpdateId: AFTER_UPDATE_ID,
-    plan,
-  });
+  const { nextCursor } = await createFirstPullPage();
 
-  await expect(
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: { ...IDENTITY, contentKeyEpoch: 4 },
-      request: request({ pullCursor: page.nextCursor ?? undefined }),
-      resolveCursorBounds,
+  await expectPullStateStale(
+    resolvePullPlan({
+      identity: { ...PULL_IDENTITY, contentKeyEpoch: 4 },
+      request: createPullSyncRequest({ pullCursor: nextCursor }),
       upperBound: { id: crypto.randomUUID(), sequence: 99 },
     }),
-  ).rejects.toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    status: 409,
-  });
+  );
 });
 
 test("pull cursor rejects malformed requests", async () => {
-  await expect(
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
-      request: request({ pullCursor: "not-a-cursor" }),
-      resolveCursorBounds,
-      upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
+  await expectPullStateStale(
+    resolvePullPlan({
+      request: createPullSyncRequest({ pullCursor: "not-a-cursor" }),
     }),
-  ).rejects.toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    status: 409,
-  });
+  );
 });
 
 test("pull cursor accepts stale-bundle reads pinned to the same bundle", async () => {
-  expect(
-    await resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
-      request: request(),
-      resolveCursorBounds,
-      upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
-    }),
-  ).toEqual({
+  expect(await resolvePullPlan()).toEqual({
     afterSequence: 0,
-    upperBoundSequence: 42,
-    upperBoundUpdateCount: 21,
-    upperBoundUpdateId: UPPER_BOUND_UPDATE_ID,
+    ...EXPECTED_FROZEN_BOUND,
   });
 });
 
 test("final pull page has no continuation, and names the pull's upper bound", () => {
   expect(
     createSyncPullPageResponse({
-      cursorHmacKey: CURSOR_HMAC_KEY,
+      cursorHmacKey: PULL_CURSOR_HMAC_KEY,
       hasMore: false,
-      identity: IDENTITY,
-      lastUpdateId: UPPER_BOUND_UPDATE_ID,
+      identity: PULL_IDENTITY,
+      lastUpdateId: PULL_UPPER_BOUND_UPDATE_ID,
       plan: {
         afterSequence: 12,
-        upperBoundSequence: 42,
-        upperBoundUpdateCount: 21,
-        upperBoundUpdateId: UPPER_BOUND_UPDATE_ID,
+        ...EXPECTED_FROZEN_BOUND,
       },
     }),
   ).toEqual({
     hasMore: false,
     nextCursor: null,
     throughUpdateCount: 21,
-    throughUpdateId: UPPER_BOUND_UPDATE_ID,
+    throughUpdateId: PULL_UPPER_BOUND_UPDATE_ID,
   });
 });
 
@@ -219,112 +127,48 @@ test("pull response rejects an oversized serialized envelope", () => {
 });
 
 test("pull cursor rejects a tampered frozen upper bound", async () => {
-  const plan = await resolveSyncPullPagePlan({
-    countUpdatesThrough,
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    identity: IDENTITY,
-    request: request(),
-    resolveCursorBounds,
-    upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
-  });
-  const page = createSyncPullPageResponse({
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    hasMore: true,
-    identity: IDENTITY,
-    lastUpdateId: AFTER_UPDATE_ID,
-    plan,
-  });
-  if (!page.nextCursor) throw new Error("Expected a pull continuation");
+  const { nextCursor } = await createFirstPullPage();
   const wire = JSON.parse(
-    Buffer.from(page.nextCursor, "base64url").toString("utf8"),
+    Buffer.from(nextCursor, "base64url").toString("utf8"),
   ) as unknown[];
-  wire[6] = LATER_UPDATE_ID;
+  wire[6] = PULL_LATER_UPDATE_ID;
   const tamperedCursor = Buffer.from(JSON.stringify(wire), "utf8").toString(
     "base64url",
   );
 
-  await expect(
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
-      request: request({ pullCursor: tamperedCursor }),
-      resolveCursorBounds,
-      upperBound: { id: LATER_UPDATE_ID, sequence: 99 },
+  await expectPullStateStale(
+    resolvePullPlan({
+      request: createPullSyncRequest({ pullCursor: tamperedCursor }),
+      upperBound: { id: PULL_LATER_UPDATE_ID, sequence: 99 },
     }),
-  ).rejects.toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    status: 409,
-  });
+  );
 });
 
 test("pull cursor restarts stale when its stored bounds disappear", async () => {
-  const plan = await resolveSyncPullPagePlan({
-    countUpdatesThrough,
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    identity: IDENTITY,
-    request: request(),
-    resolveCursorBounds,
-    upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
-  });
-  const page = createSyncPullPageResponse({
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    hasMore: true,
-    identity: IDENTITY,
-    lastUpdateId: AFTER_UPDATE_ID,
-    plan,
-  });
+  const { nextCursor } = await createFirstPullPage();
 
-  await expect(
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
-      request: request({ pullCursor: page.nextCursor ?? undefined }),
+  await expectPullStateStale(
+    resolvePullPlan({
+      request: createPullSyncRequest({ pullCursor: nextCursor }),
       resolveCursorBounds: async () => {
         throw new DocumentUpdateReadError(
           "Document pull cursor is invalid",
           400,
         );
       },
-      upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
     }),
-  ).rejects.toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    status: 409,
-  });
+  );
 });
 
 test("pull cursor restarts stale after the deployment key rotates", async () => {
-  const plan = await resolveSyncPullPagePlan({
-    countUpdatesThrough,
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    identity: IDENTITY,
-    request: request(),
-    resolveCursorBounds,
-    upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
-  });
-  const page = createSyncPullPageResponse({
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    hasMore: true,
-    identity: IDENTITY,
-    lastUpdateId: AFTER_UPDATE_ID,
-    plan,
-  });
+  const { nextCursor } = await createFirstPullPage();
 
-  await expect(
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
+  await expectPullStateStale(
+    resolvePullPlan({
       cursorHmacKey: "tearleads-rotated-document-sync-cursor-key",
-      identity: IDENTITY,
-      request: request({ pullCursor: page.nextCursor ?? undefined }),
-      resolveCursorBounds,
-      upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
+      request: createPullSyncRequest({ pullCursor: nextCursor }),
     }),
-  ).rejects.toMatchObject({
-    code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-    status: 409,
-  });
+  );
 });
 
 const SIGNATURE_SHAPE = "A".repeat(43);
@@ -334,8 +178,8 @@ const V1_WIRE = [
   "document-1",
   "manifest-3",
   "targets-3",
-  AFTER_UPDATE_ID,
-  UPPER_BOUND_UPDATE_ID,
+  PULL_AFTER_UPDATE_ID,
+  PULL_UPPER_BOUND_UPDATE_ID,
   SIGNATURE_SHAPE,
 ];
 const RETIRED_V2_WIRE = [2, "raw", ...V1_WIRE.slice(1, 7), SIGNATURE_SHAPE];
@@ -347,17 +191,12 @@ function withSlot(wire: readonly unknown[], index: number, value: unknown) {
 }
 
 function pullWithDecodedCursor(payload: unknown) {
-  return resolveSyncPullPagePlan({
-    countUpdatesThrough,
-    cursorHmacKey: CURSOR_HMAC_KEY,
-    identity: IDENTITY,
-    request: request({
+  return resolvePullPlan({
+    request: createPullSyncRequest({
       pullCursor: Buffer.from(JSON.stringify(payload), "utf8").toString(
         "base64url",
       ),
     }),
-    resolveCursorBounds,
-    upperBound: { id: UPPER_BOUND_UPDATE_ID, sequence: 42 },
   });
 }
 
@@ -391,11 +230,10 @@ test("pull cursor rejects every malformed decoded tuple as invalid", async () =>
     withSlot(V1_WIRE, 7, 43),
   ];
   for (const payload of malformed) {
-    await expect(pullWithDecodedCursor(payload)).rejects.toMatchObject({
-      code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-      message: "Document pull cursor is invalid; restart the pull",
-      status: 409,
-    });
+    await expectPullStateStale(
+      pullWithDecodedCursor(payload),
+      "Document pull cursor is invalid; restart the pull",
+    );
   }
 });
 
@@ -407,26 +245,21 @@ test("pull cursor passes well-formed unsigned tuples on to authentication", asyn
     withSlot(V1_WIRE, 4, ""),
     withSlot(V1_WIRE, 1, Number.MAX_SAFE_INTEGER),
   ]) {
-    await expect(pullWithDecodedCursor(payload)).rejects.toMatchObject({
-      code: DOCUMENT_SYNC_ERROR_CODES.stateStale,
-      message: "Document pull cursor authentication changed; restart the pull",
-      status: 409,
-    });
+    await expectPullStateStale(
+      pullWithDecodedCursor(payload),
+      "Document pull cursor authentication changed; restart the pull",
+    );
   }
 });
 
 test("resolveSyncPullPagePlan rejects unpaginated requests with 400", async () => {
   const unpaginated = {
-    ...request(),
+    ...createPullSyncRequest(),
     supportsPullPagination: false,
   } as unknown as DocumentSyncRequest;
   await expect(
-    resolveSyncPullPagePlan({
-      countUpdatesThrough,
-      cursorHmacKey: CURSOR_HMAC_KEY,
-      identity: IDENTITY,
+    resolvePullPlan({
       request: unpaginated,
-      resolveCursorBounds,
       upperBound: null,
     }),
   ).rejects.toMatchObject({

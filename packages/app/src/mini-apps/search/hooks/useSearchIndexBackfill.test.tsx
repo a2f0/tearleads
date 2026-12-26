@@ -1,96 +1,32 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  type ContainerNode,
-  syncedContainerDocumentObjectSyncState,
-} from "@tearleads/client-sdk";
-import { WindowStateProvider } from "@tearleads/windowing";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
-import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import {
   createFakeDocumentIndexes,
   type FakeDocumentIndexes,
 } from "../../../../test/helpers/fakeDocumentIndexes";
-import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
-import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
-import * as UserSystemContainersProvider from "../../../providers/system-bootstrap/UserSystemContainersProvider";
-import { MiniAppBusProvider } from "../../shared/bus/bus";
+import {
+  createSpyCleanup,
+  renderWithSearchProviders,
+  setupMockSearchRuntime,
+} from "../../../../test/helpers/search/searchTestHarness";
 import { useSearchModel } from "./useSearchModel";
 import { useSearchScopeState } from "./useSearchScopeState";
 
-const ROOT_NODE: ContainerNode = {
-  createdAt: "2026-01-01T00:00:00.000Z",
-  effectiveAccessLevel: "admin",
-  icon: null,
-  id: "root",
-  kind: "container",
-  metadataDocumentId: null,
-  name: "Home",
-  organizationId: "org-1",
-  parentId: null,
-  syncState: syncedContainerDocumentObjectSyncState,
-  systemSlot: null,
-  updatedAt: "2026-01-01T00:00:00.000Z",
-};
+const spies = createSpyCleanup({ resetHistory: true });
 
-const activeSpies: Array<{ mockRestore: () => void }> = [];
-
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-  window.history.replaceState(null, "", "/");
-});
+afterEach(() => spies.reset());
 
 function setupBackfillMocks(options: {
   readonly documentIndexes: FakeDocumentIndexes;
   readonly onSearch?: (input: { query: string }) => void;
 }) {
-  const storeSnapshot = { nodes: [ROOT_NODE], ready: true };
-  const containerStore = {
-    getSnapshot: () => storeSnapshot,
-    subscribe: () => () => undefined,
-  };
-  const domainScope = {};
-
-  activeSpies.push(
-    spyOn(
-      UserSystemContainersProvider,
-      "useUserSystemContainers",
-    ).mockReturnValue([]),
-  );
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue({
-      auth: { organizationId: "org-1" },
-      infra: { dbStatus: "ready" },
-      state: { domainScope, online: true },
-      util: { logError: () => undefined },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>),
-  );
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      containerContents: {
-        documentQueries: () => ({}),
-        searchDocuments: async (input: { query: string }) => {
-          options.onSearch?.(input);
-          return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
-        },
-      },
-      deviceFirst: {
-        open: () => ({
-          containerStore,
-          documentIndexes: options.documentIndexes,
-        }),
-      },
-      documents: { getDocumentAttachmentBytes: async () => null },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
-  );
+  setupMockSearchRuntime(spies, {
+    documentIndexes: options.documentIndexes,
+    searchDocuments: async (input) => {
+      options.onSearch?.(input);
+      return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
+    },
+  });
 }
 
 function installBackfillTimerMock(expectedDelayMs: number) {
@@ -136,29 +72,13 @@ function installBackfillTimerMock(expectedDelayMs: number) {
     }
     originalClearTimeout(handle);
   }) as typeof clearTimeout;
-  activeSpies.push({
+  spies.push({
     mockRestore: () => {
       globalThis.setTimeout = originalSetTimeout;
       globalThis.clearTimeout = originalClearTimeout;
     },
   });
   return pendingTimers;
-}
-
-function renderWithProviders(ui: React.ReactElement) {
-  const happyDomWindow = window as typeof window & {
-    happyDOM?: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM?.setURL("http://localhost/app/search");
-  window.history.replaceState(null, "", "/app/search");
-  const miniApps = createMiniApps(() => null);
-  return render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
-        <MiniAppBusProvider>{ui}</MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
-  );
 }
 
 const INDEXING = (indexedCount: number, totalCount = 100) =>
@@ -185,7 +105,7 @@ describe("useSearchIndexBackfill", () => {
       );
     }
 
-    const view = renderWithProviders(<Probe />);
+    const view = renderWithSearchProviders(<Probe />);
     expect(view.getByTestId("backfill").textContent).toBe("idle");
     expect(documentIndexes.retainCount()).toBeGreaterThan(0);
 
@@ -224,7 +144,7 @@ describe("useSearchIndexBackfill", () => {
       return <div data-testid="probe" />;
     }
 
-    renderWithProviders(<Probe />);
+    renderWithSearchProviders(<Probe />);
     await waitFor(() => {
       expect(searchCalls).toBe(1);
     });
@@ -281,9 +201,9 @@ describe("useSearchIndexBackfill", () => {
     }
 
     let nowMs = 10_000;
-    activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
+    spies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
 
-    const view = renderWithProviders(<Probe />);
+    const view = renderWithSearchProviders(<Probe />);
     await waitFor(() => {
       expect(emptySearchCalls).toBe(1);
     });
@@ -353,7 +273,7 @@ describe("useSearchIndexBackfill", () => {
       search: { status: "idle" },
     });
     let nowMs = 20_000;
-    activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
+    spies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
     const pendingTimers = installBackfillTimerMock(400);
     setupBackfillMocks({ documentIndexes });
 
@@ -363,7 +283,7 @@ describe("useSearchIndexBackfill", () => {
       return <div data-testid="probe" />;
     }
 
-    const view = renderWithProviders(<Probe />);
+    const view = renderWithSearchProviders(<Probe />);
     act(() => {
       documentIndexes.publish("search", INDEXING(0));
       nowMs = 20_050;

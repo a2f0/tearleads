@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  type RenderResult,
+  render,
+} from "@testing-library/react";
 import { useState } from "react";
 import { useSearchEscapeClear } from "./useSearchEscapeClear";
 
@@ -59,28 +64,29 @@ function renderHarness(initialQuery: string, activeEmptySearch = false) {
   return { getClearCount: () => clearCount, view };
 }
 
+function expectEscapeFromResultClears(
+  view: RenderResult,
+  getClearCount: () => number,
+): HTMLElement {
+  const result = view.getByRole("button", { name: "Result" });
+  result.focus();
+  expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(false);
+  expect(getClearCount()).toBe(1);
+  expect(document.activeElement).toBe(
+    view.getByRole("textbox", { name: "Query" }),
+  );
+  return result;
+}
+
 describe("useSearchEscapeClear", () => {
   test("Escape from a result clears the query and focuses the search box", () => {
     const { getClearCount, view } = renderHarness("budget");
-    const result = view.getByRole("button", { name: "Result" });
-    result.focus();
-
-    expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(false);
-
-    expect(getClearCount()).toBe(1);
-    const input = view.getByRole("textbox", { name: "Query" });
-    expect(document.activeElement).toBe(input);
+    expectEscapeFromResultClears(view, getClearCount);
   });
 
   test("Escape clears an active empty-query browse-all search and focuses the search box", () => {
     const { getClearCount, view } = renderHarness("", true);
-    const result = view.getByRole("button", { name: "Result" });
-    result.focus();
-
-    expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(false);
-    expect(getClearCount()).toBe(1);
-    const input = view.getByRole("textbox", { name: "Query" });
-    expect(document.activeElement).toBe(input);
+    const result = expectEscapeFromResultClears(view, getClearCount);
 
     // Once cleared back to idle, Escape is allowed through.
     expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(true);

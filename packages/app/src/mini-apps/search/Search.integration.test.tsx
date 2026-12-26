@@ -3,60 +3,27 @@ import type {
   EngineClientCommand,
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
-import { WindowStateProvider } from "@tearleads/windowing";
 import {
   act,
-  cleanup,
   fireEvent,
-  render,
+  type RenderResult,
   waitFor,
 } from "@testing-library/react";
-import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
-import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
+import { seedEngineSearchDocument } from "../../../test/helpers/realSearchSdkFixture";
 import {
-  createRealSearchSdkFixture,
-  seedEngineSearchDocument,
-} from "../../../test/helpers/realSearchSdkFixture";
-import { MiniAppBusProvider } from "../shared/bus/bus";
+  queryDocumentRow,
+  searchAndWaitForDocument,
+  withRealSearchSdk,
+} from "../../../test/helpers/search/searchShellHarness";
+import {
+  createSpyCleanup,
+  renderStandaloneSearch,
+} from "../../../test/helpers/search/searchTestHarness";
 import { SEARCH_LABELS } from "./labels";
-import { Search } from "./Search";
 
-const activeSpies: Array<{ mockRestore: () => void }> = [];
+const spies = createSpyCleanup({ resetHistory: true });
 
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-  window.history.replaceState(null, "", "/");
-});
-
-async function createRealSearchFixture(
-  dbName: string,
-  options?: { readonly includeRoadmapDoc?: boolean },
-) {
-  const fixture = await createRealSearchSdkFixture(dbName, options);
-  activeSpies.push(...fixture.spies);
-  return fixture;
-}
-
-function renderSearchApp() {
-  const happyDomWindow = window as typeof window & {
-    happyDOM?: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM?.setURL("http://localhost/app/search");
-  window.history.replaceState(null, "", "/app/search");
-  const miniApps = createMiniApps(() => null);
-  return render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
-        <MiniAppBusProvider>
-          <Search />
-        </MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
-  );
-}
+afterEach(() => spies.reset());
 
 function mockViewportSize(height: number, width: number) {
   const originalClientHeight = Object.getOwnPropertyDescriptor(
@@ -93,262 +60,242 @@ function mockViewportSize(height: number, width: number) {
   };
 }
 
+function expectSteadyNoMatchesPanel(
+  view: RenderResult,
+  settledEmptyPanel: Element | null,
+): void {
+  expect(view.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
+  expect(view.getByText("0 matches")).toBeTruthy();
+  expect(view.queryByText(/Searching/i)).toBeNull();
+  expect(view.container.querySelector("table")).toBeNull();
+  expect(view.container.querySelector(".mini-app-state-panel")).toBe(
+    settledEmptyPanel,
+  );
+}
+
 describe("Search mini-app real Tearleads SDK integration", () => {
   test("mounts, backfills, and searches against a real Tearleads ContainerContentsService instance", async () => {
-    const { database, loggedErrors, sdk } = await createRealSearchFixture(
+    await withRealSearchSdk(
       "search-mini-app-real-sdk",
+      spies,
+      async ({ loggedErrors, setView }) => {
+        const view = renderStandaloneSearch();
+        setView(view);
+        const input = view.getByRole("searchbox");
+        await searchAndWaitForDocument(view, "994411", "doc-roadmap");
+
+        fireEvent.change(input, { target: { value: "" } });
+        await waitFor(() => {
+          expect(queryDocumentRow(view, "doc-roadmap")).toBeNull();
+        });
+
+        fireEvent.click(view.getByRole("button", { name: /Current folder/ }));
+        await searchAndWaitForDocument(view, "Roadmap", "doc-roadmap");
+        expect(loggedErrors).toEqual([]);
+      },
       { includeRoadmapDoc: true },
     );
-    let view: ReturnType<typeof render> | null = null;
-    try {
-      view = renderSearchApp();
-      const input = view.getByRole("searchbox");
-      fireEvent.change(input, { target: { value: "994411" } });
-
-      await waitFor(() => {
-        expect(
-          view?.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).not.toBeNull();
-      });
-
-      fireEvent.change(input, { target: { value: "" } });
-      await waitFor(() => {
-        expect(
-          view?.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).toBeNull();
-      });
-
-      fireEvent.click(view.getByRole("button", { name: /Current folder/ }));
-      fireEvent.change(input, { target: { value: "Roadmap" } });
-      await waitFor(() => {
-        expect(
-          view?.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).not.toBeNull();
-      });
-      expect(loggedErrors).toEqual([]);
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-    }
   });
 
   test("settles without infinite re-renders and keeps measured tall-viewport limit across matched and empty queries", async () => {
     const restoreViewport = mockViewportSize(700, 900);
-    const { database, engineClient, sdk } = await createRealSearchFixture(
-      "search-mini-app-empty-loop",
-      { includeRoadmapDoc: true },
-    );
-    let view: ReturnType<typeof render> | null = null;
     try {
-      const nonEmptySearchCalls: Array<{
-        limit?: number | undefined;
-        query: string;
-      }> = [];
-      const originalDispatch = engineClient.dispatch.bind(engineClient);
-      activeSpies.push(
-        spyOn(engineClient, "dispatch").mockImplementation(async (command) => {
-          if (
-            command.method === "searchDocumentsDetailed" &&
-            command.options.query.trim().length > 0
-          ) {
-            nonEmptySearchCalls.push({
-              limit: command.options.limit,
-              query: command.options.query,
-            });
-          }
-          return originalDispatch(command);
-        }),
+      await withRealSearchSdk(
+        "search-mini-app-empty-loop",
+        spies,
+        async ({ engineClient, setView }) => {
+          const nonEmptySearchCalls: Array<{
+            limit?: number | undefined;
+            query: string;
+          }> = [];
+          const originalDispatch = engineClient.dispatch.bind(engineClient);
+          spies.push(
+            spyOn(engineClient, "dispatch").mockImplementation(
+              async (command) => {
+                if (
+                  command.method === "searchDocumentsDetailed" &&
+                  command.options.query.trim().length > 0
+                ) {
+                  nonEmptySearchCalls.push({
+                    limit: command.options.limit,
+                    query: command.options.query,
+                  });
+                }
+                return originalDispatch(command);
+              },
+            ),
+          );
+
+          const view = renderStandaloneSearch();
+          setView(view);
+          const input = view.getByRole("searchbox");
+
+          // Populate and measure the tall viewport frame via a matched search first.
+          await searchAndWaitForDocument(view, "Roadmap", "doc-roadmap");
+
+          // Transition to a zero-match query: must settle without looping and keep
+          // the measured limit (29) on subsequent zero-match and matched queries.
+          nonEmptySearchCalls.length = 0;
+          fireEvent.change(input, {
+            target: { value: "no-such-document-xyz" },
+          });
+          await waitFor(() => {
+            expect(
+              view.getByText(SEARCH_LABELS.emptyNoMatchesTitle),
+            ).toBeTruthy();
+          });
+          await act(async () => {
+            await Promise.resolve();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          });
+          expect(nonEmptySearchCalls).toEqual([
+            { limit: 29, query: "no-such-document-xyz" },
+          ]);
+
+          nonEmptySearchCalls.length = 0;
+          fireEvent.change(input, {
+            target: { value: "another-missing-query" },
+          });
+          await waitFor(() => {
+            expect(nonEmptySearchCalls.length).toBe(1);
+            expect(
+              view.getByText(SEARCH_LABELS.emptyNoMatchesTitle),
+            ).toBeTruthy();
+          });
+          expect(nonEmptySearchCalls).toEqual([
+            { limit: 29, query: "another-missing-query" },
+          ]);
+          expect(view.queryByText(/Searching/i)).toBeNull();
+        },
+        { includeRoadmapDoc: true },
       );
-
-      view = renderSearchApp();
-      const input = view.getByRole("searchbox");
-
-      // Populate and measure the tall viewport frame via a matched search first.
-      fireEvent.change(input, { target: { value: "Roadmap" } });
-      await waitFor(() => {
-        expect(
-          view?.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).not.toBeNull();
-      });
-
-      // Transition to a zero-match query: must settle without looping and keep
-      // the measured limit (29) on subsequent zero-match and matched queries.
-      nonEmptySearchCalls.length = 0;
-      fireEvent.change(input, { target: { value: "no-such-document-xyz" } });
-      await waitFor(() => {
-        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
-      });
-      await act(async () => {
-        await Promise.resolve();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      expect(nonEmptySearchCalls).toEqual([
-        { limit: 29, query: "no-such-document-xyz" },
-      ]);
-
-      nonEmptySearchCalls.length = 0;
-      fireEvent.change(input, { target: { value: "another-missing-query" } });
-      await waitFor(() => {
-        expect(nonEmptySearchCalls.length).toBe(1);
-        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
-      });
-      expect(nonEmptySearchCalls).toEqual([
-        { limit: 29, query: "another-missing-query" },
-      ]);
-      expect(view.queryByText(/Searching/i)).toBeNull();
     } finally {
-      view?.unmount();
       restoreViewport();
-      sdk.dispose();
-      database.close();
     }
   });
 
   test("keeps the empty state and match count steady without flickering while typing or backspacing on a zero-match search", async () => {
-    const { database, engineClient, sdk } = await createRealSearchFixture(
+    await withRealSearchSdk(
       "search-mini-app-no-flicker",
-    );
-    let view: ReturnType<typeof render> | null = null;
-    try {
-      const originalDispatch = engineClient.dispatch.bind(engineClient);
-      const pending: Array<{
-        readonly command: EngineClientCommand;
-        readonly release: () => void;
-      }> = [];
-      activeSpies.push(
-        spyOn(engineClient, "dispatch").mockImplementation((command) => {
-          if (
-            command.method !== "searchDocumentsDetailed" ||
-            command.options.query.trim().length === 0
-          ) {
-            return originalDispatch(command);
-          }
-          return new Promise<EngineClientCommandResult>((resolve, reject) => {
-            pending.push({
-              command,
-              release: () => {
-                void originalDispatch(command).then(resolve, reject);
-              },
+      spies,
+      async ({ engineClient, setView }) => {
+        const originalDispatch = engineClient.dispatch.bind(engineClient);
+        const pending: Array<{
+          readonly command: EngineClientCommand;
+          readonly release: () => void;
+        }> = [];
+        spies.push(
+          spyOn(engineClient, "dispatch").mockImplementation((command) => {
+            if (
+              command.method !== "searchDocumentsDetailed" ||
+              command.options.query.trim().length === 0
+            ) {
+              return originalDispatch(command);
+            }
+            return new Promise<EngineClientCommandResult>((resolve, reject) => {
+              pending.push({
+                command,
+                release: () => {
+                  void originalDispatch(command).then(resolve, reject);
+                },
+              });
             });
-          });
-        }),
-      );
+          }),
+        );
 
-      view = renderSearchApp();
-      const input = view.getByRole("searchbox");
-      const initialPanel = view.container.querySelector(
-        ".mini-app-state-panel",
-      );
-      expect(initialPanel).not.toBeNull();
+        const view = renderStandaloneSearch();
+        setView(view);
+        const input = view.getByRole("searchbox");
+        const initialPanel = view.container.querySelector(
+          ".mini-app-state-panel",
+        );
+        expect(initialPanel).not.toBeNull();
 
-      // Initial non-matching search stays on the prompt panel while in flight.
-      fireEvent.change(input, { target: { value: "missing-term" } });
-      await waitFor(() => expect(pending.length).toBe(1));
-      expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
-      expect(view.queryByText(/Searching/i)).toBeNull();
-      expect(view.container.querySelector("table")).toBeNull();
+        // Initial non-matching search stays on the prompt panel while in flight.
+        fireEvent.change(input, { target: { value: "missing-term" } });
+        await waitFor(() => expect(pending.length).toBe(1));
+        expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
+        expect(view.queryByText(/Searching/i)).toBeNull();
+        expect(view.container.querySelector("table")).toBeNull();
 
-      await act(async () => {
-        pending.shift()?.release();
-        await Promise.resolve();
-      });
-      await waitFor(() => {
-        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
-        expect(view?.getByText("0 matches")).toBeTruthy();
-      });
-      const settledEmptyPanel = view.container.querySelector(
-        ".mini-app-state-panel",
-      );
-      expect(settledEmptyPanel).toBe(initialPanel);
-
-      // Typing more characters keeps the exact same empty panel node and "0 matches"
-      // mounted while in flight instead of flashing table headers or "Searching…".
-      fireEvent.change(input, { target: { value: "missing-terms" } });
-      await waitFor(() => expect(pending.length).toBe(1));
-      expect(view.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
-      expect(view.getByText("0 matches")).toBeTruthy();
-      expect(view.queryByText(/Searching/i)).toBeNull();
-      expect(view.container.querySelector("table")).toBeNull();
-      expect(view.container.querySelector(".mini-app-state-panel")).toBe(
-        settledEmptyPanel,
-      );
-
-      // Backspacing while a search is still in flight keeps the surface steady too.
-      fireEvent.change(input, { target: { value: "missing-term" } });
-      await waitFor(() => expect(pending.length).toBe(2));
-      expect(view.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
-      expect(view.getByText("0 matches")).toBeTruthy();
-      expect(view.queryByText(/Searching/i)).toBeNull();
-      expect(view.container.querySelector("table")).toBeNull();
-      expect(view.container.querySelector(".mini-app-state-panel")).toBe(
-        settledEmptyPanel,
-      );
-
-      await act(async () => {
-        while (pending.length > 0) {
+        await act(async () => {
           pending.shift()?.release();
-        }
-        await Promise.resolve();
-      });
-      await waitFor(() => {
-        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
-      });
-      expect(view.container.querySelector(".mini-app-state-panel")).toBe(
-        settledEmptyPanel,
-      );
+          await Promise.resolve();
+        });
+        await waitFor(() => {
+          expect(
+            view.getByText(SEARCH_LABELS.emptyNoMatchesTitle),
+          ).toBeTruthy();
+          expect(view.getByText("0 matches")).toBeTruthy();
+        });
+        const settledEmptyPanel = view.container.querySelector(
+          ".mini-app-state-panel",
+        );
+        expect(settledEmptyPanel).toBe(initialPanel);
 
-      // Clearing back to empty immediately restores the prompt and hides count.
-      fireEvent.change(input, { target: { value: "" } });
-      expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
-      expect(view.queryByText("0 matches")).toBeNull();
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-    }
+        // Typing more characters keeps the exact same empty panel node and "0 matches"
+        // mounted while in flight instead of flashing table headers or "Searching…".
+        fireEvent.change(input, { target: { value: "missing-terms" } });
+        await waitFor(() => expect(pending.length).toBe(1));
+        expectSteadyNoMatchesPanel(view, settledEmptyPanel);
+
+        // Backspacing while a search is still in flight keeps the surface steady too.
+        fireEvent.change(input, { target: { value: "missing-term" } });
+        await waitFor(() => expect(pending.length).toBe(2));
+        expectSteadyNoMatchesPanel(view, settledEmptyPanel);
+
+        await act(async () => {
+          while (pending.length > 0) {
+            pending.shift()?.release();
+          }
+          await Promise.resolve();
+        });
+        await waitFor(() => {
+          expect(
+            view.getByText(SEARCH_LABELS.emptyNoMatchesTitle),
+          ).toBeTruthy();
+        });
+        expect(view.container.querySelector(".mini-app-state-panel")).toBe(
+          settledEmptyPanel,
+        );
+
+        // Clearing back to empty immediately restores the prompt and hides count.
+        fireEvent.change(input, { target: { value: "" } });
+        expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
+        expect(view.queryByText("0 matches")).toBeNull();
+      },
+    );
   });
 
   test("finds to-do lists when typing 'todo' into the search box", async () => {
-    const { database, engineClient, sdk } = await createRealSearchFixture(
+    await withRealSearchSdk(
       "search-mini-app-todo-type",
+      spies,
+      async ({ engineClient, setView }) => {
+        await seedEngineSearchDocument(engineClient, {
+          containerId: "folder-root",
+          documentKind: "todo_list",
+          fields: {
+            description: "Milk and eggs",
+            listName: "Weekend Errands",
+          },
+          id: "doc-todo-errands",
+          text: "",
+          title: "Weekend Errands",
+        });
+
+        const view = renderStandaloneSearch();
+        setView(view);
+        fireEvent.change(view.getByRole("searchbox"), {
+          target: { value: "todo" },
+        });
+
+        await waitFor(() => {
+          expect(view.getByText("Weekend Errands")).toBeTruthy();
+        });
+        expect(view.queryByText("Quarterly Roadmap")).toBeNull();
+      },
       { includeRoadmapDoc: true },
     );
-    let view: ReturnType<typeof render> | null = null;
-    try {
-      await seedEngineSearchDocument(engineClient, {
-        containerId: "folder-root",
-        documentKind: "todo_list",
-        fields: {
-          description: "Milk and eggs",
-          listName: "Weekend Errands",
-        },
-        id: "doc-todo-errands",
-        text: "",
-        title: "Weekend Errands",
-      });
-
-      view = renderSearchApp();
-      fireEvent.change(view.getByRole("searchbox"), {
-        target: { value: "todo" },
-      });
-
-      await waitFor(() => {
-        expect(view?.getByText("Weekend Errands")).toBeTruthy();
-      });
-      expect(view.queryByText("Quarterly Roadmap")).toBeNull();
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-    }
   });
 });

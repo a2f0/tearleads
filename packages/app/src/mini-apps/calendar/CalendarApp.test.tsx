@@ -3,51 +3,27 @@ import {
   addDaysIso,
   localTodayIso,
 } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  createCalendarFromMiniApp,
+  createEventFromMiniApp,
+  findNamedDialog,
+  getCalendarHeading,
+  openCalendarWindow,
+  resetCalendarPaneEnvironment,
+  seedPassportInExplorer,
+  waitForNamedDialogWithInput,
+} from "../../../test/helpers/calendar/calendarMiniAppHarness";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
 import {
-  cleanupPaneTestEnvironment,
-  clickPaneAppMenuItem,
   createTestHostConfig,
   generateIdentityAndWaitForDb,
-  openExplorer,
-  openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../test/helpers/paneTestUtils";
 import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await cleanupPaneTestEnvironment();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-async function openCalendarWindow(
-  view: ReturnType<typeof renderLifecyclePane>["view"],
-): Promise<HTMLElement> {
-  fireEvent.contextMenu(view.getByRole("application"), {
-    clientX: 140,
-    clientY: 140,
-  });
-  clickPaneAppMenuItem(view, "Calendar");
-
-  let calendarWindow: HTMLElement | null = null;
-  await waitFor(() => {
-    const windows = Array.from(
-      view.container.querySelectorAll<HTMLElement>(".window"),
-    );
-    calendarWindow =
-      windows.find((win) =>
-        within(win).queryByRole("button", { name: "Today" }),
-      ) ?? null;
-    expect(calendarWindow).toBeTruthy();
-  });
-  if (!calendarWindow) {
-    throw new Error("Calendar window did not open.");
-  }
-  return calendarWindow;
-}
+afterEach(resetCalendarPaneEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 test(
   "Calendar mini-app creates a calendar and event, switches views, overlays vault expirations, and opens source documents in Explorer",
@@ -57,35 +33,13 @@ test(
     await generateIdentityAndWaitForDb(view);
 
     // Seed a Passport document expiring today via Explorer so Calendar can
-    // display it under the Expirations & Renewals overlay.
-    const explorer = await openExplorer(view);
-    const explorerPanel = within(explorer);
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(explorerPanel.getByRole("button", { name: "Passport" }));
-    const holderInput = await waitFor(() => {
-      const control = explorerPanel.getByRole<HTMLInputElement>("textbox", {
-        name: "Passport full name",
-      });
-      expect(control.disabled).toBe(false);
-      return control;
+    // display it under the Expirations & Renewals overlay. Close Explorer so
+    // the later "Open in Explorer" hand-off proves it reopens directly to it.
+    await seedPassportInExplorer(view, {
+      expirationDate: today,
+      fullName: "Taylor Morgan",
     });
-    fireEvent.change(holderInput, { target: { value: "Taylor Morgan" } });
-    fireEvent.change(explorerPanel.getByLabelText("Passport expiration date"), {
-      target: { value: today },
-    });
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
-    // Close Explorer so the later "Open in Explorer" hand-off proves it
-    // opens Explorer directly to the Passport document.
-    fireEvent.click(
-      explorerPanel.getByRole("button", { name: "Close window" }),
-    );
-    await waitFor(() =>
-      expect(
-        view.queryByRole("textbox", { name: "Passport full name" }),
-      ).toBeNull(),
-    );
 
-    // Open the Calendar mini-app.
     const calendarWindow = await openCalendarWindow(view);
     const cal = within(calendarWindow);
 
@@ -109,84 +63,35 @@ test(
     );
 
     // Create a new Calendar document in personal root from the Calendar mini-app.
-    const [newCalButton] = cal.getAllByRole("button", { name: "New Calendar" });
-    if (!newCalButton) throw new Error("Expected New Calendar button.");
-    fireEvent.click(newCalButton);
-    const createCalDialog = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "New Calendar",
-      }),
-    );
-    const calNameInput = await waitFor(() => {
-      const input = createCalDialog.getByLabelText("Calendar Name");
-      if (!(input instanceof HTMLInputElement)) {
-        throw new Error("Expected Calendar Name input.");
-      }
-      expect(input.disabled).toBe(false);
-      return input;
+    await createCalendarFromMiniApp(view, calendarWindow, "Household", {
+      color: "Green",
     });
-    fireEvent.change(calNameInput, { target: { value: "Household" } });
-    fireEvent.click(createCalDialog.getByRole("radio", { name: "Green" }));
-    fireEvent.click(
-      createCalDialog.getByRole("button", { name: "Create Calendar" }),
-    );
-    await waitFor(() => expect(cal.getByLabelText("Household")).toBeTruthy());
 
     // Edit calendar metadata from the sidebar Edit button.
     fireEvent.click(cal.getByRole("button", { name: "Edit Household" }));
-    const editCalDialog = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "Edit Calendar",
-      }),
-    );
-    const editCalName = await waitFor(() => {
-      const input = editCalDialog.getByLabelText("Calendar Name");
-      if (!(input instanceof HTMLInputElement)) {
-        throw new Error("Expected Edit Calendar Name input.");
-      }
-      expect(input.disabled).toBe(false);
-      return input;
-    });
+    const { dialog: editCalDialog, input: editCalName } =
+      await waitForNamedDialogWithInput(view, "Edit Calendar", "Calendar Name");
     fireEvent.change(editCalName, { target: { value: "Family" } });
     fireEvent.click(
-      editCalDialog.getByRole("button", { name: "Save Calendar" }),
+      within(editCalDialog).getByRole("button", { name: "Save Calendar" }),
     );
     await waitFor(() => expect(cal.getByLabelText("Family")).toBeTruthy());
 
     // Create an event on the new calendar.
-    const [newEventButton] = cal.getAllByRole("button", { name: "New Event" });
-    if (!newEventButton) throw new Error("Expected New Event button.");
-    fireEvent.click(newEventButton);
-    const createEventDialog = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "New Event",
-      }),
-    );
-    const eventTitleInput = await waitFor(() => {
-      const input = createEventDialog.getByLabelText("Event Title");
-      if (!(input instanceof HTMLInputElement)) {
-        throw new Error("Expected Event Title input.");
-      }
-      expect(input.disabled).toBe(false);
-      return input;
+    await createEventFromMiniApp({
+      calendarWindow,
+      title: "Soccer Game",
+      view,
     });
-    fireEvent.change(eventTitleInput, { target: { value: "Soccer Game" } });
-    fireEvent.click(
-      createEventDialog.getByRole("button", { name: "Add Event" }),
-    );
     await waitFor(() =>
       expect(cal.getByRole("button", { name: "Soccer Game" })).toBeTruthy(),
     );
 
     // Click the event to edit its title directly in the Calendar mini-app.
     fireEvent.click(cal.getByRole("button", { name: "Soccer Game" }));
-    const editEventDialog = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "Edit Event",
-      }),
-    );
+    const editEventDialog = await findNamedDialog(view, "Edit Event");
     const editTitleInput = await waitFor(() => {
-      const input = editEventDialog.getByLabelText("Event Title");
+      const input = within(editEventDialog).getByLabelText("Event Title");
       if (!(input instanceof HTMLInputElement)) {
         throw new Error("Expected Event Title input.");
       }
@@ -195,13 +100,12 @@ test(
     });
     fireEvent.change(editTitleInput, { target: { value: "Soccer Finals" } });
     fireEvent.click(
-      editEventDialog.getByRole("button", { name: "Save Event" }),
+      within(editEventDialog).getByRole("button", { name: "Save Event" }),
     );
     await waitFor(() =>
       expect(cal.getByRole("button", { name: "Soccer Finals" })).toBeTruthy(),
     );
-    // Entries fill with their calendar's theme color rather than a side
-    // stripe.
+    // Entries fill with their calendar's theme color rather than a side stripe.
     expect(
       cal.getByRole("button", { name: "Soccer Finals" }).style.backgroundColor,
     ).toBe("var(--calendar-color-green)");
@@ -232,19 +136,11 @@ test(
     fireEvent.click(
       await cal.findByRole("button", { name: /Soccer Finals/iu }),
     );
-    const deleteFlowDialog = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "Edit Event",
-      }),
-    );
+    const deleteFlowDialog = within(await findNamedDialog(view, "Edit Event"));
     fireEvent.click(
       await deleteFlowDialog.findByRole("button", { name: "Delete" }),
     );
-    const confirmDelete = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "Delete event?",
-      }),
-    );
+    const confirmDelete = within(await findNamedDialog(view, "Delete event?"));
     fireEvent.click(confirmDelete.getByRole("button", { name: "Delete" }));
     await waitFor(() =>
       expect(
@@ -300,59 +196,20 @@ test(
 
     // Create a calendar and two events years in the past and future,
     // leaving Today itself with 0 events.
-    const [newCalButton] = cal.getAllByRole("button", { name: "New Calendar" });
-    if (!newCalButton) throw new Error("Expected New Calendar button.");
-    fireEvent.click(newCalButton);
-    const createCalDialog = within(
-      await within(view.baseElement).findByRole("dialog", {
-        name: "New Calendar",
-      }),
-    );
-    const calNameInput = await waitFor(() => {
-      const input = createCalDialog.getByLabelText("Calendar Name");
-      if (!(input instanceof HTMLInputElement)) {
-        throw new Error("Expected Calendar Name input.");
-      }
-      expect(input.disabled).toBe(false);
-      return input;
-    });
-    fireEvent.change(calNameInput, { target: { value: "Archive" } });
-    fireEvent.click(
-      createCalDialog.getByRole("button", { name: "Create Calendar" }),
-    );
-    await waitFor(() => expect(cal.getByLabelText("Archive")).toBeTruthy());
+    await createCalendarFromMiniApp(view, calendarWindow, "Archive");
 
     for (const [title, dateIso] of [
       ["Autumn Milestone", fiveYearsAgo],
       ["Spring Conference", eightYearsAhead],
     ] as const) {
-      const [newEventBtn] = cal.getAllByRole("button", { name: "New Event" });
-      if (!newEventBtn) throw new Error("Expected New Event button.");
-      fireEvent.click(newEventBtn);
-      const dialog = within(
-        await within(view.baseElement).findByRole("dialog", {
-          name: "New Event",
-        }),
-      );
-      const titleInput = await waitFor(() => {
-        const input = dialog.getByLabelText("Event Title");
-        if (!(input instanceof HTMLInputElement)) {
-          throw new Error("Expected Event Title input.");
-        }
-        expect(input.disabled).toBe(false);
-        return input;
+      await createEventFromMiniApp({
+        calendarWindow,
+        endDate: dateIso,
+        startDate: dateIso,
+        title,
+        view,
+        waitForClose: true,
       });
-      fireEvent.change(titleInput, { target: { value: title } });
-      fireEvent.change(dialog.getByLabelText("Start Date"), {
-        target: { value: dateIso },
-      });
-      fireEvent.change(dialog.getByLabelText("End Date"), {
-        target: { value: dateIso },
-      });
-      fireEvent.click(dialog.getByRole("button", { name: "Add Event" }));
-      await waitFor(() =>
-        expect(within(view.baseElement).queryByRole("dialog")).toBeNull(),
-      );
     }
     await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
 
@@ -372,22 +229,14 @@ test(
     expect(agenda.textContent).toContain("Spring Conference");
 
     // Toolbar Next / Previous period buttons step Agenda by month and Today returns.
-    const initialHeading = calendarWindow.querySelector(
-      ".calendar-toolbar-heading",
-    )?.textContent;
+    const initialHeading = getCalendarHeading(calendarWindow);
     fireEvent.click(cal.getByRole("button", { name: "Next period" }));
-    expect(
-      calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
-    ).not.toBe(initialHeading);
+    expect(getCalendarHeading(calendarWindow)).not.toBe(initialHeading);
     fireEvent.click(cal.getByRole("button", { name: "Previous period" }));
-    expect(
-      calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
-    ).toBe(initialHeading);
+    expect(getCalendarHeading(calendarWindow)).toBe(initialHeading);
     fireEvent.click(cal.getByRole("button", { name: "Next period" }));
     fireEvent.click(cal.getByRole("button", { name: "Today" }));
-    expect(
-      calendarWindow.querySelector(".calendar-toolbar-heading")?.textContent,
-    ).toBe(initialHeading);
+    expect(getCalendarHeading(calendarWindow)).toBe(initialHeading);
 
     // If a query fails in Agenda view, clicking Today retries the constant-range query and recovers.
     let retryCompleted = false;
