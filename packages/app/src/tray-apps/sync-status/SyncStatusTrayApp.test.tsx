@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, jest, mock, test } from "bun:test";
 import {
   SystemTray,
   type SystemTrayDefinition,
@@ -11,7 +11,10 @@ import {
   SyncStatusTrayControl,
 } from "./SyncStatusTrayApp";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  jest.useRealTimers();
+});
 
 const noop = () => {};
 
@@ -193,6 +196,9 @@ const PAST_LONG_PRESS_MS = 550;
 
 for (const gesture of ["right-click", "long press"] as const) {
   test(`a ${gesture} on the open popover's trigger shows only the tray's menu`, async () => {
+    if (gesture === "long press") {
+      jest.useFakeTimers();
+    }
     const { baseElement, getByRole } = render(
       <SystemTrayProvider
         definition={SYNC_ONLY_TRAY}
@@ -219,9 +225,7 @@ for (const gesture of ["right-click", "long press"] as const) {
         pointerType: "touch",
       });
       await act(async () => {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        setTimeout(resolve, PAST_LONG_PRESS_MS);
-        await promise;
+        await jest.advanceTimersByTimeAsync(PAST_LONG_PRESS_MS);
       });
     }
     expect(menuLabels()).toEqual(["Disable Sync Status"]);
