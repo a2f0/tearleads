@@ -429,6 +429,14 @@ fn sync_logout_with_revoke_session_executes_logout_http() {
             revoke_session: Some(true),
         },
     );
+    // Duplicate SyncLogout while revocation HTTP is in flight must not cancel it.
+    let _: pb::SyncLogoutResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/SyncLogout",
+        &pb::SyncLogoutRequest {
+            revoke_session: Some(true),
+        },
+    );
     assert!(
         poll_until(handle, Duration::from_secs(4), |ev| {
             ev["type"] == "httpMetric"
@@ -440,6 +448,9 @@ fn sync_logout_with_revoke_session_executes_logout_http() {
         }),
         "expected POST /auth/logout to succeed after SyncLogout(revoke_session=true)"
     );
+    let (rc_drain, drain_res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":2000}"#);
+    assert_eq!(rc_drain, 0);
+    assert_eq!(drain_res["outcome"], "settled");
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
 }

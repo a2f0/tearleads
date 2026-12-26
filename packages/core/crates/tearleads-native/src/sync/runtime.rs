@@ -276,7 +276,10 @@ impl NativeSyncDriver {
                         should_wake = true;
                     }
                 }
-                "tearleads.engine.v1.EngineSyncService/SyncLogout" => {
+                "tearleads.engine.v1.EngineSyncService/SyncLogout"
+                    if !transport_effects.is_empty()
+                        || status.active_http_request_ids.is_empty() =>
+                {
                     let _ = guard.bump_generation_and_reset(&self.events);
                     should_wake = true;
                 }

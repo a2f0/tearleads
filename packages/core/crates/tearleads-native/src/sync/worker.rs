@@ -34,41 +34,41 @@ pub(crate) fn is_generation_current(shared: &Arc<Mutex<DriverShared>>, generatio
         .is_ok_and(|g| !g.shutdown && g.generation == generation)
 }
 
-/// Dispatches one engine sync callback while checking under `entry.instance`
-/// that `shared` is neither shut down nor moved to a newer generation (and, if
-/// provided, that `cancel` was not asserted).
+/// Dispatches one engine sync callback under `entry.instance.lock()`, atomically
+/// publishing committed `InvalidateSlices` and `SyncStatus` push events before
+/// releasing `entry.instance` so status snapshots stay strictly serialized with
+/// concurrent `SyncLogout`/`ClearSession`/`SyncInit`/`SyncSetOnline` calls.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
     entry: &Arc<NativeEngineEntry>,
     shared: &Arc<Mutex<DriverShared>>,
+    events: &EpochEventSink,
     expected_generation: u64,
     cancel: Option<&AtomicBool>,
     method: &str,
     req: &Req,
-) -> Option<(pb::SyncStatus, Vec<String>)> {
+) -> Option<pb::SyncStatus> {
     let list_req = encode_rpc_request(
         "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
         &pb::ListSliceRevisionsRequest {},
     );
     let call_req = Zeroizing::new(encode_rpc_request(method, req));
-    let (before_bytes, resp_bytes, after_bytes) = {
-        let Ok(mut guard) = entry.instance.lock() else {
-            return None;
-        };
-        let inst = guard.as_mut()?;
-        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            return None;
-        }
-        let still_valid = shared
-            .lock()
-            .is_ok_and(|g| !g.shutdown && g.generation == expected_generation);
-        if !still_valid {
-            return None;
-        }
-        let before = inst.dispatch_raw(&list_req);
-        let resp = Zeroizing::new(inst.dispatch_raw(&call_req));
-        let after = inst.dispatch_raw(&list_req);
-        (before, resp, after)
+    let Ok(mut guard) = entry.instance.lock() else {
+        return None;
     };
+    let inst = guard.as_mut()?;
+    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return None;
+    }
+    let still_valid = shared
+        .lock()
+        .is_ok_and(|g| !g.shutdown && g.generation == expected_generation);
+    if !still_valid {
+        return None;
+    }
+    let before_bytes = inst.dispatch_raw(&list_req);
+    let resp_bytes = Zeroizing::new(inst.dispatch_raw(&call_req));
+    let after_bytes = inst.dispatch_raw(&list_req);
     let (status, _) = extract_and_strip_sync_status(method, &resp_bytes)?;
     let before_map = decode_rpc_payload::<pb::ListSliceRevisionsResponse>(&before_bytes)
         .map(|r| index_slice_revisions(&r))
@@ -76,18 +76,41 @@ pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
     let after_map = decode_rpc_payload::<pb::ListSliceRevisionsResponse>(&after_bytes)
         .map(|r| index_slice_revisions(&r))
         .unwrap_or_default();
-    let dirty_slices = diff_slice_revisions(&before_map, &after_map);
-    Some((status, dirty_slices))
+    let mut dirty: BTreeSet<String> = diff_slice_revisions(&before_map, &after_map)
+        .into_iter()
+        .collect();
+    for effect in &status.effects {
+        if let Some(pb::host_effect::Effect::InvalidateSlices(inv)) = &effect.effect {
+            dirty.extend(inv.slice_keys.iter().cloned());
+        }
+    }
+    if !dirty.is_empty() {
+        events.push(NativePushEvent::InvalidateSlices {
+            slice_keys: dirty.into_iter().collect(),
+        });
+    }
+    events.push(NativePushEvent::from_sync_status(&status));
+    drop(guard);
+    Some(status)
 }
 
 pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
     entry: &Arc<NativeEngineEntry>,
     shared: &Arc<Mutex<DriverShared>>,
+    events: &EpochEventSink,
     expected_generation: u64,
     method: &str,
     req: &Req,
-) -> Option<(pb::SyncStatus, Vec<String>)> {
-    dispatch_engine_callback_checked(entry, shared, expected_generation, None, method, req)
+) -> Option<pb::SyncStatus> {
+    dispatch_engine_callback_checked(
+        entry,
+        shared,
+        events,
+        expected_generation,
+        None,
+        method,
+        req,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,14 +122,12 @@ pub(crate) fn apply_callback_status(
     events: &EpochEventSink,
     generation: u64,
     status: &pb::SyncStatus,
-    rev_dirty_slices: Vec<String>,
 ) {
-    if !shared.lock().is_ok_and(|g| !g.shutdown) {
+    if !is_generation_current(shared, generation) {
         return;
     }
-    let is_current = is_generation_current(shared, generation);
     let logged_out = status.lifecycle == i32::from(pb::SyncLifecycle::LoggedOut);
-    if logged_out && is_current {
+    if logged_out {
         state.reset_transport();
         if let Ok(mut guard) = shared.lock()
             && !guard.shutdown
@@ -114,24 +135,19 @@ pub(crate) fn apply_callback_status(
         {
             let _ = guard.bump_generation_and_reset(events);
         }
+        return;
     }
-    let mut dirty: BTreeSet<String> = rev_dirty_slices.into_iter().collect();
-    let mut follow_up = Vec::new();
-    for effect in &status.effects {
-        match &effect.effect {
-            Some(pb::host_effect::Effect::InvalidateSlices(inv)) => {
-                dirty.extend(inv.slice_keys.iter().cloned());
-            }
-            Some(_) if !logged_out && is_current => follow_up.push(effect.clone()),
-            _ => {}
-        }
-    }
-    if !dirty.is_empty() {
-        events.push(NativePushEvent::InvalidateSlices {
-            slice_keys: dirty.into_iter().collect(),
-        });
-    }
-    events.push(NativePushEvent::from_sync_status(status));
+    let follow_up: Vec<pb::HostEffect> = status
+        .effects
+        .iter()
+        .filter(|e| {
+            !matches!(
+                e.effect,
+                None | Some(pb::host_effect::Effect::InvalidateSlices(_))
+            )
+        })
+        .cloned()
+        .collect();
     if !follow_up.is_empty() {
         execute_effects(entry, state, shared, wake, events, generation, follow_up);
     }
@@ -208,17 +224,16 @@ fn execute_effects(
         }
     }
     if ws_send_failed
-        && let Some((status, dirty)) = dispatch_engine_callback(
+        && let Some(status) = dispatch_engine_callback(
             entry,
             shared,
+            events,
             generation,
             "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
             &pb::SyncOnWsCloseRequest { code: Some(1006) },
         )
     {
-        apply_callback_status(
-            entry, state, shared, wake, events, generation, &status, dirty,
-        );
+        apply_callback_status(entry, state, shared, wake, events, generation, &status);
     }
 }
 
@@ -291,16 +306,15 @@ fn poll_active_websocket(
         if !is_ws_gen_current(shared, generation, expected_ws_gen) {
             break;
         }
-        if let Some((status, dirty)) = dispatch_engine_callback(
+        if let Some(status) = dispatch_engine_callback(
             entry,
             shared,
+            events,
             generation,
             "tearleads.engine.v1.EngineSyncService/SyncOnWsFrame",
             &pb::SyncOnWsFrameRequest { text },
         ) {
-            apply_callback_status(
-                entry, state, shared, wake, events, generation, &status, dirty,
-            );
+            apply_callback_status(entry, state, shared, wake, events, generation, &status);
         }
     }
 
@@ -310,16 +324,15 @@ fn poll_active_websocket(
         if let Some(trace) = close_trace {
             events.push(NativePushEvent::SyncTrace { message: trace });
         }
-        if let Some((status, dirty)) = dispatch_engine_callback(
+        if let Some(status) = dispatch_engine_callback(
             entry,
             shared,
+            events,
             generation,
             "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
             &pb::SyncOnWsCloseRequest { code: Some(code) },
         ) {
-            apply_callback_status(
-                entry, state, shared, wake, events, generation, &status, dirty,
-            );
+            apply_callback_status(entry, state, shared, wake, events, generation, &status);
         }
     }
 }
@@ -416,9 +429,10 @@ pub(crate) fn run_driver_loop(
                 continue;
             }
             state.timers.remove(&timer_id);
-            if let Some((status, dirty)) = dispatch_engine_callback(
+            if let Some(status) = dispatch_engine_callback(
                 &entry,
                 shared,
+                events,
                 batch.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnTimer",
                 &pb::SyncOnTimerRequest { timer_id },
@@ -431,7 +445,6 @@ pub(crate) fn run_driver_loop(
                     events,
                     batch.generation,
                     &status,
-                    dirty,
                 );
             }
         }

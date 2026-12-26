@@ -370,13 +370,14 @@ fn deliver_http_ok(
     let delivered = dispatch_engine_callback_checked(
         entry,
         shared,
+        events,
         generation,
         Some(cancel.as_ref()),
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
         &deliver_req,
     );
     release_in_flight_http(shared, request_id, cancel);
-    let Some((status, dirty)) = delivered else {
+    let Some(status) = delivered else {
         emit_cancelled_metric(events, request_id, method_label, url.to_owned());
         return;
     };
@@ -395,9 +396,7 @@ fn deliver_http_ok(
             });
         }
     }
-    apply_callback_status(
-        entry, state, shared, wake, events, generation, &status, dirty,
-    );
+    apply_callback_status(entry, state, shared, wake, events, generation, &status);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -423,13 +422,14 @@ fn deliver_http_err(
     let delivered = dispatch_engine_callback_checked(
         entry,
         shared,
+        events,
         generation,
         Some(cancel.as_ref()),
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpError",
         &deliver_req,
     );
     release_in_flight_http(shared, request_id, cancel);
-    let Some((status, dirty)) = delivered else {
+    let Some(status) = delivered else {
         emit_cancelled_metric(events, request_id, method_label, url);
         return;
     };
@@ -441,7 +441,5 @@ fn deliver_http_err(
         status: None,
         server_timing: None,
     });
-    apply_callback_status(
-        entry, state, shared, wake, events, generation, &status, dirty,
-    );
+    apply_callback_status(entry, state, shared, wake, events, generation, &status);
 }

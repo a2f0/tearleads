@@ -181,10 +181,10 @@ impl QueueInner {
             if slice_keys.is_empty() {
                 return;
             }
-            if let Some(NativePushEvent::InvalidateSlices {
-                slice_keys: existing,
-            }) = self.events.back_mut()
-            {
+            if let Some(existing) = self.events.iter_mut().find_map(|ev| match ev {
+                NativePushEvent::InvalidateSlices { slice_keys: keys } => Some(keys),
+                _ => None,
+            }) {
                 let mut merged: BTreeSet<String> = existing.iter().cloned().collect();
                 merged.extend(slice_keys.iter().cloned());
                 *existing = merged.into_iter().collect();

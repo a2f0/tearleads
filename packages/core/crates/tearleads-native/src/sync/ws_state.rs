@@ -209,23 +209,15 @@ pub(crate) fn handle_ws_dial_result(
     match dial.result {
         Ok(port) => {
             state.ws = WsTransportState::Open(Box::new(port));
-            if let Some((status, dirty)) = dispatch_engine_callback(
+            if let Some(status) = dispatch_engine_callback(
                 entry,
                 shared,
+                events,
                 dial.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
                 &pb::SyncOnWsOpenRequest {},
             ) {
-                apply_callback_status(
-                    entry,
-                    state,
-                    shared,
-                    wake,
-                    events,
-                    dial.generation,
-                    &status,
-                    dirty,
-                );
+                apply_callback_status(entry, state, shared, wake, events, dial.generation, &status);
             } else {
                 let _ = disconnect_ws_and_bump(state, shared, Some(1000), Some("ws_open_rejected"));
             }
@@ -235,23 +227,15 @@ pub(crate) fn handle_ws_dial_result(
             events.push(NativePushEvent::SyncTrace {
                 message: format!("WebSocket open failed: {err}"),
             });
-            if let Some((status, dirty)) = dispatch_engine_callback(
+            if let Some(status) = dispatch_engine_callback(
                 entry,
                 shared,
+                events,
                 dial.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
                 &pb::SyncOnWsCloseRequest { code: Some(1006) },
             ) {
-                apply_callback_status(
-                    entry,
-                    state,
-                    shared,
-                    wake,
-                    events,
-                    dial.generation,
-                    &status,
-                    dirty,
-                );
+                apply_callback_status(entry, state, shared, wake, events, dial.generation, &status);
             }
         }
     }

@@ -221,6 +221,17 @@ impl HandleSyncState {
         }
     }
 
+    fn make_bg_guard(self: &Arc<Self>) -> (ActiveBgRun, BackgroundRunGuard) {
+        let (run, cancel) = ActiveBgRun::new();
+        (
+            run,
+            BackgroundRunGuard {
+                state: Arc::clone(self),
+                cancel,
+            },
+        )
+    }
+
     /// Claims the handle for a `cold_start` background sync (allowed only from `Idle`).
     pub(crate) fn begin_cold_start(self: &Arc<Self>) -> Result<BackgroundRunGuard, String> {
         let mut guard = self
@@ -229,12 +240,15 @@ impl HandleSyncState {
             .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
         match &guard.mode {
             HandleSyncMode::Idle => {
-                let (run, cancel) = ActiveBgRun::new();
+                let (run, bg_guard) = self.make_bg_guard();
                 guard.mode = HandleSyncMode::ColdStart { run };
-                Ok(BackgroundRunGuard {
-                    state: Arc::clone(self),
-                    cancel,
-                })
+                while guard.proto_calls_active > 0 {
+                    guard = self
+                        .wake
+                        .wait(guard)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                Ok(bg_guard)
             }
             HandleSyncMode::Foreground { .. } | HandleSyncMode::Transitioning { .. } => Err(
                 "Cannot run cold_start background sync while foreground native sync driver is active on this handle; use mode=\"drain\" or a dedicated handle."
@@ -258,23 +272,17 @@ impl HandleSyncState {
             .map_err(|_| "Handle sync state lock poisoned.".to_owned())?;
         match &mut guard.mode {
             HandleSyncMode::Idle => {
-                let (run, cancel) = ActiveBgRun::new();
+                let (run, bg_guard) = self.make_bg_guard();
                 guard.mode = HandleSyncMode::Drain { run };
-                Ok(BackgroundRunGuard {
-                    state: Arc::clone(self),
-                    cancel,
-                })
+                Ok(bg_guard)
             }
             HandleSyncMode::Foreground {
                 drain_run: slot @ None,
                 ..
             } => {
-                let (run, cancel) = ActiveBgRun::new();
+                let (run, bg_guard) = self.make_bg_guard();
                 *slot = Some(run);
-                Ok(BackgroundRunGuard {
-                    state: Arc::clone(self),
-                    cancel,
-                })
+                Ok(bg_guard)
             }
             HandleSyncMode::Foreground {
                 drain_run: Some(_), ..
@@ -292,46 +300,39 @@ impl HandleSyncState {
         }
     }
 
+    fn active_bg_mut(mode: &mut HandleSyncMode) -> Option<&mut ActiveBgRun> {
+        match mode {
+            HandleSyncMode::ColdStart { run }
+            | HandleSyncMode::Drain { run }
+            | HandleSyncMode::Foreground {
+                drain_run: Some(run),
+                ..
+            }
+            | HandleSyncMode::Closing {
+                pending_bg: Some(run),
+                ..
+            } => Some(run),
+            _ => None,
+        }
+    }
+
     pub(crate) fn attach_bg_wake(&self, extra_wake: &Arc<Condvar>) {
-        if let Ok(mut guard) = self.inner.lock() {
-            let slot = match &mut guard.mode {
-                HandleSyncMode::ColdStart { run }
-                | HandleSyncMode::Drain { run }
-                | HandleSyncMode::Foreground {
-                    drain_run: Some(run),
-                    ..
-                }
-                | HandleSyncMode::Closing {
-                    pending_bg: Some(run),
-                    ..
-                } => Some(run),
-                _ => None,
-            };
-            if let Some(run) = slot {
-                let already_cancelled = run.cancel.load(Ordering::Acquire);
-                run.extra_wake = Some(Arc::clone(extra_wake));
-                if already_cancelled {
-                    extra_wake.notify_all();
-                }
+        if let Ok(mut guard) = self.inner.lock()
+            && let Some(run) = Self::active_bg_mut(&mut guard.mode)
+        {
+            let already_cancelled = run.cancel.load(Ordering::Acquire);
+            run.extra_wake = Some(Arc::clone(extra_wake));
+            if already_cancelled {
+                extra_wake.notify_all();
             }
         }
     }
 
     /// Requests immediate cancellation of any active background sync run.
     pub(crate) fn request_bg_cancel(&self) {
-        if let Ok(guard) = self.inner.lock() {
-            match &guard.mode {
-                HandleSyncMode::ColdStart { run }
-                | HandleSyncMode::Drain { run }
-                | HandleSyncMode::Foreground {
-                    drain_run: Some(run),
-                    ..
-                }
-                | HandleSyncMode::Closing {
-                    pending_bg: Some(run),
-                    ..
-                } => run.signal_cancel(),
-                _ => {}
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(run) = Self::active_bg_mut(&mut guard.mode) {
+                run.signal_cancel();
             }
             self.wake.notify_all();
         }
