@@ -335,8 +335,9 @@ export interface EngineClearRemoteSyncStateResult {
 export interface EngineWorkflowMethods {
   /**
    * Installs the open identity's root key pairs into the active engine
-   * instance so `login` and `register` name the identity by fingerprint
-   * instead of passing root secret keys.
+   * instance so `login`, `register`, device management, and
+   * `flushPersonalOrgRotation` name the identity by fingerprint instead of
+   * passing root secret keys.
    */
   openIdentity(
     keyPairs: EngineOpenIdentityKeyPairsInput,

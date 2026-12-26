@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   generateKemSeedAndKeyPair,
   generateSigningKeyPair,
@@ -56,6 +57,22 @@ function subscribeTo<T>(listeners: Set<T>, listener: T): () => void {
   return () => listeners.delete(listener);
 }
 
+export function answerTestOpenIdentity(
+  command: Extract<EngineClientCommand, { readonly method: "openIdentity" }>,
+) {
+  return {
+    kind: "identityOpened" as const,
+    result: {
+      encapsulationFingerprint: createHash("sha256")
+        .update(command.keyPairs.encapsulationPublicKey)
+        .digest("hex"),
+      signingFingerprint: createHash("sha256")
+        .update(command.keyPairs.signingPublicKey)
+        .digest("hex"),
+    },
+  };
+}
+
 function answerEngineCommand(
   command: EngineClientCommand,
   state: {
@@ -66,6 +83,9 @@ function answerEngineCommand(
     readonly status: EngineWasmSyncStatus;
   },
 ) {
+  if (command.method === "openIdentity") {
+    return answerTestOpenIdentity(command);
+  }
   if (command.method === "syncStatus") {
     return { kind: "syncStatus", status: state.status };
   }

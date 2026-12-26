@@ -108,7 +108,8 @@ impl<H: EngineHostCallbacks> EngineRemoteWorkflowServiceHandler for EngineDispat
         &mut self,
         request: RemoteOrgWorkflowRequest,
     ) -> Result<RemoteOrgWorkflowResponse, Self::Error> {
-        let decoded = decode_remote_org_workflow_request(&request)?;
+        let decoded =
+            decode_remote_org_workflow_request(&request, self.state.open_root_identity())?;
         let raw = start_org_workflow_decoded_raw(
             self.host,
             self.state,

@@ -5,20 +5,17 @@ export interface EngineRemoteTwoFactorInput {
   readonly singleUseDeviceToken?: boolean;
 }
 
-export interface EngineRemoteRootKeysInput {
-  readonly signingPublicKeyBase64: string;
-  readonly signingSecretKeyBase64: string;
-  readonly recoveryPublicKeyBase64: string;
-  readonly recoverySecretKeyBase64: string;
-}
-
 export interface EngineRemoteDeviceDescriptorInput {
   readonly platform: "android" | "cli" | "desktop" | "ios" | "web";
   readonly os?: string;
 }
 
 export type EngineRemoteDeviceActorInput =
-  | ({ readonly kind: "root" } & EngineRemoteRootKeysInput)
+  | {
+      readonly kind: "root";
+      /** Names the open root identity held by the active engine (`openIdentity`). */
+      readonly rootSigningKeyFingerprint: string;
+    }
   | {
       readonly kind: "device";
       readonly deviceId: string;
@@ -231,7 +228,10 @@ export type EngineRemoteAuthWorkflowInput = {
       readonly userId: string;
       readonly rootSigningPublicKeyBase64: string;
       readonly rootRecoveryPublicKeyBase64: string;
-      readonly unwrapSecretKeyBase64?: string;
+      /** Names the open root identity (`openIdentity`) when `useOpenRootIdentity` is true. */
+      readonly rootSigningKeyFingerprint?: string;
+      /** When true, unwraps with the open root identity's recovery secret key. */
+      readonly useOpenRootIdentity?: boolean;
       readonly currentDeviceId?: string;
       readonly nowIso?: string;
     }
@@ -270,15 +270,15 @@ export type EngineRemoteAuthWorkflowInput = {
   | {
       readonly operation: "twoFactorSetup";
       readonly claimToken: string;
+      readonly rootSigningKeyFingerprint: string;
       readonly rootSigningPublicKeyBase64: string;
-      readonly rootSigningSecretKeyBase64: string;
       readonly nowIso?: string;
     }
   | {
       readonly operation: "twoFactorEnable";
       readonly claimToken: string;
+      readonly rootSigningKeyFingerprint: string;
       readonly rootSigningPublicKeyBase64: string;
-      readonly rootSigningSecretKeyBase64: string;
       readonly setupChallenge: string;
       readonly totpCode: string;
       readonly rememberDevice?: boolean;

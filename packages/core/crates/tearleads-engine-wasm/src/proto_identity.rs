@@ -3,9 +3,10 @@
 //! `CreateIdentity`, `DeriveIdentity`, and `CheckIdentity` run before a database
 //! is open and take nothing from the host but random bytes. `OpenIdentity` and
 //! `CloseIdentity` hold or clear the open identity's root key pairs on
-//! [`crate::session_state::WasmEngineState`] so `login` and `register` name the
-//! open identity by fingerprint instead of passing root secret keys across the
-//! worker boundary.
+//! [`crate::session_state::WasmEngineState`] so `login`, `register`, device
+//! management, two-factor setup/enable, and `flushPersonalOrgRotation` name
+//! the open identity by fingerprint instead of passing root secret keys across
+//! the worker boundary.
 
 use std::fmt;
 

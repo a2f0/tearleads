@@ -69,6 +69,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("pairing session handoff json", request?.pairingSessionHandoffJson);
       assertWellFormedString("descriptor.os", request?.descriptor?.os);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("actor.root signing key fingerprint", request?.actor?.rootSigningKeyFingerprint);
       assertWellFormedString("label", request?.label);
       assertWellFormedString("seed phrase", request?.seedPhrase);
       assertWellFormedString("expected root fingerprint", request?.expectedRootFingerprint);
@@ -129,6 +130,7 @@ export function createEngineRemoteWorkflowServiceClient(transport: CoreWasmTrans
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("actor.root signing key fingerprint", request?.actor?.rootSigningKeyFingerprint);
       assertWellFormedString("group commit.scope.identity trust domain", request?.groupCommit?.scope?.identityTrustDomain);
       assertWellFormedString("group commit.scope.organization id", request?.groupCommit?.scope?.organizationId);
       assertWellFormedString("group commit.scope.user id", request?.groupCommit?.scope?.userId);
@@ -249,6 +251,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("pairing session handoff json", request?.pairingSessionHandoffJson);
       assertWellFormedString("descriptor.os", request?.descriptor?.os);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("actor.root signing key fingerprint", request?.actor?.rootSigningKeyFingerprint);
       assertWellFormedString("label", request?.label);
       assertWellFormedString("seed phrase", request?.seedPhrase);
       assertWellFormedString("expected root fingerprint", request?.expectedRootFingerprint);
@@ -309,6 +312,7 @@ export function createAsyncEngineRemoteWorkflowServiceClient(transport: CoreAsyn
       assertWellFormedString("expected encapsulation key fingerprint", request?.expectedEncapsulationKeyFingerprint);
       assertWellFormedString("expected bundle fingerprint", request?.expectedBundleFingerprint);
       assertWellFormedString("actor.device id", request?.actor?.deviceId);
+      assertWellFormedString("actor.root signing key fingerprint", request?.actor?.rootSigningKeyFingerprint);
       assertWellFormedString("group commit.scope.identity trust domain", request?.groupCommit?.scope?.identityTrustDomain);
       assertWellFormedString("group commit.scope.organization id", request?.groupCommit?.scope?.organizationId);
       assertWellFormedString("group commit.scope.user id", request?.groupCommit?.scope?.userId);

@@ -174,7 +174,8 @@ The engine picks who signs a change to the user's devices: a new name or
 description, a removal, a new key epoch, or the approval of a pairing. It goes by
 what the install has stored about its own device
 ([`sync_stored_device.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_stored_device.rs)).
-The page passes on the root key if it holds one, and has no other say.
+The page opens the root identity once via `openIdentity` and names it by
+`rootSigningKeyFingerprint` if it holds one, and has no other say.
 
 | Stored | Who signs |
 | --- | --- |

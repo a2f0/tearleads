@@ -6,7 +6,7 @@ use tearleads_engine::auth::device_management::{DeviceFieldUpdate, UpdateUserDev
 use tearleads_proto::engine::v1::{
     RemoteAuthWorkflowOperation, RemoteAuthWorkflowRequest, RemoteDeviceActor,
     RemoteDeviceActorKind, RemoteDeviceDescriptor, RemoteDevicePlatform,
-    RemoteProvisionedSystemContainer, RemoteRootKeys, RemoteTwoFactorInput, RemoteTwoFactorMethod,
+    RemoteProvisionedSystemContainer, RemoteTwoFactorInput, RemoteTwoFactorMethod,
 };
 use tearleads_proto::v1::ErrorCode;
 
@@ -175,15 +175,6 @@ fn a_device_field_update_answers_with_the_field_it_wrote() {
     );
 }
 
-pub(crate) fn sample_root_keys() -> RemoteRootKeys {
-    RemoteRootKeys {
-        signing_public_key: vec![1; 4],
-        signing_secret_key: vec![2; 4],
-        recovery_public_key: vec![3; 4],
-        recovery_secret_key: vec![4; 4],
-    }
-}
-
 pub(crate) fn sample_open_root_identity() -> InstalledRootIdentity {
     InstalledRootIdentity::new(tearleads_engine::auth::device_enrollment::RootKeyMaterial {
         signing_public_key: vec![1; 4],
@@ -211,7 +202,6 @@ fn auth_cases_login_pairing() -> Vec<(&'static str, bool, RemoteAuthWorkflowRequ
             false,
             req_with(RemoteAuthWorkflowOperation::Login, |r| {
                 r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
                 r.two_factor = Some(tf());
                 r.install_session = Some(false);
             }),
@@ -310,7 +300,9 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
                 r.user_id = Some("u-1".to_owned());
                 r.signing_public_key = Some(vec![1; 4]);
                 r.recovery_public_key = Some(vec![3; 4]);
-                r.unwrap_secret_key = Some(vec![9; 4]);
+                r.root_signing_key_fingerprint =
+                    Some(sample_open_root_identity().signing_fingerprint().to_owned());
+                r.use_open_root_identity = true;
             }),
         ),
         (
@@ -328,6 +320,7 @@ fn auth_cases_recovery_register_and_devices() -> Vec<(&'static str, bool, Remote
 }
 
 fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWorkflowRequest)> {
+    let open = sample_open_root_identity();
     vec![
         (
             "twoFactorStatus",
@@ -338,16 +331,16 @@ fn auth_cases_two_factor_and_sessions() -> Vec<(&'static str, bool, RemoteAuthWo
             "twoFactorSetup",
             true,
             req_with(RemoteAuthWorkflowOperation::TwoFactorSetup, |r| {
-                r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
+                r.signing_public_key = Some(open.keys().signing_public_key.clone());
+                r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             }),
         ),
         (
             "twoFactorEnable",
             true,
             req_with(RemoteAuthWorkflowOperation::TwoFactorEnable, |r| {
-                r.signing_public_key = Some(vec![1; 4]);
-                r.signing_secret_key = Some(vec![2; 4]);
+                r.signing_public_key = Some(open.keys().signing_public_key.clone());
+                r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
                 r.setup_challenge = Some("ch-1".to_owned());
                 r.two_factor_code = Some("123456".to_owned());
             }),
@@ -432,7 +425,7 @@ fn typed_remote_auth_decoder_covers_all_22_operations_and_rejects_malformed_inpu
             r.user_id = Some("u-1".to_owned());
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
-            r.unwrap_secret_key = Some(Vec::new());
+            r.use_open_root_identity = true;
         }),
     ] {
         assert_eq!(
