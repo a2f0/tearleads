@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
-import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
+import { userGrant } from "../containerAccess/containerAccessScenario.testFixtures";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
   normalizeContainerAccessEventBody,
@@ -9,30 +9,29 @@ import {
 } from "../index";
 import {
   createContainerKeyEpochFixture,
-  createContainerKeyWrap,
   createVerifiedContainerKekStateFixture,
 } from "./containerKek.testFixtures";
-import { fixtureContainerKekMaterialId as kekId } from "./containerKekMaterial.testFixtures";
+import {
+  createContainerParentWrapFixture,
+  createKeyedContainerFixture,
+} from "./containerKekScenario.testFixtures";
 
 test("a child parent epoch must match its signed creation citation", async () => {
-  const parent = await createContainerManifestFixture({
+  const parent = await createKeyedContainerFixture({
     containerId: "parent",
-    containerKeyEpochId: await kekId("parent-old", "parent"),
-    directGrants: [
-      { subjectType: "user", subjectId: "owner", accessLevel: "admin" },
-    ],
+    keyMaterialLabel: "parent-old",
+    directGrants: [userGrant("owner", "admin")],
   });
-  const replacement = await createContainerManifestFixture({
+  const replacement = await createKeyedContainerFixture({
     containerId: "parent",
-    containerKeyEpochId: await kekId("parent-new", "parent"),
+    keyMaterialLabel: "parent-new",
     directGrants: parent.state.directGrants,
   });
-  const child = await createContainerManifestFixture({
+  const child = await createKeyedContainerFixture({
     containerId: "child",
-    containerKeyEpochId: await kekId("child-key", "child"),
+    keyMaterialLabel: "child-key",
     directGrants: [],
-    parentContainerId: "parent",
-    parentManifestHash: parent.manifestHash,
+    parent,
   });
   const verifyAgainst = async (manifest: typeof parent) => {
     const parentKek = await createVerifiedContainerKekStateFixture({
@@ -49,14 +48,11 @@ test("a child parent epoch must match its signed creation citation", async () =>
       parentKekState: parentKek,
       parentManifestHistory: [parent, replacement],
       wraps: [
-        await createContainerKeyWrap({
-          containerKeyEpochId: keyEpoch.id,
-          recipientKind: "container",
-          recipientId: parentKek.containerId,
-          recipientKeyEpochId: parentKek.containerKeyEpochId,
-          recipientKeyFingerprint: parentKek.keyEpochHash,
-          wrapManifestHash: child.manifestHash,
-        }),
+        await createContainerParentWrapFixture(
+          keyEpoch.id,
+          parentKek,
+          child.manifestHash,
+        ),
       ],
     });
   };
@@ -68,22 +64,21 @@ test("a child parent epoch must match its signed creation citation", async () =>
 });
 
 test("withholding either of two signed parent dependencies cannot select the authoritative citation", async () => {
-  const cited = await createContainerManifestFixture({
+  const cited = await createKeyedContainerFixture({
     containerId: "parent",
-    containerKeyEpochId: await kekId("cited-parent", "parent"),
+    keyMaterialLabel: "cited-parent",
     directGrants: [],
   });
-  const other = await createContainerManifestFixture({
+  const other = await createKeyedContainerFixture({
     containerId: "parent",
-    containerKeyEpochId: await kekId("other-parent", "parent"),
+    keyMaterialLabel: "other-parent",
     directGrants: [],
   });
-  const child = await createContainerManifestFixture({
+  const child = await createKeyedContainerFixture({
     containerId: "child",
-    containerKeyEpochId: await kekId("cited-child", "child"),
+    keyMaterialLabel: "cited-child",
     directGrants: [],
-    parentContainerId: "parent",
-    parentManifestHash: cited.manifestHash,
+    parent: cited,
   });
   const event = await createVerifiedContainerAccessEvent({
     body: normalizeContainerAccessEventBody(child.event.body),
@@ -94,12 +89,11 @@ test("withholding either of two signed parent dependencies cannot select the aut
     organizationId: child.state.organizationId,
     dependencyManifestHashes: [cited.manifestHash, other.manifestHash].sort(),
   });
-  const signed = await createContainerManifestFixture({
+  const signed = await createKeyedContainerFixture({
     containerId: "child",
     containerKeyEpochId: child.state.containerKeyEpochId,
     directGrants: [],
-    parentContainerId: "parent",
-    parentManifestHash: cited.manifestHash,
+    parent: cited,
     event,
   });
   const parentKek = await createVerifiedContainerKekStateFixture({
@@ -111,14 +105,11 @@ test("withholding either of two signed parent dependencies cannot select the aut
     manifest: signed,
     parentContainerKeyEpochId: parentKek.containerKeyEpochId,
   });
-  const wrap = await createContainerKeyWrap({
-    containerKeyEpochId: keyEpoch.id,
-    recipientKind: "container",
-    recipientId: parentKek.containerId,
-    recipientKeyEpochId: parentKek.containerKeyEpochId,
-    recipientKeyFingerprint: parentKek.keyEpochHash,
-    wrapManifestHash: signed.manifestHash,
-  });
+  const wrap = await createContainerParentWrapFixture(
+    keyEpoch.id,
+    parentKek,
+    signed.manifestHash,
+  );
   const verifyOver = (parents: (typeof cited)[]) =>
     verifyContainerKekState({
       containerManifest: signed,

@@ -1,5 +1,4 @@
 import { spyOn, test } from "bun:test";
-import { toFingerprint } from "../../primitives/fingerprint";
 import { pqcClient } from "../../primitives/pqcClient";
 import { signatureOf } from "../../principalState/principalStateVectors.testFixtures";
 import {
@@ -7,10 +6,7 @@ import {
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SIGNATURE_BYTES,
 } from "../../signing/generateKeyPair";
-import {
-  hash,
-  ORGANIZATION,
-} from "../containerAccess/containerAccessVectors.testFixtures";
+import { hash } from "../containerAccess/containerAccessVectors.testFixtures";
 import { encodeDomainPayload } from "../core/canonical";
 import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
@@ -18,7 +14,6 @@ import {
   type KeyingVectorCase,
 } from "../core/keyingVectors.testFixtures";
 import {
-  DOCUMENT,
   FIRST,
   type Scene,
 } from "../documentAccess/documentAccessVectors.testFixtures";
@@ -29,6 +24,7 @@ import {
   verifyWriteHeader,
 } from "./writeHeader";
 import { writeHeaderEvidence } from "./writeHeaderEvidence";
+import { createVectorWriteHeaderFields } from "./writeHeaderScenario.testFixtures";
 import type {
   ContentRecordNonceDomain,
   UnsignedWriteHeader,
@@ -73,25 +69,13 @@ const domainOf = ({
 
 /** An unsigned header of `fields`, whose nonce domain hash is its own. */
 async function unsignedOf(fields: Scene = {}): Promise<Scene> {
-  const header: Scene = {
-    version: 1,
+  const header = await createVectorWriteHeaderFields({
     dependencyManifestHashes: [FIRST.manifestHash],
-    organizationId: ORGANIZATION,
-    objectKind: "document",
-    objectId: DOCUMENT,
     accessManifestHash: LINKED.manifestHash,
-    contentKeyEpoch: 1,
     targetHash: TARGET_HASH,
-    encryptionSuite: "aes-256-gcm-hkdf-sha256-record-key",
-    contentRecordId: "11111111-1111-4111-8111-111111111111",
-    metadataHash: hash("e1"),
-    ciphertextHash: hash("e2"),
-    writerUserId: "alice",
-    writerDeviceId: "device-1",
-    writerKeyFingerprint: await toFingerprint(WRITER_PUBLIC_KEY),
-    signedAt: "2026-04-25T12:00:00.000Z",
-    ...fields,
-  };
+    writerPublicKey: WRITER_PUBLIC_KEY,
+    overrides: fields,
+  });
   // A header whose own fields no domain can be read from keeps a hash that
   // is none: its verifier refuses it before it reads the hash.
   const nonceDomainHash = await computeContentRecordNonceDomainHash(
@@ -239,6 +223,32 @@ async function verifyCases(): Promise<KeyingVectorCase[]> {
   );
 }
 
+async function signVectorHeader(args: { header: UnsignedWriteHeader }) {
+  const { signature: _, ...header } = await signWriteHeader(
+    args.header,
+    signing.signingPrivateKey,
+  );
+  const frame = encodeDomainPayload(
+    "tearleads.keying.write-header-signing",
+    header,
+  );
+  return { header, frame: new TextDecoder().decode(frame) };
+}
+
+function verifyVectorHeader(args: {
+  input: Omit<VerifyWriteHeaderInput, "writerPublicKey">;
+  signatures: boolean;
+}) {
+  return withSignaturesSaidTo(args.signatures, async () => {
+    const result = await verifyWriteHeader({
+      ...args.input,
+      writerPublicKey: WRITER_PUBLIC_KEY,
+    });
+    if (!result.ok) throw result.error;
+    return { ...result.value };
+  });
+}
+
 test("write headers answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "document/write_header.jsonl",
@@ -255,31 +265,10 @@ test("write headers answer as their recorded vectors say", async () => {
     [...(await structuralCases()), ...(await verifyCases())],
     {
       // What a header is signed over: its normalized fields and their frame.
-      [SIGNING]: async (args: { header: UnsignedWriteHeader }) => {
-        const { signature: _, ...header } = await signWriteHeader(
-          args.header,
-          signing.signingPrivateKey,
-        );
-        const frame = encodeDomainPayload(
-          "tearleads.keying.write-header-signing",
-          header,
-        );
-        return { header, frame: new TextDecoder().decode(frame) };
-      },
+      [SIGNING]: signVectorHeader,
       [HASH]: (args: { header: WriteHeader }) =>
         computeWriteHeaderHash(args.header),
-      [VERIFY]: (args: {
-        input: Omit<VerifyWriteHeaderInput, "writerPublicKey">;
-        signatures: boolean;
-      }) =>
-        withSignaturesSaidTo(args.signatures, async () => {
-          const result = await verifyWriteHeader({
-            ...args.input,
-            writerPublicKey: WRITER_PUBLIC_KEY,
-          });
-          if (!result.ok) throw result.error;
-          return { ...result.value };
-        }),
+      [VERIFY]: verifyVectorHeader,
     },
     { ignoreCrossing: true },
   );

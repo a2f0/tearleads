@@ -3,10 +3,7 @@ import {
   hash,
   KEY_1,
 } from "../containerAccess/containerAccessVectors.testFixtures";
-import {
-  fieldProbeCases,
-  PROBES,
-} from "../core/keyingVectorProbes.testFixtures";
+import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
@@ -17,6 +14,11 @@ import {
   computeContainerKekPublicCommitment,
   isContainerKekMaterialId,
 } from "./containerKekMaterial";
+import {
+  namedVectorCases,
+  targetDuplicateProbeCases,
+  valueProbeVectorCases,
+} from "./containerKekScenario.testFixtures";
 import type {
   ContainerKekRecipientTarget,
   ContainerKeyEpoch,
@@ -42,17 +44,6 @@ const COMMITMENT = "computeContainerKekPublicCommitment";
 const MATERIAL_ID = "isContainerKekMaterialId";
 const PRINCIPAL_EPOCH = "derivePrincipalRecipientKeyEpochId";
 
-const named = (
-  op: string,
-  argument: string,
-  values: readonly (readonly [string, unknown])[],
-): KeyingVectorCase[] =>
-  values.map(([name, value]) => ({
-    name: `${op} of ${name}`,
-    op,
-    args: { [argument]: value },
-  }));
-
 const userTarget = {
   recipientKind: "user",
   recipientId: "alice",
@@ -77,20 +68,16 @@ const TARGET_LISTS: readonly (readonly [string, unknown])[] = [
   ["one target", [userTarget]],
   ["targets in order", [containerTarget, groupTarget, userTarget]],
   ["targets out of order", [userTarget, groupTarget, containerTarget]],
-  ["a target twice", [userTarget, userTarget]],
-  [
-    "two targets of one recipient and epoch",
-    [userTarget, { ...userTarget, recipientKeyFingerprint: hash("c9") }],
-  ],
-  [
-    "two targets whose keys join to one text",
-    [
+  ...targetDuplicateProbeCases({
+    first: userTarget,
+    sameKeyLabel: "two targets of one recipient and epoch",
+    sameKeyVariant: { ...userTarget, recipientKeyFingerprint: hash("c9") },
+    joinedPair: [
       { ...userTarget, recipientId: "a:b", recipientKeyEpochId: "c" },
       { ...userTarget, recipientId: "a", recipientKeyEpochId: "b:c" },
     ],
-  ],
-  ["a bad target after a target twice", [userTarget, userTarget, {}]],
-  ["a target that is no object", ["alice"]],
+    nonObject: "alice",
+  }),
   [
     "a target of a kind that is none",
     [{ ...userTarget, recipientKind: "organization" }],
@@ -210,7 +197,7 @@ test("container KEK parts answer as their recorded vectors say", async () => {
       "before the core replaced it, under Bun 1.4.3.",
     ],
     [
-      ...named(EPOCH, "keyEpoch", [
+      ...namedVectorCases(EPOCH, "keyEpoch", [
         ["a root's key epoch", ROOT_KEY_EPOCH],
         ["a child's key epoch", CHILD_KEY_EPOCH],
         [
@@ -227,18 +214,9 @@ test("container KEK parts answer as their recorded vectors say", async () => {
           { ...ROOT_KEY_EPOCH, keyEpoch: 1e300 },
         ],
       ]),
-      ...PROBES.filter(
-        ([, probe]) =>
-          typeof probe !== "symbol" || probe.description === "value",
-      ).map(
-        ([name, probe]): KeyingVectorCase => ({
-          name: `${EPOCH} of ${name} for a key epoch`,
-          op: EPOCH,
-          args: { keyEpoch: probe },
-        }),
-      ),
+      ...valueProbeVectorCases(EPOCH, "keyEpoch", "a key epoch"),
       ...fieldProbeCases(EPOCH, "keyEpoch", ROOT_KEY_EPOCH),
-      ...named(TARGETS, "targets", TARGET_LISTS),
+      ...namedVectorCases(TARGETS, "targets", TARGET_LISTS),
       ...fieldProbeCases(TARGETS, "target", userTarget).map(
         ({ name, op, args: { target } }): KeyingVectorCase => ({
           name,
@@ -246,9 +224,9 @@ test("container KEK parts answer as their recorded vectors say", async () => {
           args: { targets: [groupTarget, target] },
         }),
       ),
-      ...named(COMMITMENT, "input", COMMITMENTS),
-      ...named(MATERIAL_ID, "value", MATERIAL_IDS),
-      ...named(PRINCIPAL_EPOCH, "head", HEADS),
+      ...namedVectorCases(COMMITMENT, "input", COMMITMENTS),
+      ...namedVectorCases(MATERIAL_ID, "value", MATERIAL_IDS),
+      ...namedVectorCases(PRINCIPAL_EPOCH, "head", HEADS),
     ],
     {
       [EPOCH]: (args: { keyEpoch: ContainerKeyEpoch }) =>

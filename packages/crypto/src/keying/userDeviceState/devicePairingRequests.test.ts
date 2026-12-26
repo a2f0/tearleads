@@ -1,14 +1,13 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { generateUserDeviceKeys } from "../../identity/userDeviceKeys";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import {
   computeDevicePairingApprovalTag,
   parseDevicePairingToken,
-  signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
   verifyDevicePairingRequest,
 } from "./devicePairing";
+import { signedDevicePairingFields } from "./userDeviceState.testFixtures";
 
 /*
  * What device pairing sends into `@tearleads/core`: a request's own fields
@@ -22,22 +21,7 @@ afterEach(() => {
 
 const TOKEN = `tearleads-pair:v1:${"0".repeat(32)}:${"1".repeat(32)}:${"2".repeat(64)}`;
 
-function signedRequest() {
-  const device = generateUserDeviceKeys();
-  return {
-    deviceId: device.deviceId,
-    signingPublicKey: bytesToBase64(device.signingKeyPair.signingPublicKey),
-    encapsulationPublicKey: bytesToBase64(
-      device.encapsulationKeyPair.publicKey,
-    ),
-    selfSignature: signDevicePairingRequest({
-      deviceId: device.deviceId,
-      signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-      signingPublicKey: device.signingKeyPair.signingPublicKey,
-      encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-    }),
-  };
-}
+const signedRequest = () => signedDevicePairingFields(generateUserDeviceKeys());
 
 test("a pairing request crosses as its four fields, whatever holds them", () => {
   const request = signedRequest();

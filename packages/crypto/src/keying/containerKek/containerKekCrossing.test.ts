@@ -1,5 +1,4 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { defaultCoreTransport } from "@tearleads/core/wasm";
+import { afterEach, expect, mock, test } from "bun:test";
 import {
   hash,
   KEY_1,
@@ -8,6 +7,10 @@ import {
 import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerKekState } from "./containerKek";
+import {
+  captureCoreTransportRequests,
+  withRewrittenCoreAnswer,
+} from "./containerKekScenario.testFixtures";
 import type {
   DeriveContainerKekRecipientTargetsInput,
   VerifyContainerKekStateInput,
@@ -39,21 +42,6 @@ afterEach(() => {
 const verify = (scene: Scene) =>
   verifyContainerKekState(scene as unknown as VerifyContainerKekStateInput);
 
-/** The text of every request the core is sent while `run` runs. */
-async function requestsOf(run: () => Promise<unknown>): Promise<string[]> {
-  const requests: string[] = [];
-  const { dispatch } = defaultCoreTransport;
-  // The transport reuses its request buffer, so a request is read as it is
-  // sent and not afterwards.
-  spyOn(defaultCoreTransport, "dispatch").mockImplementation((request) => {
-    requests.push(Buffer.from(request).toString("latin1"));
-    return dispatch.call(defaultCoreTransport, request);
-  });
-  await run();
-  mock.restore();
-  return requests;
-}
-
 const occurrences = (text: string, part: string) => text.split(part).length - 1;
 
 const { keyEpoch: ROOT_KEY_EPOCH } = rootScene as { keyEpoch: Scene };
@@ -62,7 +50,7 @@ test("a container KEK state is verified in one call, without its ciphertext", as
   const kemCipherText = `kem-${"A".repeat(2088)}`;
   const wrap = { ...ROOT_WRAP, kemCipherText, wrappedKey: "wrapped-key-text" };
   let result: Awaited<ReturnType<typeof verify>> | undefined;
-  const requests = await requestsOf(async () => {
+  const requests = await captureCoreTransportRequests(async () => {
     result = await verify({ ...rootScene, wraps: [wrap] });
   });
   expect(requests).toHaveLength(1);
@@ -224,7 +212,7 @@ test("a state too long to cross is refused, and none is read in part", async () 
   expect(heldBack.ok).toBe(true);
   // Three artifacts that each cross are together more than a request.
   const most = "a".repeat(MAX_KEYING_ARTIFACT_JSON_LENGTH - 2000);
-  const requests = await requestsOf(async () => {
+  const requests = await captureCoreTransportRequests(async () => {
     const together = await verify({
       ...rootScene,
       containerManifest: {
@@ -241,51 +229,43 @@ test("a state too long to cross is refused, and none is read in part", async () 
 });
 
 test("an answer that is not what the core says it answers with is a fault, not an acceptance", async () => {
-  const { dispatch } = defaultCoreTransport;
-  const answering = (rewrite: (answer: string) => string) =>
-    spyOn(defaultCoreTransport, "dispatch").mockImplementation((request) => {
-      const response = dispatch.call(defaultCoreTransport, request);
-      // One byte a character, so that a rewrite keeps every other byte.
-      const text = Buffer.from(response).toString("latin1");
-      const rewritten = rewrite(text);
-      if (rewritten.length !== text.length || rewritten === text) {
-        throw new Error("a rewritten answer must differ and keep its length");
-      }
-      return new Uint8Array(Buffer.from(rewritten, "latin1"));
-    });
   // The wrap at an index the request did not hold.
-  answering((answer) => answer.replace('"wraps":[0]', '"wraps":[7]'));
-  const missing = await verify(rootScene);
+  const missing = await withRewrittenCoreAnswer(
+    (answer) => answer.replace('"wraps":[0]', '"wraps":[7]'),
+    () => verify(rootScene),
+  );
   expect(missing.ok).toBe(false);
   expect(missing.ok ? "" : missing.error.message).toContain(
     "@tearleads/core answered",
   );
-  mock.restore();
   // The same wrap twice, where the request held two.
-  answering((answer) => answer.replace('"wraps":[0,1]', '"wraps":[0,0]'));
-  const twice = await verify(grantedScene);
+  const twice = await withRewrittenCoreAnswer(
+    (answer) => answer.replace('"wraps":[0,1]', '"wraps":[0,0]'),
+    () => verify(grantedScene),
+  );
   expect(twice.ok ? "" : twice.error.message).toContain(
     "@tearleads/core answered with wraps that are not the ones",
   );
-  mock.restore();
   // A target of five items.
-  answering((answer) => answer.replace('["user","alice",', '["user","a","e",'));
-  const five = await verify(rootScene);
+  const five = await withRewrittenCoreAnswer(
+    (answer) => answer.replace('["user","alice",', '["user","a","e",'),
+    () => verify(rootScene),
+  );
   expect(five.ok ? "" : five.error.message).toContain(
     "@tearleads/core answered with a target that is none",
   );
-  mock.restore();
   // A target that is no list of four texts.
-  answering((answer) => answer.replace('["user","alice"', '{"user":"alice"'));
-  const target = await verify(rootScene);
+  const target = await withRewrittenCoreAnswer(
+    (answer) => answer.replace('["user","alice"', '{"user":"alice"'),
+    () => verify(rootScene),
+  );
   expect(target.ok).toBe(false);
-  mock.restore();
   expect((await verify(rootScene)).ok).toBe(true);
 });
 
 test("recipient targets are derived in one call, as a result and never a throw", async () => {
   const input = rootScene as unknown as DeriveContainerKekRecipientTargetsInput;
-  const requests = await requestsOf(async () => {
+  const requests = await captureCoreTransportRequests(async () => {
     const derived = deriveContainerKekRecipientTargets(input);
     if (!derived.ok) throw derived.error;
     expect(derived.value).toEqual([

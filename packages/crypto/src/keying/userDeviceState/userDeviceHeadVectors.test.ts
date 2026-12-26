@@ -4,10 +4,7 @@ import {
   fieldProbeCases,
   PROBES,
 } from "../core/keyingVectorProbes.testFixtures";
-import {
-  expectKeyingVectorFile,
-  type KeyingVectorCase,
-} from "../core/keyingVectors.testFixtures";
+import type { KeyingVectorCase } from "../core/keyingVectors.testFixtures";
 import {
   assertUserDeviceChainExtendsCheckpoint,
   resolveUserDeviceSigner,
@@ -22,27 +19,30 @@ import {
   referencedUserDeviceHeadFromProgress,
   userDeviceChainMatchesReference,
 } from "./userDeviceHead";
+import { expectUserDeviceSceneVectors } from "./userDeviceStateScenario.testFixtures";
 import type {
   ReferencedUserDeviceHead,
   UserDeviceChainProgress,
   UserDeviceStateCheckpoint,
 } from "./userDeviceStateTypes";
 import {
-  loadUserDeviceVectorScene,
-  sceneCases,
   sceneOperation,
   type UserDeviceVectorScene,
 } from "./userDeviceVectorScene.testFixtures";
 
-const HEAD = "normalizeReferencedUserDeviceHead";
-const HEADS = "normalizeReferencedUserDeviceHeads";
-const EPOCH_ID = "deriveUserRecipientKeyEpochId";
-const PARSE_EPOCH_ID = "parseUserRecipientKeyEpochId";
-const MATCHES = "userDeviceChainMatchesReference";
-const FROM_PROGRESS = "referencedUserDeviceHeadFromProgress";
-const SIGNER = "resolveUserDeviceSigner";
-const CHECKPOINT = "assertUserDeviceChainExtendsCheckpoint";
-const USER_KEY = "resolveUserEncryptionKey";
+const REF_OPS = {
+  head: "normalizeReferencedUserDeviceHead",
+  heads: "normalizeReferencedUserDeviceHeads",
+  epochId: "deriveUserRecipientKeyEpochId",
+  parseEpochId: "parseUserRecipientKeyEpochId",
+  fromProgress: "referencedUserDeviceHeadFromProgress",
+} as const;
+const CHAIN_OPS = {
+  matches: "userDeviceChainMatchesReference",
+  signer: "resolveUserDeviceSigner",
+  checkpoint: "assertUserDeviceChainExtendsCheckpoint",
+  userKey: "resolveUserEncryptionKey",
+} as const;
 
 const OTHER_HASH = "c".repeat(64);
 const OTHER_ID = "123e4567-e89b-42d3-a456-426614174000";
@@ -70,7 +70,7 @@ function referenceCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
   const earlier = referencedUserDeviceHeadFromProgress(progress(1));
   const other = { ...head, userId: OTHER_ID };
   return [
-    ...named(HEAD, {
+    ...named(REF_OPS.head, {
       "a head": { value: head },
       "a head with an extra key": { value: { ...head, extra: 1 } },
       "a head at the last key epoch": {
@@ -86,8 +86,8 @@ function referenceCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
         value: { ...head, userId: "\ud800" },
       },
     }),
-    ...fieldProbeCases(HEAD, "value", { ...head }),
-    ...named(HEADS, {
+    ...fieldProbeCases(REF_OPS.head, "value", { ...head }),
+    ...named(REF_OPS.heads, {
       "no heads": { values: [] },
       "two heads": { values: [other, head] },
       "two heads in the other order": { values: [head, other] },
@@ -102,14 +102,14 @@ function referenceCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
         })),
       },
     }),
-    ...named(EPOCH_ID, {
+    ...named(REF_OPS.epochId, {
       "a head": { reference: head },
       "an earlier head": { reference: earlier },
       "a head of a user id with a colon": {
         reference: { ...head, userId: "a:b" },
       },
     }),
-    ...named(FROM_PROGRESS, {
+    ...named(REF_OPS.fromProgress, {
       "a chain": { progress: progress(4) },
       "a chain at genesis": { progress: progress(0) },
       "a chain with no state hash": {
@@ -149,8 +149,8 @@ function epochIdCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
     "an empty string": "",
   };
   return Object.entries(ids).map(([name, value]) => ({
-    name: `${PARSE_EPOCH_ID} of ${name}`,
-    op: PARSE_EPOCH_ID,
+    name: `${REF_OPS.parseEpochId} of ${name}`,
+    op: REF_OPS.parseEpochId,
     args: { value },
   }));
 }
@@ -240,9 +240,9 @@ function chainCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
     },
   });
   return [
-    ...named(MATCHES, matches),
-    ...named(SIGNER, signers),
-    ...named(USER_KEY, {
+    ...named(CHAIN_OPS.matches, matches),
+    ...named(CHAIN_OPS.signer, signers),
+    ...named(CHAIN_OPS.userKey, {
       "the head's key epoch": { progress: chain },
       "key epoch 1": { progress: chain, keyEpoch: 1 },
       "key epoch zero": { progress: chain, keyEpoch: 0 },
@@ -299,23 +299,22 @@ function checkpointCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
     },
   };
   return [
-    ...named(CHECKPOINT, cases),
-    ...fieldProbeCases(CHECKPOINT, "checkpoint", { ...checkpoint }).map(
-      (probe) => ({ ...probe, args: { progress: chain, ...probe.args } }),
-    ),
+    ...named(CHAIN_OPS.checkpoint, cases),
+    ...fieldProbeCases(CHAIN_OPS.checkpoint, "checkpoint", {
+      ...checkpoint,
+    }).map((probe) => ({ ...probe, args: { progress: chain, ...probe.args } })),
     ...PROBES.filter(
       ([name]) => name === "undefined" || name === "an object",
     ).map(([name, probe]) => ({
-      name: `${CHECKPOINT} of ${name}`,
-      op: CHECKPOINT,
+      name: `${CHAIN_OPS.checkpoint} of ${name}`,
+      op: CHAIN_OPS.checkpoint,
       args: { progress: chain, checkpoint: probe },
     })),
   ];
 }
 
 test("referenced heads and a chain's lookups answer as the recorded vectors say", async () => {
-  const scene = await loadUserDeviceVectorScene();
-  await expectKeyingVectorFile(
+  await expectUserDeviceSceneVectors(
     "device/heads.jsonl",
     [
       "The referenced user device head helpers of userDeviceHead.ts, and",
@@ -324,36 +323,36 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
       "chain of device/scene.jsonl. Recorded from",
       "packages/crypto/src/keying/userDeviceState/ at 18c966a84, under Bun 1.4.3.",
     ],
-    sceneCases([
+    (scene) => [
       ...referenceCases(scene),
       ...epochIdCases(scene),
       ...chainCases(scene),
       ...checkpointCases(scene),
-    ]),
+    ],
     {
-      [HEAD]: sceneOperation((args: { value: unknown }) =>
+      [REF_OPS.head]: sceneOperation((args: { value: unknown }) =>
         normalizeReferencedUserDeviceHead(args.value),
       ),
-      [HEADS]: sceneOperation((args: { values: unknown[] }) =>
+      [REF_OPS.heads]: sceneOperation((args: { values: unknown[] }) =>
         normalizeReferencedUserDeviceHeads(args.values),
       ),
-      [EPOCH_ID]: sceneOperation(
+      [REF_OPS.epochId]: sceneOperation(
         (args: { reference: ReferencedUserDeviceHead }) =>
           deriveUserRecipientKeyEpochId(args.reference),
       ),
-      [PARSE_EPOCH_ID]: (args: { value: string }) =>
+      [REF_OPS.parseEpochId]: (args: { value: string }) =>
         parseUserRecipientKeyEpochId(args.value),
-      [MATCHES]: sceneOperation(
+      [CHAIN_OPS.matches]: sceneOperation(
         (args: {
           progress: UserDeviceChainProgress;
           reference: ReferencedUserDeviceHead;
         }) => userDeviceChainMatchesReference(args),
       ),
-      [FROM_PROGRESS]: sceneOperation(
+      [REF_OPS.fromProgress]: sceneOperation(
         (args: { progress: UserDeviceChainProgress }) =>
           referencedUserDeviceHeadFromProgress(args.progress),
       ),
-      [SIGNER]: sceneOperation(
+      [CHAIN_OPS.signer]: sceneOperation(
         (args: Parameters<typeof resolveUserDeviceSigner>[0]) => {
           const resolved = resolveUserDeviceSigner(args);
           if (!resolved.ok) throw resolved.error;
@@ -361,7 +360,7 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
           return { deviceId: device.deviceId, version };
         },
       ),
-      [CHECKPOINT]: sceneOperation(
+      [CHAIN_OPS.checkpoint]: sceneOperation(
         (args: {
           progress: UserDeviceChainProgress;
           checkpoint: UserDeviceStateCheckpoint | null;
@@ -373,7 +372,7 @@ test("referenced heads and a chain's lookups answer as the recorded vectors say"
           return null;
         },
       ),
-      [USER_KEY]: sceneOperation(
+      [CHAIN_OPS.userKey]: sceneOperation(
         (args: { progress: UserDeviceChainProgress; keyEpoch?: number }) => {
           const key = resolveUserEncryptionKey(args.progress, args.keyEpoch);
           return key

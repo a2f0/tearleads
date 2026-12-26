@@ -48,15 +48,27 @@ export async function createContainerKeyWrap(input: {
   readonly recipientKeyFingerprint: string;
   readonly wrapManifestHash: string;
 }): Promise<ContainerKeyWrap> {
+  const [kemHash, wrappedHash] = await Promise.all([
+    fixtureHash(`${input.recipientId}:kem`),
+    fixtureHash(`${input.recipientId}:wrapped`),
+  ]);
+  const {
+    containerKeyEpochId,
+    recipientKind,
+    recipientId,
+    recipientKeyEpochId,
+    recipientKeyFingerprint,
+    wrapManifestHash,
+  } = input;
   return {
-    containerKeyEpochId: input.containerKeyEpochId,
-    recipientKind: input.recipientKind,
-    recipientId: input.recipientId,
-    recipientKeyEpochId: input.recipientKeyEpochId,
-    recipientKeyFingerprint: input.recipientKeyFingerprint,
-    kemCipherText: `kem:${await fixtureHash(`${input.recipientId}:kem`)}`,
-    wrappedKey: `wrapped:${await fixtureHash(`${input.recipientId}:wrapped`)}`,
-    wrapManifestHash: input.wrapManifestHash,
+    containerKeyEpochId,
+    recipientKind,
+    recipientId,
+    recipientKeyEpochId,
+    recipientKeyFingerprint,
+    kemCipherText: `kem:${kemHash}`,
+    wrappedKey: `wrapped:${wrappedHash}`,
+    wrapManifestHash,
   };
 }
 
@@ -79,22 +91,24 @@ export async function createVerifiedContainerKekStateFixture(input: {
         : createContainerUserRecipientKey(userId);
     }),
   );
+  const wrapUser = ({
+    userId,
+    recipientKeyEpochId,
+    recipientKeyFingerprint,
+  }: (typeof recipientKeys)[number]) =>
+    createContainerKeyWrap({
+      containerKeyEpochId: keyEpoch.id,
+      recipientKind: "user",
+      recipientId: userId,
+      recipientKeyEpochId,
+      recipientKeyFingerprint,
+      wrapManifestHash: input.manifest.manifestHash,
+    });
   const result = await verifyContainerKekState({
     containerManifest: input.manifest,
     keyEpoch,
     userRecipientKeys: recipientKeys,
-    wraps: await Promise.all(
-      recipientKeys.map((recipient) =>
-        createContainerKeyWrap({
-          containerKeyEpochId: keyEpoch.id,
-          recipientKind: "user",
-          recipientId: recipient.userId,
-          recipientKeyEpochId: recipient.recipientKeyEpochId,
-          recipientKeyFingerprint: recipient.recipientKeyFingerprint,
-          wrapManifestHash: input.manifest.manifestHash,
-        }),
-      ),
-    ),
+    wraps: await Promise.all(recipientKeys.map(wrapUser)),
   });
 
   if (!result.ok) {

@@ -1,4 +1,8 @@
 import { test } from "bun:test";
+import {
+  type NamedVectorValue,
+  namedVectorCases,
+} from "../containerKek/containerKekScenario.testFixtures";
 import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
@@ -29,14 +33,18 @@ import {
   vectorKeyring,
 } from "./documentContentKeyVectors.testFixtures";
 
-const KEYRING = "normalizeKeyring";
-const KEYRING_HASH = "keyringHash";
-const SEALED_LENGTH = "sealedKeyringLength";
-const SEALED_BYTES = "expectedSealedKeyringBytes";
-const ENTRY = "verifyKeyringEntry";
-const BRIDGE = "normalizeBridge";
-const BRIDGE_HASH = "bridgeHash";
-const CREATE_BRIDGE = "createBridge";
+const KEYRING_OPS = {
+  normalize: "normalizeKeyring",
+  hash: "keyringHash",
+  sealedLength: "sealedKeyringLength",
+  sealedBytes: "expectedSealedKeyringBytes",
+  entry: "verifyKeyringEntry",
+} as const;
+const BRIDGE_OPS = {
+  normalize: "normalizeBridge",
+  hash: "bridgeHash",
+  create: "createBridge",
+} as const;
 
 const keyring = vectorKeyring();
 const bridge = vectorBridge();
@@ -72,17 +80,58 @@ function encodings(
   ];
 }
 
-const KEYRINGS: readonly (readonly [string, unknown])[] = [
+function sharedArtifactPrefix(
+  kind: "keyring" | "bridge",
+  base: Record<string, unknown>,
+  suiteField: "sealingSuite" | "wrappingSuite",
+): NamedVectorValue[] {
+  return [
+    [
+      `a ${kind} with its keys in another order`,
+      Object.fromEntries(Object.entries(base).reverse()),
+    ],
+    [`a ${kind} with an extra key`, { ...base, extra: 1 }],
+    [`a ${kind} of version 2`, { ...base, version: 2 }],
+    [`a ${kind} of another suite`, { ...base, [suiteField]: "aes" }],
+  ];
+}
+
+function sharedArtifactSuffix(
+  kind: "keyring" | "bridge",
+  base: Record<string, unknown>,
+  payloadField: {
+    readonly key: "sealed" | "wrappedKey";
+    readonly label: string;
+    readonly bytes: number;
+  },
+): NamedVectorValue[] {
+  return [
+    [
+      `a ${kind} whose id has a lone surrogate`,
+      { ...base, documentId: "d\ud800" },
+    ],
+    ...encodings("an IV", 12).map(
+      ([name, iv]): NamedVectorValue => [
+        `a ${kind} with ${name}`,
+        { ...base, iv },
+      ],
+    ),
+    ...encodings(payloadField.label, payloadField.bytes).map(
+      ([name, value]): NamedVectorValue => [
+        `a ${kind} with ${name}`,
+        { ...base, [payloadField.key]: value },
+      ],
+    ),
+    ...NOT_ARTIFACTS,
+    ["an array", [base]],
+  ];
+}
+
+const KEYRINGS: readonly NamedVectorValue[] = [
   ["a keyring at epoch 2", keyring],
   ["a keyring at epoch 3", vectorKeyring(3)],
   ["a keyring at epoch 40", vectorKeyring(40)],
-  [
-    "a keyring with its keys in another order",
-    Object.fromEntries(Object.entries(keyring).reverse()),
-  ],
-  ["a keyring with an extra key", { ...keyring, extra: 1 }],
-  ["a keyring of version 2", { ...keyring, version: 2 }],
-  ["a keyring of another suite", { ...keyring, sealingSuite: "aes" }],
+  ...sharedArtifactPrefix("keyring", keyring, "sealingSuite"),
   ["a keyring at epoch 1", vectorKeyring(1)],
   ["a keyring past the last epoch", { ...keyring, contentKeyEpoch: 65537 }],
   [
@@ -105,32 +154,18 @@ const KEYRINGS: readonly (readonly [string, unknown])[] = [
     "a keyring with a bad IV and a bad sealed text",
     { ...keyring, iv: "nope", sealed: "nope" },
   ],
-  [
-    "a keyring whose id has a lone surrogate",
-    { ...keyring, documentId: "d\ud800" },
-  ],
-  ...encodings("an IV", 12).map(
-    ([name, iv]) => [`a keyring with ${name}`, { ...keyring, iv }] as const,
-  ),
-  ...encodings("a sealed text", 88).map(
-    ([name, sealed]) =>
-      [`a keyring with ${name}`, { ...keyring, sealed }] as const,
-  ),
-  ...NOT_ARTIFACTS,
-  ["an array", [keyring]],
+  ...sharedArtifactSuffix("keyring", keyring, {
+    key: "sealed",
+    label: "a sealed text",
+    bytes: 88,
+  }),
 ];
 
-const BRIDGES: readonly (readonly [string, unknown])[] = [
+const BRIDGES: readonly NamedVectorValue[] = [
   ["a bridge to epoch 2", bridge],
   ["a bridge to epoch 3", vectorBridge(3)],
   ["a bridge to the last epoch", vectorBridge(65536)],
-  [
-    "a bridge with its keys in another order",
-    Object.fromEntries(Object.entries(bridge).reverse()),
-  ],
-  ["a bridge with an extra key", { ...bridge, extra: 1 }],
-  ["a bridge of version 2", { ...bridge, version: 2 }],
-  ["a bridge of another suite", { ...bridge, wrappingSuite: "aes" }],
+  ...sharedArtifactPrefix("bridge", bridge, "wrappingSuite"),
   [
     "a bridge to epoch 1",
     { ...bridge, predecessorEpoch: 1, successorEpoch: 1 },
@@ -160,19 +195,11 @@ const BRIDGES: readonly (readonly [string, unknown])[] = [
     "a bridge with a bad IV and a bad wrapped key",
     { ...bridge, iv: "nope", wrappedKey: "nope" },
   ],
-  [
-    "a bridge whose id has a lone surrogate",
-    { ...bridge, documentId: "d\ud800" },
-  ],
-  ...encodings("an IV", 12).map(
-    ([name, iv]) => [`a bridge with ${name}`, { ...bridge, iv }] as const,
-  ),
-  ...encodings("a wrapped key", 48).map(
-    ([name, wrappedKey]) =>
-      [`a bridge with ${name}`, { ...bridge, wrappedKey }] as const,
-  ),
-  ...NOT_ARTIFACTS,
-  ["an array", [bridge]],
+  ...sharedArtifactSuffix("bridge", bridge, {
+    key: "wrappedKey",
+    label: "a wrapped key",
+    bytes: 48,
+  }),
 ];
 
 /** A keyring and the epoch its sealed text is held to. */
@@ -298,8 +325,8 @@ async function entryCases(): Promise<KeyingVectorCase[]> {
   ];
   // `epochText` is how JavaScript prints the entry's epoch in a refusal.
   return entries.map(([name, args]) => ({
-    name: `${ENTRY} of ${name}`,
-    op: ENTRY,
+    name: `${KEYRING_OPS.entry} of ${name}`,
+    op: KEYRING_OPS.entry,
     args: { ...args, epochText: `${args.contentKeyEpoch}` },
   }));
 }
@@ -356,43 +383,31 @@ async function createBridgeCases(): Promise<KeyingVectorCase[]> {
     ],
   ];
   return bindings.map(([name, args]) => ({
-    name: `${CREATE_BRIDGE} of ${name}`,
-    op: CREATE_BRIDGE,
+    name: `${BRIDGE_OPS.create} of ${name}`,
+    op: BRIDGE_OPS.create,
     args: { ...args },
-  }));
-}
-
-function artifactCases(
-  op: string,
-  argument: string,
-  artifacts: readonly (readonly [string, unknown])[],
-): KeyingVectorCase[] {
-  return artifacts.map(([name, artifact]) => ({
-    name: `${op} of ${name}`,
-    op,
-    args: { [argument]: artifact },
   }));
 }
 
 test("the keyring and bridge verifiers answer as their recorded vectors say", async () => {
   const cases: KeyingVectorCase[] = [
-    ...artifactCases(KEYRING, "keyring", KEYRINGS),
-    ...fieldProbeCases(KEYRING, "keyring", keyring),
-    ...artifactCases(KEYRING_HASH, "keyring", KEYRINGS),
+    ...namedVectorCases(KEYRING_OPS.normalize, "keyring", KEYRINGS),
+    ...fieldProbeCases(KEYRING_OPS.normalize, "keyring", keyring),
+    ...namedVectorCases(KEYRING_OPS.hash, "keyring", KEYRINGS),
     ...SEALED_LENGTHS.map(([name, value, contentKeyEpoch]) => ({
-      name: `${SEALED_LENGTH} of ${name}`,
-      op: SEALED_LENGTH,
+      name: `${KEYRING_OPS.sealedLength} of ${name}`,
+      op: KEYRING_OPS.sealedLength,
       args: { keyring: value, contentKeyEpoch },
     })),
     ...EPOCHS.map(([name, contentKeyEpoch]) => ({
-      name: `${SEALED_BYTES} of ${name}`,
-      op: SEALED_BYTES,
+      name: `${KEYRING_OPS.sealedBytes} of ${name}`,
+      op: KEYRING_OPS.sealedBytes,
       args: { contentKeyEpoch },
     })),
     ...(await entryCases()),
-    ...artifactCases(BRIDGE, "bridge", BRIDGES),
-    ...fieldProbeCases(BRIDGE, "bridge", bridge),
-    ...artifactCases(BRIDGE_HASH, "bridge", BRIDGES),
+    ...namedVectorCases(BRIDGE_OPS.normalize, "bridge", BRIDGES),
+    ...fieldProbeCases(BRIDGE_OPS.normalize, "bridge", bridge),
+    ...namedVectorCases(BRIDGE_OPS.hash, "bridge", BRIDGES),
     ...(await createBridgeCases()),
   ];
   await expectKeyingVectorFile(
@@ -411,11 +426,11 @@ test("the keyring and bridge verifiers answer as their recorded vectors say", as
     ],
     cases,
     {
-      [KEYRING]: (args: { keyring: unknown }) =>
+      [KEYRING_OPS.normalize]: (args: { keyring: unknown }) =>
         normalizeDocumentContentKeyKeyring(args.keyring),
-      [KEYRING_HASH]: (args: { keyring: unknown }) =>
+      [KEYRING_OPS.hash]: (args: { keyring: unknown }) =>
         computeDocumentContentKeyKeyringHash(args.keyring),
-      [SEALED_LENGTH]: (args: {
+      [KEYRING_OPS.sealedLength]: (args: {
         keyring: DocumentContentKeyKeyring;
         contentKeyEpoch: number;
       }) => {
@@ -425,9 +440,9 @@ test("the keyring and bridge verifiers answer as their recorded vectors say", as
         );
         return true;
       },
-      [SEALED_BYTES]: (args: { contentKeyEpoch: number }) =>
+      [KEYRING_OPS.sealedBytes]: (args: { contentKeyEpoch: number }) =>
         expectedSealedDocumentContentKeyKeyringBytes(args.contentKeyEpoch),
-      [ENTRY]: async (args: EntryArgs) => {
+      [KEYRING_OPS.entry]: async (args: EntryArgs) => {
         await verifyDocumentContentKeyKeyringEntry({
           documentId: VECTOR_DOCUMENT_ID,
           entry: {
@@ -439,11 +454,11 @@ test("the keyring and bridge verifiers answer as their recorded vectors say", as
         });
         return true;
       },
-      [BRIDGE]: (args: { bridge: unknown }) =>
+      [BRIDGE_OPS.normalize]: (args: { bridge: unknown }) =>
         normalizeDocumentContentKeyPredecessorBridge(args.bridge),
-      [BRIDGE_HASH]: (args: { bridge: unknown }) =>
+      [BRIDGE_OPS.hash]: (args: { bridge: unknown }) =>
         computeDocumentContentKeyPredecessorBridgeHash(args.bridge),
-      [CREATE_BRIDGE]: async (args: BridgeBindingArgs) => {
+      [BRIDGE_OPS.create]: async (args: BridgeBindingArgs) => {
         await createDocumentContentKeyPredecessorBridge({
           ...args,
           predecessorContentKey: KEY_1,
