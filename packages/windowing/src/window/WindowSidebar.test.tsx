@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { expectSidebarKeyboardResize } from "../sidebar/sidebarResize.testUtils";
 import { WindowSidebar } from "./WindowSidebar";
 
 afterEach(() => cleanup());
@@ -86,16 +87,10 @@ test("sidebar resize handle supports keyboard resizing", () => {
     </WindowSidebar>,
   );
   const handle = view.getByRole("separator", { name: "Resize sidebar" });
-
-  fireEvent.keyDown(handle, { key: "ArrowRight" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("170");
-
-  fireEvent.keyDown(handle, { key: "ArrowLeft", shiftKey: true });
-  expect(handle.getAttribute("aria-valuenow")).toBe("120");
-
-  fireEvent.keyDown(handle, { key: "Home" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("80");
-
-  fireEvent.keyDown(handle, { key: "End" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("400");
+  expectSidebarKeyboardResize(handle, {
+    end: "400",
+    home: "80",
+    right: "170",
+    shiftLeft: "120",
+  });
 });

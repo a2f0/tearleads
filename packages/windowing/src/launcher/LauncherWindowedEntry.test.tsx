@@ -8,6 +8,10 @@ import {
   WindowStateProvider,
 } from "../window/WindowStateProvider";
 import { LauncherNavigationProvider } from "./LauncherNavigationProvider";
+import {
+  resetBrowserLocation,
+  setBrowserPath as setPath,
+} from "./launcher.testUtils";
 import type { LauncherDefinition } from "./launcherDefinition";
 import type { NavigationMode } from "./navigationMode";
 
@@ -21,20 +25,9 @@ const DEFINITION: LauncherDefinition = {
   homeAppId: "notes",
 };
 
-const browser = window as typeof window & {
-  happyDOM: { setURL: (url: string) => void };
-};
-const initialUrl = window.location.href;
-
-// Points the browser at a path, as a page load or a history step would.
-function setPath(path: string) {
-  browser.happyDOM.setURL(`http://localhost${path}`);
-}
-
 afterEach(() => {
   cleanup();
-  browser.happyDOM.setURL(initialUrl);
-  window.history.replaceState(null, "", "/");
+  resetBrowserLocation();
 });
 
 function WindowProbe() {

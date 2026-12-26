@@ -8,78 +8,35 @@ import {
   useRef,
   useState,
 } from "react";
-import type { LauncherDefinition } from "../launcher/launcherDefinition";
-import {
-  forceTabletRoutedTier,
-  renderRoutedPane,
-  TEST_LAUNCHER,
-} from "../routed/routedPane.testUtils";
+import { openExpandedTabletRail } from "./paneKeyboard.testUtils";
 
 afterEach(() => {
   cleanup();
   globalThis.localStorage.removeItem("windowing.launcherPlacement");
 });
 
-function createLauncher(
-  overrides: Record<string, ComponentType>,
-): LauncherDefinition {
-  const apps = { ...TEST_LAUNCHER.apps };
-  for (const [appId, Component] of Object.entries(overrides)) {
-    const existing = apps[appId];
-    if (!existing) throw new Error(`Unknown test launcher app: ${appId}`);
-    apps[appId] = { ...existing, createComponent: () => Component };
-  }
-  return { ...TEST_LAUNCHER, apps };
-}
-
-function forceCoarseTabletRoutedTier(): () => void {
-  const originalMatchMedia = window.matchMedia;
-  window.matchMedia = (query: string): MediaQueryList => ({
-    addEventListener: () => {},
-    addListener: () => {},
-    dispatchEvent: () => false,
-    matches: query.includes("min-width") || query.includes("pointer: coarse"),
-    media: query,
-    onchange: null,
-    removeEventListener: () => {},
-    removeListener: () => {},
-  });
-  return () => {
-    window.matchMedia = originalMatchMedia;
-  };
-}
-
 test("switching apps from the pinned tablet rail lands focus in the new app, preserves child auto-focus, and resets rail roving stop on blur", async () => {
-  const restoreTablet = forceTabletRoutedTier();
-  let view: ReturnType<typeof renderRoutedPane> | undefined;
+  function ExplorerButton() {
+    return <button type="button">Explorer Action</button>;
+  }
+  function ContactsWithButton() {
+    return <button type="button">Contact Row 1</button>;
+  }
+  function SearchWithAutoFocus() {
+    const ref = useRef<HTMLInputElement>(null);
+    useEffect(() => {
+      ref.current?.focus();
+    }, []);
+    return <input aria-label="Global search" ref={ref} type="search" />;
+  }
+
+  const { restore, view } = openExpandedTabletRail({
+    contacts: ContactsWithButton,
+    explorer: ExplorerButton,
+    notes: SearchWithAutoFocus,
+  });
 
   try {
-    function ExplorerButton() {
-      return <button type="button">Explorer Action</button>;
-    }
-    function ContactsWithButton() {
-      return <button type="button">Contact Row 1</button>;
-    }
-    function SearchWithAutoFocus() {
-      const ref = useRef<HTMLInputElement>(null);
-      useEffect(() => {
-        ref.current?.focus();
-      }, []);
-      return <input aria-label="Global search" ref={ref} type="search" />;
-    }
-
-    view = renderRoutedPane(
-      {},
-      createLauncher({
-        contacts: ContactsWithButton,
-        explorer: ExplorerButton,
-        notes: SearchWithAutoFocus,
-      }),
-    );
-    fireEvent.click(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    );
-
     // Arrow to Contacts without activating it, then leave the rail: blurring
     // out of <nav> resets the roving tab stop back to the active app (Explorer).
     const explorerLink = view.getByRole("link", { name: "Explorer" });
@@ -126,38 +83,31 @@ test("switching apps from the pinned tablet rail lands focus in the new app, pre
       view.getByRole("link", { name: "Notes" }),
     );
   } finally {
-    view?.unmount();
-    restoreTablet();
+    restore();
   }
 });
 
 test("switching to a deferred lazy/Suspense app lands focus on <main> while loading and enters loaded controls once ready", async () => {
-  const restoreTablet = forceTabletRoutedTier();
-  let view: ReturnType<typeof renderRoutedPane> | undefined;
+  let resolveLazy: ((mod: { default: ComponentType }) => void) | undefined;
+  const LazyContacts = lazy(
+    () =>
+      new Promise<{ default: ComponentType }>((resolve) => {
+        resolveLazy = resolve;
+      }),
+  );
+  function DeferredContactsHost() {
+    return (
+      <Suspense fallback={<span>Loading contacts...</span>}>
+        <LazyContacts />
+      </Suspense>
+    );
+  }
+
+  const { restore, view } = openExpandedTabletRail({
+    contacts: DeferredContactsHost,
+  });
 
   try {
-    let resolveLazy: ((mod: { default: ComponentType }) => void) | undefined;
-    const LazyContacts = lazy(
-      () =>
-        new Promise<{ default: ComponentType }>((resolve) => {
-          resolveLazy = resolve;
-        }),
-    );
-    function DeferredContactsHost() {
-      return (
-        <Suspense fallback={<span>Loading contacts...</span>}>
-          <LazyContacts />
-        </Suspense>
-      );
-    }
-
-    view = renderRoutedPane(
-      {},
-      createLauncher({ contacts: DeferredContactsHost }),
-    );
-    fireEvent.click(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    );
     const contactsLink = view.getByRole("link", { name: "Contacts" });
     act(() => contactsLink.focus());
     fireEvent.click(contactsLink);
@@ -187,36 +137,26 @@ test("switching to a deferred lazy/Suspense app lands focus on <main> while load
     expect(fireEvent.keyDown(mountedContactsLink, { key: "Tab" })).toBe(false);
     expect(document.activeElement).toBe(lazyContact);
   } finally {
-    view?.unmount();
-    restoreTablet();
+    restore();
   }
 });
 
 test("pinned rail handles empty-to-loaded content transitions and coarse-pointer app switches", async () => {
-  const restoreTablet = forceTabletRoutedTier();
-  let view: ReturnType<typeof renderRoutedPane> | undefined;
+  let finishLoad: (() => void) | undefined;
+  function DynamicContentApp() {
+    const [loaded, setLoaded] = useState(false);
+    finishLoad = () => setLoaded(true);
+    return loaded ? (
+      <button type="button">Loaded Row 1</button>
+    ) : (
+      <span>Loading...</span>
+    );
+  }
 
+  const fine = openExpandedTabletRail({ explorer: DynamicContentApp });
   try {
-    let finishLoad: (() => void) | undefined;
-    function DynamicContentApp() {
-      const [loaded, setLoaded] = useState(false);
-      finishLoad = () => setLoaded(true);
-      return loaded ? (
-        <button type="button">Loaded Row 1</button>
-      ) : (
-        <span>Loading...</span>
-      );
-    }
-
-    view = renderRoutedPane(
-      {},
-      createLauncher({ explorer: DynamicContentApp }),
-    );
-    fireEvent.click(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    );
-    const explorerLink = view.getByRole("link", { name: "Explorer" });
-    const main = view.container.querySelector<HTMLElement>(
+    const explorerLink = fine.view.getByRole("link", { name: "Explorer" });
+    const main = fine.view.container.querySelector<HTMLElement>(
       '[data-keyboard-pane="content"]',
     );
     if (!main) throw new Error("Expected routed content pane.");
@@ -228,38 +168,30 @@ test("pinned rail handles empty-to-loaded content transitions and coarse-pointer
     expect(document.activeElement).toBe(explorerLink);
 
     act(() => finishLoad?.());
-    const row1 = await view.findByRole("button", { name: "Loaded Row 1" });
+    const row1 = await fine.view.findByRole("button", { name: "Loaded Row 1" });
     expect(fireEvent.keyDown(explorerLink, { key: "Tab" })).toBe(false);
     expect(document.activeElement).toBe(row1);
-    view.unmount();
-    view = undefined;
   } finally {
-    view?.unmount();
-    restoreTablet();
+    fine.restore();
   }
 
   // On coarse-pointer touch tablets, switching apps keeps focus on the active
   // rail link instead of moving into inputs that could open a touch keyboard.
-  const restoreCoarse = forceCoarseTabletRoutedTier();
+  function ContactsWithInput() {
+    return <input aria-label="Contact filter" type="search" />;
+  }
+  const coarse = openExpandedTabletRail(
+    { contacts: ContactsWithInput },
+    "coarse-tablet",
+  );
   try {
-    function ContactsWithInput() {
-      return <input aria-label="Contact filter" type="search" />;
-    }
-    view = renderRoutedPane(
-      {},
-      createLauncher({ contacts: ContactsWithInput }),
-    );
-    fireEvent.click(
-      view.getByRole("button", { name: "Expand navigation rail" }),
-    );
-    const contactsLink = view.getByRole("link", { name: "Contacts" });
+    const contactsLink = coarse.view.getByRole("link", { name: "Contacts" });
     act(() => contactsLink.focus());
     fireEvent.click(contactsLink);
     expect(document.activeElement).toBe(
-      await view.findByRole("link", { name: "Contacts" }),
+      await coarse.view.findByRole("link", { name: "Contacts" }),
     );
   } finally {
-    view?.unmount();
-    restoreCoarse();
+    coarse.restore();
   }
 });

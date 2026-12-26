@@ -4,7 +4,9 @@ import {
   createKeyboardVisibilityStub,
   forceMobileRoutedTier,
   forceTabletRoutedTier,
+  installTestVisualViewport,
   renderRoutedPane,
+  type TestVisualViewport,
 } from "./routedPane.testUtils";
 
 let cleanup: Array<() => void> = [];
@@ -126,19 +128,10 @@ test("arrow keys move between the search and the tiles, and typing on a tile sea
   expect(sheet.getAttribute("data-open")).toBe("true");
 });
 
-class TestVisualViewport extends EventTarget {
-  height = window.innerHeight;
-  offsetTop = 0;
-  pageTop: number | undefined = 0;
-  scale = 1;
-}
-
 function installVisualViewport(): TestVisualViewport {
-  const original = window.visualViewport;
-  const viewport = new TestVisualViewport();
-  Reflect.set(window, "visualViewport", viewport);
-  cleanup.push(() => Reflect.set(window, "visualViewport", original));
-  return viewport;
+  const installed = installTestVisualViewport();
+  cleanup.push(installed.restore);
+  return installed.viewport;
 }
 
 test("a tablet bottom launcher opened over a native keyboard rises above it", () => {
@@ -262,52 +255,60 @@ test("the raised launcher tracks iOS Safari scroll without double-counting offse
     "314px",
   );
 
+  const applyScrollStep = (step: {
+    expectedInset: string;
+    offsetTop: number;
+    pageTop: number | undefined;
+    rectTop: number;
+    scrollY: number;
+    target: EventTarget;
+  }) => {
+    act(() => {
+      setScrollY(step.scrollY);
+      paneRect = new DOMRect(0, step.rectTop, 375, 549);
+      viewport.offsetTop = step.offsetTop;
+      viewport.pageTop = step.pageTop;
+      step.target.dispatchEvent(new Event("scroll"));
+    });
+    expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+      step.expectedInset,
+    );
+    expect(
+      sheet.style.getPropertyValue("--routed-sheet-available-height"),
+    ).toBe("314px");
+  };
+
   // iOS Safari scrolls the layout viewport by 64px while also reporting
   // offsetTop = pageTop = 63.5px; rect is already shifted to -64..485.
-  act(() => {
-    setScrollY(64);
-    paneRect = new DOMRect(0, -64, 375, 549);
-    viewport.offsetTop = 63.5;
-    viewport.pageTop = 63.5;
-    viewport.dispatchEvent(new Event("scroll"));
+  applyScrollStep({
+    expectedInset: "171px",
+    offsetTop: 63.5,
+    pageTop: 63.5,
+    rectTop: -64,
+    scrollY: 64,
+    target: viewport,
   });
-  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
-    "171px",
-  );
-  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
-    "314px",
-  );
 
   // A window scroll without a visualViewport scroll event still clears the
   // stale inset instead of doubling the keyboard gap.
-  act(() => {
-    setScrollY(235);
-    paneRect = new DOMRect(0, -235, 375, 549);
-    viewport.offsetTop = 0;
-    viewport.pageTop = 0;
-    window.dispatchEvent(new Event("scroll"));
+  applyScrollStep({
+    expectedInset: "0px",
+    offsetTop: 0,
+    pageTop: 0,
+    rectTop: -235,
+    scrollY: 235,
+    target: window,
   });
-  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
-    "0px",
-  );
-  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
-    "314px",
-  );
 
   // When a minimal VisualViewport omits `pageTop`, fall back to `offsetTop`.
-  act(() => {
-    setScrollY(0);
-    paneRect = new DOMRect(0, 0, 375, 549);
-    viewport.pageTop = undefined;
-    viewport.offsetTop = 40;
-    viewport.dispatchEvent(new Event("scroll"));
+  applyScrollStep({
+    expectedInset: "195px",
+    offsetTop: 40,
+    pageTop: undefined,
+    rectTop: 0,
+    scrollY: 0,
+    target: viewport,
   });
-  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
-    "195px",
-  );
-  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
-    "314px",
-  );
 });
 
 test("the raised launcher clears stale keyboard inset when its container resizes", () => {

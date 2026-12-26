@@ -6,22 +6,19 @@ import {
   render,
   within,
 } from "@testing-library/react";
-import { type ComponentType, useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { LauncherNavigationProvider } from "../launcher/LauncherNavigationProvider";
-import type { LauncherDefinition } from "../launcher/launcherDefinition";
 import { RoutedPane } from "../routed/RoutedPane";
 import {
+  createLauncherWithOverrides,
   forceTabletRoutedTier,
-  renderRoutedPane,
+  renderTieredRoutedPane,
   TEST_LAUNCHER,
 } from "../routed/routedPane.testUtils";
-import { Window } from "../window/Window";
+import { renderSingleWindow } from "../window/desktop.testUtils";
 import { useWindowBackAction } from "../window/WindowMenuContext";
-import {
-  useWindowActions,
-  useWindowStateData,
-  WindowStateProvider,
-} from "../window/WindowStateProvider";
+import { WindowStateProvider } from "../window/WindowStateProvider";
+import { renderMemoryRoutedPane } from "./paneKeyboard.testUtils";
 import { KEYBOARD_TAB_SCOPE_ATTR } from "./paneNavigation";
 
 afterEach(() => {
@@ -29,18 +26,6 @@ afterEach(() => {
   globalThis.localStorage.removeItem("windowing.launcherPlacement");
   window.history.replaceState(null, "", "/");
 });
-
-function createLauncher(
-  overrides: Record<string, ComponentType>,
-): LauncherDefinition {
-  const apps = { ...TEST_LAUNCHER.apps };
-  for (const [appId, Component] of Object.entries(overrides)) {
-    const existing = apps[appId];
-    if (!existing) throw new Error(`Unknown test launcher app: ${appId}`);
-    apps[appId] = { ...existing, createComponent: () => Component };
-  }
-  return { ...TEST_LAUNCHER, apps };
-}
 
 test("plain ArrowLeft and ArrowRight step Back and Forward across multiple RoutedPane routes while keeping focus in the pane", () => {
   const restoreTablet = forceTabletRoutedTier();
@@ -57,20 +42,12 @@ test("plain ArrowLeft and ArrowRight step Back and Forward across multiple Route
       return <button type="button">Notes Row</button>;
     }
 
-    view = render(
-      <WindowStateProvider>
-        <LauncherNavigationProvider
-          definition={createLauncher({
-            contacts: ContactsBody,
-            explorer: ExplorerBody,
-            notes: NotesBody,
-          })}
-          mode="routed"
-          routing="memory"
-        >
-          <RoutedPane menuIcon={<svg aria-hidden="true" />} />
-        </LauncherNavigationProvider>
-      </WindowStateProvider>,
+    view = renderMemoryRoutedPane(
+      createLauncherWithOverrides({
+        contacts: ContactsBody,
+        explorer: ExplorerBody,
+        notes: NotesBody,
+      }),
     );
 
     fireEvent.click(
@@ -119,55 +96,55 @@ test("plain ArrowLeft and ArrowRight step Back and Forward across multiple Route
 });
 
 test("plain ArrowLeft and ArrowRight do not hijack editors, sliders, radios, tabs, toolbars, separators, dialogs, or the bottom sheet", async () => {
-  const restoreTablet = forceTabletRoutedTier();
   const onBack = mock(() => {});
-  let view: ReturnType<typeof renderRoutedPane> | undefined;
-
-  try {
-    function ControlsApp() {
-      const back = useMemo(() => ({ label: "Back", onClick: onBack }), []);
-      useWindowBackAction(back);
-      return (
-        <div>
-          <input aria-label="Search field" type="search" />
-          <input aria-label="History slider" max={10} min={0} type="range" />
-          <div role="radiogroup">
-            <input aria-label="Light theme" name="theme" type="radio" />
-          </div>
-          <div role="tablist">
-            <button aria-selected="true" role="tab" type="button">
-              General
-            </button>
-          </div>
-          <div role="toolbar">
-            <button type="button">Solo Toolbar Button</button>
-          </div>
-          <hr aria-label="Column divider" tabIndex={0} />
-          <button
-            aria-expanded="false"
-            aria-label="Folder Picker"
-            role="combobox"
-            type="button"
-          >
-            Folder Picker
-          </button>
-          <form>
-            <input aria-label="Form checkbox" type="checkbox" />
-            <button type="submit">Save Draft</button>
-          </form>
-          <div {...{ [KEYBOARD_TAB_SCOPE_ATTR]: "true" }}>
-            <button type="button">Scoped Editor Action</button>
-          </div>
-          <div aria-label="Confirm" role="dialog">
-            <button type="button">Dialog Action</button>
-          </div>
-          <button type="button">Plain Content Button</button>
+  function ControlsApp() {
+    const back = useMemo(() => ({ label: "Back", onClick: onBack }), []);
+    useWindowBackAction(back);
+    return (
+      <div>
+        <input aria-label="Search field" type="search" />
+        <input aria-label="History slider" max={10} min={0} type="range" />
+        <div role="radiogroup">
+          <input aria-label="Light theme" name="theme" type="radio" />
         </div>
-      );
-    }
+        <div role="tablist">
+          <button aria-selected="true" role="tab" type="button">
+            General
+          </button>
+        </div>
+        <div role="toolbar">
+          <button type="button">Solo Toolbar Button</button>
+        </div>
+        <hr aria-label="Column divider" tabIndex={0} />
+        <button
+          aria-expanded="false"
+          aria-label="Folder Picker"
+          role="combobox"
+          type="button"
+        >
+          Folder Picker
+        </button>
+        <form>
+          <input aria-label="Form checkbox" type="checkbox" />
+          <button type="submit">Save Draft</button>
+        </form>
+        <div {...{ [KEYBOARD_TAB_SCOPE_ATTR]: "true" }}>
+          <button type="button">Scoped Editor Action</button>
+        </div>
+        <div aria-label="Confirm" role="dialog">
+          <button type="button">Dialog Action</button>
+        </div>
+        <button type="button">Plain Content Button</button>
+      </div>
+    );
+  }
 
-    view = renderRoutedPane({}, createLauncher({ explorer: ControlsApp }));
-
+  const { restore, view } = renderTieredRoutedPane(
+    "tablet",
+    {},
+    createLauncherWithOverrides({ explorer: ControlsApp }),
+  );
+  try {
     const preservedTargets = [
       await view.findByRole("searchbox", { name: "Search field" }),
       view.getByRole("slider", { name: "History slider" }),
@@ -211,42 +188,20 @@ test("plain ArrowLeft and ArrowRight do not hijack editors, sliders, radios, tab
     expect(fireEvent.keyDown(plainButton, { key: "ArrowLeft" })).toBe(false);
     expect(onBack).toHaveBeenCalledTimes(1);
   } finally {
-    view?.unmount();
-    restoreTablet();
+    restore();
   }
 });
 
 test("ArrowLeft invokes Back in desktop Window and body-level ArrowLeft/ArrowRight isolate multi-pane hosts", async () => {
   const onWindowBack = mock(() => {});
 
-  function RenderedWindows() {
-    const { windows } = useWindowStateData();
-    return windows.map((windowEntry) => (
-      <Window key={windowEntry.id} windowId={windowEntry.id} />
-    ));
+  function SampleApp() {
+    const back = useMemo(() => ({ label: "Back", onClick: onWindowBack }), []);
+    useWindowBackAction(back);
+    return <button type="button">Window Item</button>;
   }
 
-  function WindowHarness() {
-    const { create } = useWindowActions();
-    useEffect(() => {
-      function SampleApp() {
-        const back = useMemo(
-          () => ({ label: "Back", onClick: onWindowBack }),
-          [],
-        );
-        useWindowBackAction(back);
-        return <button type="button">Window Item</button>;
-      }
-      create("Explorer", 0, 0, SampleApp);
-    }, [create]);
-    return <RenderedWindows />;
-  }
-
-  const windowView = render(
-    <WindowStateProvider>
-      <WindowHarness />
-    </WindowStateProvider>,
-  );
+  const windowView = renderSingleWindow("Explorer", SampleApp);
   const windowItem = await windowView.findByRole("button", {
     name: "Window Item",
   });
@@ -260,17 +215,7 @@ test("ArrowLeft invokes Back in desktop Window and body-level ArrowLeft/ArrowRig
   const restoreTablet = forceTabletRoutedTier();
   let multiView: ReturnType<typeof render> | undefined;
   try {
-    const singleView = render(
-      <WindowStateProvider>
-        <LauncherNavigationProvider
-          definition={TEST_LAUNCHER}
-          mode="routed"
-          routing="memory"
-        >
-          <RoutedPane menuIcon={<svg aria-hidden="true" />} />
-        </LauncherNavigationProvider>
-      </WindowStateProvider>,
-    );
+    const singleView = renderMemoryRoutedPane(TEST_LAUNCHER);
     fireEvent.click(
       singleView.getByRole("button", { name: "Expand navigation rail" }),
     );

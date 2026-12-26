@@ -15,6 +15,22 @@ export function stubLayout(
   }
 }
 
+export function stubFallbackWindowSize(
+  windowRoot: HTMLElement,
+  fallback: { height: number; width: number },
+): void {
+  const properties = [
+    ["offsetWidth", fallback.width, "width"],
+    ["offsetHeight", fallback.height, "height"],
+  ] as const;
+  for (const [property, defaultSize, dimension] of properties) {
+    Object.defineProperty(windowRoot, property, {
+      configurable: true,
+      get: () => Number.parseFloat(windowRoot.style[dimension]) || defaultSize,
+    });
+  }
+}
+
 // Replaces ResizeObserver with one whose callbacks the test fires by hand, as
 // when a hidden surface is shown or the viewport resizes.
 export function captureResizeObservers() {

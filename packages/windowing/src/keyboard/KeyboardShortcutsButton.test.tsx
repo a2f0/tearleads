@@ -115,14 +115,18 @@ test("opens on click, displays active mini-app and host sections, and tracks act
   expect(button.getAttribute("aria-expanded")).toBe("true");
 
   const dialog = view.getByRole("dialog", { name: "Keyboard Shortcuts" });
-  expect(within(dialog).getByText("Explorer")).toBeDefined();
-  expect(within(dialog).getByText("Current app")).toBeDefined();
-  expect(within(dialog).getByText("Expand folder in tree")).toBeDefined();
-  expect(within(dialog).getByText("Panes & Navigation")).toBeDefined();
-  expect(within(dialog).getByText("Chrome & Menus")).toBeDefined();
-  expect(within(dialog).getByText("Lists")).toBeDefined();
-  expect(within(dialog).getByText("Open focused item")).toBeDefined();
-  expect(within(dialog).getByText("Go back")).toBeDefined();
+  for (const label of [
+    "Explorer",
+    "Current app",
+    "Expand folder in tree",
+    "Panes & Navigation",
+    "Chrome & Menus",
+    "Lists",
+    "Open focused item",
+    "Go back",
+  ]) {
+    expect(within(dialog).getByText(label)).toBeDefined();
+  }
   expect(within(dialog).queryByText("Go back or forward")).toBeNull();
 
   // Clicking the trigger while open toggles it closed cleanly.
@@ -224,24 +228,28 @@ test("toggles with ? outside inputs, restores prior focus on Escape, and isolate
     view.getByRole("dialog", { name: "Keyboard Shortcuts" }),
   ).toBeDefined();
 
+  const expectSoleExpandedPane = (openPaneId: string, closedPaneId: string) => {
+    expect(
+      view.getAllByRole("dialog", { name: "Keyboard Shortcuts" }),
+    ).toHaveLength(1);
+    expect(
+      within(view.getByTestId(openPaneId))
+        .getByRole("button", { name: "Keyboard shortcuts" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      within(view.getByTestId(closedPaneId))
+        .getByRole("button", { name: "Keyboard shortcuts" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+  };
+
   // Moving focus into Pane 2 without clicking and pressing ? closes Pane 1's
   // popover so only a single shortcuts popover is open at any time.
   const pane2Button = view.getByRole("button", { name: "Pane 2 Focus" });
   pane2Button.focus();
   fireEvent.keyDown(pane2Button, { key: "?" });
-  expect(
-    view.getAllByRole("dialog", { name: "Keyboard Shortcuts" }),
-  ).toHaveLength(1);
-  expect(
-    within(view.getByTestId("pane-1"))
-      .getByRole("button", { name: "Keyboard shortcuts" })
-      .getAttribute("aria-expanded"),
-  ).toBe("false");
-  expect(
-    within(view.getByTestId("pane-2"))
-      .getByRole("button", { name: "Keyboard shortcuts" })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
+  expectSoleExpandedPane("pane-2", "pane-1");
 
   fireEvent.keyDown(document, { key: "Escape" });
   expect(view.queryByRole("dialog")).toBeNull();
@@ -250,19 +258,7 @@ test("toggles with ? outside inputs, restores prior focus on Escape, and isolate
   // Pressing ? on document.body targets the pane that last held focus (Pane 2).
   pane2Button.blur();
   fireEvent.keyDown(document.body, { key: "?" });
-  expect(
-    view.getAllByRole("dialog", { name: "Keyboard Shortcuts" }),
-  ).toHaveLength(1);
-  expect(
-    within(view.getByTestId("pane-2"))
-      .getByRole("button", { name: "Keyboard shortcuts" })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
-  expect(
-    within(view.getByTestId("pane-1"))
-      .getByRole("button", { name: "Keyboard shortcuts" })
-      .getAttribute("aria-expanded"),
-  ).toBe("false");
+  expectSoleExpandedPane("pane-2", "pane-1");
   fireEvent.keyDown(document, { key: "Escape" });
   expect(view.queryByRole("dialog")).toBeNull();
 });

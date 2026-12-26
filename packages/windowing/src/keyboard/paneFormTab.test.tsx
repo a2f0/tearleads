@@ -1,80 +1,29 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { useEffect, useMemo } from "react";
-import { Window } from "../window/Window";
-import {
-  useRegisteredWindowSidebar,
-  useWindowSidebar,
-} from "../window/WindowSidebarContext";
-import {
-  useWindowActions,
-  useWindowStateData,
-  WindowStateProvider,
-} from "../window/WindowStateProvider";
-import {
-  KEYBOARD_COMPOSITE_ATTR,
-  KEYBOARD_ITEM_ATTR,
-  KEYBOARD_PANE_PRIMARY_ATTR,
-} from "./paneNavigation";
+import { cleanup, fireEvent } from "@testing-library/react";
+import { renderSingleWindow } from "../window/desktop.testUtils";
+import { PrimaryComposite, usePrimarySidebar } from "./paneKeyboard.testUtils";
 
 afterEach(cleanup);
 
-function RenderedWindows() {
-  const { windows } = useWindowStateData();
-  return windows.map((window) => (
-    <Window key={window.id} windowId={window.id} />
-  ));
-}
+const PROFILE_SIDEBAR = [{ key: "section-profile", label: "Directory" }];
+const IDENTITIES_SIDEBAR = [{ key: "side-1", label: "Identities" }];
+const IDENTITY_ROWS = [{ key: "id-1", label: "Identity 1" }];
 
 test("two-pane form and settings views without a content primary composite keep all controls Tab-reachable", async () => {
-  function TwoPaneFormWindowHarness() {
-    const { create } = useWindowActions();
+  function SettingsAndFormApp() {
+    usePrimarySidebar(PROFILE_SIDEBAR);
 
-    useEffect(() => {
-      function SettingsAndFormApp() {
-        const { setSidebar } = useWindowSidebar();
-        const sidebar = useMemo(
-          () => (
-            <div
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <button
-                {...{ [KEYBOARD_ITEM_ATTR]: "section-profile" }}
-                tabIndex={0}
-                type="button"
-              >
-                Directory
-              </button>
-            </div>
-          ),
-          [],
-        );
-        useRegisteredWindowSidebar({ setSidebar, sidebar });
-
-        return (
-          <div>
-            <input aria-label="First name" type="text" />
-            <input aria-label="Last name" type="text" />
-            <input aria-label="Enable notifications" type="checkbox" />
-            <button type="button">Copy user ID</button>
-          </div>
-        );
-      }
-
-      create("Settings", 0, 0, SettingsAndFormApp);
-    }, [create]);
-
-    return <RenderedWindows />;
+    return (
+      <div>
+        <input aria-label="First name" type="text" />
+        <input aria-label="Last name" type="text" />
+        <input aria-label="Enable notifications" type="checkbox" />
+        <button type="button">Copy user ID</button>
+      </div>
+    );
   }
 
-  const view = render(
-    <WindowStateProvider>
-      <TwoPaneFormWindowHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Settings", SettingsAndFormApp);
 
   const directory = await view.findByRole("button", { name: "Directory" });
   const firstName = view.getByRole("textbox", { name: "First name" });
@@ -112,71 +61,24 @@ test("two-pane form and settings views without a content primary composite keep 
 });
 
 test("dual-primary two-pane view steps through inline <form> controls (including tabIndex=-1 targets) and leaves host chrome untrap-free", async () => {
-  function DualPrimaryWithFormHarness() {
-    const { create } = useWindowActions();
+  function DualPrimaryApp() {
+    usePrimarySidebar(IDENTITIES_SIDEBAR);
 
-    useEffect(() => {
-      function DualPrimaryApp() {
-        const { setSidebar } = useWindowSidebar();
-        const sidebar = useMemo(
-          () => (
-            <div
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <button
-                {...{ [KEYBOARD_ITEM_ATTR]: "side-1" }}
-                tabIndex={0}
-                type="button"
-              >
-                Identities
-              </button>
-            </div>
-          ),
-          [],
-        );
-        useRegisteredWindowSidebar({ setSidebar, sidebar });
-
-        return (
-          <div>
-            <form>
-              <input aria-label="Search identities" type="text" />
-              <span data-testid="form-note" tabIndex={-1}>
-                Help
-              </span>
-              <button type="submit">Apply filter</button>
-            </form>
-            <div
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <button
-                {...{ [KEYBOARD_ITEM_ATTR]: "id-1" }}
-                tabIndex={0}
-                type="button"
-              >
-                Identity 1
-              </button>
-            </div>
-          </div>
-        );
-      }
-
-      create("Root", 0, 0, DualPrimaryApp);
-    }, [create]);
-
-    return <RenderedWindows />;
+    return (
+      <div>
+        <form>
+          <input aria-label="Search identities" type="text" />
+          <span data-testid="form-note" tabIndex={-1}>
+            Help
+          </span>
+          <button type="submit">Apply filter</button>
+        </form>
+        <PrimaryComposite items={IDENTITY_ROWS} />
+      </div>
+    );
   }
 
-  const view = render(
-    <WindowStateProvider>
-      <DualPrimaryWithFormHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Root", DualPrimaryApp);
 
   const sidebarItem = await view.findByRole("button", { name: "Identities" });
   const searchInput = view.getByRole("textbox", { name: "Search identities" });

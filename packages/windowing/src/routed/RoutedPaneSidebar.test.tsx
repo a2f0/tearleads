@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { expectSidebarKeyboardResize } from "../sidebar/sidebarResize.testUtils";
 import { RoutedPaneSidebar } from "./RoutedPaneSidebar";
 
 afterEach(() => cleanup());
@@ -37,18 +38,12 @@ test("tablet sidebar resize handle supports keyboard resizing", () => {
   );
 
   const handle = view.getByRole("separator", { name: "Resize sidebar" });
-
-  fireEvent.keyDown(handle, { key: "ArrowRight" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("234");
-
-  fireEvent.keyDown(handle, { key: "ArrowLeft", shiftKey: true });
-  expect(handle.getAttribute("aria-valuenow")).toBe("184");
-
-  fireEvent.keyDown(handle, { key: "Home" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("80");
-
-  fireEvent.keyDown(handle, { key: "End" });
-  expect(handle.getAttribute("aria-valuenow")).toBe("400");
+  expectSidebarKeyboardResize(handle, {
+    end: "400",
+    home: "80",
+    right: "234",
+    shiftLeft: "184",
+  });
 });
 
 test("mobile sidebar remains a closeable overlay without a resize handle", () => {

@@ -6,7 +6,11 @@ import {
   GeometryProbe,
   renderDesktop,
 } from "./desktop.testUtils";
-import { captureResizeObservers, stubLayout } from "./layout.testUtils";
+import {
+  captureResizeObservers,
+  stubFallbackWindowSize,
+  stubLayout,
+} from "./layout.testUtils";
 import { WindowStateProvider } from "./WindowStateProvider";
 
 afterEach(cleanup);
@@ -167,15 +171,7 @@ test("clearing a size near the edge keeps the default-size window inside", () =>
     size: { height: 200, width: 300 },
   });
   // The stylesheet default renders the window at 400 x 300.
-  for (const [property, fallback, dimension] of [
-    ["offsetWidth", 400, "width"],
-    ["offsetHeight", 300, "height"],
-  ] as const) {
-    Object.defineProperty(windowRoot, property, {
-      configurable: true,
-      get: () => Number.parseFloat(windowRoot.style[dimension]) || fallback,
-    });
-  }
+  stubFallbackWindowSize(windowRoot, { height: 300, width: 400 });
   expect(committedGeometry(view).position).toEqual({ x: 500, y: 300 });
 
   fireEvent.click(view.getByRole("button", { name: "Clear size" }));
@@ -199,15 +195,7 @@ test("moving a window while clearing its size clamps at the default size", () =>
     size: { height: 200, width: 600 },
   });
   // The stylesheet default renders the window at 400 x 300.
-  for (const [property, fallback, dimension] of [
-    ["offsetWidth", 400, "width"],
-    ["offsetHeight", 300, "height"],
-  ] as const) {
-    Object.defineProperty(windowRoot, property, {
-      configurable: true,
-      get: () => Number.parseFloat(windowRoot.style[dimension]) || fallback,
-    });
-  }
+  stubFallbackWindowSize(windowRoot, { height: 300, width: 400 });
 
   // x=300 fits at the 400px default, though not at the old 600px width.
   fireEvent.click(view.getByRole("button", { name: "Move notes" }));

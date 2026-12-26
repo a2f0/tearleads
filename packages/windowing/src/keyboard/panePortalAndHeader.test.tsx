@@ -1,24 +1,15 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { useEffect, useMemo, useState } from "react";
+import { cleanup, fireEvent } from "@testing-library/react";
+import { useMemo, useState } from "react";
 import { Menu } from "../menu/Menu";
 import { MenuItem } from "../menu/MenuItem";
 import {
-  forceTabletRoutedTier,
-  renderRoutedPane,
-  TEST_LAUNCHER,
+  createLauncherWithOverrides,
+  renderTieredRoutedPane,
 } from "../routed/routedPane.testUtils";
-import { Window } from "../window/Window";
+import { renderSingleWindow } from "../window/desktop.testUtils";
 import { useWindowBackAction } from "../window/WindowMenuContext";
-import {
-  useRegisteredWindowSidebar,
-  useWindowSidebar,
-} from "../window/WindowSidebarContext";
-import {
-  useWindowActions,
-  useWindowStateData,
-  WindowStateProvider,
-} from "../window/WindowStateProvider";
+import { PrimaryComposite, usePrimarySidebar } from "./paneKeyboard.testUtils";
 import {
   KEYBOARD_COMPOSITE_ATTR,
   KEYBOARD_COMPOSITE_HEADER_ATTR,
@@ -28,76 +19,36 @@ import {
 
 afterEach(cleanup);
 
-function RenderedWindows() {
-  const { windows } = useWindowStateData();
-  return windows.map((window) => (
-    <Window key={window.id} windowId={window.id} />
-  ));
-}
+const MENU_SIDEBAR = [{ key: "side-1", label: "Sidebar Item" }];
+const GRID_SIDEBAR = [{ key: "folder-a", label: "Folder A" }];
+const GRID_TILES = [{ key: "tile-1", label: "Tile 1" }];
+const ROUTED_SIDEBAR = [{ key: "routed-side-1", label: "Routed Side 1" }];
+const ROUTED_ITEMS = [{ key: "routed-item-1", label: "Routed Item 1" }];
 
 test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pane navigation", async () => {
   const onBack = mock(() => {});
 
-  function MenuWindowHarness() {
-    const { create } = useWindowActions();
-    useEffect(() => {
-      function AppWithMenu() {
-        const { setSidebar } = useWindowSidebar();
-        const [menuOpen, setMenuOpen] = useState(false);
-        const backAction = useMemo(
-          () => ({ label: "Back", onClick: onBack }),
-          [],
-        );
-        useWindowBackAction(backAction);
-        const sidebar = useMemo(
-          () => (
-            <div
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <button
-                {...{ [KEYBOARD_ITEM_ATTR]: "side-1" }}
-                tabIndex={0}
-                type="button"
-              >
-                Sidebar Item
-              </button>
-            </div>
-          ),
-          [],
-        );
-        useRegisteredWindowSidebar({ setSidebar, sidebar });
+  function AppWithMenu() {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const backAction = useMemo(() => ({ label: "Back", onClick: onBack }), []);
+    useWindowBackAction(backAction);
+    usePrimarySidebar(MENU_SIDEBAR);
 
-        return (
-          <div>
-            <button type="button" onClick={() => setMenuOpen(true)}>
-              Content Action
-            </button>
-            {menuOpen ? (
-              <Menu
-                onClose={() => setMenuOpen(false)}
-                position={{ x: 10, y: 10 }}
-              >
-                <MenuItem label="Rename" onClick={() => {}} />
-              </Menu>
-            ) : null}
-          </div>
-        );
-      }
-
-      create("Explorer", 0, 0, AppWithMenu);
-    }, [create]);
-
-    return <RenderedWindows />;
+    return (
+      <div>
+        <button type="button" onClick={() => setMenuOpen(true)}>
+          Content Action
+        </button>
+        {menuOpen ? (
+          <Menu onClose={() => setMenuOpen(false)} position={{ x: 10, y: 10 }}>
+            <MenuItem label="Rename" onClick={() => {}} />
+          </Menu>
+        ) : null}
+      </div>
+    );
   }
 
-  const view = render(
-    <WindowStateProvider>
-      <MenuWindowHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Explorer", AppWithMenu);
 
   const contentAction = await view.findByRole("button", {
     name: "Content Action",
@@ -126,67 +77,21 @@ test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pan
 });
 
 test("two-pane grid Tab skips grid header chrome while Alt+ArrowUp reaches grid header", async () => {
-  function GridWindowHarness() {
-    const { create } = useWindowActions();
-    useEffect(() => {
-      function GridApp() {
-        const { setSidebar } = useWindowSidebar();
-        const sidebar = useMemo(
-          () => (
-            <div
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <button
-                {...{ [KEYBOARD_ITEM_ATTR]: "folder-a" }}
-                tabIndex={0}
-                type="button"
-              >
-                Folder A
-              </button>
-            </div>
-          ),
-          [],
-        );
-        useRegisteredWindowSidebar({ setSidebar, sidebar });
+  function GridApp() {
+    usePrimarySidebar(GRID_SIDEBAR);
 
-        return (
-          <div>
-            <input aria-label="Search grid" type="search" />
-            <div {...{ [KEYBOARD_COMPOSITE_HEADER_ATTR]: "true" }}>
-              <button type="button">Sort: Name</button>
-            </div>
-            <div
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <button
-                {...{ [KEYBOARD_ITEM_ATTR]: "tile-1" }}
-                tabIndex={0}
-                type="button"
-              >
-                Tile 1
-              </button>
-            </div>
-          </div>
-        );
-      }
-
-      create("Grid", 0, 0, GridApp);
-    }, [create]);
-
-    return <RenderedWindows />;
+    return (
+      <div>
+        <input aria-label="Search grid" type="search" />
+        <div {...{ [KEYBOARD_COMPOSITE_HEADER_ATTR]: "true" }}>
+          <button type="button">Sort: Name</button>
+        </div>
+        <PrimaryComposite items={GRID_TILES} />
+      </div>
+    );
   }
 
-  const view = render(
-    <WindowStateProvider>
-      <GridWindowHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Grid", GridApp);
 
   const folderA = await view.findByRole("button", { name: "Folder A" });
   const search = await view.findByRole("searchbox", { name: "Search grid" });
@@ -248,70 +153,58 @@ test("two-pane grid Tab skips grid header chrome while Alt+ArrowUp reaches grid 
 });
 
 test("single-pane pointer-focused row kebabs and empty table frames preserve preceding controls and skip thead", async () => {
-  function EdgeFocusHarness() {
-    const { create } = useWindowActions();
-    useEffect(() => {
-      function EdgeApp() {
-        return (
-          <div>
-            <input aria-label="Leading filter" type="search" />
-            <table
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <thead>
-                <tr>
-                  <th>
-                    <button type="button">Sort Col</button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>
-                    <button
-                      {...{ [KEYBOARD_ITEM_ATTR]: "row-1" }}
-                      tabIndex={0}
-                      type="button"
-                    >
-                      Row 1
-                    </button>
-                    <button tabIndex={-1} type="button">
-                      Row Kebab
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <div data-testid="empty-frame" tabIndex={-1}>
-              <table {...{ [KEYBOARD_COMPOSITE_ATTR]: "true" }}>
-                <thead>
-                  <tr>
-                    <th>
-                      <button type="button">Empty Sort</button>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody />
-              </table>
-            </div>
-            <button type="button">After Empty</button>
-          </div>
-        );
-      }
-      create("Edge", 0, 0, EdgeApp);
-    }, [create]);
-
-    return <RenderedWindows />;
+  function EdgeApp() {
+    return (
+      <div>
+        <input aria-label="Leading filter" type="search" />
+        <table
+          {...{
+            [KEYBOARD_COMPOSITE_ATTR]: "true",
+            [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+          }}
+        >
+          <thead>
+            <tr>
+              <th>
+                <button type="button">Sort Col</button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <button
+                  {...{ [KEYBOARD_ITEM_ATTR]: "row-1" }}
+                  tabIndex={0}
+                  type="button"
+                >
+                  Row 1
+                </button>
+                <button tabIndex={-1} type="button">
+                  Row Kebab
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div data-testid="empty-frame" tabIndex={-1}>
+          <table {...{ [KEYBOARD_COMPOSITE_ATTR]: "true" }}>
+            <thead>
+              <tr>
+                <th>
+                  <button type="button">Empty Sort</button>
+                </th>
+              </tr>
+            </thead>
+            <tbody />
+          </table>
+        </div>
+        <button type="button">After Empty</button>
+      </div>
+    );
   }
 
-  const view = render(
-    <WindowStateProvider>
-      <EdgeFocusHarness />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Edge", EdgeApp);
 
   const filter = await view.findByRole("searchbox", { name: "Leading filter" });
   const kebab = view.getByRole("button", { name: "Row Kebab" });
@@ -331,66 +224,20 @@ test("single-pane pointer-focused row kebabs and empty table frames preserve pre
 });
 
 test("RoutedPane with collapsed rail supports Tab/F6 pane navigation, Alt+ArrowLeft back, and non-trapping forward Tab", async () => {
-  const restoreTablet = forceTabletRoutedTier();
   const onBack = mock(() => {});
-  let view: ReturnType<typeof renderRoutedPane> | undefined;
+  function RoutedTwoPaneApp() {
+    const back = useMemo(() => ({ label: "Back", onClick: onBack }), []);
+    useWindowBackAction(back);
+    usePrimarySidebar(ROUTED_SIDEBAR);
+    return <PrimaryComposite items={ROUTED_ITEMS} />;
+  }
+
+  const { restore, view } = renderTieredRoutedPane(
+    "tablet",
+    {},
+    createLauncherWithOverrides({ explorer: RoutedTwoPaneApp }),
+  );
   try {
-    function RoutedTwoPaneApp() {
-      const { setSidebar } = useWindowSidebar();
-      const back = useMemo(() => ({ label: "Back", onClick: onBack }), []);
-      useWindowBackAction(back);
-      const sidebar = useMemo(
-        () => (
-          <div
-            {...{
-              [KEYBOARD_COMPOSITE_ATTR]: "true",
-              [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-            }}
-          >
-            <button
-              {...{ [KEYBOARD_ITEM_ATTR]: "routed-side-1" }}
-              tabIndex={0}
-              type="button"
-            >
-              Routed Side 1
-            </button>
-          </div>
-        ),
-        [],
-      );
-      useRegisteredWindowSidebar({ setSidebar, sidebar });
-      return (
-        <div
-          {...{
-            [KEYBOARD_COMPOSITE_ATTR]: "true",
-            [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-          }}
-        >
-          <button
-            {...{ [KEYBOARD_ITEM_ATTR]: "routed-item-1" }}
-            tabIndex={0}
-            type="button"
-          >
-            Routed Item 1
-          </button>
-        </div>
-      );
-    }
-
-    view = renderRoutedPane(
-      {},
-      {
-        ...TEST_LAUNCHER,
-        apps: {
-          ...TEST_LAUNCHER.apps,
-          explorer: {
-            createComponent: () => RoutedTwoPaneApp,
-            title: "Explorer",
-          },
-        },
-      },
-    );
-
     const sideButton = await view.findByRole("button", {
       name: "Routed Side 1",
     });
@@ -425,56 +272,44 @@ test("RoutedPane with collapsed rail supports Tab/F6 pane navigation, Alt+ArrowL
       true,
     );
   } finally {
-    view?.unmount();
-    restoreTablet();
+    restore();
   }
 });
 
 test("single-pane window Shift+Tab from first table item skips thead straight to window chrome", async () => {
-  function SinglePaneTableWindow() {
-    const { create } = useWindowActions();
-    useEffect(() => {
-      function TableOnlyApp() {
-        return (
-          <table
-            {...{
-              [KEYBOARD_COMPOSITE_ATTR]: "true",
-              [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-            }}
-          >
-            <thead>
-              <tr>
-                <th>
-                  <button type="button">Sort Header</button>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>
-                  <button
-                    {...{ [KEYBOARD_ITEM_ATTR]: "row-1" }}
-                    tabIndex={0}
-                    type="button"
-                  >
-                    Single Pane Row 1
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        );
-      }
-      create("Search", 0, 0, TableOnlyApp);
-    }, [create]);
-    return <RenderedWindows />;
+  function TableOnlyApp() {
+    return (
+      <table
+        {...{
+          [KEYBOARD_COMPOSITE_ATTR]: "true",
+          [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
+        }}
+      >
+        <thead>
+          <tr>
+            <th>
+              <button type="button">Sort Header</button>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <button
+                {...{ [KEYBOARD_ITEM_ATTR]: "row-1" }}
+                tabIndex={0}
+                type="button"
+              >
+                Single Pane Row 1
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    );
   }
 
-  const view = render(
-    <WindowStateProvider>
-      <SinglePaneTableWindow />
-    </WindowStateProvider>,
-  );
+  const view = renderSingleWindow("Search", TableOnlyApp);
 
   const row1 = await view.findByRole("button", { name: "Single Pane Row 1" });
   const sortHeader = view.getByRole("button", { name: "Sort Header" });

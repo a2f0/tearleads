@@ -1,5 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, fireEvent } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  type RenderResult,
+} from "@testing-library/react";
 import { committedGeometry, renderDesktop } from "./desktop.testUtils";
 import { stubLayout, stubWindowSizes } from "./layout.testUtils";
 
@@ -13,9 +18,24 @@ const WINDOW_SIZES = {
   normal: { height: 100, width: 200 },
 };
 
-test("maximizing, minimizing, and restoring keeps the window's position", () => {
+function withStubbedWindowSizes(run: () => void) {
   const restoreSizes = stubWindowSizes(WINDOW_SIZES);
   try {
+    run();
+  } finally {
+    restoreSizes();
+  }
+}
+
+function expectSavedLeft(view: RenderResult, x: number, y: number) {
+  expect(committedGeometry(view).position).toEqual({ x, y });
+  expect(view.container.querySelector<HTMLElement>(".window")?.style.left).toBe(
+    `${x}px`,
+  );
+}
+
+test("maximizing, minimizing, and restoring keeps the window's position", () => {
+  withStubbedWindowSizes(() => {
     const { view } = renderDesktop({ position: { x: 300, y: 200 } });
 
     fireEvent.click(view.getByRole("button", { name: "Toggle maximize" }));
@@ -23,18 +43,12 @@ test("maximizing, minimizing, and restoring keeps the window's position", () => 
     fireEvent.click(view.getByRole("button", { name: "Restore notes" }));
     fireEvent.click(view.getByRole("button", { name: "Toggle maximize" }));
 
-    expect(committedGeometry(view).position).toEqual({ x: 300, y: 200 });
-    expect(
-      view.container.querySelector<HTMLElement>(".window")?.style.left,
-    ).toBe("300px");
-  } finally {
-    restoreSizes();
-  }
+    expectSavedLeft(view, 300, 200);
+  });
 });
 
 test("maximizing mid-drag abandons the drag and keeps the saved position", () => {
-  const restoreSizes = stubWindowSizes(WINDOW_SIZES);
-  try {
+  withStubbedWindowSizes(() => {
     const { view } = renderDesktop({ position: { x: 300, y: 200 } });
     const titleBar = view.getByRole("toolbar", { name: "Window controls" });
 
@@ -50,18 +64,12 @@ test("maximizing mid-drag abandons the drag and keeps the saved position", () =>
     });
     fireEvent.click(view.getByRole("button", { name: "Toggle maximize" }));
 
-    expect(committedGeometry(view).position).toEqual({ x: 300, y: 200 });
-    expect(
-      view.container.querySelector<HTMLElement>(".window")?.style.left,
-    ).toBe("300px");
-  } finally {
-    restoreSizes();
-  }
+    expectSavedLeft(view, 300, 200);
+  });
 });
 
 test("maximizing mid-resize abandons the resize and keeps the saved size", () => {
-  const restoreSizes = stubWindowSizes(WINDOW_SIZES);
-  try {
+  withStubbedWindowSizes(() => {
     const { view, windowRoot } = renderDesktop({
       position: { x: 100, y: 100 },
       size: { height: 200, width: 300 },
@@ -89,9 +97,7 @@ test("maximizing mid-resize abandons the resize and keeps the saved size", () =>
     expect(
       view.container.querySelector<HTMLElement>(".window")?.style.width,
     ).toBe("300px");
-  } finally {
-    restoreSizes();
-  }
+  });
 });
 
 test("minimizing mid-drag abandons the drag and restores where it was", () => {
