@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  type DocumentSummary,
   getRosterProfileDocumentLocalId,
   type OrganizationDirectory,
+  type OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
@@ -26,17 +28,14 @@ import {
 
 afterEach(() => cleanup());
 
-test("59 roster profiles use one local query and no fanout without a listed container", async () => {
-  const users = Array.from({ length: 59 }, (_, index) =>
-    rosterUser({
-      profileDocumentId: `profile-document-${index}`,
-      userId: `profile-user-${index}`,
-    }),
-  );
-  const harness = createTearleadsHarness();
-  const selectedUserIdRef = { current: users[0]?.userId ?? null };
+function renderDisplayNames(
+  users: OrganizationDirectoryUser[],
+  harness: ReturnType<typeof createTearleadsHarness>,
+  selectedUserId: string | null = users[0]?.userId ?? null,
+) {
+  const selectedUserIdRef = { current: selectedUserId };
   const appData = runtime();
-  const view = renderHook(
+  return renderHook(
     (activeDirectory: OrganizationDirectory | null) =>
       useOrgManagerProfileDisplayNames({
         appData,
@@ -49,6 +48,44 @@ test("59 roster profiles use one local query and no fanout without a listed cont
       }),
     { initialProps: directory(users) as OrganizationDirectory | null },
   );
+}
+
+function createSingleProfileSetup(title: string) {
+  const user = rosterUser({
+    profileDocumentId: PROFILE_DOCUMENT_ID,
+    userId: USER_ID,
+  });
+  const harness = createTearleadsHarness([
+    profileSummary({
+      profileDocumentId: PROFILE_DOCUMENT_ID,
+      title,
+      userId: USER_ID,
+    }),
+  ]);
+  return { harness, user };
+}
+
+function resolveLocalNames(
+  rows: DocumentSummary[],
+  profileBindingsByLocalId: ReturnType<
+    typeof getRosterProfileBindingsByLocalId
+  >,
+) {
+  return getLocalRosterProfileDisplayNames({
+    documents: { rows, totalCount: rows.length },
+    profileBindingsByLocalId,
+  });
+}
+
+test("59 roster profiles use one local query and no fanout without a listed container", async () => {
+  const users = Array.from({ length: 59 }, (_, index) =>
+    rosterUser({
+      profileDocumentId: `profile-document-${index}`,
+      userId: `profile-user-${index}`,
+    }),
+  );
+  const harness = createTearleadsHarness();
+  const view = renderDisplayNames(users, harness);
   await waitFor(() => expect(harness.list).toHaveBeenCalledTimes(1));
 
   expect(harness.list).toHaveBeenCalledWith({ documentKind: "contact" });
@@ -66,32 +103,8 @@ test("59 roster profiles use one local query and no fanout without a listed cont
 });
 
 test("reused-store changes repaint and current bindings reject stale rows", async () => {
-  const user = rosterUser({
-    profileDocumentId: PROFILE_DOCUMENT_ID,
-    userId: USER_ID,
-  });
-  const harness = createTearleadsHarness([
-    profileSummary({
-      profileDocumentId: PROFILE_DOCUMENT_ID,
-      title: "First Name",
-      userId: USER_ID,
-    }),
-  ]);
-  const appData = runtime();
-  const selectedUserIdRef = { current: USER_ID };
-  const view = renderHook(
-    (activeDirectory: OrganizationDirectory | null) =>
-      useOrgManagerProfileDisplayNames({
-        appData,
-        canLoadAuthenticatedOrgData: true,
-        directory: activeDirectory,
-        findRosterProfileContainer: findNoRosterProfileContainer,
-        selectedUserIdRef,
-        subscribeToContainers: subscribeToNoContainerChanges,
-        tearleads: harness.tearleads,
-      }),
-    { initialProps: directory([user]) as OrganizationDirectory | null },
-  );
+  const { harness, user } = createSingleProfileSetup("First Name");
+  const view = renderDisplayNames([user], harness, USER_ID);
   await waitFor(() =>
     expect(view.result.current.profileDisplayNamesByUserId.get(USER_ID)).toBe(
       "First Name",
@@ -157,17 +170,7 @@ test("reused-store changes repaint and current bindings reject stale rows", asyn
 });
 
 test("scope loss clears names and selected-editor updates remain immediate", async () => {
-  const user = rosterUser({
-    profileDocumentId: PROFILE_DOCUMENT_ID,
-    userId: USER_ID,
-  });
-  const harness = createTearleadsHarness([
-    profileSummary({
-      profileDocumentId: PROFILE_DOCUMENT_ID,
-      title: "Scoped Name",
-      userId: USER_ID,
-    }),
-  ]);
+  const { harness, user } = createSingleProfileSetup("Scoped Name");
   const selectedUserIdRef = { current: USER_ID };
   const firstScope = {};
   const activeDirectory = directory([user]);
@@ -236,15 +239,19 @@ test("scope loss clears names and selected-editor updates remain immediate", asy
   expect(harness.list).toHaveBeenCalledTimes(2);
 });
 
-test("local roster names require the current remote binding", () => {
+function defaultProfileBindings() {
   const user = rosterUser({
     profileDocumentId: PROFILE_DOCUMENT_ID,
     userId: USER_ID,
   });
-  const profileBindingsByLocalId = getRosterProfileBindingsByLocalId({
+  return getRosterProfileBindingsByLocalId({
     organizationId: ORGANIZATION_ID,
     users: [user],
   });
+}
+
+test("local roster names require the current remote binding", () => {
+  const profileBindingsByLocalId = defaultProfileBindings();
   const localId = getRosterProfileDocumentLocalId({
     organizationId: ORGANIZATION_ID,
     userId: USER_ID,
@@ -261,65 +268,49 @@ test("local roster names require the current remote binding", () => {
     ],
   ]);
   expect(
-    getLocalRosterProfileDisplayNames({
-      documents: {
-        rows: [
-          {
-            ...profileSummary({
-              profileDocumentId: "stale-profile-document-id",
-              title: "Stale name",
-              userId: USER_ID,
-            }),
-            id: localId,
-          },
-        ],
-        totalCount: 1,
-      },
-      profileBindingsByLocalId,
-    }),
-  ).toEqual(new Map());
-  expect(
-    getLocalRosterProfileDisplayNames({
-      documents: {
-        rows: [
-          profileSummary({
-            profileDocumentId: PROFILE_DOCUMENT_ID,
-            title: "  Ada Lovelace  ",
+    resolveLocalNames(
+      [
+        {
+          ...profileSummary({
+            profileDocumentId: "stale-profile-document-id",
+            title: "Stale name",
             userId: USER_ID,
           }),
-        ],
-        totalCount: 1,
-      },
+          id: localId,
+        },
+      ],
       profileBindingsByLocalId,
-    }),
+    ),
+  ).toEqual(new Map());
+  expect(
+    resolveLocalNames(
+      [
+        profileSummary({
+          profileDocumentId: PROFILE_DOCUMENT_ID,
+          title: "  Ada Lovelace  ",
+          userId: USER_ID,
+        }),
+      ],
+      profileBindingsByLocalId,
+    ),
   ).toEqual(new Map([[USER_ID, "Ada Lovelace"]]));
 });
 
 test("placeholder contact titles do not replace the roster user fallback", () => {
-  const user = rosterUser({
-    profileDocumentId: PROFILE_DOCUMENT_ID,
-    userId: USER_ID,
-  });
-  const profileBindingsByLocalId = getRosterProfileBindingsByLocalId({
-    organizationId: ORGANIZATION_ID,
-    users: [user],
-  });
+  const profileBindingsByLocalId = defaultProfileBindings();
 
   for (const title of ["", "Untitled contact", USER_ID]) {
     expect(
-      getLocalRosterProfileDisplayNames({
-        documents: {
-          rows: [
-            profileSummary({
-              profileDocumentId: PROFILE_DOCUMENT_ID,
-              title,
-              userId: USER_ID,
-            }),
-          ],
-          totalCount: 1,
-        },
+      resolveLocalNames(
+        [
+          profileSummary({
+            profileDocumentId: PROFILE_DOCUMENT_ID,
+            title,
+            userId: USER_ID,
+          }),
+        ],
         profileBindingsByLocalId,
-      }),
+      ),
     ).toEqual(new Map());
   }
 });
@@ -347,25 +338,10 @@ test("unchanged member display names stay visible while another member's binding
       userId: secondUserId,
     }),
   ]);
-  const appData = runtime();
-  const selectedUserIdRef = { current: USER_ID };
-  const view = renderHook(
-    (activeDirectory: OrganizationDirectory | null) =>
-      useOrgManagerProfileDisplayNames({
-        appData,
-        canLoadAuthenticatedOrgData: true,
-        directory: activeDirectory,
-        findRosterProfileContainer: findNoRosterProfileContainer,
-        selectedUserIdRef,
-        subscribeToContainers: subscribeToNoContainerChanges,
-        tearleads: harness.tearleads,
-      }),
-    {
-      initialProps: directory([
-        unchangedUser,
-        changingUser,
-      ]) as OrganizationDirectory | null,
-    },
+  const view = renderDisplayNames(
+    [unchangedUser, changingUser],
+    harness,
+    USER_ID,
   );
 
   await waitFor(() =>

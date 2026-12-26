@@ -4,36 +4,19 @@ import type {
   OrganizationDirectoryUser,
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
+import {
+  createRosterUserFixture,
+  createUserDetailFixture as detailFor,
+} from "../../../../test/helpers/org-manager/directoryFixtures";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { seedImportedRosterProfile } from "./seedImportedRosterProfile";
 
 const NAMES: RosterProfileNames = { firstName: "Ada", lastName: "Lovelace" };
 
-const ROSTER_USER: OrganizationDirectoryUser = {
-  createdAt: "2026-05-20T12:00:00.000Z",
-  disabledAt: null,
-  disabledByUserId: null,
-  twoFactorRequired: false,
-  encapsulationKeyFingerprint: "encapsulation-fingerprint",
-  isPersonalOrganizationOwner: false,
-  isSelf: false,
-  joinedAt: "2026-05-20T12:00:00.000Z",
-  leaveRequest: null,
+const ROSTER_USER = createRosterUserFixture({
   profileDocumentId: null,
-  signingKeyFingerprint: "signing-fingerprint",
-  status: "active",
-  updatedAt: "2026-05-20T12:00:00.000Z",
   userId: "roster-user",
-};
-
-function detailFor(user: OrganizationDirectoryUser): OrganizationUserDetail {
-  return {
-    grants: { directGrants: [], groupGrants: [] },
-    groups: [],
-    organizationId: "organization-1",
-    user,
-  };
-}
+});
 
 function createHarness(options: {
   detail: OrganizationUserDetail | null;

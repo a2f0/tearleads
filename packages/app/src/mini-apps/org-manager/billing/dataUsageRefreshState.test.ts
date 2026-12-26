@@ -16,16 +16,39 @@ function usage(organizationId: string): OrganizationDataUsage {
   };
 }
 
-test("usage refresh treats remote null as an authoritative miss", () => {
-  expect(
-    resolveDataUsageRefresh({
-      current: usage("org-1"),
-      localOnly: false,
-      next: null,
-      organizationId: "org-1",
-    }),
-  ).toEqual({ shouldReportMissing: true, value: null });
-});
+test.each([
+  {
+    current: usage("org-1"),
+    expected: { shouldReportMissing: true, value: null },
+    localOnly: false,
+    name: "treats remote null as an authoritative miss",
+    next: null,
+    organizationId: "org-1",
+  },
+  {
+    current: usage("org-old"),
+    expected: { shouldReportMissing: true, value: null },
+    localOnly: false,
+    name: "reports a cold remote miss without leaking another scope",
+    next: null,
+    organizationId: "org-new",
+  },
+  {
+    current: null,
+    expected: { shouldReportMissing: false, value: null },
+    localOnly: true,
+    name: "treats local-only null as non-authoritative",
+    next: null,
+    organizationId: "org-new",
+  },
+])(
+  "usage refresh $name",
+  ({ current, expected, localOnly, next, organizationId }) => {
+    expect(
+      resolveDataUsageRefresh({ current, localOnly, next, organizationId }),
+    ).toEqual(expected);
+  },
+);
 
 test("usage refresh retains the active value without an authoritative result", () => {
   const current = usage("org-1");
@@ -37,24 +60,4 @@ test("usage refresh retains the active value without an authoritative result", (
       organizationId: "org-1",
     }),
   ).toEqual({ shouldReportMissing: false, value: current });
-});
-
-test("usage refresh reports a cold remote miss without leaking another scope", () => {
-  expect(
-    resolveDataUsageRefresh({
-      current: usage("org-old"),
-      localOnly: false,
-      next: null,
-      organizationId: "org-new",
-    }),
-  ).toEqual({ shouldReportMissing: true, value: null });
-
-  expect(
-    resolveDataUsageRefresh({
-      current: null,
-      localOnly: true,
-      next: null,
-      organizationId: "org-new",
-    }),
-  ).toEqual({ shouldReportMissing: false, value: null });
 });

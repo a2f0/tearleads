@@ -12,16 +12,12 @@ import {
   restoreDirectCheckoutSpies,
   stubTearleads,
 } from "../../../../test/helpers/directCheckoutTestKit";
+import { openCollectingCheckout } from "../../../../test/helpers/org-manager/directCheckoutHarness";
 
 afterEach(restoreDirectCheckoutSpies);
 
 test("begin is a no-op while a session is already mounted", async () => {
-  stubTearleads();
-  const { capability, mounted } = capabilityWith({});
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
+  const { mounted, result } = await openCollectingCheckout();
 
   // A second begin would otherwise overwrite sessionRef and strand the first
   // element's iframe.
@@ -83,19 +79,16 @@ test("a double-clicked Pay confirms exactly once", async () => {
   // re-render — two clicks in one batch must not reach the provider twice.
   let settle: ((outcome: { kind: "succeeded" }) => void) | undefined;
   let confirms = 0;
-  stubTearleads();
-  const { capability } = capabilityWith({
-    confirm: () => {
-      confirms += 1;
-      return new Promise((resolve) => {
-        settle = resolve;
-      });
+  const { result } = await openCollectingCheckout({
+    session: {
+      confirm: () => {
+        confirms += 1;
+        return new Promise((resolve) => {
+          settle = resolve;
+        });
+      },
     },
   });
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   act(() => {
     result.current.confirm();
@@ -114,18 +107,15 @@ test("an abandoned confirmation's failure cannot unlock a second Pay", async () 
   // before checking whether its checkout was still current, so a stale
   // rejection let a double-clicked Pay charge the replacement checkout twice.
   const pending: PromiseWithResolvers<{ kind: "succeeded" }>[] = [];
-  stubTearleads();
-  const { capability } = capabilityWith({
-    confirm: () => {
-      const confirmation = Promise.withResolvers<{ kind: "succeeded" }>();
-      pending.push(confirmation);
-      return confirmation.promise;
+  const { result } = await openCollectingCheckout({
+    session: {
+      confirm: () => {
+        const confirmation = Promise.withResolvers<{ kind: "succeeded" }>();
+        pending.push(confirmation);
+        return confirmation.promise;
+      },
     },
   });
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
   act(() => result.current.confirm());
   act(() => result.current.cancel());
   await act(async () => result.current.begin(OPTION));
@@ -146,15 +136,12 @@ test("a cancelled confirmation releases the session so begin works again", async
   // The web capability does not return `cancelled` today, but the contract
   // permits it; a stale sessionRef would make begin a permanent no-op.
   const unmount = mock(() => undefined);
-  stubTearleads();
-  const { capability, mounted } = capabilityWith({
-    confirm: () => Promise.resolve({ kind: "cancelled" }),
-    unmount,
+  const { mounted, result } = await openCollectingCheckout({
+    session: {
+      confirm: () => Promise.resolve({ kind: "cancelled" }),
+      unmount,
+    },
   });
-  const { result } = renderFlow(capability);
-  await waitFor(() => expect(result.current.options).toEqual([OPTION]));
-  await act(async () => result.current.begin(OPTION));
-  await waitFor(() => expect(result.current.phase.kind).toBe("collecting"));
 
   await act(async () => result.current.confirm());
   await waitFor(() => expect(result.current.phase.kind).toBe("idle"));

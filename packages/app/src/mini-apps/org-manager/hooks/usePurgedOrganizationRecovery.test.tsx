@@ -142,6 +142,57 @@ function wrapperWithPurchases(
   };
 }
 
+function stubRecoveryRuntime(input: {
+  readonly loadBillingForOrganization: (
+    organizationId: string,
+  ) => Promise<ReturnType<typeof billing> | null>;
+  readonly persistSession?: () => Promise<boolean>;
+  readonly recoverPurgedOrganization: (
+    arg: engineWorkflows.RecoverEnginePurgedOrganizationInput,
+  ) => Promise<SessionRecoverOrganizationResult | null>;
+  readonly tearleadsOrganizations?: Record<string, unknown>;
+  readonly network?: { readonly online: boolean };
+}) {
+  stubReplacementEngineBilling(input.loadBillingForOrganization);
+  spies.push(
+    spyOn(
+      engineWorkflows,
+      "recoverEnginePurgedOrganization",
+    ).mockImplementation(input.recoverPurgedOrganization),
+    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
+      persistSession: input.persistSession ?? (() => Promise.resolve(true)),
+    } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
+    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+      ...(input.network ? { network: input.network } : {}),
+      organizations: {
+        checkNativePurchaseEligibility: () => Promise.resolve(null),
+        claimNativeSubscription: () => Promise.resolve(null),
+        loadBillingForOrganization: input.loadBillingForOrganization,
+        loadBillingManagementUrl: () => Promise.resolve(null),
+        loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
+        startTrial: () => Promise.resolve(null),
+        ...input.tearleadsOrganizations,
+      },
+      session: {},
+    } as never),
+  );
+}
+
+function renderRecoveryPanel(
+  wrapper: ReturnType<typeof wrapperWithPurchases>,
+  userId = "user-1",
+) {
+  return render(
+    <BillingPanel
+      isOrgAdmin
+      isPersonalOrganization
+      organizationId={SOURCE_ORGANIZATION_ID}
+      userId={userId}
+    />,
+    { wrapper },
+  );
+}
+
 test("bills the durable replacement and resumes purge recovery after payment", async () => {
   stubSourceBilling();
   let replacementStatus: "active" | "local" = "local";
@@ -166,42 +217,18 @@ test("bills the durable replacement and resumes purge recovery after payment", a
   const loadBillingForOrganization = mock((organizationId: string) =>
     Promise.resolve(billing(replacementStatus, organizationId)),
   );
-  stubReplacementEngineBilling(loadBillingForOrganization);
   const persistSession = mock(() => Promise.resolve(true));
   const purchaseSync = mock(async (_input: { organizationId: string }) => {
     replacementStatus = "active";
     return { syncEntitlementActive: true };
   });
-  spies.push(
-    spyOn(
-      engineWorkflows,
-      "recoverEnginePurgedOrganization",
-    ).mockImplementation(recoverPurgedOrganization),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      persistSession,
-    } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        checkNativePurchaseEligibility: () => Promise.resolve(null),
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadBillingForOrganization,
-        loadBillingManagementUrl: () => Promise.resolve(null),
-        loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
-        startTrial: () => Promise.resolve(null),
-      },
-      session: {},
-    } as never),
-  );
+  stubRecoveryRuntime({
+    loadBillingForOrganization,
+    persistSession,
+    recoverPurgedOrganization,
+  });
 
-  const view = render(
-    <BillingPanel
-      isOrgAdmin
-      isPersonalOrganization
-      organizationId={SOURCE_ORGANIZATION_ID}
-      userId="user-1"
-    />,
-    { wrapper: wrapperWithPurchases(purchaseSync) },
-  );
+  const view = renderRecoveryPanel(wrapperWithPurchases(purchaseSync));
 
   await view.findByText(ORG_MANAGER_LABELS.purgeRecoveryBillingRequired);
   fireEvent.click(
@@ -258,36 +285,24 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
         })
       : Promise.resolve(true);
   });
-  stubReplacementEngineBilling(() =>
-    Promise.resolve(replacementBillingState.billing as never),
-  );
+  stubRecoveryRuntime({
+    loadBillingForOrganization: () =>
+      Promise.resolve(replacementBillingState.billing as never),
+    network: { online: true },
+    persistSession,
+    recoverPurgedOrganization,
+    tearleadsOrganizations: {
+      loadBillingForOrganization: () =>
+        Promise.resolve(replacementBillingState.billing),
+      loadBillingHistory: () => Promise.resolve(null),
+    },
+  });
   spies.push(
-    spyOn(
-      engineWorkflows,
-      "recoverEnginePurgedOrganization",
-    ).mockImplementation(recoverPurgedOrganization),
     spyOn(BillingProvider, "useOrganizationBilling").mockImplementation(() =>
       liveOrganizationId === SOURCE_ORGANIZATION_ID
         ? sourceBillingState
         : replacementBillingState,
     ),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      persistSession,
-    } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      network: { online: true },
-      organizations: {
-        checkNativePurchaseEligibility: () => Promise.resolve(null),
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadBillingForOrganization: () =>
-          Promise.resolve(replacementBillingState.billing),
-        loadBillingHistory: () => Promise.resolve(null),
-        loadBillingManagementUrl: () => Promise.resolve(null),
-        loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
-        startTrial: () => Promise.resolve(null),
-      },
-      session: {},
-    } as never),
   );
   const captured: unknown[] = [];
   const diagnostics: AppDiagnostics = {
@@ -342,6 +357,22 @@ test("surfaces and retries a finalized recovery whose session was not persisted"
   expect(view.queryByText(ORG_MANAGER_LABELS.purgeRecoveryFailed)).toBeNull();
 });
 
+function setupPendingLocalRecovery(
+  recoverPurgedOrganization: (
+    arg: engineWorkflows.RecoverEnginePurgedOrganizationInput,
+  ) => Promise<SessionRecoverOrganizationResult | null>,
+) {
+  const loadBillingForOrganization = mock((organizationId: string) =>
+    Promise.resolve(billing("local", organizationId)),
+  );
+  stubRecoveryRuntime({
+    loadBillingForOrganization,
+    recoverPurgedOrganization,
+  });
+  const wrapper = wrapperWithPurchases(() => new Promise(() => undefined));
+  return { loadBillingForOrganization, wrapper };
+}
+
 test("reopens the same durable replacement after the panel remounts", async () => {
   stubSourceBilling();
   const recoverPurgedOrganization = mock(
@@ -354,52 +385,12 @@ test("reopens the same durable replacement after the panel remounts", async () =
         ),
       ),
   );
-  const loadBillingForOrganization = mock((organizationId: string) =>
-    Promise.resolve(billing("local", organizationId)),
-  );
-  stubReplacementEngineBilling(loadBillingForOrganization);
-  spies.push(
-    spyOn(
-      engineWorkflows,
-      "recoverEnginePurgedOrganization",
-    ).mockImplementation(recoverPurgedOrganization),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      persistSession: () => Promise.resolve(true),
-    } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        checkNativePurchaseEligibility: () => Promise.resolve(null),
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadBillingForOrganization,
-        loadBillingManagementUrl: () => Promise.resolve(null),
-        loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
-        startTrial: () => Promise.resolve(null),
-      },
-      session: {},
-    } as never),
-  );
-  const wrapper = wrapperWithPurchases(() => new Promise(() => undefined));
-  const first = render(
-    <BillingPanel
-      isOrgAdmin
-      isPersonalOrganization
-      organizationId={SOURCE_ORGANIZATION_ID}
-      userId="user-1"
-    />,
-    { wrapper },
-  );
+  const { wrapper } = setupPendingLocalRecovery(recoverPurgedOrganization);
+  const first = renderRecoveryPanel(wrapper);
   await first.findByText(ORG_MANAGER_LABELS.purgeRecoveryBillingRequired);
   first.unmount();
 
-  const second = render(
-    <BillingPanel
-      isOrgAdmin
-      isPersonalOrganization
-      organizationId={SOURCE_ORGANIZATION_ID}
-      userId="user-1"
-    />,
-    { wrapper },
-  );
+  const second = renderRecoveryPanel(wrapper);
   await second.findByText(ORG_MANAGER_LABELS.purgeRecoveryBillingRequired);
 
   expect(recoverPurgedOrganization).toHaveBeenCalledTimes(2);
@@ -419,40 +410,10 @@ test("an identity change cannot publish the previous identity's replacement", as
         rejectAttempts.push(reject),
       ),
   );
-  const loadBillingForOrganization = mock((organizationId: string) =>
-    Promise.resolve(billing("local", organizationId)),
+  const { loadBillingForOrganization, wrapper } = setupPendingLocalRecovery(
+    recoverPurgedOrganization,
   );
-  stubReplacementEngineBilling(loadBillingForOrganization);
-  spies.push(
-    spyOn(
-      engineWorkflows,
-      "recoverEnginePurgedOrganization",
-    ).mockImplementation(recoverPurgedOrganization),
-    spyOn(IdentityProvider, "useIdentity").mockReturnValue({
-      persistSession: () => Promise.resolve(true),
-    } as unknown as ReturnType<typeof IdentityProvider.useIdentity>),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      organizations: {
-        checkNativePurchaseEligibility: () => Promise.resolve(null),
-        claimNativeSubscription: () => Promise.resolve(null),
-        loadBillingForOrganization,
-        loadBillingManagementUrl: () => Promise.resolve(null),
-        loadStripeCheckoutOptions: () => Promise.resolve({ options: [] }),
-        startTrial: () => Promise.resolve(null),
-      },
-      session: {},
-    } as never),
-  );
-  const wrapper = wrapperWithPurchases(() => new Promise(() => undefined));
-  const view = render(
-    <BillingPanel
-      isOrgAdmin
-      isPersonalOrganization
-      organizationId={SOURCE_ORGANIZATION_ID}
-      userId="user-1"
-    />,
-    { wrapper },
-  );
+  const view = renderRecoveryPanel(wrapper);
   await waitFor(() =>
     expect(recoverPurgedOrganization).toHaveBeenCalledTimes(1),
   );

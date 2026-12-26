@@ -4,22 +4,22 @@ import { useOrgManagerPendingState } from "./useOrgManagerPendingState";
 
 afterEach(cleanup);
 
-function renderPendingState(
-  overrides: Partial<Parameters<typeof useOrgManagerPendingState>[0]> = {},
-) {
-  return renderHook(
-    (props: Parameters<typeof useOrgManagerPendingState>[0]) =>
-      useOrgManagerPendingState(props),
-    {
-      initialProps: {
-        databaseStarting: false,
-        loading: false,
-        scopeKey: "scope-a",
-        selectedGroupId: null,
-        ...overrides,
-      },
-    },
-  );
+type PendingProps = Parameters<typeof useOrgManagerPendingState>[0];
+
+function pendingProps(overrides: Partial<PendingProps> = {}): PendingProps {
+  return {
+    databaseStarting: false,
+    loading: false,
+    scopeKey: "scope-a",
+    selectedGroupId: null,
+    ...overrides,
+  };
+}
+
+function renderPendingState(overrides: Partial<PendingProps> = {}) {
+  return renderHook((props: PendingProps) => useOrgManagerPendingState(props), {
+    initialProps: pendingProps(overrides),
+  });
 }
 
 test("data is pending until the directory settles for this scope", () => {
@@ -36,12 +36,7 @@ test("a starting database keeps data pending even once settled", () => {
   const view = renderPendingState();
   act(() => view.result.current.markDirectorySettled());
 
-  view.rerender({
-    databaseStarting: true,
-    loading: false,
-    scopeKey: "scope-a",
-    selectedGroupId: null,
-  });
+  view.rerender(pendingProps({ databaseStarting: true }));
 
   expect(view.result.current.dataPending).toBe(true);
 });
@@ -62,12 +57,7 @@ test("switching scope reads as pending immediately, with no reset effect", () =>
   const view = renderPendingState();
   act(() => view.result.current.markDirectorySettled());
 
-  view.rerender({
-    databaseStarting: false,
-    loading: false,
-    scopeKey: "scope-b",
-    selectedGroupId: null,
-  });
+  view.rerender(pendingProps({ scopeKey: "scope-b" }));
 
   expect(view.result.current.dataPending).toBe(true);
 });
@@ -85,12 +75,7 @@ test("a selected group is pending until its own details settle", () => {
 
   expect(view.result.current.groupDetailsPending).toBe(false);
 
-  view.rerender({
-    databaseStarting: false,
-    loading: false,
-    scopeKey: "scope-a",
-    selectedGroupId: "group-2",
-  });
+  view.rerender(pendingProps({ selectedGroupId: "group-2" }));
 
   expect(view.result.current.groupDetailsPending).toBe(true);
 });
@@ -125,12 +110,9 @@ test("a scope cycle re-pends the same selected group", () => {
 
   expect(view.result.current.groupDetailsPending).toBe(false);
 
-  view.rerender({
-    databaseStarting: false,
-    loading: false,
-    scopeKey: "scope-b",
-    selectedGroupId: "group-1",
-  });
+  view.rerender(
+    pendingProps({ scopeKey: "scope-b", selectedGroupId: "group-1" }),
+  );
 
   expect(view.result.current.groupDetailsPending).toBe(true);
 });
@@ -143,15 +125,9 @@ test("returning to a scope re-pends what that scope had settled", () => {
   act(() => view.result.current.markDataUsageSettled());
   act(() => view.result.current.markDirectorySettled());
 
-  const scopeB = {
-    databaseStarting: false,
-    loading: false,
-    scopeKey: "scope-b",
-    selectedGroupId: null,
-  };
-  view.rerender(scopeB);
+  view.rerender(pendingProps({ scopeKey: "scope-b" }));
   act(() => view.result.current.markDirectorySettled());
-  view.rerender({ ...scopeB, scopeKey: "scope-a" });
+  view.rerender(pendingProps({ scopeKey: "scope-a" }));
 
   expect(view.result.current.dataPending).toBe(true);
   expect(view.result.current.dataUsagePending).toBe(true);
@@ -181,14 +157,8 @@ test("an abandoned intermediate scope cannot revive prior settlements", () => {
   act(() => view.result.current.markDataUsageSettled());
   act(() => view.result.current.markDirectorySettled());
 
-  const at = (scopeKey: string) => ({
-    databaseStarting: false,
-    loading: false,
-    scopeKey,
-    selectedGroupId: null,
-  });
-  view.rerender(at("scope-b"));
-  view.rerender(at("scope-a"));
+  view.rerender(pendingProps({ scopeKey: "scope-b" }));
+  view.rerender(pendingProps({ scopeKey: "scope-a" }));
 
   expect(view.result.current.dataPending).toBe(true);
   expect(view.result.current.dataUsagePending).toBe(true);
