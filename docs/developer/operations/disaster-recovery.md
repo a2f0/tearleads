@@ -109,10 +109,11 @@ follows it):
    with it.
 4. Do not restore a backup that was made on this device while it held the wrong
    keys. It still contains them: restoring it onto a fresh device seeds them
-   again as `observed` pins; a device holding a conflicting `observed` pin
-   refuses it; and a device that already holds the real `link`/`self` pin skips
-   only conflicting backup `observed` rows, while a conflicting backup `link`
-   or `self` row aborts the restore
+   again as `observed` pins; a device holding a conflicting global `observed`
+   pin or same-organization `observed` pin refuses it (conflicting `observed`
+   rows in different organizations are both kept); and a device that already
+   holds the real `link`/`self` pin skips only conflicting backup `observed`
+   rows, while a conflicting backup `link` or `self` row aborts the restore
    ([`anchors_pins.rs`](../../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs)).
 5. Under Devices, remove the old entry of this device. The restore adds a new
    one and leaves the old one there.
