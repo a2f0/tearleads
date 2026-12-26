@@ -375,6 +375,11 @@ impl DocumentSyncStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
         proj: &Value,
     ) -> Result<bool, SyncError> {
+        if get_document(deps.storage, &self.app_kind, &self.local_id)?
+            .is_some_and(|doc| doc.sync_failure.is_blob_bytes_missing())
+        {
+            return Ok(false);
+        }
         if self.outgoing != OutgoingWrites::Send
             && has_queued_history_updates(deps.storage, &self.app_kind, &self.local_id)?
         {

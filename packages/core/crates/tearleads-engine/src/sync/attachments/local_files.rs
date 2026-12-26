@@ -205,6 +205,17 @@ fn lost_file_prefix(local_id: &str) -> String {
     format!("lost\0{local_id}\0")
 }
 
+/// Key recording that a specific binding returned `409 blob_bytes_missing` so
+/// automatic and page-triggered passes skip it until a replacement binding
+/// arrives (new `binding_id` or `content_sha256`) or a new sync session starts.
+pub(crate) fn missing_blob_binding_key(
+    slot_id: &str,
+    binding_id: &str,
+    content_sha256: &str,
+) -> String {
+    format!("missing\0{slot_id}\0{binding_id}\0{content_sha256}")
+}
+
 /// Lets the next pass fetch the lost files of one note once more.
 pub(crate) fn forget_fetched_again(fetched_again: &mut StringSet, local_id: &str) {
     let prefix = lost_file_prefix(local_id);

@@ -15,6 +15,7 @@ import {
   BlobAttachmentBindResponseSchema,
   BlobAttachmentDetachResponseSchema,
   BlobAttachmentSummarySchema,
+  BlobBytesConflictErrorResponseSchema,
   BlobContentKeyBundleResponseSchema,
   BlobContentKeyTargetEnvelopeResponseSchema,
   BlobKekTargetsResponseSchema,
@@ -325,12 +326,24 @@ describeSchema(
   "A document's detached attachment bindings whose encrypted blobs remain recoverable within the retention grace period, newest detachment first.",
 );
 
-describeSchema(
+function describeCodedError(
+  schema: Parameters<typeof describeSchema>[0],
+  summary: string,
+  code: string,
+): void {
+  describeSchema(schema, summary, { code });
+}
+
+describeCodedError(
+  BlobBytesConflictErrorResponseSchema,
+  "A 409 conflict reading committed blob bytes.",
+  "`blob_bytes_missing` when the blob row exists in Postgres but its encrypted bytes are absent from object storage.",
+);
+
+describeCodedError(
   BlobMutationFailureResponseSchema,
   "A refused attachment bind or detach.",
-  {
-    code: "`container_unavailable` when a container the write depends on no longer exists; `attachment_access_state_stale` when a container manifest head, document link-set manifest head, or blob KEK target set advanced after the client fetched its writer projection (the client refreshes the projection, re-wraps and re-signs while reusing any completed stage, and retries); `attachment_document_changed` when the document has a committed update the request's `documentVersionVector` lacks, or, for a detach, when the binding was bound at a version holding an op no committed update declares. The client pulls, checks the slot again, and retries.",
-  },
+  "`container_unavailable` when a container the write depends on no longer exists; `attachment_access_state_stale` when a container manifest head, document link-set manifest head, or blob KEK target set advanced after the client fetched its writer projection (the client refreshes the projection, re-wraps and re-signs while reusing any completed stage, and retries); `attachment_document_changed` when the document has a committed update the request's `documentVersionVector` lacks, or, for a detach, when the binding was bound at a version holding an op no committed update declares. The client pulls, checks the slot again, and retries.",
 );
 
 describeSchema(
@@ -338,10 +351,8 @@ describeSchema(
   "The blob stage, its upload, or its staged object no longer exists; only this coded 404 permits starting a fresh stage.",
 );
 
-describeSchema(
+describeCodedError(
   MultipartBlobStageConflictErrorResponseSchema,
   "A 409 for a blob stage.",
-  {
-    code: "`multipart_blob_stage_expired` when the stage expired, which permits starting a fresh one; uncoded conflicts are terminal.",
-  },
+  "`multipart_blob_stage_expired` when the stage expired, which permits starting a fresh one; uncoded conflicts are terminal.",
 );

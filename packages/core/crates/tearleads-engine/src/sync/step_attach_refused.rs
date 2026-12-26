@@ -75,9 +75,10 @@ fn record_attach_write_access_denied<S: StoragePort + ?Sized>(
     local_id: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    if get_document(storage, app_kind, local_id)?
-        .is_some_and(|note| matches!(note.sync_failure, DocumentSyncFailure::None))
-    {
+    if get_document(storage, app_kind, local_id)?.is_some_and(|note| {
+        matches!(note.sync_failure, DocumentSyncFailure::None)
+            || note.sync_failure.is_blob_bytes_missing()
+    }) {
         let refused = DocumentSyncFailure::Failed {
             code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
             message: WRITE_ACCESS_DENIED_MESSAGE.to_owned(),

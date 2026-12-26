@@ -48,6 +48,7 @@ export const SYNC_REFUSAL_CODES = [
   "folder_place_changed",
   "folder_role_refuted",
   "attachment_upload_failed",
+  "blob_bytes_missing",
   "remote_not_found_uncoded",
   "server_rejected",
 ] as const;

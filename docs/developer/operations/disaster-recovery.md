@@ -63,8 +63,9 @@ strand a device in without recording an incident:
   `peer_ownership_terminal`, until the original writer edits the document
   again and so sends the lost edit. The next sync then delivers it.
 
-Lost blob bytes have no fixture yet, because the API does not yet code that
-refusal.
+Lost blob bytes are now coded as `409 blob_bytes_missing` and recorded on the
+document (without starving healthy sibling attachments or text sync), though
+automatic holder-side re-upload and a seed fixture remain follow-up work.
 
 ### A device that remembers wrong keys
 
@@ -190,7 +191,7 @@ If a restore is unavoidable:
 | Lost | Result | Scenario |
 | --- | --- | --- |
 | Key-value store | Every session and remembered two-factor device is gone. Each device's next request is refused with `session_refresh_required`, and a device whose user has no second factor signs in again with its own keys and continues, losing nothing. A user with two-factor turned on is signed out on every device (`two_factor_required`) until they enter a code; edits made meanwhile stay on the device and land once they do. | [`keyValueStoreLoss`](../../../packages/chaos-monkey/src/scenarios/keyValueStoreLoss.test.ts) |
-| Blob bytes | Attachment rows and bindings survive. Devices that downloaded an attachment keep it, but none uploads it again: a fresh install is refused with `409 Blob bytes not found` and never shows it. Document text is unaffected. | [`blobLoss`](../../../packages/chaos-monkey/src/scenarios/blobLoss.test.ts) |
+| Blob bytes | Attachment rows and bindings survive. Devices that downloaded an attachment keep it, but none uploads it again yet: a fresh install is refused with `409 blob_bytes_missing`, records `blob_bytes_missing` on the document, and skips the broken binding so healthy sibling attachments and document text still sync. | [`blobLoss`](../../../packages/chaos-monkey/src/scenarios/blobLoss.test.ts) |
 | Realtime hub | Open WebSockets close (`1012`) and all server-side interest state is wiped. Devices keep syncing by pull while disconnected, and the live sync engine (`WasmSyncRuntime` + `CoLocatedRustSyncEffectRunner`) automatically observes `1012`, backs off across transient `/auth/ws-ticket` failures, mints a fresh ticket, reconnects, re-declares container interest (dropping folders revoked during the outage), and resumes live-hint-driven pulls with no incident. If the key-value store is lost at the same time, the engine's reconnect loop hits `session_refresh_required`, transparently renews its session with device keys, reconnects, and resumes live hints. | [`realtimeHubLoss`](../../../packages/chaos-monkey/src/scenarios/realtimeHubLoss.test.ts) |
 | Document sync cursor HMAC key | In-flight multi-page pulls fail with `409 document_sync_state_stale`, discard the stale continuation, and restart pagination under the new key without a restart or security incident. Stored `access_manifests.verification_mac` markers are retired and transparently re-verified and re-stamped on demand. | [`cursorHmacRotation`](../../../packages/chaos-monkey/src/scenarios/cursorHmacRotation.test.ts) |
 | `TWO_FACTOR_SECRET_KEY` | It seals authenticator secrets and keys recovery-code hashes. Never rotate it on a live tier: no enrolled user could answer a second factor ([infrastructure](../infrastructure.md#infrastructure-lifecycle)). | None |

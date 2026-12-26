@@ -2,7 +2,8 @@
 
 use serde_json::json;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
+    BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentRecord, DocumentSyncFailure, get_document,
+    upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
@@ -24,11 +25,15 @@ use crate::test_support::TestRng;
 
 const NOW_ISO: &str = "2026-12-16T00:00:00.000Z";
 
-fn run_finalize_case(pull_only: bool, with_queued_update: bool) -> DocumentSyncFailure {
+fn run_finalize_case(
+    failure_code: &str,
+    pull_only: bool,
+    with_queued_update: bool,
+) -> DocumentSyncFailure {
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_520_000_000).unwrap();
     let initial_failure = DocumentSyncFailure::Failed {
-        code: Some("peer_refusal".to_owned()),
+        code: Some(failure_code.to_owned()),
         message: "queued edit refused".to_owned(),
         attempted_at: NOW_ISO.to_owned(),
     };
@@ -126,9 +131,30 @@ fn run_finalize_case(pull_only: bool, with_queued_update: bool) -> DocumentSyncF
 #[test]
 fn finalize_sync_keeps_failure_only_when_pull_only_has_queued_updates() {
     assert!(matches!(
-        run_finalize_case(true, true),
+        run_finalize_case("peer_refusal", true, true),
         DocumentSyncFailure::Failed { ref code, .. } if code.as_deref() == Some("peer_refusal")
     ));
-    assert_eq!(run_finalize_case(true, false), DocumentSyncFailure::None);
-    assert_eq!(run_finalize_case(false, true), DocumentSyncFailure::None);
+    assert_eq!(
+        run_finalize_case("peer_refusal", true, false),
+        DocumentSyncFailure::None
+    );
+    assert_eq!(
+        run_finalize_case("peer_refusal", false, true),
+        DocumentSyncFailure::None
+    );
+}
+
+#[test]
+fn finalize_sync_preserves_blob_bytes_missing() {
+    for (pull_only, with_queued_update) in [(true, true), (true, false), (false, true)] {
+        assert!(
+            run_finalize_case(
+                BLOB_BYTES_MISSING_REFUSAL_CODE,
+                pull_only,
+                with_queued_update
+            )
+            .is_blob_bytes_missing(),
+            "pull_only={pull_only}, with_queued_update={with_queued_update}"
+        );
+    }
 }
