@@ -378,6 +378,7 @@ impl RepairDocumentAncestorsStep {
             .organization_id
             .clone()
             .or_else(|| projection_org_id(&target.projection).map(str::to_owned));
+        outdated.organization_id.clone_from(&org_id);
         let org = org_id.as_deref();
         if matches!(level.needed_by, NeededBy::People(_)) {
             let left = self.left_for_people(target.folders_from(&level.id));

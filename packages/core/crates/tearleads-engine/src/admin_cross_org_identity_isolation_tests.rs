@@ -20,8 +20,11 @@ use crate::admin_roster_vouching_fixtures::{
     add_member, authed_session, init_group,
 };
 use crate::admin_roster_vouching_tests::founded_in_org;
-use crate::admin_shared_org_rotation_fixtures::{FounderPin, Member, SharedOrg};
+use crate::admin_shared_org_rotation_direct_fixtures::FOLDER;
+use crate::admin_shared_org_rotation_fixtures::{CAROL, Failure, FounderPin, Member, SharedOrg};
 use crate::sync::SyncError;
+use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::mutations::{CallerUnwrapKeys, ContainerMutationAuthor};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
 const EVIL_ORG: &str = "99999999-9999-4999-8999-999999999999";
@@ -296,4 +299,86 @@ fn higher_version_false_dave_chain_in_evil_org_never_hides_real_daves_leave_requ
     // Advancing Real Dave's own chain checkpoint (v2) DOES invalidate the check as expected.
     advance_chain(&mut world.db, &real_pin, 2, "e");
     assert_eq!(world.shown().len(), 0);
+}
+
+/// Verifying Real Dave's identity link during an unfinished key look must drop
+/// Fake Dave's cached chain from `UnfinishedKeyLook` and never wrap a group OR
+/// direct-shared folder key to Fake Dave on resume (even within the 10-minute
+/// chain freshness window), and `clear_superseded_observed_user` must eagerly
+/// evict both `unfinished_key_look` and cached projections on the live executor.
+#[test]
+fn verified_link_during_unfinished_key_look_never_wraps_group_or_folder_to_false_user() {
+    let mut rng = TestRng(204);
+    let (mut fake_dave, mut fake_phone) = RosterUser::create_with_device(&mut rng, DAVE);
+    let real_dave = RosterUser::create(&mut rng, DAVE);
+    let carol = RosterUser::create(&mut rng, CAROL);
+
+    let mut org = SharedOrg::create_trusting(
+        &mut rng,
+        &[
+            Member {
+                user: &fake_dave,
+                pin: None,
+            },
+            Member {
+                user: &carol,
+                pin: None,
+            },
+        ],
+        &FounderPin::Hers(IdentityPinProvenance::Link),
+    );
+    org.add_direct_folder(&mut rng, FOLDER, &[&fake_dave, &carol]);
+    fake_dave.renew_key(&mut rng, &mut fake_phone);
+    org.http.show_user(&fake_dave);
+
+    // Run 1 reads Fake Dave's epoch-2 chain into `org.look` and pins Fake Dave in
+    // `organization_observed_identity_pins`, while Carol's 404 refuses both the group
+    // and direct folder so `org.look` keeps Fake Dave's chain for 10 minutes.
+    org.http.fail(
+        &format!("/auth/device-states/{CAROL}"),
+        Failure::Status(404),
+        1,
+    );
+    let (rotated1, refusals1) = org.rotate_what_is_possible(&mut rng);
+    assert_eq!(rotated1, [""; 0]);
+    assert!(!refusals1.is_empty());
+    assert_eq!(org.http.renewed_folders, [""; 0]);
+
+    // Live executor eviction check: `clear_superseded_observed_user` drops Fake Dave
+    // from `unfinished_key_look` and clears cached container/doc projections.
+    let real_pin = real_dave.pin(IdentityPinProvenance::Link);
+    let mut exec = DefaultSyncLaneExecutor::new(
+        ContainerMutationAuthor {
+            organization_id: ORG_ID.to_owned(),
+            signer_user_id: org.bob.user_id.to_owned(),
+            signer_device_id: org.bob.device_signer_id(),
+            signer_public_key: org.bob.device_sig_pk.clone(),
+            signer_secret_key: zeroize::Zeroizing::new(org.bob.device_sig_sk.clone()),
+        },
+        CallerUnwrapKeys::default(),
+        "documents",
+        1,
+    );
+    *exec.unfinished_key_look_mut() = org.look.clone();
+    exec.prime_verified_container_projection(FOLDER.to_owned(), serde_json::json!({"ok": true}));
+    exec.clear_superseded_observed_user(DAVE, &real_pin.signing_key_fingerprint);
+    assert!(!exec.unfinished_key_look_mut().evict_user(DAVE, None));
+    assert!(exec.cached_verified_container_projection(FOLDER).is_none());
+
+    // Now Bob verifies Real Dave's identity link directly in SQLite (WITHOUT clearing
+    // `org.look`) and resumes the unfinished look 1 second later while Carol is healthy.
+    upsert_trusted_user_identity_pin(&mut org.bob_device.db, &real_pin).unwrap();
+    org.now_ms += 1_000;
+    let (rotated2, refusals2) = org.rotate_what_is_possible(&mut rng);
+    assert!(
+        rotated2.is_empty(),
+        "group must not rotate to Fake Dave after Real Dave's link is verified: {rotated2:?}"
+    );
+    assert!(
+        org.http.renewed_folders.is_empty(),
+        "direct folder must NEVER wrap a new key to Fake Dave after Real Dave's link is verified"
+    );
+    assert_eq!(org.http.folder_epoch(FOLDER, DAVE), 1);
+    assert!(refusals2.iter().any(|r| r.group_id() == Some(MEMBER_GRP)));
+    assert!(refusals2.iter().any(|r| r.folder_id() == Some(FOLDER)));
 }

@@ -59,23 +59,8 @@ where
     }
 
     /// Reads whoever `err` says is out of date or not verified yet, as far as `reads`
-    /// allows. Returns whether there were any.
-    ///
-    /// # Errors
-    /// Returns the error of the read.
-    #[inline(never)]
-    pub fn refresh_named_by(
-        &mut self,
-        err: &SyncError,
-        reads: &mut RecipientReads,
-        now_iso: &str,
-    ) -> Result<bool, SyncError> {
-        let org = self.exec.author().organization_id.clone();
-        self.refresh_named_by_in(Some(&org), err, reads, now_iso)
-    }
-
-    /// Like [`Self::refresh_named_by`], scoping user identity/device-chain
-    /// refreshes to `organization_id`.
+    /// allows, scoping user identity/device-chain refreshes to `organization_id`.
+    /// Returns whether there were any.
     ///
     /// # Errors
     /// Returns the error of the read.

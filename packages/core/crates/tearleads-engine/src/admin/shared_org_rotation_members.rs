@@ -49,12 +49,46 @@ pub(super) fn resume_look_chains<S: StoragePort + ?Sized>(
         verified,
         now_ms,
     );
-    for (user_id, chain) in look.usable_chains() {
-        trust.register_verified_user_chain(
-            user_id,
-            &chain.root_signing_public_key,
-            &chain.synced,
-        )?;
+    let mut err: Option<SyncError> = None;
+    let mut dropped = false;
+    let refused = &look.refused;
+    let admitted = &mut look.admitted;
+    look.chains.retain(|user_id, chain| {
+        if err.is_some() || refused.contains_key(user_id) {
+            return true;
+        }
+        match get_effective_user_identity_pin(storage, api_origin, Some(organization_id), user_id) {
+            Ok(Some(pin))
+                if pin.signing_key_fingerprint
+                    == chain.synced.chain.root_signing_key_fingerprint
+                    && pin.encapsulation_key_fingerprint
+                        == chain.synced.chain.root_recovery_key_fingerprint =>
+            {
+                if let Err(e) = trust.register_verified_user_chain(
+                    user_id,
+                    &chain.root_signing_public_key,
+                    &chain.synced,
+                ) {
+                    err = Some(e);
+                }
+                true
+            }
+            Ok(_) => {
+                let _ = admitted.remove(user_id);
+                dropped = true;
+                false
+            }
+            Err(e) => {
+                err = Some(e.into());
+                true
+            }
+        }
+    });
+    if let Some(e) = err {
+        return Err(e);
+    }
+    if dropped {
+        look.vouching = None;
     }
     Ok(())
 }

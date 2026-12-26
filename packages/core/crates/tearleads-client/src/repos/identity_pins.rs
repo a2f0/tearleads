@@ -306,19 +306,7 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         let _ = exec_sql(
             tx,
             r#"INSERT INTO "trusted_user_identity_pins" (identity_trust_domain, user_id, format_version, signing_suite, signing_public_key, signing_key_fingerprint, encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint, first_seen_at, provenance) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
-            vec![
-                SqlValue::Text(pin.identity_trust_domain.clone()),
-                SqlValue::Text(pin.user_id.clone()),
-                SqlValue::Integer(pin.format_version),
-                SqlValue::Text(pin.signing_suite.clone()),
-                SqlValue::Text(pin.signing_public_key.clone()),
-                SqlValue::Text(pin.signing_key_fingerprint.clone()),
-                SqlValue::Text(pin.encapsulation_suite.clone()),
-                SqlValue::Text(pin.encapsulation_public_key.clone()),
-                SqlValue::Text(pin.encapsulation_key_fingerprint.clone()),
-                SqlValue::Text(pin.first_seen_at.clone()),
-                SqlValue::Text(pin.provenance.as_str().to_owned()),
-            ],
+            super::org_identity_pins::pin_insert_params(pin, pin.provenance.as_str()),
         )?;
         if pin.provenance >= IdentityPinProvenance::Link {
             clear_org_observed_pins_superseded_by(

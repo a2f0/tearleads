@@ -165,24 +165,33 @@ impl DefaultSyncLaneExecutor {
     /// Removes org-scoped observed trust and refusal memory for `user_id` across all orgs.
     #[inline(never)]
     pub fn clear_org_observed_user(&mut self, user_id: &str) {
-        let mut evicted_any = false;
+        let _ = self.evict_org_observed_user(user_id);
+    }
+
+    fn evict_org_observed_user(&mut self, user_id: &str) -> bool {
+        let mut evicted_any = self.unfinished_key_look.evict_user(user_id, None);
         for s in self.org_user_trust.values_mut_unordered() {
             evicted_any |= s.evict_user(user_id);
         }
         if evicted_any || self.asked_people.has_any_refusal(user_id) {
             self.change_asked_people(AskedPeopleEvent::ClearUser(user_id.to_owned()));
         }
+        evicted_any
     }
 
-    /// Evicts org-scoped observed trust for `user_id` (and any user bound to
-    /// `verified_root_signing_fp`) plus conflicting global observed trust.
+    /// Evicts org-scoped observed trust, cached key-look chains, and conflicting
+    /// global observed trust for `user_id` (and any user bound to
+    /// `verified_root_signing_fp`), clearing cached projections when anything is evicted.
     #[inline(never)]
     pub fn clear_superseded_observed_user(
         &mut self,
         user_id: &str,
         verified_root_signing_fp: &str,
     ) {
-        self.clear_org_observed_user(user_id);
+        let mut evicted_any = self
+            .unfinished_key_look
+            .evict_user(user_id, Some(verified_root_signing_fp));
+        evicted_any |= self.evict_org_observed_user(user_id);
         let mut aliased = Vec::new();
         for s in self.org_user_trust.values_mut_unordered() {
             for (id, _) in &s.signer_public_keys {
@@ -194,7 +203,7 @@ impl DefaultSyncLaneExecutor {
             }
         }
         for other in aliased {
-            self.clear_org_observed_user(&other);
+            evicted_any |= self.evict_org_observed_user(&other);
         }
         let mut global_evict = Vec::new();
         for (id, _) in &self.signer_public_keys {
@@ -213,8 +222,12 @@ impl DefaultSyncLaneExecutor {
                 &mut self.user_targets,
                 &uid,
             ) {
+                evicted_any = true;
                 self.change_asked_people(AskedPeopleEvent::ClearUser(uid));
             }
+        }
+        if evicted_any {
+            self.clear_prefetched_doc_caches();
         }
     }
 

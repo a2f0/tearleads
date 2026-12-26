@@ -13,11 +13,27 @@ use super::{RepoError, exec_sql, req_text, run_in_savepoint};
 const TABLE: &str = "organization_observed_identity_pins";
 const INSERT_ORG_PIN_SQL: &str = concat!(
     r#"INSERT INTO "organization_observed_identity_pins" "#,
-    "(identity_trust_domain, organization_id, user_id, format_version, ",
+    "(identity_trust_domain, user_id, format_version, ",
     "signing_suite, signing_public_key, signing_key_fingerprint, ",
     "encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint, ",
-    "first_seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+    "first_seen_at, organization_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
 );
+
+pub(super) fn pin_insert_params(pin: &TrustedUserIdentityPin, tail: &str) -> Vec<SqlValue> {
+    vec![
+        SqlValue::Text(pin.identity_trust_domain.clone()),
+        SqlValue::Text(pin.user_id.clone()),
+        SqlValue::Integer(pin.format_version),
+        SqlValue::Text(pin.signing_suite.clone()),
+        SqlValue::Text(pin.signing_public_key.clone()),
+        SqlValue::Text(pin.signing_key_fingerprint.clone()),
+        SqlValue::Text(pin.encapsulation_suite.clone()),
+        SqlValue::Text(pin.encapsulation_public_key.clone()),
+        SqlValue::Text(pin.encapsulation_key_fingerprint.clone()),
+        SqlValue::Text(pin.first_seen_at.clone()),
+        SqlValue::Text(tail.to_owned()),
+    ]
+}
 
 pub(super) fn pin_keys_match(
     left: &TrustedUserIdentityPin,
@@ -216,19 +232,7 @@ pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
         let _ = exec_sql(
             tx,
             INSERT_ORG_PIN_SQL,
-            vec![
-                SqlValue::Text(pin.identity_trust_domain.clone()),
-                SqlValue::Text(organization_id.to_owned()),
-                SqlValue::Text(pin.user_id.clone()),
-                SqlValue::Integer(pin.format_version),
-                SqlValue::Text(pin.signing_suite.clone()),
-                SqlValue::Text(pin.signing_public_key.clone()),
-                SqlValue::Text(pin.signing_key_fingerprint.clone()),
-                SqlValue::Text(pin.encapsulation_suite.clone()),
-                SqlValue::Text(pin.encapsulation_public_key.clone()),
-                SqlValue::Text(pin.encapsulation_key_fingerprint.clone()),
-                SqlValue::Text(pin.first_seen_at.clone()),
-            ],
+            pin_insert_params(pin, organization_id),
         )?;
         Ok(pin.clone())
     })
