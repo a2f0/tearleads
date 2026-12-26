@@ -4,8 +4,9 @@ import SectionHeader from "./SectionHeader.astro";
 /**
  * Home: the real order of use, so the numbers are a sequence, not eyebrows.
  * Sources: AppHostConfig.ts (identity created and registered on first open, no
- * sign-up), the desktop downloads (macOS, Linux), local encrypted storage and
- * offline edits (docs/security-guarantees/ "Local At-Rest Key Wrapping"),
+ * sign-up), the desktop downloads (macOS, Linux, Windows), local encrypted
+ * storage and offline edits (docs/security-guarantees/ "Local At-Rest Key
+ * Wrapping"),
  * the personal organization's sync trial at registration
  * (packages/api/src/workflows/auth/registration.ts), and the plan contract in
  * src/pricing.ts (sync on paid plans, sharing on Team plans).
@@ -18,7 +19,7 @@ interface Step {
 const steps: readonly Step[] = [
   {
     title: "Open Tearleads",
-    text: "Use the web app, or install the desktop app on macOS or Linux. Your identity is ready the moment it opens.",
+    text: "Use the web app, or install the desktop app on macOS, Linux, or Windows. Your identity is ready the moment it opens.",
   },
   {
     title: "Work on your device",

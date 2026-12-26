@@ -11,7 +11,6 @@ import {
   readNonEmptyString,
   readRecordField,
   runEngineRemoteAuthWorkflow,
-  runEngineRemoteOrgWorkflow,
 } from "../engineRemoteWorkflow";
 import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import {
@@ -23,11 +22,6 @@ import {
   parseEngineDeviceDescriptor,
   resolveRootPublicKeys,
 } from "./engineDeviceIdentityHelpers";
-import {
-  type GroupKeyRefusal,
-  readGroupKeyRefusals,
-} from "./engineGroupKeyRefusals";
-import { reportDeviceRemoval } from "./engineKeyRotationRemovals";
 import {
   resolveRootSigningFingerprint,
   runWithOptionalEngineRootIdentity,
@@ -216,72 +210,6 @@ export function updateEngineDeviceDescriptor(
   );
 }
 
-interface KeyRotationOptions {
-  readonly organizationId?: string | null | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly userId?: string | null | undefined;
-}
-
-/** Returns what the engine answered, which is nothing if there is no user. */
-async function runSharedKeyLook(
-  client: EngineClient,
-  tearleads: Tearleads,
-  options: KeyRotationOptions & { readonly organizationId: string },
-): Promise<Readonly<Record<string, unknown>>> {
-  const userId = options.userId ?? tearleads.session.userId;
-  const identitySnapshot = tearleads.identity.snapshot;
-  const rootPub = resolveRootPublicKeys(tearleads.identity);
-  if (!userId || !rootPub) {
-    return {};
-  }
-  const actor = await offerDeviceActor(identitySnapshot);
-  return runWithOptionalEngineRootIdentity(
-    client,
-    identitySnapshot,
-    actor.kind === "root",
-    () =>
-      tearleads.identity.snapshot === identitySnapshot &&
-      !options.signal?.aborted,
-    (hooks) =>
-      runEngineRemoteOrgWorkflow(
-        client,
-        {
-          actor,
-          includeAllMembers: true,
-          operation: "flushPersonalOrgRotation",
-          organizationId: options.organizationId,
-          rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-          rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-          userId,
-        },
-        {
-          ...hooks,
-          signal: options.signal,
-        },
-      ),
-  );
-}
-
-/**
- * Runs a part of the look at the keys of a shared organization's members, which
- * rotates a group that is wrapped for an old one. Nothing is left to do now
- * unless the status is `continue`.
- */
-export async function lookAtSharedOrganizationKeys(
-  client: EngineClient,
-  tearleads: Tearleads,
-  options: KeyRotationOptions & { readonly organizationId: string },
-): Promise<{
-  readonly refusals: ReadonlyArray<GroupKeyRefusal>;
-  readonly status: string | null;
-}> {
-  const data = await runSharedKeyLook(client, tearleads, options);
-  return {
-    refusals: readGroupKeyRefusals(data, options.organizationId),
-    status: readNonEmptyString(readRecordField(data, "status")),
-  };
-}
-
 export async function removeEngineDevice(
   client: EngineClient,
   tearleads: Tearleads,
@@ -319,13 +247,7 @@ export async function removeEngineDevice(
       };
     },
   );
-  if (outcome.status === "removed" && !outcome.thisInstall) {
-    reportDeviceRemoval(client);
-    return outcome;
-  }
   if (outcome.status !== "unavailable") return outcome;
   const { reason, serverMayHaveCommitted: mayBeRemoved, status } = outcome;
-  // The server may have removed the device without this install hearing of it.
-  if (mayBeRemoved) reportDeviceRemoval(client);
   return { mayBeRemoved, reason, status };
 }

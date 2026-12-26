@@ -145,6 +145,168 @@ def InclusionCase.json (c : InclusionCase) : String :=
   s!"\"treeSize\":{c.treeSize},\"root\":{rangeJson c.root}," ++
   s!"\"auditPath\":{rangesJson c.auditPath},\"expect\":\"{c.outcome.name}\"}"
 
+structure CheckpointConsistencyCase where
+  label : String
+  previousLogId : Nat
+  previousTreeSize : Nat
+  previousRoot : Range
+  currentLogId : Nat
+  currentTreeSize : Nat
+  currentRoot : Range
+  proofPreviousTreeSize : Nat
+  proofTreeSize : Nat
+  nodes : List Range
+
+def CheckpointConsistencyCase.outcome (c : CheckpointConsistencyCase) : Outcome :=
+  verifyConsistencyCheckpoints
+    { logId := c.previousLogId
+      treeSize := c.previousTreeSize
+      rootDigest := c.previousRoot.digest vectorLeaf }
+    { logId := c.currentLogId
+      treeSize := c.currentTreeSize
+      rootDigest := c.currentRoot.digest vectorLeaf }
+    { previousTreeSize := c.proofPreviousTreeSize
+      treeSize := c.proofTreeSize
+      nodes := c.nodes.map (Range.digest vectorLeaf) }
+
+def CheckpointConsistencyCase.json (c : CheckpointConsistencyCase) : String :=
+  s!"\{\"label\":\"{c.label}\",\"previousLogId\":{c.previousLogId}," ++
+  s!"\"previousTreeSize\":{c.previousTreeSize}," ++
+  s!"\"previousRoot\":{rangeJson c.previousRoot}," ++
+  s!"\"currentLogId\":{c.currentLogId}," ++
+  s!"\"currentTreeSize\":{c.currentTreeSize}," ++
+  s!"\"currentRoot\":{rangeJson c.currentRoot}," ++
+  s!"\"proofPreviousTreeSize\":{c.proofPreviousTreeSize}," ++
+  s!"\"proofTreeSize\":{c.proofTreeSize}," ++
+  s!"\"nodes\":{rangesJson c.nodes}," ++
+  s!"\"expect\":\"{c.outcome.name}\"}"
+
+structure CheckpointInclusionCase where
+  label : String
+  logId : Nat
+  checkpointTreeSize : Nat
+  root : Range
+  leaf : Nat
+  leafIndex : Nat
+  proofTreeSize : Nat
+  auditPath : List Range
+
+def CheckpointInclusionCase.outcome (c : CheckpointInclusionCase) : Outcome :=
+  verifyInclusionCheckpoint
+    (.leaf (vectorLeaf c.leaf))
+    { logId := c.logId
+      treeSize := c.checkpointTreeSize
+      rootDigest := c.root.digest vectorLeaf }
+    { treeSize := c.proofTreeSize
+      leafIndex := c.leafIndex
+      auditPath := c.auditPath.map (Range.digest vectorLeaf) }
+
+def CheckpointInclusionCase.json (c : CheckpointInclusionCase) : String :=
+  s!"\{\"label\":\"{c.label}\",\"logId\":{c.logId}," ++
+  s!"\"checkpointTreeSize\":{c.checkpointTreeSize}," ++
+  s!"\"root\":{rangeJson c.root}," ++
+  s!"\"leaf\":{c.leaf},\"leafIndex\":{c.leafIndex}," ++
+  s!"\"proofTreeSize\":{c.proofTreeSize}," ++
+  s!"\"auditPath\":{rangesJson c.auditPath}," ++
+  s!"\"expect\":\"{c.outcome.name}\"}"
+
+def checkpointConsistencyCases : List CheckpointConsistencyCase :=
+  let path56 := consistencyPath 5 6
+  [ { label := "honest-empty-to-empty"
+      previousLogId := 0, previousTreeSize := 0, previousRoot := ⟨0, 0⟩
+      currentLogId := 0, currentTreeSize := 0, currentRoot := ⟨0, 0⟩
+      proofPreviousTreeSize := 0, proofTreeSize := 0, nodes := [] },
+    { label := "honest-empty-to-growth"
+      previousLogId := 0, previousTreeSize := 0, previousRoot := ⟨0, 0⟩
+      currentLogId := 0, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 0, proofTreeSize := 5, nodes := [] },
+    { label := "honest-same-size"
+      previousLogId := 1, previousTreeSize := 5, previousRoot := ⟨0, 5⟩
+      currentLogId := 1, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 5, proofTreeSize := 5, nodes := [] },
+    { label := "honest-growth-5-to-6"
+      previousLogId := 0, previousTreeSize := 5, previousRoot := ⟨0, 5⟩
+      currentLogId := 0, currentTreeSize := 6, currentRoot := ⟨0, 6⟩
+      proofPreviousTreeSize := 5, proofTreeSize := 6, nodes := path56 },
+    { label := "log-id-mismatch"
+      previousLogId := 0, previousTreeSize := 5, previousRoot := ⟨0, 5⟩
+      currentLogId := 1, currentTreeSize := 6, currentRoot := ⟨0, 6⟩
+      proofPreviousTreeSize := 5, proofTreeSize := 6, nodes := path56 },
+    { label := "log-id-mismatch-precedes-rollback"
+      previousLogId := 0, previousTreeSize := 6, previousRoot := ⟨0, 6⟩
+      currentLogId := 1, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 6, proofTreeSize := 5, nodes := [] },
+    { label := "log-id-mismatch-precedes-equivocation"
+      previousLogId := 0, previousTreeSize := 5, previousRoot := ⟨0, 5⟩
+      currentLogId := 1, currentTreeSize := 5, currentRoot := ⟨1, 5⟩
+      proofPreviousTreeSize := 5, proofTreeSize := 5, nodes := [] },
+    { label := "previous-size-mismatch"
+      previousLogId := 0, previousTreeSize := 5, previousRoot := ⟨0, 5⟩
+      currentLogId := 0, currentTreeSize := 6, currentRoot := ⟨0, 6⟩
+      proofPreviousTreeSize := 4, proofTreeSize := 6, nodes := path56 },
+    { label := "previous-size-mismatch-precedes-rollback"
+      previousLogId := 0, previousTreeSize := 6, previousRoot := ⟨0, 6⟩
+      currentLogId := 0, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 4, proofTreeSize := 5, nodes := [] },
+    { label := "tree-size-mismatch"
+      previousLogId := 0, previousTreeSize := 5, previousRoot := ⟨0, 5⟩
+      currentLogId := 0, currentTreeSize := 6, currentRoot := ⟨0, 6⟩
+      proofPreviousTreeSize := 5, proofTreeSize := 7, nodes := path56 },
+    { label := "tree-size-mismatch-precedes-rollback"
+      previousLogId := 0, previousTreeSize := 6, previousRoot := ⟨0, 6⟩
+      currentLogId := 0, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 6, proofTreeSize := 7, nodes := [] },
+    { label := "rollback-matching-checkpoints"
+      previousLogId := 0, previousTreeSize := 6, previousRoot := ⟨0, 6⟩
+      currentLogId := 0, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 6, proofTreeSize := 5, nodes := [] },
+    { label := "equivocation-matching-checkpoints"
+      previousLogId := 0, previousTreeSize := 5, previousRoot := ⟨0, 5⟩
+      currentLogId := 0, currentTreeSize := 5, currentRoot := ⟨1, 5⟩
+      proofPreviousTreeSize := 5, proofTreeSize := 5, nodes := [] },
+    { label := "empty-proof-non-empty-nodes"
+      previousLogId := 0, previousTreeSize := 0, previousRoot := ⟨0, 0⟩
+      currentLogId := 0, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 0, proofTreeSize := 5, nodes := [foreign] },
+    { label := "empty-checkpoint-wrong-root"
+      previousLogId := 0, previousTreeSize := 0, previousRoot := ⟨0, 1⟩
+      currentLogId := 0, currentTreeSize := 5, currentRoot := ⟨0, 5⟩
+      proofPreviousTreeSize := 0, proofTreeSize := 5, nodes := [] } ]
+
+/-- Shared inclusion checkpoint vectors keep `proofTreeSize ≥ 1` plus `(0, 0)`,
+because TypeScript input normalization rejects `proof.treeSize = 0` with
+`invalid_shape` before calling Rust. -/
+def checkpointInclusionCases : List CheckpointInclusionCase :=
+  let path63 := inclusionPath 6 3
+  let path53 := inclusionPath 5 3
+  [ { label := "honest-log-0"
+      logId := 0, checkpointTreeSize := 6, root := ⟨0, 6⟩
+      leaf := 3, leafIndex := 3, proofTreeSize := 6, auditPath := path63 },
+    { label := "honest-different-log-id"
+      logId := 7, checkpointTreeSize := 6, root := ⟨0, 6⟩
+      leaf := 3, leafIndex := 3, proofTreeSize := 6, auditPath := path63 },
+    { label := "proof-size-larger-than-checkpoint"
+      logId := 0, checkpointTreeSize := 5, root := ⟨0, 5⟩
+      leaf := 3, leafIndex := 3, proofTreeSize := 6, auditPath := path63 },
+    { label := "proof-size-smaller-than-checkpoint"
+      logId := 0, checkpointTreeSize := 6, root := ⟨0, 6⟩
+      leaf := 3, leafIndex := 3, proofTreeSize := 5, auditPath := path53 },
+    { label := "size-mismatch-precedes-out-of-bounds"
+      logId := 0, checkpointTreeSize := 5, root := ⟨0, 5⟩
+      leaf := 0, leafIndex := 9, proofTreeSize := 6, auditPath := [] },
+    { label := "size-mismatch-empty-checkpoint-nonzero-proof"
+      logId := 0, checkpointTreeSize := 0, root := ⟨0, 0⟩
+      leaf := 0, leafIndex := 0, proofTreeSize := 1, auditPath := [] },
+    { label := "empty-checkpoint-and-empty-proof"
+      logId := 0, checkpointTreeSize := 0, root := ⟨0, 0⟩
+      leaf := 0, leafIndex := 0, proofTreeSize := 0, auditPath := [] },
+    { label := "index-out-of-bounds-matching-size"
+      logId := 0, checkpointTreeSize := 6, root := ⟨0, 6⟩
+      leaf := 0, leafIndex := 6, proofTreeSize := 6, auditPath := [] },
+    { label := "wrong-leaf-matching-size"
+      logId := 0, checkpointTreeSize := 6, root := ⟨0, 6⟩
+      leaf := foreign.lo, leafIndex := 3, proofTreeSize := 6, auditPath := path63 } ]
+
 def rowsJson (rows : List String) : String :=
   "[\n    " ++ ",\n    ".intercalate rows ++ "\n  ]"
 
@@ -156,7 +318,9 @@ def fixture : String :=
   s!"  \"bounds\": \{\"leafCount\": {leafCount}, \"maxHonestSize\": {maxHonestSize}, " ++
   s!"\"maxMutationSize\": {maxMutationSize}},\n" ++
   s!"  \"consistency\": {rowsJson (consistencyCases.map ConsistencyCase.json)},\n" ++
-  s!"  \"inclusion\": {rowsJson (inclusionCases.map InclusionCase.json)}\n" ++
+  s!"  \"inclusion\": {rowsJson (inclusionCases.map InclusionCase.json)},\n" ++
+  s!"  \"checkpointConsistency\": {rowsJson (checkpointConsistencyCases.map CheckpointConsistencyCase.json)},\n" ++
+  s!"  \"checkpointInclusion\": {rowsJson (checkpointInclusionCases.map CheckpointInclusionCase.json)}\n" ++
   "}\n"
 
 end Tearleads.Transparency.Vectors

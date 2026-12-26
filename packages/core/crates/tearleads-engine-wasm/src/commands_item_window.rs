@@ -7,6 +7,7 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
 use tearleads_client::repos::intents::{LocalIntentRecord, LocalIntentSyncStatus};
 use tearleads_client::repos::refused_roots::without_refused_roots;
+use tearleads_client::sync::attention::SyncRefusalCode;
 use tearleads_core::canonical::{StringMap, sort_stable_by};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use tearleads_proto::engine::v1::window_item::Item as ItemProto;
@@ -238,6 +239,11 @@ fn waiting_state(
             intent.and_then(|it| it.last_error.as_deref()),
         ),
     ]);
+    let effective_code = code.or_else(|| {
+        last_error
+            .is_some()
+            .then_some(SyncRefusalCode::ServerRejected)
+    });
     state.blocked = code.is_some()
         || message.is_some()
         || intent.is_some_and(|it| it.sync_status == LocalIntentSyncStatus::Blocked);
@@ -245,6 +251,7 @@ fn waiting_state(
     state.pending_update_count = update.map_or(0, |it| it.update_count);
     state.refusal_code = code.map(|it| it.as_str().to_owned());
     state.last_error = last_error;
+    state.category = effective_code.map(|it| it.category().as_str().to_owned());
     state
 }
 

@@ -347,6 +347,12 @@ const SLICE_RESPONSE_MAPPERS: {
       revision,
       slice: "system-monitor",
       state: {
+        groupKeyRefusals: v.groupKeyRefusals.map((r) => ({
+          groupId: r.groupId,
+          organizationId: r.organizationId,
+          reason: r.reason,
+          userId: r.userId ?? null,
+        })),
         pausedOrganizationIds: [...v.pausedOrganizationIds],
         recentIncidents: v.recentIncidents.map(mapSecurityIncident),
         recentIntents: v.recentIntents.map(mapLocalIntent),

@@ -13,13 +13,13 @@ use tearleads_proto::engine::v1::{
     EngineDocumentServiceHandler as _, EngineOrgServiceHandler as _,
     EngineQueryServiceHandler as _, EngineSliceServiceHandler, ExplorerSliceParams,
     ExplorerSliceState, FavoritesSliceParams, FavoritesSliceState, GetOrgReadModelRequest,
-    GetSliceSnapshotRequest, GetSliceSnapshotResponse, ListContactsRequest, ListContainersRequest,
-    ListDocumentContainerLinksRequest, ListDocumentHistoryRequest, ListDocumentsRequest,
-    ListLocalIntentsRequest, ListLocalSyncNoticesRequest, ListOrgSyncPausesRequest,
-    ListSecurityIncidentsRequest, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
-    OrgManagerSliceParams, OrgManagerSliceState, QueryCalendarRequest, ReadDocumentRequest,
-    RuntimeSliceState, SearchDocumentsRequest, SliceRevisionEntry, SyncQueuesSliceParams,
-    SyncQueuesSliceState, SystemMonitorSliceParams, SystemMonitorSliceState,
+    GetSliceSnapshotRequest, GetSliceSnapshotResponse, GroupKeyRefusalSummary, ListContactsRequest,
+    ListContainersRequest, ListDocumentContainerLinksRequest, ListDocumentHistoryRequest,
+    ListDocumentsRequest, ListLocalIntentsRequest, ListLocalSyncNoticesRequest,
+    ListOrgSyncPausesRequest, ListSecurityIncidentsRequest, ListSliceRevisionsRequest,
+    ListSliceRevisionsResponse, OrgManagerSliceParams, OrgManagerSliceState, QueryCalendarRequest,
+    ReadDocumentRequest, RuntimeSliceState, SearchDocumentsRequest, SliceRevisionEntry,
+    SyncQueuesSliceParams, SyncQueuesSliceState, SystemMonitorSliceParams, SystemMonitorSliceState,
     get_slice_snapshot_request, get_slice_snapshot_response,
 };
 use tearleads_proto::v1::ErrorCode;
@@ -368,6 +368,23 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             .sync
             .as_ref()
             .map(|rt| encode_sync_status_proto(rt, &[], None));
+        let group_key_refusals = self
+            .state
+            .sync
+            .as_ref()
+            .map(|rt| {
+                rt.shared_org_rotation
+                    .refusals()
+                    .into_iter()
+                    .map(|r| GroupKeyRefusalSummary {
+                        organization_id: r.organization_id,
+                        group_id: r.group_id,
+                        user_id: r.user_id,
+                        reason: r.reason,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(SystemMonitorSliceState {
             version: tearleads_core::CORE_VERSION.to_owned(),
             schema_version: LOCAL_SCHEMA_LATEST_VERSION,
@@ -377,6 +394,7 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             recent_incidents,
             recent_intents,
             recent_notices,
+            group_key_refusals,
         })
     }
 }

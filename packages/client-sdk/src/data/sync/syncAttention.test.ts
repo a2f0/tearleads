@@ -1,24 +1,35 @@
 import { expect, test } from "bun:test";
-import { getRustSyncClient } from "../shared/rustClient";
+import { createClientSyncServiceClient } from "@tearleads/core";
+import { defaultCoreTransport } from "@tearleads/core/wasm";
 import {
-  classifySyncRefusalCode,
-  compareSyncAttentionCategories,
   isSyncRefusalCode,
+  parseSyncAttentionCategory,
   parseSyncRefusalCode,
   SYNC_ATTENTION_CATEGORIES,
   SYNC_REFUSAL_CODES,
 } from "./syncAttention";
 
-test("every sync refusal code maps to a valid attention category", () => {
+const rustSyncClient = createClientSyncServiceClient(defaultCoreTransport);
+
+test("every sync refusal code maps to a valid attention category in Rust core", () => {
   const categorySet = new Set<string>(SYNC_ATTENTION_CATEGORIES);
   for (const code of SYNC_REFUSAL_CODES) {
     expect(isSyncRefusalCode(code)).toBe(true);
     expect(parseSyncRefusalCode(code)).toBe(code);
-    expect(categorySet.has(classifySyncRefusalCode(code))).toBe(true);
+    const classified = rustSyncClient.classifySyncRefusal({
+      refusalCode: code,
+    });
+    expect(classified.valid).toBe(true);
+    expect(categorySet.has(classified.attentionCategory)).toBe(true);
+    expect<string | null>(
+      parseSyncAttentionCategory(classified.attentionCategory),
+    ).toBe(classified.attentionCategory);
   }
-  expect(classifySyncRefusalCode("foreign_document_create")).toBe(
-    "sync-problem",
-  );
+  expect(
+    rustSyncClient.classifySyncRefusal({
+      refusalCode: "foreign_document_create",
+    }).attentionCategory,
+  ).toBe("sync-problem");
   expect(isSyncRefusalCode("not_a_real_code")).toBe(false);
   expect(parseSyncRefusalCode(null)).toBeNull();
   expect(parseSyncRefusalCode("")).toBeNull();
@@ -30,7 +41,7 @@ function classifySyncSubmitRefusal(failure: {
   readonly message: string;
   readonly status: number | null;
 }): string {
-  return getRustSyncClient().classifySyncSubmitRefusal({
+  return rustSyncClient.classifySyncSubmitRefusal({
     code: failure.code ?? "",
     hasStatus: failure.status !== null,
     message: failure.message,
@@ -131,14 +142,16 @@ test("classifies HTTP and workflow refusals into exact typed codes", () => {
   ).toBe("rekey_attempts_exhausted");
 });
 
-test("ranks attention categories by severity", () => {
-  expect(
-    compareSyncAttentionCategories("sync-problem", "access-lost"),
-  ).toBeLessThan(0);
-  expect(
-    compareSyncAttentionCategories("access-lost", "limit-exceeded"),
-  ).toBeLessThan(0);
-  expect(
-    compareSyncAttentionCategories("limit-exceeded", "waiting"),
-  ).toBeLessThan(0);
+test("ranks attention categories by severity in Rust core", () => {
+  const priorityOf = (refusalCode: string) =>
+    rustSyncClient.classifySyncRefusal({ refusalCode }).priority;
+  expect(priorityOf("server_rejected")).toBeLessThan(
+    priorityOf("write_access_denied"),
+  );
+  expect(priorityOf("write_access_denied")).toBeLessThan(
+    priorityOf("request_too_large"),
+  );
+  expect(priorityOf("request_too_large")).toBeLessThan(
+    priorityOf("billing_paused"),
+  );
 });

@@ -48,6 +48,7 @@ export function buildListItemWindowRequest(input: EngineListItemWindowInput) {
 function mapItemSyncState(state: ItemSyncState): EngineItemSyncState {
   return {
     blocked: state.blocked,
+    category: state.category ?? null,
     hasPendingIntent: state.hasPendingIntent,
     lastError: state.lastError ?? null,
     localOnly: state.localOnly,

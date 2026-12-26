@@ -48,12 +48,19 @@ test("links to published documents stay on the site", () => {
     ],
     ["../formal/README.md", "docs/keying-design.md", "/docs/protocol-models/"],
     ["./tla/README.md", "formal/README.md", "/docs/protocol-models/tla/"],
+    ["./tla/models.md", "formal/README.md", "/docs/protocol-models/models/"],
     ["./lean/README.md", "formal/README.md", "/docs/protocol-models/lean/"],
     [
       "./verification-gates.md",
       "formal/README.md",
       "/docs/protocol-models/verification-gates/",
     ],
+    [
+      "./keying-design/signed-container-deletion.md",
+      "docs/keying-design.md",
+      "/docs/keying-design/signed-container-deletion/",
+    ],
+    ["./access-plane.md", "docs/keying-design.md", "/docs/access-plane/"],
     [
       "../glossary/keys.md#content-key",
       "docs/keying-design/content-keys.md",

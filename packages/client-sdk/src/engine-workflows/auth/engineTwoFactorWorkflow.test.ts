@@ -7,7 +7,7 @@ import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
 import type { EngineClient, EngineClientCommand } from "../../engine";
-import { answerTestOpenIdentity } from "./engineKeyRotation.testFixtures";
+import { answerTestOpenIdentity } from "./engineAuthWorkflow.testFixtures";
 import {
   beginEngineTwoFactorSetup,
   disableEngineTwoFactor,

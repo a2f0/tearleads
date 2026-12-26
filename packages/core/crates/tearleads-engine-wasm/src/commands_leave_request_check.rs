@@ -91,6 +91,7 @@ impl WasmSyncRuntime {
             // A trust checkpoint advanced outside directory sync (e.g., a newer
             // member device chain invalidated a stored check); drop stale UI now.
             push_invalidation_effect(effects, &["org-manager"]);
+            self.note_shared_org_rotation_wanted(None, now_ms);
         }
         while self.admits_background(BackgroundPass::Other, None, now_ms) {
             let Some(organization_id) = self.checks.leave_requests.pop_first() else {

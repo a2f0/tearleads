@@ -84,17 +84,29 @@ const baseConfig = {
         // Bundled dynamically by scripts/benchmarkEngineWorkerServer.ts.
         "scripts/benchClientEngine.ts",
         "screenshots/**/*.spec.ts",
+        "videos/**/*.spec.ts",
       ],
       project: [
         "src/**/*.{ts,tsx}",
         "scripts/**/*.ts",
         "e2e/**/*.ts",
         "screenshots/**/*.ts",
+        "videos/**/*.ts",
       ],
       playwright: {
-        config: ["playwright.config.ts", "playwright.screenshots.config.ts"],
-        entry: ["e2e/**/*.spec.ts", "screenshots/**/*.spec.ts"],
+        config: [
+          "playwright.config.ts",
+          "playwright.screenshots.config.ts",
+          "playwright.videos.config.ts",
+        ],
+        entry: [
+          "e2e/**/*.spec.ts",
+          "screenshots/**/*.spec.ts",
+          "videos/**/*.spec.ts",
+        ],
       },
+      // scripts/assembleVideo.ts invokes ffmpeg on PATH for local MP4 assembly.
+      ignoreBinaries: ["ffmpeg"],
     },
     "packages/app-capacitor": {
       project: ["scripts/**/*.ts", "src/**/*.{ts,tsx}"],

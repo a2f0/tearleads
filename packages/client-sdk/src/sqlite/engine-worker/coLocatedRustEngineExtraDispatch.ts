@@ -205,8 +205,9 @@ function dispatchContainerDocExtra(
 }
 
 function dispatchOrgSliceExtra(
-  engine: EngineDomainMethods & EngineSliceMethods,
+  engine: ExtraEngineHost,
   request: OrgSliceExtraRequest,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
 ): ExtraDispatchResult {
   switch (request.method) {
     case "getOrgReadModel":
@@ -225,6 +226,9 @@ function dispatchOrgSliceExtra(
         request.paused,
         request.resumeNonce,
       );
+      if (updated.paused) {
+        kickActiveSyncAfterWrite(engine, syncRunner);
+      }
       return {
         kind: "orgSyncPauseUpdated",
         organizationId: updated.organizationId,
@@ -345,7 +349,7 @@ export function dispatchExtraEngineCommand(
     case "getDeviceEnrollment":
     case "listSliceRevisions":
     case "getSliceSnapshot":
-      return dispatchOrgSliceExtra(engine, request);
+      return dispatchOrgSliceExtra(engine, request, syncRunner);
     default:
       return dispatchQueryOrSyncExtraCommand(engine, request, syncRunner);
   }

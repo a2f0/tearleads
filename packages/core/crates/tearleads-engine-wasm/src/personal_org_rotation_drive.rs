@@ -107,6 +107,7 @@ impl WasmSyncRuntime {
         if !may_have_committed {
             return;
         }
+        self.note_shared_org_rotation_wanted(None, now_ms);
         let Some(org_id) = organization_id.clone().or_else(|| {
             self.resolve_personal_organization_id(host, user_id)
                 .ok()

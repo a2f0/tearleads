@@ -22,6 +22,30 @@ const descriptor = {
   },
 };
 
+function createStreamingClient(verificationDeadline?: AbortSignal) {
+  return new ApiClient(apiBaseUrl, {
+    metrics: new ApiRequestMetrics(),
+    getIdentity: () => null,
+    streamingDownloads: true,
+    ...(verificationDeadline ? { verificationDeadline } : {}),
+  });
+}
+
+async function withMockedFetch(
+  setup: (
+    network: ReturnType<typeof spyOn<typeof globalThis, "fetch">>,
+  ) => void,
+  run: () => Promise<void>,
+) {
+  const network = spyOn(globalThis, "fetch");
+  try {
+    setup(network);
+    await run();
+  } finally {
+    network.mockRestore();
+  }
+}
+
 testApiClient(
   "authenticates the descriptor and fetches storage without application credentials",
   async () => {
@@ -218,50 +242,45 @@ testApiClient(
   async () => {
     const cancel = mock(() => {});
     let pulls = 0;
-    const network = spyOn(globalThis, "fetch");
-    network.mockResolvedValueOnce(
-      Response.json({ ...descriptor, source: { kind: "api" } }),
+    await withMockedFetch(
+      (network) => {
+        network
+          .mockResolvedValueOnce(
+            Response.json({ ...descriptor, source: { kind: "api" } }),
+          )
+          .mockResolvedValueOnce(
+            new Response(
+              new ReadableStream<Uint8Array>(
+                {
+                  pull(controller) {
+                    if (++pulls === 1)
+                      controller.enqueue(new Uint8Array(65537));
+                    else controller.close();
+                  },
+                  cancel,
+                },
+                { highWaterMark: 0 },
+              ),
+              { status: 500 },
+            ),
+          );
+      },
+      async () => {
+        const client = createStreamingClient();
+        expect(
+          await client.getBlobBytes(blobId, { maxEncryptedByteLength: 20 }),
+        ).toBeNull();
+        expect(pulls).toBe(1);
+        expect(cancel).toHaveBeenCalledTimes(1);
+      },
     );
-    network.mockResolvedValueOnce(
-      new Response(
-        new ReadableStream<Uint8Array>(
-          {
-            pull(controller) {
-              if (++pulls === 1) controller.enqueue(new Uint8Array(65537));
-              else controller.close();
-            },
-            cancel,
-          },
-          { highWaterMark: 0 },
-        ),
-        { status: 500 },
-      ),
-    );
-    try {
-      const client = new ApiClient(apiBaseUrl, {
-        metrics: new ApiRequestMetrics(),
-        getIdentity: () => null,
-        streamingDownloads: true,
-      });
-      expect(
-        await client.getBlobBytes(blobId, { maxEncryptedByteLength: 20 }),
-      ).toBeNull();
-      expect(pulls).toBe(1);
-      expect(cancel).toHaveBeenCalledTimes(1);
-    } finally {
-      network.mockRestore();
-    }
   },
 );
 
 testApiClient(
   "a descriptor exceeding the metadata limit counts as an invalid response",
   async () => {
-    const client = new ApiClient(apiBaseUrl, {
-      metrics: new ApiRequestMetrics(),
-      getIdentity: () => null,
-      streamingDownloads: true,
-    });
+    const client = createStreamingClient();
     const offline = mock(() => {});
     client.setOnNetworkError(offline);
     server.use(
@@ -286,24 +305,22 @@ testApiClient(
   "an unexpected descriptor status releases its unread stream",
   async () => {
     const cancel = mock(() => {});
-    const network = spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(new ReadableStream({ cancel }, { highWaterMark: 0 }), {
-        status: 206,
-      }),
+    await withMockedFetch(
+      (network) => {
+        network.mockResolvedValueOnce(
+          new Response(new ReadableStream({ cancel }, { highWaterMark: 0 }), {
+            status: 206,
+          }),
+        );
+      },
+      async () => {
+        const client = createStreamingClient();
+        expect(
+          await client.getBlobBytes(blobId, { maxEncryptedByteLength: 20 }),
+        ).toBeNull();
+        expect(cancel).toHaveBeenCalledTimes(1);
+      },
     );
-    try {
-      const client = new ApiClient(apiBaseUrl, {
-        metrics: new ApiRequestMetrics(),
-        getIdentity: () => null,
-        streamingDownloads: true,
-      });
-      expect(
-        await client.getBlobBytes(blobId, { maxEncryptedByteLength: 20 }),
-      ).toBeNull();
-      expect(cancel).toHaveBeenCalledTimes(1);
-    } finally {
-      network.mockRestore();
-    }
   },
 );
 
@@ -328,50 +345,45 @@ for (const kind of [
         },
         { highWaterMark: 0 },
       );
-      const network = spyOn(globalThis, "fetch").mockResolvedValueOnce(
-        new Response(body),
-      );
-      try {
-        const client = new ApiClient(apiBaseUrl, {
-          metrics: new ApiRequestMetrics(),
-          getIdentity: () => null,
-          streamingDownloads: true,
-          verificationDeadline:
+      await withMockedFetch(
+        (network) => {
+          network.mockResolvedValueOnce(new Response(body));
+        },
+        async () => {
+          const client = createStreamingClient(
             kind === "placement head"
               ? new AbortController().signal
               : undefined,
-        });
-        expect(
-          kind === "attachment listing"
-            ? await client.listDocumentAttachments(crypto.randomUUID(), {
-                boundedListing: true,
-              })
-            : kind === "placement head"
-              ? (
-                  await client.getDocumentWriterProjectionResult(
+          );
+          expect(
+            kind === "attachment listing"
+              ? await client.listDocumentAttachments(crypto.randomUUID(), {
+                  boundedListing: true,
+                })
+              : kind === "placement head"
+                ? (
+                    await client.getDocumentWriterProjectionResult(
+                      crypto.randomUUID(),
+                    )
+                  ).ok || null
+                : await client.getDocumentWriterProjection(
                     crypto.randomUUID(),
-                  )
-                ).ok || null
-              : await client.getDocumentWriterProjection(crypto.randomUUID(), {
-                  signal: new AbortController().signal,
-                }),
-        ).toBeNull();
-        expect(cancel).toHaveBeenCalledTimes(1);
-        expect(pulls).toBe(9);
-      } finally {
-        network.mockRestore();
-      }
+                    {
+                      signal: new AbortController().signal,
+                    },
+                  ),
+          ).toBeNull();
+          expect(cancel).toHaveBeenCalledTimes(1);
+          expect(pulls).toBe(9);
+        },
+      );
     },
   );
 
 testApiClient(
   "a bounded verifier read with an invalid descriptor preserves shared download diagnostics",
   async () => {
-    const client = new ApiClient(apiBaseUrl, {
-      metrics: new ApiRequestMetrics(),
-      getIdentity: () => null,
-      streamingDownloads: true,
-    });
+    const client = createStreamingClient();
     const started = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let calls = 0;
@@ -417,26 +429,23 @@ testApiClient(
   async () => {
     const deadline = new AbortController();
     const cancel = mock(() => {});
-    const network = spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(Response.json(descriptor))
-      .mockResolvedValueOnce(
-        new Response(new ReadableStream({ cancel }, { highWaterMark: 0 })),
-      );
-    try {
-      const client = new ApiClient(apiBaseUrl, {
-        metrics: new ApiRequestMetrics(),
-        getIdentity: () => null,
-        streamingDownloads: true,
-        verificationDeadline: deadline.signal,
-      });
-      const blob = await client.getBlobBytes(blobId);
-      if (!blob) throw new Error("Expected a signed storage stream");
-      const bytes = new Response(blob.encryptedBytes).arrayBuffer();
-      deadline.abort(new Error("Verification deadline elapsed"));
-      await expect(bytes).rejects.toThrow();
-      expect(cancel).toHaveBeenCalledTimes(1);
-    } finally {
-      network.mockRestore();
-    }
+    await withMockedFetch(
+      (network) => {
+        network
+          .mockResolvedValueOnce(Response.json(descriptor))
+          .mockResolvedValueOnce(
+            new Response(new ReadableStream({ cancel }, { highWaterMark: 0 })),
+          );
+      },
+      async () => {
+        const client = createStreamingClient(deadline.signal);
+        const blob = await client.getBlobBytes(blobId);
+        if (!blob) throw new Error("Expected a signed storage stream");
+        const bytes = new Response(blob.encryptedBytes).arrayBuffer();
+        deadline.abort(new Error("Verification deadline elapsed"));
+        await expect(bytes).rejects.toThrow();
+        expect(cancel).toHaveBeenCalledTimes(1);
+      },
+    );
   },
 );
