@@ -350,6 +350,18 @@ checks that unsigned listing edges cannot select purge candidates outside a
 user-selected subtree. See the
 [mapping and boundaries](./local-trust/SubtreePurgeScope.md).
 
+[`local-trust/TrashPurgePlacement.tla`](./local-trust/TrashPurgePlacement.tla)
+models single-document Trash purge against concurrent restores, subfolder moves
+out of Trash, hydration, and local hides, reproducing #4105 when menu folder or
+Trash bindings drop. See the [mapping](./local-trust/TrashPurgePlacement.md).
+
+### Typed Place Consent
+
+[`local-trust/TypedPlaceConsent.tla`](./local-trust/TypedPlaceConsent.tla)
+models `document_typed_places` consent, `HeldByPlace` prompts, listing rechecks,
+and backup restore resets, reproducing #4314 when Recovery typing omits its
+sentinel. See the [mapping](./local-trust/TypedPlaceConsent.md).
+
 ### Session Retry Identity
 
 [`local-trust/SessionRetryIdentity.tla`](./local-trust/SessionRetryIdentity.tla)

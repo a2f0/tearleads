@@ -20,3 +20,53 @@ export interface NegativeControl {
   readonly expect: ExpectedViolation;
   readonly why: string;
 }
+
+export type FlagControlRow = readonly [
+  id: string,
+  flag: string,
+  value: "TRUE" | "FALSE",
+  kind: ExpectedViolation["kind"],
+  name: string,
+  why: string,
+];
+
+export function flagNegativeControls(
+  module: string,
+  config: string,
+  rows: readonly FlagControlRow[],
+): readonly NegativeControl[] {
+  return rows.map(([id, flag, value, kind, name, why]) => ({
+    id,
+    module,
+    config,
+    constants: { [flag]: value },
+    expect: { kind, name },
+    why,
+  }));
+}
+
+export type InvariantFlagEntry = readonly [
+  flag: string,
+  name: string,
+  why: string,
+  value?: "TRUE" | "FALSE",
+];
+
+export function invariantFlagControlMap(
+  module: string,
+  config: string,
+  entries: Readonly<Record<string, InvariantFlagEntry>>,
+): readonly NegativeControl[] {
+  return flagNegativeControls(
+    module,
+    config,
+    Object.entries(entries).map(([id, [flag, name, why, value = "FALSE"]]) => [
+      id,
+      flag,
+      value,
+      "invariant",
+      name,
+      why,
+    ]),
+  );
+}
