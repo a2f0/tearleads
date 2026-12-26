@@ -155,6 +155,32 @@ pub struct PersonalRootProof {
     pub updated_at: String,
 }
 
+fn proof_bindings(proof: &PersonalRootProof) -> Vec<SqlValue> {
+    vec![
+        SqlValue::Text(proof.organization_id.clone()),
+        SqlValue::Text(proof.container_id.clone()),
+        SqlValue::Text(proof.signer_user_id.clone()),
+        SqlValue::Text(proof.signer_key_fingerprint.clone()),
+        SqlValue::Text(proof.event_json.clone()),
+        SqlValue::Text(proof.body_json.clone()),
+        SqlValue::Text(proof.updated_at.clone()),
+    ]
+}
+
+fn read_personal_root_proof(row: &crate::ports::SqlRow) -> Result<PersonalRootProof, RepoError> {
+    let mut r = super::RowReader::new(row, "personal_root_proofs");
+    let rec = PersonalRootProof {
+        organization_id: r.req_text("organization_id"),
+        container_id: r.req_text("container_id"),
+        signer_user_id: r.req_text("signer_user_id"),
+        signer_key_fingerprint: r.req_text("signer_key_fingerprint"),
+        event_json: r.req_text("event_json"),
+        body_json: r.req_text("body_json"),
+        updated_at: r.req_text("updated_at"),
+    };
+    r.finish(rec)
+}
+
 /// Upserts a signed personal-root creation proof into `personal_root_proofs`.
 ///
 /// # Errors
@@ -175,15 +201,7 @@ pub fn upsert_personal_root_proof<S: StoragePort + ?Sized>(
              event_json = excluded.event_json,
              body_json = excluded.body_json,
              updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(proof.organization_id.clone()),
-            SqlValue::Text(proof.container_id.clone()),
-            SqlValue::Text(proof.signer_user_id.clone()),
-            SqlValue::Text(proof.signer_key_fingerprint.clone()),
-            SqlValue::Text(proof.event_json.clone()),
-            SqlValue::Text(proof.body_json.clone()),
-            SqlValue::Text(proof.updated_at.clone()),
-        ],
+        proof_bindings(proof),
     )?;
     Ok(())
 }
@@ -203,15 +221,7 @@ pub fn insert_personal_root_proof_if_absent<S: StoragePort + ?Sized>(
              organization_id, container_id, signer_user_id,
              signer_key_fingerprint, event_json, body_json, updated_at
            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
-        vec![
-            SqlValue::Text(proof.organization_id.clone()),
-            SqlValue::Text(proof.container_id.clone()),
-            SqlValue::Text(proof.signer_user_id.clone()),
-            SqlValue::Text(proof.signer_key_fingerprint.clone()),
-            SqlValue::Text(proof.event_json.clone()),
-            SqlValue::Text(proof.body_json.clone()),
-            SqlValue::Text(proof.updated_at.clone()),
-        ],
+        proof_bindings(proof),
     )?;
     Ok(())
 }
@@ -230,22 +240,7 @@ pub fn list_personal_root_proofs<S: StoragePort + ?Sized>(
            FROM "personal_root_proofs""#,
         Vec::new(),
     )?;
-    res.rows
-        .iter()
-        .map(|row| {
-            let mut r = super::RowReader::new(row, "personal_root_proofs");
-            let rec = PersonalRootProof {
-                organization_id: r.req_text("organization_id"),
-                container_id: r.req_text("container_id"),
-                signer_user_id: r.req_text("signer_user_id"),
-                signer_key_fingerprint: r.req_text("signer_key_fingerprint"),
-                event_json: r.req_text("event_json"),
-                body_json: r.req_text("body_json"),
-                updated_at: r.req_text("updated_at"),
-            };
-            r.finish(rec)
-        })
-        .collect()
+    res.rows.iter().map(read_personal_root_proof).collect()
 }
 
 /// Immutable replay fence row in `superseded_container_bindings`.
@@ -306,20 +301,7 @@ pub fn get_personal_root_proof<S: StoragePort + ?Sized>(
             SqlValue::Text(container_id.to_owned()),
         ],
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = super::RowReader::new(row, "personal_root_proofs");
-    let rec = PersonalRootProof {
-        organization_id: r.req_text("organization_id"),
-        container_id: r.req_text("container_id"),
-        signer_user_id: r.req_text("signer_user_id"),
-        signer_key_fingerprint: r.req_text("signer_key_fingerprint"),
-        event_json: r.req_text("event_json"),
-        body_json: r.req_text("body_json"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(rec).map(Some)
+    res.rows.first().map(read_personal_root_proof).transpose()
 }
 
 /// Checks whether the container has left the organization, or this device has replaced the
