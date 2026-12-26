@@ -300,7 +300,7 @@ pub(super) struct HydrateSlotTarget<'a> {
     pub(super) slot_names: &'a tearleads_core::canonical::StringMap<String>,
 }
 
-pub(super) fn persist_completed_download<P: StepPorts>(
+pub(super) fn persist_hydrated_attachment_slot<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     doc_projection: &Value,
     target: &HydrateSlotTarget<'_>,

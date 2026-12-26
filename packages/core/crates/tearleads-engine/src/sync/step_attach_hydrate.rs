@@ -16,7 +16,7 @@ use super::executor_peer_collect::collect_missing_attachment_signer_users;
 use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_from_storage};
 use super::step_attach_hydrate_download::{
     BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, HydrateSlotTarget,
-    HydratedAttachmentDownload, advance_blob_download, persist_completed_download,
+    HydratedAttachmentDownload, advance_blob_download, persist_hydrated_attachment_slot,
     start_blob_download, verify_attachment_binding_and_request_download,
 };
 use super::step_attach_hydrate_missing::{
@@ -320,7 +320,7 @@ impl HydrateAttachmentsStep {
                     held: &state.held,
                     slot_names: &self.slot_names,
                 };
-                if let Some(downloaded) = persist_completed_download(
+                if let Some(downloaded) = persist_hydrated_attachment_slot(
                     deps,
                     &self.doc_projection,
                     &target,
