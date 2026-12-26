@@ -48,12 +48,14 @@ function applyLoadedBilling(
   setState: Dispatch<SetStateAction<ScopedBillingState>>,
   organizationId: string,
   next: LoadedBilling,
+  blockVersion: number,
 ): void {
   const validBilling = next?.organizationId === organizationId ? next : null;
   if (validBilling) {
     setState({
       organizationId,
       billing: validBilling,
+      blockVersion,
       loading: false,
       error: null,
     });
@@ -88,6 +90,7 @@ function useBillingRefresh(
   client: BillingClient,
   organizationId: string | null,
   guard: BillingRequestGuard,
+  blockVersionRef: { readonly current: number },
   setState: Dispatch<SetStateAction<ScopedBillingState>>,
   logError: LogError,
 ): () => Promise<void> {
@@ -99,6 +102,7 @@ function useBillingRefresh(
       setState(emptyBillingState(null));
       return;
     }
+    const blockVersion = blockVersionRef.current;
     const request: BillingReadRequest = {
       billingMutationVersion: guard.billingMutationVersionRef.current,
       organizationId,
@@ -109,7 +113,7 @@ function useBillingRefresh(
     try {
       const next = await client.organizations.loadBilling();
       if (readRequestIsCurrent(guard, request)) {
-        applyLoadedBilling(setState, organizationId, next);
+        applyLoadedBilling(setState, organizationId, next, blockVersion);
       }
     } catch (loadError) {
       if (readRequestIsCurrent(guard, request)) {
@@ -122,13 +126,14 @@ function useBillingRefresh(
         });
       }
     }
-  }, [client, guard, logError, organizationId, setState]);
+  }, [blockVersionRef, client, guard, logError, organizationId, setState]);
 }
 
 function useStartBillingTrial(
   client: BillingClient,
   organizationId: string | null,
   guard: BillingRequestGuard,
+  blockVersionRef: { readonly current: number },
   setState: Dispatch<SetStateAction<ScopedBillingState>>,
   logError: LogError,
 ): () => Promise<boolean> {
@@ -160,6 +165,7 @@ function useStartBillingTrial(
         setState({
           organizationId,
           billing: next,
+          blockVersion: blockVersionRef.current,
           loading: false,
           error: null,
         });
@@ -194,22 +200,20 @@ function useStartBillingTrial(
       );
     }
     return false;
-  }, [client, guard, logError, organizationId, setState]);
+  }, [blockVersionRef, client, guard, logError, organizationId, setState]);
 }
 
-/**
- * Dependency-injected core of the billing provider. Billing methods on the SDK
- * facade operate on the active organization, so every result is scoped back to
- * the organization that initiated it. The returned value is memoized so this
- * root-level context reference stays stable across unrelated re-renders — only a
- * real billing/loading/error change churns it. Exported for direct hook testing
- * without the full SDK/session provider stack.
- */
-export function useOrganizationBillingState(
+const ZERO_BLOCK_VERSION_REF: { readonly current: number } = { current: 0 };
+
+function useScopedBillingState(
   client: BillingClient,
   organizationId: string | null,
   logError: LogError,
-): OrganizationBillingContextValue {
+  blockVersionRef: { readonly current: number } = ZERO_BLOCK_VERSION_REF,
+): {
+  readonly billingBlockVersion: number;
+  readonly value: OrganizationBillingContextValue;
+} {
   const [state, setState] = useState<ScopedBillingState>(() =>
     emptyBillingState(organizationId),
   );
@@ -232,6 +236,7 @@ export function useOrganizationBillingState(
     client,
     organizationId,
     guard,
+    blockVersionRef,
     setState,
     logError,
   );
@@ -239,6 +244,7 @@ export function useOrganizationBillingState(
     client,
     organizationId,
     guard,
+    blockVersionRef,
     setState,
     logError,
   );
@@ -260,15 +266,35 @@ export function useOrganizationBillingState(
   const stateMatchesActiveOrganization =
     state.organizationId === organizationId;
   const billing = stateMatchesActiveOrganization ? state.billing : null;
+  const billingBlockVersion = stateMatchesActiveOrganization
+    ? state.blockVersion
+    : 0;
   const loading = stateMatchesActiveOrganization
     ? state.loading
     : organizationId !== null;
   const error = stateMatchesActiveOrganization ? state.error : null;
 
-  return useMemo(
+  const value = useMemo(
     () => ({ billing, loading, error, refresh, startTrial }),
     [billing, loading, error, refresh, startTrial],
   );
+  return { billingBlockVersion, value };
+}
+
+/**
+ * Dependency-injected core of the billing provider. Billing methods on the SDK
+ * facade operate on the active organization, so every result is scoped back to
+ * the organization that initiated it. The returned value is memoized so this
+ * root-level context reference stays stable across unrelated re-renders — only a
+ * real billing/loading/error change churns it. Exported for direct hook testing
+ * without the full SDK/session provider stack.
+ */
+export function useOrganizationBillingState(
+  client: BillingClient,
+  organizationId: string | null,
+  logError: LogError,
+): OrganizationBillingContextValue {
+  return useScopedBillingState(client, organizationId, logError).value;
 }
 
 const OrganizationBillingContext =
@@ -318,12 +344,35 @@ export function BillingProvider({ children }: PropsWithChildren) {
       },
     };
   }, [activeOrganizationId, apiBaseUrl, engineClient, tearleads]);
-  const value = useOrganizationBillingState(
+  const blockVersionRef = useRef(0);
+  const { billingBlockVersion, value } = useScopedBillingState(
     billingClient,
     activeOrganizationId,
     logError,
+    blockVersionRef,
   );
   const { billing, refresh } = value;
+
+  // When a sync write is rejected for payment (HTTP 402), advance the block
+  // version before refetching so a stale syncable snapshot from before the 402
+  // (a delayed passive effect or an engine swap mid-refetch) cannot clear the
+  // new block. Ignore blocks for a different org than the active one; an
+  // unknown org (null) still refetches, since the active org is the usual sync
+  // target.
+  useEffect(
+    () =>
+      tearleads.syncBillingGate.subscribe((blockedOrganizationId) => {
+        if (
+          activeOrganizationId !== null &&
+          (blockedOrganizationId === null ||
+            blockedOrganizationId === activeOrganizationId)
+        ) {
+          blockVersionRef.current += 1;
+          void refresh();
+        }
+      }),
+    [activeOrganizationId, refresh, tearleads],
+  );
 
   // Sync runs in the engine, which is where the API's refusals arrive. Another
   // engine has waits of its own, so nothing counts as reset for it yet.
@@ -335,24 +384,6 @@ export function BillingProvider({ children }: PropsWithChildren) {
     );
   }, [engineClient, tearleads]);
 
-  // When a sync write is rejected for payment (HTTP 402), refetch billing so the
-  // banner flips to the sync-paused state without waiting for a remount. Ignore
-  // blocks for a different org than the active one; an unknown org (null) still
-  // refetches, since the active org is the usual sync target.
-  useEffect(
-    () =>
-      tearleads.syncBillingGate.subscribe((blockedOrganizationId) => {
-        if (
-          activeOrganizationId !== null &&
-          (blockedOrganizationId === null ||
-            blockedOrganizationId === activeOrganizationId)
-        ) {
-          void refresh();
-        }
-      }),
-    [activeOrganizationId, refresh, tearleads],
-  );
-
   // On re-activation (billing recovered to a syncable state after a block): the
   // engine waits up to a minute between tries of a rejected write, so re-drive
   // every lane now, then clear this org so a later lapse re-signals instead of
@@ -360,12 +391,13 @@ export function BillingProvider({ children }: PropsWithChildren) {
   // org whose snapshot says it can sync (a device clock that runs late, say).
   // Every refusal leads back here, so only the first one after a lapse resets
   // the engine's waits. Otherwise the two would answer each other without pause.
-  // Keyed on `billing` (not a derived `canSync`) so any refetch that shows the
-  // org syncable clears a stale block, even when `canSync` never toggled — e.g.
-  // a transient 402 whose refetch still reports the org as active. A block
-  // naming another org remains intact until that organization is active again.
+  // Keyed on `billing` and `billingBlockVersion` (not a derived `canSync`) so
+  // any refetch started at or after the latest 402 clears a stale block even
+  // when `canSync` never toggled — while snapshots predating the 402 are
+  // ignored. A block naming another org remains intact until that organization
+  // is active again.
   useEffect(() => {
-    if (!billing) {
+    if (!billing || billingBlockVersion < blockVersionRef.current) {
       return;
     }
     const redrivenOrganizationIds = redrivenOrganizationIdsRef.current;
@@ -385,7 +417,7 @@ export function BillingProvider({ children }: PropsWithChildren) {
         .catch(() => undefined);
     }
     gate.clearBlock(billing.organizationId);
-  }, [billing, engineClient, tearleads]);
+  }, [billing, billingBlockVersion, engineClient, tearleads]);
 
   return (
     <OrganizationBillingContext.Provider value={value}>

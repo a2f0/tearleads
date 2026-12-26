@@ -50,7 +50,12 @@ function Standing() {
 }
 
 /** The provider over a real gate and an engine whose refusals the test sends. */
-function renderProvider() {
+function renderProvider(
+  overrideRead?: (
+    readNumber: number,
+    served: OrganizationBilling,
+  ) => Promise<OrganizationBilling> | null,
+) {
   let served = ACTIVE;
   let reads = 0;
   const listeners = new Set<(organizationId: string) => void>();
@@ -69,7 +74,8 @@ function renderProvider() {
     engineSpy,
     spyOn(EngineWorkflows, "loadEngineBilling").mockImplementation(async () => {
       reads += 1;
-      return { ...served };
+      const custom = overrideRead?.(reads, served);
+      return custom ? await custom : { ...served };
     }),
     spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
       isAuthenticated: true,
@@ -93,6 +99,10 @@ function renderProvider() {
     await act(async () => action());
     await waitFor(() => expect(reads).toBe(before + 1));
   };
+  const swapEngine = () => {
+    engineSpy.mockReturnValue({ ...client });
+    view.rerender(tree());
+  };
   return {
     gate,
     listeners,
@@ -112,15 +122,15 @@ function renderProvider() {
           method === "syncNow" && resetBackoff === true,
       ).length,
     /** Another engine takes over, as after a restart. */
-    restartEngine: () =>
-      andRead(() => {
-        engineSpy.mockReturnValue({ ...client });
-        view.rerender(tree());
-      }),
+    restartEngine: () => andRead(swapEngine),
     serve: (billing: OrganizationBilling) => {
       served = billing;
     },
     standing,
+    swapEngine: () =>
+      act(async () => {
+        swapEngine();
+      }),
     view,
   };
 }
@@ -176,4 +186,69 @@ test("a server that keeps refusing a paid organization cannot reset the engine's
   await provider.restartEngine();
   await provider.refuseAndRead();
   await waitFor(() => expect(provider.resets()).toBe(2));
+});
+
+test("a refusal arriving before the initial active effect flushes is not cleared by the stale snapshot", async () => {
+  const firstRead = Promise.withResolvers<OrganizationBilling>();
+  const provider = renderProvider((readNumber) =>
+    readNumber === 1 ? firstRead.promise : null,
+  );
+  expect(provider.standing().textContent).toBe("unknown");
+
+  let observedActiveCommit = false;
+  const observer = new MutationObserver(() => {
+    if (provider.standing().textContent !== "can sync") return;
+    observedActiveCommit = true;
+    observer.disconnect();
+    provider.serve(LAPSED);
+    for (const listener of provider.listeners) listener("org-1");
+  });
+  observer.observe(provider.standing(), {
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+
+  try {
+    firstRead.resolve({ ...ACTIVE });
+    await waitFor(() => expect(observedActiveCommit).toBe(true));
+    await waitFor(() =>
+      expect(provider.standing().textContent).toBe("blocked"),
+    );
+    await act(async () => {});
+  } finally {
+    observer.disconnect();
+  }
+
+  expect(provider.gate.isBlockedForOrganization("org-1")).toBe(true);
+  expect(provider.resets()).toBe(0);
+});
+
+test("restarting the engine while a 402 refetch is in flight does not clear the block with the stale snapshot", async () => {
+  const pendingReads: Array<
+    ReturnType<typeof Promise.withResolvers<OrganizationBilling>>
+  > = [];
+  const provider = renderProvider((readNumber) => {
+    if (readNumber === 1) return null;
+    const deferred = Promise.withResolvers<OrganizationBilling>();
+    pendingReads.push(deferred);
+    return deferred.promise;
+  });
+  await waitFor(() => expect(provider.standing().textContent).toBe("can sync"));
+  await act(async () => {});
+
+  provider.serve(LAPSED);
+  await provider.refuseAndRead();
+  expect(provider.gate.isBlockedForOrganization("org-1")).toBe(true);
+
+  await provider.swapEngine();
+  expect(provider.gate.isBlockedForOrganization("org-1")).toBe(true);
+  expect(provider.resets()).toBe(0);
+
+  await act(async () => {
+    for (const deferred of pendingReads) deferred.resolve({ ...LAPSED });
+  });
+  await waitFor(() => expect(provider.standing().textContent).toBe("blocked"));
+  expect(provider.gate.isBlockedForOrganization("org-1")).toBe(true);
+  expect(provider.resets()).toBe(0);
 });
