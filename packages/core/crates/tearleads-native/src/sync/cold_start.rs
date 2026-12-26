@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -12,6 +12,8 @@ use tearleads_host::http_port::NativeHttpPort;
 use tearleads_host::ws_port::NativeWebSocketPort;
 use tearleads_proto::engine::v1 as pb;
 use zeroize::Zeroizing;
+
+use super::abi::assert_no_active_sync_session;
 
 use super::background::{
     BackgroundSyncOutcome, QUIET_SETTLE_MS, ZeroizingJsonValue, call_proto, encode_result_json,
@@ -286,11 +288,20 @@ impl ColdStartRunner {
     fn cleanup(&mut self) {
         self.cancel.store(true, Ordering::Release);
         self.close_ws_and_bump(Some(1000), Some("bg_sync_done"));
-        if let Ok(mut guard) = self.entry.instance.lock()
-            && let Some(inst) = guard.as_mut()
-        {
+        let mut guard = self
+            .entry
+            .instance
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(inst) = guard.as_mut() {
             inst.state.clear_sync_runtime();
         }
+    }
+}
+
+impl Drop for ColdStartRunner {
+    fn drop(&mut self) {
+        self.cleanup();
     }
 }
 
@@ -299,6 +310,7 @@ pub(crate) fn run_cold_start_mode(
     run_guard: &BackgroundRunGuard,
     params: &ColdStartParams,
 ) -> Result<Vec<u8>, String> {
+    assert_no_active_sync_session(entry, true)?;
     let http_timeout = params
         .budget
         .min(Duration::from_millis(MAX_BG_HTTP_TIMEOUT_MS));

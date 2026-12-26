@@ -23,6 +23,7 @@ use super::proto::{
     parse_sync_set_online,
 };
 use super::worker::run_driver_loop;
+use super::ws_state::PanicFallback;
 use crate::engine_entry::NativeEngineEntry;
 
 const MIN_TIMEOUT_MS: u64 = 1_000;
@@ -101,6 +102,7 @@ pub(crate) struct DriverShared {
     pub(crate) generation: u64,
     pub(crate) ws_generation: u64,
     pub(crate) shutdown: bool,
+    pub(crate) engine_online: bool,
     pub(crate) http_timeout: Duration,
     pub(crate) ws_connect_timeout: Duration,
     pub(crate) http_port: Option<Arc<NativeHttpPort>>,
@@ -120,6 +122,7 @@ impl DriverShared {
             generation: 1,
             ws_generation: 0,
             shutdown: false,
+            engine_online: true,
             http_timeout: config.http_timeout,
             ws_connect_timeout: config.ws_connect_timeout,
             http_port,
@@ -223,6 +226,16 @@ impl NativeSyncDriver {
         let handle = match thread::Builder::new()
             .name("tearleads-native-sync".to_owned())
             .spawn(move || {
+                let exit_shared = Arc::clone(&worker_shared);
+                let exit_events = worker_events.clone();
+                // Runs on both normal exit and panic so pollers always wake with
+                // `closed: true` and `on_proto_call_completed` stops stripping effects.
+                let _on_exit = PanicFallback::new(move || {
+                    if let Ok(mut g) = exit_shared.lock() {
+                        g.shutdown = true;
+                    }
+                    exit_events.close();
+                });
                 run_driver_loop(&entry, &worker_shared, &worker_wake, &worker_events);
             }) {
             Ok(h) => h,
@@ -284,15 +297,20 @@ impl NativeSyncDriver {
                 "tearleads.engine.v1.EngineSyncService/SyncInit" => {
                     guard.http_port = parse_sync_init_origin(&decoded.payload)
                         .and_then(|origin| build_http_port(&origin, guard.http_timeout).ok());
+                    guard.engine_online = true;
                     let _ = guard.bump_generation_and_reset(&self.events);
                     should_wake = true;
                 }
                 "tearleads.engine.v1.EngineSyncService/SyncSetOnline" => {
-                    if parse_sync_set_online(&decoded.payload) == Some(false)
-                        && status.lifecycle != i32::from(pb::SyncLifecycle::LoggedOut)
+                    if status.lifecycle != i32::from(pb::SyncLifecycle::LoggedOut)
+                        && let Some(online) = parse_sync_set_online(&decoded.payload)
                     {
-                        let _ = guard.bump_generation_and_reset(&self.events);
-                        should_wake = true;
+                        let was_online = guard.engine_online;
+                        guard.engine_online = online;
+                        if !online && was_online && status.active_http_request_ids.is_empty() {
+                            let _ = guard.bump_generation_and_reset(&self.events);
+                            should_wake = true;
+                        }
                     }
                 }
                 "tearleads.engine.v1.EngineSyncService/SyncLogout"

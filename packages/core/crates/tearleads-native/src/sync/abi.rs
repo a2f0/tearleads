@@ -15,9 +15,9 @@ use crate::buffer::{
 };
 use crate::engine_entry::{NativeEngineEntry, lookup_engine};
 
-fn assert_no_active_sync_session(
+pub(crate) fn assert_no_active_sync_session(
     entry: &NativeEngineEntry,
-    has_previous_driver: bool,
+    reject_active_session: bool,
 ) -> Result<(), String> {
     let req = encode_rpc_request(
         "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
@@ -44,9 +44,9 @@ fn assert_no_active_sync_session(
         Ok(pb::RealtimeState::Disconnected | pb::RealtimeState::Closed)
     );
     let session_active = status.lifecycle != i32::from(pb::SyncLifecycle::LoggedOut);
-    if has_inflight_http || has_socket || (has_previous_driver && session_active) {
+    if has_inflight_http || has_socket || (reject_active_session && session_active) {
         return Err(
-            "Cannot disable or reconfigure native sync while a sync session or transport operation is active; call SyncLogout or ClearSession first."
+            "Cannot reconfigure native sync or run cold_start while a sync session or transport operation is active; call SyncLogout or ClearSession first."
                 .to_owned(),
         );
     }

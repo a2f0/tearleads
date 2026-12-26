@@ -130,6 +130,9 @@ fn deliver_http_ok(
         emit_cancelled_metric(events, request_id, method_label, url.to_owned());
         return;
     }
+    if (200..400).contains(&status_code) {
+        entry.http_completed_count.fetch_add(1, Ordering::AcqRel);
+    }
     events.push(NativePushEvent::HttpMetricFinish {
         request_id,
         method: method_label.to_owned(),

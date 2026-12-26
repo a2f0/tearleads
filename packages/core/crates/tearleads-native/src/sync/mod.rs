@@ -17,6 +17,8 @@ mod ws_state;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
+mod regression_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod unit_tests;

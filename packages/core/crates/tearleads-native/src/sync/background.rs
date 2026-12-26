@@ -276,6 +276,7 @@ fn run_drain_mode(
     budget: Duration,
 ) -> Vec<u8> {
     let before = list_revisions(entry);
+    let start_http_completed = entry.http_completed_count.load(Ordering::Acquire);
     let deadline = Instant::now() + budget;
     let mut quiet_since: Option<Instant> = None;
     let outcome = loop {
@@ -319,5 +320,9 @@ fn run_drain_mode(
     };
     let after = list_revisions(entry);
     let invalidated: BTreeSet<String> = diff_slice_revisions(&before, &after).into_iter().collect();
-    encode_result_json(outcome, &invalidated, 0, None, None)
+    let http_completed = entry
+        .http_completed_count
+        .load(Ordering::Acquire)
+        .saturating_sub(start_http_completed);
+    encode_result_json(outcome, &invalidated, http_completed, None, None)
 }

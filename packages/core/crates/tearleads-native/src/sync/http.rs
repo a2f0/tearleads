@@ -15,6 +15,7 @@ use super::runtime::{CompletedHttp, DriverShared};
 use super::ws_state::DriverLoopState;
 
 pub(crate) const MAX_CONCURRENT_HTTP_WORKERS: usize = 16;
+const MAX_TOTAL_HTTP_THREADS: usize = 64;
 
 /// RAII guard decrementing an active HTTP worker counter even if a thread panics.
 pub(crate) struct WorkerCounterGuard(pub(crate) Arc<AtomicUsize>);
@@ -26,29 +27,33 @@ impl Drop for WorkerCounterGuard {
 }
 
 /// Returns the pinned [`NativeHttpPort`] configured via `enable_native_sync`
-/// (`apiOrigin`) or a successful `SyncInit`. Fails closed when unset so no
-/// request can synthesize a per-URL port and bypass cross-origin `Authorization`
-/// refusal.
+/// (`apiOrigin`) or a successful `SyncInit`. Enforces the concurrent live HTTP
+/// slot cap against non-cancelled `in_flight_http` entries so cancelling
+/// stalled requests releases capacity immediately. Fails closed when origin is
+/// unset so no request can synthesize a per-URL port.
 fn acquire_http_port(
     shared: &Arc<Mutex<DriverShared>>,
     generation: u64,
     request_id: u64,
     cancel: &Arc<AtomicBool>,
-) -> Option<Result<Arc<NativeHttpPort>, String>> {
+) -> Option<Result<Arc<NativeHttpPort>, PortError>> {
     let mut guard = shared.lock().ok()?;
     if guard.shutdown || guard.generation != generation {
         return None;
     }
-    match guard.http_port.clone() {
-        Some(port) => {
-            guard.in_flight_http.insert(request_id, Arc::clone(cancel));
-            Some(Ok(port))
-        }
-        None => Some(Err(
+    let Some(port) = guard.http_port.clone() else {
+        return Some(Err(PortError::InvalidInput(
             "Native sync HTTP origin is not configured; call SyncInit or pass apiOrigin."
                 .to_owned(),
-        )),
+        )));
+    };
+    if guard.in_flight_http.len() >= MAX_CONCURRENT_HTTP_WORKERS {
+        return Some(Err(PortError::Busy(
+            "Native sync HTTP worker capacity reached.".to_owned(),
+        )));
     }
+    guard.in_flight_http.insert(request_id, Arc::clone(cancel));
+    Some(Ok(port))
 }
 
 pub(crate) fn spawn_http_effect(
@@ -92,7 +97,7 @@ pub(crate) fn spawn_http_effect(
     });
     let http_port = match port_res {
         Ok(port) => port,
-        Err(msg) => {
+        Err(err) => {
             enqueue_immediate_http_error(
                 shared,
                 wake,
@@ -102,14 +107,14 @@ pub(crate) fn spawn_http_effect(
                 request.method,
                 method_label,
                 request.url,
-                PortError::InvalidInput(msg),
+                err,
             );
             return;
         }
     };
 
     let active_counter = Arc::clone(&state.http_workers_active);
-    if active_counter.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_HTTP_WORKERS {
+    if active_counter.fetch_add(1, Ordering::AcqRel) >= MAX_TOTAL_HTTP_THREADS {
         active_counter.fetch_sub(1, Ordering::AcqRel);
         if let Ok(mut guard) = shared.lock() {
             guard.in_flight_http.remove(&effect.request_id);
@@ -123,7 +128,7 @@ pub(crate) fn spawn_http_effect(
             request.method,
             method_label,
             request.url,
-            PortError::Busy("Native sync HTTP worker capacity reached.".to_owned()),
+            PortError::Busy("Native sync HTTP thread pool capacity reached.".to_owned()),
         );
         return;
     }
@@ -297,22 +302,26 @@ pub(crate) fn spawn_logout_http_detached(
     let req_id = effect.request_id;
     let url_fallback = request.url.clone();
     let method_fallback = request.method;
-    let completion = HttpCompletionGuard {
-        shared: Arc::clone(shared),
-        wake: Arc::clone(wake),
-        events: events.clone(),
-        generation,
-        request_id: req_id,
-        method: request.method,
-        method_label,
-        url: Some(request.url.clone()),
-        cancel: Arc::new(AtomicBool::new(false)),
-        detached_revoke: true,
-    };
+    let worker_shared = Arc::clone(shared);
+    let worker_wake = Arc::clone(wake);
+    let worker_events = events.clone();
     if let Err(err) = thread::Builder::new()
         .name(format!("tearleads-http-logout-{req_id}"))
         .spawn(move || {
-            let guard = completion;
+            // Constructed inside the spawned thread so a failed `spawn()` never
+            // triggers `HttpCompletionGuard::drop` alongside `enqueue_immediate_http_error`.
+            let guard = HttpCompletionGuard {
+                shared: worker_shared,
+                wake: worker_wake,
+                events: worker_events,
+                generation,
+                request_id: req_id,
+                method: request.method,
+                method_label,
+                url: Some(request.url.clone()),
+                cancel: Arc::new(AtomicBool::new(false)),
+                detached_revoke: true,
+            };
             let result = port.send_with_max_bytes(&request, max_bytes);
             guard.complete(result);
         })
@@ -348,23 +357,26 @@ fn launch_http_worker_thread(
     let url_fallback = request.url.clone();
     let method_fallback = request.method;
     let counter_guard = WorkerCounterGuard(Arc::clone(active_counter));
-    let completion = HttpCompletionGuard {
-        shared: Arc::clone(shared),
-        wake: Arc::clone(wake),
-        events: events.clone(),
-        generation,
-        request_id: req_id,
-        method: request.method,
-        method_label,
-        url: Some(request.url.clone()),
-        cancel,
-        detached_revoke: false,
-    };
+    let worker_shared = Arc::clone(shared);
+    let worker_wake = Arc::clone(wake);
+    let worker_events = events.clone();
     let spawn_res = thread::Builder::new()
         .name(format!("tearleads-http-{req_id}"))
         .spawn(move || {
-            // Declared before `counter` so `counter` drops first on unwind.
-            let guard = completion;
+            // Declared before `counter` so `counter` drops first on unwind, and
+            // constructed inside the thread so failed `spawn()` does not double-complete.
+            let guard = HttpCompletionGuard {
+                shared: worker_shared,
+                wake: worker_wake,
+                events: worker_events,
+                generation,
+                request_id: req_id,
+                method: request.method,
+                method_label,
+                url: Some(request.url.clone()),
+                cancel,
+                detached_revoke: false,
+            };
             let counter = counter_guard;
             let result = http_port.send_with_max_bytes(&request, max_bytes);
             drop(counter);

@@ -2,6 +2,7 @@
 //! shared by `engine_abi.rs` and the native sync driver modules.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tearleads_engine_wasm::{WasmEngineState, dispatch_engine_proto_with_state};
@@ -26,6 +27,7 @@ pub(crate) struct NativeEngineEntry {
     pub(crate) instance: Mutex<Option<NativeEngineInstance>>,
     pub(crate) sync_state: Arc<HandleSyncState>,
     pub(crate) events: Arc<PushEventQueue>,
+    pub(crate) http_completed_count: AtomicU64,
 }
 
 impl NativeEngineEntry {
@@ -34,6 +36,7 @@ impl NativeEngineEntry {
             instance: Mutex::new(Some(instance)),
             sync_state: Arc::new(HandleSyncState::new()),
             events: Arc::new(PushEventQueue::new_closed()),
+            http_completed_count: AtomicU64::new(0),
         }
     }
 }
