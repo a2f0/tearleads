@@ -7,6 +7,7 @@ import {
   assembleCut,
   buildAssemblePlan,
   parseAssembleArgs,
+  parseTimelineManifest,
 } from "./assembleVideo";
 
 describe("assembleVideo", () => {
@@ -76,6 +77,35 @@ describe("assembleVideo", () => {
     expect(plan.posterArgs[plan.posterArgs.indexOf("-ss") + 1]).toBe("17.750");
     expect(plan.posterArgs).toContain("-frames:v");
     expect(plan.posterArgs).toContain("-update");
+  });
+
+  test("parseTimelineManifest rejects unsupported versions and invalid fields", () => {
+    const cut = VIDEO_CUTS["hero-45s"];
+    const first = cut.beats[0];
+    if (!first) throw new Error("Expected beat");
+    const valid = buildTimelineManifest(cut, 1_000, [
+      { beat: first, rawStartMs: 1_000, rawEndMs: 7_000 },
+    ]);
+
+    expect(parseTimelineManifest(valid).cutId).toBe("hero-45s");
+    expect(() => parseTimelineManifest({ ...valid, schemaVersion: 2 })).toThrow(
+      /schemaVersion/u,
+    );
+    expect(() => parseTimelineManifest({ ...valid, cutId: "unknown" })).toThrow(
+      /cutId/u,
+    );
+    expect(() => parseTimelineManifest({ ...valid, durationMs: 0 })).toThrow(
+      /durationMs/u,
+    );
+    expect(() =>
+      parseTimelineManifest({
+        ...valid,
+        viewport: { ...valid.viewport, fps: Number.NaN },
+      }),
+    ).toThrow(/fps/u);
+    expect(() => parseTimelineManifest({ ...valid, beats: [] })).toThrow(
+      /beats/u,
+    );
   });
 
   test("assembleCut supports --dry-run against a recorded timeline.json", () => {

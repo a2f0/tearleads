@@ -30,6 +30,7 @@ import {
   openMaximizedWindow,
   openVideoNoteBlame,
   openVideoNoteHistory,
+  stepVideoNoteHistory,
 } from "./captureHelpers";
 import { VIDEO_CUTS, type VideoCutId } from "./storyboard";
 
@@ -46,6 +47,8 @@ interface SceneStep {
   readonly beatId: string;
   readonly menuLabel: string;
   readonly prepare?: (window: Locator) => Promise<void>;
+  /** Optional interactive action performed while the beat caption is live. */
+  readonly onBeat?: (window: Locator) => Promise<void>;
 }
 
 function requireScreenAction(name: string): ScreenAction {
@@ -132,10 +135,28 @@ async function runVideoCut(
   const recorder = new BeatRecorder(page, cut, recordingOriginMs);
 
   for (const scene of scenes) {
-    await recorder.recordBeat(scene.beatId, async () => {
-      await closeAllWindows(page);
-      await openMaximizedWindow(page, scene.menuLabel, scene.prepare);
-    });
+    let activeWindow: Locator | undefined;
+    await recorder.recordBeat(
+      scene.beatId,
+      async () => {
+        await closeAllWindows(page);
+        activeWindow = await openMaximizedWindow(
+          page,
+          scene.menuLabel,
+          scene.prepare,
+        );
+      },
+      scene.onBeat
+        ? async () => {
+            if (!activeWindow) {
+              throw new Error(
+                `Missing active window for beat "${scene.beatId}".`,
+              );
+            }
+            await scene.onBeat?.(activeWindow);
+          }
+        : undefined,
+    );
   }
 
   await recorder.writeArtifacts(outputDir);
@@ -172,7 +193,7 @@ const HERO_SCENES: readonly SceneStep[] = [
       ).toBeVisible({ timeout: 20_000 });
     },
   },
-  { beatId: "hero-cta", menuLabel: "Explorer" },
+  { beatId: "hero-cta", menuLabel: "Explorer", prepare: expectExplorerSeeded },
 ];
 
 const WALKTHROUGH_SCENES: readonly SceneStep[] = [
@@ -191,6 +212,7 @@ const WALKTHROUGH_SCENES: readonly SceneStep[] = [
     beatId: "walk-note-history",
     menuLabel: "Explorer",
     prepare: openVideoNoteHistory,
+    onBeat: stepVideoNoteHistory,
   },
   {
     beatId: "walk-record-blame",
@@ -208,7 +230,9 @@ const WALKTHROUGH_SCENES: readonly SceneStep[] = [
     prepare: async (window) => {
       await window.getByRole("button", { name: "Groups", exact: true }).click();
       await assertOrgManagerCaptureReady(window, "groups");
-      await window.page().waitForTimeout(1_500);
+    },
+    onBeat: async (window) => {
+      await window.page().waitForTimeout(3_500);
       await window.getByRole("button", { name: "Grants", exact: true }).click();
       await assertOrgManagerCaptureReady(window, "grants");
     },

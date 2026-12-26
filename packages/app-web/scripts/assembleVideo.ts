@@ -199,6 +199,67 @@ function runFfmpeg(args: readonly string[]): void {
   }
 }
 
+function requireFiniteNumber(
+  record: Record<string, unknown>,
+  key: string,
+  min: number,
+): number {
+  const value = record[key];
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min) {
+    throw new Error(`Invalid timeline manifest field "${key}".`);
+  }
+  return value;
+}
+
+function asRecord(value: unknown, label: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`Invalid timeline manifest: expected object for ${label}.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Validates a parsed `timeline.json` before building `ffmpeg` arguments. */
+export function parseTimelineManifest(raw: unknown): VideoTimelineManifest {
+  const root = asRecord(raw, "root");
+  const schemaVersion: unknown = Reflect.get(root, "schemaVersion");
+  if (schemaVersion !== 1) {
+    throw new Error(
+      `Unsupported timeline manifest schemaVersion: ${String(schemaVersion)}`,
+    );
+  }
+  const cutId: unknown = Reflect.get(root, "cutId");
+  if (typeof cutId !== "string" || !isVideoCutId(cutId)) {
+    throw new Error(`Invalid timeline manifest cutId: ${String(cutId)}`);
+  }
+  const title: unknown = Reflect.get(root, "title");
+  if (typeof title !== "string" || title.trim().length === 0) {
+    throw new Error("Invalid timeline manifest title.");
+  }
+  const viewport = asRecord(Reflect.get(root, "viewport"), "viewport");
+  const width = requireFiniteNumber(viewport, "width", 1);
+  const height = requireFiniteNumber(viewport, "height", 1);
+  const fps = requireFiniteNumber(viewport, "fps", 1);
+  const clipStartMs = requireFiniteNumber(root, "clipStartMs", 0);
+  const durationMs = requireFiniteNumber(root, "durationMs", 1);
+  const posterOffsetMs = requireFiniteNumber(root, "posterOffsetMs", 0);
+  const beats: unknown = Reflect.get(root, "beats");
+  if (!Array.isArray(beats) || beats.length === 0) {
+    throw new Error(
+      "Invalid timeline manifest: beats must be a non-empty array.",
+    );
+  }
+  return {
+    schemaVersion: 1,
+    cutId,
+    title,
+    viewport: { width, height, fps },
+    clipStartMs,
+    durationMs,
+    posterOffsetMs,
+    beats: beats as VideoTimelineManifest["beats"],
+  };
+}
+
 export function assembleCut(
   options: AssembleVideoOptions,
 ): AssembleCommandPlan {
@@ -209,9 +270,14 @@ export function assembleCut(
       `Missing timeline manifest at ${manifestPath}. Run \`bun run --cwd packages/app-web videos\` first.`,
     );
   }
-  const manifest = JSON.parse(
-    readFileSync(manifestPath, "utf8"),
-  ) as VideoTimelineManifest;
+  const manifest = parseTimelineManifest(
+    JSON.parse(readFileSync(manifestPath, "utf8")),
+  );
+  if (manifest.cutId !== options.cutId) {
+    throw new Error(
+      `Timeline manifest cutId "${manifest.cutId}" does not match requested cut "${options.cutId}".`,
+    );
+  }
   const plan = buildAssemblePlan(manifest, cutDir, options.fadeMs);
 
   if (options.dryRun) {

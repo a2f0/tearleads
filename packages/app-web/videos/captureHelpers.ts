@@ -203,8 +203,8 @@ export async function openVideoNoteBlame(scope: Locator): Promise<void> {
 }
 
 /**
- * Opens the shared Family note's History timeline and steps back visibly across
- * contributor stops so viewers see the timeline replay in motion.
+ * Opens the shared Family note's History timeline on its latest change so the
+ * beat starts at the newest stop before stepping backward on screen.
  */
 export async function openVideoNoteHistory(scope: Locator): Promise<void> {
   const shared = resolveSharedFamilyNote();
@@ -214,8 +214,18 @@ export async function openVideoNoteHistory(scope: Locator): Promise<void> {
   const timeline = scope.getByRole("region", { name: "History", exact: true });
   await expect(timeline).toBeVisible({ timeout: 30_000 });
   await expectHistoryLanes(timeline, shared.writers);
+  await expect(
+    timeline.locator(".explorer-document-history-position"),
+  ).toHaveText(/^(\d+) \/ \1$/u, { timeout: 30_000 });
+}
+
+/**
+ * Steps backward twice across History contributor stops while the lower-third
+ * caption is visible on screen.
+ */
+export async function stepVideoNoteHistory(scope: Locator): Promise<void> {
+  const timeline = scope.getByRole("region", { name: "History", exact: true });
   const position = timeline.locator(".explorer-document-history-position");
-  await expect(position).toHaveText(/^(\d+) \/ \1$/u, { timeout: 30_000 });
   const total = Number((await position.textContent())?.split(" / ")[1]);
   expect(total).toBeGreaterThanOrEqual(3);
   const prevButton = timeline.getByRole("button", {
@@ -223,6 +233,7 @@ export async function openVideoNoteHistory(scope: Locator): Promise<void> {
     exact: true,
   });
   for (let step = 1; step <= 2; step += 1) {
+    await scope.page().waitForTimeout(1_800);
     await expect(prevButton).toBeEnabled({ timeout: 10_000 });
     await prevButton.click();
     await expect(position).toHaveText(`${total - step} / ${total}`, {
@@ -231,7 +242,6 @@ export async function openVideoNoteHistory(scope: Locator): Promise<void> {
     await expect(
       scope.locator(".explorer-document-history-view[aria-busy='false']"),
     ).toHaveCount(1, { timeout: 30_000 });
-    await scope.page().waitForTimeout(900);
   }
   await timeline.locator(".explorer-document-history-caption").hover();
 }
@@ -266,12 +276,14 @@ export class BeatRecorder {
   /**
    * Executes `prepare` (the pre-roll before Beat 1 is trimmed via
    * `clipStartMs`; later transitions remain visible in the continuous desktop
-   * recording), reveals the beat's lower-third caption, holds for
-   * `beat.holdMs`, and records exact start/end offsets.
+   * recording), reveals the beat's lower-third caption, runs any optional
+   * on-beat `duringBeat` action, holds for the remainder of `beat.holdMs`, and
+   * records exact start/end offsets.
    */
   async recordBeat(
     beatId: string,
     prepare: () => Promise<void>,
+    duringBeat?: () => Promise<void>,
   ): Promise<void> {
     const beat = this.beatById(beatId);
     await hideLowerThird(this.page);
@@ -285,7 +297,13 @@ export class BeatRecorder {
       beat.lowerThirdTitle,
       beat.lowerThirdSubtitle,
     );
-    await this.page.waitForTimeout(beat.holdMs);
+    if (duringBeat) {
+      await duringBeat();
+    }
+    const remainingMs = beat.holdMs - (this.elapsedMs() - rawStartMs);
+    if (remainingMs > 0) {
+      await this.page.waitForTimeout(remainingMs);
+    }
     const rawEndMs = this.elapsedMs();
     this.rawBeats.push({ beat, rawStartMs, rawEndMs });
   }
