@@ -387,5 +387,7 @@ fn a_folder_below_is_verified_before_anyone_is_read_for_it() {
 
 #[path = "cross_org_identity_tests.rs"]
 mod cross_org_identity;
+#[path = "cross_org_warmup_race_tests.rs"]
+mod cross_org_warmup_race;
 #[path = "restored_identity_tests.rs"]
 mod restored;

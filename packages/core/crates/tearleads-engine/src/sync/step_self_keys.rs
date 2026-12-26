@@ -159,7 +159,7 @@ impl SelfKeyEpochRefreshStep {
                 self.phase = SelfKeyRefreshPhase::SyncChain(state);
                 Some(req)
             }
-            ChainSyncProgress::NoChain => None,
+            ChainSyncProgress::NoChain(_) => None,
             ChainSyncProgress::Synced(synced) => self.request_newer_keys(deps, *state, *synced)?,
         };
         Ok(request.map_or(SyncStepProgress::Done(false), SyncStepProgress::NeedHttp))

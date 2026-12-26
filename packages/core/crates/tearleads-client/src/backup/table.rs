@@ -396,15 +396,13 @@ pub(crate) fn project_backup_row(
     BackupRow { fields }
 }
 
-pub(crate) fn map_backup_rows_by_scope<F>(
+#[inline(never)]
+pub(crate) fn map_backup_rows_by_scope(
     table: &BackupTable,
     label: &str,
     scope_columns: &[&str],
-    mut validate_row: F,
-) -> Result<ScopeRowMap, BackupError>
-where
-    F: FnMut(&BackupRow) -> Result<(), BackupError>,
-{
+    validate_row: fn(&BackupRow) -> Result<(), BackupError>,
+) -> Result<ScopeRowMap, BackupError> {
     let mut map = ScopeRowMap::default();
     for row in &table.rows {
         validate_row(row)?;
@@ -422,4 +420,30 @@ where
         map.insert(key, row.clone());
     }
     Ok(map)
+}
+
+#[inline(never)]
+pub(crate) fn read_scoped_backup_rows(
+    table: Option<&BackupTable>,
+    table_name: &str,
+    label: &str,
+    columns: &[&str],
+    key_columns: &[&str],
+    validate: fn(&BackupRow) -> Result<(), BackupError>,
+) -> Result<ScopeRowMap, BackupError> {
+    let Some(table) = table else {
+        return Ok(ScopeRowMap::default());
+    };
+    validate_backup_table_columns(table, table_name, label, columns)?;
+    map_backup_rows_by_scope(table, label, key_columns, validate)
+}
+
+#[inline(never)]
+pub(crate) fn finish_backup_table(template: &BackupTable, rows: Vec<BackupRow>) -> BackupTable {
+    BackupTable {
+        name: template.name.clone(),
+        sql: template.sql.clone(),
+        columns: template.columns.clone(),
+        rows,
+    }
 }

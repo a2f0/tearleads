@@ -8,6 +8,7 @@
 use tearleads_core::canonical::StringMap;
 
 use crate::admin::key_look_schedule::LOOK_AFTER_CHANGE_EVERY_MS;
+use crate::sync::executor::{scoped_user_id, scoped_user_key};
 use crate::sync::realtime::AnnouncedOrganization;
 
 /// How long a question counts if no later change would be announced, or if it failed.
@@ -43,19 +44,11 @@ pub(in crate::sync) struct Question {
 }
 
 fn asked_key(organization_id: &str, user_id: &str) -> String {
-    format!("{}:{organization_id}:{user_id}", organization_id.len())
+    scoped_user_key(Some(organization_id), user_id)
 }
 
 fn key_matches_user(key: &str, user_id: &str) -> bool {
-    let Some((len_str, rest)) = key.split_once(':') else {
-        return false;
-    };
-    let Ok(org_len) = len_str.parse::<usize>() else {
-        return false;
-    };
-    rest.get(org_len..)
-        .and_then(|tail| tail.strip_prefix(':'))
-        .is_some_and(|uid| uid == user_id)
+    scoped_user_id(key) == user_id
 }
 
 /// How a question ended.

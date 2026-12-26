@@ -94,6 +94,16 @@ impl DefaultSyncLaneExecutor {
         default_app_kind: impl Into<String>,
         peer_id: u64,
     ) -> Self {
+        Self::new_inner(author, caller_keys, default_app_kind.into(), peer_id)
+    }
+
+    #[inline(never)]
+    fn new_inner(
+        author: ContainerMutationAuthor,
+        caller_keys: CallerUnwrapKeys,
+        default_app_kind: String,
+        peer_id: u64,
+    ) -> Self {
         let mut signer_public_keys = super::WriterKeyMap::new();
         let own_fp = author.signer_key_fingerprint();
         let _ = signer_public_keys.insert(
@@ -103,7 +113,7 @@ impl DefaultSyncLaneExecutor {
         Self {
             author,
             caller_keys,
-            default_app_kind: default_app_kind.into(),
+            default_app_kind,
             peer_id,
             runtime_peer_seed: None,
             signer_public_keys,

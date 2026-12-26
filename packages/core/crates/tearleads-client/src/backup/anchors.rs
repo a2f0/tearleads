@@ -6,8 +6,9 @@
 
 use super::BackupError;
 use super::table::{
-    BackupRow, BackupSqlValue, BackupTable, ScopeRowMap, map_backup_rows_by_scope, require_hash,
-    require_positive_integer, require_string, require_timestamp_ms, validate_backup_table_columns,
+    BackupRow, BackupSqlValue, BackupTable, ScopeRowMap, finish_backup_table,
+    read_scoped_backup_rows, require_hash, require_positive_integer, require_string,
+    require_timestamp_ms,
 };
 use crate::repos::checkpoints::{
     AccessManifestCheckpointDecision, PrincipalPolicyCheckpointDecision, PrincipalPolicyPinRef,
@@ -27,12 +28,7 @@ pub struct MergedCheckpoints {
 
 /// The table that a restore writes: `rows` of this device, defined as `template` is.
 fn own_table(template: Option<&BackupTable>, rows: ScopeRowMap) -> Option<BackupTable> {
-    template.map(|template| BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: rows.into_rows(),
-    })
+    template.map(|template| finish_backup_table(template, rows.into_rows()))
 }
 
 const ACCESS_MANIFEST_TABLE: &str = "access_manifest_checkpoints";
@@ -93,27 +89,25 @@ pub fn merge_access_manifest_checkpoints(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
 ) -> Result<MergedCheckpoints, BackupError> {
-    let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
-        let Some(table) = table else {
-            return Ok(ScopeRowMap::default());
-        };
-        validate_backup_table_columns(
-            table,
-            ACCESS_MANIFEST_TABLE,
-            ACCESS_MANIFEST_LABEL,
-            ACCESS_MANIFEST_COLUMNS,
-        )?;
-        map_backup_rows_by_scope(
-            table,
-            ACCESS_MANIFEST_LABEL,
-            &["object_kind", "organization_id", "object_id"],
-            validate_access_manifest_row,
-        )
-    };
-
-    let own = read_rows(current)?;
+    let own = read_scoped_backup_rows(
+        current,
+        ACCESS_MANIFEST_TABLE,
+        ACCESS_MANIFEST_LABEL,
+        ACCESS_MANIFEST_COLUMNS,
+        &["object_kind", "organization_id", "object_id"],
+        validate_access_manifest_row,
+    )?;
     let mut from_file = Vec::new();
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    for (key, restored_row) in read_scoped_backup_rows(
+        restored,
+        ACCESS_MANIFEST_TABLE,
+        ACCESS_MANIFEST_LABEL,
+        ACCESS_MANIFEST_COLUMNS,
+        &["object_kind", "organization_id", "object_id"],
+        validate_access_manifest_row,
+    )?
+    .into_entries()
+    {
         let text = |column| require_string(&restored_row, column, ACCESS_MANIFEST_LABEL);
         let epoch = read_access_manifest_epoch(&restored_row)?;
         let hash = require_hash(&restored_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
@@ -210,27 +204,25 @@ pub fn merge_principal_policy_checkpoints(
     current: Option<&BackupTable>,
     restored: Option<&BackupTable>,
 ) -> Result<MergedCheckpoints, BackupError> {
-    let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
-        let Some(table) = table else {
-            return Ok(ScopeRowMap::default());
-        };
-        validate_backup_table_columns(
-            table,
-            PRINCIPAL_POLICY_TABLE,
-            PRINCIPAL_POLICY_LABEL,
-            PRINCIPAL_POLICY_COLUMNS,
-        )?;
-        map_backup_rows_by_scope(
-            table,
-            PRINCIPAL_POLICY_LABEL,
-            &["principal_type", "principal_id"],
-            validate_principal_policy_row,
-        )
-    };
-
-    let own = read_rows(current)?;
+    let own = read_scoped_backup_rows(
+        current,
+        PRINCIPAL_POLICY_TABLE,
+        PRINCIPAL_POLICY_LABEL,
+        PRINCIPAL_POLICY_COLUMNS,
+        &["principal_type", "principal_id"],
+        validate_principal_policy_row,
+    )?;
     let mut from_file = Vec::new();
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    for (key, restored_row) in read_scoped_backup_rows(
+        restored,
+        PRINCIPAL_POLICY_TABLE,
+        PRINCIPAL_POLICY_LABEL,
+        PRINCIPAL_POLICY_COLUMNS,
+        &["principal_type", "principal_id"],
+        validate_principal_policy_row,
+    )?
+    .into_entries()
+    {
         let restored_state = read_policy_state_ref(&restored_row)?;
         let known = own.get(&key).map(read_policy_state_ref).transpose()?;
         match decide_principal_policy_checkpoint_transition(known, restored_state) {

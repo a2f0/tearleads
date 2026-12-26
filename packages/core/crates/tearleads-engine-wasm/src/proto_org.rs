@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use tearleads_core::canonical::StringMap;
 
-use tearleads_client::repos::identity_pins::get_bound_user_id_for_signing_key;
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, get_bound_user_id_for_signing_key,
+};
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::intents::list_local_sync_notices;
 use tearleads_client::repos::org_ops::read_org_sync_pause_state;
@@ -107,6 +109,11 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         )
         .map_err(EngineProtoError::from_cmd_err)?;
         if let Some(sync) = self.state.sync.as_mut() {
+            if saved.provenance >= IdentityPinProvenance::Link
+                && let Some(exec) = sync.executor.as_mut()
+            {
+                exec.clear_superseded_observed_user(&saved.user_id, &saved.signing_key_fingerprint);
+            }
             // A served root waits for this pin.
             sync.engine.request_local_intents_replay();
         }

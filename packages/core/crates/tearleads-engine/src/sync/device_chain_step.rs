@@ -4,8 +4,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
-    UserDeviceChainCheckpoint, device_chain_scope, get_org_observed_identity_pin,
-    get_trusted_user_identity_pin, get_user_device_chain_checkpoint,
+    UserDeviceChainCheckpoint, device_chain_scope, get_user_device_chain_checkpoint,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
@@ -15,6 +14,7 @@ use super::device_chain::{
     SyncedUserDeviceChain, device_chain_page_path, finalize_device_chain_sync,
     parse_device_chain_page,
 };
+use super::executor_peer_warmup::lookup_stored_pin;
 use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 
 /// Trust scope of a resolved user root identity pin.
@@ -86,6 +86,7 @@ pub(crate) fn prepare_device_chain_sync<S: StoragePort + ?Sized>(
     })
 }
 
+#[inline(never)]
 fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -94,15 +95,8 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     root_signing_fp: &str,
     root_recovery_fp: &str,
 ) -> Result<PinScope, SyncError> {
-    let (pin, scope) = if let Some(pin) =
-        get_trusted_user_identity_pin(storage, api_origin, user_id)?
-    {
-        (pin, PinScope::Global)
-    } else if let Some(org_id) = organization_id.filter(|id| !id.is_empty())
-        && let Some(pin) = get_org_observed_identity_pin(storage, api_origin, org_id, user_id)?
-    {
-        (pin, PinScope::Org(org_id.to_owned()))
-    } else {
+    let Some((pin, scope)) = lookup_stored_pin(storage, api_origin, organization_id, user_id)?
+    else {
         return Err(SyncError::Protocol(format!(
             "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
         )));
@@ -245,7 +239,7 @@ impl DeviceChainSyncStep {
 pub(super) enum ChainSyncProgress {
     NeedHttp(HttpRequest),
     /// The server has no chain for the user, and this device has verified none.
-    NoChain,
+    NoChain(PinScope),
     Synced(Box<SyncedUserDeviceChain>),
 }
 
@@ -301,7 +295,17 @@ impl DeviceChainSyncStep {
     ) -> Result<ChainSyncProgress, SyncError> {
         let incoming = incoming.map(decode_step_json_response);
         if self.has_no_chain(incoming.as_ref())? {
-            return Ok(ChainSyncProgress::NoChain);
+            let sig_fp = hex_lower(&sha256_bytes(&self.target.root_signing_public_key));
+            let rec_fp = hex_lower(&sha256_bytes(&self.target.root_recovery_public_key));
+            let pin_scope = verify_root_identity_pin(
+                deps.storage,
+                deps.env.api_origin,
+                self.target.organization_id.as_deref(),
+                &self.target.user_id,
+                &sig_fp,
+                &rec_fp,
+            )?;
+            return Ok(ChainSyncProgress::NoChain(pin_scope));
         }
         let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
             VerifiedReadProgress::Get(path) => {
@@ -314,7 +318,7 @@ impl DeviceChainSyncStep {
         };
         if pages.links.is_empty() && self.target.starting_chain.is_none() {
             refuse_no_chain(&prep)?;
-            return Ok(ChainSyncProgress::NoChain);
+            return Ok(ChainSyncProgress::NoChain(prep.pin_scope));
         }
         let pin_scope = prep.pin_scope.clone();
         let verified = self.verify(

@@ -8,15 +8,15 @@ use std::fmt;
 #[path = "executor_peer_warmup_pins.rs"]
 mod pins;
 pub(crate) use pins::decode_pin_public_keys;
-use pins::{lookup_stored_pin, register_root_signer_keys, store_fetched_observed_pin};
-pub(super) use pins::{record_refusal, warm_pinned_root_signers_from_storage};
+pub(super) use pins::{lookup_stored_pin, record_refusal, warm_pinned_root_signers_from_storage};
+use pins::{register_root_signer_keys, store_fetched_observed_pin};
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::device_chain_step::{
-    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget, PinScope,
+    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep, DeviceChainTarget,
 };
 use super::executor::{DefaultSyncLaneExecutor, scoped_user_key};
 use super::held_people::HeldPeople;
@@ -31,18 +31,13 @@ use super::{SyncError, validate_path_segment};
 /// Maximum distinct collaborator user chains warmed during a single sync pass.
 const MAX_PEER_WARMUPS_PER_PASS: usize = 64;
 
-struct DeviceChainFetchState {
-    pin_scope: PinScope,
-    chain: DeviceChainSyncStep,
-}
-
 enum PeerWarmupPhase {
     NextUser,
     AwaitIdentity {
         organization_id: Option<String>,
         user_id: String,
     },
-    SyncDeviceChain(Box<DeviceChainFetchState>),
+    SyncDeviceChain(Box<DeviceChainSyncStep>),
     /// Reads the devices of an identity that is not stored yet.
     AwaitDevices(Box<(UnstoredIdentity, DeviceChainPager)>),
 }
@@ -207,14 +202,7 @@ impl PeerChainWarmupStep {
         )?;
         let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
         register_root_signer_keys(deps.exec, pin_scope.as_org(), &user_id, &root_sig)?;
-        self.phase = sync_device_chain(
-            deps.exec,
-            organization_id,
-            pin_scope,
-            user_id,
-            root_sig,
-            root_rec,
-        );
+        self.phase = sync_device_chain(deps.exec, organization_id, user_id, root_sig, root_rec);
         Ok(None)
     }
 
@@ -235,7 +223,7 @@ impl PeerChainWarmupStep {
                     if !attempted_users.insert(key) {
                         continue;
                     }
-                    if let Some((pin, pin_scope)) = lookup_stored_pin(
+                    if let Some((pin, _)) = lookup_stored_pin(
                         deps.storage,
                         deps.env.api_origin,
                         organization_id.as_deref(),
@@ -245,7 +233,6 @@ impl PeerChainWarmupStep {
                         self.phase = sync_device_chain(
                             deps.exec,
                             organization_id,
-                            pin_scope,
                             user_id,
                             root_sig,
                             root_rec,
@@ -328,37 +315,37 @@ impl PeerChainWarmupStep {
     fn step_known_devices<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut state: Box<DeviceChainFetchState>,
+        mut chain: Box<DeviceChainSyncStep>,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let named_key = {
-            let target = state.chain.target();
+            let target = chain.target();
             scoped_user_key(target.organization_id.as_deref(), &target.user_id)
         };
         let named = self.named_states.get(&named_key);
-        let read = state.chain.step_with_deps(deps, incoming);
+        let read = chain.step_with_deps(deps, incoming);
         match read.map_err(|err| match named {
             // An older answer is no refusal if another operation has read on meanwhile.
-            Some(_) => record_refusal(deps, &state.chain.target().user_id, err),
+            Some(_) => record_refusal(deps, &chain.target().user_id, err),
             // Whoever reads what they have signed records it.
-            None => of_devices(&state.chain.target().user_id, err),
+            None => of_devices(&chain.target().user_id, err),
         })? {
             ChainSyncProgress::NeedHttp(req) => {
-                self.phase = PeerWarmupPhase::SyncDeviceChain(state);
+                self.phase = PeerWarmupPhase::SyncDeviceChain(chain);
                 return Ok(Some(req));
             }
-            ChainSyncProgress::NoChain => {
-                let target = state.chain.target();
+            ChainSyncProgress::NoChain(fresh_scope) => {
+                let target = chain.target();
                 register_root_signer_keys(
                     deps.exec,
-                    state.pin_scope.as_org(),
+                    fresh_scope.as_org(),
                     &target.user_id,
                     &target.root_signing_public_key,
                 )?;
             }
             ChainSyncProgress::Synced(_) => {}
         }
-        let target = state.chain.target();
+        let target = chain.target();
         let user_id = &target.user_id;
         if let Some(named) = named
             && *user_id != deps.exec.author().signer_user_id
@@ -414,7 +401,6 @@ impl PeerChainWarmupStep {
 fn sync_device_chain(
     exec: &DefaultSyncLaneExecutor,
     organization_id: Option<String>,
-    pin_scope: PinScope,
     user_id: String,
     root_signing_pk: Vec<u8>,
     root_recovery_pk: Vec<u8>,
@@ -429,5 +415,5 @@ fn sync_device_chain(
         root_recovery_public_key: root_recovery_pk,
         starting_chain,
     });
-    PeerWarmupPhase::SyncDeviceChain(Box::new(DeviceChainFetchState { pin_scope, chain }))
+    PeerWarmupPhase::SyncDeviceChain(Box::new(chain))
 }

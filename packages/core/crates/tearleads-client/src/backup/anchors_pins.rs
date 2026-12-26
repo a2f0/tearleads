@@ -5,9 +5,9 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::BackupError;
 use super::table::{
-    BackupRow, BackupSqlValue, BackupTable, ScopeRowMap, map_backup_rows_by_scope,
-    project_backup_row, require_hash, require_positive_integer, require_string,
-    require_timestamp_ms, validate_backup_table_columns,
+    BackupRow, BackupSqlValue, BackupTable, finish_backup_table, project_backup_row,
+    read_scoped_backup_rows, require_hash, require_positive_integer, require_string,
+    require_timestamp_ms,
 };
 
 const IDENTITY_PIN_TABLE: &str = "trusted_user_identity_pins";
@@ -119,16 +119,6 @@ fn validate_org_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
     validate_identity_pin_fields(row, ORG_IDENTITY_PIN_LABEL)
 }
 
-#[inline(never)]
-fn finish_backup_table(template: &BackupTable, rows: Vec<BackupRow>) -> BackupTable {
-    BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows,
-    }
-}
-
 fn validate_founder_row(row: &BackupRow) -> Result<(), BackupError> {
     for &col in FOUNDER_COLUMNS {
         let _ = require_string(row, col, FOUNDER_LABEL)?;
@@ -142,22 +132,6 @@ fn validate_retirement_row(row: &BackupRow) -> Result<(), BackupError> {
     }
     let _ = require_hash(row, "policy_state_hash", RETIREMENT_LABEL)?;
     Ok(())
-}
-
-#[inline(never)]
-fn read_scoped_pin_rows(
-    table: Option<&BackupTable>,
-    table_name: &str,
-    label: &str,
-    columns: &[&str],
-    key_columns: &[&str],
-    validate: fn(&BackupRow) -> Result<(), BackupError>,
-) -> Result<ScopeRowMap, BackupError> {
-    let Some(table) = table else {
-        return Ok(ScopeRowMap::default());
-    };
-    validate_backup_table_columns(table, table_name, label, columns)?;
-    map_backup_rows_by_scope(table, label, key_columns, validate)
 }
 
 #[inline(never)]
@@ -214,7 +188,7 @@ pub fn merge_trusted_identity_pins(
         return Ok(None);
     };
     let read_rows = |table| {
-        read_scoped_pin_rows(
+        read_scoped_backup_rows(
             table,
             IDENTITY_PIN_TABLE,
             IDENTITY_PIN_LABEL,
@@ -351,7 +325,7 @@ pub fn merge_organization_observed_identity_pins(
         return Ok(None);
     };
     let read_rows = |table| {
-        read_scoped_pin_rows(
+        read_scoped_backup_rows(
             table,
             ORG_IDENTITY_PIN_TABLE,
             ORG_IDENTITY_PIN_LABEL,
@@ -416,7 +390,7 @@ pub fn merge_organization_founders(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let mut rows = read_scoped_pin_rows(
+    let mut rows = read_scoped_backup_rows(
         current,
         FOUNDER_TABLE,
         FOUNDER_LABEL,
@@ -424,7 +398,7 @@ pub fn merge_organization_founders(
         &["organization_id"],
         validate_founder_row,
     )?;
-    for (key, restored_row) in read_scoped_pin_rows(
+    for (key, restored_row) in read_scoped_backup_rows(
         restored,
         FOUNDER_TABLE,
         FOUNDER_LABEL,
@@ -465,7 +439,7 @@ pub fn merge_principal_grant_retirements(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let mut rows = read_scoped_pin_rows(
+    let mut rows = read_scoped_backup_rows(
         current,
         RETIREMENT_TABLE,
         RETIREMENT_LABEL,
@@ -473,7 +447,7 @@ pub fn merge_principal_grant_retirements(
         &["organization_id", "container_id"],
         validate_retirement_row,
     )?;
-    for (key, restored_row) in read_scoped_pin_rows(
+    for (key, restored_row) in read_scoped_backup_rows(
         restored,
         RETIREMENT_TABLE,
         RETIREMENT_LABEL,

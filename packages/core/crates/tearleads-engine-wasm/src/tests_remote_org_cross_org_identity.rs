@@ -226,3 +226,109 @@ fn checked_identity_link_replaces_legacy_global_observed_false_bob() {
     let commit = installs.change_group();
     assert_eq!(members(&commit, "groupPolicy"), [BOB_ID, USER_ID]);
 }
+
+/// Calling `EngineOrgService/SetIdentityAccountBinding` with `Link` provenance
+/// must also evict superseded org-scoped observed signers from the live sync
+/// executor, matching `importVerifiedUser`.
+#[test]
+fn set_identity_account_binding_link_evicts_live_executor_org_signer() {
+    use tearleads_client::repos::org_identity_pins::upsert_org_observed_identity_pin;
+    use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
+    use tearleads_proto::Message as _;
+    use tearleads_proto::engine::v1::{
+        IdentityPinProvenance as ProtoPinProvenance, SetIdentityAccountBindingRequest,
+    };
+    use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
+
+    const PEER_ID: &str = "55555555-5555-4555-8555-555555555555";
+    let mut groups = Groups::new();
+    let fake = false_bob();
+    let fake_fp = fake.signing_fp.clone();
+    let real = gen_keys(0x73);
+
+    let obs_pin = TrustedUserIdentityPin {
+        identity_trust_domain: API.to_owned(),
+        user_id: PEER_ID.to_owned(),
+        format_version: 1,
+        signing_suite: "ML-DSA-87".to_owned(),
+        signing_public_key: encode_canonical_base64(&fake.verify_key),
+        signing_key_fingerprint: fake_fp.clone(),
+        encapsulation_suite: "ML-KEM-1024".to_owned(),
+        encapsulation_public_key: encode_canonical_base64(&fake.encap_key),
+        encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fake.encap_key)),
+        first_seen_at: "2026-04-07T00:01:00.000Z".to_owned(),
+        provenance: IdentityPinProvenance::Observed,
+    };
+    upsert_org_observed_identity_pin(&mut HostStoragePort::new(&groups.host), EVES_ORG, &obs_pin)
+        .unwrap();
+
+    // Seed Fake Peer's root signer into the live executor's EVES_ORG scope.
+    let exec = groups
+        .state
+        .sync
+        .as_mut()
+        .and_then(|s| s.executor.as_mut())
+        .expect("live sync executor");
+    exec.register_org_trusted_signer_key(
+        EVES_ORG,
+        WriterKeyIdentity {
+            writer_user_id: PEER_ID.to_owned(),
+            writer_device_id: "root".to_owned(),
+            writer_key_fingerprint: fake_fp.clone(),
+        },
+        fake.verify_key,
+    )
+    .unwrap();
+    assert!(
+        exec.signers_for_org(Some(EVES_ORG))
+            .iter()
+            .any(|(id, _)| id.writer_user_id == PEER_ID && id.writer_key_fingerprint == fake_fp)
+    );
+
+    let req = SetIdentityAccountBindingRequest {
+        identity_trust_domain: API.to_owned(),
+        user_id: PEER_ID.to_owned(),
+        signing_public_key: real.verify_key,
+        encapsulation_public_key: real.encap_key,
+        provenance: ProtoPinProvenance::Link.into(),
+        first_seen_at: None,
+    };
+    let rpc = RpcRequest {
+        method: "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding".to_owned(),
+        payload: req.encode_to_vec(),
+    };
+    let raw = crate::proto_dispatch::dispatch_engine_proto_with_state(
+        &groups.host,
+        &mut groups.state,
+        &rpc.encode_to_vec(),
+    );
+    let resp = RpcResponse::decode(raw.as_slice()).unwrap();
+    assert!(
+        matches!(resp.result, Some(rpc_response::Result::Payload(_))),
+        "expected SetIdentityAccountBinding success, got {resp:?}"
+    );
+
+    let exec = groups
+        .state
+        .sync
+        .as_ref()
+        .and_then(|s| s.executor.as_ref())
+        .expect("live sync executor");
+    assert!(
+        !exec
+            .signers_for_org(Some(EVES_ORG))
+            .iter()
+            .any(|(id, _)| id.writer_user_id == PEER_ID && id.writer_key_fingerprint == fake_fp),
+        "SetIdentityAccountBinding(Link) must evict superseded org-observed signer from live executor"
+    );
+    assert_eq!(
+        get_org_observed_identity_pin(
+            &mut HostStoragePort::new(&groups.host),
+            API,
+            EVES_ORG,
+            PEER_ID,
+        )
+        .unwrap(),
+        None
+    );
+}

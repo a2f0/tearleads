@@ -64,10 +64,17 @@ violating `ProvenanceOnlyRises`.
 covers the same rules in the Rust repository layer. Different trust domains
 remain independent.
 
-This models transactional persistence as atomic. It does not prove SQL locking,
-cryptographic fingerprint validation, first-contact identity authenticity, or
-disk integrity. Runtime tests cover concurrent adapters, session recreation,
-incident reporting, and rejection before authentication publication.
+This models transactional persistence as atomic for global
+`trusted_user_identity_pins` (without an organization dimension). It does not
+model per-organization `organization_observed_identity_pins` isolation, which
+is enforced separately in
+[`org_identity_pins.rs`](../../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs)
+and
+[`executor_org_trust.rs`](../../../packages/core/crates/tearleads-engine/src/sync/executor_org_trust.rs),
+nor SQL locking, cryptographic fingerprint validation, first-contact identity
+authenticity, or disk integrity. Runtime tests cover concurrent adapters,
+session recreation, incident reporting, and rejection before authentication
+publication.
 
 `Login` and `Resolve` are the only actions that write pins. Registration and
 backup restore also write them and are not modeled; each is held to the same

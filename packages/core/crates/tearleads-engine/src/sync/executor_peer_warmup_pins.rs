@@ -25,7 +25,7 @@ use crate::sync::vouched_users::of_devices;
 /// Resolves an already-stored pin for `(api_origin, organization_id, user_id)`
 /// alongside its [`PinScope`].
 #[inline(never)]
-pub(super) fn lookup_stored_pin<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn lookup_stored_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     organization_id: Option<&str>,

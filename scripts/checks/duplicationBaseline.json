@@ -144,7 +144,7 @@
     "packages/core/crates/tearleads-cli/src": 1857,
     "packages/core/crates/tearleads-cli/src/keepass": 158,
     "packages/core/crates/tearleads-client/src": 118,
-    "packages/core/crates/tearleads-client/src/backup": 251,
+    "packages/core/crates/tearleads-client/src/backup": 248,
     "packages/core/crates/tearleads-client/src/handlers": 436,
     "packages/core/crates/tearleads-client/src/projectors": 173,
     "packages/core/crates/tearleads-client/src/repos": 2891,
