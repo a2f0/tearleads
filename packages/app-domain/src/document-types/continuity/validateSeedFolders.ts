@@ -150,12 +150,15 @@ function validFiles(
   });
 }
 
+const MAX_FOLDER_ICON_ID_LENGTH = 96;
+const THEME_ICON_ID_PATTERN = /^theme:[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
 export function validFolderIcon(icon: unknown): boolean {
   return (
     icon === undefined ||
     (typeof icon === "string" &&
-      icon.startsWith("theme:") &&
-      icon.length > "theme:".length)
+      icon.length <= MAX_FOLDER_ICON_ID_LENGTH &&
+      THEME_ICON_ID_PATTERN.test(icon))
   );
 }
 

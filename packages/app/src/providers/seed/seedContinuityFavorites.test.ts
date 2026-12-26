@@ -88,6 +88,33 @@ describe("seedContinuityFavorites", () => {
     expect(repeat).toEqual(targets);
   });
 
+  test("matches Rust seed_local_id and seed_folder_id golden vectors bit-for-bit", async () => {
+    const goldenKey = Uint8Array.from({ length: 32 }, (_, idx) => idx + 1);
+    const targets = await collectContinuityFavoriteTargets({
+      datasetSha256: "sha-abc",
+      rootId: "root-1",
+      signingPrivateKey: goldenKey,
+      spec: {
+        files: [],
+        folders: [{ favorite: true, name: "Family", notes: [] }],
+        identitySeedPhrase: "test phrase",
+        notes: [{ favorite: true, text: "Golden note" }],
+        schemaVersion: 9,
+      },
+    });
+    expect(targets).toEqual([
+      {
+        kind: "document",
+        localId:
+          "619c59f26d6858e31c4d98bc57604e8093b1ad92c6e13fb66bd0f2c178f02085",
+      },
+      {
+        containerId: "855088de-9962-4f31-a472-354cc7c2c88e",
+        kind: "container",
+      },
+    ]);
+  });
+
   test("merges into local favorites idempotently without clobbering existing user pins", async () => {
     const storageKey = getFavoritesStorageKey(SIGNING_FP);
     saveLocalFavorites(storageKey, [

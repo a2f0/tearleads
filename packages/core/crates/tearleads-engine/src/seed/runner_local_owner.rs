@@ -22,6 +22,7 @@ use crate::crdt::{
     encode_base64, encode_version_vector, export_full_history_snapshot, export_updates_since,
     get_import_blob_metadata,
 };
+use crate::editing::resolve_export_base_version;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::attachments::seed_file_key;
 use crate::sync::document_write::random_uuid_v4;
@@ -199,7 +200,15 @@ where
     let slots_before = collect_attachment_slot_ids(&recon.doc);
     let (held_slots, detached_slots) = collect_projection_slot_sets(storage, local_id)?;
 
-    let before_vv = encode_version_vector(&recon.doc);
+    // When merging into an unsynced contact (`document_id: None`, e.g. created
+    // with `defer_initial_update = true` before Contacts syncs), export from the
+    // stored `pending_base_version` so held birth edits (`document_kind`,
+    // `isSelf`) are included in the queued update instead of being stranded.
+    let export_base_vv = if existing.document_id.is_none() {
+        resolve_export_base_version(existing, &recon.doc)?
+    } else {
+        encode_version_vector(&recon.doc)
+    };
     if !tag_matches {
         apply_owner_merge_to_loro_doc(
             &recon.doc,
@@ -228,10 +237,10 @@ where
         &eligible_slots,
         timestamp_iso,
     )?;
-    let queued_row = if before_vv == end_vv {
+    let queued_row = if export_base_vv == end_vv {
         None
     } else {
-        let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))?;
+        let delta_bytes = export_updates_since(&recon.doc, Some(&export_base_vv))?;
         let update_id = random_uuid_v4(&mut rng)?;
         build_queued_owner_delta(&delta_bytes, update_id, local_id, timestamp_iso)?
     };

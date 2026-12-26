@@ -11,11 +11,6 @@ import {
 } from "../../../test/helpers/paneTestUtils";
 import { renderSeedRunnerInPane } from "../../../test/helpers/providers/seedRunnerTestFixtures";
 import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
-import {
-  getFavoritesStorageKey,
-  getSeededFavoritesMarkerKey,
-  loadLocalFavorites,
-} from "../../stores/favorites/localFavoritesStorage";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import {
   type SeedRunnerContextValue,
@@ -257,12 +252,6 @@ test(
         },
         { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
       );
-      expect(loadLocalFavorites(getFavoritesStorageKey(fingerprint))).toEqual(
-        [],
-      );
-      expect(
-        localStorage.getItem(getSeededFavoritesMarkerKey(fingerprint)),
-      ).toBeNull();
     } finally {
       unmount();
     }

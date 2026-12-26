@@ -293,8 +293,10 @@ pub(super) fn valid_seed_file(val: &OrderedJson) -> bool {
 
 pub(super) fn valid_folder_icon(val: Option<&OrderedJson>) -> bool {
     val.is_none_or(|v| {
-        v.as_str()
-            .is_some_and(|s| s.starts_with("theme:") && s.len() > "theme:".len())
+        v.as_str().is_some_and(|s| {
+            s.starts_with("theme:")
+                && crate::editing::normalize_icon_id(Some(s)).as_deref() == Some(s)
+        })
     })
 }
 

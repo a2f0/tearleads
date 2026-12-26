@@ -17,17 +17,19 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::{
-    initialize_document_kind, list_document_attachments, read_raw_structured_fields,
-    write_structured_fields,
+    initialize_document_kind, list_document_attachments, read_document_kind,
+    read_raw_structured_fields, write_structured_fields,
 };
 use crate::crdt::{
-    create_document_with_peer_id, empty_version_vector, encode_base64, encode_version_vector,
-    export_full_history_snapshot,
+    create_document_with_peer_id, decode_base64, empty_version_vector, encode_base64,
+    encode_version_vector, export_full_history_snapshot,
 };
-use crate::editing::CONTAINER_METADATA_APP_KIND;
+use crate::editing::{
+    CONTAINER_METADATA_APP_KIND, DocumentSessionManager, OpenDocumentSessionOptions,
+};
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_system_container_id};
 use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
@@ -50,6 +52,19 @@ fn seed_input<'a>(
         owner_self_contact_local_id: self_local,
         owner_encapsulation_public_key_b64: None,
         runtime_peer_seed: Some(peer_seed),
+    }
+}
+
+fn verify_input<'a>(key: &'a [u8; 32], self_local: Option<&'a str>) -> VerifySeedLocalInput<'a> {
+    VerifySeedLocalInput {
+        root_id: "root-1",
+        writer_user_id: "user-maya",
+        signing_private_key: key,
+        epoch1_user_encryption_secret_key: None,
+        verify_folders_reference_date: Some("2026-04-01"),
+        expect_member_additions: false,
+        owner_self_contact_local_id: self_local,
+        owner_encapsulation_public_key_b64: None,
     }
 }
 
@@ -211,16 +226,7 @@ fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
         &mut db,
         &mut blobs,
         &mut source,
-        &VerifySeedLocalInput {
-            root_id: "root-1",
-            writer_user_id: "user-maya",
-            signing_private_key: &key,
-            epoch1_user_encryption_secret_key: None,
-            verify_folders_reference_date: Some("2026-04-01"),
-            expect_member_additions: false,
-            owner_self_contact_local_id: Some(self_local),
-            owner_encapsulation_public_key_b64: None,
-        },
+        &verify_input(&key, Some(self_local)),
     )
     .unwrap();
 }
@@ -273,16 +279,7 @@ fn local_seed_skips_undownloaded_remote_owner_self_contact() {
         &mut db,
         &mut blobs,
         &mut source,
-        &VerifySeedLocalInput {
-            root_id: "root-1",
-            writer_user_id: "user-maya",
-            signing_private_key: &key,
-            epoch1_user_encryption_secret_key: None,
-            verify_folders_reference_date: Some("2026-04-01"),
-            expect_member_additions: false,
-            owner_self_contact_local_id: Some(self_local),
-            owner_encapsulation_public_key_b64: None,
-        },
+        &verify_input(&key, Some(self_local)),
     )
     .unwrap();
 }
@@ -340,6 +337,71 @@ fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
     assert_eq!(
         read_raw_structured_fields(&recon.doc).get("name"),
         Some(&RawFieldValue::String("Reyes-Okafor Household".to_owned()))
+    );
+}
+
+#[test]
+fn local_seed_merges_deferred_birth_you_contact_without_stranding_initial_edits() {
+    let dir = TempTestDir::new("seed-v9-deferred-birth-you");
+    let mut db = open_chacha_db(&dir, "deferred-birth-you.db", 95);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [55_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+
+    // Create unsynced `"You"` self-contact exactly as systemBootstrapRun /
+    // contactStoreInitialization does before Contacts syncs (`defer_initial_update = true`).
+    let self_local = "self_contact_v1_deferredbirth";
+    let mut mgr = DocumentSessionManager::new();
+    let mut rng = TestRng(95);
+    let mut opts =
+        OpenDocumentSessionOptions::new(self_local.to_owned(), 95, "2026-04-01T00:00:00.000Z");
+    opts.document_kind = "contact".to_owned();
+    opts.container_id = Some(contacts_id.clone());
+    opts.organization_id = Some("org-1".to_owned());
+    opts.create_if_missing = true;
+    opts.defer_initial_update = true;
+    opts.initial_fields
+        .insert("firstName".to_owned(), "You".to_owned());
+    opts.initial_fields
+        .insert("isSelf".to_owned(), "1".to_owned());
+    let _ = mgr.open_session(&mut db, &mut rng, &opts).unwrap();
+    assert_eq!(
+        list_queued_history_updates(&mut db, "documents", self_local)
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let mut source = build_v9_showcase_source();
+    let input = seed_input(&key, Some(self_local), "device-deferred-birth");
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut source, &input).unwrap();
+
+    // Replay ONLY the queued updates onto an empty LoroDoc (as a remote peer
+    // downloading from `POST /documents` does). Without exporting from the stored
+    // `pending_base_version`, the held birth (`document_kind`, `isSelf`) is stranded.
+    let queued = list_queued_history_updates(&mut db, "documents", self_local).unwrap();
+    assert_ne!(queued.len(), 0);
+    let replayed = loro::LoroDoc::new();
+    for row in &queued {
+        let bytes = decode_base64(&row.update_data).unwrap();
+        let _ = replayed.import(&bytes).unwrap();
+    }
+    assert_eq!(read_document_kind(&replayed), "contact");
+    let fields = read_raw_structured_fields(&replayed);
+    assert_eq!(
+        fields.get("isSelf"),
+        Some(&RawFieldValue::String("1".to_owned()))
+    );
+    assert_eq!(
+        fields.get("firstName"),
+        Some(&RawFieldValue::String("Maya".to_owned()))
+    );
+    assert_eq!(
+        fields.get("lastName"),
+        Some(&RawFieldValue::String("Reyes".to_owned()))
     );
 }
 
