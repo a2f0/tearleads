@@ -209,13 +209,8 @@ mod tests {
             (409, "container_path_too_deep", false),
             (403, "container_mutation_state_stale", false),
         ] {
-            let refusal = SyncError::HttpStatus {
-                status,
-                code: Some(code.to_owned()),
-                message: String::new(),
-                retry_after_ms: None,
-                body: None,
-            };
+            let refusal =
+                SyncError::http_status(status, Some(code.to_owned()), String::new(), None, None);
             assert_eq!(is_overtaken(&refusal), starts_over, "{status} {code}");
         }
     }

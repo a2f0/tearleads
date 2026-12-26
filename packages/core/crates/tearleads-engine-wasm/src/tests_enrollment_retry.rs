@@ -127,12 +127,14 @@ fn transition_covers_interrupted_retry_now_ended_handed_to_and_ignored_events() 
 
 #[test]
 fn retryable_enrollment_error_predicate_fails_closed() {
-    let http = |status: u16, code: Option<&str>| SyncError::HttpStatus {
-        status,
-        code: code.map(str::to_owned),
-        message: "err".to_owned(),
-        body: None,
-        retry_after_ms: None,
+    let http = |status: u16, code: Option<&str>| {
+        SyncError::http_status(
+            status,
+            code.map(str::to_owned),
+            "err".to_owned(),
+            None,
+            None,
+        )
     };
     for yes in [
         SyncError::Port(PortError::Network("offline".to_owned())),
@@ -157,25 +159,17 @@ fn retryable_enrollment_error_predicate_fails_closed() {
         http(422, None),
         http(429, Some("two_factor_rate_limited")),
         SyncError::AccountSuspended("suspended".to_owned()),
-        SyncError::TwoFactorRequired {
-            code: "two_factor_required".to_owned(),
-            message: "2fa".to_owned(),
-            retry_after_ms: None,
-        },
-        SyncError::Repo(RepoError::RollbackDetected {
-            scope: "dev".to_owned(),
-            stored_version: 2,
-            candidate_version: 1,
-        }),
-        SyncError::Repo(RepoError::EquivocationDetected {
-            scope: "dev".to_owned(),
-            detail: "eq".to_owned(),
-        }),
-        SyncError::Repo(RepoError::OwnershipMismatch {
-            scope: "dev".to_owned(),
-            expected_org: "o1".to_owned(),
-            actual_org: "o2".to_owned(),
-        }),
+        SyncError::two_factor_required("two_factor_required".to_owned(), "2fa".to_owned(), None),
+        SyncError::Repo(RepoError::rollback_detected("dev".to_owned(), 2, 1)),
+        SyncError::Repo(RepoError::equivocation_detected(
+            "dev".to_owned(),
+            "eq".to_owned(),
+        )),
+        SyncError::Repo(RepoError::ownership_mismatch(
+            "dev".to_owned(),
+            "o1".to_owned(),
+            "o2".to_owned(),
+        )),
         SyncError::Protocol("bad payload".to_owned()),
     ] {
         assert!(!is_retryable_enrollment_error(&no), "{no}");

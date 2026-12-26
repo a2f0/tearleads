@@ -59,7 +59,7 @@ pub(crate) fn fetch_organization_memberships<H: HttpPort + ?Sized, K: ClockPort 
 ) -> Result<Vec<OrganizationMembership>, CliError> {
     let body = match client.get_json("/organization-memberships", true) {
         Ok(val) => val,
-        Err(SyncError::HttpStatus { status: 404, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => {
             client.get_json("/organizations", true)?
         }
         Err(err) => return Err(err.into()),
@@ -458,9 +458,10 @@ where
         },
     ) {
         Ok(outcome) => Ok(Some(outcome)),
-        Err(PolicySyncStepError::PolicyFetch(SyncError::HttpStatus { status: 404, .. }))
-            if get_current_principal_policy_bundle(storage, principal_type, principal_id)?
-                .is_none() =>
+        Err(PolicySyncStepError::PolicyFetch(SyncError::HttpStatus(http)))
+            if http.status == 404
+                && get_current_principal_policy_bundle(storage, principal_type, principal_id)?
+                    .is_none() =>
         {
             Ok(None)
         }

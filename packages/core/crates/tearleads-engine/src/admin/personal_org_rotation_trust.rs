@@ -159,8 +159,8 @@ impl ResolvedRotationTrust {
 /// others.
 fn unless_about_root_keys(err: SyncError) -> SyncError {
     match err {
-        SyncError::Repo(RepoError::EquivocationDetected { ref scope, .. })
-            if !is_device_chain_scope(scope) =>
+        SyncError::Repo(RepoError::EquivocationDetected(ref eq))
+            if !is_device_chain_scope(&eq.scope) =>
         {
             SyncError::Protocol(err.to_string())
         }

@@ -109,12 +109,13 @@ pub fn list_intent_link_targets<S: StoragePort + ?Sized>(
         for row in &res.rows {
             let intent_id = req_text(row, table, "intent_id")?;
             let raw_op = req_text(row, table, "operation")?;
-            let operation =
-                IntentLinkOperation::parse(&raw_op).ok_or_else(|| RepoError::CorruptRow {
+            let operation = IntentLinkOperation::parse(&raw_op).ok_or_else(|| {
+                RepoError::corrupt_row(
                     table,
-                    column: "operation",
-                    detail: format!("unknown intent link operation {raw_op}"),
-                })?;
+                    "operation",
+                    format!("unknown intent link operation {raw_op}"),
+                )
+            })?;
             let container_id = req_text(row, table, "container_id")?;
             if let Some(list) = grouped.get_or_insert_with(&intent_id, Vec::new) {
                 list.push(DocumentIntentLinkTarget {

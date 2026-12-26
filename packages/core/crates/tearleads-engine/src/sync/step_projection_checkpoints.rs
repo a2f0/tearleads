@@ -32,11 +32,11 @@ pub(super) mod lineage;
 
 pub(super) fn map_checkpoint_err(err: RepoError) -> SyncError {
     match err {
-        RepoError::RollbackDetected { .. } => SyncError::Keying(KeyingRefusal::verification(
+        RepoError::RollbackDetected(_) => SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::Rollback,
             "access manifest is older than the local checkpoint",
         )),
-        RepoError::EquivocationDetected { .. } => SyncError::Keying(KeyingRefusal::verification(
+        RepoError::EquivocationDetected(_) => SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::Equivocation,
             "access manifest conflicts with the local checkpoint",
         )),
@@ -410,7 +410,7 @@ pub fn keying_incident_code(err: &SyncError) -> Option<&'static str> {
             KeyingRefusalKind::Verification(code) => Some(code.as_str()),
             _ => Some("invalid_shape"),
         },
-        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => {
+        SyncError::Repo(RepoError::FalseGroupPolicy(_)) => {
             Some(KeyingVerificationCode::Unauthorized.as_str())
         }
         _ => None,

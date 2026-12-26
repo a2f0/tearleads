@@ -196,7 +196,7 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
     let resp =
         match send_unauthenticated_json(api_origin, http, HttpMethod::Get, &path, &headers, None) {
             Ok(resp) => resp,
-            Err(SyncError::HttpStatus { status: 404, .. }) => {
+            Err(SyncError::HttpStatus(http)) if http.status == 404 => {
                 session.state =
                     transition_initiator_pairing(&session.state, InitiatorPairingEvent::Expire)?;
                 return Ok(DevicePairingPollOutcome::Expired);
@@ -484,7 +484,7 @@ pub fn cancel_device_pairing<H: HttpPort + ?Sized>(
             session.state = next_state;
             Ok(cancelled)
         }
-        Err(SyncError::HttpStatus { status: 404, .. }) => {
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => {
             session.state = next_state;
             Ok(false)
         }

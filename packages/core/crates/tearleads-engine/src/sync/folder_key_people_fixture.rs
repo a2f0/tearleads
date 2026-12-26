@@ -208,7 +208,7 @@ impl Shared {
                         // The server keeps the file, and its answer lacks this.
                         Err(SyncError::Protocol(why)) if why.contains("bind ack missing") => Ok(()),
                         // It takes no file a second time.
-                        Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
+                        Err(SyncError::HttpStatus(http)) if http.status == 500 => Ok(()),
                         other => other,
                     },
                     (Write::Edit, _) => {
@@ -219,7 +219,7 @@ impl Shared {
                     }
                     _ => match create_the_note(l, SUB) {
                         // The server keeps every new note, and answers with an error.
-                        Err(SyncError::HttpStatus { status: 500, .. }) => Ok(()),
+                        Err(SyncError::HttpStatus(http)) if http.status == 500 => Ok(()),
                         other => other,
                     },
                 }

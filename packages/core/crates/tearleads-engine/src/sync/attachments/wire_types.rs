@@ -242,35 +242,20 @@ pub struct BlobDownloadDescriptorWire {
 /// `409 multipart_blob_stage_expired` (`multipartStageFailures.ts`).
 #[must_use]
 pub fn is_multipart_stage_replaceable(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus { status: 404, code: Some(code), .. }
-            if code == "multipart_blob_stage_not_found"
-    ) || matches!(
-        err,
-        SyncError::HttpStatus { status: 409, code: Some(code), .. }
-            if code == "multipart_blob_stage_expired"
-    )
+    err.is_not_found_with_code("multipart_blob_stage_not_found")
+        || err.is_conflict_with_code("multipart_blob_stage_expired")
 }
 
 /// Returns `true` for `409 attachment_access_state_stale`.
 #[must_use]
 pub fn is_attachment_access_state_stale(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus { status: 409, code: Some(code), .. }
-            if code == "attachment_access_state_stale"
-    )
+    err.is_conflict_with_code("attachment_access_state_stale")
 }
 
 /// Returns `true` for `409 attachment_document_changed`.
 #[must_use]
 pub fn is_attachment_document_changed(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus { status: 409, code: Some(code), .. }
-            if code == "attachment_document_changed"
-    )
+    err.is_conflict_with_code("attachment_document_changed")
 }
 
 /// Returns `true` when a carried bind refusal is a client-side `400`/`403`/`404`/`409`
@@ -281,9 +266,6 @@ pub fn is_refused_carried_bind(err: &SyncError) -> bool {
         && !is_attachment_document_changed(err)
         && matches!(
             err,
-            SyncError::HttpStatus {
-                status: 400 | 403 | 404 | 409,
-                ..
-            }
+            SyncError::HttpStatus(http) if matches!(http.status, 400 | 403 | 404 | 409)
         )
 }

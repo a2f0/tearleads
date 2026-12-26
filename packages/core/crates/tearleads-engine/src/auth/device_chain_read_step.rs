@@ -53,20 +53,20 @@ impl std::fmt::Debug for DeviceChainReadStep {
 /// showed a second history of them, or none although this device has verified one. The read
 /// itself reports that as a storage error.
 pub(super) fn false_history_of(user_id: &str, err: &SyncError) -> Option<SyncError> {
-    match err {
-        SyncError::Repo(
-            shown @ (RepoError::EquivocationDetected { scope, .. }
-            | RepoError::RollbackDetected {
-                scope,
-                candidate_version: 0,
-                ..
-            }),
-        ) if is_device_chain_scope(scope) => {
-            let refusal = as_contradiction(shown.clone().into());
-            Some(of_devices(user_id, refusal))
+    let scope = match err {
+        SyncError::Repo(RepoError::EquivocationDetected(eq)) => Some(eq.scope.as_str()),
+        SyncError::Repo(RepoError::RollbackDetected(rb)) if rb.candidate_version == 0 => {
+            Some(rb.scope.as_str())
         }
         _ => None,
+    };
+    if let (Some(scope), SyncError::Repo(shown)) = (scope, err)
+        && is_device_chain_scope(scope)
+    {
+        let refusal = as_contradiction(shown.clone().into());
+        return Some(of_devices(user_id, refusal));
     }
+    None
 }
 
 impl DeviceChainReadStep {
@@ -115,11 +115,11 @@ impl DeviceChainReadStep {
 
     /// The error if the server shows no devices, although this device has verified some.
     fn withheld(&self, api_origin: &str, verified: &UserDeviceChainCheckpoint) -> SyncError {
-        SyncError::Repo(RepoError::RollbackDetected {
-            scope: device_chain_scope(api_origin, &self.user_id),
-            stored_version: verified.version,
-            candidate_version: 0,
-        })
+        SyncError::Repo(RepoError::rollback_detected(
+            device_chain_scope(api_origin, &self.user_id),
+            verified.version,
+            0,
+        ))
     }
 
     fn load_checkpoint<S: StoragePort + ?Sized>(
@@ -246,7 +246,8 @@ impl VerifiedReadStep for DeviceChainReadStep {
             let checkpoint = self.load_checkpoint(storage, api_origin)?;
             return Ok(VerifiedReadProgress::Get(self.begin(checkpoint)));
         };
-        if let Some(Err(SyncError::HttpStatus { status: 404, .. })) = incoming
+        if let Some(Err(SyncError::HttpStatus(ref http))) = incoming
+            && http.status == 404
             && let Some(verified) = &checkpoint
             && pager.is_at_first_page()
         {

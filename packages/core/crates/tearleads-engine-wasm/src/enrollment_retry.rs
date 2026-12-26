@@ -308,13 +308,15 @@ impl WasmSyncRuntime {
             // session via `POST /auth/logout` without re-enrolling the removed install.
             Ok(_) => {}
         }
-        let spec = AuthWorkflowSpec::EnrollDevice {
-            user_id: enrollment.user_id.clone(),
-            root_keys: enrollment.root_keys.clone(),
-            label: None,
-            descriptor: enrollment.descriptor.clone(),
-            from_retry: true,
-        };
+        let spec = AuthWorkflowSpec::EnrollDevice(Box::new(
+            crate::commands_remote_auth_parse::EnrollDeviceSpec {
+                user_id: enrollment.user_id.clone(),
+                root_keys: enrollment.root_keys.clone(),
+                label: None,
+                descriptor: enrollment.descriptor.clone(),
+                from_retry: true,
+            },
+        ));
         let policy = spec.operation().policy();
         // A refusal holds other work back for a moment, so that this gets its turn.
         if self.admit_foreground(policy, None, false, now_ms).is_err() {

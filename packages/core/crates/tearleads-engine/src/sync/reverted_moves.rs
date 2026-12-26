@@ -32,16 +32,14 @@ pub(super) fn structural_move_refusal_code(err: &SyncError) -> Option<&str> {
         SyncError::ContainerPathTooDeep => Some(CODE_CONTAINER_PATH_TOO_DEEP),
         SyncError::ContainerCarriedRekeyLimit => Some(CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED),
         SyncError::ContainerMoveCycle => Some(CODE_CONTAINER_CYCLE),
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(code),
-            ..
-        } if matches!(
-            code.as_str(),
-            CODE_CONTAINER_PATH_TOO_DEEP | CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED
-        ) =>
+        SyncError::HttpStatus(http)
+            if http.status == 409
+                && matches!(
+                    http.code.as_deref(),
+                    Some(CODE_CONTAINER_PATH_TOO_DEEP | CODE_CONTAINER_CARRIED_REKEY_LIMIT_REACHED)
+                ) =>
         {
-            Some(code.as_str())
+            http.code.as_deref()
         }
         _ => None,
     }

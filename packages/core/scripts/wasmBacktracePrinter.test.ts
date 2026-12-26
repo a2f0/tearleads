@@ -8,6 +8,9 @@ const DEMANGLE = `_RNv${DEMANGLER}8demangle`;
 const DISPLAY = `_RNvXs1_${DEMANGLER}NtB5_8DemangleNtNt${CORE}3fmt7Display3fmt`;
 const PRINT_FRAME =
   "_RNvMs_NtNtCs8S3hG3lcRCz_3std12backtrace_rs5printNtB4_17BacktraceFrameFmt21print_raw_with_column";
+const OUTPUT_FILENAME =
+  "_RNvNtNtCs8S3hG3lcRCz_3std3sys9backtrace15output_filename";
+const SYMBOL_NAME_FMT = `_RNvXs0_NtNtCs8S3hG3lcRCz_3std12backtrace_rs9symbolizeNtB5_10SymbolNameNtNt${CORE}3fmt7Display3fmt`;
 /** The demangler was the first crate to need this function of `core`. */
 const SHARED = `_RNvMNt${CORE}5sliceSh11starts_with${DEMANGLER}`;
 const TRACE = "_RNvNtNtCs8S3hG3lcRCz_3std12backtrace_rs9backtrace5trace";
@@ -26,11 +29,18 @@ function named(...names: readonly string[]): number[] {
 
 describe("emptyBacktracePrinter", () => {
   it("empties what prints a frame and changes nothing else", () => {
-    const names = named(DEMANGLE, "main", DISPLAY, PRINT_FRAME);
+    const names = named(
+      DEMANGLE,
+      "main",
+      DISPLAY,
+      PRINT_FRAME,
+      OUTPUT_FILENAME,
+      SYMBOL_NAME_FMT,
+    );
     const others = [...section(0, [...text("producers"), 0]), ...names];
-    const bodies = [BODY, BODY, BODY, BODY];
+    const bodies = [BODY, BODY, BODY, BODY, BODY, BODY];
     expect(emptyBacktracePrinter(buildWasm(bodies, others))).toEqual(
-      buildWasm([EMPTY, BODY, EMPTY, EMPTY], others),
+      buildWasm([EMPTY, BODY, EMPTY, EMPTY, EMPTY, EMPTY], others),
     );
   });
 

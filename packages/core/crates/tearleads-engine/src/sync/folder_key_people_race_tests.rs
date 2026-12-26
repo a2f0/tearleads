@@ -146,7 +146,8 @@ fn nothing_is_written_if_the_server_is_gone_after_the_new_key() {
             let sent = shared.write(lane, &server, write, 1);
             let label = format!("{write:?}, lost: {is_lost}: {:?}", sent.steps());
             assert_eq!(sent.steps().last(), Some(&FOLDER_READ), "{label}");
-            let is_gone = matches!(sent.result, Err(SyncError::HttpStatus { status: 503, .. }));
+            let is_gone =
+                matches!(sent.result, Err(SyncError::HttpStatus(ref http)) if http.status == 503);
             assert!(is_gone, "{label}: {:?}", sent.result);
         }
     }

@@ -253,7 +253,7 @@ impl HydrateAttachmentsStep {
         let raw = require_incoming_response(incoming, "hydrate_download_bytes")?;
         let resp = match decode_step_raw_response(raw) {
             Ok(resp) => resp,
-            Err(SyncError::HttpStatus { .. } | SyncError::Port(_))
+            Err(SyncError::HttpStatus(_) | SyncError::Port(_))
                 if matches!(
                     desc.source,
                     super::attachments::BlobDownloadSourceWire::SignedUrl { .. }
@@ -457,7 +457,7 @@ impl HydrateAttachmentsStep {
         let desc = parse_download_descriptor(&resp, &binding.blob_id)?;
         let (req, mode) = match start_blob_download(deps, self.limits, &slot, &binding, &desc) {
             Ok(started) => started,
-            Err(SyncError::BlobExceedsHydrationLimit { .. }) => {
+            Err(SyncError::BlobExceedsHydrationLimit(_)) => {
                 // Skip oversized slot so later slots hydrate without starving.
                 let key =
                     rejected_binding_key(&slot.slot_id, &binding.binding_id, &slot.content_sha256);

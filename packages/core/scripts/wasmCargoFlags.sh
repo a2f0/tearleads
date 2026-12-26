@@ -28,6 +28,13 @@ wasm_cargo_build() {
     done
   fi
   encoded_flags="${encoded_flags}--remap-path-prefix=${cargo_home_dir}=/cargo${us}--remap-path-prefix=${PKG_ROOT}=."
+  # Shipped WASM builds already require bulk-memory (`--enable-bulk-memory`).
+  # Lowering LLVM's inline store-unroll thresholds emits a single `memory.copy` /
+  # `memory.fill` instead of multi-store sequences for 12–64 byte struct and
+  # error moves (`String`, `Vec`, `Result<_, SyncError>`, `Result<_, RepoError>`),
+  # cutting ~150 KB gzip on engine WASM and ~27 KB gzip on core WASM while
+  # improving cold-init compile latency.
+  encoded_flags="${encoded_flags}${us}-C${us}llvm-args=--max-store-memcpy=1${us}-C${us}llvm-args=--max-store-memmove=1${us}-C${us}llvm-args=--max-store-memset=1"
 
   local feature_args=()
   if [ -n "${TEARLEADS_CORE_OSS:-}" ]; then

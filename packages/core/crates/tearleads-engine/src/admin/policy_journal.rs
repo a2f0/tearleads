@@ -455,9 +455,9 @@ pub const fn is_initial_refusal_status(status: u16) -> bool {
 pub(super) fn is_known_initial_refusal(err: &SyncError) -> bool {
     match err {
         #[cfg(feature = "billing")]
-        SyncError::PaymentRequired { .. } => true,
-        SyncError::AccountSuspended(_) | SyncError::TwoFactorRequired { .. } => true,
-        SyncError::HttpStatus { status, .. } if is_initial_refusal_status(*status) => true,
+        SyncError::PaymentRequired(_) => true,
+        SyncError::AccountSuspended(_) | SyncError::TwoFactorRequired(_) => true,
+        SyncError::HttpStatus(http) if is_initial_refusal_status(http.status) => true,
         _ => err.proves_preparation_rollback(),
     }
 }

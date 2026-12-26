@@ -363,7 +363,7 @@ fn an_older_history_has_an_excuse_while_another_operation_reads_on() {
             let refused = answered.unwrap_err();
             // Not the server's fault for certain, so it stays an error of the storage.
             let is_storage_error =
-                matches!(refused, SyncError::Repo(RepoError::RollbackDetected { .. }));
+                matches!(refused, SyncError::Repo(RepoError::RollbackDetected(_)));
             assert!(is_storage_error, "{refused}");
         }
     }

@@ -13,7 +13,7 @@ use crate::sync::SyncError;
 use crate::test_support::TempTestDir;
 
 fn is_denied(result: &Result<Value, SyncError>) -> bool {
-    matches!(result, Err(SyncError::HttpStatus { status: 403, .. }))
+    matches!(result, Err(SyncError::HttpStatus(http)) if http.status == 403)
 }
 
 /// The device has synced the last state of Team without its history, and Team was
@@ -162,7 +162,7 @@ fn a_session_that_expires_before_a_signer_key_is_no_false_history() {
         let expired = server.read(&mut new_device(&dir), world.read(before_version));
         assert_eq!(server.asked.last(), Some(&bobs_key));
         assert!(
-            matches!(expired, Err(SyncError::HttpStatus { status: 401, .. })),
+            matches!(expired, Err(SyncError::HttpStatus(ref http)) if http.status == 401),
             "{expired:?}"
         );
     }

@@ -266,9 +266,7 @@ fn attachment_upload_403_verifies_fresh_projection_before_recording_refusal() {
             );
         } else {
             assert!(matches!(
-                out.result,
-                Err(SyncError::HttpStatus { status: 403, .. })
-            ));
+                out.result, Err(SyncError::HttpStatus(http)) if http.status == 403));
             assert_eq!(note.stored_reason(), None);
         }
     }

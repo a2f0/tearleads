@@ -112,11 +112,11 @@ pub(super) fn start_blob_download_at<P: StepPorts>(
     if let Some(limit) = limits.max_download_bytes
         && desc.byte_length > limit
     {
-        return Err(SyncError::BlobExceedsHydrationLimit {
-            blob_id: binding.blob_id.clone(),
-            byte_length: desc.byte_length,
-            limit_bytes: limit,
-        });
+        return Err(SyncError::blob_exceeds_hydration_limit(
+            binding.blob_id.clone(),
+            desc.byte_length,
+            limit,
+        ));
     }
     match &desc.source {
         BlobDownloadSourceWire::SignedUrl { url, .. } => {
@@ -146,11 +146,11 @@ pub(super) fn start_blob_download_at<P: StepPorts>(
             if let Some(cap) = limits.unranged_byte_cap
                 && desc.byte_length > cap
             {
-                return Err(SyncError::BlobExceedsHydrationLimit {
-                    blob_id: binding.blob_id.clone(),
-                    byte_length: desc.byte_length,
-                    limit_bytes: cap,
-                });
+                return Err(SyncError::blob_exceeds_hydration_limit(
+                    binding.blob_id.clone(),
+                    desc.byte_length,
+                    cap,
+                ));
             }
             let req = deps.env.build_get_raw_bytes(api_bytes_path, true)?;
             Ok((req, BlobDownloadMode::SingleGet))

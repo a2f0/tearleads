@@ -116,13 +116,7 @@ pub(in crate::sync) fn answer_about(
             code,
             error,
         } = parse_batch_failure(failure, "projection")?;
-        return Err(SyncError::HttpStatus {
-            status,
-            code,
-            message: error,
-            retry_after_ms: None,
-            body: None,
-        });
+        return Err(SyncError::http_status(status, code, error, None, None));
     }
     let body = serde_json::to_vec(&Value::Object(part_of(answer, item)))
         .map_err(|err| SyncError::Protocol(format!("part of a projection answer: {err}")))?;
@@ -161,9 +155,7 @@ impl Failure {
 
     pub(in crate::sync) fn of(err: &SyncError) -> Self {
         let kind = match err {
-            SyncError::HttpStatus {
-                status: 403 | 404, ..
-            } => FailureKind::Refused,
+            SyncError::HttpStatus(http) if matches!(http.status, 403 | 404) => FailureKind::Refused,
             _ if err.is_transient_failure() => FailureKind::Temporary,
             _ => FailureKind::Wrong,
         };
@@ -278,8 +270,8 @@ const fn is_http_answer_failure(err: &SyncError) -> bool {
     matches!(
         err,
         SyncError::Port(PortError::Network(_))
-            | SyncError::HttpStatus { .. }
-            | SyncError::PreparationExhausted { .. }
+            | SyncError::HttpStatus(_)
+            | SyncError::PreparationExhausted(_)
             | SyncError::AmbiguousPreparationOutcome(_)
     )
 }
@@ -382,8 +374,8 @@ pub(in crate::sync) const fn is_local_database_error(err: &SyncError) -> bool {
         SyncError::Repo(
             RepoError::Storage(_)
                 | RepoError::Schema(_)
-                | RepoError::CorruptRow { .. }
-                | RepoError::SavepointRollbackFailed { .. }
+                | RepoError::CorruptRow(_)
+                | RepoError::SavepointRollbackFailed(_)
         )
     )
 }
@@ -451,12 +443,12 @@ mod tests {
         assert!(!is_http_answer_failure(&SyncError::RecipientBehind(
             Recipient::Folder("ctr-1".to_owned()),
         )));
-        assert!(is_http_answer_failure(&SyncError::HttpStatus {
-            status: 503,
-            code: None,
-            message: "later".to_owned(),
-            retry_after_ms: None,
-            body: None,
-        }));
+        assert!(is_http_answer_failure(&SyncError::http_status(
+            503,
+            None,
+            "later".to_owned(),
+            None,
+            None
+        )));
     }
 }

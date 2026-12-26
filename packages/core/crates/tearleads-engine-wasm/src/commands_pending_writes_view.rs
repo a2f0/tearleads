@@ -1,11 +1,10 @@
 //! Finished pending-write queue assembly (`ListPendingWrites`).
 
-use std::collections::HashMap;
-
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
 };
 use tearleads_client::sync::attention::{SyncAttentionCategory, SyncRefusalCode};
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use tearleads_proto::engine::v1::{
     ListPendingWritesRequest, ListPendingWritesResponse, PendingHeldPlace, PendingLeaver,
@@ -112,10 +111,18 @@ impl ItemEntry {
 #[derive(Default)]
 struct PendingWriteQueueBuilder {
     items: Vec<ItemEntry>,
-    index_by_key: HashMap<(PendingWriteObjectKind, String), usize>,
+    indexes: [StringMap<usize>; 3],
 }
 
 impl PendingWriteQueueBuilder {
+    const fn kind_slot(kind: PendingWriteObjectKind) -> usize {
+        match kind {
+            PendingWriteObjectKind::Document => 0,
+            PendingWriteObjectKind::Container => 1,
+            PendingWriteObjectKind::Unknown | PendingWriteObjectKind::Unspecified => 2,
+        }
+    }
+
     fn with_entry(
         &mut self,
         init: ItemEntry,
@@ -123,13 +130,16 @@ impl PendingWriteQueueBuilder {
         updated_at: Option<String>,
         apply: impl FnOnce(&mut ItemEntry),
     ) {
-        let key = (init.object_kind, init.local_id.clone());
-        let entry = if let Some(&idx) = self.index_by_key.get(&key) {
+        let slot = Self::kind_slot(init.object_kind);
+        let entry = if let Some(&idx) = self.indexes.get(slot).and_then(|m| m.get(&init.local_id)) {
             self.items.get_mut(idx)
         } else {
             let idx = self.items.len();
+            let key = init.local_id.clone();
             self.items.push(init);
-            let _ = self.index_by_key.insert(key, idx);
+            if let Some(map) = self.indexes.get_mut(slot) {
+                let _ = map.insert(key, idx);
+            }
             self.items.last_mut()
         };
         if let Some(entry) = entry {
@@ -148,7 +158,10 @@ impl PendingWriteQueueBuilder {
         object_kind: PendingWriteObjectKind,
         local_id: &str,
     ) -> Option<String> {
-        let &idx = self.index_by_key.get(&(object_kind, local_id.to_owned()))?;
+        let &idx = self
+            .indexes
+            .get(Self::kind_slot(object_kind))
+            .and_then(|m| m.get(local_id))?;
         self.items.get(idx)?.container_id.clone()
     }
 
@@ -377,8 +390,10 @@ fn add_local_intent(
 
 fn add_held_place(builder: &mut PendingWriteQueueBuilder, held: HeldPlaceRow) {
     let object_kind = object_kind_from_app_kind(&held.app_kind);
-    let key = (object_kind, held.local_id.clone());
-    let existed = builder.index_by_key.contains_key(&key);
+    let existed = builder
+        .indexes
+        .get(PendingWriteQueueBuilder::kind_slot(object_kind))
+        .is_some_and(|m| m.contains_key(&held.local_id));
     let init = ItemEntry {
         container_id: held.container_ids.last().cloned(),
         namespace: (object_kind == PendingWriteObjectKind::Unknown).then(|| held.app_kind.clone()),

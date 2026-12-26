@@ -56,7 +56,7 @@ pub(super) struct Outcome {
 impl Outcome {
     pub(super) fn is_refused(&self) -> bool {
         let refusal = self.result.as_ref().err();
-        matches!(refusal, Some(SyncError::HttpStatus { status: 403, .. }))
+        matches!(refusal, Some(err) if err.is_http_status(403))
     }
 }
 

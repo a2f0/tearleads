@@ -319,7 +319,7 @@ fn principal_policy_sync_verifies_signatures_handles_unchanged_and_refuses_tampe
     .unwrap_err();
     assert!(matches!(
         own_err,
-        SyncError::Repo(RepoError::OwnershipMismatch { .. })
+        SyncError::Repo(RepoError::OwnershipMismatch(_))
     ));
     assert!(client.http().seen[1].url.contains("ifVersion=2"));
 }

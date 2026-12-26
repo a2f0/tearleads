@@ -125,11 +125,11 @@ impl DocumentSyncFailure {
                 message,
                 attempted_at,
             }),
-            _ => Err(RepoError::CorruptRow {
-                table: "documents",
-                column: "sync_failure_code",
-                detail: "partially populated sync_failure_* columns".to_owned(),
-            }),
+            _ => Err(RepoError::corrupt_row(
+                "documents",
+                "sync_failure_code",
+                "partially populated sync_failure_* columns".to_owned(),
+            )),
         }
     }
 }

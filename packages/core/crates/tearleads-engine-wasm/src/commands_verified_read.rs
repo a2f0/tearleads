@@ -259,7 +259,7 @@ impl WasmSyncRuntime {
         let body = self
             .build_step_sync_client(&mut http, &clock)
             .and_then(|mut client| client.get_json(&st.path, true));
-        if matches!(body, Err(SyncError::PreparationExhausted { .. }))
+        if matches!(body, Err(SyncError::PreparationExhausted(_)))
             && st.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
         {
             st.preparation_attempts += 1;

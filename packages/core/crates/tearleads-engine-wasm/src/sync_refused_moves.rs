@@ -22,13 +22,14 @@ use crate::sync_runtime::{AdoptionRetry, WasmSyncRuntime};
 fn stops_everything(err: &SyncError) -> bool {
     match err {
         SyncError::AmbiguousPreparationOutcome(inner) => stops_everything(inner),
-        SyncError::HttpStatus {
-            status: 401 | 408 | 429 | 500..=599,
-            ..
+        SyncError::HttpStatus(http)
+            if matches!(http.status, 401 | 408 | 429 | 500..=599) =>
+        {
+            true
         }
-        | SyncError::TwoFactorRequired { .. }
+        SyncError::TwoFactorRequired(_)
         | SyncError::AccountSuspended(_)
-        | SyncError::SessionActorChanged { .. }
+        | SyncError::SessionActorChanged(_)
         // An answer that is too large is `PortError::Io` and fails again in the same way.
         | SyncError::Port(
             PortError::Network(_) | PortError::Unavailable(_) | PortError::Busy(_),
@@ -36,7 +37,7 @@ fn stops_everything(err: &SyncError) -> bool {
         | SyncError::Repo(
             RepoError::Storage(_)
             | RepoError::Schema(_)
-            | RepoError::SavepointRollbackFailed { .. },
+            | RepoError::SavepointRollbackFailed(_),
         ) => true,
         _ => false,
     }
@@ -52,7 +53,7 @@ fn reason_of_refusal(err: &SyncError, was_refused_before: bool) -> Option<SyncRe
         }
         // What the server would refuse with a 403.
         SyncError::ContainerAuthorAccess(_) => Some(SyncRefusalCode::MoveAccessDenied),
-        SyncError::PreparationExhausted { .. }
+        SyncError::PreparationExhausted(_)
         | SyncError::RecipientBehind(_)
         | SyncError::ContainerKekRepairRequired { .. }
         | SyncError::ContainerKeyringOverrideStale
@@ -330,13 +331,7 @@ mod tests {
     use super::*;
 
     fn http(status: u16) -> SyncError {
-        SyncError::HttpStatus {
-            status,
-            code: None,
-            message: "no".to_owned(),
-            retry_after_ms: None,
-            body: None,
-        }
+        SyncError::http_status(status, None, "no".to_owned(), None, None)
     }
 
     #[test]

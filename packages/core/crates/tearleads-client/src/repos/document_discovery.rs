@@ -12,8 +12,8 @@ pub use super::document_discovery_heads::{
 };
 use super::tombstone_holds::held_tombstone_retry_delay_ms;
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, req_i64, req_text,
-    run_in_savepoint,
+    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, req_i64,
+    req_text, run_in_savepoint,
 };
 
 const DISCOVERY_SEQUENCE_ID: &str = "requests";
@@ -37,10 +37,12 @@ pub fn begin_discovery_generation<S: StoragePort + ?Sized>(
            RETURNING generation"#,
         vec![SqlValue::Text(DISCOVERY_SEQUENCE_ID.to_owned())],
     )?;
-    let row = res.rows.first().ok_or_else(|| RepoError::CorruptRow {
-        table: "document_discovery_sequence",
-        column: "generation",
-        detail: "RETURNING generation yielded no row".to_owned(),
+    let row = res.rows.first().ok_or_else(|| {
+        RepoError::corrupt_row(
+            "document_discovery_sequence",
+            "generation",
+            "RETURNING generation yielded no row".to_owned(),
+        )
     })?;
     req_i64(row, "document_discovery_sequence", "generation")
 }
@@ -98,27 +100,18 @@ pub fn clear_discovery_evidence_on_remote_reset<S: StoragePort + ?Sized>(
                  invalidated_through = document_discovery_sequence.generation + 1"#,
             vec![SqlValue::Text(DISCOVERY_SEQUENCE_ID.to_owned())],
         )?;
-        for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(1, chunk.len());
-            let _ = exec_sql(
-                tx,
-                &format!(
-                    r#"DELETE FROM "pending_document_discoveries"
-                       WHERE container_id IN ({ph})"#
-                ),
-                chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
-            )?;
-        }
-        for chunk in document_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(1, chunk.len());
-            let _ = exec_sql(
-                tx,
-                &format!(
-                    r#"DELETE FROM "pending_document_discoveries"
-                       WHERE document_id IN ({ph})"#
-                ),
-                chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
-            )?;
+        for (col, ids) in [
+            ("container_id", container_ids),
+            ("document_id", document_ids),
+        ] {
+            for chunk in ids.chunks(SQLITE_IN_BATCH_SIZE) {
+                let ph = in_placeholders(1, chunk.len());
+                let _ = exec_sql(
+                    tx,
+                    &format!(r#"DELETE FROM "pending_document_discoveries" WHERE {col} IN ({ph})"#),
+                    chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
+                )?;
+            }
         }
         Ok(())
     })
@@ -157,16 +150,17 @@ pub struct PendingDocumentDiscovery {
 }
 
 fn parse_pending_discovery(row: &SqlRow) -> Result<PendingDocumentDiscovery, RepoError> {
-    let table = "pending_document_discoveries";
-    Ok(PendingDocumentDiscovery {
-        container_id: req_text(row, table, "container_id")?,
-        document_id: req_text(row, table, "document_id")?,
-        access_epoch: req_i64(row, table, "access_epoch")?,
-        generation: req_i64(row, table, "generation")?,
-        input_json: req_text(row, table, "input_json")?,
-        retry_at: req_i64(row, table, "retry_at")?,
-        attempts: req_i64(row, table, "attempts")?,
-    })
+    let mut r = RowReader::new(row, "pending_document_discoveries");
+    let rec = PendingDocumentDiscovery {
+        container_id: r.req_text("container_id"),
+        document_id: r.req_text("document_id"),
+        access_epoch: r.req_i64("access_epoch"),
+        generation: r.req_i64("generation"),
+        input_json: r.req_text("input_json"),
+        retry_at: r.req_i64("retry_at"),
+        attempts: r.req_i64("attempts"),
+    };
+    r.finish(rec)
 }
 
 fn assert_valid_json<S: StoragePort + ?Sized>(tx: &mut S, raw_json: &str) -> Result<(), RepoError> {
@@ -179,9 +173,8 @@ fn assert_valid_json<S: StoragePort + ?Sized>(tx: &mut S, raw_json: &str) -> Res
         .rows
         .first()
         .map(|row| req_i64(row, "pending_document_discoveries", "valid"))
-        .transpose()?
-        .unwrap_or(0);
-    if valid != 1 {
+        .transpose()?;
+    if valid != Some(1) {
         return Err(RepoError::invalid_input(
             "pending document discovery input_json must be valid JSON",
         ));
@@ -213,14 +206,16 @@ fn resolve_sticky_discovery_input<S: StoragePort + ?Sized>(
             SqlValue::Text(incoming_json.to_owned()),
         ],
     )?;
-    let row = res.rows.first().ok_or_else(|| RepoError::CorruptRow {
-        table: "pending_document_discoveries",
-        column: "input_json",
-        detail: "failed to evaluate sticky requiresCurrentHead merge".to_owned(),
+    let row = res.rows.first().ok_or_else(|| {
+        RepoError::corrupt_row(
+            "pending_document_discoveries",
+            "input_json",
+            "failed to evaluate sticky requiresCurrentHead merge",
+        )
     })?;
-    let merged = req_text(row, "pending_document_discoveries", "merged")?;
-    let unchanged = req_i64(row, "pending_document_discoveries", "unchanged")? == 1;
-    Ok((merged, unchanged))
+    let mut r = RowReader::new(row, "pending_document_discoveries");
+    let merged = (r.req_text("merged"), r.req_i64("unchanged") == 1);
+    r.finish(merged)
 }
 
 /// Stages pending document discoveries guarded by `generation > invalidated_through`.
@@ -368,10 +363,11 @@ pub fn list_due_pending_discoveries<S: StoragePort + ?Sized>(
         }
     }
     tearleads_core::canonical::sort_stable_by(&mut out, |a, b| {
-        a.retry_at
-            .cmp(&b.retry_at)
-            .then_with(|| a.document_id.cmp(&b.document_id))
-            .then_with(|| a.container_id.cmp(&b.container_id))
+        (a.retry_at, &a.document_id, &a.container_id).cmp(&(
+            b.retry_at,
+            &b.document_id,
+            &b.container_id,
+        ))
     });
     if let Ok(cap) = usize::try_from(limit) {
         out.truncate(cap);
@@ -479,13 +475,12 @@ pub fn next_pending_discovery_retry_at<S: StoragePort + ?Sized>(
     let mut min_retry: Option<i64> = None;
     for chunk in container_ids.chunks(SQLITE_IN_BATCH_SIZE) {
         let ph = in_placeholders(1, chunk.len());
+        let sql = format!(
+            r#"SELECT MIN(retry_at) AS min_retry FROM "pending_document_discoveries" WHERE container_id IN ({ph})"#
+        );
         let res = exec_sql(
             storage,
-            &format!(
-                r#"SELECT MIN(retry_at) AS min_retry
-                   FROM "pending_document_discoveries"
-                   WHERE container_id IN ({ph})"#
-            ),
+            &sql,
             chunk.iter().map(|id| SqlValue::Text(id.clone())).collect(),
         )?;
         if let Some(row) = res.rows.first()

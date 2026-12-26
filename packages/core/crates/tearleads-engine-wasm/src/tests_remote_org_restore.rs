@@ -62,20 +62,20 @@ fn provision_restore_once(
 
 #[test]
 fn proto_decoder_handles_native_restore_provision_and_completion() {
-    let OrgWorkflowSpec::ProvisionOrganization {
-        native_subscription_restore,
-        replaces_organization_id,
-        ..
-    } = decode_spec(&org_req(
+    let OrgWorkflowSpec::ProvisionOrganization(prov) = decode_spec(&org_req(
         RemoteOrgWorkflowOperation::ProvisionOrganization,
         |r| {
             r.user_id = Some(TEST_USER_ID.to_owned());
             r.native_subscription_restore = true;
         },
-    ))
-    else {
+    )) else {
         panic!("expected ProvisionOrganization");
     };
+    let crate::commands_remote_org_local::ProvisionOrganizationSpec {
+        native_subscription_restore,
+        replaces_organization_id,
+        ..
+    } = *prov;
     assert!(native_subscription_restore);
     assert!(replaces_organization_id.is_none());
 

@@ -55,13 +55,13 @@ where
         _now_iso: &str,
     ) -> Result<(), SyncError> {
         if self.fail_doc_id.as_deref() == Some(document_id) {
-            return Err(SyncError::HttpStatus {
-                status: 400,
-                code: Some("bad_request".to_owned()),
-                message: "rejected".to_owned(),
-                body: None,
-                retry_after_ms: None,
-            });
+            return Err(SyncError::http_status(
+                400,
+                Some("bad_request".to_owned()),
+                "rejected".to_owned(),
+                None,
+                None,
+            ));
         }
         self.synced_docs.push(document_id.to_owned());
         Ok(())
@@ -218,7 +218,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
             login_ws_ticket: None,
         })
         .unwrap_err();
-    assert!(matches!(wrong_actor, SyncError::SessionActorChanged { .. }));
+    assert!(matches!(wrong_actor, SyncError::SessionActorChanged(_)));
 
     sign_in(&mut engine, &clock);
 

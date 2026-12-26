@@ -317,8 +317,7 @@ where
     // since then is a reason to read it again.
     let read_again = matches!(
         &create_res,
-        Err(err @ SyncError::HttpStatus { status: 409, .. })
-            if used_primed_parent || is_outdated_state_error(err)
+        Err(err) if err.is_http_status(409) && (used_primed_parent || is_outdated_state_error(err))
     );
     if read_again {
         ports
@@ -384,18 +383,18 @@ where
     R: RngPort + ?Sized,
 {
     match err {
-        SyncError::HttpStatus {
-            status: 409,
-            ref code,
-            ref body,
-            ..
-        } if body
-            .as_ref()
-            .and_then(|b| b.get("systemSlotTaken"))
-            .and_then(Value::as_bool)
-            == Some(true)
-            || code.as_deref() == Some(CODE_SYSTEM_SLOT_EXISTS)
-            || code.as_deref() == Some(CODE_SYSTEM_SLOT_TAKEN) =>
+        SyncError::HttpStatus(ref http)
+            if http.status == 409
+                && (http
+                    .body
+                    .as_ref()
+                    .and_then(|b| b.get("systemSlotTaken"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    || matches!(
+                        http.code.as_deref(),
+                        Some(CODE_SYSTEM_SLOT_EXISTS | CODE_SYSTEM_SLOT_TAKEN)
+                    )) =>
         {
             let _ = record_local_intent_hold_cas(
                 storage,
@@ -414,19 +413,17 @@ where
             })
         }
         SyncError::ContainerPathTooDeep => park_path_too_deep_create(storage, intent, now_iso),
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(ref code),
-            ..
-        } if code == CODE_CONTAINER_PATH_TOO_DEEP => {
+        SyncError::HttpStatus(ref http)
+            if http.status == 409 && http.code.as_deref() == Some(CODE_CONTAINER_PATH_TOO_DEEP) =>
+        {
             park_path_too_deep_create(storage, intent, now_iso)
         }
-        SyncError::HttpStatus {
-            status: 409,
-            code: Some(ref code),
-            ..
-        } if code == CODE_CONTAINER_MANIFEST_ALREADY_EXISTS
-            || code == CODE_CONTAINER_ALREADY_EXISTS =>
+        SyncError::HttpStatus(ref http)
+            if http.status == 409
+                && matches!(
+                    http.code.as_deref(),
+                    Some(CODE_CONTAINER_MANIFEST_ALREADY_EXISTS | CODE_CONTAINER_ALREADY_EXISTS)
+                ) =>
         {
             try_adopt_existing_container_create(
                 exec, storage, client, rng, held, container, intent, now_iso,

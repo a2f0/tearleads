@@ -406,7 +406,7 @@ fn recite_container_pin_race_and_best_effort_descendants() {
             std::slice::from_ref(&root_b.writer_projection),
             &ctx,
         ),
-        Err(SyncError::HttpStatus { status: 500, .. })
+        Err(SyncError::HttpStatus(http)) if http.status == 500
     ));
     let mut http_401 = DynamicMockHttp::new(|_| status_resp(401, &json!({ "error": "expired" })));
     let mut c_401 = authed_mock_client(&mut http_401, &clock);
@@ -418,7 +418,7 @@ fn recite_container_pin_race_and_best_effort_descendants() {
             &[root_b.writer_projection],
             &ctx,
         ),
-        Err(SyncError::HttpStatus { status: 401, .. })
+        Err(SyncError::HttpStatus(http)) if http.status == 401
     ));
 }
 

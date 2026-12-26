@@ -126,14 +126,14 @@ fn device_chain_handles_incremental_sync_head_mismatch_and_forked_checkpoint_equ
     let eq_err = sync_from(&mut conn, &mut client, None, "2026-06-03T00:00:00.000Z").unwrap_err();
     assert!(matches!(
         eq_err,
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 
     // Fork-and-outpace equivocation (validly signed v3 that omits stored v2) MUST refuse!
     let fork_err = sync_from(&mut conn, &mut client, None, "2026-06-03T00:00:00.000Z").unwrap_err();
     assert!(matches!(
         fork_err,
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 }
 
@@ -203,7 +203,7 @@ fn device_chain_refuses_mismatched_or_ahead_starting_chain_against_stored_checkp
     .unwrap_err();
     assert!(matches!(
         mismatch_err,
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 
     // Case C: starting_chain ahead of stored checkpoint (v2 vs stored v1).
@@ -357,7 +357,7 @@ fn device_chain_refuses_pagination_overflow_and_root_pin_conflict() {
     .unwrap_err();
     assert!(matches!(
         pin_err,
-        SyncError::Repo(RepoError::EquivocationDetected { .. })
+        SyncError::Repo(RepoError::EquivocationDetected(_))
     ));
 }
 

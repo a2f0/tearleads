@@ -18,6 +18,7 @@ use crate::proto_dispatch::{
 };
 use crate::proto_identity::InstalledRootIdentity;
 
+#[inline(never)]
 pub(crate) fn require_bytes(
     raw: Option<&Vec<u8>>,
     field: &str,
@@ -28,6 +29,7 @@ pub(crate) fn require_bytes(
     Ok(bytes.clone())
 }
 
+#[inline(never)]
 pub(crate) fn require_secret_bytes(
     raw: Option<&Vec<u8>>,
     field: &str,
@@ -35,6 +37,7 @@ pub(crate) fn require_secret_bytes(
     require_bytes(raw, field).map(Zeroizing::new)
 }
 
+#[inline(never)]
 pub(crate) fn require_slice_non_empty(
     bytes: &[u8],
     field: &str,
@@ -47,6 +50,7 @@ pub(crate) fn require_slice_non_empty(
     Ok(bytes.to_vec())
 }
 
+#[inline(never)]
 pub(crate) fn opt_string(
     raw: Option<&str>,
     field: &str,
@@ -54,6 +58,7 @@ pub(crate) fn opt_string(
     Ok(validate_opt_non_empty(raw, field)?.map(str::to_owned))
 }
 
+#[inline(never)]
 pub(crate) fn opt_secret_string(
     raw: Option<&str>,
     field: &str,
@@ -61,6 +66,7 @@ pub(crate) fn opt_secret_string(
     Ok(validate_opt_non_empty(raw, field)?.map(|s| Zeroizing::new(s.to_owned())))
 }
 
+#[inline(never)]
 pub(crate) fn resolve_open_root_identity<'a>(
     open_root_identity: Option<&'a InstalledRootIdentity>,
     requested_fp: &str,
@@ -79,6 +85,7 @@ pub(crate) fn resolve_open_root_identity<'a>(
     Ok(open)
 }
 
+#[inline(never)]
 pub(crate) fn verify_root_matches_signing_public_key(
     keys: &RootKeyMaterial,
     root_signing_public_key: &[u8],
@@ -91,6 +98,7 @@ pub(crate) fn verify_root_matches_signing_public_key(
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn verify_root_matches_public_keys(
     keys: &RootKeyMaterial,
     root_signing_public_key: &[u8],
@@ -105,6 +113,7 @@ pub(crate) fn verify_root_matches_public_keys(
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn decode_descriptor(
     raw: &RemoteDeviceDescriptor,
 ) -> Result<UserDeviceDescriptor, EngineProtoError> {
@@ -127,12 +136,14 @@ pub(crate) fn decode_descriptor(
     })
 }
 
+#[inline(never)]
 pub(crate) fn decode_opt_descriptor(
     raw: Option<&RemoteDeviceDescriptor>,
 ) -> Result<Option<UserDeviceDescriptor>, EngineProtoError> {
     raw.map(decode_descriptor).transpose()
 }
 
+#[inline(never)]
 pub(crate) fn decode_device_actor(
     raw: Option<&RemoteDeviceActor>,
     open_root_identity: Option<&InstalledRootIdentity>,
@@ -168,6 +179,7 @@ pub(crate) fn decode_device_actor(
     }
 }
 
+#[inline(never)]
 pub(crate) fn decode_two_factor_method(
     raw: i32,
     field: &str,
@@ -181,6 +193,7 @@ pub(crate) fn decode_two_factor_method(
     }
 }
 
+#[inline(never)]
 pub(crate) fn decode_opt_two_factor(
     raw: Option<&RemoteTwoFactorInput>,
 ) -> Result<Option<OwnedTwoFactorInput>, EngineProtoError> {
@@ -212,6 +225,7 @@ pub(crate) struct DecodedOrgProfileContainers {
     pub(crate) system_containers: Vec<ProvisionedSystemContainerSpec>,
 }
 
+#[inline(never)]
 pub(crate) fn decode_org_profile_and_containers(
     org_profile: Option<&str>,
     roster_nick: Option<&str>,
@@ -224,6 +238,7 @@ pub(crate) fn decode_org_profile_and_containers(
     })
 }
 
+#[inline(never)]
 pub(crate) fn decode_system_containers(
     items: &[RemoteProvisionedSystemContainer],
 ) -> Result<Vec<ProvisionedSystemContainerSpec>, EngineProtoError> {

@@ -80,9 +80,11 @@ pub(super) fn fetch_and_verify_available_container_projection<
     );
     match read {
         // The query itself was answered, so this is what it says of the container.
-        Err(SyncError::HttpStatus {
-            status: 403 | 404, ..
-        }) if answer_status == 200 => Ok(None),
+        Err(SyncError::HttpStatus(http))
+            if matches!(http.status, 403 | 404) && answer_status == 200 =>
+        {
+            Ok(None)
+        }
         read => read.map(Some),
     }
 }

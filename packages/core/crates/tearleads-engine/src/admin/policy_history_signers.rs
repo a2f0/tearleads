@@ -200,8 +200,8 @@ impl SignerWarmup {
                 }) => {
                     let is_last = match take_read_response(incoming.take()) {
                         Ok(body) => pager.add_page(&body)?,
-                        Err(SyncError::HttpStatus { status: 404, .. })
-                            if pager.is_at_first_page() =>
+                        Err(SyncError::HttpStatus(http))
+                            if http.status == 404 && pager.is_at_first_page() =>
                         {
                             true
                         }

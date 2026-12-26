@@ -137,7 +137,12 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
     api_origin: &str,
     spec: &OrgWorkflowSpec,
 ) -> Result<PreparedRead, SyncError> {
-    let OrgWorkflowSpec::ImportVerifiedUser {
+    let OrgWorkflowSpec::ImportVerifiedUser(import) = spec else {
+        return Err(SyncError::Protocol(
+            "expected ImportVerifiedUser spec".to_owned(),
+        ));
+    };
+    let crate::commands_remote_org_local::ImportVerifiedUserSpec {
         organization_id,
         user_id,
         provenance,
@@ -146,12 +151,7 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         expected_bundle_fingerprint,
         use_cached_pin,
         pin_only,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "expected ImportVerifiedUser spec".to_owned(),
-        ));
-    };
+    } = import.as_ref();
     let expected = ExpectedUserIdentityFingerprints {
         signing_key_fingerprint: expected_signing_key_fingerprint.as_deref(),
         encapsulation_key_fingerprint: expected_encapsulation_key_fingerprint.as_deref(),

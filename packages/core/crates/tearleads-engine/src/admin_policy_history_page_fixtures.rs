@@ -59,13 +59,13 @@ pub(crate) struct Server {
 }
 
 fn access_denied(status: u16, code: Option<String>) -> SyncError {
-    SyncError::HttpStatus {
+    SyncError::http_status(
         status,
         code,
-        message: "Principal policy access denied".to_owned(),
-        retry_after_ms: None,
-        body: None,
-    }
+        "Principal policy access denied".to_owned(),
+        None,
+        None,
+    )
 }
 
 pub(crate) fn create() -> GroupCommitChange {
@@ -298,13 +298,13 @@ impl Server {
                 .position(|entry| entry["state"]["stateHash"] == state_hash)?;
             Some((entries, at))
         }) else {
-            return Err(SyncError::HttpStatus {
-                status: 404,
-                code: None,
-                message: "Principal policy state not found".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            });
+            return Err(SyncError::http_status(
+                404,
+                None,
+                "Principal policy state not found".to_owned(),
+                None,
+                None,
+            ));
         };
         let current = &entries[end];
         let mut answer = json!({

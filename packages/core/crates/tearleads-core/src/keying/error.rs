@@ -82,28 +82,29 @@ pub struct KeyingRefusal {
     pub message: String,
     /// The user whose devices the refusal is about, if it is about anybody's. Only the engine
     /// says so: no TypeScript error has it.
-    pub devices_of: Option<Box<str>>,
+    pub devices_of: Option<Box<String>>,
 }
 
 impl KeyingRefusal {
+    #[inline(never)]
+    fn new_kind(kind: KeyingRefusalKind, message: String) -> Self {
+        Self {
+            kind,
+            message,
+            devices_of: None,
+        }
+    }
+
     /// A `KeyingVerificationError` with `code` and `message`.
     #[must_use]
     pub fn verification(code: KeyingVerificationCode, message: impl Into<String>) -> Self {
-        Self {
-            kind: KeyingRefusalKind::Verification(code),
-            message: message.into(),
-            devices_of: None,
-        }
+        Self::new_kind(KeyingRefusalKind::Verification(code), message.into())
     }
 
     /// A plain `Error` with `message`.
     #[must_use]
     pub fn error(message: impl Into<String>) -> Self {
-        Self {
-            kind: KeyingRefusalKind::Error,
-            message: message.into(),
-            devices_of: None,
-        }
+        Self::new_kind(KeyingRefusalKind::Error, message.into())
     }
 
     /// A `PrincipalPolicyValidationError` with `code` and `message`.
@@ -112,11 +113,10 @@ impl KeyingRefusal {
         code: PrincipalPolicyValidationCode,
         message: impl Into<String>,
     ) -> Self {
-        Self {
-            kind: KeyingRefusalKind::PrincipalPolicyValidation(code),
-            message: message.into(),
-            devices_of: None,
-        }
+        Self::new_kind(
+            KeyingRefusalKind::PrincipalPolicyValidation(code),
+            message.into(),
+        )
     }
 
     /// The verification code, if this refusal is a `KeyingVerificationError`.

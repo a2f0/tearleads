@@ -124,9 +124,7 @@ fn a_device_that_was_removed_does_not_resend_a_rotation() {
         http.commit_failure = Some(503);
         let unanswered = rotate(shared, &mut db, &mut http, &mut rng, &actor).unwrap_err();
         assert!(matches!(
-            unanswered,
-            SyncError::HttpStatus { status: 503, .. }
-        ));
+            unanswered, SyncError::HttpStatus(http) if http.status == 503));
         http.commit_failure = None;
 
         let _ = remove_device(&mut phone, &mut http.chain, &mut rng, &root, &mat.device_id);

@@ -290,7 +290,7 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     .unwrap_err();
     assert!(matches!(
         err,
-        crate::sync::SyncError::HttpStatus { status: 500, .. }
+        crate::sync::SyncError::HttpStatus(http) if http.status == 500
     ));
     let still = &list_pending_attachments(&mut db, "loc-2").unwrap()[0];
     assert_eq!(still.upload.as_ref().unwrap().blob_id, persisted_blob_id);

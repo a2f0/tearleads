@@ -124,11 +124,8 @@ pub(super) fn decode_identity_pin_row(
 pub(super) fn req_provenance(row: &SqlRow) -> Result<IdentityPinProvenance, RepoError> {
     let (table, column) = ("trusted_user_identity_pins", "provenance");
     let raw = req_text(row, table, column)?;
-    IdentityPinProvenance::parse(&raw).ok_or_else(|| RepoError::CorruptRow {
-        table,
-        column,
-        detail: format!("unknown provenance {raw}"),
-    })
+    IdentityPinProvenance::parse(&raw)
+        .ok_or_else(|| RepoError::corrupt_row(table, column, format!("unknown provenance {raw}")))
 }
 
 /// Lists the users whose identity this install did not just take from the server.
@@ -228,13 +225,13 @@ fn ensure_or_evict_signing_key_holders<S: StoragePort + ?Sized>(
         {
             evict_observed = true;
         } else {
-            return Err(RepoError::EquivocationDetected {
-                scope: format!(
+            return Err(RepoError::equivocation_detected(
+                format!(
                     "trusted_identity:{}/{}",
                     pin.identity_trust_domain, pin.user_id
                 ),
-                detail: format!("signing key fingerprint already bound to user {bound_user_id}"),
-            });
+                format!("signing key fingerprint already bound to user {bound_user_id}"),
+            ));
         }
     }
     if evict_observed {
@@ -283,13 +280,13 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
             {
                 replaced_observed = true;
             } else {
-                return Err(RepoError::EquivocationDetected {
-                    scope: format!(
+                return Err(RepoError::equivocation_detected(
+                    format!(
                         "trusted_identity:{}/{}",
                         pin.identity_trust_domain, pin.user_id
                     ),
-                    detail: "identity pin keys or fingerprints conflict with stored pin".to_owned(),
-                });
+                    "identity pin keys or fingerprints conflict with stored pin".to_owned(),
+                ));
             }
         }
         ensure_or_evict_signing_key_holders(tx, pin)?;
@@ -440,18 +437,18 @@ pub fn advance_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
             &candidate.root_recovery_key_fingerprint,
         )? {
             if candidate.version < existing.version {
-                return Err(RepoError::RollbackDetected {
+                return Err(RepoError::rollback_detected(
                     scope,
-                    stored_version: existing.version,
-                    candidate_version: candidate.version,
-                });
+                    existing.version,
+                    candidate.version,
+                ));
             }
             if candidate.version == existing.version {
                 if candidate.state_hash != existing.state_hash {
-                    return Err(RepoError::EquivocationDetected {
+                    return Err(RepoError::equivocation_detected(
                         scope,
-                        detail: format!("version {} state hash mismatch", existing.version),
-                    });
+                        format!("version {} state hash mismatch", existing.version),
+                    ));
                 }
                 return Ok(existing);
             }

@@ -52,12 +52,12 @@ fn base_device_update_req(op: RemoteAuthWorkflowOperation) -> RemoteAuthWorkflow
 
 fn parsed_update(req: &RemoteAuthWorkflowRequest) -> (&'static str, DeviceFieldUpdate) {
     match decode_remote_auth_workflow_request(req, None).unwrap() {
-        spec @ AuthWorkflowSpec::UpdateDeviceField { .. } => {
+        spec @ AuthWorkflowSpec::UpdateDeviceField(_) => {
             let name = spec.operation_name();
-            let AuthWorkflowSpec::UpdateDeviceField { update, .. } = spec else {
+            let AuthWorkflowSpec::UpdateDeviceField(field) = spec else {
                 unreachable!()
             };
-            (name, update)
+            (name, field.update)
         }
         other => panic!("expected a device field update, got {other:?}"),
     }
@@ -406,10 +406,8 @@ fn typed_remote_auth_decoder_covers_all_22_operations_and_rejects_malformed_inpu
     .unwrap();
     assert!(matches!(
         approve_enrolled,
-        AuthWorkflowSpec::ApproveDevicePairing {
-            actor: OwnedDeviceActor::EnrolledDevice,
-            ..
-        }
+        AuthWorkflowSpec::ApproveDevicePairing(ref approve)
+            if matches!(approve.actor, OwnedDeviceActor::EnrolledDevice)
     ));
 
     let mut unknown_op = RemoteAuthWorkflowRequest::default();
@@ -449,9 +447,10 @@ fn login_without_open_root_flag_omits_open_root_keys() {
             Some(&open),
         )
         .unwrap();
-        let AuthWorkflowSpec::Login { offer, .. } = login else {
+        let AuthWorkflowSpec::Login(login_spec) = login else {
             panic!("expected Login");
         };
+        let offer = login_spec.offer;
         assert!(offer.root_keys.is_none());
         assert_eq!(offer.root_fingerprint, fp);
     }

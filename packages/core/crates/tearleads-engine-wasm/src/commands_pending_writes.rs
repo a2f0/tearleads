@@ -1,8 +1,6 @@
 //! Pending local writes inspection (`listPendingWrites`) and orphaned document
 //! counting.
 
-use std::collections::HashMap;
-
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::intents::{
@@ -10,7 +8,7 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::projectors::ORGANIZATION_PROFILE_DOCUMENT_KIND;
 use tearleads_proto::engine::v1::PendingLeaver;
@@ -69,11 +67,11 @@ pub(crate) struct PendingWritesCoreResult {
     pub(crate) retained_recovery_folder_ids: Vec<String>,
     pub(crate) total_count: usize,
     pub(crate) held_places: Vec<HeldPlaceRow>,
-    pub(crate) intent_organization_ids: HashMap<String, String>,
+    pub(crate) intent_organization_ids: StringMap<String>,
     /// How the last try of an intent ended, if it is simply repeated.
-    pub(crate) intent_last_tries: HashMap<String, FailedTry>,
+    pub(crate) intent_last_tries: StringMap<FailedTry>,
     /// What has to leave a folder before it is moved, by the ID of the folder's move.
-    pub(crate) intent_leavers: HashMap<String, PendingLeaver>,
+    pub(crate) intent_leavers: StringMap<PendingLeaver>,
 }
 
 pub(crate) fn opt_text(value: Option<&str>) -> SqlValue {
@@ -210,7 +208,7 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         + held_only_count;
 
     let intent_organization_ids = if local_intents.is_empty() {
-        HashMap::new()
+        StringMap::new()
     } else {
         query_intent_organizations(&mut storage)?
     };
@@ -226,8 +224,8 @@ pub(crate) fn list_pending_writes_core<H: EngineHostCallbacks>(
         total_count,
         held_places,
         intent_organization_ids,
-        intent_last_tries: HashMap::new(),
-        intent_leavers: HashMap::new(),
+        intent_last_tries: StringMap::new(),
+        intent_leavers: StringMap::new(),
     })
 }
 
@@ -336,7 +334,7 @@ fn query_pending_attachments<H: EngineHostCallbacks>(
 #[inline(never)]
 fn query_intent_organizations<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
-) -> Result<HashMap<String, String>, (&'static str, String)> {
+) -> Result<StringMap<String>, (&'static str, String)> {
     let res = storage
         .exec(&SqlQuery {
             sql: r#"SELECT i.id, c.organization_id FROM "local_intents" i
@@ -346,11 +344,9 @@ fn query_intent_organizations<H: EngineHostCallbacks>(
             bindings: Vec::new(),
         })
         .map_err(crate::cmd_errors::repo_err)?;
-    Ok(res
-        .rows
-        .iter()
-        .filter_map(|row| Some((sql_str(row, "id")?, sql_str(row, "organization_id")?)))
-        .collect())
+    Ok(StringMap::from_pairs(res.rows.iter().filter_map(|row| {
+        Some((sql_str(row, "id")?, sql_str(row, "organization_id")?))
+    })))
 }
 
 /// Gives writes that wait behind a refused folder move that reason, unless they

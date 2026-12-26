@@ -314,7 +314,7 @@ fn made_up() -> SyncError {
 /// Without the answer the proof is not proven, whoever is at fault.
 fn unproven_if_missing(err: SyncError) -> SyncError {
     match err {
-        SyncError::HttpStatus { status: 404, .. } => SyncError::MissingPurgeProof,
+        SyncError::HttpStatus(http) if http.status == 404 => SyncError::MissingPurgeProof,
         err => err,
     }
 }

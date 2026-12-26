@@ -317,38 +317,33 @@ pub(super) fn settle_push_http_response<P: StepPorts>(
             &meta.sent_meta,
             meta.total_queued,
         ),
-        Err(SyncError::HttpStatus {
-            status: 400,
-            code: Some(ref code),
-            ..
-        }) if code == "document_sync_content_key_epoch_ahead" => {
+        Err(SyncError::HttpStatus(http))
+            if http.status == 400
+                && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
+        {
             Ok(DocumentPushOutcome::ContentKeyEpochAhead)
         }
-        Err(SyncError::HttpStatus {
-            status: 404,
-            code: Some(ref code),
-            ..
-        }) if code == "document_not_found" => Ok(DocumentPushOutcome::AuthoritativeNotFound),
-        Err(SyncError::HttpStatus {
-            status: 409,
-            code: Some(ref code),
-            ..
-        }) if code == "document_sync_update_id_conflict" => Ok(DocumentPushOutcome::Conflict(
-            DocumentSyncConflictKind::UpdateIdConflict,
-        )),
-        Err(SyncError::HttpStatus {
-            status: 409,
-            ref code,
-            ref body,
-            ..
-        }) => handle_push_conflict(
+        Err(SyncError::HttpStatus(http))
+            if http.status == 404 && http.code.as_deref() == Some("document_not_found") =>
+        {
+            Ok(DocumentPushOutcome::AuthoritativeNotFound)
+        }
+        Err(SyncError::HttpStatus(http))
+            if http.status == 409
+                && http.code.as_deref() == Some("document_sync_update_id_conflict") =>
+        {
+            Ok(DocumentPushOutcome::Conflict(
+                DocumentSyncConflictKind::UpdateIdConflict,
+            ))
+        }
+        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => handle_push_conflict(
             deps.storage,
             deps.rng,
             &settle_req,
             &meta.sent_meta,
             meta.total_queued,
-            code.as_deref(),
-            body.as_ref(),
+            http.code.as_deref(),
+            http.body.as_ref(),
         ),
         Err(err) => Err(err),
     }

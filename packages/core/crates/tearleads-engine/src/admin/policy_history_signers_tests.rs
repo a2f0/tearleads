@@ -116,13 +116,13 @@ fn a_denied_signer_of_a_policy_is_refused_if_the_devices_are_known() {
                 answer.take(),
             )?;
             assert_eq!(matches!(read, VerifiedReadProgress::Get(_)), asks);
-            answer = Some(Err(SyncError::HttpStatus {
-                status: 404,
-                code: None,
-                message: "not found".to_owned(),
-                retry_after_ms: None,
-                body: None,
-            }));
+            answer = Some(Err(SyncError::http_status(
+                404,
+                None,
+                "not found".to_owned(),
+                None,
+                None,
+            )));
         }
         assert!(signers.is_empty() && held.is_empty());
         Ok(())

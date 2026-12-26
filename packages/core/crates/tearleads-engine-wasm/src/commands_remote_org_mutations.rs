@@ -69,7 +69,12 @@ fn exec_provision_org<H: EngineHostCallbacks>(
     spec: &OrgWorkflowSpec,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let OrgWorkflowSpec::ProvisionOrganization {
+    let OrgWorkflowSpec::ProvisionOrganization(prov) = spec else {
+        return Err(SyncError::Protocol(
+            "expected ProvisionOrganization spec".to_owned(),
+        ));
+    };
+    let crate::commands_remote_org_local::ProvisionOrganizationSpec {
         user_id,
         organization_profile_name,
         roster_profile_nickname,
@@ -77,12 +82,7 @@ fn exec_provision_org<H: EngineHostCallbacks>(
         replaces_organization_id,
         #[cfg(feature = "billing")]
         native_subscription_restore,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "expected ProvisionOrganization spec".to_owned(),
-        ));
-    };
+    } = prov.as_ref();
     let key_before = stored_key(storage, client, user_id)?;
     let provisioned = match provision_organization(
         storage,
@@ -104,18 +104,13 @@ fn exec_provision_org<H: EngineHostCallbacks>(
         // Return `Ok` with `outcome: "failed"` on HTTP or transport failure so
         // `run_in_remote_savepoint` commits the durable `organization_provisioning_attempts`
         // row for deterministic retry.
-        Err(SyncError::HttpStatus {
-            status,
-            code,
-            message,
-            ..
-        }) => {
+        Err(SyncError::HttpStatus(http)) => {
             return Ok((
                 json_obj! {
                     "outcome": "failed",
-                    "status": status,
-                    "code": code,
-                    "error": message,
+                    "status": http.status,
+                    "code": http.code,
+                    "error": http.message,
                 },
                 Vec::new(),
             ));
@@ -275,20 +270,17 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
             user_id,
             organization_id,
         } => exec_complete_native_restore(storage, client, user_id, organization_id),
-        OrgWorkflowSpec::ProvisionOrganization { .. } => {
+        OrgWorkflowSpec::ProvisionOrganization(_) => {
             exec_provision_org(storage, client, rng, executor, spec, now_iso)
         }
-        OrgWorkflowSpec::LeaveOrganization {
-            organization_id,
-            payload,
-        } => exec_leave_org(
+        OrgWorkflowSpec::LeaveOrganization(leave) => exec_leave_org(
             storage,
             client,
             rng,
             held,
             executor,
-            organization_id,
-            payload,
+            &leave.organization_id,
+            &leave.payload,
             now_iso,
         ),
         OrgWorkflowSpec::ListUserOrganizations
@@ -298,11 +290,9 @@ pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
             exec_org_grant_or_roster(storage, client, spec)
         }
-        OrgWorkflowSpec::LoadPolicyHistoryPage(_) | OrgWorkflowSpec::ImportVerifiedUser { .. } => {
-            Err(SyncError::Protocol(
-                "verified reads do not run as replayed workflows".to_owned(),
-            ))
-        }
+        OrgWorkflowSpec::LoadPolicyHistoryPage(_) | OrgWorkflowSpec::ImportVerifiedUser(_) => Err(
+            SyncError::Protocol("verified reads do not run as replayed workflows".to_owned()),
+        ),
         OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_settled_personal_org_rotation(
             storage, client, rng, held, executor, inner, now_ms, now_iso,
         ),

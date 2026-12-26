@@ -431,10 +431,10 @@ mod tests {
 
     #[test]
     fn false_group_policy_is_classified_as_a_root_refusal() {
-        let err = SyncError::Repo(RepoError::FalseGroupPolicy {
-            organization_id: "org-1".to_owned(),
-            group_id: "grp-1".to_owned(),
-        });
+        let err = SyncError::Repo(RepoError::false_group_policy(
+            "org-1".to_owned(),
+            "grp-1".to_owned(),
+        ));
         assert_eq!(root_refusal_code(&err), Some("unauthorized"));
     }
 

@@ -143,10 +143,10 @@ where
     if let (Some(current), Some(requested_uid)) = (client.session(), options.user_id)
         && current.user_id != requested_uid
     {
-        return Err(SyncError::SessionActorChanged {
-            expected_user_id: current.user_id.clone(),
-            actual_user_id: requested_uid.to_owned(),
-        });
+        return Err(SyncError::session_actor_changed(
+            current.user_id.clone(),
+            requested_uid.to_owned(),
+        ));
     }
     let fingerprint = hex_lower(&sha256_bytes(signing_public_key));
     let challenge = resolve_auth_challenge(client, &fingerprint, options.challenge_hex)?;
@@ -174,10 +174,10 @@ where
         && user_id != requested_uid
     {
         client.revoke_token_best_effort(&token);
-        return Err(SyncError::SessionActorChanged {
-            expected_user_id: requested_uid.to_owned(),
-            actual_user_id: user_id,
-        });
+        return Err(SyncError::session_actor_changed(
+            requested_uid.to_owned(),
+            user_id,
+        ));
     }
     let ws_ticket = opt_non_empty_str(&resp, "wsTicket");
     let previous_token = client.session().map(|s| s.token.clone());

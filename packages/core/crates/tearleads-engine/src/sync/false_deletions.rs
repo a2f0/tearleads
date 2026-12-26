@@ -291,21 +291,20 @@ impl DocumentSyncStepMachine {
 /// Whether the error concerns the account, session, or local storage rather than
 /// one organization, so checking must stop and surface it right away.
 const fn is_fatal_check_error(err: &SyncError) -> bool {
-    matches!(
-        err,
-        SyncError::HttpStatus { status: 401, .. }
-            | SyncError::Port(
+    err.is_http_status(401)
+        || matches!(
+            err,
+            SyncError::Port(
                 PortError::Unavailable(_)
                     | PortError::Busy(_)
                     | PortError::Io(_)
                     | PortError::InvalidInput(_)
                     | PortError::CryptoFailed(_)
-            )
-            | SyncError::Repo(RepoError::Storage(_) | RepoError::Schema(_))
-            | SyncError::AccountSuspended(_)
-            | SyncError::TwoFactorRequired { .. }
-            | SyncError::SessionActorChanged { .. }
-    )
+            ) | SyncError::Repo(RepoError::Storage(_) | RepoError::Schema(_))
+                | SyncError::AccountSuspended(_)
+                | SyncError::TwoFactorRequired(_)
+                | SyncError::SessionActorChanged(_)
+        )
 }
 
 /// Whether one organization's answer did not arrive yet (or waits for an
@@ -316,7 +315,7 @@ fn is_per_org_retryable(err: &SyncError) -> bool {
         || matches!(err, SyncError::Port(PortError::Network(_)))
         || matches!(
             err,
-            SyncError::HttpStatus { code, .. } if code.as_deref() == Some(NEEDS_TWO_FACTORS)
+            SyncError::HttpStatus(http) if http.code.as_deref() == Some(NEEDS_TWO_FACTORS)
         )
 }
 

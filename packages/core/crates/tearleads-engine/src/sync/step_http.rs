@@ -223,11 +223,11 @@ pub fn decode_step_json_response(
                 .map(str::to_owned);
             let delay_ms = parse_retry_after_ms(&resp.headers)
                 .map_or(250, |ms| ms.min(MAX_PREPARATION_RETRY_AFTER_MS));
-            return Err(SyncError::PreparationExhausted {
-                attempts: 1,
+            return Err(SyncError::preparation_exhausted(
+                1,
                 progress_token,
-                retry_after_ms: Some(delay_ms),
-            });
+                Some(delay_ms),
+            ));
         }
         return Err(SyncError::protocol(
             "unexpected 202 response without principal_history_preparation_pending",

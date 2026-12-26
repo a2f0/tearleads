@@ -315,11 +315,11 @@ pub(super) fn is_backfill_document_decode_error(err: &EditingError) -> bool {
     matches!(
         err,
         EditingError::Crdt(_)
-            | EditingError::Repo(RepoError::CorruptRow { .. })
+            | EditingError::Repo(RepoError::CorruptRow(_))
             | EditingError::Sync(
                 SyncError::Crdt(_)
                     | SyncError::Protocol(_)
-                    | SyncError::Repo(RepoError::CorruptRow { .. })
+                    | SyncError::Repo(RepoError::CorruptRow(_))
             )
     )
 }

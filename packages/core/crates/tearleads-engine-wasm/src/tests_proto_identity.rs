@@ -332,10 +332,8 @@ fn list_devices_and_root_actor_enforce_open_root_identity_binding() -> TestResul
             .map_err(|err| err.message)?;
     assert!(matches!(
         decoded,
-        crate::commands_remote_auth_parse::AuthWorkflowSpec::ListDevices {
-            unwrap_secret_key: None,
-            ..
-        }
+        crate::commands_remote_auth_parse::AuthWorkflowSpec::ListDevices(ref list)
+            if list.unwrap_secret_key.is_none()
     ));
 
     let mut list_root = list_device_only.clone();

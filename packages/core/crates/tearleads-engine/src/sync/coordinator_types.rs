@@ -232,14 +232,13 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
     }
     Some(match err {
         #[cfg(feature = "billing")]
-        SyncError::PaymentRequired { .. } => SyncRefusalCode::BillingPaused,
-        SyncError::TwoFactorRequired { .. } => SyncRefusalCode::TwoFactorRequired,
-        SyncError::HttpStatus {
-            status,
-            code,
-            message,
-            ..
-        } => classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
+        SyncError::PaymentRequired(_) => SyncRefusalCode::BillingPaused,
+        SyncError::TwoFactorRequired(_) => SyncRefusalCode::TwoFactorRequired,
+        SyncError::HttpStatus(http) => classify_sync_submit_refusal(
+            Some(i32::from(http.status)),
+            http.code.as_deref(),
+            &http.message,
+        ),
         // The server calls the document gone, and this device keeps its copy.
         SyncError::MissingPurgeProof => SyncRefusalCode::RemoteNotFoundUncoded,
         SyncError::Keying(refusal) if is_refused_deletion(&refusal.message) => {
@@ -263,15 +262,19 @@ pub fn classify_sync_error(err: &SyncError) -> Option<SyncRefusalCode> {
 /// refused-deletion keying failures, transient/network errors).
 pub(super) fn is_http_access_loss(err: &SyncError) -> bool {
     match err {
-        SyncError::HttpStatus {
-            status: status @ (403 | 404),
-            code,
-            message,
-            ..
-        } if code.as_deref() != Some("account_suspended") => matches!(
-            classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
-            SyncRefusalCode::WriteAccessDenied | SyncRefusalCode::RemoteNotFoundUncoded
-        ),
+        SyncError::HttpStatus(http)
+            if matches!(http.status, 403 | 404)
+                && http.code.as_deref() != Some("account_suspended") =>
+        {
+            matches!(
+                classify_sync_submit_refusal(
+                    Some(i32::from(http.status)),
+                    http.code.as_deref(),
+                    &http.message,
+                ),
+                SyncRefusalCode::WriteAccessDenied | SyncRefusalCode::RemoteNotFoundUncoded
+            )
+        }
         _ => false,
     }
 }

@@ -347,7 +347,7 @@ fn parent_lane_page1_tombstones_and_hydration_settle_atomically_when_page2_fails
     let page2_err = json_http(500, &json!({ "error": "boom on page 2" }));
     assert!(matches!(
         run_parent_crawl(&mut storage, Some(parent), vec![page1, page2_err], now),
-        Err(SyncError::HttpStatus { status: 500, .. })
+        Err(SyncError::HttpStatus(http)) if http.status == 500
     ));
 
     for id in [

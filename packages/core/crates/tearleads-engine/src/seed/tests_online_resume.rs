@@ -353,7 +353,7 @@ fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
     .unwrap_err();
     assert!(matches!(
         err,
-        SeedError::Sync(SyncError::HttpStatus { status: 404, .. })
+        SeedError::Sync(SyncError::HttpStatus(http)) if http.status == 404
     ));
 }
 

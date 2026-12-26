@@ -16,30 +16,22 @@ use zeroize::Zeroizing;
 #[inline(never)]
 pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committed: bool) -> Value {
     let mut payload = match err {
-        SyncError::HttpStatus {
-            status,
-            code,
-            message,
-            ..
-        } => json_obj! {
-            "error": message,
-            "status": *status,
-            "errorCode": code,
+        SyncError::HttpStatus(http) => json_obj! {
+            "error": &http.message,
+            "status": http.status,
+            "errorCode": &http.code,
         },
-        SyncError::TwoFactorRequired { code, message, .. } => json_obj! {
-            "error": message,
+        SyncError::TwoFactorRequired(tf) => json_obj! {
+            "error": &tf.message,
             "status": 403,
-            "errorCode": code,
+            "errorCode": &tf.code,
         },
         #[cfg(feature = "billing")]
-        SyncError::PaymentRequired {
-            organization_id,
-            message,
-        } => json_obj! {
-            "error": message,
+        SyncError::PaymentRequired(pay) => json_obj! {
+            "error": &pay.message,
             "status": 402,
             "errorCode": "payment_required",
-            "organizationId": organization_id,
+            "organizationId": &pay.organization_id,
         },
         SyncError::AccountSuspended(message) => json_obj! {
             "error": message,
@@ -51,7 +43,7 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "errorCode": fault.code(),
         },
         // The policy that this device holds is at fault, so asking again does not help.
-        SyncError::Repo(RepoError::FalseGroupPolicy { .. }) => json_obj! {
+        SyncError::Repo(RepoError::FalseGroupPolicy(_)) => json_obj! {
             "error": err.to_string(),
             "errorCode": "false_group_policy",
         },
@@ -59,7 +51,7 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "error": err.to_string(),
             "errorCode": "folder_key_not_renewed",
         },
-        SyncError::PreparationExhausted { .. } => json_obj! {
+        SyncError::PreparationExhausted(_) => json_obj! {
             "error": err.to_string(),
             "errorCode": "preparation_exhausted",
         },

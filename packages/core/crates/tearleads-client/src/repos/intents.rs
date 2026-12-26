@@ -152,18 +152,17 @@ pub struct LocalIntentRecord {
 
 pub(super) fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
     let raw_lane = req_text(row, "local_intents", "lane")?;
-    let lane = LocalIntentLane::parse(&raw_lane).ok_or_else(|| RepoError::CorruptRow {
-        table: "local_intents",
-        column: "lane",
-        detail: format!("unknown lane {raw_lane}"),
+    let lane = LocalIntentLane::parse(&raw_lane).ok_or_else(|| {
+        RepoError::corrupt_row("local_intents", "lane", format!("unknown lane {raw_lane}"))
     })?;
     let raw_status = req_text(row, "local_intents", "sync_status")?;
-    let sync_status =
-        LocalIntentSyncStatus::parse(&raw_status).ok_or_else(|| RepoError::CorruptRow {
-            table: "local_intents",
-            column: "sync_status",
-            detail: format!("unknown sync_status {raw_status}"),
-        })?;
+    let sync_status = LocalIntentSyncStatus::parse(&raw_status).ok_or_else(|| {
+        RepoError::corrupt_row(
+            "local_intents",
+            "sync_status",
+            format!("unknown sync_status {raw_status}"),
+        )
+    })?;
     let hold = match (
         opt_text(row, "local_intents", "hold_kind")?,
         opt_text(row, "local_intents", "hold_since")?,
@@ -171,15 +170,15 @@ pub(super) fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, Rep
         (None, None) => LocalIntentHold::None,
         (Some(kind), Some(since)) => LocalIntentHold::Held { kind, since },
         (kind, since) => {
-            return Err(RepoError::CorruptRow {
-                table: "local_intents",
-                column: "hold_kind",
-                detail: format!(
+            return Err(RepoError::corrupt_row(
+                "local_intents",
+                "hold_kind",
+                format!(
                     "partial hold state: kind={} since={}",
                     kind.is_some(),
                     since.is_some()
                 ),
-            });
+            ));
         }
     };
     let mut r = super::RowReader::new(row, "local_intents");

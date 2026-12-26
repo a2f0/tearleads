@@ -378,7 +378,7 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
     assert!(matches!(
         outcome,
         JournalSubmitOutcome::InitialRefusal {
-            error: SyncError::TwoFactorRequired { .. }
+            error: SyncError::TwoFactorRequired(_)
         }
     ));
     drop(client_2fa);
@@ -402,11 +402,8 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
     let no_hook_err = client_no_hook.get_json("/test", true).unwrap_err();
     assert!(matches!(
         no_hook_err,
-        SyncError::PreparationExhausted {
-            attempts: 1,
-            retry_after_ms: Some(60_000),
-            ..
-        }
+        SyncError::PreparationExhausted(ex)
+            if ex.attempts == 1 && ex.retry_after_ms == Some(60_000)
     ));
 
     // 3. 202 followed by ambiguous 503 (without rollback proof) -> AmbiguousPreparationOutcome.
@@ -428,7 +425,7 @@ fn journal_two_factor_refusal_and_http_preparation_exhausted_or_ambiguous() {
     client_ex.set_preparation_wait_hook(|_| {});
     assert!(matches!(
         client_ex.get_json("/test", true),
-        Err(SyncError::PreparationExhausted { attempts: 2, .. })
+        Err(SyncError::PreparationExhausted(ex)) if ex.attempts == 2
     ));
 }
 

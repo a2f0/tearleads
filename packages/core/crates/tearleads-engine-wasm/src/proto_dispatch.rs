@@ -38,6 +38,7 @@ pub(crate) struct EngineProtoError {
 }
 
 impl EngineProtoError {
+    #[inline(never)]
     #[allow(
         clippy::needless_pass_by_value,
         reason = "passed as fn(DecodeError) -> Self to generated service dispatchers"
@@ -50,12 +51,18 @@ impl EngineProtoError {
     }
 
     pub(crate) fn invalid_argument(message: impl Into<String>) -> Self {
+        Self::invalid_argument_owned(message.into())
+    }
+
+    #[inline(never)]
+    fn invalid_argument_owned(message: String) -> Self {
         Self {
             code: ErrorCode::InvalidArgument,
-            message: message.into(),
+            message,
         }
     }
 
+    #[inline(never)]
     pub(crate) fn from_cmd_err((tag, message): (&'static str, String)) -> Self {
         let code = match tag {
             "invalid_params"
@@ -112,6 +119,7 @@ pub(crate) fn usize_to_u32(value: usize) -> u32 {
 }
 
 /// Validates that a required Protobuf string field is non-empty.
+#[inline(never)]
 pub(crate) fn require_non_empty<'a>(
     value: &'a str,
     field: &str,
@@ -125,6 +133,7 @@ pub(crate) fn require_non_empty<'a>(
 }
 
 /// Validates that a required optional Protobuf string field is present and non-empty.
+#[inline(never)]
 pub(crate) fn require_opt_non_empty<'a>(
     value: Option<&'a str>,
     field: &str,
@@ -138,6 +147,7 @@ pub(crate) fn require_opt_non_empty<'a>(
 }
 
 /// Validates an optional positive integer limit, clamping to `max`.
+#[inline(never)]
 pub(crate) fn validate_opt_limit(
     value: Option<u32>,
     field: &str,
@@ -155,6 +165,7 @@ pub(crate) fn validate_opt_limit(
 
 /// Validates an optional Protobuf string field: `None` is permitted, while
 /// `Some("")` is rejected to match the JSON `opt_str` contract.
+#[inline(never)]
 pub(crate) fn validate_opt_non_empty<'a>(
     value: Option<&'a str>,
     field: &str,

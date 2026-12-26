@@ -215,14 +215,11 @@ pub(super) fn incident_subject<'a>(
         SyncError::Keying(refusal) if is_refused_deletion(&refusal.message) => {
             (DELETION_REFUSED, kind, id, organization)
         }
-        SyncError::Repo(RepoError::FalseGroupPolicy {
-            organization_id,
-            group_id,
-        }) => (
+        SyncError::Repo(RepoError::FalseGroupPolicy(false_group)) => (
             FALSE_GROUP_ACCEPTED,
             "principal",
-            Some(group_id),
-            Some(organization_id),
+            Some(false_group.group_id.as_str()),
+            Some(false_group.organization_id.as_str()),
         ),
         _ => refused_devices(err).map_or(subject, |user_id| {
             ("container.recipient.verify", "user", Some(user_id), None)

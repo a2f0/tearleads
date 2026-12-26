@@ -107,13 +107,13 @@ fn repair_from(sync: &mut DocumentSyncStepMachine, phase: RepairPhase) {
 #[test]
 fn a_name_that_was_moved_says_nothing_about_a_refused_edit() {
     expect_unused(148, Folders::NeedKeys, |sync| {
-        let refused = sync.unless_refused::<()>(Err(SyncError::HttpStatus {
-            status: 403,
-            code: None,
-            message: "refused".to_owned(),
-            retry_after_ms: None,
-            body: None,
-        }));
+        let refused = sync.unless_refused::<()>(Err(SyncError::http_status(
+            403,
+            None,
+            "refused".to_owned(),
+            None,
+            None,
+        )));
         assert!(matches!(refused, Ok(None)));
     });
 }

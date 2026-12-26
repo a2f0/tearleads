@@ -437,7 +437,7 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             .expect_err("transient 503 must propagate");
         assert!(matches!(
             err,
-            CliError::Sync(SyncError::HttpStatus { status: 503, .. })
+            CliError::Sync(SyncError::HttpStatus(http)) if http.status == 503
         ));
     }
     let _ = http

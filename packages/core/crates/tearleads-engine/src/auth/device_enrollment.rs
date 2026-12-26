@@ -404,7 +404,7 @@ pub fn persist_genesis_device_enrollment<S: StoragePort + ?Sized>(
 pub(crate) fn is_device_state_conflict(err: &SyncError) -> bool {
     matches!(
         err,
-        SyncError::HttpStatus { status: 409, code: Some(code), .. }
-            if code == USER_DEVICE_STATE_CONFLICT_CODE
+        SyncError::HttpStatus(http)
+            if http.status == 409 && http.code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE)
     )
 }

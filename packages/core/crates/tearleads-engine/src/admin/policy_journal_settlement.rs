@@ -33,9 +33,7 @@ use crate::sync::SyncError;
 /// Whether the server refused a change that was sent again, and did not only fail to answer.
 #[must_use]
 pub fn is_resend_refusal(err: &SyncError) -> bool {
-    !err.proves_preparation_rollback()
-        && (is_known_initial_refusal(err)
-            || matches!(err, SyncError::HttpStatus { status: 404, .. }))
+    !err.proves_preparation_rollback() && (is_known_initial_refusal(err) || err.is_http_status(404))
 }
 
 /// Reads the organization's signed history as the server has it now, to settle a refused

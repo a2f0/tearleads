@@ -285,7 +285,7 @@ fn sync_principal_and_unwrap_surfaces_peer_404_instead_of_treating_policy_as_abs
     assert!(
         matches!(
             res,
-            Err(CliError::Sync(SyncError::HttpStatus { status: 404, .. }))
+            Err(CliError::Sync(SyncError::HttpStatus(ref http))) if http.status == 404
         ),
         "peer device-states 404 must surface as HTTP 404 error, got {res:?}"
     );

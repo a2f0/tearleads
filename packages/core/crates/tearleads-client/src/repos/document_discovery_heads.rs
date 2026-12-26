@@ -3,7 +3,7 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::document_discovery::is_discovery_generation_current;
-use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::{RepoError, RowReader, exec_sql, req_i64, req_text, run_in_savepoint};
 
 /// Cached verified discovery head in `document_discovery_heads`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,16 +55,16 @@ pub fn save_document_discovery_head<S: StoragePort + ?Sized>(
                 return Ok(false);
             }
             if stored_epoch == head.access_epoch && stored_hash != head.manifest_hash {
-                return Err(RepoError::EquivocationDetected {
-                    scope: format!(
+                return Err(RepoError::equivocation_detected(
+                    format!(
                         "document_discovery_heads:{}:{}",
                         head.organization_id, head.document_id
                     ),
-                    detail: format!(
+                    format!(
                         "conflicting manifest_hash at access_epoch {stored_epoch}: stored {stored_hash}, got {}",
                         head.manifest_hash
                     ),
-                });
+                ));
             }
         }
         let res = exec_sql(
@@ -126,14 +126,15 @@ pub fn get_document_discovery_head<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    let table = "document_discovery_heads";
-    Ok(Some(DocumentDiscoveryHead {
-        document_id: req_text(row, table, "document_id")?,
-        organization_id: req_text(row, table, "organization_id")?,
-        manifest_hash: req_text(row, table, "manifest_hash")?,
-        access_epoch: req_i64(row, table, "access_epoch")?,
-        links_json: req_text(row, table, "links_json")?,
-    }))
+    let mut r = RowReader::new(row, "document_discovery_heads");
+    let rec = DocumentDiscoveryHead {
+        document_id: r.req_text("document_id"),
+        organization_id: r.req_text("organization_id"),
+        manifest_hash: r.req_text("manifest_hash"),
+        access_epoch: r.req_i64("access_epoch"),
+        links_json: r.req_text("links_json"),
+    };
+    Ok(Some(r.finish(rec)?))
 }
 
 /// Persisted row in `document_listing_revalidations`.
@@ -154,15 +155,16 @@ pub struct DocumentListingRevalidation {
 }
 
 fn parse_listing_reval(row: &SqlRow) -> Result<DocumentListingRevalidation, RepoError> {
-    let table = "document_listing_revalidations";
-    Ok(DocumentListingRevalidation {
-        local_id: req_text(row, table, "local_id")?,
-        document_id: req_text(row, table, "document_id")?,
-        advertised_update_count: req_i64(row, table, "advertised_update_count")?,
-        advertised_access_epoch: req_i64(row, table, "advertised_access_epoch")?,
-        revision: req_text(row, table, "revision")?,
-        requested_at: req_text(row, table, "requested_at")?,
-    })
+    let mut r = RowReader::new(row, "document_listing_revalidations");
+    let rec = DocumentListingRevalidation {
+        local_id: r.req_text("local_id"),
+        document_id: r.req_text("document_id"),
+        advertised_update_count: r.req_i64("advertised_update_count"),
+        advertised_access_epoch: r.req_i64("advertised_access_epoch"),
+        revision: r.req_text("revision"),
+        requested_at: r.req_text("requested_at"),
+    };
+    r.finish(rec)
 }
 
 /// Upserts `document_listing_revalidations`, preserving `revision` and

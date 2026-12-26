@@ -116,12 +116,12 @@ pub(crate) fn is_item_verification_refusal(err: &SyncError) -> bool {
         | SyncError::ContainerKekTargetUnreachable { .. }
         | SyncError::ContainerPathTooDeep
         | SyncError::ContainerMoveCycle
-        | SyncError::BlobExceedsHydrationLimit { .. }
+        | SyncError::BlobExceedsHydrationLimit(_)
         | SyncError::Crdt(_)
         | SyncError::Repo(
-            RepoError::RollbackDetected { .. }
-            | RepoError::EquivocationDetected { .. }
-            | RepoError::OwnershipMismatch { .. },
+            RepoError::RollbackDetected(_)
+            | RepoError::EquivocationDetected(_)
+            | RepoError::OwnershipMismatch(_),
         ) => true,
         SyncError::Crypto(msg) => is_crypto_item_refusal(msg),
         SyncError::Port(PortError::CryptoFailed(msg)) => is_crypto_port_item_refusal(msg),
@@ -137,9 +137,9 @@ pub(crate) fn cli_err_is_item_refusal(err: &CliError) -> bool {
         CliError::Sync(sync_err) => is_item_verification_refusal(sync_err),
         CliError::Core(_)
         | CliError::Repo(
-            RepoError::RollbackDetected { .. }
-            | RepoError::EquivocationDetected { .. }
-            | RepoError::OwnershipMismatch { .. },
+            RepoError::RollbackDetected(_)
+            | RepoError::EquivocationDetected(_)
+            | RepoError::OwnershipMismatch(_),
         ) => true,
         _ => false,
     }

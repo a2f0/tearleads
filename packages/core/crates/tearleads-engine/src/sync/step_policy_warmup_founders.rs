@@ -120,13 +120,11 @@ impl GroupPolicyWarmupStep {
                 err @ (SyncError::Repo(_)
                 | SyncError::Port(PortError::Busy(_) | PortError::Io(_))
                 | SyncError::AccountSuspended(_)
-                | SyncError::TwoFactorRequired { .. }
-                | SyncError::SessionActorChanged { .. }) => return Err(err),
-                SyncError::HttpStatus {
-                    code: Some(code),
-                    message,
-                    ..
-                } if code == NEEDS_TWO_FACTORS => Founder::NeedsTwoFactors(message),
+                | SyncError::TwoFactorRequired(_)
+                | SyncError::SessionActorChanged(_)) => return Err(err),
+                SyncError::HttpStatus(http) if http.code.as_deref() == Some(NEEDS_TWO_FACTORS) => {
+                    Founder::NeedsTwoFactors(http.message)
+                }
                 SyncError::Crypto(message) | SyncError::Protocol(message) => {
                     Founder::Unusable(message)
                 }

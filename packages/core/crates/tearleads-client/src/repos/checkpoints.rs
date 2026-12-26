@@ -204,23 +204,23 @@ pub fn advance_access_manifest_checkpoint_along<S: StoragePort + ?Sized>(
                 stored_epoch,
                 candidate_epoch,
             } => {
-                return Err(RepoError::RollbackDetected {
+                return Err(RepoError::rollback_detected(
                     scope,
-                    stored_version: stored_epoch,
-                    candidate_version: candidate_epoch,
-                });
+                    stored_epoch,
+                    candidate_epoch,
+                ));
             }
             AccessManifestCheckpointDecision::Equivocation { epoch } => {
                 let stored_hash = existing
                     .as_ref()
                     .map_or("", |row| row.manifest_hash.as_str());
-                return Err(RepoError::EquivocationDetected {
+                return Err(RepoError::equivocation_detected(
                     scope,
-                    detail: format!(
+                    format!(
                         "epoch {epoch} pinned hash {stored_hash}, got {}",
                         candidate.manifest_hash
                     ),
-                });
+                ));
             }
             AccessManifestCheckpointDecision::KeepExisting
             | AccessManifestCheckpointDecision::Advance => {}
@@ -326,10 +326,10 @@ pub fn record_document_purge_checkpoint<S: StoragePort + ?Sized>(
         );
         match decision {
             DocumentPurgeCheckpointDecision::Equivocation => {
-                return Err(RepoError::EquivocationDetected {
-                    scope: format!("document_purge:{}", pin.document_id),
-                    detail: "terminal purge checkpoint conflicts with stored pin".to_owned(),
-                });
+                return Err(RepoError::equivocation_detected(
+                    format!("document_purge:{}", pin.document_id),
+                    "terminal purge checkpoint conflicts with stored pin".to_owned(),
+                ));
             }
             DocumentPurgeCheckpointDecision::KeepExisting => {
                 let Some(row) = existing else {

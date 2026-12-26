@@ -107,13 +107,10 @@ fn check_root_pin_match(
             PinScope::Global => "trusted_user_identity_pins",
             PinScope::Org(_) => "organization_observed_identity_pins",
         };
-        return Err(RepoError::EquivocationDetected {
-            scope: format!("{table}:{api_origin}/{user_id}"),
-            detail: format!(
+        return Err(RepoError::equivocation_detected(format!("{table}:{api_origin}/{user_id}"), format!(
                 "supplied root keys ({root_signing_fp}:{root_recovery_fp}) disagree with pinned identity ({}:{})",
                 pin.signing_key_fingerprint, pin.encapsulation_key_fingerprint
-            ),
-        }
+            ))
         .into());
     }
     Ok(scope)
@@ -277,11 +274,7 @@ fn refuse_no_chain(prep: &PreparedDeviceChainSync) -> Result<(), SyncError> {
         ..
     } = verified;
     Err(as_certain_contradiction(SyncError::Repo(
-        RepoError::RollbackDetected {
-            scope: device_chain_scope(origin, user_id),
-            stored_version: verified.version,
-            candidate_version: 0,
-        },
+        RepoError::rollback_detected(device_chain_scope(origin, user_id), verified.version, 0),
     )))
 }
 
@@ -299,11 +292,11 @@ pub(super) fn refuse_withheld_chain(
     let shown = pages.server_head_version.unwrap_or(0);
     if shown < prep.start_version {
         let version = |it| i64::try_from(it).unwrap_or(i64::MAX);
-        return Err(SyncError::Repo(RepoError::RollbackDetected {
-            scope: device_chain_scope(api_origin, user_id),
-            stored_version: version(prep.start_version),
-            candidate_version: version(shown),
-        }));
+        return Err(SyncError::Repo(RepoError::rollback_detected(
+            device_chain_scope(api_origin, user_id),
+            version(prep.start_version),
+            version(shown),
+        )));
     }
     Ok(())
 }
@@ -373,7 +366,8 @@ impl DeviceChainSyncStep {
     /// Whether the server says that it has no chain for the user. That is refused if this
     /// device has verified one.
     fn has_no_chain(&self, incoming: Option<&Result<Value, SyncError>>) -> Result<bool, SyncError> {
-        if let Some(Err(SyncError::HttpStatus { status: 404, .. })) = incoming
+        if let Some(Err(SyncError::HttpStatus(http))) = incoming
+            && http.status == 404
             && let Some((prep, pager)) = &self.pages
             && pager.is_at_first_page()
         {

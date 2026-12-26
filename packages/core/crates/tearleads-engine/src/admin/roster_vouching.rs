@@ -363,7 +363,7 @@ where
     );
     match client.get_json(&path, true) {
         Ok(val) => Ok(Some(val)),
-        Err(SyncError::HttpStatus { status: 404, .. }) => Ok(None),
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => Ok(None),
         Err(err) => Err(err),
     }
 }

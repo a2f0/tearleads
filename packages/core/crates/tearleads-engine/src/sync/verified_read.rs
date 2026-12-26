@@ -122,7 +122,7 @@ pub const fn is_rollback_refusal(err: &SyncError) -> bool {
             refusal.kind,
             KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback)
         ),
-        SyncError::Repo(RepoError::RollbackDetected { .. }) => true,
+        SyncError::Repo(RepoError::RollbackDetected(_)) => true,
         _ => false,
     }
 }
@@ -146,15 +146,11 @@ pub(crate) fn ask_again_if_older<T>(
 /// is only one if no other operation has moved the checkpoint meanwhile.
 pub(crate) fn as_contradiction(err: SyncError) -> SyncError {
     let code = match &err {
-        SyncError::Repo(RepoError::RollbackDetected { .. }) => KeyingVerificationCode::Rollback,
+        SyncError::Repo(RepoError::RollbackDetected(_)) => KeyingVerificationCode::Rollback,
         // Two lists that differ at one version cannot both be true.
-        SyncError::Repo(RepoError::EquivocationDetected { .. }) => {
-            KeyingVerificationCode::Equivocation
-        }
+        SyncError::Repo(RepoError::EquivocationDetected(_)) => KeyingVerificationCode::Equivocation,
         // It was verified for another organization before, which never changes.
-        SyncError::Repo(RepoError::OwnershipMismatch { .. }) => {
-            KeyingVerificationCode::Unauthorized
-        }
+        SyncError::Repo(RepoError::OwnershipMismatch(_)) => KeyingVerificationCode::Unauthorized,
         _ => return err,
     };
     SyncError::Keying(KeyingRefusal::verification(code, err.to_string()))
@@ -163,15 +159,12 @@ pub(crate) fn as_contradiction(err: SyncError) -> SyncError {
 /// [`as_contradiction`] for what another operation cannot be the reason for: the server shows
 /// a second history of what this device has verified, or no history at all.
 pub(crate) fn as_certain_contradiction(err: SyncError) -> SyncError {
-    match err {
-        SyncError::Repo(
-            RepoError::EquivocationDetected { .. }
-            | RepoError::RollbackDetected {
-                candidate_version: 0,
-                ..
-            },
-        ) => as_contradiction(err),
-        other => other,
+    match &err {
+        SyncError::Repo(RepoError::EquivocationDetected(_)) => as_contradiction(err),
+        SyncError::Repo(RepoError::RollbackDetected(rb)) if rb.candidate_version == 0 => {
+            as_contradiction(err)
+        }
+        _ => err,
     }
 }
 

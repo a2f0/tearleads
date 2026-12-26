@@ -161,10 +161,10 @@ pub(crate) fn note_committed_auth_or_org_effects<H: EngineHostCallbacks>(
         RemoteTapeSpec::AuthWorkflow(auth)
             if matches!(
                 **auth,
-                AuthWorkflowSpec::Login { .. }
-                    | AuthWorkflowSpec::FinishDevicePairing { .. }
-                    | AuthWorkflowSpec::EnrollDevice { .. }
-                    | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+                AuthWorkflowSpec::Login(_)
+                    | AuthWorkflowSpec::FinishDevicePairing(_)
+                    | AuthWorkflowSpec::EnrollDevice(_)
+                    | AuthWorkflowSpec::RecoverWithSeedPhrase(_)
             )
     ) {
         rt.personal_org_rotation
@@ -175,17 +175,17 @@ pub(crate) fn note_committed_auth_or_org_effects<H: EngineHostCallbacks>(
         RemoteTapeSpec::AuthWorkflow(auth)
             if matches!(
                 **auth,
-                AuthWorkflowSpec::Login { .. }
-                    | AuthWorkflowSpec::RemoveDevice { .. }
-                    | AuthWorkflowSpec::ApproveDevicePairing { .. }
-                    | AuthWorkflowSpec::FinishDevicePairing { .. }
-                    | AuthWorkflowSpec::EnrollDevice { .. }
-                    | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+                AuthWorkflowSpec::Login(_)
+                    | AuthWorkflowSpec::RemoveDevice(_)
+                    | AuthWorkflowSpec::ApproveDevicePairing(_)
+                    | AuthWorkflowSpec::FinishDevicePairing(_)
+                    | AuthWorkflowSpec::EnrollDevice(_)
+                    | AuthWorkflowSpec::RecoverWithSeedPhrase(_)
             )
     ) || matches!(
         spec,
         RemoteTapeSpec::OrgWorkflow(org)
-            if matches!(**org, OrgWorkflowSpec::ProvisionOrganization { .. })
+            if matches!(**org, OrgWorkflowSpec::ProvisionOrganization(_))
                 || matches!(
                     **org,
                     OrgWorkflowSpec::FlushPersonalOrgRotation(ref flush)

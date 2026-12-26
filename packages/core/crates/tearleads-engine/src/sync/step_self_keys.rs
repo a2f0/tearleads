@@ -211,9 +211,9 @@ impl SelfKeyEpochRefreshStep {
     ) -> Result<bool, SyncError> {
         let resp = match decode_step_json_response(raw) {
             Ok(val) => val,
-            Err(SyncError::HttpStatus {
-                status: 403 | 404, ..
-            }) => return Ok(false),
+            Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) => {
+                return Ok(false);
+            }
             Err(err) => return Err(err),
         };
         let recovered = open_key_epochs(&resp, deps.crypto, &state.synced, &state.device_enc_sk)?;

@@ -279,11 +279,9 @@ fn a_missing_second_factor_ends_the_deletion_also_while_a_folder_is_renewed() {
         let lane = two.case.lane();
         let done = two.delete_bin(lane, &server);
         match assert_ended(label, &mut two, done) {
-            SyncError::HttpStatus {
-                status: 403,
-                code: Some(shown),
-                ..
-            } => assert_eq!(shown, code, "{label}"),
+            SyncError::HttpStatus(http) if http.status == 403 => {
+                assert_eq!(http.code.as_deref(), Some(code), "{label}");
+            }
             other => panic!("{label}: {other:?}"),
         }
     }

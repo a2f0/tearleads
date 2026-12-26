@@ -339,9 +339,7 @@ where
     let proof = match submit_document_purge(client, document_id, &req_body) {
         Ok(proof) => proof,
         // The document or a folder above it changed after the head was read.
-        Err(ref err @ SyncError::HttpStatus { status: 409, .. })
-            if !is_already_purged_or_missing_doc_error(err) =>
-        {
+        Err(ref err) if err.is_http_status(409) && !is_already_purged_or_missing_doc_error(err) => {
             return Ok(DocumentPurgeOutcome::Kept);
         }
         Err(err) => return Err(err),

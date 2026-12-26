@@ -227,7 +227,7 @@ fn a_list_of_devices_that_breaks_off_is_no_answer() {
     assert_eq!((stopped.reads.len(), stopped.writes.len()), (3, 0));
     let error = stopped.result.unwrap_err();
     assert!(
-        matches!(error, SyncError::HttpStatus { status: 404, .. }),
+        matches!(error, SyncError::HttpStatus(ref http) if http.status == 404),
         "{error:?}"
     );
     here.assert_knows_nothing_of(dana.user_id, "breaks off");

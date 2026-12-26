@@ -10,7 +10,7 @@ pub use super::org_data_usage::{
     ORGANIZATION_DATA_USAGE_PROJECTION_VERSION, OrganizationDataUsageSnapshot,
     load_org_data_usage_snapshot, purge_org_data_usage_snapshots, save_org_data_usage_snapshot,
 };
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text, run_in_savepoint};
+use super::{RepoError, RowReader, exec_sql, opt_text_bind, req_text, run_in_savepoint};
 
 /// Persisted crash-recovery record in `organization_provisioning_attempts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,17 +36,18 @@ pub struct OrganizationProvisioningAttempt {
 fn parse_provisioning_row(
     row: &crate::ports::SqlRow,
 ) -> Result<OrganizationProvisioningAttempt, RepoError> {
-    let table = "organization_provisioning_attempts";
-    Ok(OrganizationProvisioningAttempt {
-        replaced_organization_id: req_text(row, table, "replaced_organization_id")?,
-        user_id: req_text(row, table, "user_id")?,
-        organization_id: req_text(row, table, "organization_id")?,
-        root_container_id: req_text(row, table, "root_container_id")?,
-        identity_bundle_format: req_i64(row, table, "identity_bundle_format")?,
-        serialized_artifacts: req_text(row, table, "serialized_artifacts")?,
-        creation_intent: opt_text(row, table, "creation_intent")?,
-        created_at: req_text(row, table, "created_at")?,
-    })
+    let mut r = RowReader::new(row, "organization_provisioning_attempts");
+    let rec = OrganizationProvisioningAttempt {
+        replaced_organization_id: r.req_text("replaced_organization_id"),
+        user_id: r.req_text("user_id"),
+        organization_id: r.req_text("organization_id"),
+        root_container_id: r.req_text("root_container_id"),
+        identity_bundle_format: r.req_i64("identity_bundle_format"),
+        serialized_artifacts: r.req_text("serialized_artifacts"),
+        creation_intent: r.opt_text("creation_intent"),
+        created_at: r.req_text("created_at"),
+    };
+    r.finish(rec)
 }
 
 const SELECT_PROVISIONING_COLS: &str = "replaced_organization_id, user_id, organization_id, root_container_id, identity_bundle_format, serialized_artifacts, creation_intent, created_at";

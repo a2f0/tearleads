@@ -70,21 +70,23 @@ pub(crate) fn parse_optional_two_factor(
 #[inline(never)]
 pub(crate) fn parse_login_spec(params: &Value) -> Result<AuthWorkflowSpec, (&'static str, String)> {
     let has_root_keys = params.get("signingPublicKeyBase64").is_some();
-    Ok(AuthWorkflowSpec::Login {
-        offer: SignInOffer {
-            user_id: opt_str(params, "userId")?.map(str::to_owned),
-            root_keys: has_root_keys.then(|| parse_root_keys(params)).transpose()?,
-            root_fingerprint: opt_str(params, "rootSigningKeyFingerprint")?.map(str::to_owned),
-            add_device: opt_bool(params, "addDevice", false)?,
-            sign_in_only: opt_bool(params, "signInOnly", false)?,
-            descriptor: parse_descriptor(params, "descriptor")?,
+    Ok(AuthWorkflowSpec::Login(Box::new(
+        crate::commands_remote_auth_parse::LoginSpec {
+            offer: SignInOffer {
+                user_id: opt_str(params, "userId")?.map(str::to_owned),
+                root_keys: has_root_keys.then(|| parse_root_keys(params)).transpose()?,
+                root_fingerprint: opt_str(params, "rootSigningKeyFingerprint")?.map(str::to_owned),
+                add_device: opt_bool(params, "addDevice", false)?,
+                sign_in_only: opt_bool(params, "signInOnly", false)?,
+                descriptor: parse_descriptor(params, "descriptor")?,
+            },
+            challenge_hex: opt_str(params, "challengeHex")?.map(str::to_owned),
+            two_factor: parse_optional_two_factor(params)?,
+            two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
+                .map(|s| Zeroizing::new(s.to_owned())),
+            install_session: opt_bool_tri(params, "installSession")?,
         },
-        challenge_hex: opt_str(params, "challengeHex")?.map(str::to_owned),
-        two_factor: parse_optional_two_factor(params)?,
-        two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
-            .map(|s| Zeroizing::new(s.to_owned())),
-        install_session: opt_bool_tri(params, "installSession")?,
-    })
+    )))
 }
 
 #[cfg(test)]
@@ -92,17 +94,20 @@ pub(crate) fn parse_login_spec(params: &Value) -> Result<AuthWorkflowSpec, (&'st
 pub(crate) fn parse_recover_seed_phrase_spec(
     params: &Value,
 ) -> Result<AuthWorkflowSpec, (&'static str, String)> {
-    Ok(AuthWorkflowSpec::RecoverWithSeedPhrase {
-        seed_phrase: Zeroizing::new(req_str(params, "seedPhrase")?.to_owned()),
-        label: opt_str(params, "label")?.map(str::to_owned),
-        descriptor: parse_descriptor(params, "descriptor")?,
-        remove_other_devices: opt_bool(params, "removeOtherDevices", false)?,
-        two_factor: parse_optional_two_factor(params)?,
-        two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
-            .map(|s| Zeroizing::new(s.to_owned())),
-        expected_root_fingerprint: opt_str(params, "expectedRootFingerprint")?.map(str::to_owned),
-        install_session: opt_bool_tri(params, "installSession")?,
-    })
+    Ok(AuthWorkflowSpec::RecoverWithSeedPhrase(Box::new(
+        crate::commands_remote_auth_parse::RecoverWithSeedPhraseSpec {
+            seed_phrase: Zeroizing::new(req_str(params, "seedPhrase")?.to_owned()),
+            label: opt_str(params, "label")?.map(str::to_owned),
+            descriptor: parse_descriptor(params, "descriptor")?,
+            remove_other_devices: opt_bool(params, "removeOtherDevices", false)?,
+            two_factor: parse_optional_two_factor(params)?,
+            two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
+                .map(|s| Zeroizing::new(s.to_owned())),
+            expected_root_fingerprint: opt_str(params, "expectedRootFingerprint")?
+                .map(str::to_owned),
+            install_session: opt_bool_tri(params, "installSession")?,
+        },
+    )))
 }
 
 pub(crate) fn build_auth_options<'a>(
@@ -142,7 +147,7 @@ pub(crate) fn execute_login_logout_recovery<H: EngineHostCallbacks>(
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     match spec {
-        AuthWorkflowSpec::Login { .. } => exec_login(ctx, scratch, spec),
+        AuthWorkflowSpec::Login(_) => exec_login(ctx, scratch, spec),
         AuthWorkflowSpec::Logout => {
             scratch.session_transition = AuthSessionTransition::Clear;
             logout_session(ctx.client)?;
@@ -151,9 +156,7 @@ pub(crate) fn execute_login_logout_recovery<H: EngineHostCallbacks>(
                 vec!["runtime", "sync-queues", "system-monitor"],
             ))
         }
-        AuthWorkflowSpec::RecoverWithSeedPhrase { .. } => {
-            exec_recover_seed_phrase(ctx, scratch, spec)
-        }
+        AuthWorkflowSpec::RecoverWithSeedPhrase(_) => exec_recover_seed_phrase(ctx, scratch, spec),
         _ => Err(SyncError::Protocol(
             "unexpected auth workflow variant in login/logout/recovery handler".to_owned(),
         )),
@@ -215,16 +218,16 @@ fn exec_login<H: EngineHostCallbacks>(
     scratch: &mut AuthRuntimeScratch,
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let AuthWorkflowSpec::Login {
+    let AuthWorkflowSpec::Login(login) = spec else {
+        return Err(SyncError::Protocol("expected Login spec".to_owned()));
+    };
+    let crate::commands_remote_auth_parse::LoginSpec {
         offer,
         challenge_hex,
         two_factor,
         two_factor_device_token,
         install_session,
-    } = spec
-    else {
-        return Err(SyncError::Protocol("expected Login spec".to_owned()));
-    };
+    } = login.as_ref();
     // A caller-supplied challenge (registration or explicit root-key recovery) uses the root key.
     let key = if challenge_hex.is_some() {
         offer.root_key(offer.user_id.clone())?
@@ -288,7 +291,12 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
     scratch: &mut AuthRuntimeScratch,
     spec: &AuthWorkflowSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let AuthWorkflowSpec::RecoverWithSeedPhrase {
+    let AuthWorkflowSpec::RecoverWithSeedPhrase(recover) = spec else {
+        return Err(SyncError::Protocol(
+            "expected RecoverWithSeedPhrase spec".to_owned(),
+        ));
+    };
+    let crate::commands_remote_auth_parse::RecoverWithSeedPhraseSpec {
         seed_phrase,
         label,
         descriptor,
@@ -297,12 +305,7 @@ fn exec_recover_seed_phrase<H: EngineHostCallbacks>(
         two_factor_device_token,
         expected_root_fingerprint,
         install_session,
-    } = spec
-    else {
-        return Err(SyncError::Protocol(
-            "expected RecoverWithSeedPhrase spec".to_owned(),
-        ));
-    };
+    } = recover.as_ref();
     let auth_opts = build_auth_options(
         None,
         None,

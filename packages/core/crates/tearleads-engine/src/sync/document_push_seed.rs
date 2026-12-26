@@ -242,11 +242,7 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
             }
             let merged = if let Some(prev) = doc_row.committed_version.as_deref() {
                 merge_version_vectors(&[prev, frontier_vv]).map_err(|err| {
-                    RepoError::CorruptRow {
-                        table: "documents",
-                        column: "committed_version",
-                        detail: err.to_string(),
-                    }
+                    RepoError::corrupt_row("documents", "committed_version", err.to_string())
                 })?
             } else {
                 frontier_vv.to_owned()
