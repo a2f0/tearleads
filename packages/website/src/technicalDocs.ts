@@ -17,297 +17,299 @@ export interface TechnicalDoc {
   readonly parent?: string;
 }
 
-export const technicalDocs: readonly TechnicalDoc[] = [
-  {
-    slug: "backup-and-restore",
-    source: "docs/backup-and-restore.md",
-    title: "Backup and restore",
-    summary:
-      "Export a local backup, read its file format, and restore it on a device.",
-  },
-  {
-    slug: "re-keying",
-    source: "docs/re-keying.md",
-    title: "Re-keying",
-    summary:
-      "Follow folder and document keys through sharing, revocation, and moves.",
-  },
-  {
-    slug: "attribution-and-loro-updates",
-    source: "docs/attribution-and-loro-updates.md",
-    title: "Attribution and updates",
-    summary:
-      "Follow encrypted updates, version-vector spans, and signed headers to edit attribution and blame.",
-  },
-  {
-    slug: "security-guarantees",
-    source: "docs/security-guarantees.md",
-    title: "Security guarantees",
-    summary:
-      "What each property protects, the threat model, and the known gaps.",
-  },
-  {
-    slug: "keying-design",
-    source: "docs/keying-design.md",
-    title: "Keying design",
-    summary: "How content keys, container keys, and recipients fit together.",
-  },
-  {
-    slug: "protocol-specification",
-    source: "docs/protocol-specification.md",
-    title: "Protocol specification",
-    summary: "Messages, proofs, validation rules, and failure semantics.",
-  },
-  {
-    slug: "cipher-suites",
-    source: "docs/cipher-suites.md",
-    title: "Cipher suites",
-    summary: "The cryptographic primitives and where each one is used.",
-  },
-  {
-    slug: "storage-layout",
-    source: "docs/storage-layout.md",
-    title: "Storage layout",
-    summary:
-      "The encrypted SQLite and blob files each device keeps across browser OPFS, native desktop/mobile, and CLI hosts, plus the API's object store.",
-  },
-  {
-    slug: "protocol-models",
-    source: "formal/README.md",
-    title: "Formal verification",
-    summary:
-      "Bounded TLA+ models, unbounded Lean 4 proofs, Kani Rust harnesses, and property/fuzz suites that complement, not replace, tests.",
-  },
-  {
-    slug: "limits-hard",
-    source: "docs/limits-hard.md",
-    title: "Hard limits",
-    summary:
-      "Every bound the protocol enforces, what enforces it, and what happens past it.",
-  },
-  {
-    slug: "limits-soft",
-    source: "docs/limits-soft.md",
-    title: "Soft limits",
-    summary:
-      "Bounds set by browsers, devices, and hosting services that the protocol does not enforce.",
-  },
-  {
-    slug: "glossary",
-    source: "docs/glossary.md",
-    title: "Glossary",
-    summary: "Shared protocol terms used across the documentation.",
-  },
+type TechnicalDocTuple = readonly [
+  slug: string,
+  source: string,
+  title: string,
+  summary: string,
 ];
+
+function defineDocs(entries: readonly TechnicalDocTuple[]): TechnicalDoc[] {
+  return entries.map(([slug, source, title, summary]) => ({
+    slug,
+    source,
+    title,
+    summary,
+  }));
+}
+
+function defineTopicPages(
+  parent: string,
+  entries: readonly TechnicalDocTuple[],
+): TechnicalDoc[] {
+  return entries.map(([topic, source, title, summary]) => ({
+    slug: `${parent}/${topic}`,
+    source,
+    title,
+    summary,
+    parent,
+  }));
+}
+
+export const technicalDocs: readonly TechnicalDoc[] = defineDocs([
+  [
+    "backup-and-restore",
+    "docs/backup-and-restore.md",
+    "Backup and restore",
+    "Export a local backup, read its file format, and restore it on a device.",
+  ],
+  [
+    "re-keying",
+    "docs/re-keying.md",
+    "Re-keying",
+    "Follow folder and document keys through sharing, revocation, and moves.",
+  ],
+  [
+    "attribution-and-loro-updates",
+    "docs/attribution-and-loro-updates.md",
+    "Attribution and updates",
+    "Follow encrypted updates, version-vector spans, and signed headers to edit attribution and blame.",
+  ],
+  [
+    "security-guarantees",
+    "docs/security-guarantees.md",
+    "Security guarantees",
+    "What each property protects, the threat model, and the known gaps.",
+  ],
+  [
+    "keying-design",
+    "docs/keying-design.md",
+    "Keying design",
+    "How content keys, container keys, and recipients fit together.",
+  ],
+  [
+    "access-plane",
+    "docs/access-plane.md",
+    "Access plane",
+    "Signed access events, deterministic manifests, principal policy verification, and fail-closed authorization.",
+  ],
+  [
+    "protocol-specification",
+    "docs/protocol-specification.md",
+    "Protocol specification",
+    "Messages, proofs, validation rules, and failure semantics.",
+  ],
+  [
+    "cipher-suites",
+    "docs/cipher-suites.md",
+    "Cipher suites",
+    "The cryptographic primitives and where each one is used.",
+  ],
+  [
+    "storage-layout",
+    "docs/storage-layout.md",
+    "Storage layout",
+    "The encrypted SQLite and blob files each device keeps across browser OPFS, native desktop/mobile, and CLI hosts, plus the API's object store.",
+  ],
+  [
+    "protocol-models",
+    "formal/README.md",
+    "Formal verification",
+    "Bounded TLA+ models, unbounded Lean 4 proofs, Kani Rust harnesses, and property/fuzz suites that complement, not replace, tests.",
+  ],
+  [
+    "limits-hard",
+    "docs/limits-hard.md",
+    "Hard limits",
+    "Every bound the protocol enforces, what enforces it, and what happens past it.",
+  ],
+  [
+    "limits-soft",
+    "docs/limits-soft.md",
+    "Soft limits",
+    "Bounds set by browsers, devices, and hosting services that the protocol does not enforce.",
+  ],
+  [
+    "glossary",
+    "docs/glossary.md",
+    "Glossary",
+    "Shared protocol terms used across the documentation.",
+  ],
+]);
 
 /**
  * Topic pages of the longer documents. Each document's own page is a short
  * index that links its topic pages, which publish under /docs/<slug>/<topic>/.
  */
 export const technicalDocPages: readonly TechnicalDoc[] = [
-  {
-    slug: "keying-design/overview",
-    source: "docs/keying-design/overview.md",
-    title: "Keying design: overview",
-    summary:
+  ...defineTopicPages("keying-design", [
+    [
+      "overview",
+      "docs/keying-design/overview.md",
+      "Keying design: overview",
       "Design properties, boundaries, threat model, and principal policy.",
-    parent: "keying-design",
-  },
-  {
-    slug: "keying-design/access-manifests",
-    source: "docs/keying-design/access-manifests.md",
-    title: "Keying design: access manifests",
-    summary: "Signed access events and manifests, and the authorization rules.",
-    parent: "keying-design",
-  },
-  {
-    slug: "keying-design/container-keks",
-    source: "docs/keying-design/container-keks.md",
-    title: "Keying design: container KEKs",
-    summary:
+    ],
+    [
+      "access-manifests",
+      "docs/keying-design/access-manifests.md",
+      "Keying design: access manifests",
+      "Signed access events and manifests, and the authorization rules.",
+    ],
+    [
+      "container-keks",
+      "docs/keying-design/container-keks.md",
+      "Keying design: container KEKs",
       "The container KEK hierarchy and additive versus subtractive changes.",
-    parent: "keying-design",
-  },
-  {
-    slug: "keying-design/content-keys",
-    source: "docs/keying-design/content-keys.md",
-    title: "Keying design: content keys",
-    summary:
+    ],
+    [
+      "signed-container-deletion",
+      "docs/keying-design/signed-container-deletion.md",
+      "Keying design: signed folder deletion",
+      "Signed container.delete terminal events, deletion proofs for group key rotations, and client verification rules.",
+    ],
+    [
+      "content-keys",
+      "docs/keying-design/content-keys.md",
+      "Keying design: content keys",
       "Document and blob content keys, wrapping suites, and create intents.",
-    parent: "keying-design",
-  },
-  {
-    slug: "keying-design/verification",
-    source: "docs/keying-design/verification.md",
-    title: "Keying design: verification",
-    summary:
+    ],
+    [
+      "verification",
+      "docs/keying-design/verification.md",
+      "Keying design: verification",
       "Transparency, checkpoints, client verification, and attack outcomes.",
-    parent: "keying-design",
-  },
-  {
-    slug: "keying-design/storage-and-scaling",
-    source: "docs/keying-design/storage-and-scaling.md",
-    title: "Keying design: storage and scaling",
-    summary: "Storage state, scaling model, protocol surface, and invariants.",
-    parent: "keying-design",
-  },
-  {
-    slug: "security-guarantees/overview",
-    source: "docs/security-guarantees/overview.md",
-    title: "Security guarantees: overview",
-    summary: "The short answer, threat model, destinations, and handshake.",
-    parent: "security-guarantees",
-  },
-  {
-    slug: "security-guarantees/properties",
-    source: "docs/security-guarantees/properties.md",
-    title: "Security guarantees: security properties",
-    summary:
+    ],
+    [
+      "storage-and-scaling",
+      "docs/keying-design/storage-and-scaling.md",
+      "Keying design: storage and scaling",
+      "Storage state, scaling model, protocol surface, and invariants.",
+    ],
+  ]),
+  ...defineTopicPages("security-guarantees", [
+    [
+      "overview",
+      "docs/security-guarantees/overview.md",
+      "Security guarantees: overview",
+      "The short answer, threat model, destinations, and handshake.",
+    ],
+    [
+      "properties",
+      "docs/security-guarantees/properties.md",
+      "Security guarantees: security properties",
       "Index of the identity, policy, access, and content security properties.",
-    parent: "security-guarantees",
-  },
-  {
-    slug: "security-guarantees/identity-and-policy",
-    source: "docs/security-guarantees/identity-and-policy.md",
-    title: "Security guarantees: identity and policy",
-    summary:
+    ],
+    [
+      "identity-and-policy",
+      "docs/security-guarantees/identity-and-policy.md",
+      "Security guarantees: identity and policy",
       "Principal policy integrity, login challenges, signed timestamps, admin authorization, and revocation.",
-    parent: "security-guarantees",
-  },
-  {
-    slug: "security-guarantees/access-and-content",
-    source: "docs/security-guarantees/access-and-content.md",
-    title: "Security guarantees: access and content",
-    summary:
+    ],
+    [
+      "access-and-content",
+      "docs/security-guarantees/access-and-content.md",
+      "Security guarantees: access and content",
       "Signed access manifests, held descendant re-citation, content confidentiality, and local at-rest key wrapping.",
-    parent: "security-guarantees",
-  },
-  {
-    slug: "security-guarantees/boundaries",
-    source: "docs/security-guarantees/boundaries.md",
-    title: "Security guarantees: boundaries",
-    summary: "Known gaps, disclosure scenarios, and the invariant summary.",
-    parent: "security-guarantees",
-  },
-  {
-    slug: "security-guarantees/first-contact-keys",
-    source: "docs/security-guarantees/first-contact-keys.md",
-    title: "Security guarantees: first-contact keys",
-    summary:
+    ],
+    [
+      "boundaries",
+      "docs/security-guarantees/boundaries.md",
+      "Security guarantees: boundaries",
+      "Known gaps, disclosure scenarios, and the invariant summary.",
+    ],
+    [
+      "first-contact-keys",
+      "docs/security-guarantees/first-contact-keys.md",
+      "Security guarantees: first-contact keys",
       "How a client checks the keys of somebody it has not met, and what stays open.",
-    parent: "security-guarantees",
-  },
-  {
-    slug: "protocol-specification/foundations",
-    source: "docs/protocol-specification/tlp-01-foundations.md",
-    title: "Protocol specification (TLP-01): foundations",
-    summary:
+    ],
+  ]),
+  ...defineTopicPages("protocol-specification", [
+    [
+      "foundations",
+      "docs/protocol-specification/tlp-01-foundations.md",
+      "Protocol specification (TLP-01): foundations",
       "RFC 2119 conventions, canonical wire encoding, domain-separated framing, and common cryptographic objects.",
-    parent: "protocol-specification",
-  },
-  {
-    slug: "protocol-specification/identity-and-policy",
-    source: "docs/protocol-specification/tlp-02-identity-and-policy.md",
-    title: "Protocol specification (TLP-02): identity and policy",
-    summary:
+    ],
+    [
+      "identity-and-policy",
+      "docs/protocol-specification/tlp-02-identity-and-policy.md",
+      "Protocol specification (TLP-02): identity and policy",
       "Registration bootstrap, session handshake, two-factor authentication, and the principal policy protocol.",
-    parent: "protocol-specification",
-  },
-  {
-    slug: "protocol-specification/container-access",
-    source: "docs/protocol-specification/tlp-03-container-access.md",
-    title: "Protocol specification (TLP-03): container access",
-    summary:
+    ],
+    [
+      "container-access",
+      "docs/protocol-specification/tlp-03-container-access.md",
+      "Protocol specification (TLP-03): container access",
       "Signed container mutations, KEK rotations, writer projections, knownCitations, and acknowledgements.",
-    parent: "protocol-specification",
-  },
-  {
-    slug: "protocol-specification/document-sync",
-    source: "docs/protocol-specification/tlp-04-document-sync.md",
-    title: "Protocol specification (TLP-04): document sync",
-    summary:
+    ],
+    [
+      "document-sync",
+      "docs/protocol-specification/tlp-04-document-sync.md",
+      "Protocol specification (TLP-04): document sync",
       "Document link-set mutations, atomic blob rewraps, DEK rotation, encrypted Loro sync, and pull pagination.",
-    parent: "protocol-specification",
-  },
-  {
-    slug: "protocol-specification/blobs",
-    source: "docs/protocol-specification/tlp-05-blobs.md",
-    title: "Protocol specification (TLP-05): blobs and attachments",
-    summary:
+    ],
+    [
+      "blobs",
+      "docs/protocol-specification/tlp-05-blobs.md",
+      "Protocol specification (TLP-05): blobs and attachments",
       "Multipart blob staging, attachment bind/detach preconditions, slots, and blob reads.",
-    parent: "protocol-specification",
-  },
-  {
-    slug: "protocol-specification/delete-and-failure",
-    source: "docs/protocol-specification/tlp-06-delete-and-failure.md",
-    title: "Protocol specification (TLP-06): delete, failure, and conformance",
-    summary:
+    ],
+    [
+      "delete-and-failure",
+      "docs/protocol-specification/tlp-06-delete-and-failure.md",
+      "Protocol specification (TLP-06): delete, failure, and conformance",
       "Document purge proofs, leaf container deletion, fail-closed taxonomy, and conformance verification.",
-    parent: "protocol-specification",
-  },
-  {
-    slug: "glossary/access",
-    source: "docs/glossary/access.md",
-    title: "Access and authorization",
-    summary:
+    ],
+  ]),
+  ...defineTopicPages("glossary", [
+    [
+      "access",
+      "docs/glossary/access.md",
+      "Access and authorization",
       "Terms for containers, grants, access manifests, and how access is derived.",
-    parent: "glossary",
-  },
-  {
-    slug: "glossary/keys",
-    source: "docs/glossary/keys.md",
-    title: "Keys and rotation",
-    summary:
+    ],
+    [
+      "keys",
+      "docs/glossary/keys.md",
+      "Keys and rotation",
       "Terms for content keys, container KEKs, key targets, and key rotation.",
-    parent: "glossary",
-  },
-  {
-    slug: "glossary/content",
-    source: "docs/glossary/content.md",
-    title: "Documents and attachments",
-    summary: "Terms for documents, Loro updates, blobs, and attachment slots.",
-    parent: "glossary",
-  },
-  {
-    slug: "glossary/principals",
-    source: "docs/glossary/principals.md",
-    title: "Identity and organizations",
-    summary:
+    ],
+    [
+      "content",
+      "docs/glossary/content.md",
+      "Documents and attachments",
+      "Terms for documents, Loro updates, blobs, and attachment slots.",
+    ],
+    [
+      "principals",
+      "docs/glossary/principals.md",
+      "Identity and organizations",
       "Terms for users, identity links and pins, organizations, and principals.",
-    parent: "glossary",
-  },
-  {
-    slug: "glossary/sync",
-    source: "docs/glossary/sync.md",
-    title: "Sync and server state",
-    summary:
+    ],
+    [
+      "sync",
+      "docs/glossary/sync.md",
+      "Sync and server state",
       "Terms for checkpoints, heads, projections, and client sync scheduling.",
-    parent: "glossary",
-  },
-  {
-    slug: "protocol-models/tla",
-    source: "formal/tla/README.md",
-    title: "Formal verification: TLA+ protocol models",
-    summary:
+    ],
+  ]),
+  ...defineTopicPages("protocol-models", [
+    [
+      "tla",
+      "formal/tla/README.md",
+      "Formal verification: TLA+ protocol models",
       "Bounded TLC models, sharding, abstraction maps, trace bridges, negative controls, and suite limits.",
-    parent: "protocol-models",
-  },
-  {
-    slug: "protocol-models/lean",
-    source: "formal/lean/README.md",
-    title: "Formal verification: Lean 4 proofs",
-    summary:
-      "Unbounded machine-checked proofs for transparency, container access algebra, canonical ordering, and backup anchors, plus vector replays.",
-    parent: "protocol-models",
-  },
-  {
-    slug: "protocol-models/verification-gates",
-    source: "formal/verification-gates.md",
-    title: "Formal verification: verification gates",
-    summary:
+    ],
+    [
+      "models",
+      "formal/tla/models.md",
+      "Formal verification: TLA+ model index",
+      "Index of every registered TLA+ protocol model across container keying, document sync, attachments, local trust, realtime, and backup restore.",
+    ],
+    [
+      "lean",
+      "formal/lean/README.md",
+      "Formal verification: Lean 4 proofs",
+      "Unbounded machine-checked proofs for transparency, container access algebra, canonical ordering, backup anchors, sync create-adoption and system-slot folds, and HTTP slot admission, plus vector replays.",
+    ],
+    [
+      "verification-gates",
+      "formal/verification-gates.md",
+      "Formal verification: verification gates",
       "Cross-layer matrix mapping no-bricked-device, verifier, and identity-admission requirements to TLA+, Lean 4, Kani, and property suites.",
-    parent: "protocol-models",
-  },
+    ],
+  ]),
 ];
 
 /** Every published Markdown page: the documents and their topic pages. */

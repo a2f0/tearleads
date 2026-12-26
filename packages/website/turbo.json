@@ -18,7 +18,8 @@
         "$TURBO_ROOT$/generated/database/*.json",
         "$TURBO_ROOT$/formal/*.md",
         "$TURBO_ROOT$/formal/lean/README.md",
-        "$TURBO_ROOT$/formal/tla/README.md"
+        "$TURBO_ROOT$/formal/tla/README.md",
+        "$TURBO_ROOT$/formal/tla/models.md"
       ]
     },
     "build": {
@@ -40,7 +41,8 @@
         "$TURBO_ROOT$/generated/database/*.json",
         "$TURBO_ROOT$/formal/*.md",
         "$TURBO_ROOT$/formal/lean/README.md",
-        "$TURBO_ROOT$/formal/tla/README.md"
+        "$TURBO_ROOT$/formal/tla/README.md",
+        "$TURBO_ROOT$/formal/tla/models.md"
       ]
     }
   }
