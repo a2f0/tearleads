@@ -47,10 +47,11 @@ restarted pane with two folders of one note each.
 
 A quiet Refresh therefore lists document lanes too, each from its watermark.
 A Rebuild clears cached write projections and derived principal policy/history
-caches (preserving checkpoints) before listing the root lane, so both a
-post-launch Rebuild and a warm-session Rebuild re-read write projections and
-group policies fresh (measured at 8 requests on a personal organization in
-`PaneRestartRequestVolume.test.tsx`).
+caches (preserving checkpoints) before listing the root lane. On a post-launch
+Rebuild of a personal organization, `PaneRestartRequestVolume.test.tsx` pins
+this at 8 requests. In a warm session, evicting those caches means Rebuild also
+re-reads write projections and group policies rather than reusing the pre-clear
+4-request warm-session cache path (not separately pinned in that test).
 
 The retired legacy TypeScript refresh probe ran both actions through the
 pre-Rust SDK on accounts of 10, 100 and 1,000 notes, ten to a folder, with no

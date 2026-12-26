@@ -8,6 +8,15 @@ const DEFAULT_ROOT_REFRESH_TIMEOUT_MS = 30_000;
 const generationOf = (status: EngineWasmSyncStatus) =>
   status.rootListingConfirmedGeneration ?? 0;
 
+function isSyncUnavailableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes("sync_not_authenticated") ||
+    message.includes("sync_not_initialized") ||
+    message.includes("sync_offline")
+  );
+}
+
 /**
  * Has the engine list the roots again. Returns whether the server has confirmed
  * the listing before `timeoutMs` passed or `signal` aborted.
@@ -28,16 +37,24 @@ export async function runEngineRefreshRootLane(
     ...refresh
   } = options;
   if (signal?.aborted) return false;
+  // What has reached the engine by now is handled first. After the message that
+  // the connection is open, the engine lists the roots by itself. If that comes
+  // while this refresh runs, they are listed twice.
+  await readEngineSyncStatus(client).catch(() => null);
+  if (signal?.aborted) return false;
+  let begun: Awaited<ReturnType<EngineClient["dispatch"]>>;
   try {
-    // What has reached the engine by now is handled first. After the message that
-    // the connection is open, the engine lists the roots by itself. If that comes
-    // while this refresh runs, they are listed twice.
-    await readEngineSyncStatus(client);
-    if (signal?.aborted) return false;
-    const begun = await client.dispatch({
+    begun = await client.dispatch({
       method: "syncRefreshRootLane",
       options: refresh,
     });
+  } catch (error) {
+    if (refresh.clearPrincipalPolicyCaches && !isSyncUnavailableError(error)) {
+      throw error;
+    }
+    return false;
+  }
+  try {
     if (
       begun.kind !== "syncStatus" ||
       begun.status.rootRefreshInProgress !== true
@@ -60,10 +77,7 @@ export async function runEngineRefreshRootLane(
     } finally {
       watch.stop();
     }
-  } catch (error) {
-    if (refresh.clearPrincipalPolicyCaches) {
-      throw error;
-    }
+  } catch {
     return false;
   }
 }

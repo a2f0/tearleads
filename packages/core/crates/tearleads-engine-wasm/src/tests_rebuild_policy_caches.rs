@@ -351,3 +351,53 @@ fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
         ("local-inflight", "doc-inflight")
     );
 }
+
+#[test]
+fn sync_refresh_root_lane_refuses_policy_clear_while_offline_and_preserves_caches() {
+    let (host, state, _actor) = setup_authed_engine(true);
+    let mut engine = ProtoHarness { host, state };
+    seed_org_policy_caches(&engine, ORG_ID, GROUP_A);
+    {
+        let sync = engine.state.sync.as_mut().unwrap();
+        sync.executor
+            .as_mut()
+            .unwrap()
+            .merge_group_policy(make_group_ref(GROUP_A));
+    }
+    let _ = call_ok(
+        &engine.host,
+        &mut engine.state,
+        "syncSetOnline",
+        &json!({ "online": false }),
+    );
+    let err = engine
+        .call::<_, SyncRefreshRootLaneResponse>(
+            "tearleads.engine.v1.EngineSyncService/SyncRefreshRootLane",
+            &SyncRefreshRootLaneRequest {
+                confirm_root_child_listing: true,
+                include_active_root_child_lane: false,
+                organization_id: None,
+                clear_principal_policy_caches: true,
+            },
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("sync_offline"),
+        "expected sync_offline refusal, got {err:?}"
+    );
+    assert_eq!(count_rows(&engine, "principal_policy_bundles"), 2);
+    assert_eq!(count_rows(&engine, "principal_key_envelope_archive"), 1);
+    assert_eq!(
+        engine
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .executor
+            .as_ref()
+            .unwrap()
+            .group_policies()
+            .len(),
+        1
+    );
+}

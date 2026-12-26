@@ -80,6 +80,7 @@ impl EngineProtoError {
             | "container_create_in_flight"
             | "container_move_in_flight"
             | "sync_http_busy"
+            | "sync_offline"
             | "sync_not_initialized"
             | "sync_not_started"
             | "sync_logged_out"

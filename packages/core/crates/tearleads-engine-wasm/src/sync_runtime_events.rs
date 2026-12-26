@@ -21,6 +21,7 @@ use crate::session_renewal::SessionRenewal;
 use crate::session_state::SyncHostDeps;
 use crate::sync_cancelled_workflows::{CancelReason, cancel_workflow};
 use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
+use crate::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
 use crate::sync_runtime::WasmSyncRuntime;
 use crate::sync_state::{DriverEvent, IntentReplayWaitState, RootListingRefreshEvent};
 
@@ -234,6 +235,7 @@ impl WasmSyncRuntime {
         self.held_by_moves.clear();
         self.intent_replay_wait = IntentReplayWaitState::Idle;
         self.transition_root_refresh(RootListingRefreshEvent::Reset);
+        self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;
         self.primary_doc_cache_dirty = false;
         *self.engine.held_citations_mut() = HeldProjectionCitations::default();
         self.sensitive_workflow_results.clear();
@@ -277,6 +279,7 @@ impl WasmSyncRuntime {
             .apply(PersonalOrgRotationEvent::RetryNow);
         let mut effects = Vec::new();
         if !online {
+            self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;
             self.settle_logins_for_offline(host, &mut effects);
             self.settle_removals_for_offline(host, &mut effects);
             self.cancel_inflight_http(host, &mut effects);

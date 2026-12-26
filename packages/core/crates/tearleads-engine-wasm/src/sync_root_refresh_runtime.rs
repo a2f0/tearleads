@@ -8,8 +8,10 @@ use tearleads_client::repos::container_roles::{
     list_claimed_child_roles, list_container_role_claims,
 };
 use tearleads_client::repos::containers::{get_container, list_all_containers};
-use tearleads_client::repos::principal_history::clear_principal_policy_caches;
 use tearleads_core::canonical::StringSet;
+
+#[path = "sync_policy_cache_clear.rs"]
+pub(crate) mod policy_cache_clear;
 use tearleads_core::keying::container::derive_organization_metadata_container_system_slot;
 use tearleads_engine::sync::coordinator::claimed_roles_failure_key;
 
@@ -399,20 +401,7 @@ impl WasmSyncRuntime {
             ));
         }
         if clear_policy_caches {
-            let mut storage = HostStoragePort::new(host);
-            let cleared_groups = clear_principal_policy_caches(&mut storage, organization_id)
-                .map_err(crate::cmd_errors::repo_err)?;
-            self.engine.held_citations_mut().directories.clear();
-            if let Some(executor) = self.executor.as_mut() {
-                executor.clear_prefetched_doc_caches();
-                match cleared_groups {
-                    None => executor.clear_group_policies(),
-                    Some(group_ids) => executor.remove_group_policies(&group_ids),
-                }
-            }
-            while let Some(cancelled) = self.driver.cancel_inflight_live_sync() {
-                self.request_again(cancelled);
-            }
+            self.clear_or_defer_policy_caches(host, organization_id)?;
         }
         self.engine.request_container_crawl(None);
         let (effective_confirm, effective_include, effective_org) = match &self.root_listing_refresh

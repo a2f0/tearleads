@@ -277,3 +277,19 @@ test("Rebuild surfaces a failed policy-cache clear instead of falling back to Sy
   await expect(reconciler.reconcileNow()).rejects.toThrow("SQLITE_CORRUPT");
   expect(commands()).toEqual([]);
 });
+
+test("signed-out or offline Rebuild does not fail and falls back cleanly", async () => {
+  for (const code of ["sync_not_authenticated", "sync_offline"]) {
+    const { commands, reconciler } = await openSweeps(
+      true,
+      [heldNote(0)],
+      (command) => {
+        if (command.method === "syncRefreshRootLane") {
+          throw new Error(`[${code}] unavailable`);
+        }
+      },
+    );
+    await reconciler.reconcileNow();
+    expect(commands()[0]).toEqual({ method: "syncNow" });
+  }
+});

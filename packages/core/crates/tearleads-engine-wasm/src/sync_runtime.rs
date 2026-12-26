@@ -27,6 +27,7 @@ use crate::sync_effects::{EffectWebSocketPort, PendingHttpOp};
 use crate::sync_failed_tries::FailedTries;
 use crate::sync_memberships::OrganizationMembershipsState;
 use crate::sync_requeue::HeldWrites;
+use crate::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
 use crate::sync_state::{
     DriverEvent, IntentReplayWaitState, RootListingRefreshEvent, RootListingRefreshState,
     WasmSyncDriverState, transition_root_listing_refresh,
@@ -65,6 +66,7 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) intent_replay_wait: IntentReplayWaitState,
     pub(crate) root_refresh_epoch: u64,
     pub(crate) root_listing_refresh: RootListingRefreshState,
+    pub(crate) pending_policy_cache_clear: PendingPolicyCacheClear,
     pub(crate) primary_doc_cache_dirty: bool,
     pub(crate) sensitive_workflow_results: SensitiveWorkflowStash,
     pub(crate) initiator_pairings: StringMap<InitiatorPairingSession>,
@@ -142,6 +144,7 @@ impl WasmSyncRuntime {
             intent_replay_wait: IntentReplayWaitState::Idle,
             root_refresh_epoch: 0,
             root_listing_refresh: RootListingRefreshState::Idle,
+            pending_policy_cache_clear: PendingPolicyCacheClear::Idle,
             primary_doc_cache_dirty: false,
             sensitive_workflow_results: SensitiveWorkflowStash::default(),
             initiator_pairings: StringMap::new(),
@@ -216,6 +219,7 @@ impl WasmSyncRuntime {
             self.end_personal_org_rotation();
             self.launch_move_wake = LaunchMoveWakeState::Pending;
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
+            self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;
             self.rejected_reconcile_targets.clear();
             self.attempted_root_proof_backfills.get_mut().clear();
             self.unsettled_deletion_orgs.clear();
