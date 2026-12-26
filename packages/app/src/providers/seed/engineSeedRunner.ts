@@ -307,7 +307,7 @@ export async function runEngineSyncRefusalsSeed(
   throwIfSeedAborted(signal);
   trace?.phase("account-ready");
 
-  const expectedFolderId = deriveSeedUuid(
+  const expectedFolderId = await deriveSeedUuid(
     scope.signingPrivateKey,
     SYNC_REFUSALS_NAMESPACE,
     `${scope.rootId}/folder/sync-refusals`,

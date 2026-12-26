@@ -31,7 +31,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ViewMod
     require_rpc_method(method, ViewModelError::InvalidArgument)?;
 
     route_viewmodel_services!(method, payload;
-        dispatch_document_projector_service => documents::DocumentProjectorHandler,
+        dispatch_document_projector_service => documents::DocumentProjectorHandler::<false>,
         dispatch_runtime_view_model_service => runtime::RuntimeViewModelHandler,
         dispatch_slice_view_model_service => slices::SliceViewModelHandler,
         dispatch_view_model_service => viewmodel::ViewModelHandler,
@@ -48,7 +48,7 @@ pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, Vi
     require_rpc_method(method, ViewModelError::InvalidArgument)?;
 
     route_viewmodel_services!(method, payload;
-        dispatch_document_projector_service => documents::DocumentProjectorHandler,
+        dispatch_document_projector_service => documents::DocumentProjectorHandler::<true>,
         dispatch_slice_view_model_service => slices::SliceViewModelHandler,
     );
 

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { MAX_USER_DEVICE_DESCRIPTOR_OS_BYTES } from "@tearleads/validators/util";
+import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { KeyingVerificationError } from "../core/verificationError";
 import {
   openDevicePairingDescriptor,
@@ -198,9 +199,29 @@ test("a descriptor encodes as canonical JSON and decodes only from it", () => {
     decodeUserDeviceDescriptor(new TextEncoder().encode(text));
   expect(decode('{"platform":"ios","os":"iOS 19.1","version":1}')).toBeNull();
   expect(decode('{"os":"iOS 19.1","platform":"ios","version":2}')).toBeNull();
+  expect(decode('{"os":"\\u0069OS","platform":"ios","version":1}')).toBeNull();
   expect(decode('{"os":null,"platform":"tv","version":1}')).toBeNull();
   expect(decode("not json")).toBeNull();
   expect(decodeUserDeviceDescriptor(new Uint8Array([0xff]))).toBeNull();
+  for (const sample of [
+    { platform: "web", os: null },
+    { platform: "desktop", os: 'macOS "26" \\ arm64' },
+    { platform: "android", os: "Android 16 \u6f22 \u{1f680}" },
+    { platform: "cli", os: "Linux 6.12" },
+    { platform: "ios", os: "iOS 19.1" },
+  ] as const) {
+    const encodedSample = new TextDecoder().decode(
+      encodeUserDeviceDescriptor(sample),
+    );
+    expect(encodedSample).toBe(
+      serializeKeyingCanonicalJson({
+        version: 1,
+        platform: sample.platform,
+        os: sample.os,
+      }),
+    );
+    expect(decode(encodedSample)).toEqual(sample);
+  }
   // Escapes count against the encoded bound, not only the name's own bytes.
   expect(
     refusal(() =>
