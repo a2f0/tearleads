@@ -79,14 +79,25 @@ pub(crate) fn resolve_open_root_identity<'a>(
     Ok(open)
 }
 
+pub(crate) fn verify_root_matches_signing_public_key(
+    keys: &RootKeyMaterial,
+    root_signing_public_key: &[u8],
+) -> Result<(), EngineProtoError> {
+    if keys.signing_public_key != root_signing_public_key {
+        return Err(EngineProtoError::invalid_argument(
+            "open root identity does not match 'rootSigningPublicKey'",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn verify_root_matches_public_keys(
     keys: &RootKeyMaterial,
     root_signing_public_key: &[u8],
     root_recovery_public_key: &[u8],
 ) -> Result<(), EngineProtoError> {
-    if keys.signing_public_key != root_signing_public_key
-        || keys.recovery_public_key != root_recovery_public_key
-    {
+    verify_root_matches_signing_public_key(keys, root_signing_public_key)?;
+    if keys.recovery_public_key != root_recovery_public_key {
         return Err(EngineProtoError::invalid_argument(
             "open root identity does not match 'rootSigningPublicKey' or 'rootRecoveryPublicKey'",
         ));

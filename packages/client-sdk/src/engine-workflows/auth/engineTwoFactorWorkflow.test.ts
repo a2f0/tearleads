@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { generateSigningKeyPair } from "@tearleads/crypto";
+import {
+  generateKemSeedAndKeyPair,
+  generateSigningKeyPair,
+} from "@tearleads/crypto";
 import { quietLogger } from "../../../test/helpers/data/clientTestSupport";
 import { createEngineRuntimeShell } from "../../client/runtime/engineRuntimeShell";
 import type { EngineClient, EngineClientCommand } from "../../engine";
+import { answerTestOpenIdentity } from "./engineKeyRotation.testFixtures";
 import {
+  beginEngineTwoFactorSetup,
   disableEngineTwoFactor,
   enableEngineTwoFactor,
   getCachedEngineTwoFactorStatus,
@@ -20,6 +25,7 @@ function createShellWithRootKey() {
   const tearleads = createEngineRuntimeShell({
     apiBaseUrl: "https://api.example.test",
     identity: {
+      encapsulationKeyPair: generateKemSeedAndKeyPair(),
       signingKeyPair: generateSigningKeyPair(new Uint8Array(32).fill(7)),
     },
     logger: quietLogger,
@@ -36,6 +42,9 @@ function createFakeClient(options: {
   const client = {
     async dispatch(command: EngineClientCommand) {
       dispatched.push(command);
+      if (command.method === "openIdentity") {
+        return answerTestOpenIdentity(command);
+      }
       if (command.method === "remoteAuthWorkflow") {
         const lastWorkflowResult = options.enableOk
           ? {
@@ -91,10 +100,23 @@ describe("enableEngineTwoFactor", () => {
       "tf-dev-token",
     );
     expect(dispatched.map((command) => command.method)).toEqual([
+      "openIdentity",
       "remoteAuthWorkflow",
       "syncNow",
     ]);
-    expect(dispatched[1]).toEqual({ method: "syncNow", resetBackoff: true });
+    expect(dispatched[1]).toMatchObject({
+      input: {
+        operation: "twoFactorEnable",
+        rootSigningKeyFingerprint: expect.any(String),
+      },
+      method: "remoteAuthWorkflow",
+    });
+    expect(
+      dispatched[1]?.method === "remoteAuthWorkflow"
+        ? dispatched[1].input
+        : undefined,
+    ).not.toHaveProperty("rootSigningSecretKeyBase64");
+    expect(dispatched[2]).toEqual({ method: "syncNow", resetBackoff: true });
   });
 
   test("returns recovery codes even when sync has not started yet", async () => {
@@ -129,8 +151,31 @@ describe("enableEngineTwoFactor", () => {
       }),
     ).rejects.toThrow("invalid code");
     expect(dispatched.map((command) => command.method)).toEqual([
+      "openIdentity",
       "remoteAuthWorkflow",
     ]);
+  });
+
+  test("rejects setup and enable on device-backed identities without opening root keys", async () => {
+    const tearleads = createEngineRuntimeShell({
+      apiBaseUrl: "https://api.example.test",
+      identity: {},
+      logger: quietLogger,
+    });
+    disposers.push(() => tearleads.dispose());
+    const { client, dispatched } = createFakeClient({ enableOk: true });
+
+    await expect(beginEngineTwoFactorSetup(client, tearleads)).rejects.toThrow(
+      /root signing key/i,
+    );
+    await expect(
+      enableEngineTwoFactor(client, tearleads, {
+        code: "123456",
+        rememberDevice: false,
+        setupChallenge: "challenge-4",
+      }),
+    ).rejects.toThrow(/root signing key/i);
+    expect(dispatched).toEqual([]);
   });
 });
 

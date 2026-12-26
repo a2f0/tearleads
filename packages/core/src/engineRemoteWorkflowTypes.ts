@@ -270,15 +270,15 @@ export type EngineRemoteAuthWorkflowInput = {
   | {
       readonly operation: "twoFactorSetup";
       readonly claimToken: string;
+      readonly rootSigningKeyFingerprint: string;
       readonly rootSigningPublicKeyBase64: string;
-      readonly rootSigningSecretKeyBase64: string;
       readonly nowIso?: string;
     }
   | {
       readonly operation: "twoFactorEnable";
       readonly claimToken: string;
+      readonly rootSigningKeyFingerprint: string;
       readonly rootSigningPublicKeyBase64: string;
-      readonly rootSigningSecretKeyBase64: string;
       readonly setupChallenge: string;
       readonly totpCode: string;
       readonly rememberDevice?: boolean;

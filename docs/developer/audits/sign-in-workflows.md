@@ -19,13 +19,14 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
   of keys, and decide which call to make next.
 - For a root-key identity (package version 1), sign-in, registration, device
   management (`listDevices`, `renameDevice`, `updateDeviceDescriptor`,
-  `removeDevice`, `approveDevicePairing`), and `flushPersonalOrgRotation` now
-  install the root keys into the engine once via
-  `EngineIdentityService/OpenIdentity` and name `rootSigningKeyFingerprint` on
-  each call; the remaining two-factor, sync, and organization calls still carry
-  root keys per call until PRs 3–4 of step 9 move them. A device-backed identity
-  (version 2) has only root public keys on the page. Device keys stay in the
-  engine, except while a new device is being paired.
+  `removeDevice`, `approveDevicePairing`), two-factor (`twoFactorSetup`,
+  `twoFactorEnable`), and `flushPersonalOrgRotation` now install the root keys
+  into the engine once via `EngineIdentityService/OpenIdentity` and name
+  `rootSigningKeyFingerprint` on each call; only sync credentials and
+  organization signer calls still carry root keys per call until PR 4 of step 9
+  moves them. A device-backed identity (version 2) has only root public keys on
+  the page. Device keys stay in the engine, except while a new device is being
+  paired.
 - The audit found [four gaps](#gaps). Two came with the move to the engine: after
   a device is removed, the app no longer rotates the keys that device still
   holds, except in one attempt right after the removal, and an install without
@@ -56,8 +57,7 @@ step 9 removes them.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |
-| Both root key pairs (bytes) | `openIdentity`, once per open engine before `register`, `login`, `listDevices`, `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`, or `flushPersonalOrgRotation`, which then name `rootSigningKeyFingerprint` | `ensureEngineRootIdentity` ([`engineOpenIdentity.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineOpenIdentity.ts)) |
-| Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
+| Both root key pairs (bytes) | `openIdentity`, once per open engine before `register`, `login`, `listDevices`, `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`, `twoFactorSetup`, `twoFactorEnable`, or `flushPersonalOrgRotation`, which then name `rootSigningKeyFingerprint` | `ensureEngineRootIdentity` ([`engineOpenIdentity.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineOpenIdentity.ts)) |
 | Seed phrase | `recoverWithSeedPhrase` | `recoverEngineWithSeedPhrase` (`enginePairingAndDevices.ts`) |
 | Root signing key | Outside the two folders: `syncInstallCredentials` while the install is not enrolled (the engine refuses it after a removal), and organization changes always | `resolveSignerMaterial` ([`engineLiveSyncCredentials.ts:89`](../../../packages/client-sdk/src/engine-workflows/engineLiveSyncCredentials.ts)) |
 | Root recovery key | Outside the two folders: `syncInstallCredentials` and organization changes, whenever the identity holds it | `resolveEncryptionSecretKeys` (`engineLiveSyncCredentials.ts:128`) |
@@ -301,10 +301,10 @@ changing too.
    and calls name that identity instead of carrying keys. One PR each for
    registration and sign-in (done: `root_keys` removed from
    `RemoteAuthWorkflowRequest`), for devices (done: `unwrap_secret_key` and
-   `RemoteDeviceActor.root_keys` removed), for two-factor, and for the
-   credentials that sync and organization changes send. The first three end with
-   `signing_secret_key`, `unwrap_secret_key` and `root_keys` gone from the auth
-   requests. The last one stops filling `signer_secret_key` and
+   `RemoteDeviceActor.root_keys` removed), for two-factor (done:
+   `signing_secret_key` removed, completing removal of all three from
+   `RemoteAuthWorkflowRequest`), and for the credentials that sync and
+   organization changes send. The last one stops filling `signer_secret_key` and
    `user_secret_keys_by_fingerprint` in `sync.proto` from the page. Changes the
    shared files and `engine-workflows/org`.
 
