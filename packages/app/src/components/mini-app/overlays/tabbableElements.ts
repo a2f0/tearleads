@@ -81,7 +81,9 @@ function isNativelyTabbable(element: HTMLElement): boolean {
     case "TEXTAREA":
       return true;
     case "INPUT":
-      return (element as HTMLInputElement).type !== "hidden";
+      return element instanceof HTMLInputElement
+        ? element.type !== "hidden"
+        : element.getAttribute("type")?.toLowerCase() !== "hidden";
     case "SUMMARY":
       return isFirstSummaryOfDetails(element);
     default:
@@ -119,10 +121,10 @@ function isInsideDisabledFieldset(element: HTMLElement): boolean {
 }
 
 function isDisabledControl(element: HTMLElement): boolean {
-  if (element.hasAttribute("disabled")) {
-    return true;
-  }
-  if ("disabled" in element && (element as HTMLButtonElement).disabled) {
+  if (
+    element.hasAttribute("disabled") ||
+    Reflect.get(element, "disabled") === true
+  ) {
     return true;
   }
   return isInsideDisabledFieldset(element);
@@ -132,12 +134,10 @@ function isNodeHiddenOrInert(
   node: HTMLElement,
   style: CSSStyleDeclaration | null,
 ): boolean {
-  if (node.hasAttribute("hidden") || node.hasAttribute("inert")) {
-    return true;
-  }
   if (
-    "inert" in node &&
-    (node as HTMLElement & { inert?: boolean }).inert === true
+    node.hasAttribute("hidden") ||
+    node.hasAttribute("inert") ||
+    node.inert === true
   ) {
     return true;
   }
@@ -145,11 +145,14 @@ function isNodeHiddenOrInert(
     return true;
   }
   const parent = node.parentElement;
-  return (
-    parent?.tagName === "DETAILS" &&
-    !(parent as HTMLDetailsElement).open &&
-    !isFirstSummaryOfDetails(node)
-  );
+  if (parent?.tagName !== "DETAILS") {
+    return false;
+  }
+  const isOpen =
+    parent instanceof HTMLDetailsElement
+      ? parent.open
+      : parent.hasAttribute("open");
+  return !isOpen && !isFirstSummaryOfDetails(node);
 }
 
 export function isElementHiddenOrInert(
