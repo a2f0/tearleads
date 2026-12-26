@@ -13,14 +13,13 @@ import {
   renderLifecyclePane,
   setLifecycleNetworkMode,
   unmountLifecyclePane,
-  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
 } from "../../test/helpers/paneTestUtils";
 import {
-  createAccount,
   deviceCards,
   expectNotes,
   installConfig,
@@ -31,6 +30,7 @@ import {
   signedIn,
   storedDevice,
   TIMEOUT,
+  waitForCreatedAccount,
   writeNote,
 } from "../../test/helpers/removedInstallKit";
 import { DEVICE_REMOVED_MESSAGE } from "./autoAuthentication";
@@ -54,20 +54,27 @@ function expectStoredPrivateKeys(namespace: string | undefined): void {
   expect(rows).toEqual([{ decrypts: 1, signs: 1, status: "enrolled" }]);
 }
 
-for (const [removed, reload] of [
+const CASES: ReadonlyArray<readonly ["created" | "paired", boolean]> = [
   ["created", false],
   ["paired", true],
-] as const) {
+];
+
+for (const [removed, reload] of CASES) {
   test(
     `a removed install that ${removed === "created" ? "created" : "was paired with"} the account comes back as one new device with its recovery key${reload ? " after a reload" : ""}`,
     async () => {
       useTestApiAppHandlers();
       const configs = {
-        created: installConfig("created", reload),
-        paired: installConfig("paired", reload),
+        created: installConfig("created", reload && removed === "created", {
+          promptAccountName: false,
+          reopenable: removed === "created",
+        }),
+        paired: installConfig("paired", reload && removed === "paired", {
+          reopenable: removed === "paired",
+        }),
       };
       const created = renderLifecyclePane(configs.created);
-      const seedPhrase = await createAccount(created);
+      const seedPhrase = await waitForCreatedAccount(created);
       const paired = renderLifecyclePane(configs.paired);
       await pairInstall(paired, created);
       const other = removed === "created" ? paired : created;
@@ -78,15 +85,15 @@ for (const [removed, reload] of [
       const { seedPhrase: storedPhrase } = install.sdk().identity.snapshot;
 
       await writeNote(install, SENT_NOTE);
-      await waitForLifecycleQuiet();
+      await waitForLifecycleSettled();
       await setLifecycleNetworkMode(install.pane, true);
       await writeNote(install, UNSENT_NOTE);
       await removeOtherDevice(other);
-      await waitForLifecycleQuiet();
+      await waitForLifecycleSettled();
       expect(signedIn(install)).toBe(true);
       await setLifecycleNetworkMode(install.pane, false);
       await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);
-      await waitForLifecycleQuiet();
+      await waitForLifecycleSettled();
       const identityManager = await openIdentityManagerForPane(install.pane);
       const reasonsShown = within(identityManager).queryAllByText(
         DEVICE_REMOVED_MESSAGE,
@@ -95,7 +102,7 @@ for (const [removed, reload] of [
         await unmountLifecyclePane(install);
         expectStoredPrivateKeys(configs[removed].localIdentityNamespace);
         install = renderLifecyclePane(configs[removed]);
-        await waitForLifecycleQuiet();
+        await waitForLifecycleSettled();
       }
 
       // The server's word alone costs the install its sign-in and nothing else.
@@ -107,7 +114,7 @@ for (const [removed, reload] of [
 
       const phraseAt = listProxiedApiRequests().length;
       await restorePaneRecoveryKey(install.pane, seedPhrase);
-      await waitForLifecycleQuiet();
+      await waitForLifecycleSettled();
       await expectNoLateLifecycleRequests();
 
       expect(signedIn(install)).toBe(true);

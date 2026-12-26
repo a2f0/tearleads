@@ -340,15 +340,10 @@ export function expectLifecycleReads(
  */
 const LIFECYCLE_QUIET_TIMEOUT_MS = 30_000;
 
-/**
- * Waits until the runtime is settled and no request has completed for the
- * span `expectNoLateLifecycleRequests` checks, however long delayed follow-up
- * work takes to start. For a step whose requests are not measured.
- */
-export async function waitForLifecycleQuiet() {
+async function waitForLifecycleQuietWindow(quietMs: number, state: string) {
   const start = listProxiedApiRequests().length;
   const isQuiet = await waitForAppTestRuntimeQuiet({
-    quietMs: 500,
+    quietMs,
     timeoutMs: LIFECYCLE_QUIET_TIMEOUT_MS,
   });
   if (isQuiet) return;
@@ -358,8 +353,28 @@ export async function waitForLifecycleQuiet() {
     .slice(start)
     .map((request) => `${request.method} ${requestPath(request.url)}`);
   throw new Error(
-    `The runtime did not become quiet, see "App runtime settle timed out" in the log. Answered meanwhile: ${answered.join(", ")}`,
+    `The runtime did not ${state}, see "App runtime settle timed out" in the log. Answered meanwhile: ${answered.join(", ")}`,
   );
+}
+
+/**
+ * Waits until in-flight requests and pending engine sync work have drained for
+ * a short quiet span (`50ms`), pumping React commits in between. Use this for
+ * setup and teardown steps that do not guard delayed 250ms bootstrap polls;
+ * keep {@link waitForLifecycleQuiet} before request-volume or "no late request"
+ * assertions.
+ */
+export function waitForLifecycleSettled() {
+  return waitForLifecycleQuietWindow(50, "settle");
+}
+
+/**
+ * Waits until the runtime is settled and no request has completed for the
+ * span `expectNoLateLifecycleRequests` checks, however long delayed follow-up
+ * work takes to start. For a step whose requests are not measured.
+ */
+export function waitForLifecycleQuiet() {
+  return waitForLifecycleQuietWindow(500, "become quiet");
 }
 
 /** Detect a measurement that stopped before delayed follow-up work began. */

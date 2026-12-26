@@ -17,7 +17,7 @@ import {
 } from "../../../../test/helpers/msw/server";
 import {
   renderLifecyclePane,
-  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
@@ -25,11 +25,11 @@ import {
 } from "../../../../test/helpers/paneTestUtils";
 import {
   API_ORIGIN,
-  createAccount,
   type Install,
   installConfig,
   openPairedInstalls,
   TIMEOUT,
+  waitForCreatedAccount,
 } from "../../../../test/helpers/removedInstallKit";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
@@ -83,16 +83,20 @@ test(
     useTestApiAppHandlers();
     const [alice, second] = await openPairedInstalls("alice", "second");
     const [carol, dave] = [
-      renderLifecyclePane(installConfig("carol", false)),
-      renderLifecyclePane(installConfig("dave", false)),
+      renderLifecyclePane(
+        installConfig("carol", false, { promptAccountName: false }),
+      ),
+      renderLifecyclePane(
+        installConfig("dave", false, { promptAccountName: false }),
+      ),
     ];
     for (const person of [carol, dave]) {
-      await createAccount(person);
+      await waitForCreatedAccount(person);
       await importPeerIntoRoster(alice.pane, userIdOf(person));
     }
     await openExplorer(alice.pane);
     await createChildContainer(alice.pane, FOLDER);
-    await waitForLifecycleQuiet();
+    await waitForLifecycleSettled();
     const { id: containerId } = folderOf(alice);
     const shareWith = (person: Install, level: "read" | "write") =>
       interact(async () => {
@@ -101,7 +105,7 @@ test(
       });
     await shareWith(carol, "read");
     await shareWith(dave, "read");
-    await waitForLifecycleQuiet();
+    await waitForLifecycleSettled();
     await openSharing(alice);
     // The folder is not in the organization that Carol has active.
     await openExplorer(carol.pane);
@@ -112,7 +116,7 @@ test(
         expect(shownLevels(carol)).toEqual(levels);
       }, TIMEOUT);
     await expectLevels("read", "read");
-    await waitForLifecycleQuiet();
+    await waitForLifecycleSettled();
 
     await shareWith(dave, "write");
     await expectLevels("read", "write");

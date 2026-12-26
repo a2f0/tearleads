@@ -9,7 +9,7 @@ import {
 import {
   renderLifecyclePane,
   setLifecycleNetworkMode,
-  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
 } from "../../test/helpers/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
@@ -18,7 +18,6 @@ import {
 import {
   approvePairing,
   clickOnScreen,
-  createAccount,
   deviceCards,
   expectNotes,
   installConfig,
@@ -31,6 +30,7 @@ import {
   signedIn,
   storedDevice,
   TIMEOUT,
+  waitForCreatedAccount,
   writeNote,
 } from "../../test/helpers/removedInstallKit";
 
@@ -60,10 +60,10 @@ for (const removed of ["created", "paired"] as const) {
       await setLifecycleNetworkMode(install.pane, true);
       await writeNote(install, UNSENT_NOTE);
       await removeOtherDevice(other);
-      await waitForLifecycleQuiet();
+      await waitForLifecycleSettled();
       await setLifecycleNetworkMode(install.pane, false);
       await waitFor(() => expect(signedIn(install)).toBe(false), TIMEOUT);
-      await waitForLifecycleQuiet();
+      await waitForLifecycleSettled();
       // Nothing that is signed told it, so its record still has the old device.
       expect(await storedDevice(install)).toEqual(before);
 
@@ -72,7 +72,7 @@ for (const removed of ["created", "paired"] as const) {
       await approvePairing(install, other);
       await closeSuccess(/has been added to your account/);
       await closeSuccess(/is now paired and signed in/);
-      await waitForLifecycleQuiet();
+      await waitForLifecycleSettled();
       const after = await storedDevice(install);
       expect(after?.status).toBe("enrolled");
       expect(after?.deviceId).not.toBe(before?.deviceId);
@@ -93,8 +93,10 @@ test(
   "an install that is still registered signs in instead, or pairs with another account",
   async () => {
     useTestApiAppHandlers();
-    const install = renderLifecyclePane(installConfig("only", false));
-    await createAccount(install);
+    const install = renderLifecyclePane(
+      installConfig("only", false, { promptAccountName: false }),
+    );
+    await waitForCreatedAccount(install);
     const before = await storedDevice(install);
     await logOut(install);
 
@@ -115,7 +117,7 @@ test(
     await openPairing(install);
     await clickOnScreen("Sign in");
     await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
-    await waitForLifecycleQuiet();
+    await waitForLifecycleSettled();
     expect(screen.queryByText("No pairing needed")).toBeNull();
     expect(await storedDevice(install)).toEqual(before);
   },
