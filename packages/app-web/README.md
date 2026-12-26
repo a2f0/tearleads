@@ -126,6 +126,9 @@ The end-to-end suite serves the app on port 3100 (`APP_WEB_PORT`). Shared
 screenshots are captured from [`screenshots/`](screenshots/) by the repository's
 screenshot
 workflow (see the [script index](../../scripts/README.md#screenshot-seed-and-capture)),
-not per deploy.
+not per deploy. Deterministic marketing video captures live under
+[`videos/`](videos/) (`bun run --cwd packages/app-web videos` and
+`videos:assemble`; see the
+[marketing video guide](../../docs/marketing/README.md)).
 
 [file-1]: ../../scripts/deploy/deployProduction.sh

@@ -168,5 +168,7 @@ shared terms.
   [combined efficiency audits](developer/audits/combined-efficiency-audits.md),
   and [audit usage receipts](developer/audits/audit-usage-receipts.md).
 - [Script index](../scripts/README.md).
+- [Marketing video production](marketing/README.md): timecoded video scripts and
+  automated Playwright capture workflow.
 - [Diagram conventions](diagrams/README.md) for the SVGs these documents
   embed.

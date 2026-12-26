@@ -1,0 +1,241 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  isVideoCutId,
+  VIDEO_CUTS,
+  type VideoCutId,
+  type VideoTimelineManifest,
+} from "../videos/storyboard";
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+);
+
+export interface AssembleVideoOptions {
+  readonly cutId: VideoCutId;
+  readonly videosRoot: string;
+  readonly dryRun: boolean;
+  readonly fadeMs: number;
+}
+
+export interface AssembleCommandPlan {
+  readonly videoArgs: readonly string[];
+  readonly posterArgs: readonly string[];
+  readonly outputVideoPath: string;
+  readonly outputPosterPath: string;
+}
+
+function formatSeconds(ms: number): string {
+  return (Math.max(0, ms) / 1_000).toFixed(3);
+}
+
+/**
+ * Builds deterministic ffmpeg invocations to trim Playwright's raw recording to
+ * the exact first beat, encode H.264 MP4 with soft SRT subtitles, and extract a
+ * still poster PNG.
+ */
+export function buildAssemblePlan(
+  manifest: VideoTimelineManifest,
+  cutDir: string,
+  fadeMs = 400,
+): AssembleCommandPlan {
+  if (!Number.isFinite(fadeMs) || fadeMs < 0) {
+    throw new RangeError(
+      `fadeMs must be a non-negative finite number: ${fadeMs}`,
+    );
+  }
+  const rawInputPath = path.join(cutDir, "raw.webm");
+  const captionsPath = path.join(cutDir, "captions.srt");
+  const outputVideoPath = path.join(cutDir, `${manifest.cutId}.mp4`);
+  const outputPosterPath = path.join(cutDir, "poster.png");
+
+  const startSec = formatSeconds(manifest.clipStartMs);
+  const durationSec = formatSeconds(manifest.durationMs);
+  const clampedFadeMs = Math.min(fadeMs, Math.floor(manifest.durationMs / 4));
+  const fadeSec = formatSeconds(clampedFadeMs);
+  const fadeOutStartSec = formatSeconds(
+    Math.max(0, manifest.durationMs - clampedFadeMs),
+  );
+  const { fps, width, height } = manifest.viewport;
+  const videoFilter =
+    clampedFadeMs > 0
+      ? `fps=${fps},scale=${width}:${height}:flags=lanczos,fade=t=in:st=0:d=${fadeSec},fade=t=out:st=${fadeOutStartSec}:d=${fadeSec},format=yuv420p`
+      : `fps=${fps},scale=${width}:${height}:flags=lanczos,format=yuv420p`;
+
+  const videoArgs = [
+    "-y",
+    "-ss",
+    startSec,
+    "-t",
+    durationSec,
+    "-i",
+    rawInputPath,
+    "-i",
+    captionsPath,
+    "-map",
+    "0:v:0",
+    "-map",
+    "1:0",
+    "-vf",
+    videoFilter,
+    "-c:v",
+    "libx264",
+    "-preset",
+    "medium",
+    "-crf",
+    "18",
+    "-c:s",
+    "mov_text",
+    "-metadata:s:s:0",
+    "language=eng",
+    "-movflags",
+    "+faststart",
+    outputVideoPath,
+  ];
+
+  const posterSeekSec = formatSeconds(
+    manifest.clipStartMs + manifest.posterOffsetMs,
+  );
+  const posterArgs = [
+    "-y",
+    "-ss",
+    posterSeekSec,
+    "-i",
+    rawInputPath,
+    "-frames:v",
+    "1",
+    "-update",
+    "1",
+    "-vf",
+    `scale=${width}:${height}:flags=lanczos`,
+    outputPosterPath,
+  ];
+
+  return {
+    videoArgs,
+    posterArgs,
+    outputVideoPath,
+    outputPosterPath,
+  };
+}
+
+function requireFlagValue(
+  argv: readonly string[],
+  index: number,
+  flag: string,
+): string {
+  const value = argv[index];
+  if (!value) {
+    throw new Error(`Missing value for ${flag}`);
+  }
+  return value;
+}
+
+function parseCutId(value: string): VideoCutId {
+  if (!isVideoCutId(value)) {
+    const known = Object.keys(VIDEO_CUTS).join(", ");
+    throw new Error(`Unknown cut "${value}". Expected one of: ${known}`);
+  }
+  return value;
+}
+
+function parseFadeMs(value: string): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new Error("Invalid value for --fade-ms");
+  }
+  return parsed;
+}
+
+export function parseAssembleArgs(
+  argv: readonly string[],
+  defaultVideosRoot = path.join(REPO_ROOT, ".videos"),
+): AssembleVideoOptions {
+  let cutId: VideoCutId = "hero-45s";
+  let videosRoot = defaultVideosRoot;
+  let dryRun = false;
+  let fadeMs = 400;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    switch (arg) {
+      case "--dry-run":
+        dryRun = true;
+        break;
+      case "--cut":
+        i += 1;
+        cutId = parseCutId(requireFlagValue(argv, i, "--cut"));
+        break;
+      case "--videos-dir":
+        i += 1;
+        videosRoot = path.resolve(requireFlagValue(argv, i, "--videos-dir"));
+        break;
+      case "--fade-ms":
+        i += 1;
+        fadeMs = parseFadeMs(requireFlagValue(argv, i, "--fade-ms"));
+        break;
+      default:
+        throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  return { cutId, videosRoot, dryRun, fadeMs };
+}
+
+function runFfmpeg(args: readonly string[]): void {
+  const result = spawnSync("ffmpeg", args, { stdio: "inherit" });
+  if (result.error) {
+    throw new Error(
+      `Failed to invoke ffmpeg (is it installed on PATH?): ${result.error.message}`,
+    );
+  }
+  if (result.status !== 0) {
+    throw new Error(`ffmpeg exited with status ${result.status ?? "unknown"}`);
+  }
+}
+
+export function assembleCut(
+  options: AssembleVideoOptions,
+): AssembleCommandPlan {
+  const cutDir = path.join(options.videosRoot, options.cutId);
+  const manifestPath = path.join(cutDir, "timeline.json");
+  if (!existsSync(manifestPath)) {
+    throw new Error(
+      `Missing timeline manifest at ${manifestPath}. Run \`bun run --cwd packages/app-web videos\` first.`,
+    );
+  }
+  const manifest = JSON.parse(
+    readFileSync(manifestPath, "utf8"),
+  ) as VideoTimelineManifest;
+  const plan = buildAssemblePlan(manifest, cutDir, options.fadeMs);
+
+  if (options.dryRun) {
+    console.log(
+      JSON.stringify(
+        {
+          cutId: options.cutId,
+          videoCommand: ["ffmpeg", ...plan.videoArgs],
+          posterCommand: ["ffmpeg", ...plan.posterArgs],
+        },
+        null,
+        2,
+      ),
+    );
+    return plan;
+  }
+
+  runFfmpeg(plan.videoArgs);
+  runFfmpeg(plan.posterArgs);
+  console.log(`Assembled ${plan.outputVideoPath} and ${plan.outputPosterPath}`);
+  return plan;
+}
+
+if (import.meta.main) {
+  const options = parseAssembleArgs(process.argv.slice(2));
+  assembleCut(options);
+}
