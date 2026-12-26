@@ -196,4 +196,45 @@ describe("NetworkSettings background sync switch", () => {
       );
     });
   });
+
+  test("ignores a stale rejection from an earlier overlapping toggle", async () => {
+    const controller = createStubBackgroundSyncController();
+    let rejectFirst!: (error: Error) => void;
+    let callCount = 0;
+    const overlappingController = {
+      ...controller,
+      async setEnabled(enabled: boolean) {
+        callCount += 1;
+        if (callCount === 1) {
+          await new Promise<void>((_, reject) => {
+            rejectFirst = reject;
+          });
+          return;
+        }
+        await controller.setEnabled(enabled);
+      },
+    };
+    const view = renderNetworkSettings(
+      createHostConfigForTest({
+        apiBaseUrl: "http://localhost:3001",
+        backgroundSyncController: overlappingController,
+        wsUrl: "ws://localhost:3001/events",
+      }),
+    );
+
+    const toggle = view.getByRole("switch", { name: "Sync in background" });
+    // First toggle hangs, second toggle completes cleanly.
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(callCount).toBe(2);
+    });
+
+    // Late rejection from the superseded first toggle MUST NOT surface an alert.
+    await act(async () => {
+      rejectFirst(new Error("stale failure"));
+      await Promise.resolve();
+    });
+    expect(view.queryByRole("alert")).toBeNull();
+  });
 });

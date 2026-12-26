@@ -150,6 +150,7 @@ function useCommitEngineLifecycleSnapshot(
 function useAppEngineLiveSyncBridge(input: {
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
+  readonly localIdentityRestoreSettled: boolean;
   readonly persistence: ReturnType<
     typeof resolveStoragePersistencePolicy
   >["databasePersistence"];
@@ -200,6 +201,7 @@ function useAppEngineLiveSyncBridge(input: {
     isAuthenticated: cryptoSession.isAuthenticated,
     isLocked: localKeyringLock.isLocked,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
+    localIdentityRestoreSettled: input.localIdentityRestoreSettled,
     logError,
     organizationId,
     persistence: input.persistence,
@@ -207,6 +209,7 @@ function useAppEngineLiveSyncBridge(input: {
     runtimeReady: input.enabled,
     sessionRestoreSettled: cryptoSession.sessionRestoreSettled,
     signingFingerprint: input.signingFingerprint,
+    subscribeHostConnection: hostConfig.subscribeHostConnection,
     syncEnabled,
     userId,
   });
@@ -235,7 +238,7 @@ export function AppRuntimeLifecycleProvider({ children }: PropsWithChildren) {
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
   const engineHost = useOptionalEngineHost();
-  const { signingFingerprint } = useIdentity();
+  const { localIdentityRestoreSettled, signingFingerprint } = useIdentity();
   const { sessionRestoreSettled } = useCryptoSession();
   const systemBootstrap = useSystemBootstrap();
   const { persistencePolicy } = useEngineStoragePersistence(hostConfig, log);
@@ -289,6 +292,7 @@ export function AppRuntimeLifecycleProvider({ children }: PropsWithChildren) {
   useAppEngineLiveSyncBridge({
     enabled: value.state.status === "ready",
     engineClient: engineHost?.client ?? null,
+    localIdentityRestoreSettled,
     persistence: persistencePolicy.databasePersistence,
     signingFingerprint,
   });

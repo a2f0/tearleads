@@ -2,6 +2,7 @@ import type { EngineClient } from "@tearleads/client-sdk";
 import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
 import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
 import { useEffect, useMemo, useRef } from "react";
+import type { SubscribeHostConnectionFn } from "../../host/AppHostConfig";
 import type { BackgroundSyncController } from "../../host/BackgroundSyncController";
 import { deriveBackgroundSyncState } from "../../host/BackgroundSyncState";
 import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
@@ -35,6 +36,7 @@ export interface UseBackgroundSyncBridgeInput {
   readonly isAuthenticated: boolean;
   readonly isLocked: boolean;
   readonly localIdentityNamespace: string | null;
+  readonly localIdentityRestoreSettled: boolean;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly organizationId: string | null;
   readonly persistence: DatabasePersistenceMode;
@@ -42,6 +44,7 @@ export interface UseBackgroundSyncBridgeInput {
   readonly runtimeReady: boolean;
   readonly sessionRestoreSettled: boolean;
   readonly signingFingerprint: string | null;
+  readonly subscribeHostConnection?: SubscribeHostConnectionFn | undefined;
   readonly syncEnabled: boolean;
   readonly userId: string | null;
 }
@@ -181,6 +184,29 @@ function useBridgeRunnerRef(
   return runnerRef.current;
 }
 
+function shouldClearProfileOnSyncInput(input: {
+  readonly canRun: boolean;
+  readonly identitySwitched: boolean;
+  readonly isAuthenticated: boolean;
+  readonly localIdentityRestoreSettled: boolean;
+  readonly sessionRestoreSettled: boolean;
+  readonly signingFingerprint: string | null;
+  readonly syncEnabled: boolean;
+}): boolean {
+  if (input.identitySwitched || !input.canRun || !input.syncEnabled) {
+    return true;
+  }
+  // Require BOTH local identity restore and session restore to settle before
+  // treating a null fingerprint or unauthenticated snapshot as signed-out:
+  // CryptoSessionProvider reports sessionRestoreSettled=true (null === null)
+  // on cold boot while IdentityProvider is still reading local identities.
+  return (
+    input.localIdentityRestoreSettled &&
+    input.sessionRestoreSettled &&
+    (!input.isAuthenticated || input.signingFingerprint === null)
+  );
+}
+
 /**
  * Synchronizes the native {@link BackgroundSyncController} with user opt-in,
  * PIN-lock state, identity/auth changes, and pending outgoing write counts.
@@ -219,6 +245,15 @@ export function useBackgroundSyncBridge(
   });
 
   useEffect(() => {
+    if (!controller || !input.subscribeHostConnection) return undefined;
+    return input.subscribeHostConnection((event) => {
+      if (event === "resumed") {
+        dispatchBackgroundSyncBridgeEvent(runner, { type: "host-resumed" });
+      }
+    });
+  }, [controller, input.subscribeHostConnection, runner]);
+
+  useEffect(() => {
     if (!controller) return;
     const prevFp = runner.previousFingerprint;
     runner.previousFingerprint = input.signingFingerprint;
@@ -227,12 +262,15 @@ export function useBackgroundSyncBridge(
       prevFp !== null &&
       prevFp !== input.signingFingerprint;
 
-    const mustClear =
-      identitySwitched ||
-      !canRun ||
-      !input.syncEnabled ||
-      (input.sessionRestoreSettled &&
-        (!input.isAuthenticated || input.signingFingerprint === null));
+    const mustClear = shouldClearProfileOnSyncInput({
+      canRun,
+      identitySwitched,
+      isAuthenticated: input.isAuthenticated,
+      localIdentityRestoreSettled: input.localIdentityRestoreSettled,
+      sessionRestoreSettled: input.sessionRestoreSettled,
+      signingFingerprint: input.signingFingerprint,
+      syncEnabled: input.syncEnabled,
+    });
 
     if (mustClear) {
       dispatchBackgroundSyncBridgeEvent(runner, {
@@ -258,6 +296,7 @@ export function useBackgroundSyncBridge(
     canRun,
     controller,
     input.isAuthenticated,
+    input.localIdentityRestoreSettled,
     input.sessionRestoreSettled,
     input.signingFingerprint,
     input.syncEnabled,

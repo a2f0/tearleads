@@ -27,36 +27,38 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
+function createMemoryKeyring() {
+  return createLocalKeyring({
+    keystore: createMemoryWrappingKeyKeystore(),
+    manifestStore: createMemoryLocalKeyringManifestStore(),
+  });
+}
+
 function createFakeEngineClient(options?: {
-  readonly enrolled?: boolean;
   readonly pendingWriteCount?: number;
 }) {
   let pendingCount = options?.pendingWriteCount ?? 0;
   let revision = 1;
   const listenersBySlice = new Map<string, Set<() => void>>();
-
   const client = {
     async dispatch(
       command: EngineClientCommand,
     ): Promise<EngineClientCommandResult> {
       if (command.method === "getDeviceEnrollment") {
         return {
-          enrollment:
-            options?.enrolled === false
-              ? null
-              : {
-                  chainStateHash: "a".repeat(64),
-                  chainVersion: 1,
-                  contactsSystemSlotV2: "slot-v2-1",
-                  deviceId: "dev-enrolled-1",
-                  encapsulationPublicKey: "enc-pk",
-                  identityTrustDomain: command.identityTrustDomain,
-                  keyEpochCount: 1,
-                  signingPublicKey: "sig-pk",
-                  status: "enrolled",
-                  updatedAt: "2026-04-01T00:00:00.000Z",
-                  userId: command.userId,
-                },
+          enrollment: {
+            chainStateHash: "a".repeat(64),
+            chainVersion: 1,
+            contactsSystemSlotV2: "slot-v2-1",
+            deviceId: "dev-enrolled-1",
+            encapsulationPublicKey: "enc-pk",
+            identityTrustDomain: command.identityTrustDomain,
+            keyEpochCount: 1,
+            signingPublicKey: "sig-pk",
+            status: "enrolled",
+            updatedAt: "2026-04-01T00:00:00.000Z",
+            userId: command.userId,
+          },
           kind: "deviceEnrollment",
         };
       }
@@ -75,22 +77,16 @@ function createFakeEngineClient(options?: {
       }
       throw new Error(`Unexpected dispatch in test: ${command.method}`);
     },
-    getSnapshot() {
-      return { revision, state: {}, status: "ready" };
-    },
+    getSnapshot: () => ({ revision, state: {}, status: "ready" }),
     subscribe(slice: string, listener: () => void) {
-      let set = listenersBySlice.get(slice);
-      if (!set) {
-        set = new Set();
-        listenersBySlice.set(slice, set);
-      }
+      const set = listenersBySlice.get(slice) ?? new Set<() => void>();
+      listenersBySlice.set(slice, set);
       set.add(listener);
       return () => {
         set.delete(listener);
       };
     },
   } as unknown as EngineClient;
-
   return {
     client,
     setPendingCount(next: number) {
@@ -130,6 +126,7 @@ function makeBridgeInput(
     isAuthenticated: true,
     isLocked: false,
     localIdentityNamespace: null,
+    localIdentityRestoreSettled: true,
     logError: () => undefined,
     organizationId: "org-1",
     persistence: "opfs-sahpool",
@@ -155,10 +152,7 @@ function BridgeHarness(props: {
 describe("useBackgroundSyncBridge", () => {
   test("never publishes while disabled, does not close shared keyring, tracks pending writes, and clears on PIN/identity-switch", async () => {
     const controller = createStubBackgroundSyncController();
-    const sharedKeyring = createLocalKeyring({
-      keystore: createMemoryWrappingKeyKeystore(),
-      manifestStore: createMemoryLocalKeyringManifestStore(),
-    });
+    const sharedKeyring = createMemoryKeyring();
     let sharedKeyringCloseCalls = 0;
     const createSharedKeyringFactory = () => ({
       close: () => {
@@ -291,10 +285,7 @@ describe("useBackgroundSyncBridge", () => {
       },
     };
 
-    const sharedKeyring = createLocalKeyring({
-      keystore: createMemoryWrappingKeyKeystore(),
-      manifestStore: createMemoryLocalKeyringManifestStore(),
-    });
+    const sharedKeyring = createMemoryKeyring();
     const fakeEngine = createFakeEngineClient();
     const crypto = createFakeCrypto();
 
@@ -337,31 +328,45 @@ describe("useBackgroundSyncBridge", () => {
     ]);
   });
 
-  test("preserves sealed profile before sessionRestoreSettled and drops stale in-flight derivation after lock", async () => {
+  test("preserves sealed profile on cold boot before identity/session restore settles and drops stale derivation after lock", async () => {
     const controller = createStubBackgroundSyncController({
       initialEnabled: true,
     });
     const fakeEngine = createFakeEngineClient();
     const crypto = createFakeCrypto();
 
+    // Cold boot: CryptoSessionProvider reports sessionRestoreSettled=true
+    // (null === null) while IdentityProvider is still restoring local identity.
     const bootInput = makeBridgeInput({
       authToken: null,
       controller,
       isAuthenticated: false,
+      localIdentityRestoreSettled: false,
       organizationId: null,
       runtimeReady: false,
-      sessionRestoreSettled: false,
+      sessionRestoreSettled: true,
       signingFingerprint: null,
       userId: null,
     });
     const view = render(<BridgeHarness input={bootInput} />);
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 15));
     expect(controller.clearCalls).toBe(0);
 
-    const backingKeyring = createLocalKeyring({
-      keystore: createMemoryWrappingKeyKeystore(),
-      manifestStore: createMemoryLocalKeyringManifestStore(),
-    });
+    // Once identity loads, session restore is pending (sessionRestoreSettled=false): still preserved.
+    view.rerender(
+      <BridgeHarness
+        input={{
+          ...bootInput,
+          localIdentityRestoreSettled: true,
+          sessionRestoreSettled: false,
+          signingFingerprint: "fp-alice",
+        }}
+      />,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(controller.clearCalls).toBe(0);
+
+    const backingKeyring = createMemoryKeyring();
     let releaseKeyring!: () => void;
     const keyringGate = new Promise<void>((resolve) => {
       releaseKeyring = resolve;
@@ -441,10 +446,7 @@ describe("useBackgroundSyncBridge", () => {
         }
       },
     };
-    const sharedKeyring = createLocalKeyring({
-      keystore: createMemoryWrappingKeyKeystore(),
-      manifestStore: createMemoryLocalKeyringManifestStore(),
-    });
+    const sharedKeyring = createMemoryKeyring();
     const fakeEngine = createFakeEngineClient();
     const aliceInput = makeBridgeInput({
       authToken: "jwt-alice",

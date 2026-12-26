@@ -1,5 +1,5 @@
 import { useSuppressWindowToolbar } from "@tearleads/windowing";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { MiniAppCheckbox } from "../../components/mini-app/MiniAppLayout";
 import { networkModeOptions } from "../../components/shared/networkModeOptions";
 import { useNetworkState } from "../../providers/api/useNetworkState";
@@ -20,12 +20,27 @@ function backgroundSyncDescription(
   return "Off by default. Lets this device finish queued changes and fetch updates while the app is closed.";
 }
 
+function toggleErrorText(error: unknown): string {
+  const message = unknownErrorMessage(error).trim();
+  return message.length > 0
+    ? message
+    : "Could not update background sync setting.";
+}
+
 export function NetworkSettings() {
   useSuppressWindowToolbar(true);
   const name = useId();
   const backgroundSyncSwitchId = useId();
   const backgroundSyncNoteId = useId();
   const [toggleError, setToggleError] = useState<string | null>(null);
+  const toggleRequestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const { mode, setNetworkMode } = useNetworkState();
   const backgroundSync = useBackgroundSync();
   const backgroundSyncChecked = backgroundSync.state.userEnabled;
@@ -37,16 +52,15 @@ export function NetworkSettings() {
 
   const handleBackgroundSyncToggle = async (nextEnabled: boolean) => {
     if (backgroundSync.pinCodeEnabled && nextEnabled) return;
+    const seq = ++toggleRequestSeqRef.current;
     setToggleError(null);
+    const isLatest = () =>
+      mountedRef.current && toggleRequestSeqRef.current === seq;
     try {
       await backgroundSync.setEnabled(nextEnabled);
+      if (isLatest()) setToggleError(null);
     } catch (error: unknown) {
-      const message = unknownErrorMessage(error).trim();
-      setToggleError(
-        message.length > 0
-          ? message
-          : "Could not update background sync setting.",
-      );
+      if (isLatest()) setToggleError(toggleErrorText(error));
     }
   };
 

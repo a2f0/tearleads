@@ -32,6 +32,11 @@ export type BackgroundSyncBridgeState =
     }
   | {
       readonly generation: number;
+      readonly publishKey: string;
+      readonly status: "publish-exhausted";
+    }
+  | {
+      readonly generation: number;
       readonly pendingPublishKey: string | null;
       readonly retryAttempt: number;
       readonly status: "clearing";
@@ -65,7 +70,8 @@ export type BackgroundSyncBridgeEvent =
       readonly generation: number;
       readonly type: "publish-failed";
     }
-  | { readonly generation: number; readonly type: "publish-retry-due" };
+  | { readonly generation: number; readonly type: "publish-retry-due" }
+  | { readonly type: "host-resumed" };
 
 export type BackgroundSyncBridgeEffect =
   | { readonly generation: number; readonly type: "clear" }
@@ -195,7 +201,8 @@ function transitionRequestPublish(
   if (
     (state.status === "published" ||
       state.status === "publishing" ||
-      state.status === "publish-failed") &&
+      state.status === "publish-failed" ||
+      state.status === "publish-exhausted") &&
     state.publishKey === publishKey
   ) {
     return noop(state);
@@ -220,7 +227,11 @@ function transitionCancelPendingPublish(
       ? noop(state)
       : { effects: [], state: { ...state, pendingPublishKey: null } };
   }
-  if (state.status === "publishing" || state.status === "publish-failed") {
+  if (
+    state.status === "publishing" ||
+    state.status === "publish-failed" ||
+    state.status === "publish-exhausted"
+  ) {
     return {
       effects: [],
       state: { generation: state.generation + 1, status: "idle" },
@@ -242,7 +253,11 @@ function transitionPublishFailed(
   if (state.retryAttempt >= MAX_PUBLISH_RETRY_ATTEMPTS) {
     return {
       effects: [],
-      state: { generation: state.generation, status: "idle" },
+      state: {
+        generation: state.generation,
+        publishKey: state.publishKey,
+        status: "publish-exhausted",
+      },
     };
   }
   const nextAttempt = state.retryAttempt + 1;
@@ -260,6 +275,41 @@ function transitionPublishFailed(
       status: "publish-failed",
     },
   };
+}
+
+function transitionHostResumed(
+  state: BackgroundSyncBridgeState,
+): BackgroundSyncBridgeTransition {
+  if (
+    state.status === "publish-exhausted" ||
+    state.status === "publish-failed"
+  ) {
+    const nextGen = state.generation + 1;
+    return {
+      effects: [
+        { generation: nextGen, publishKey: state.publishKey, type: "publish" },
+      ],
+      state: {
+        generation: nextGen,
+        publishKey: state.publishKey,
+        retryAttempt: 0,
+        status: "publishing",
+      },
+    };
+  }
+  if (state.status === "clear-failed") {
+    const nextGen = state.generation + 1;
+    return {
+      effects: [{ generation: nextGen, type: "clear" }],
+      state: {
+        generation: nextGen,
+        pendingPublishKey: state.pendingPublishKey,
+        retryAttempt: 0,
+        status: "clearing",
+      },
+    };
+  }
+  return noop(state);
 }
 
 /** Pure transition function for {@link BackgroundSyncBridgeState}. */
@@ -335,5 +385,7 @@ export function transitionBackgroundSyncBridgeState(
         },
       };
     }
+    case "host-resumed":
+      return transitionHostResumed(state);
   }
 }

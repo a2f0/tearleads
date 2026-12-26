@@ -138,11 +138,23 @@ async function buildBackgroundSyncProfile(
   // would tear down IndexedDB under concurrent callers. `deriveKeysFromKeyring`
   // disposes its individual key sessions cleanly.
   const keyring = inputs.createLocalKeyring();
-  let blobKey: Uint8Array | null = null;
+  const derived: { blobKey: Uint8Array | null; finalized: boolean } = {
+    blobKey: null,
+    finalized: false,
+  };
   let encodedCredentials: Uint8Array | null = null;
+  const keysPromise = deriveKeysFromKeyring(keyring, inputs.scopeKey).then(
+    (keys) => {
+      derived.blobKey = keys.blobKey;
+      if (derived.finalized) {
+        keys.blobKey.fill(0);
+      }
+      return keys;
+    },
+  );
   try {
     const [keys, runtimePeerSeed, credentials] = await Promise.all([
-      deriveKeysFromKeyring(keyring, inputs.scopeKey),
+      keysPromise,
       getRuntimePeerSeed(
         peerSeedScopeForNamespace(inputs.localIdentityNamespace),
         peerSeedOwner,
@@ -159,7 +171,6 @@ async function buildBackgroundSyncProfile(
         "Headless background sync requires enrolled-device credentials without an open root identity.",
       );
     }
-    blobKey = keys.blobKey;
     encodedCredentials = encodeSyncInstallCredentialsRequestProto(
       credentials,
       runtimePeerSeed,
@@ -168,7 +179,7 @@ async function buildBackgroundSyncProfile(
       apiOrigin: inputs.apiOrigin,
       appKind: DOCUMENTS_APP_KIND,
       authToken: inputs.authToken,
-      blobKeyBase64: bytesToBase64(blobKey),
+      blobKeyBase64: bytesToBase64(keys.blobKey),
       blobNamespace: inputs.blobNamespace,
       credentialsProtoBase64: bytesToBase64(encodedCredentials),
       dbName: inputs.dbName,
@@ -179,7 +190,8 @@ async function buildBackgroundSyncProfile(
       userId: inputs.userId,
     };
   } finally {
-    blobKey?.fill(0);
+    derived.finalized = true;
+    derived.blobKey?.fill(0);
     encodedCredentials?.fill(0);
   }
 }
