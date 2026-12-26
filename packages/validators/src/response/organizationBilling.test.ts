@@ -3,25 +3,9 @@ import {
   isOrganizationBillingResponse,
   isPaymentRequiredErrorResponse,
 } from "./organizationBilling";
+import { createOrganizationBillingResponseFixture } from "./response.testFixtures";
 
-const BILLING_RESPONSE = {
-  organizationId: "org-1",
-  activeMemberCount: 2,
-  assignedSeatCount: 2,
-  assignedUserIds: ["user-1", "user-2"],
-  currentUserHasSyncSeat: true,
-  status: "active",
-  trialEndsAt: null,
-  provider: "revenuecat",
-  currentPeriodStartsAt: "2026-07-01T00:00:00.000Z",
-  currentPeriodEndsAt: "2026-08-01T00:00:00.000Z",
-  seatCount: 2,
-  pendingSeatCount: null,
-  disabledAt: null,
-  purgeAfter: null,
-  canCancelDirectly: false,
-  subscriptionSource: null,
-};
+const BILLING_RESPONSE = createOrganizationBillingResponseFixture();
 
 test("isOrganizationBillingResponse accepts the seat billing shape", () => {
   expect(isOrganizationBillingResponse(BILLING_RESPONSE)).toBe(true);
@@ -52,15 +36,11 @@ test("isOrganizationBillingResponse accepts the seat billing shape", () => {
 });
 
 test("isOrganizationBillingResponse requires a non-negative integer seat count", () => {
-  expect(
-    isOrganizationBillingResponse({ ...BILLING_RESPONSE, seatCount: null }),
-  ).toBe(false);
-  expect(
-    isOrganizationBillingResponse({ ...BILLING_RESPONSE, seatCount: 1.5 }),
-  ).toBe(false);
-  expect(
-    isOrganizationBillingResponse({ ...BILLING_RESPONSE, seatCount: -1 }),
-  ).toBe(false);
+  for (const seatCount of [null, 1.5, -1]) {
+    expect(
+      isOrganizationBillingResponse({ ...BILLING_RESPONSE, seatCount }),
+    ).toBe(false);
+  }
 });
 
 test("isOrganizationBillingResponse validates a pending native tier", () => {
@@ -85,91 +65,60 @@ test("isOrganizationBillingResponse requires an active member count", () => {
 });
 
 test("isOrganizationBillingResponse validates assigned seat usage", () => {
-  expect(
-    isOrganizationBillingResponse({
-      ...BILLING_RESPONSE,
-      assignedSeatCount: 1,
-    }),
-  ).toBe(false);
-  expect(
-    isOrganizationBillingResponse({
-      ...BILLING_RESPONSE,
-      assignedUserIds: ["user-1", 2],
-    }),
-  ).toBe(false);
-  expect(
-    isOrganizationBillingResponse({
-      ...BILLING_RESPONSE,
-      currentUserHasSyncSeat: null,
-    }),
-  ).toBe(false);
+  for (const invalid of [
+    { assignedSeatCount: 1 },
+    { assignedUserIds: ["user-1", 2] },
+    { currentUserHasSyncSeat: null },
+  ]) {
+    expect(
+      isOrganizationBillingResponse({ ...BILLING_RESPONSE, ...invalid }),
+    ).toBe(false);
+  }
 });
 
 test("isPaymentRequiredErrorResponse accepts a 402 body with error and org id", () => {
-  expect(
-    isPaymentRequiredErrorResponse({
+  for (const body of [
+    {
       error: "Organization cannot sync",
       organizationId: "org-1",
       reason: "billing_inactive",
-    }),
-  ).toBe(true);
-  expect(
-    isPaymentRequiredErrorResponse({
+    },
+    {
       error: "No sync seat is assigned to this user",
       organizationId: "org-1",
       reason: "sync_seat_unassigned",
-    }),
-  ).toBe(true);
+    },
+  ]) {
+    expect(isPaymentRequiredErrorResponse(body)).toBe(true);
+  }
 });
 
 test("isPaymentRequiredErrorResponse rejects a body missing organizationId", () => {
-  expect(isPaymentRequiredErrorResponse({ error: "nope" })).toBe(false);
-  expect(
-    isPaymentRequiredErrorResponse({
-      error: "nope",
-      organizationId: "",
-      reason: "billing_inactive",
-    }),
-  ).toBe(false);
+  for (const invalid of [
+    { error: "nope" },
+    { error: "nope", organizationId: "", reason: "billing_inactive" },
+  ]) {
+    expect(isPaymentRequiredErrorResponse(invalid)).toBe(false);
+  }
 });
 
 test("isPaymentRequiredErrorResponse requires an error and known reason", () => {
-  expect(
-    isPaymentRequiredErrorResponse({
-      organizationId: "org-1",
-      reason: "billing_inactive",
-    }),
-  ).toBe(false);
-  expect(
-    isPaymentRequiredErrorResponse({
-      error: "nope",
-      organizationId: "org-1",
-    }),
-  ).toBe(false);
-  expect(
-    isPaymentRequiredErrorResponse({
-      error: "nope",
-      organizationId: "org-1",
-      reason: "unknown",
-    }),
-  ).toBe(false);
+  for (const invalid of [
+    { organizationId: "org-1", reason: "billing_inactive" },
+    { error: "nope", organizationId: "org-1" },
+    { error: "nope", organizationId: "org-1", reason: "unknown" },
+  ]) {
+    expect(isPaymentRequiredErrorResponse(invalid)).toBe(false);
+  }
 });
 
 test("isPaymentRequiredErrorResponse rejects non-string fields and non-objects", () => {
-  expect(
-    isPaymentRequiredErrorResponse({
-      error: 1,
-      organizationId: "org-1",
-      reason: "billing_inactive",
-    }),
-  ).toBe(false);
-  expect(
-    isPaymentRequiredErrorResponse({
-      error: "x",
-      organizationId: 2,
-      reason: "billing_inactive",
-    }),
-  ).toBe(false);
-  expect(isPaymentRequiredErrorResponse(null)).toBe(false);
-  expect(isPaymentRequiredErrorResponse("nope")).toBe(false);
+  for (const invalid of [
+    { error: 1, organizationId: "org-1", reason: "billing_inactive" },
+    { error: "x", organizationId: 2, reason: "billing_inactive" },
+    null,
+    "nope",
+  ]) {
+    expect(isPaymentRequiredErrorResponse(invalid)).toBe(false);
+  }
 });

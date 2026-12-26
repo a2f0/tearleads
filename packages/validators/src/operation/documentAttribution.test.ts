@@ -3,9 +3,7 @@ import Ajv2020 from "ajv/dist/2020";
 import { toJsonSchema } from "../jsonSchema";
 import {
   DocumentEditAttributionResponseSchema,
-  ErrorResponseSchema,
   ListDocumentEditAttributionRangesResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   operationRequestPath,
@@ -18,8 +16,10 @@ import {
   listDocumentAttributionRangesOperation,
 } from "./documentAttribution";
 import { openApiDocument } from "./openApi";
+import { expectSessionContracts } from "./operationContract.testUtils";
 
 const documentId = "document/with spaces";
+const attributionFailureStatuses = [400, 401, 403, 404, 409, 500, 503];
 
 test("attribution wire headers require private caching and encoding variation", () => {
   const schema = getDocumentAttributionOperation.responseHeaders[200];
@@ -53,35 +53,25 @@ test("attribution wire headers require private caching and encoding variation", 
 });
 
 test("document attribution operations own their HTTP contracts", () => {
-  expect(getDocumentAttributionOperation).toMatchObject({
-    auth: "session",
-    emptyResponseStatuses: [304],
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
-    id: "documents.attribution.get",
-    method: "GET",
-    responses: { 200: DocumentEditAttributionResponseSchema },
-  });
-  expect(listDocumentAttributionRangesOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
-    id: "documents.attribution.ranges.list",
-    method: "GET",
-    responses: { 200: ListDocumentEditAttributionRangesResponseSchema },
-  });
-  for (const operation of [
-    getDocumentAttributionOperation,
-    listDocumentAttributionRangesOperation,
-  ]) {
-    expect(operation.failureResponses).toEqual({
-      400: ErrorResponseSchema,
-      401: SessionFailureResponseSchema,
-      403: ErrorResponseSchema,
-      404: ErrorResponseSchema,
-      409: ErrorResponseSchema,
-      500: ErrorResponseSchema,
-      503: ErrorResponseSchema,
-    });
-  }
+  expectSessionContracts([
+    [
+      getDocumentAttributionOperation,
+      "documents.attribution.get",
+      "GET",
+      attributionFailureStatuses,
+      {
+        emptyResponseStatuses: [304],
+        responses: { 200: DocumentEditAttributionResponseSchema },
+      },
+    ],
+    [
+      listDocumentAttributionRangesOperation,
+      "documents.attribution.ranges.list",
+      "GET",
+      attributionFailureStatuses,
+      { responses: { 200: ListDocumentEditAttributionRangesResponseSchema } },
+    ],
+  ]);
 });
 
 test("document attribution paths and query strings derive from shared schemas", () => {

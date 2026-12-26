@@ -7,10 +7,7 @@ import {
   BlobAttachmentBindResponseSchema,
   BlobAttachmentDetachResponseSchema,
   BlobMutationFailureResponseSchema,
-  ErrorResponseSchema,
   ListDocumentAttachmentsResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   BlobAttachmentBindingPathParamsSchema,
@@ -21,64 +18,54 @@ import {
   listDocumentAttachmentsOperation,
 } from "./attachments";
 import { operationRequestPath, operationRoutePath } from "./definition";
-import { openApiDocument } from "./openApi";
+import {
+  expectSessionContracts,
+  requireOpenApiOperation,
+} from "./operationContract.testUtils";
 
 test("attachment operations own their shared HTTP contracts", () => {
-  expect(bindBlobAttachmentOperation).toMatchObject({
-    auth: "session",
-    body: BlobAttachmentBindRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "blobs.attachmentBindings.bind",
-    method: "POST",
-    params: BlobAttachmentPathParamsSchema,
-    responses: { 200: BlobAttachmentBindResponseSchema },
-  });
-  expect(detachBlobAttachmentOperation).toMatchObject({
-    auth: "session",
-    body: BlobAttachmentDetachRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "blobs.attachmentBindings.detach",
-    method: "POST",
-    params: BlobAttachmentBindingPathParamsSchema,
-    responses: { 200: BlobAttachmentDetachResponseSchema },
-  });
-  expect(listDocumentAttachmentsOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
-    id: "documents.attachments.list",
-    method: "GET",
-    params: DocumentAttachmentsPathParamsSchema,
-    responses: { 200: ListDocumentAttachmentsResponseSchema },
-  });
+  const mutationFailureStatuses = [400, 401, 402, 403, 404, 409, 500, 503];
+  // Bind/detach share the container path resolver and the document version
+  // precondition, so their 409 carries the coded `container_unavailable` or
+  // `attachment_document_changed` envelope (#2278 #4).
+  const mutationFailureOverrides = { 409: BlobMutationFailureResponseSchema };
 
-  const mutationFailures = {
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    // Bind/detach share the container path resolver and the document version
-    // precondition, so their 409 carries the coded `container_unavailable` or
-    // `attachment_document_changed` envelope (#2278 #4).
-    409: BlobMutationFailureResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  };
-  expect(bindBlobAttachmentOperation.failureResponses).toEqual(
-    mutationFailures,
-  );
-  expect(detachBlobAttachmentOperation.failureResponses).toEqual(
-    mutationFailures,
-  );
-  expect(listDocumentAttachmentsOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContracts([
+    [
+      bindBlobAttachmentOperation,
+      "blobs.attachmentBindings.bind",
+      "POST",
+      mutationFailureStatuses,
+      {
+        body: BlobAttachmentBindRequestSchema,
+        params: BlobAttachmentPathParamsSchema,
+        responses: { 200: BlobAttachmentBindResponseSchema },
+      },
+      mutationFailureOverrides,
+    ],
+    [
+      detachBlobAttachmentOperation,
+      "blobs.attachmentBindings.detach",
+      "POST",
+      mutationFailureStatuses,
+      {
+        body: BlobAttachmentDetachRequestSchema,
+        params: BlobAttachmentBindingPathParamsSchema,
+        responses: { 200: BlobAttachmentDetachResponseSchema },
+      },
+      mutationFailureOverrides,
+    ],
+    [
+      listDocumentAttachmentsOperation,
+      "documents.attachments.list",
+      "GET",
+      [400, 401, 403, 404, 409, 500, 503],
+      {
+        params: DocumentAttachmentsPathParamsSchema,
+        responses: { 200: ListDocumentAttachmentsResponseSchema },
+      },
+    ],
+  ]);
 });
 
 test("attachment route and request paths derive from shared operations", () => {
@@ -108,33 +95,30 @@ test("attachment route and request paths derive from shared operations", () => {
 });
 
 test("attachment OpenAPI documents shared inputs and responses", () => {
-  const bind =
-    openApiDocument.paths["/blobs/{blobId}/attachment-bindings"]?.post;
-  const detach =
-    openApiDocument.paths[
-      "/blobs/{blobId}/attachment-bindings/{bindingId}/detach"
-    ]?.post;
-  const list =
-    openApiDocument.paths["/documents/{documentId}/attachments"]?.get;
-  if (
-    bind?.requestBody === undefined ||
-    detach?.requestBody === undefined ||
-    list === undefined
-  ) {
-    throw new Error("Attachment OpenAPI operations are missing");
-  }
+  const bind = requireOpenApiOperation(
+    "/blobs/{blobId}/attachment-bindings",
+    "post",
+  );
+  const detach = requireOpenApiOperation(
+    "/blobs/{blobId}/attachment-bindings/{bindingId}/detach",
+    "post",
+  );
+  const list = requireOpenApiOperation(
+    "/documents/{documentId}/attachments",
+    "get",
+  );
 
   expect(bind.operationId).toBe("blobs.attachmentBindings.bind");
   expect(bind.parameters[0]).toMatchObject({ name: "blobId" });
-  expect(bind.requestBody.content["application/json"]?.schema.required).toEqual(
-    [
-      "authorizingContainerPathRefs",
-      "body",
-      "contentKeyBundle",
-      "documentVersionVector",
-      "event",
-    ],
-  );
+  expect(
+    bind.requestBody?.content["application/json"]?.schema.required,
+  ).toEqual([
+    "authorizingContainerPathRefs",
+    "body",
+    "contentKeyBundle",
+    "documentVersionVector",
+    "event",
+  ]);
   expect(Object.keys(bind.responses)).toEqual([
     "200",
     "400",
@@ -148,7 +132,7 @@ test("attachment OpenAPI documents shared inputs and responses", () => {
   ]);
   expect(detach.operationId).toBe("blobs.attachmentBindings.detach");
   expect(
-    detach.requestBody.content["application/json"]?.schema.required,
+    detach.requestBody?.content["application/json"]?.schema.required,
   ).toEqual([
     "authorizingContainerPathRefs",
     "body",

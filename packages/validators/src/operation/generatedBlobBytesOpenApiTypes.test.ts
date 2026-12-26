@@ -1,24 +1,21 @@
 import { test } from "bun:test";
 import type { BlobBytesResponseHeaders } from "./blobBytes";
-import type { operations, paths } from "./generatedOpenApi";
+import type { operations } from "./generatedOpenApi";
 import {
-  assertType,
+  assertTypes,
   type IsEqual,
-  type NormalizeWireType,
+  type PathOperationMatches,
+  type WireEqual,
 } from "./openApiTypeAssertions.testUtils";
 
-type GetOperation = operations["blobs.bytes.get"];
-type GetHeaders = GetOperation["responses"][200]["headers"];
-type GetBody =
-  GetOperation["responses"][200]["content"]["application/octet-stream"];
+type GetResponse = operations["blobs.bytes.get"]["responses"][200];
 
 test("generated OpenAPI types match blob byte contracts", () => {
-  assertType<IsEqual<paths["/blobs/{blobId}/bytes"]["get"], GetOperation>>();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GetHeaders>,
-      NormalizeWireType<BlobBytesResponseHeaders>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<"/blobs/{blobId}/bytes", "get", "blobs.bytes.get">,
+      WireEqual<GetResponse["headers"], BlobBytesResponseHeaders>,
+      IsEqual<GetResponse["content"]["application/octet-stream"], string>,
+    ]
   >();
-  assertType<IsEqual<GetBody, string>>();
 });

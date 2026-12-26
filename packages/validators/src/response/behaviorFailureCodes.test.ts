@@ -176,37 +176,24 @@ test("malformed and unknown behavior tags fail schema validation", () => {
     "unknown_code",
     ` ${SESSION_ERROR_CODES.refreshRequired} `,
   ];
+  const failureSchemas = [
+    SessionFailureResponseSchema,
+    ContainerNotFoundErrorResponseSchema,
+    OrganizationPresentationFailureResponseSchema,
+    OrganizationReadModelFailureResponseSchema,
+    MultipartBlobStageNotFoundErrorResponseSchema,
+    MultipartBlobStageExpiredErrorResponseSchema,
+    MultipartBlobStageConflictErrorResponseSchema,
+    DocumentMutationFailureResponseSchema,
+    ContainerMutationFailureResponseSchema,
+    DocumentSyncBadRequestErrorResponseSchema,
+  ] as const;
 
   for (const code of invalidCodes) {
     const failure = { code, error: "Diagnostic" };
-    expect(SessionFailureResponseSchema.safeParse(failure).success).toBe(false);
-    expect(
-      ContainerNotFoundErrorResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      OrganizationPresentationFailureResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      OrganizationReadModelFailureResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      MultipartBlobStageNotFoundErrorResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      MultipartBlobStageExpiredErrorResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      MultipartBlobStageConflictErrorResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      DocumentMutationFailureResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      ContainerMutationFailureResponseSchema.safeParse(failure).success,
-    ).toBe(false);
-    expect(
-      DocumentSyncBadRequestErrorResponseSchema.safeParse(failure).success,
-    ).toBe(false);
+    for (const schema of failureSchemas) {
+      expect(schema.safeParse(failure).success).toBe(false);
+    }
     expect(isSessionRefreshRequiredFailure(failure)).toBe(false);
   }
 });

@@ -85,22 +85,34 @@ function encodeSingleContainer(
   });
 }
 
-function decodeSingleContainer(
-  value: unknown,
-  held: ReadonlyMap<string, ServedAccessManifestBundleWireResponse> = new Map(),
-  heldLevels: ReadonlyMap<string, ContainerKekWireLevel> = new Map(),
-  heldDirectories: HeldDirectoryPayloads = new Map(),
-): ContainerWriterProjectionResponse | null {
-  const items = decodeContainerWriterProjectionBatch(
-    value,
-    held,
-    heldLevels,
-    heldDirectories,
-  );
-  const first = items?.[0];
-  if (!first || "failure" in first) return null;
-  return first.projection;
+function createSingleProjectionDecoder<Projection>(
+  decodeBatch: (
+    value: unknown,
+    held: ReadonlyMap<string, ServedAccessManifestBundleWireResponse>,
+    heldLevels: ReadonlyMap<string, ContainerKekWireLevel>,
+    heldDirectories: HeldDirectoryPayloads,
+  ) =>
+    | readonly ({ readonly projection: Projection } | { failure: unknown })[]
+    | null,
+) {
+  return (
+    value: unknown,
+    held: ReadonlyMap<
+      string,
+      ServedAccessManifestBundleWireResponse
+    > = new Map(),
+    heldLevels: ReadonlyMap<string, ContainerKekWireLevel> = new Map(),
+    heldDirectories: HeldDirectoryPayloads = new Map(),
+  ): Projection | null => {
+    const first = decodeBatch(value, held, heldLevels, heldDirectories)?.[0];
+    if (!first || "failure" in first) return null;
+    return first.projection;
+  };
 }
+
+const decodeSingleContainer = createSingleProjectionDecoder(
+  decodeContainerWriterProjectionBatch,
+);
 
 function encodeSingleDocument(
   projection: DocumentWriterProjectionResponse,
@@ -126,22 +138,9 @@ function encodeSingleDocument(
   });
 }
 
-function decodeSingleDocument(
-  value: unknown,
-  held: ReadonlyMap<string, ServedAccessManifestBundleWireResponse> = new Map(),
-  heldLevels: ReadonlyMap<string, ContainerKekWireLevel> = new Map(),
-  heldDirectories: HeldDirectoryPayloads = new Map(),
-): DocumentWriterProjectionResponse | null {
-  const items = decodeDocumentWriterProjectionBatch(
-    value,
-    held,
-    heldLevels,
-    heldDirectories,
-  );
-  const first = items?.[0];
-  if (!first || "failure" in first) return null;
-  return first.projection;
-}
+const decodeSingleDocument = createSingleProjectionDecoder(
+  decodeDocumentWriterProjectionBatch,
+);
 
 test("each distinct manifest travels once and every position cites it", () => {
   const wire = jsonRoundTrip(encodeSingleDocument(documentProjection()));

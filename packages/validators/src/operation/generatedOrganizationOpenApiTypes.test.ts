@@ -13,127 +13,95 @@ import type {
   OrganizationReadModelResponse,
   PaymentRequiredErrorResponse,
 } from "../response";
-import type { operations, paths } from "./generatedOpenApi";
 import {
-  assertType,
+  assertTypes,
   type IsAssignable,
-  type IsEqual,
-  type NormalizeWireType,
+  type OperationJsonRequest,
+  type OperationPathParams,
+  type OperationQueryParams,
+  type PathOperationMatches,
+  type RequestWireEqual,
+  type ResponseWireAssignable,
+  type ResponseWireEqual,
 } from "./openApiTypeAssertions.testUtils";
 
-type CreateGroupOperation = operations["organizations.groups.create"];
-type CreateGroupPathParams = CreateGroupOperation["parameters"]["path"];
-type CreateGroupRequest =
-  CreateGroupOperation["requestBody"]["content"]["application/json"];
-type CreateGroupResponse =
-  CreateGroupOperation["responses"][200]["content"]["application/json"];
-type PaymentRequiredResponse =
-  CreateGroupOperation["responses"][402]["content"]["application/json"];
-type DeleteGroupOperation = operations["organizations.groups.delete"];
-type DeleteGroupRequest =
-  DeleteGroupOperation["requestBody"]["content"]["application/json"];
-type DeleteGroupResponse =
-  DeleteGroupOperation["responses"][200]["content"]["application/json"];
-type ReadModelOperation = operations["organizations.readModel.get"];
-type ReadModelQuery = NonNullable<ReadModelOperation["parameters"]["query"]>;
-type ReadModelResponse =
-  ReadModelOperation["responses"][200]["content"]["application/json"];
-type UpdateProfileOperation = operations["organizations.profile.update"];
-type UpdateProfileRequest =
-  UpdateProfileOperation["requestBody"]["content"]["application/json"];
-type UpdateProfileResponse =
-  UpdateProfileOperation["responses"][200]["content"]["application/json"];
-type UpdateRosterOperation = operations["organizations.roster.update"];
-type UpdateRosterRequest =
-  UpdateRosterOperation["requestBody"]["content"]["application/json"];
-type UpdateRosterResponse =
-  UpdateRosterOperation["responses"][200]["content"]["application/json"];
-
 test("generated OpenAPI types match organization management contracts", () => {
-  assertType<
-    IsEqual<
-      paths["/organizations/{organizationId}/groups"]["post"],
-      CreateGroupOperation
-    >
-  >();
-  assertType<IsAssignable<CreateGroupPathParams, { organizationId: string }>>();
-  assertType<
-    IsAssignable<CreateGroupRequest, CreateOrganizationGroupWithPolicyRequest>
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<CreateGroupResponse>,
-      NormalizeWireType<CreateOrganizationGroupResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<PaymentRequiredResponse>,
-      NormalizeWireType<PaymentRequiredErrorResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/organizations/{organizationId}/groups/{groupId}"]["delete"],
-      DeleteGroupOperation
-    >
-  >();
-  assertType<
-    IsAssignable<DeleteGroupRequest, DeleteOrganizationGroupRequest>
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<DeleteGroupResponse>,
-      NormalizeWireType<DeleteOrganizationGroupResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/organizations/{organizationId}/read-model"]["get"],
-      ReadModelOperation
-    >
-  >();
-  assertType<IsAssignable<ReadModelQuery, { cursor?: string }>>();
-  assertType<
-    IsEqual<
-      NormalizeWireType<ReadModelResponse>,
-      NormalizeWireType<OrganizationReadModelResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/organizations/{organizationId}/profile"]["put"],
-      UpdateProfileOperation
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<UpdateProfileRequest>,
-      NormalizeWireType<UpdateOrganizationProfileRequest>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<UpdateProfileResponse>,
-      NormalizeWireType<OrganizationProfileResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/organizations/{organizationId}/roster/{userId}"]["put"],
-      UpdateRosterOperation
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<UpdateRosterRequest>,
-      NormalizeWireType<UpdateOrganizationRosterEntryRequest>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<UpdateRosterResponse>,
-      NormalizeWireType<OrganizationDirectoryUserResponse>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<
+        "/organizations/{organizationId}/groups",
+        "post",
+        "organizations.groups.create"
+      >,
+      IsAssignable<
+        OperationPathParams<"organizations.groups.create">,
+        { organizationId: string }
+      >,
+      IsAssignable<
+        OperationJsonRequest<"organizations.groups.create">,
+        CreateOrganizationGroupWithPolicyRequest
+      >,
+      ResponseWireAssignable<
+        "organizations.groups.create",
+        CreateOrganizationGroupResponse
+      >,
+      ResponseWireEqual<
+        "organizations.groups.create",
+        PaymentRequiredErrorResponse,
+        402
+      >,
+      PathOperationMatches<
+        "/organizations/{organizationId}/groups/{groupId}",
+        "delete",
+        "organizations.groups.delete"
+      >,
+      IsAssignable<
+        OperationJsonRequest<"organizations.groups.delete">,
+        DeleteOrganizationGroupRequest
+      >,
+      ResponseWireAssignable<
+        "organizations.groups.delete",
+        DeleteOrganizationGroupResponse
+      >,
+      PathOperationMatches<
+        "/organizations/{organizationId}/read-model",
+        "get",
+        "organizations.readModel.get"
+      >,
+      IsAssignable<
+        OperationQueryParams<"organizations.readModel.get">,
+        { cursor?: string }
+      >,
+      ResponseWireEqual<
+        "organizations.readModel.get",
+        OrganizationReadModelResponse
+      >,
+      PathOperationMatches<
+        "/organizations/{organizationId}/profile",
+        "put",
+        "organizations.profile.update"
+      >,
+      RequestWireEqual<
+        "organizations.profile.update",
+        UpdateOrganizationProfileRequest
+      >,
+      ResponseWireEqual<
+        "organizations.profile.update",
+        OrganizationProfileResponse
+      >,
+      PathOperationMatches<
+        "/organizations/{organizationId}/roster/{userId}",
+        "put",
+        "organizations.roster.update"
+      >,
+      RequestWireEqual<
+        "organizations.roster.update",
+        UpdateOrganizationRosterEntryRequest
+      >,
+      ResponseWireEqual<
+        "organizations.roster.update",
+        OrganizationDirectoryUserResponse
+      >,
+    ]
   >();
 });
