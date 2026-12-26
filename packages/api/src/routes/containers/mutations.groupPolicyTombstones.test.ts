@@ -1,11 +1,8 @@
 import { expect } from "bun:test";
-import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
 import { userRecipientKey } from "../../../test/helpers/containerGrantMutation";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   arrangeRootChild,
-  kekStateFromResponse,
   shareWithUser,
   test,
 } from "../../../test/helpers/containerMutationRoutes";
@@ -13,11 +10,14 @@ import {
   firstContainerTombstone as firstTombstone,
   readSingleContainerParentLane as readLane,
 } from "../../../test/helpers/containerParentLaneQuery";
-import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
 import {
-  putGroupPrincipalPolicy,
-  shareWithNewGroup,
-} from "../../../test/helpers/groupPolicyContainerCommits";
+  expectLaneBaselineContains,
+  expectSingleContainerTombstoneDelta,
+  expectWatermarkMatchesFirstTombstone,
+} from "../../../test/helpers/containers/laneFixtures";
+import { rotateGroupPolicyWithContainerRekey } from "../../../test/helpers/containers/mutationFixtures";
+import { expectedDiscoveryId } from "../../../test/helpers/discoveryTimestamp";
+import { shareWithNewGroup } from "../../../test/helpers/groupPolicyContainerCommits";
 import { joinOrg } from "../../../test/helpers/organizationMembership";
 
 test("PUT /principals/group/:principalId/policy emits tombstones for removed group members", async () => {
@@ -31,59 +31,31 @@ test("PUT /principals/group/:principalId/policy emits tombstones for removed gro
     signer: owner,
   });
 
-  const recipientBaseline = await readLane({ token: recipient.token });
-  expect(
-    recipientBaseline.items.map((container: { id: string }) => container.id),
-  ).toContain(created.containerId);
-  expect(recipientBaseline.nextWatermark).toEqual({
-    id: expectedDiscoveryId(),
-    updatedAt: expect.any(String),
-  });
-
-  await putGroupPrincipalPolicy({
-    actor: owner,
-    keyEpoch: grantedGroup.policy.keyEpoch + 1,
-    members: [{ userId: owner.userId }],
-    prevStateHash: grantedGroup.stateHash,
-    principalId: groupPrincipalId,
-    principalKem: generateKemSeedAndKeyPair(),
-    prepareContainerMutations: async ({ policy }) => [
-      await buildRekeyRequest({
-        parentKekState: root.kekState,
-        previous: accessManifestFromResponse(shared),
-        previousContainerPath: [
-          root.bundle,
-          accessManifestFromResponse(shared),
-        ],
-        previousKekState: kekStateFromResponse(shared),
-        replacementPrincipalPolicy: policy,
-        signer: owner,
-      }),
-    ],
-    signedAt: "2026-04-30T00:02:00.000Z",
-    version: grantedGroup.policy.version + 1,
-  });
-
-  const recipientDelta = await readLane({
+  const recipientBaseline = await expectLaneBaselineContains({
+    containerId: created.containerId,
     token: recipient.token,
+  });
+
+  await rotateGroupPolicyWithContainerRekey({
+    actor: owner,
+    ancestors: [root.bundle],
+    grantedGroup,
+    groupPrincipalId,
+    head: shared,
+    members: [{ userId: owner.userId }],
+    parentKekState: root.kekState,
+    signedAt: "2026-04-30T00:02:00.000Z",
+  });
+
+  const recipientDelta = await expectSingleContainerTombstoneDelta({
+    containerId: created.containerId,
+    depth: 1,
+    reason: "access_revoked",
+    token: recipient.token,
+    tombstoneParentId: root.kekState.containerId,
     watermark: recipientBaseline.nextWatermark,
   });
-  expect(
-    recipientDelta.items.map((container: { id: string }) => container.id),
-  ).not.toContain(created.containerId);
-  expect(recipientDelta.tombstones).toEqual([
-    {
-      containerId: created.containerId,
-      depth: 1,
-      parentId: root.kekState.containerId,
-      reason: "access_revoked",
-      updatedAt: expect.any(String),
-    },
-  ]);
-  expect(recipientDelta.nextWatermark).toEqual({
-    id: expectedDiscoveryId(),
-    updatedAt: firstTombstone(recipientDelta).updatedAt,
-  });
+  expectWatermarkMatchesFirstTombstone(recipientDelta);
 
   const recipientParentLane = await readLane({
     parentId: root.kekState.containerId,
@@ -125,37 +97,20 @@ test("PUT /principals/group/:principalId/policy skips tombstones while direct ac
     userRecipientKeys: [recipientKey],
   });
 
-  const recipientBaseline = await readLane({ token: recipient.token });
-  expect(
-    recipientBaseline.items.map((container: { id: string }) => container.id),
-  ).toContain(created.containerId);
-  expect(recipientBaseline.nextWatermark).toEqual({
-    id: expectedDiscoveryId(),
-    updatedAt: expect.any(String),
+  const recipientBaseline = await expectLaneBaselineContains({
+    containerId: created.containerId,
+    token: recipient.token,
   });
 
-  await putGroupPrincipalPolicy({
+  await rotateGroupPolicyWithContainerRekey({
     actor: owner,
-    keyEpoch: grantedGroup.policy.keyEpoch + 1,
+    ancestors: [root.bundle],
+    grantedGroup,
+    groupPrincipalId,
+    head: groupShared,
     members: [{ userId: owner.userId }],
-    prevStateHash: grantedGroup.stateHash,
-    principalId: groupPrincipalId,
-    principalKem: generateKemSeedAndKeyPair(),
-    prepareContainerMutations: async ({ policy }) => [
-      await buildRekeyRequest({
-        parentKekState: root.kekState,
-        previous: accessManifestFromResponse(groupShared),
-        previousContainerPath: [
-          root.bundle,
-          accessManifestFromResponse(groupShared),
-        ],
-        previousKekState: kekStateFromResponse(groupShared),
-        replacementPrincipalPolicy: policy,
-        signer: owner,
-      }),
-    ],
+    parentKekState: root.kekState,
     signedAt: "2026-04-30T00:03:00.000Z",
-    version: grantedGroup.policy.version + 1,
   });
 
   const recipientDelta = await readLane({

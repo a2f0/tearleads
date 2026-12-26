@@ -1,38 +1,25 @@
 import { expect, test } from "bun:test";
-import {
-  getDefaultApiDatabaseKind,
-  withDatabaseStatementCounter,
-} from "@tearleads/api-shared/postgres";
-import { readKeyingCanonicalJson } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
-import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
+import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import {
+  bindDocumentBlobWithChildRewrap,
+  stageAndBindDocumentBlob,
+} from "../../../test/helpers/documents/blobRewrapFixtures";
+import {
+  countDatabaseStatements,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
-async function counted<T>(work: () => Promise<T>) {
-  const counter = { statements: 0 };
-  const result = await withDatabaseStatementCounter(counter, work);
-  return { result, statements: counter.statements };
-}
-
 test("linking a document with k attachments stays within its statement budget", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const child = await createChildContainer({ parent: root, signer: owner });
   const childKek = await kekStateFromContainerResponse(child);
 
@@ -40,41 +27,16 @@ test("linking a document with k attachments stays within its statement budget", 
     const document = await createDocument({ owner, root });
     const blobRewraps = [];
     for (let index = 0; index < attachments; index += 1) {
-      const blobId = crypto.randomUUID();
-      const { request } = await buildBind({
-        blobId,
+      const { rewrap } = await bindDocumentBlobWithChildRewrap({
+        child,
+        childKek,
         document,
         owner,
         root,
         slotId: `slot-${index}`,
-        stagedBlob: await stageBlob(owner, blobId),
+        wrapSeed: `child-wrap-${index}`,
       });
-      await bindForTest({ blobId, owner, request });
-      const rawTarget = request.contentKeyBundle.targets[0];
-      if (!rawTarget) throw new Error("Expected initial blob target");
-      const target = {
-        ...rawTarget,
-        wrappingMetadata: readKeyingCanonicalJson(
-          rawTarget.wrappingMetadata,
-          "test wrap",
-        ),
-      };
-      blobRewraps.push({
-        blobId,
-        contentKeyEpoch: 1,
-        targets: [
-          target,
-          {
-            ...target,
-            containerId: child.containerId,
-            containerManifestHash: childKek.accessManifestHash,
-            containerKeyEpochId: childKek.containerKeyEpochId,
-            containerKeyEpoch: childKek.containerKeyEpoch,
-            wrappedKey: contentKeyEnvelopeFixture("Blob", `child-wrap-${index}`)
-              .wrappedKey,
-          },
-        ],
-      });
+      blobRewraps.push(rewrap);
     }
     const link = await buildDocumentLinkRequest({
       child,
@@ -83,17 +45,12 @@ test("linking a document with k attachments stays within its statement budget", 
       root,
       blobRewraps,
     });
-    return counted(async () => {
-      const response = await routeApp.request(
-        `/documents/${document.id}/link`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${owner.token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(link),
-        },
+    return countDatabaseStatements(async () => {
+      const response = await postDocumentRoute(
+        owner.token,
+        document.id,
+        "link",
+        link,
       );
       return { body: await response.text(), status: response.status };
     });
@@ -120,22 +77,14 @@ test("linking a document with k attachments stays within its statement budget", 
 }, 180_000);
 
 test("a blob download stays within its statement budget", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const { request } = await buildBind({
-    blobId,
+  const { created: document, owner, root } = await registeredRootDocument();
+  const { blobId } = await stageAndBindDocumentBlob({
     document,
     owner,
     root,
-    stagedBlob: await stageBlob(owner, blobId),
   });
-  await bindForTest({ blobId, owner, request });
   const download = () =>
-    counted(async () => {
+    countDatabaseStatements(async () => {
       const response = await routeApp.request(`/blobs/${blobId}/download`, {
         headers: { Authorization: `Bearer ${owner.token}` },
       });

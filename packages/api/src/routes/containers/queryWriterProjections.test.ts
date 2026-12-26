@@ -12,29 +12,26 @@ import {
   documents,
 } from "@tearleads/api-shared/schema";
 import { computeContainerKekLevelDigest } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   type ContainerKekWireLevel,
-  decodeContainerWriterProjectionBatch,
-  decodeDocumentWriterProjectionBatch,
   isContainerKekWireLevel,
   isDocumentCreateResponse,
-  isQueryContainerWriterProjectionsWireResponse,
-  isQueryDocumentWriterProjectionsWireResponse,
 } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { arrangeOwnerRoot } from "../../../test/helpers/containers/createFixtures";
+import {
+  queryContainerProjectionBatch,
+  queryDocumentProjectionBatch,
+} from "../../../test/helpers/containers/projectionFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
-  bootstrapRoot,
   createDocument,
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
 
 // Simulates a pre-existing container row whose metadata document was not yet
 // created, so queryWriterProjections keeps covering coded 404 metadata failures
@@ -69,10 +66,7 @@ async function deleteMetadataDocumentRows(documentId: string): Promise<void> {
 }
 
 test("POST /containers/writer-projections/query serves shared bundles, org policy evidence, metadata document, and per-item failures", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { organizationId, owner, root } = await arrangeOwnerRoot();
   const rootMetadataDocumentId = asVerifiedContainerManifest(root.bundle).state
     .metadataDocumentId;
   const child = await createChildContainer({ parent: root, signer: owner });
@@ -81,45 +75,22 @@ test("POST /containers/writer-projections/query serves shared bundles, org polic
   ).state.metadataDocumentId;
   await deleteMetadataDocumentRows(childMetadataDocumentId);
 
-  const stranger = createTestUser();
-  await registerUser(stranger);
-  await authenticate(stranger);
-  const strangerRoot = await bootstrapRoot(stranger);
+  const { root: strangerRoot } = await arrangeOwnerRoot();
 
   const missingContainerId = crypto.randomUUID();
-  const containerIds = [
-    root.kekState.containerId,
-    child.containerId,
-    strangerRoot.kekState.containerId,
-    missingContainerId,
-  ];
-  const response = await routeApp.request(
-    "/containers/writer-projections/query",
-    {
-      body: JSON.stringify({
-        containerIds,
-        includeMetadataDocument: true,
-      }),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
+  const { decoded, wire } = await queryContainerProjectionBatch(owner.token, {
+    containerIds: [
+      root.kekState.containerId,
+      child.containerId,
+      strangerRoot.kekState.containerId,
+      missingContainerId,
+    ],
+    includeMetadataDocument: true,
+  });
 
-  expect(response.status).toBe(200);
-  const wire = await response.json();
-  expect(isQueryContainerWriterProjectionsWireResponse(wire)).toBe(true);
-  if (!isQueryContainerWriterProjectionsWireResponse(wire)) {
-    throw new Error("Expected valid batch container projection response");
-  }
   expect(Object.keys(wire.policyEvidenceByOrganization)).toEqual([
-    asVerifiedContainerManifest(root.bundle).state.organizationId,
+    organizationId,
   ]);
-
-  const decoded = decodeContainerWriterProjectionBatch(wire);
-  invariant(decoded, "expected batch container projection to decode");
   expect(decoded).toHaveLength(4);
 
   const [rootItem, childItem, forbiddenItem, missingItem] = decoded;
@@ -170,31 +141,12 @@ test("POST /containers/writer-projections/query serves shared bundles, org polic
 });
 
 test("POST /containers/writer-projections/query omits knownCitations manifests, kekLevels, and directories", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await arrangeOwnerRoot();
   const child = await createChildContainer({ parent: root, signer: owner });
   const containerIds = [root.kekState.containerId, child.containerId];
 
-  const warmRes = await routeApp.request(
-    "/containers/writer-projections/query",
-    {
-      body: JSON.stringify({ containerIds }),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-  const warmWire = await warmRes.json();
-  invariant(
-    isQueryContainerWriterProjectionsWireResponse(warmWire),
-    "expected warm batch response",
-  );
-  const warmDecoded = decodeContainerWriterProjectionBatch(warmWire);
-  invariant(warmDecoded, "expected warm batch to decode");
+  const { decoded: warmDecoded, wire: warmWire } =
+    await queryContainerProjectionBatch(owner.token, { containerIds });
 
   const heldBundles = new Map(Object.entries(warmWire.bundles));
   const heldLevels = new Map<string, ContainerKekWireLevel>();
@@ -225,30 +177,23 @@ test("POST /containers/writer-projections/query omits knownCitations manifests, 
   expect(heldLevels.size).toBeGreaterThan(0);
   expect(heldDirectories.size).toBeGreaterThan(0);
 
-  const citedRes = await routeApp.request(
-    "/containers/writer-projections/query",
-    {
-      body: JSON.stringify({
+  const { decoded: rehydrated, wire: citedWire } =
+    await queryContainerProjectionBatch(
+      owner.token,
+      {
         containerIds,
         knownCitations: {
           directories: [...heldDirectories.keys()],
           kekLevels: [...heldLevels.keys()],
           manifests: [...heldBundles.keys()],
         },
-      }),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
       },
-      method: "POST",
-    },
-  );
-  expect(citedRes.status).toBe(200);
-  const citedWire = await citedRes.json();
-  invariant(
-    isQueryContainerWriterProjectionsWireResponse(citedWire),
-    "expected cited batch response",
-  );
+      {
+        bundles: heldBundles,
+        directories: heldDirectories,
+        levels: heldLevels,
+      },
+    );
   expect(Object.keys(citedWire.bundles)).toHaveLength(0);
   for (const item of citedWire.results) {
     if ("projection" in item) {
@@ -262,20 +207,11 @@ test("POST /containers/writer-projections/query omits knownCitations manifests, 
       expect(entry.payload).toBeNull();
     }
   }
-  const rehydrated = decodeContainerWriterProjectionBatch(
-    citedWire,
-    heldBundles,
-    heldLevels,
-    heldDirectories,
-  );
   expect(rehydrated).toEqual(warmDecoded);
 });
 
 test("POST /containers/writer-projections/query rejects metadataDocument linked to a different container", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await arrangeOwnerRoot();
   const child = await createChildContainer({ parent: root, signer: owner });
   const childBundle = await accessManifestFromContainerResponse(child);
   const childMetadataDocumentId =
@@ -290,39 +226,18 @@ test("POST /containers/writer-projections/query rejects metadataDocument linked 
     owner,
     root,
   });
-  const createRes = await routeApp.request("/documents", {
-    body: JSON.stringify(createReq),
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
+  const createRes = await postJson({
+    path: "/documents",
+    request: createReq,
+    token: owner.token,
   });
   expect(createRes.status).toBe(200);
   expect(isDocumentCreateResponse(await createRes.json())).toBe(true);
 
-  const batchRes = await routeApp.request(
-    "/containers/writer-projections/query",
-    {
-      body: JSON.stringify({
-        containerIds: [child.containerId],
-        includeMetadataDocument: true,
-      }),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-  expect(batchRes.status).toBe(200);
-  const wire = await batchRes.json();
-  invariant(
-    isQueryContainerWriterProjectionsWireResponse(wire),
-    "expected valid batch response",
-  );
-  const decoded = decodeContainerWriterProjectionBatch(wire);
-  invariant(decoded, "expected batch to decode");
+  const { decoded } = await queryContainerProjectionBatch(owner.token, {
+    containerIds: [child.containerId],
+    includeMetadataDocument: true,
+  });
   const [childItem] = decoded;
   invariant(
     childItem && "projection" in childItem,
@@ -337,34 +252,14 @@ test("POST /containers/writer-projections/query rejects metadataDocument linked 
 });
 
 test("POST /documents/writer-projections/query batches document projections and per-item failures", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await arrangeOwnerRoot();
   const docA = await createDocument({ owner, root });
   const docB = await createDocument({ owner, root });
   const missingDocId = crypto.randomUUID();
-  const documentIds = [docA.id, docB.id, missingDocId];
 
-  const response = await routeApp.request(
-    "/documents/writer-projections/query",
-    {
-      body: JSON.stringify({ documentIds }),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-  expect(response.status).toBe(200);
-  const wire = await response.json();
-  invariant(
-    isQueryDocumentWriterProjectionsWireResponse(wire),
-    "expected valid batch document projection response",
-  );
-  const decoded = decodeDocumentWriterProjectionBatch(wire);
-  invariant(decoded, "expected batch document projection to decode");
+  const { decoded } = await queryDocumentProjectionBatch(owner.token, {
+    documentIds: [docA.id, docB.id, missingDocId],
+  });
   expect(decoded).toHaveLength(3);
   expect(decoded[0]).toMatchObject({ documentId: docA.id });
   expect(decoded[1]).toMatchObject({ documentId: docB.id });

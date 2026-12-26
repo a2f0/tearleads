@@ -1,32 +1,24 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
 import { isDocumentWriterProjectionResponse } from "@tearleads/validators/response";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { currentDocumentLinkRows } from "../../../test/helpers/currentDocumentLinks";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import {
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "../../../test/helpers/documentLinkMutation";
+import { buildRotatedLinkContentKeyBundle } from "../../../test/helpers/documents/blobRewrapFixtures";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
+import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   getWriterProjection,
   postDocumentSync,
   shareAndRevokeRoot,
 } from "../../../test/helpers/staleBundleHealKit";
-import { routeApp } from "../../routeApp";
 
 async function linkedDocumentFixture(input: { readonly committed: boolean }) {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const createdDocument = await createDocument({ owner, root });
+  const { child, createdDocument, owner, root } = await rootDocumentWithChild();
   if (input.committed) {
     const sync = await createSignedDocumentSyncRequest({
       created: createdDocument,
@@ -44,50 +36,28 @@ async function linkedDocumentFixture(input: { readonly committed: boolean }) {
     root,
   });
   // A link must not advance the content-key epoch.
-  const nextEpoch = linkRequest.contentKeyBundle.contentKeyEpoch + 1;
-  const organizationId = String(
-    Reflect.get(createdDocument.accessManifest.state, "organizationId"),
-  );
-  const rotatedArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
-    authorizingManifestHashes: linkRequest.authorizingContainerPathRefs.flatMap(
-      (path) => path.map((ref) => ref.manifestHash),
-    ),
-    contentKeyEpoch: nextEpoch,
+  const advancedLink = await buildRotatedLinkContentKeyBundle({
     documentId: createdDocument.id,
-    linkSetManifestHash: linkRequest.contentKeyBundle.linkSetManifestHash,
-    openingContainerManifestHashes: linkRequest.contentKeyBundle.targets.map(
-      (target) => target.containerManifestHash,
+    linkRequest,
+    nextEpoch: linkRequest.contentKeyBundle.contentKeyEpoch + 1,
+    organizationId: String(
+      Reflect.get(createdDocument.accessManifest.state, "organizationId"),
     ),
-    organizationId,
-    signer: owner,
+    owner,
   });
-  const advancedLink = {
-    ...linkRequest,
-    contentKeyBundle: {
-      ...linkRequest.contentKeyBundle,
-      ...rotatedArtifacts,
-      contentKeyEpoch: nextEpoch,
-    },
-  };
-  const response = await routeApp.request(
-    `/documents/${createdDocument.id}/link`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(advancedLink),
-    },
+  const response = await postDocumentRoute(
+    owner.token,
+    createdDocument.id,
+    "link",
+    advancedLink,
   );
   return { child, createdDocument, response, root };
 }
 
-test("a link cannot advance the content-key epoch past committed updates", async () => {
+async function expectEpochAdvanceRefused(committed: boolean): Promise<void> {
   const { createdDocument, response, root } = await linkedDocumentFixture({
-    committed: true,
+    committed,
   });
-
   expect(response.status).toBe(409);
   expect(await response.json()).toEqual({
     error: "Document link cannot rotate the content key",
@@ -96,29 +66,22 @@ test("a link cannot advance the content-key epoch past committed updates", async
   expect(links.map((link) => link.containerId)).toEqual([
     root.kekState.containerId,
   ]);
+}
+
+test("a link cannot advance the content-key epoch past committed updates", async () => {
+  await expectEpochAdvanceRefused(true);
 });
 
 test("a link cannot advance the content-key epoch even with no committed updates", async () => {
-  const { createdDocument, response, root } = await linkedDocumentFixture({
-    committed: false,
-  });
-
-  expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({
-    error: "Document link cannot rotate the content key",
-  });
-  const links = await currentDocumentLinkRows(createdDocument.id);
-  expect(links.map((link) => link.containerId)).toEqual([
-    root.kekState.containerId,
-  ]);
+  await expectEpochAdvanceRefused(false);
 });
 
 test("a stale-bundle link rotates the content-key epoch with verified artifacts and refuses carry or unsigned rotation", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const createdDocument = await createDocument({ owner, root });
+  const {
+    created: createdDocument,
+    owner,
+    root,
+  } = await registeredRootDocument();
 
   // Rotate root's KEK via share + revoke so the document's bundle becomes stale.
   const { revokedKek, revokedManifest } = await shareAndRevokeRoot({
@@ -170,16 +133,8 @@ test("a stale-bundle link rotates the content-key epoch with verified artifacts 
     owner,
     root: revokedRoot,
   });
-  const linkUrl = `/documents/${createdDocument.id}/link`;
   const postLink = (body: unknown) =>
-    routeApp.request(linkUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
+    postDocumentRoute(owner.token, createdDocument.id, "link", body);
 
   // 1. Trying to carry stale epoch 1 is refused 409.
   const carryResponse = await postLink(linkRequest);
@@ -202,30 +157,16 @@ test("a stale-bundle link rotates the content-key epoch with verified artifacts 
 
   // 3. Advancing to epoch 2 with verified signedBundle + bridge + keyring heals
   // the stale bundle and commits the link.
-  const organizationId = String(
-    Reflect.get(createdDocument.accessManifest.state, "organizationId"),
-  );
-  const rotatedArtifacts = await buildSignedDocumentContentKeyBundleArtifacts({
-    authorizingManifestHashes: linkRequest.authorizingContainerPathRefs.flatMap(
-      (path) => path.map((ref) => ref.manifestHash),
-    ),
-    contentKeyEpoch: nextEpoch,
+  const healedLink = await buildRotatedLinkContentKeyBundle({
     documentId: createdDocument.id,
-    linkSetManifestHash: linkRequest.contentKeyBundle.linkSetManifestHash,
-    openingContainerManifestHashes: linkRequest.contentKeyBundle.targets.map(
-      (target) => target.containerManifestHash,
+    linkRequest,
+    nextEpoch,
+    organizationId: String(
+      Reflect.get(createdDocument.accessManifest.state, "organizationId"),
     ),
-    organizationId,
-    signer: owner,
+    owner,
   });
-  const healedLinkResponse = await postLink({
-    ...linkRequest,
-    contentKeyBundle: {
-      ...linkRequest.contentKeyBundle,
-      ...rotatedArtifacts,
-      contentKeyEpoch: nextEpoch,
-    },
-  });
+  const healedLinkResponse = await postLink(healedLink);
   expect(healedLinkResponse.status).toBe(200);
 
   const links = await currentDocumentLinkRows(createdDocument.id);
