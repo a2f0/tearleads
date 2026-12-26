@@ -4,12 +4,14 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::containers::{get_container, list_child_containers};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, list_child_containers};
+use tearleads_client::repos::documents::get_document;
 
 use crate::crdt::document_shape::{
     DocumentRowAttribution, list_document_rows, read_document_text, read_raw_structured_fields,
     set_document_text, upsert_document_row, write_structured_fields,
 };
+use crate::crdt::empty_version_vector;
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, CreateChildContainerInput, create_child_container,
     set_container_icon,
@@ -75,6 +77,24 @@ pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
     Ok(report)
 }
 
+/// Guards seed metadata backfills (folder icon, `primaryDocumentId`) against
+/// editing a listed remote folder before its metadata document has downloaded,
+/// matching `backfill_system_container_metadata` (`editing/container_mutations.rs`).
+pub(super) fn is_container_metadata_ready_for_seed_backfill<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: &ContainerRecord,
+) -> Result<bool, SeedError> {
+    if container.server_created_at.is_some() && container.metadata_document_id.is_some() {
+        let empty_vv = empty_version_vector();
+        return Ok(
+            get_document(storage, CONTAINER_METADATA_APP_KIND, &container.id)?.is_some_and(|doc| {
+                !doc.snapshot_end_version.is_empty() && doc.snapshot_end_version != empty_vv
+            }),
+        );
+    }
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_seeded_containers_level<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -97,7 +117,10 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 report.left += 1;
                 continue;
             }
-            if existing.icon.is_none() && folder.icon.is_some() {
+            if existing.icon.is_none()
+                && folder.icon.is_some()
+                && is_container_metadata_ready_for_seed_backfill(storage, &existing)?
+            {
                 let mut rng = SeedDeterministicRng::new(
                     signing_private_key,
                     "folder-icon",

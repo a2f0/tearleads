@@ -3,22 +3,20 @@
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, find_document_by_server_id, get_document, upsert_document,
+    DocumentRecord, DocumentSyncFailure, find_document_by_server_id, get_document,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    append_history_updates, list_queued_history_updates, save_history_checkpoint_cas,
+    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
+    list_queued_history_updates,
 };
-use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::read_seed_tag;
 use crate::crdt::{
-    derive_peer_id, encode_base64, encode_version_vector, export_full_history_snapshot,
-    export_updates_since, get_import_blob_metadata,
+    derive_peer_id, encode_base64, encode_version_vector, export_updates_since,
+    get_import_blob_metadata,
 };
-use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
 use crate::sync::document_push::{DocumentPushOutcome, random_uuid_v4};
 use crate::sync::document_stale_heal::{
@@ -29,14 +27,14 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
-use super::container_metadata_pull::pull_and_apply_verified_doc_pages;
+use super::container_metadata_pull::{PulledDocSummary, pull_and_apply_verified_doc_pages};
 use super::container_metadata_retry::build_frontier_from_doc_projection;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, owner_seed_document,
     prepare_continuity_attachments, with_continuity_avatar,
 };
-use super::owner_merge::apply_owner_merge_to_loro_doc;
+use super::owner_merge::{apply_owner_merge_to_loro_doc, persist_owner_merge_online};
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::resume_existing_doc_vacant_attachments;
 use super::runner_online_docs::seed_one_document_online;
@@ -87,7 +85,7 @@ where
     };
     let document_id = derive_stable_document_id(&preferred_local_id);
     let local_id = find_document_by_server_id(storage, "documents", &document_id)?
-        .map_or(preferred_local_id, |doc| doc.local_id);
+        .map_or_else(|| preferred_local_id.clone(), |doc| doc.local_id);
 
     let created_before = report.documents_created;
     let purged_before = report.documents_skipped_purged;
@@ -118,7 +116,7 @@ where
         )
     {
         let prepared = prepare_continuity_attachments(
-            &local_id,
+            &preferred_local_id,
             &owner_doc,
             &assets.manifest_entries,
             asset_source,
@@ -131,11 +129,10 @@ where
             sync_client,
             crypto,
             rng,
-            asset_source,
             held_citations,
-            assets,
             &existing,
             &local_id,
+            &preferred_local_id,
             &document_id,
             contacts_container_id,
             &doc_with_avatar,
@@ -155,17 +152,16 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn merge_existing_owner_self_contact_online<S, B, H, C, R, K, A>(
+fn merge_existing_owner_self_contact_online<S, B, H, C, R, K>(
     storage: &mut S,
     blob_store: &mut B,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    asset_source: &mut A,
     held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
     existing: &DocumentRecord,
     local_id: &str,
+    canonical_seed_id: &str,
     document_id: &str,
     contacts_container_id: &str,
     doc_with_avatar: &SeedDocument,
@@ -182,13 +178,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
-    A: SeedAssetSource + ?Sized,
 {
     let mut peer_seed = [0_u8; 32];
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| SeedError::Sync(SyncError::Protocol(e.to_string())))?;
     let peer_id = derive_peer_id(&peer_seed);
-    let doc_projection = pull_owner_remote_updates(
+    let (doc_projection, pulled) = pull_owner_remote_updates(
         storage,
         sync_client,
         crypto,
@@ -200,49 +195,19 @@ where
     )?;
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)?;
     let mut has_queued = !list_queued_history_updates(storage, "documents", local_id)?.is_empty();
-    if read_seed_tag(&recon.doc).as_deref() != Some(seed_tag) {
-        let detached_slots: StringSet = list_attachment_blob_projections(storage, local_id)?
-            .into_iter()
-            .filter(|r| r.detached_at.is_some())
-            .map(|r| r.slot_id)
-            .collect();
-        let before_vv = encode_version_vector(&recon.doc);
-        apply_owner_merge_to_loro_doc(
-            &recon.doc,
-            doc_with_avatar,
-            prepared,
-            &detached_slots,
-            seed_tag,
-            local_id,
-            input.signing_private_key,
-            &input.mutation_ctx.author.signer_user_id,
-            timestamp_iso,
-        )?;
-        recon.doc.commit();
-        let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))?;
-        if !delta_bytes.is_empty() {
-            let delta_meta = get_import_blob_metadata(&delta_bytes)?;
-            let update_id = random_uuid_v4(rng)?;
-            append_history_updates(
-                storage,
-                &[DocumentHistoryUpdate {
-                    id: format!("local:{update_id}"),
-                    app_kind: "documents".to_owned(),
-                    local_id: local_id.to_owned(),
-                    update_data: encode_base64(&delta_bytes),
-                    created_at: timestamp_iso.to_owned(),
-                    state: HistoryUpdateState::QueuedLocal {
-                        update_id,
-                        partial: Some(PartialVersionRange {
-                            start_version_vector: delta_meta.partial_start_version_vector,
-                            end_version_vector: delta_meta.partial_end_version_vector,
-                        }),
-                        rekey_count: 0,
-                    },
-                }],
-            )?;
-            has_queued = true;
-        }
+    if queue_owner_merge_delta_if_needed(
+        storage,
+        rng,
+        &recon.doc,
+        doc_with_avatar,
+        prepared,
+        seed_tag,
+        local_id,
+        canonical_seed_id,
+        input,
+        timestamp_iso,
+    )? {
+        has_queued = true;
     }
     if has_queued {
         push_and_persist_owner_merge_online(
@@ -262,6 +227,22 @@ where
             input,
             timestamp_iso,
         )?;
+    } else if pulled.accepted_update_count > 0 {
+        let manifest_hash = doc_projection
+            .pointer("/documentManifest/manifestHash")
+            .and_then(serde_json::Value::as_str);
+        persist_owner_merge_online(
+            storage,
+            existing,
+            local_id,
+            document_id,
+            contacts_container_id,
+            input.organization_id,
+            &recon.doc,
+            recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+            manifest_hash,
+            timestamp_iso,
+        )?;
     }
     if !prepared.is_empty()
         && let Some(refreshed) = get_document(storage, "documents", local_id)?
@@ -272,18 +253,81 @@ where
             sync_client,
             crypto,
             rng,
-            asset_source,
-            assets,
-            doc_with_avatar,
             &refreshed,
             document_id,
             local_id,
             contacts_container_id,
+            prepared,
             input,
             timestamp_iso,
         )?;
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn queue_owner_merge_delta_if_needed<S, R>(
+    storage: &mut S,
+    rng: &mut R,
+    doc: &loro::LoroDoc,
+    doc_with_avatar: &SeedDocument,
+    prepared: &[PreparedAttachment],
+    seed_tag: &str,
+    local_id: &str,
+    canonical_seed_id: &str,
+    input: &SeedContinuityOnlineInput<'_>,
+    timestamp_iso: &str,
+) -> Result<bool, SeedError>
+where
+    S: StoragePort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    if read_seed_tag(doc).as_deref() == Some(seed_tag) {
+        return Ok(false);
+    }
+    let detached_slots: StringSet = list_attachment_blob_projections(storage, local_id)?
+        .into_iter()
+        .filter(|r| r.detached_at.is_some())
+        .map(|r| r.slot_id)
+        .collect();
+    let before_vv = encode_version_vector(doc);
+    apply_owner_merge_to_loro_doc(
+        doc,
+        doc_with_avatar,
+        prepared,
+        &detached_slots,
+        seed_tag,
+        canonical_seed_id,
+        input.signing_private_key,
+        &input.mutation_ctx.author.signer_user_id,
+        timestamp_iso,
+    )?;
+    doc.commit();
+    let delta_bytes = export_updates_since(doc, Some(&before_vv))?;
+    if delta_bytes.is_empty() {
+        return Ok(false);
+    }
+    let delta_meta = get_import_blob_metadata(&delta_bytes)?;
+    let update_id = random_uuid_v4(rng)?;
+    append_history_updates(
+        storage,
+        &[DocumentHistoryUpdate {
+            id: format!("local:{update_id}"),
+            app_kind: "documents".to_owned(),
+            local_id: local_id.to_owned(),
+            update_data: encode_base64(&delta_bytes),
+            created_at: timestamp_iso.to_owned(),
+            state: HistoryUpdateState::QueuedLocal {
+                update_id,
+                partial: Some(PartialVersionRange {
+                    start_version_vector: delta_meta.partial_start_version_vector,
+                    end_version_vector: delta_meta.partial_end_version_vector,
+                }),
+                rekey_count: 0,
+            },
+        }],
+    )?;
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -403,7 +447,7 @@ fn pull_owner_remote_updates<S, H, C, R, K>(
     local_id: &str,
     document_id: &str,
     input: &mut SeedContinuityOnlineInput<'_>,
-) -> Result<serde_json::Value, SeedError>
+) -> Result<(serde_json::Value, PulledDocSummary), SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -418,7 +462,7 @@ where
         document_id,
         &input.mutation_ctx,
     )?;
-    let _ = pull_and_apply_verified_doc_pages(
+    let pulled = pull_and_apply_verified_doc_pages(
         storage,
         sync_client,
         crypto,
@@ -431,68 +475,5 @@ where
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
-    Ok(doc_projection)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn persist_owner_merge_online<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    existing: &DocumentRecord,
-    local_id: &str,
-    document_id: &str,
-    contacts_container_id: &str,
-    organization_id: &str,
-    doc: &loro::LoroDoc,
-    expected_rev: Option<&str>,
-    manifest_hash: Option<&str>,
-    timestamp_iso: &str,
-) -> Result<(), SeedError> {
-    let snapshot_b64 = encode_base64(&export_full_history_snapshot(doc)?);
-    let end_vv = encode_version_vector(doc);
-    let next_rev = expected_rev.map_or_else(
-        || "seed-owner-merge".to_owned(),
-        |p| format!("{p}+owner-seed"),
-    );
-    run_in_savepoint(storage, "seed_persist_owner_merge_online", |tx| {
-        if !save_history_checkpoint_cas(
-            tx,
-            &DocumentHistoryCheckpoint {
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                snapshot: snapshot_b64.clone(),
-                end_version_vector: end_vv.clone(),
-                revision: next_rev.clone(),
-                updated_at: timestamp_iso.to_owned(),
-            },
-            expected_rev,
-        )? {
-            return Err(RepoError::Conflict(format!(
-                "checkpoint CAS conflict persisting merged owner self-contact {local_id}"
-            )));
-        }
-        // Re-read inside the savepoint to keep `committed_version`/`last_commit_lsn`.
-        let mut next_row =
-            get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
-        next_row.snapshot_end_version.clone_from(&end_vv);
-        next_row.pending_base_version = Some(end_vv.clone());
-        next_row.access_state_hash = manifest_hash
-            .map(str::to_owned)
-            .or(next_row.access_state_hash);
-        timestamp_iso.clone_into(&mut next_row.updated_at);
-        upsert_document(tx, &next_row)?;
-        let _ = materialize_document_projections(
-            tx,
-            doc,
-            &DocumentMaterializationInput {
-                local_id,
-                document_id: Some(document_id),
-                container_id: Some(contacts_container_id),
-                organization_id: Some(organization_id),
-                icon: None,
-                updated_at: timestamp_iso,
-            },
-        )?;
-        Ok(())
-    })?;
-    Ok(())
+    Ok((doc_projection, pulled))
 }

@@ -4,14 +4,21 @@
 //! survive across `seed_tag` updates and across devices (including `--ephemeral`).
 
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
+use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::crdt::EngineCrdtError;
 use crate::crdt::document_shape::{
     DOCUMENT_CONTENT_MAP_KEY, DocumentAttachment, DocumentRowAttribution, add_document_attachments,
     list_document_attachments, list_document_rows, read_raw_structured_fields, upsert_document_row,
     write_seed_tag, write_structured_fields,
 };
+use crate::crdt::{
+    EngineCrdtError, encode_base64, encode_version_vector, export_full_history_snapshot,
+};
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid, seed_digest_str};
@@ -199,5 +206,70 @@ pub(super) fn apply_owner_merge_to_loro_doc(
     write_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY, &seeded_rows)?;
     write_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY, &seeded_slots)?;
     write_seed_tag(doc, seed_tag)?;
+    Ok(())
+}
+
+/// Persists checkpoint, document row metadata, and materialized projections
+/// for an online-merged or remote-pulled owner self-contact.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    existing: &DocumentRecord,
+    local_id: &str,
+    document_id: &str,
+    contacts_container_id: &str,
+    organization_id: &str,
+    doc: &LoroDoc,
+    expected_rev: Option<&str>,
+    manifest_hash: Option<&str>,
+    timestamp_iso: &str,
+) -> Result<(), SeedError> {
+    let snapshot_b64 = encode_base64(&export_full_history_snapshot(doc)?);
+    let end_vv = encode_version_vector(doc);
+    let next_rev = expected_rev.map_or_else(
+        || "seed-owner-merge".to_owned(),
+        |p| format!("{p}+owner-seed"),
+    );
+    run_in_savepoint(storage, "seed_persist_owner_merge_online", |tx| {
+        if !save_history_checkpoint_cas(
+            tx,
+            &DocumentHistoryCheckpoint {
+                app_kind: "documents".to_owned(),
+                local_id: local_id.to_owned(),
+                snapshot: snapshot_b64.clone(),
+                end_version_vector: end_vv.clone(),
+                revision: next_rev.clone(),
+                updated_at: timestamp_iso.to_owned(),
+            },
+            expected_rev,
+        )? {
+            return Err(RepoError::Conflict(format!(
+                "checkpoint CAS conflict persisting merged owner self-contact {local_id}"
+            )));
+        }
+        // Re-read inside the savepoint to keep `committed_version`/`last_commit_lsn`.
+        let mut next_row =
+            get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
+        next_row.snapshot_end_version.clone_from(&end_vv);
+        next_row.pending_base_version = Some(end_vv.clone());
+        next_row.access_state_hash = manifest_hash
+            .map(str::to_owned)
+            .or(next_row.access_state_hash);
+        timestamp_iso.clone_into(&mut next_row.updated_at);
+        upsert_document(tx, &next_row)?;
+        let _ = materialize_document_projections(
+            tx,
+            doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: Some(document_id),
+                container_id: Some(contacts_container_id),
+                organization_id: Some(organization_id),
+                icon: None,
+                updated_at: timestamp_iso,
+            },
+        )?;
+        Ok(())
+    })?;
     Ok(())
 }

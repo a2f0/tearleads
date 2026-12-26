@@ -2,7 +2,7 @@
 //! `primaryDocumentId` verification helpers for [`super::verify::verify_seed_local`].
 
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::documents::list_document_container_links;
 use tearleads_core::canonical::StringMap;
 
@@ -11,7 +11,9 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::container_metadata::CONTAINER_METADATA_APP_KIND;
-use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local_id};
+use super::deterministic::{
+    derive_organization_trash_system_slot, derive_stable_document_id, seed_folder_id, seed_local_id,
+};
 use super::documents::{
     ContinuityFolder, ContinuityFolderFile, SeedRelativeDates, resolve_file_addition_for_account,
     resolve_seed_document_for_account,
@@ -19,6 +21,28 @@ use super::documents::{
 use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 use super::verify::{VerifySeedLocalInput, VerifySeedReport, verify_one_document_local};
 use super::verify_online::{apply_expected_file_additions, apply_expected_note_additions};
+
+pub(super) fn find_seeded_trash_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    root_id: &str,
+    organization_id: Option<&str>,
+) -> Result<String, SeedError> {
+    let children = list_child_containers(storage, root_id)?;
+    if let Some(org_id) = organization_id {
+        let slot = derive_organization_trash_system_slot(org_id);
+        if let Some(ctr) = children
+            .iter()
+            .find(|c| c.system_slot.as_deref() == Some(slot.as_str()))
+        {
+            return Ok(ctr.id.clone());
+        }
+    }
+    children
+        .iter()
+        .find(|c| c.display_name.as_deref() == Some("Trash") && c.system_slot.is_some())
+        .map(|c| c.id.clone())
+        .ok_or_else(|| SeedError::VerificationFailed("Missing seeded Trash folder.".to_owned()))
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_folders_local<S, B, A>(

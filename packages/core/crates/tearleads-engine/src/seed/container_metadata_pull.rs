@@ -30,6 +30,7 @@ const MAX_DOCUMENT_PULL_PAGES: usize = 64;
 pub(super) struct PulledDocSummary {
     pub(super) commit_lsn: Option<String>,
     pub(super) first_accepted_writer_user_id: Option<String>,
+    pub(super) accepted_update_count: usize,
 }
 
 /// Pulls, verifies `WriteHeader` signatures, decrypts, and applies every remote
@@ -83,11 +84,9 @@ where
     let normalized_proj = normalize_doc_projection_ids(doc_projection, document_id);
     let own_peer_id = random_peer_id(rng)?;
     let new_row_salt = draw_new_row_salt(storage, rng, app_kind, local_id)?;
-    let mut pull_cursor: Option<String> = None;
-    let mut fetched_dek_log = false;
-    let mut historical_bundles: Vec<Value> = Vec::new();
-    let mut last_commit_lsn: Option<String> = None;
-    let mut first_accepted_writer_user_id: Option<String> = None;
+    let (mut pull_cursor, mut fetched_dek_log, mut historical_bundles) = (None, false, Vec::new());
+    let (mut last_commit_lsn, mut first_accepted_writer_user_id, mut accepted_update_count) =
+        (None, None, 0_usize);
 
     for page_idx in 0..MAX_DOCUMENT_PULL_PAGES {
         let frontier = build_pull_frontier(
@@ -142,6 +141,7 @@ where
                 now_iso: mutation_ctx.now_iso,
             },
         )?;
+        accepted_update_count += applied.accepted_update_ids.len();
         if first_accepted_writer_user_id.is_none() {
             first_accepted_writer_user_id =
                 extract_first_accepted_writer(&applied.accepted_update_ids, &response.updates);
@@ -150,6 +150,7 @@ where
             return Ok(PulledDocSummary {
                 commit_lsn: last_commit_lsn,
                 first_accepted_writer_user_id,
+                accepted_update_count,
             });
         }
         pull_cursor = next_pull_cursor(

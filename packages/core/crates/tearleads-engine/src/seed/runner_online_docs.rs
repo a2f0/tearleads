@@ -80,20 +80,24 @@ where
                 )));
             }
             report.documents_skipped_existing += 1;
-            if doc_spec.key != OWNER_SEED_DOCUMENT_KEY {
+            if doc_spec.key != OWNER_SEED_DOCUMENT_KEY && !doc_spec.attachments.is_empty() {
+                let prepared = prepare_continuity_attachments(
+                    local_id,
+                    doc_spec,
+                    &assets.manifest_entries,
+                    asset_source,
+                )?;
                 report.attachments_uploaded += resume_existing_doc_vacant_attachments(
                     storage,
                     blob_store,
                     sync_client,
                     crypto,
                     rng,
-                    asset_source,
-                    assets,
-                    doc_spec,
                     &existing,
                     existing_doc_id,
                     local_id,
                     container_id,
+                    &prepared,
                     input,
                     timestamp_iso,
                 )?;

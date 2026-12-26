@@ -5,7 +5,7 @@
 
 use tearleads_client::ports::{PortError, RngPort, StoragePort};
 use tearleads_client::repos::containers::{
-    ContainerRecord, list_child_containers, upsert_container,
+    ContainerRecord, get_container, list_child_containers, upsert_container,
 };
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, find_document_by_server_id, get_document, get_document_projection,
@@ -38,6 +38,7 @@ use super::SeedError;
 use super::deterministic::{
     TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME, derive_organization_trash_system_slot,
 };
+use super::document_local_helpers::is_container_metadata_ready_for_seed_backfill;
 use super::documents::ContinuityFolder;
 
 /// Deterministic counter-mode SHA-256 [`RngPort`] scoped to a local seed edit
@@ -429,6 +430,12 @@ fn ensure_local_primary_document_metadata<S: StoragePort + ?Sized>(
     runtime_seed: &str,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
+    let Some(container) = get_container(storage, folder_id)? else {
+        return Ok(());
+    };
+    if !is_container_metadata_ready_for_seed_backfill(storage, &container)? {
+        return Ok(());
+    }
     let mut rng =
         SeedDeterministicRng::new(signing_private_key, "primary-doc", folder_id, timestamp_iso);
     let writer = resolve_record_writer(

@@ -7,7 +7,8 @@
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::documents::{
-    get_document, get_document_projection, list_document_container_links,
+    find_document_by_server_id, get_document, get_document_projection,
+    list_document_container_links,
 };
 use tearleads_core::canonical::StringMap;
 
@@ -16,8 +17,8 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::deterministic::{
-    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2,
-    derive_organization_trash_system_slot, derive_stable_document_id, seed_local_id,
+    derive_contacts_system_slot_v1, derive_contacts_system_slot_v2, derive_stable_document_id,
+    seed_local_id,
 };
 use super::documents::{
     OWNER_SEED_DOCUMENT_KEY, SeedDocument, continuity_documents, continuity_folders,
@@ -30,7 +31,7 @@ pub use super::verify_content::{
     check_stored_attachments, stored_seed_rows_match,
 };
 use super::verify_local_folders::{
-    verify_folder_links_and_primary_docs_local, verify_folders_local,
+    find_seeded_trash_container, verify_folder_links_and_primary_docs_local, verify_folders_local,
 };
 pub use super::verify_online::{
     verified_seed_storage_keys, verify_document_attachments_online,
@@ -333,28 +334,6 @@ where
     Ok(())
 }
 
-fn find_seeded_trash_container<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    root_id: &str,
-    organization_id: Option<&str>,
-) -> Result<String, SeedError> {
-    let children = list_child_containers(storage, root_id)?;
-    if let Some(org_id) = organization_id {
-        let slot = derive_organization_trash_system_slot(org_id);
-        if let Some(ctr) = children
-            .iter()
-            .find(|c| c.system_slot.as_deref() == Some(slot.as_str()))
-        {
-            return Ok(ctr.id.clone());
-        }
-    }
-    children
-        .iter()
-        .find(|c| c.display_name.as_deref() == Some("Trash") && c.system_slot.is_some())
-        .map(|c| c.id.clone())
-        .ok_or_else(|| SeedError::VerificationFailed("Missing seeded Trash folder.".to_owned()))
-}
-
 fn find_seeded_contacts_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     root_id: &str,
@@ -399,7 +378,7 @@ where
     B: BlobStorePort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    let local_id = match local_id_override {
+    let preferred_local_id = match local_id_override {
         Some(explicit) => explicit.to_owned(),
         None => seed_local_id(
             input.signing_private_key,
@@ -408,7 +387,7 @@ where
             &founding_spec.key,
         )?,
     };
-    let expected_doc_id = derive_stable_document_id(&local_id);
+    let expected_doc_id = derive_stable_document_id(&preferred_local_id);
     let resolved_founding = resolve_seed_document_for_account(
         founding_spec,
         &expected_doc_id,
@@ -426,9 +405,18 @@ where
         )?
     };
     let is_owner = founding_spec.key == OWNER_SEED_DOCUMENT_KEY;
-    let doc_row = get_document(storage, "documents", &local_id)?.ok_or_else(|| {
+    let doc_row = if is_owner {
+        match find_document_by_server_id(storage, "documents", &expected_doc_id)? {
+            Some(doc) => Some(doc),
+            None => get_document(storage, "documents", &preferred_local_id)?,
+        }
+    } else {
+        get_document(storage, "documents", &preferred_local_id)?
+    }
+    .ok_or_else(|| {
         SeedError::VerificationFailed(format!("Missing fixture: {}", founding_spec.key))
     })?;
+    let local_id = doc_row.local_id.clone();
     let valid_doc_id = doc_row.document_id.as_deref() == Some(expected_doc_id.as_str())
         || (is_owner && doc_row.document_id.is_none());
     if !valid_doc_id {
@@ -462,7 +450,7 @@ where
         )));
     }
     let prepared = prepare_continuity_attachments(
-        &local_id,
+        &preferred_local_id,
         &resolved_founding,
         &assets.manifest_entries,
         asset_source,

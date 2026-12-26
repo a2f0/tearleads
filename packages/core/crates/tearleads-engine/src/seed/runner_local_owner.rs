@@ -7,7 +7,7 @@ use tearleads_client::repos::attachments::{
     upsert_attachment_blob_projection, upsert_pending_attachment,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
+    DocumentRecord, DocumentSyncFailure, find_document_by_server_id, get_document, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
@@ -69,7 +69,7 @@ where
     ) else {
         return Ok(());
     };
-    let owner_local_id = match input.owner_self_contact_local_id {
+    let preferred_local_id = match input.owner_self_contact_local_id {
         Some(explicit) => explicit.to_owned(),
         None => seed_local_id(
             input.signing_private_key,
@@ -78,8 +78,14 @@ where
             &owner_doc.key,
         )?,
     };
-    let owner_doc_id = derive_stable_document_id(&owner_local_id);
-    let maybe_doc_id = match get_document(storage, "documents", &owner_local_id)? {
+    let owner_doc_id = derive_stable_document_id(&preferred_local_id);
+    // Recovered / second devices store listed remote documents keyed by UUID (`document_id`);
+    // prefer server-ID lookup so we never create a duplicate row alongside the user's contact.
+    let existing_opt = match find_document_by_server_id(storage, "documents", &owner_doc_id)? {
+        Some(doc) => Some(doc),
+        None => get_document(storage, "documents", &preferred_local_id)?,
+    };
+    let maybe_doc_id = match existing_opt {
         Some(existing)
             if matches!(
                 existing.sync_failure,
@@ -91,7 +97,7 @@ where
         }
         Some(existing) => {
             let prepared = prepare_continuity_attachments(
-                &owner_local_id,
+                &preferred_local_id,
                 &owner_doc,
                 &assets.manifest_entries,
                 asset_source,
@@ -102,7 +108,8 @@ where
                 storage,
                 blob_store,
                 &existing,
-                &owner_local_id,
+                &existing.local_id,
+                &preferred_local_id,
                 contacts_container_id,
                 input.organization_id,
                 &doc_with_avatar,
@@ -123,7 +130,7 @@ where
             asset_source,
             assets,
             &owner_doc,
-            Some(&owner_local_id),
+            Some(&preferred_local_id),
             contacts_container_id,
             reference_date,
             resolve_assignee,
@@ -147,6 +154,7 @@ fn merge_existing_owner_self_contact_local<S, B>(
     blob_store: &mut B,
     existing: &DocumentRecord,
     local_id: &str,
+    canonical_seed_id: &str,
     contacts_container_id: &str,
     organization_id: &str,
     doc_with_avatar: &SeedDocument,
@@ -177,6 +185,11 @@ where
         Some(writer_user_id),
     )?;
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, writer.peer_id)?;
+    // Skip listed remote contacts whose content has not downloaded yet so we
+    // never queue fixture values against an empty CRDT and overwrite remote edits.
+    if recon.checkpoint.is_none() && recon.tail_rows.is_empty() {
+        return Ok(0);
+    }
     let tag_matches = read_seed_tag(&recon.doc).as_deref() == Some(seed_tag);
     // A synced self-contact whose seedTag already matches needs no local merge
     // or re-upload; any unhydrated server blobs are fetched by normal hydration.
@@ -194,7 +207,7 @@ where
             prepared,
             &detached_slots,
             seed_tag,
-            local_id,
+            canonical_seed_id,
             signing_private_key,
             writer_user_id,
             timestamp_iso,
