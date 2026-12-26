@@ -5,13 +5,14 @@ import { networkModeOptions } from "../../components/shared/networkModeOptions";
 import { useNetworkState } from "../../providers/api/useNetworkState";
 import { useBackgroundSync } from "../../providers/host/useBackgroundSync";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import "./SettingsApp.css";
 
 function backgroundSyncDescription(
   status: "disabled" | "enabled" | "blocked-by-pin",
   pinCodeEnabled: boolean,
 ): string {
   if (status === "blocked-by-pin") {
-    return "Paused while PIN lock is enabled. Remove your PIN in Security to resume background sync.";
+    return "Paused while PIN lock is enabled. Turn this off to keep background sync disabled after removing your PIN, or remove your PIN in Security to resume.";
   }
   if (pinCodeEnabled) {
     return "Unavailable while PIN lock is enabled. Remove your PIN in Security to allow background sync.";
@@ -27,9 +28,15 @@ export function NetworkSettings() {
   const [toggleError, setToggleError] = useState<string | null>(null);
   const { mode, setNetworkMode } = useNetworkState();
   const backgroundSync = useBackgroundSync();
-  const backgroundSyncChecked = backgroundSync.state.status === "enabled";
+  const backgroundSyncChecked = backgroundSync.state.userEnabled;
+  // While PIN lock is active, prevent turning background sync ON, but let a
+  // user in `blocked-by-pin` withdraw their opt-in so removing the PIN later
+  // does not silently resume sealing credentials.
+  const backgroundSyncDisabled =
+    backgroundSync.pinCodeEnabled && !backgroundSync.state.userEnabled;
 
   const handleBackgroundSyncToggle = async (nextEnabled: boolean) => {
+    if (backgroundSync.pinCodeEnabled && nextEnabled) return;
     setToggleError(null);
     try {
       await backgroundSync.setEnabled(nextEnabled);
@@ -64,14 +71,14 @@ export function NetworkSettings() {
         <fieldset className="app-settings-group">
           <legend>Background sync</legend>
           <label
-            className="app-settings-switch"
+            className="app-settings-toggle"
             htmlFor={backgroundSyncSwitchId}
           >
             <MiniAppCheckbox
               aria-checked={backgroundSyncChecked}
               aria-describedby={backgroundSyncNoteId}
               checked={backgroundSyncChecked}
-              disabled={backgroundSync.pinCodeEnabled}
+              disabled={backgroundSyncDisabled}
               id={backgroundSyncSwitchId}
               onChange={(event) => {
                 void handleBackgroundSyncToggle(event.currentTarget.checked);
@@ -80,7 +87,7 @@ export function NetworkSettings() {
             />
             Sync in background
           </label>
-          <p className="app-settings-note" id={backgroundSyncNoteId}>
+          <p className="app-settings-hint" id={backgroundSyncNoteId}>
             {backgroundSyncDescription(
               backgroundSync.state.status,
               backgroundSync.pinCodeEnabled,

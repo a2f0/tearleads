@@ -141,23 +141,35 @@ describe("NetworkSettings background sync switch", () => {
       await expect(lockRef.current?.setPinCode("824913")).resolves.toBe(true);
     });
 
+    // While blocked-by-pin, credentials are cleared immediately, the note warns
+    // sync is paused, and the user can still turn the switch off to withdraw opt-in.
     await waitFor(() => {
-      expect(toggle().disabled).toBe(true);
-      expect(toggle().checked).toBe(false);
+      expect(toggle().disabled).toBe(false);
+      expect(toggle().checked).toBe(true);
     });
     expect(controller.clearCalls).toBeGreaterThan(clearsBeforePin);
     expect(view.container.textContent).toContain(
       "Paused while PIN lock is enabled.",
     );
 
-    // Clearing the PIN resumes the opted-in enabled state cleanly.
+    // Withdrawing opt-in while PIN is set disables turning it back on and keeps
+    // it off even after removing the PIN.
+    fireEvent.click(toggle());
+    await waitFor(() => {
+      expect(toggle().checked).toBe(false);
+      expect(toggle().disabled).toBe(true);
+    });
+    expect(controller.isEnabled()).toBe(false);
+
+    // Clearing the PIN unlocks the switch without silently re-enabling it.
     await act(async () => {
       await expect(lockRef.current?.clearPinCode("824913")).resolves.toBe(true);
     });
     await waitFor(() => {
       expect(toggle().disabled).toBe(false);
-      expect(toggle().checked).toBe(true);
+      expect(toggle().checked).toBe(false);
     });
+    expect(controller.isEnabled()).toBe(false);
   });
 
   test("surfaces an alert when updating the background sync preference fails", async () => {

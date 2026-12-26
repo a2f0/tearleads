@@ -10,7 +10,7 @@ import { useTearleadsExternalValue } from "../sdk/useTearleadsSubscription";
 import {
   assembleReadyProfileInputs,
   type BackgroundSyncBridgeRunner,
-  cancelBackgroundSyncClearRetryTimer,
+  cancelBackgroundSyncRetryTimers,
   dispatchBackgroundSyncBridgeEvent,
 } from "./backgroundSyncBridgeEffects";
 import {
@@ -159,6 +159,7 @@ function useBridgeRunnerRef(
     mounted: true,
     peerSeedOwner: {},
     previousFingerprint: undefined,
+    publishRetryTimer: null,
     queue: Promise.resolve(),
     readyInputs,
     state: INITIAL_BACKGROUND_SYNC_BRIDGE_STATE,
@@ -174,7 +175,7 @@ function useBridgeRunnerRef(
     runner.mounted = true;
     return () => {
       runner.mounted = false;
-      cancelBackgroundSyncClearRetryTimer(runner);
+      cancelBackgroundSyncRetryTimers(runner);
     };
   }, []);
   return runnerRef.current;
@@ -247,6 +248,10 @@ export function useBackgroundSyncBridge(
       dispatchBackgroundSyncBridgeEvent(runner, {
         publishKey,
         type: "request-publish",
+      });
+    } else {
+      dispatchBackgroundSyncBridgeEvent(runner, {
+        type: "cancel-pending-publish",
       });
     }
   }, [

@@ -417,4 +417,72 @@ describe("useBackgroundSyncBridge", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(controller.publishedProfiles).toHaveLength(0);
   });
+
+  test("identity switch to another ready identity always clears previous credentials even when the new publish fails", async () => {
+    const baseController = createStubBackgroundSyncController({
+      initialEnabled: true,
+    });
+    const events: string[] = [];
+    let bobPublishAttempts = 0;
+    const controller = {
+      ...baseController,
+      async clearProfile() {
+        events.push("clear");
+      },
+      async publishProfile(
+        profile: Parameters<typeof baseController.publishProfile>[0],
+      ) {
+        events.push(`publish:${profile.signingFingerprint}`);
+        if (profile.signingFingerprint === "fp-bob") {
+          bobPublishAttempts += 1;
+          if (bobPublishAttempts === 1) {
+            throw new Error("keystore unavailable for bob");
+          }
+        }
+      },
+    };
+    const sharedKeyring = createLocalKeyring({
+      keystore: createMemoryWrappingKeyKeystore(),
+      manifestStore: createMemoryLocalKeyringManifestStore(),
+    });
+    const fakeEngine = createFakeEngineClient();
+    const aliceInput = makeBridgeInput({
+      authToken: "jwt-alice",
+      clearRetryBaseDelayMs: 10,
+      controller,
+      createLocalKeyring: () => sharedKeyring,
+      crypto: createFakeCrypto(),
+      engineClient: fakeEngine.client,
+      signingFingerprint: "fp-alice",
+      userId: "user-alice",
+    });
+
+    const view = render(<BridgeHarness input={aliceInput} />);
+    await waitFor(() => {
+      expect(events).toEqual(["publish:fp-alice"]);
+    });
+
+    // Switch directly to a ready identity (same userId so enrollment is already
+    // loaded and publishKey is non-null on the same tick) whose publishProfile
+    // rejects: fp-alice's sealed profile MUST be cleared before fp-bob's publish
+    // is attempted.
+    view.rerender(
+      <BridgeHarness
+        input={{
+          ...aliceInput,
+          authToken: "jwt-bob",
+          signingFingerprint: "fp-bob",
+        }}
+      />,
+    );
+    await waitFor(() => {
+      expect(bobPublishAttempts).toBe(2);
+    });
+    expect(events).toEqual([
+      "publish:fp-alice",
+      "clear",
+      "publish:fp-bob",
+      "publish:fp-bob",
+    ]);
+  });
 });

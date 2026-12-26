@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   BACKGROUND_SYNC_STORAGE_KEY,
+  combineBackgroundSyncDeviceResetClear,
   createBackgroundSyncPreferenceStore,
 } from "./BackgroundSyncController";
 import {
   deriveBackgroundSyncState,
   INITIAL_BACKGROUND_SYNC_STATE,
-  transitionBackgroundSyncState,
 } from "./BackgroundSyncState";
 
 afterEach(() => {
@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 describe("BackgroundSyncState", () => {
-  test("starts disabled by default and preserves PIN state across all transitions", () => {
+  test("starts disabled by default and derives closed state for every opt-in and PIN combination", () => {
     expect(INITIAL_BACKGROUND_SYNC_STATE).toEqual({
       pinCodeEnabled: false,
       status: "disabled",
@@ -29,70 +29,23 @@ describe("BackgroundSyncState", () => {
     });
     expect(
       deriveBackgroundSyncState({ pinCodeEnabled: true, userEnabled: false }),
-    ).toEqual({ pinCodeEnabled: true, status: "disabled", userEnabled: false });
-
-    // Enabling PIN while disabled and then opting in MUST land in blocked-by-pin.
-    const disabledWithPin = transitionBackgroundSyncState(
-      INITIAL_BACKGROUND_SYNC_STATE,
-      { pinCodeEnabled: true, type: "pin-changed" },
-    );
-    expect(disabledWithPin).toEqual({
-      pinCodeEnabled: true,
-      status: "disabled",
-      userEnabled: false,
-    });
-    expect(
-      transitionBackgroundSyncState(disabledWithPin, {
-        enabled: true,
-        type: "set-preference",
-      }),
-    ).toEqual({
-      pinCodeEnabled: true,
-      status: "blocked-by-pin",
-      userEnabled: true,
-    });
-
-    const enabled = transitionBackgroundSyncState(
-      INITIAL_BACKGROUND_SYNC_STATE,
-      { enabled: true, type: "set-preference" },
-    );
-    expect(enabled).toEqual({
-      pinCodeEnabled: false,
-      status: "enabled",
-      userEnabled: true,
-    });
-
-    const blocked = transitionBackgroundSyncState(enabled, {
-      pinCodeEnabled: true,
-      type: "pin-changed",
-    });
-    expect(blocked).toEqual({
-      pinCodeEnabled: true,
-      status: "blocked-by-pin",
-      userEnabled: true,
-    });
-
-    // Turning user preference off while blocked moves cleanly to disabled while retaining pinCodeEnabled.
-    expect(
-      transitionBackgroundSyncState(blocked, {
-        enabled: false,
-        type: "set-preference",
-      }),
     ).toEqual({
       pinCodeEnabled: true,
       status: "disabled",
       userEnabled: false,
     });
-
-    // Removing PIN while opted in resumes enabled state.
     expect(
-      transitionBackgroundSyncState(blocked, {
-        pinCodeEnabled: false,
-        type: "pin-changed",
-      }),
+      deriveBackgroundSyncState({ pinCodeEnabled: false, userEnabled: true }),
     ).toEqual({
       pinCodeEnabled: false,
       status: "enabled",
+      userEnabled: true,
+    });
+    expect(
+      deriveBackgroundSyncState({ pinCodeEnabled: true, userEnabled: true }),
+    ).toEqual({
+      pinCodeEnabled: true,
+      status: "blocked-by-pin",
       userEnabled: true,
     });
   });
@@ -119,5 +72,27 @@ describe("BackgroundSyncState", () => {
     expect(notifications).toBe(2);
 
     unsubscribe();
+  });
+
+  test("combineBackgroundSyncDeviceResetClear awaits clearProfile before clearNativeCache and runs both independently", async () => {
+    expect(
+      combineBackgroundSyncDeviceResetClear(undefined, undefined),
+    ).toBeUndefined();
+
+    const order: string[] = [];
+    const combined = combineBackgroundSyncDeviceResetClear(
+      {
+        async clearProfile() {
+          order.push("clearProfile");
+          throw new Error("profile wipe failed");
+        },
+      },
+      async () => {
+        order.push("clearNativeCache");
+      },
+    );
+    expect(combined).toBeDefined();
+    await expect(combined?.()).rejects.toThrow("profile wipe failed");
+    expect(order).toEqual(["clearProfile", "clearNativeCache"]);
   });
 });

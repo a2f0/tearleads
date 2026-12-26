@@ -68,3 +68,32 @@ export function createBackgroundSyncPreferenceStore(): BackgroundSyncPreferenceS
     subscribe: pref.subscribe,
   };
 }
+
+/**
+ * Composes native background sync profile/task clearing ahead of `clearNativeCache`
+ * for device reset, running both independently so a failure in one never skips the other.
+ */
+export function combineBackgroundSyncDeviceResetClear(
+  controller: Pick<BackgroundSyncController, "clearProfile"> | undefined,
+  clearNativeCache: (() => Promise<void>) | undefined,
+): (() => Promise<void>) | undefined {
+  if (!controller) return clearNativeCache;
+  if (!clearNativeCache) return () => controller.clearProfile();
+  return async () => {
+    const failures: unknown[] = [];
+    for (const step of [() => controller.clearProfile(), clearNativeCache]) {
+      try {
+        await step();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) {
+      throw new AggregateError(
+        failures,
+        "Failed to clear background sync profile and native cache.",
+      );
+    }
+  };
+}

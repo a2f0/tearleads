@@ -25,10 +25,6 @@ export type BackgroundSyncState =
       readonly userEnabled: true;
     };
 
-export type BackgroundSyncEvent =
-  | { readonly enabled: boolean; readonly type: "set-preference" }
-  | { readonly pinCodeEnabled: boolean; readonly type: "pin-changed" };
-
 export const INITIAL_BACKGROUND_SYNC_STATE: BackgroundSyncState = {
   pinCodeEnabled: false,
   status: "disabled",
@@ -59,23 +55,4 @@ export function deriveBackgroundSyncState(input: {
     status: "enabled",
     userEnabled: true,
   };
-}
-
-/** Pure transition function for {@link BackgroundSyncState}. */
-export function transitionBackgroundSyncState(
-  state: BackgroundSyncState,
-  event: BackgroundSyncEvent,
-): BackgroundSyncState {
-  switch (event.type) {
-    case "set-preference":
-      return deriveBackgroundSyncState({
-        pinCodeEnabled: state.pinCodeEnabled,
-        userEnabled: event.enabled,
-      });
-    case "pin-changed":
-      return deriveBackgroundSyncState({
-        pinCodeEnabled: event.pinCodeEnabled,
-        userEnabled: state.userEnabled,
-      });
-  }
 }

@@ -49,6 +49,7 @@ export interface BackgroundSyncBridgeRunner {
   mounted: boolean;
   readonly peerSeedOwner: object;
   previousFingerprint: string | null | undefined;
+  publishRetryTimer: ReturnType<typeof setTimeout> | null;
   queue: Promise<void>;
   readyInputs: ReadyBackgroundSyncProfileInputs | null;
   state: BackgroundSyncBridgeState;
@@ -183,20 +184,69 @@ async function buildBackgroundSyncProfile(
   }
 }
 
-export function cancelBackgroundSyncClearRetryTimer(
+type RetryTimerSlot = "clearRetryTimer" | "publishRetryTimer";
+
+function clearRetryTimerSlot(
   runner: BackgroundSyncBridgeRunner,
+  slot: RetryTimerSlot,
 ): void {
-  if (runner.clearRetryTimer !== null) {
-    clearTimeout(runner.clearRetryTimer);
-    runner.clearRetryTimer = null;
+  const timer = runner[slot];
+  if (timer !== null) {
+    clearTimeout(timer);
+    runner[slot] = null;
   }
 }
 
-function enqueueBridgeWork(
+export function cancelBackgroundSyncRetryTimers(
   runner: BackgroundSyncBridgeRunner,
-  work: () => Promise<void>,
 ): void {
-  runner.queue = runner.queue.then(work).catch(() => undefined);
+  clearRetryTimerSlot(runner, "clearRetryTimer");
+  clearRetryTimerSlot(runner, "publishRetryTimer");
+}
+
+function scheduleRetryTimer(
+  runner: BackgroundSyncBridgeRunner,
+  slot: RetryTimerSlot,
+  delayMs: number,
+  event: BackgroundSyncBridgeEvent,
+): void {
+  clearRetryTimerSlot(runner, slot);
+  runner[slot] = setTimeout(() => {
+    runner[slot] = null;
+    if (runner.mounted) {
+      dispatchBackgroundSyncBridgeEvent(runner, event);
+    }
+  }, delayMs);
+}
+
+function enqueueControllerMutation(
+  runner: BackgroundSyncBridgeRunner,
+  options: {
+    readonly errorLabel: string;
+    readonly generation: number;
+    readonly onFailure: () => BackgroundSyncBridgeEvent;
+    readonly onSuccess: () => BackgroundSyncBridgeEvent;
+    readonly run: () => Promise<void>;
+  },
+): void {
+  runner.queue = runner.queue
+    .then(async () => {
+      if (!runner.mounted || runner.state.generation !== options.generation) {
+        return;
+      }
+      try {
+        await options.run();
+        if (runner.mounted) {
+          dispatchBackgroundSyncBridgeEvent(runner, options.onSuccess());
+        }
+      } catch (error: unknown) {
+        runner.logError(options.errorLabel, error);
+        if (runner.mounted) {
+          dispatchBackgroundSyncBridgeEvent(runner, options.onFailure());
+        }
+      }
+    })
+    .catch(() => undefined);
 }
 
 function executeClearEffect(
@@ -204,28 +254,16 @@ function executeClearEffect(
   controller: BackgroundSyncController,
   generation: number,
 ): void {
-  enqueueBridgeWork(runner, async () => {
-    if (!runner.mounted || runner.state.generation !== generation) {
-      return;
-    }
-    try {
-      await controller.clearProfile();
-      if (runner.mounted) {
-        dispatchBackgroundSyncBridgeEvent(runner, {
-          generation,
-          type: "clear-succeeded",
-        });
-      }
-    } catch (error: unknown) {
-      runner.logError("Failed to clear background sync profile", error);
-      if (runner.mounted) {
-        dispatchBackgroundSyncBridgeEvent(runner, {
-          baseRetryDelayMs: runner.clearRetryBaseDelayMs,
-          generation,
-          type: "clear-failed",
-        });
-      }
-    }
+  enqueueControllerMutation(runner, {
+    errorLabel: "Failed to clear background sync profile",
+    generation,
+    onFailure: () => ({
+      baseRetryDelayMs: runner.clearRetryBaseDelayMs,
+      generation,
+      type: "clear-failed",
+    }),
+    onSuccess: () => ({ generation, type: "clear-succeeded" }),
+    run: () => controller.clearProfile(),
   });
 }
 
@@ -237,6 +275,9 @@ function executePublishEffect(
 ): void {
   const capturedInputs = runner.readyInputs;
   if (!capturedInputs || capturedInputs.publishKey !== publishKey) {
+    dispatchBackgroundSyncBridgeEvent(runner, {
+      type: "cancel-pending-publish",
+    });
     return;
   }
   // Derive keys and encode credentials outside the controller mutation queue so
@@ -248,28 +289,20 @@ function executePublishEffect(
       if (!runner.mounted || runner.state.generation !== generation) {
         return;
       }
-      enqueueBridgeWork(runner, async () => {
-        if (!runner.mounted || runner.state.generation !== generation) {
-          return;
-        }
-        try {
-          await controller.publishProfile(profile);
-          if (runner.mounted) {
-            dispatchBackgroundSyncBridgeEvent(runner, {
-              generation,
-              publishKey,
-              type: "publish-succeeded",
-            });
-          }
-        } catch (error: unknown) {
-          runner.logError("Failed to publish background sync profile", error);
-          if (runner.mounted) {
-            dispatchBackgroundSyncBridgeEvent(runner, {
-              generation,
-              type: "publish-failed",
-            });
-          }
-        }
+      enqueueControllerMutation(runner, {
+        errorLabel: "Failed to publish background sync profile",
+        generation,
+        onFailure: () => ({
+          baseRetryDelayMs: runner.clearRetryBaseDelayMs,
+          generation,
+          type: "publish-failed",
+        }),
+        onSuccess: () => ({
+          generation,
+          publishKey,
+          type: "publish-succeeded",
+        }),
+        run: () => controller.publishProfile(profile),
       });
     },
     (error: unknown) => {
@@ -278,6 +311,7 @@ function executePublishEffect(
       }
       runner.logError("Failed to build background sync profile", error);
       dispatchBackgroundSyncBridgeEvent(runner, {
+        baseRetryDelayMs: runner.clearRetryBaseDelayMs,
         generation,
         type: "publish-failed",
       });
@@ -293,15 +327,16 @@ function runBridgeEffect(
   if (!controller || !runner.mounted) return;
   switch (effect.type) {
     case "schedule-clear-retry":
-      cancelBackgroundSyncClearRetryTimer(runner);
-      runner.clearRetryTimer = setTimeout(() => {
-        runner.clearRetryTimer = null;
-        if (!runner.mounted) return;
-        dispatchBackgroundSyncBridgeEvent(runner, {
-          generation: effect.generation,
-          type: "clear-retry-due",
-        });
-      }, effect.delayMs);
+      scheduleRetryTimer(runner, "clearRetryTimer", effect.delayMs, {
+        generation: effect.generation,
+        type: "clear-retry-due",
+      });
+      return;
+    case "schedule-publish-retry":
+      scheduleRetryTimer(runner, "publishRetryTimer", effect.delayMs, {
+        generation: effect.generation,
+        type: "publish-retry-due",
+      });
       return;
     case "clear":
       executeClearEffect(runner, controller, effect.generation);
@@ -326,7 +361,10 @@ export function dispatchBackgroundSyncBridgeEvent(
     event,
   );
   if (state.status !== "clear-failed") {
-    cancelBackgroundSyncClearRetryTimer(runner);
+    clearRetryTimerSlot(runner, "clearRetryTimer");
+  }
+  if (state.status !== "publish-failed") {
+    clearRetryTimerSlot(runner, "publishRetryTimer");
   }
   runner.state = state;
   for (const effect of effects) {
