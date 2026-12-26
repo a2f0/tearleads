@@ -5,28 +5,25 @@ use std::collections::BTreeMap;
 use loro::PeerID;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
-use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, list_document_container_links,
-};
+use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::crdt::derive_peer_id;
-use tearleads_engine::crdt::document_shape::{
-    list_document_rows, read_document_text, read_raw_structured_fields,
-};
+use tearleads_engine::crdt::document_shape::read_document_text;
 use tearleads_engine::seed::deterministic::{
     derive_member_recovery_key, derive_stable_document_id, seed_folder_id, seed_local_id,
 };
-use tearleads_engine::seed::documents::{
-    ContinuityFolder, append_note_addition, pending_file_addition,
-};
+use tearleads_engine::seed::documents::{ContinuityFolder, append_note_addition};
 use tearleads_engine::seed::spec::SeedFileAddition;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::targets::TargetName;
 
-use crate::cmd_seed_additions_doc::{apply_one_member_task, refresh_owner_collaborative_docs};
+use crate::cmd_seed_additions_doc::{
+    apply_one_member_task, collect_folder_calendar_additions, collect_folder_file_additions,
+    load_owner_doc_in_folder, refresh_owner_collaborative_docs,
+};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
@@ -52,6 +49,9 @@ pub(crate) struct MemberAdditionsScope<'a> {
     pub(crate) owner_root_id: &'a str,
     pub(crate) owner_signing_sk: &'a [u8],
     pub(crate) dataset_sha256: &'a str,
+    pub(crate) reference_date: &'a str,
+    pub(crate) owner_contact_id: Option<&'a str>,
+    pub(crate) member_user_ids_by_contact_id: &'a StringMap<String>,
 }
 
 pub(crate) enum PendingMemberTask {
@@ -65,6 +65,8 @@ pub(crate) enum PendingMemberTask {
         document_id: String,
         addition: SeedFileAddition,
         later: Vec<SeedFileAddition>,
+        row_ids: Vec<Option<String>>,
+        relative_row_keys: Vec<String>,
         addition_idx: usize,
     },
 }
@@ -119,6 +121,13 @@ pub(crate) fn apply_online_member_additions<
 
     let mut tasks_by_author: BTreeMap<String, Vec<PendingMemberTask>> = BTreeMap::new();
     let mut moved_docs = 0_usize;
+    let resolve_assignee = |contact_id: &str| -> Option<String> {
+        if scope.owner_contact_id == Some(contact_id) {
+            Some(scope.owner_user_id.to_owned())
+        } else {
+            scope.member_user_ids_by_contact_id.get(contact_id).cloned()
+        }
+    };
     collect_pending_additions(
         store.db_mut(),
         own_peer_id,
@@ -126,6 +135,8 @@ pub(crate) fn apply_online_member_additions<
         scope.owner_root_id,
         scope.owner_signing_sk,
         scope.dataset_sha256,
+        scope.reference_date,
+        &resolve_assignee,
         folders,
         &mut tasks_by_author,
         &mut moved_docs,
@@ -185,6 +196,13 @@ fn collect_collaborative_doc_targets<S: StoragePort + ?Sized>(
                     .iter()
                     .filter(|f| !f.additions.is_empty())
                     .map(|f| f.document.key.as_str()),
+            )
+            .chain(
+                folder
+                    .calendars
+                    .iter()
+                    .filter(|c| !c.additions.is_empty())
+                    .map(|c| c.document.key.as_str()),
             );
         for key in doc_keys {
             let local_id = seed_local_id(owner_signing_sk, owner_root_id, dataset_sha256, key)?;
@@ -232,6 +250,8 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
     parent_id: &str,
     owner_signing_sk: &[u8],
     dataset_sha256: &str,
+    reference_date: &str,
+    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     folders: &[ContinuityFolder],
     out: &mut BTreeMap<String, Vec<PendingMemberTask>>,
     moved_docs: &mut usize,
@@ -283,7 +303,20 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
             &folder_id,
             owner_signing_sk,
             dataset_sha256,
+            reference_date,
+            resolve_assignee,
             &folder.files,
+            out,
+            moved_docs,
+        )?;
+        collect_folder_calendar_additions(
+            owner_db,
+            own_peer_id,
+            owner_root_id,
+            &folder_id,
+            owner_signing_sk,
+            dataset_sha256,
+            &folder.calendars,
             out,
             moved_docs,
         )?;
@@ -294,102 +327,14 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
             &folder_id,
             owner_signing_sk,
             dataset_sha256,
+            reference_date,
+            resolve_assignee,
             &folder.folders,
             out,
             moved_docs,
         )?;
     }
     Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_folder_file_additions<S: StoragePort + ?Sized>(
-    owner_db: &mut S,
-    own_peer_id: PeerID,
-    owner_root_id: &str,
-    folder_id: &str,
-    owner_signing_sk: &[u8],
-    dataset_sha256: &str,
-    files: &[tearleads_engine::seed::documents::ContinuityFolderFile],
-    out: &mut BTreeMap<String, Vec<PendingMemberTask>>,
-    moved_docs: &mut usize,
-) -> Result<(), CliError> {
-    for file in files {
-        if file.additions.is_empty() {
-            continue;
-        }
-        let local_id = seed_local_id(
-            owner_signing_sk,
-            owner_root_id,
-            dataset_sha256,
-            &file.document.key,
-        )?;
-        let doc_id = derive_stable_document_id(&local_id);
-        let Some(doc) = load_owner_doc_in_folder(
-            owner_db,
-            own_peer_id,
-            &local_id,
-            &doc_id,
-            folder_id,
-            moved_docs,
-        )?
-        else {
-            continue;
-        };
-        let fields: tearleads_core::canonical::StringMap<String> = read_raw_structured_fields(&doc)
-            .into_iter()
-            .filter_map(|(k, v)| match v {
-                tearleads_client::projectors::RawFieldValue::String(s) => Some((k, s)),
-                _ => None,
-            })
-            .collect();
-        let rows: Vec<tearleads_core::canonical::StringMap<String>> = list_document_rows(&doc)
-            .into_iter()
-            .map(|r| r.fields)
-            .collect();
-        for (idx, add) in file.additions.iter().enumerate() {
-            let later = file.additions.get(idx + 1..).unwrap_or(&[]);
-            if pending_file_addition(&fields, &rows, add, later).is_some() {
-                out.entry(add.author.clone())
-                    .or_default()
-                    .push(PendingMemberTask::File {
-                        local_id: local_id.clone(),
-                        document_id: doc_id.clone(),
-                        addition: add.clone(),
-                        later: later.to_vec(),
-                        addition_idx: idx,
-                    });
-            }
-        }
-    }
-    Ok(())
-}
-
-fn load_owner_doc_in_folder<S: StoragePort + ?Sized>(
-    owner_db: &mut S,
-    own_peer_id: PeerID,
-    local_id: &str,
-    doc_id: &str,
-    folder_id: &str,
-    moved_docs: &mut usize,
-) -> Result<Option<loro::LoroDoc>, CliError> {
-    let Some(doc_row) = get_document(owner_db, DOCUMENTS_APP_KIND, local_id)? else {
-        return Ok(None);
-    };
-    if matches!(
-        doc_row.sync_failure,
-        DocumentSyncFailure::RemotelyPurged { .. }
-    ) {
-        return Ok(None);
-    }
-    let links = list_document_container_links(owner_db, doc_id)?;
-    if !links.iter().any(|id| id == folder_id) {
-        *moved_docs += 1;
-        return Ok(None);
-    }
-    let recon =
-        reconstruct_document_from_storage(owner_db, DOCUMENTS_APP_KIND, local_id, own_peer_id)?;
-    Ok(Some(recon.doc))
 }
 
 fn run_member_tasks<F: HttpPortFactory, I: CliIo>(

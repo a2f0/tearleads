@@ -52,7 +52,7 @@ pub use self::envelope::{
 };
 pub use self::hydrate::{
     DocumentAttachmentSlotIntent, HydrateAttachmentsInput, HydratedAttachmentResult,
-    hydrate_document_attachments,
+    hydrate_document_attachments, hydrate_document_attachments_with_authorizations,
 };
 pub use self::keys::{
     BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,

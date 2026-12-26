@@ -1,23 +1,32 @@
 //! Local seeded folder tree builder and collaborative member CRDT edit helpers.
 
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::containers::{
-    ContainerRecord, get_container, list_child_containers, upsert_container,
-};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, list_child_containers};
+use tearleads_client::repos::documents::get_document;
 
 use crate::crdt::document_shape::{
     DocumentRowAttribution, list_document_rows, read_document_text, read_raw_structured_fields,
     set_document_text, upsert_document_row, write_structured_fields,
 };
+use crate::crdt::empty_version_vector;
+use crate::editing::{
+    CONTAINER_METADATA_APP_KIND, CreateChildContainerInput, create_child_container,
+    set_container_icon,
+};
+use crate::sync::resolve_record_writer;
 
 use super::SeedError;
 use super::deterministic::{
-    CONTINUITY_NAMESPACE, derive_seed_uuid, seed_folder_id, unique_folder_name,
+    CONTINUITY_NAMESPACE, derive_seed_uuid, derive_stable_document_id, seed_folder_id,
+    unique_folder_name,
 };
-use super::documents::{ContinuityFolder, append_note_addition, pending_file_addition};
+use super::documents::{
+    ContinuityFolder, append_note_addition, pending_file_addition_with_row_ids,
+};
+use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 use super::spec::SeedFileAddition;
 
 /// Summary of idempotent local folder tree creation.
@@ -41,11 +50,14 @@ pub struct LocalSeedContainersReport {
 ///
 /// # Errors
 /// Returns [`SeedError`] on key derivation or SQLite error.
+#[allow(clippy::too_many_arguments)]
 pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     root_id: &str,
     signing_private_key: &[u8],
+    writer_user_id: &str,
+    runtime_peer_seed: Option<&str>,
     folders: &[ContinuityFolder],
     timestamp_iso: &str,
 ) -> Result<LocalSeedContainersReport, SeedError> {
@@ -55,6 +67,8 @@ pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
         organization_id,
         root_id,
         signing_private_key,
+        writer_user_id,
+        runtime_peer_seed,
         folders,
         "",
         timestamp_iso,
@@ -63,17 +77,38 @@ pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
     Ok(report)
 }
 
+/// Guards seed metadata backfills (folder icon, `primaryDocumentId`) against
+/// editing a listed remote folder before its metadata document has downloaded,
+/// matching `backfill_system_container_metadata` (`editing/container_mutations.rs`).
+pub(super) fn is_container_metadata_ready_for_seed_backfill<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: &ContainerRecord,
+) -> Result<bool, SeedError> {
+    if container.server_created_at.is_some() && container.metadata_document_id.is_some() {
+        let empty_vv = empty_version_vector();
+        return Ok(
+            get_document(storage, CONTAINER_METADATA_APP_KIND, &container.id)?.is_some_and(|doc| {
+                !doc.snapshot_end_version.is_empty() && doc.snapshot_end_version != empty_vv
+            }),
+        );
+    }
+    Ok(true)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn create_seeded_containers_level<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     parent_id: &str,
     signing_private_key: &[u8],
+    writer_user_id: &str,
+    runtime_peer_seed: Option<&str>,
     folders: &[ContinuityFolder],
     prefix: &str,
     timestamp_iso: &str,
     report: &mut LocalSeedContainersReport,
 ) -> Result<(), SeedError> {
+    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
     for (idx, folder) in folders.iter().enumerate() {
         let path_key = format!("{prefix}folder/{idx}");
         let folder_id = seed_folder_id(signing_private_key, parent_id, &folder.name)?;
@@ -82,6 +117,38 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 report.left += 1;
                 continue;
             }
+            if existing.icon.is_none()
+                && folder.icon.is_some()
+                && is_container_metadata_ready_for_seed_backfill(storage, &existing)?
+            {
+                let mut rng = SeedDeterministicRng::new(
+                    signing_private_key,
+                    "folder-icon",
+                    &folder_id,
+                    timestamp_iso,
+                );
+                let writer = resolve_record_writer(
+                    storage,
+                    &mut rng,
+                    CONTAINER_METADATA_APP_KIND,
+                    &folder_id,
+                    &rt_seed,
+                    Some(writer_user_id),
+                )?;
+                let _ = set_container_icon(
+                    storage,
+                    &mut rng,
+                    &folder_id,
+                    folder.icon.as_deref(),
+                    &writer,
+                    timestamp_iso,
+                )
+                .map_err(|err| {
+                    SeedError::InvalidSpec(format!(
+                        "failed to backfill folder icon for {folder_id}: {err}"
+                    ))
+                })?;
+            }
             report.existing += 1;
         } else {
             let siblings = list_child_containers(storage, parent_id)?;
@@ -89,24 +156,32 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 siblings.iter().filter_map(|c| c.display_name.clone()),
             );
             let display_name = unique_folder_name(&folder.name, &sibling_names);
-            upsert_container(
+            let mut rng = SeedDeterministicRng::new(
+                signing_private_key,
+                "folder-create",
+                &folder_id,
+                timestamp_iso,
+            );
+            let _ = create_child_container(
                 storage,
-                &ContainerRecord {
-                    id: folder_id.clone(),
-                    organization_id: organization_id.to_owned(),
-                    parent_id: Some(parent_id.to_owned()),
+                &mut rng,
+                &CreateChildContainerInput {
+                    parent_id,
+                    organization_id: Some(organization_id),
+                    name: &display_name,
+                    icon: folder.icon.as_deref(),
                     system_slot: None,
-                    metadata_document_id: None,
-                    effective_access_level: "admin".to_owned(),
-                    display_name: Some(display_name),
-                    icon: None,
-                    root_lane_member: false,
-                    local_created_at: timestamp_iso.to_owned(),
-                    local_updated_at: timestamp_iso.to_owned(),
-                    server_created_at: None,
-                    server_updated_at: None,
+                    container_id: Some(&folder_id),
+                    defer_remote_sync: true,
+                    await_parent_listing: false,
+                    runtime_seed: &rt_seed,
+                    user_id: Some(writer_user_id),
+                    now_iso: timestamp_iso,
                 },
-            )?;
+            )
+            .map_err(|err| {
+                SeedError::InvalidSpec(format!("failed to create seeded folder {folder_id}: {err}"))
+            })?;
             report.created += 1;
         }
         report
@@ -117,6 +192,8 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
             organization_id,
             &folder_id,
             signing_private_key,
+            writer_user_id,
+            runtime_peer_seed,
             &folder.folders,
             &format!("{path_key}/"),
             timestamp_iso,
@@ -154,6 +231,68 @@ pub fn apply_file_addition_to_doc(
     signing_private_key: &[u8],
     attribution: &DocumentRowAttribution,
 ) -> Result<bool, SeedError> {
+    apply_file_addition_to_doc_with_options(
+        doc,
+        addition,
+        later,
+        &[],
+        &[],
+        local_id,
+        addition_index,
+        signing_private_key,
+        attribution,
+    )
+}
+
+/// Computes the deterministic row UUID for row `source_row_index` of collaborative
+/// addition `addition_index` on `owner_local_id`.
+///
+/// Relative-date kinds (`calendar`, `todo_list`) derive key-independent IDs from
+/// `(owner_local_id, addition_index, source_row_index)` so both the owner's
+/// pre-check and the collaborator's write session compute identical row IDs.
+///
+/// # Errors
+/// Returns [`SeedError`] if deterministic UUID derivation fails.
+pub fn deterministic_addition_row_id(
+    owner_local_id: &str,
+    addition_index: usize,
+    source_row_index: usize,
+    explicit_row_id: Option<&str>,
+    relative_row_keys: &[String],
+    signing_private_key: &[u8],
+) -> Result<String, SeedError> {
+    if let Some(id) = explicit_row_id {
+        return Ok(id.to_owned());
+    }
+    if !relative_row_keys.is_empty() {
+        return Ok(derive_stable_document_id(&format!(
+            "seed-addition-row:{owner_local_id}:{addition_index}:{source_row_index}"
+        )));
+    }
+    derive_seed_uuid(
+        signing_private_key,
+        CONTINUITY_NAMESPACE,
+        &format!("{owner_local_id}/addition/{addition_index}/row/{source_row_index}"),
+    )
+}
+
+/// Extended variant of [`apply_file_addition_to_doc`] supporting explicit
+/// symbolic row IDs (`row_ids`) and relative-date row keys (`relative_row_keys`).
+///
+/// # Errors
+/// Returns [`SeedError`] on Loro write or deterministic row UUID failure.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_file_addition_to_doc_with_options(
+    doc: &LoroDoc,
+    addition: &SeedFileAddition,
+    later: &[SeedFileAddition],
+    row_ids: &[Option<String>],
+    relative_row_keys: &[String],
+    local_id: &str,
+    addition_index: usize,
+    signing_private_key: &[u8],
+    attribution: &DocumentRowAttribution,
+) -> Result<bool, SeedError> {
     let raw_fields = read_raw_structured_fields(doc);
     let current_fields =
         StringMap::from_pairs(raw_fields.into_sorted_vec().into_iter().filter_map(
@@ -162,12 +301,35 @@ pub fn apply_file_addition_to_doc(
                 _ => None,
             },
         ));
-    let current_rows: Vec<StringMap<String>> = list_document_rows(doc)
-        .into_iter()
-        .map(|r| r.fields)
-        .collect();
-    let Some(pending) = pending_file_addition(&current_fields, &current_rows, addition, later)
-    else {
+    let doc_rows = list_document_rows(doc);
+    let existing_row_ids: StringSet = doc_rows.iter().map(|r| r.id.clone()).collect();
+    let current_rows: Vec<StringMap<String>> = doc_rows.into_iter().map(|r| r.fields).collect();
+    let expected_row_ids: Vec<String> = addition
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .enumerate()
+        .map(|(source_idx, _)| {
+            deterministic_addition_row_id(
+                local_id,
+                addition_index,
+                source_idx,
+                row_ids.get(source_idx).and_then(Option::as_deref),
+                relative_row_keys,
+                signing_private_key,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(pending) = pending_file_addition_with_row_ids(
+        &current_fields,
+        &current_rows,
+        &existing_row_ids,
+        &expected_row_ids,
+        addition,
+        later,
+        relative_row_keys,
+    ) else {
         return Ok(false);
     };
     if !pending.fields.is_empty() {
@@ -180,11 +342,21 @@ pub fn apply_file_addition_to_doc(
         write_structured_fields(doc, &patch)?;
     }
     for (row_idx, row) in pending.rows.iter().enumerate() {
-        let row_id = derive_seed_uuid(
-            signing_private_key,
-            CONTINUITY_NAMESPACE,
-            &format!("{local_id}/addition/{addition_index}/row/{row_idx}"),
-        )?;
+        let source_idx = pending.row_indices.get(row_idx).copied().unwrap_or(row_idx);
+        let row_id = match expected_row_ids.get(source_idx) {
+            Some(id) => id.clone(),
+            None => deterministic_addition_row_id(
+                local_id,
+                addition_index,
+                source_idx,
+                row_ids.get(source_idx).and_then(Option::as_deref),
+                relative_row_keys,
+                signing_private_key,
+            )?,
+        };
+        if existing_row_ids.contains(row_id.as_str()) {
+            continue;
+        }
         upsert_document_row(doc, &row_id, &row.to_string_map(), attribution)?;
     }
     Ok(true)

@@ -11,8 +11,8 @@ import { openExplorerFolderPath } from "./householdScreens";
 import { assertImagesDecoded } from "./imageReadiness";
 
 /*
- * Detail captures for the remaining document kinds and nested folders added in
- * Continuity schema v8: vehicle, health insurance policy, fishing license,
+ * Detail captures for document kinds and nested folders in the Continuity
+ * dataset: vehicle, health insurance policy, fishing license,
  * eyeglass prescription, medication with intake log, personal to-do list,
  * .env file, JSON file, audio memo, video clip, PDF statement, generic file,
  * and a 3-level nested shared folder.

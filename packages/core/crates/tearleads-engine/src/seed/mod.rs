@@ -12,6 +12,8 @@ pub mod deterministic;
 pub mod document_builder;
 /// Continuity document/folder/group projections, slot resolution, and `continuitySeedTag`.
 pub mod documents;
+/// Online provisioning of inbound peer-organization shared folders (`spec.external_shares`).
+pub mod external_shares;
 /// Insertion-order-preserving JSON value and serializer for bit-exact `seedTag` parity.
 pub mod ordered_json;
 /// Deterministic local and remote `seed-sync-refusals` fixture generator.
@@ -20,9 +22,9 @@ pub mod refusals;
 pub mod roster;
 /// Local/demo and online API Continuity seeding orchestrators and founding-seed check.
 pub mod runner;
-/// Continuity schema-v8 dataset model, manifest verification, and [`spec::SeedAssetSource`].
+/// Continuity schema-v9 dataset model, manifest verification, and [`spec::SeedAssetSource`].
 pub mod spec;
-/// Strict Continuity schema-v8 specification validator.
+/// Strict Continuity schema-v9 specification validator.
 pub mod validate;
 /// `verify-seed` local and online content, placement, binding, and byte-level verifier.
 pub mod verify;
@@ -31,11 +33,14 @@ mod container_metadata;
 mod container_metadata_pull;
 mod container_metadata_pull_keys;
 mod container_metadata_retry;
+mod container_metadata_trash;
 mod document_create_plan;
 mod document_local_helpers;
 mod document_online_recovery;
 mod documents_prepare;
+mod documents_v9;
 mod held_containers;
+mod owner_merge;
 mod refusals_blocked;
 mod refusals_local;
 mod refusals_recovery;
@@ -46,16 +51,27 @@ mod roster_grants;
 mod roster_profiles;
 mod roster_rematerialize;
 mod runner_local_additions;
+mod runner_local_docs;
+mod runner_local_owner;
+mod runner_local_v9;
 mod runner_online;
 mod runner_online_attachments;
 mod runner_online_attachments_reconcile;
 mod runner_online_docs;
 mod runner_online_folders;
+mod runner_online_owner;
 mod runner_online_purge;
+mod runner_online_steps;
 mod spec_decode;
+mod spec_decode_folders;
+mod spec_load;
+mod todo_resolve;
 mod validate_calendar;
+mod validate_folders;
 mod verify_content;
+mod verify_local_folders;
 mod verify_online;
+mod verify_owner;
 
 #[cfg(test)]
 mod tests_builder;
@@ -88,9 +104,24 @@ mod tests_roster_profiles;
 #[cfg(test)]
 mod tests_spec;
 #[cfg(test)]
+mod tests_v9;
+#[cfg(test)]
+mod tests_v9_external_shares;
+#[cfg(test)]
+mod tests_v9_folder_icons;
+#[cfg(test)]
+mod tests_v9_hydration_guards;
+#[cfg(test)]
+mod tests_v9_owner_merge;
+#[cfg(test)]
+mod tests_v9_repairs;
+#[cfg(test)]
+mod tests_v9_round2;
+#[cfg(test)]
 mod tests_verify_local;
 
 pub use self::container_metadata::validate_online_epoch1_contacts_key;
+pub use self::runner_local_v9::prepare_org_profile_rename_delta;
 
 use tearleads_client::repos::RepoError;
 use thiserror::Error;

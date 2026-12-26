@@ -1,4 +1,6 @@
+import { localTodayIso } from "../calendar/calendarRecurrence";
 import {
+  resolveSeedCalendarAdditions,
   resolveSeedCalendarDocument,
   type SeedCalendarDateOptions,
 } from "./seedCalendar";
@@ -29,15 +31,29 @@ export interface ContinuityFolderFile {
   readonly additions: readonly SeedFileAddition[];
 }
 
+export interface ContinuityFolderCalendar {
+  /** The owner's calendar, with events resolved against the seed date. */
+  readonly document: SeedDocument;
+  /** Events group members append as themselves, in order. */
+  readonly additions: readonly {
+    readonly author: string;
+    readonly rows: readonly Record<string, string>[];
+  }[];
+}
+
 export interface ContinuityFolder {
   readonly name: string;
+  readonly icon?: string | undefined;
+  readonly favorite?: true | undefined;
   readonly grants: readonly {
     readonly group: string;
     readonly access: SeedFolderAccess;
   }[];
   readonly notes: readonly ContinuityFolderNote[];
   readonly files: readonly ContinuityFolderFile[];
-  readonly calendars: readonly SeedDocument[];
+  readonly calendars: readonly ContinuityFolderCalendar[];
+  readonly linkedDocuments?: readonly string[] | undefined;
+  readonly primaryDocument?: string | undefined;
   readonly folders: readonly ContinuityFolder[];
 }
 
@@ -46,35 +62,55 @@ function mapContinuityFolders(
   prefix: string,
   calendarOptions?: SeedCalendarDateOptions,
 ): ContinuityFolder[] {
+  const referenceDate =
+    calendarOptions?.referenceDate ??
+    localTodayIso(calendarOptions?.now ?? new Date());
   return folders.map((folder, folderIndex) => {
     const folderPrefix = `${prefix}folder/${folderIndex}`;
     return {
       name: folder.name,
+      ...(folder.icon ? { icon: folder.icon } : {}),
+      ...(folder.favorite ? { favorite: true as const } : {}),
       grants: folder.grants ?? [],
       notes: (folder.notes ?? []).map((note, noteIndex) => ({
         document: {
+          ...(note.id ? { id: note.id } : {}),
           key: `${folderPrefix}/note/${noteIndex}`,
           kind: "note",
           text: note.text,
-          attachments: [],
+          attachments: note.attachments ?? [],
+          ...(note.favorite ? { favorite: true as const } : {}),
         },
         additions: note.additions ?? [],
       })),
       files: (folder.files ?? []).map(({ additions, ...file }, fileIndex) => ({
-        document: seedFileDocument(file, `${folderPrefix}/file/${fileIndex}`),
+        document: seedFileDocument(
+          file,
+          `${folderPrefix}/file/${fileIndex}`,
+          referenceDate,
+        ),
         additions: (additions ?? []).map(({ author, fields, rows }) => ({
           author,
           ...(fields ? { fields } : {}),
-          ...(rows ? { rows: seedFileRows(file.kind, rows) ?? [] } : {}),
+          ...(rows
+            ? { rows: seedFileRows(file.kind, rows, referenceDate) ?? [] }
+            : {}),
         })),
       })),
-      calendars: (folder.calendars ?? []).map((calendar, calendarIndex) =>
-        resolveSeedCalendarDocument(
+      calendars: (folder.calendars ?? []).map((calendar, calendarIndex) => ({
+        document: resolveSeedCalendarDocument(
           calendar,
           `${folderPrefix}/calendar/${calendarIndex}`,
           calendarOptions,
         ),
-      ),
+        additions: resolveSeedCalendarAdditions(calendar, calendarOptions),
+      })),
+      ...(folder.linkedDocuments?.length
+        ? { linkedDocuments: folder.linkedDocuments }
+        : {}),
+      ...(folder.primaryDocument
+        ? { primaryDocument: folder.primaryDocument }
+        : {}),
       folders: mapContinuityFolders(
         folder.folders ?? [],
         `${folderPrefix}/`,

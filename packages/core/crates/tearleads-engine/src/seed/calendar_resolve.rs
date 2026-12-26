@@ -6,7 +6,8 @@ use tearleads_client::persistence::calendar::is_valid_iso_calendar_date;
 use super::SeedError;
 use super::documents::{SeedDocument, SeedRelativeDates};
 use super::ordered_json::{OrderedFields, OrderedJson};
-use super::spec::{SeedCalendar, SeedCalendarDateSpec, SeedCalendarEvent};
+use super::spec::{SeedCalendar, SeedCalendarDateSpec, SeedCalendarEvent, SeedFileAddition};
+pub use super::todo_resolve::{resolve_seed_todo_row_id, resolve_seed_todo_rows};
 
 const fn is_leap_year(year: i32) -> bool {
     (year.rem_euclid(4) == 0 && year.rem_euclid(100) != 0) || year.rem_euclid(400) == 0
@@ -158,7 +159,12 @@ pub fn resolve_seed_calendar_date(
     })
 }
 
-fn resolve_seed_calendar_event_row(
+/// Resolves a single [`SeedCalendarEvent`] into its ordered Loro row fields
+/// anchored at `reference_date` (`YYYY-MM-DD`).
+///
+/// # Errors
+/// Returns [`SeedError::InvalidSpec`] if any date specification fails to resolve.
+pub fn resolve_seed_calendar_event_row(
     event: &SeedCalendarEvent,
     reference_date: &str,
     calendar_time_zone: &str,
@@ -177,6 +183,24 @@ fn resolve_seed_calendar_event_row(
     } else {
         event.repeat_interval.unwrap_or(1).clamp(1, 999)
     };
+    let exdates = if !repeat.is_empty() && !event.exdates.is_empty() {
+        let mut resolved = Vec::with_capacity(event.exdates.len());
+        for spec in &event.exdates {
+            resolved.push(resolve_seed_calendar_date(spec, reference_date)?);
+        }
+        tearleads_core::canonical::sort_stable(&mut resolved);
+        resolved.dedup();
+        resolved.join(",")
+    } else {
+        String::new()
+    };
+    let repeat_until = if !repeat.is_empty()
+        && let Some(ref spec) = event.repeat_until
+    {
+        resolve_seed_calendar_date(spec, reference_date)?
+    } else {
+        String::new()
+    };
     // Exact key order matching `calendarEventDraftToRowFields`.
     let mut row = OrderedFields::new();
     row.insert(
@@ -192,7 +216,7 @@ fn resolve_seed_calendar_event_row(
             event.end_time.as_deref().unwrap_or("").trim().to_owned()
         },
     );
-    row.insert("exdates".to_owned(), String::new());
+    row.insert("exdates".to_owned(), exdates);
     row.insert(
         "location".to_owned(),
         event.location.as_deref().unwrap_or("").trim().to_owned(),
@@ -210,7 +234,7 @@ fn resolve_seed_calendar_event_row(
             interval.to_string()
         },
     );
-    row.insert("repeatUntil".to_owned(), String::new());
+    row.insert("repeatUntil".to_owned(), repeat_until);
     row.insert("startDate".to_owned(), start_date);
     row.insert(
         "startTime".to_owned(),
@@ -223,6 +247,53 @@ fn resolve_seed_calendar_event_row(
     row.insert("timeZone".to_owned(), calendar_time_zone.trim().to_owned());
     row.insert("title".to_owned(), event.title.trim().to_owned());
     Ok(row)
+}
+
+/// Resolves collaborative [`SeedCalendar`] member additions into
+/// [`SeedFileAddition`] entries anchored at `reference_date` (`YYYY-MM-DD`).
+///
+/// # Errors
+/// Returns [`SeedError::InvalidSpec`] if `reference_date` is invalid.
+pub fn resolve_seed_calendar_additions(
+    calendar: &SeedCalendar,
+    reference_date: &str,
+) -> Result<Vec<SeedFileAddition>, SeedError> {
+    if calendar.additions.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !is_valid_iso_calendar_date(reference_date) {
+        return Err(SeedError::InvalidSpec(format!(
+            "Invalid calendar seed referenceDate: {reference_date}"
+        )));
+    }
+    let mut out = Vec::with_capacity(calendar.additions.len());
+    for addition in &calendar.additions {
+        let mut rows = Vec::with_capacity(addition.events.len());
+        for event in &addition.events {
+            rows.push(resolve_seed_calendar_event_row(
+                event,
+                reference_date,
+                &calendar.time_zone,
+            )?);
+        }
+        out.push(SeedFileAddition {
+            author: addition.author.clone(),
+            fields: None,
+            rows: Some(rows),
+        });
+    }
+    Ok(out)
+}
+
+/// Validates a relative-date row cell value (`startDate`, `endDate`, `exdates`,
+/// `repeatUntil`, or `dueDate`) across seed days.
+#[must_use]
+pub fn is_valid_relative_row_value(key: &str, value: &str) -> bool {
+    match key {
+        "exdates" => value.is_empty() || value.split(',').all(is_valid_iso_calendar_date),
+        "repeatUntil" | "dueDate" => value.is_empty() || is_valid_iso_calendar_date(value),
+        _ => is_valid_iso_calendar_date(value),
+    }
 }
 
 /// Resolves a declarative [`SeedCalendar`] into a concrete [`SeedDocument`]
@@ -274,15 +345,23 @@ pub fn resolve_seed_calendar_document(
     ]);
 
     Ok(SeedDocument {
+        id: None,
         key: key.to_owned(),
         kind: "calendar".to_owned(),
         text: None,
         fields: Some(fields),
         rows: Some(rows),
+        row_ids: Vec::new(),
         attachments: Vec::new(),
+        favorite: false,
         relative_dates: Some(SeedRelativeDates {
             seed_tag_basis,
-            row_keys: vec!["startDate".to_owned(), "endDate".to_owned()],
+            row_keys: vec![
+                "startDate".to_owned(),
+                "endDate".to_owned(),
+                "exdates".to_owned(),
+                "repeatUntil".to_owned(),
+            ],
         }),
     })
 }

@@ -216,3 +216,45 @@ test(
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );
+
+test(
+  "SeedRunnerProvider aborts an active seed run on logout with the same fingerprint",
+  async () => {
+    useTestApiAppHandlers();
+    const { probe, unmount } = renderSeedRunnerInPane(createDemoHostConfig());
+
+    try {
+      await waitFor(
+        () => {
+          expect(probe.sdk?.session.isAuthenticated).toBe(true);
+          expect(probe.runner?.canRunSyncRefusalsLocalOnly).toBe(true);
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+
+      const fingerprint = probe.sdk?.identity.signingFingerprint ?? "";
+      expect(fingerprint.length).toBeGreaterThan(0);
+
+      act(() => {
+        probe.runner?.startSyncRefusalsSeed({ includeRemote: false });
+      });
+      expect(probe.runner?.state.status).toBe("running");
+
+      await act(async () => {
+        await probe.sdk?.session.logout();
+      });
+
+      expect(probe.sdk?.identity.signingFingerprint).toBe(fingerprint);
+      expect(probe.sdk?.session.isAuthenticated).toBe(false);
+      await waitFor(
+        () => {
+          expect(probe.runner?.state).toEqual({ status: "idle" });
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+    } finally {
+      unmount();
+    }
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);

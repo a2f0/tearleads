@@ -269,10 +269,13 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     );
     assert_ok(&seed1, "seed --roster (first)");
     assert!(
-        seed1.stdout.contains("Synced 3 Continuity documents")
+        seed1.stdout.contains("Synced 5 Continuity documents")
             && seed1.stdout.contains("Seeded 1 roster members in 1 group.")
             && seed1.stdout.contains("2 new group grants")
-            && seed1.stdout.contains("2 new member lines"),
+            && seed1.stdout.contains("2 new member lines")
+            && seed1.stdout.contains(
+                "Applied v9 enhancements: 1 document link, 1 primary document, 1 new external shared folder (1 new grant)."
+            ),
         "unexpected first seed output:\n{}",
         seed1.stdout
     );
@@ -294,9 +297,46 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     );
     assert_ok(&seed2, "seed --roster (idempotent)");
     assert!(
-        seed2.stdout.contains("0 new group grants") && seed2.stdout.contains("0 new member lines"),
-        "expected idempotent rerun with 0 new grants/lines, got:\n{}",
+        seed2.stdout.contains("0 new group grants")
+            && seed2.stdout.contains("0 new member lines")
+            && !seed2.stdout.contains("Applied v9 enhancements:"),
+        "expected idempotent rerun with 0 new grants/lines and no v9 changes, got:\n{}",
         seed2.stdout
+    );
+
+    // Owner should now belong to both their personal org and Bob's external share org,
+    // and `ls --org <peer>` should decrypt and list the externally shared "Site Plans" folder.
+    let orgs_after = run_bin(
+        &["orgs", "--key-stdin", "--api-url", &origin, "--ephemeral"],
+        Some(&phrase_input),
+        &data_dir,
+    );
+    assert_ok(&orgs_after, "orgs after externalShares seed");
+    let external_org_id = orgs_after
+        .stdout
+        .lines()
+        .find(|line| !line.trim().is_empty() && !line.contains("(personal)"))
+        .and_then(|line| line.split_whitespace().next())
+        .map(str::to_owned)
+        .expect("expected external peer organization membership after externalShares seed");
+    let ls_external = run_bin(
+        &[
+            "ls",
+            "--org",
+            &external_org_id,
+            "--key-stdin",
+            "--api-url",
+            &origin,
+            "--ephemeral",
+        ],
+        Some(&phrase_input),
+        &data_dir,
+    );
+    assert_ok(&ls_external, "ls --org <external>");
+    assert!(
+        ls_external.stdout.contains("Site Plans"),
+        "expected externally shared folder 'Site Plans', got:\n{}",
+        ls_external.stdout
     );
 
     let verify = run_bin(
@@ -313,8 +353,8 @@ fn live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusal
     );
     assert_ok(&verify, "verify-seed");
     let expected_verify = format!(
-        "Verified 3 documents, 1 attachments and {} plaintext bytes.",
-        TINY_PNG.len()
+        "Verified 5 documents, 2 attachments and {} plaintext bytes.",
+        TINY_PNG.len() * 2
     );
     assert!(
         verify.stdout.contains(&expected_verify),

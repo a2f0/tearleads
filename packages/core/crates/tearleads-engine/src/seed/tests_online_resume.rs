@@ -35,7 +35,7 @@ use super::tests_metadata_guards::NoRoster;
 
 pub(super) fn build_mini_online_source() -> MemoryAssetSource {
     let seed_json = json!({
-        "schemaVersion": 8,
+        "schemaVersion": 9,
         "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
         "contacts": [
             { "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Diaz" } }
@@ -212,6 +212,8 @@ fn run_online_pass<H: HttpPort>(
             container_projections: initial_projs,
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
         NoRoster::None,
     )

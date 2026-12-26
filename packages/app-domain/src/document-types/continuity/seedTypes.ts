@@ -10,6 +10,8 @@ export interface SeedContact {
   /** Continuity's character ID, stable across versions; groups cite it. */
   readonly id: string;
   readonly avatar?: Pick<SeedAttachment, "file" | "mimeType">;
+  /** Additional gallery photos stored in the repeatable `contact-photos` slot. */
+  readonly photos?: readonly Pick<SeedAttachment, "file" | "mimeType">[];
   // Contact structured fields. Display name is DERIVED (nickname, else
   // "firstName lastName") — there is intentionally no displayName/email/phone.
   readonly fields: {
@@ -24,8 +26,13 @@ export interface SeedContact {
 }
 
 export interface SeedNote {
+  /** Optional stable symbolic ID for multi-folder linking and favorites. */
+  readonly id?: string;
   // The whole note body. Its title is derived from the first non-empty line.
   readonly text: string;
+  /** Optional unslotted attachments rendered by NoteAttachmentsPanel. */
+  readonly attachments?: readonly SeedAttachment[];
+  readonly favorite?: true;
 }
 
 export interface SeedAttachment {
@@ -45,6 +52,8 @@ export interface SeedAttachment {
 }
 
 export interface SeedFile {
+  /** Optional stable symbolic ID for multi-folder linking and primary documents. */
+  readonly id?: string;
   /** A non-note document kind, e.g. "image" | "drivers_license" | "pdf". */
   readonly kind: Exclude<StoredDocumentKind, "note">;
   readonly title?: string;
@@ -58,6 +67,7 @@ export interface SeedFile {
   readonly rows?: readonly Readonly<Record<string, string>>[];
   /** Plain-text body for text-backed kinds such as `json_file`. */
   readonly text?: string;
+  readonly favorite?: true;
 }
 
 /** An organization group: its name and the `id`s of its member contacts. */
@@ -131,6 +141,14 @@ export interface SeedCalendarEvent {
   readonly notes?: string;
   readonly repeat?: SeedCalendarRepeat;
   readonly repeatInterval?: number;
+  readonly exdates?: readonly SeedCalendarDateSpec[];
+  readonly repeatUntil?: SeedCalendarDateSpec;
+}
+
+/** Events a group member adds to a shared calendar under their own account. */
+export interface SeedCalendarAddition {
+  readonly author: string;
+  readonly events: readonly SeedCalendarEvent[];
 }
 
 export interface SeedCalendar {
@@ -139,11 +157,15 @@ export interface SeedCalendar {
   readonly color: SeedCalendarColor;
   readonly timeZone: string;
   readonly events: readonly SeedCalendarEvent[];
+  readonly additions?: readonly SeedCalendarAddition[];
 }
 
 /** A folder under the account root, opened to the dataset's groups. */
 export interface SeedFolder {
   readonly name: string;
+  /** Optional Tearleads theme icon ID (`theme:<icon-name>`). */
+  readonly icon?: string;
+  readonly favorite?: true;
   /** Seeded with the groups (`tearleads seed --roster`). */
   readonly grants?: readonly {
     readonly group: string;
@@ -152,12 +174,39 @@ export interface SeedFolder {
   readonly notes?: readonly SeedFolderNote[];
   readonly files?: readonly SeedFolderFile[];
   readonly calendars?: readonly SeedCalendar[];
+  /** Existing contact or document IDs linked into this folder (multi-folder DAG). */
+  readonly linkedDocuments?: readonly string[];
+  /** Primary document ID for specialized container views (e.g. ContactContainerView). */
+  readonly primaryDocument?: string;
   /** Nested child folders inheriting this folder's grants. */
   readonly folders?: readonly SeedFolder[];
 }
 
+/** Soft-deleted documents placed in the organization's Trash system container. */
+export interface SeedTrash {
+  readonly notes?: readonly SeedNote[];
+  readonly files?: readonly SeedFile[];
+}
+
+/** A folder shared inbound by an external peer organization. */
+export interface SeedExternalShareFolder {
+  readonly name: string;
+  readonly icon?: string;
+  readonly access: SeedFolderAccess;
+  readonly notes?: readonly SeedNote[];
+  readonly files?: readonly SeedFile[];
+  readonly calendars?: readonly SeedCalendar[];
+}
+
+/** A peer organization sharing folders inbound with the seeded owner. */
+export interface SeedExternalShare {
+  readonly owner: string;
+  readonly organizationName: string;
+  readonly folders: readonly SeedExternalShareFolder[];
+}
+
 export interface SeedSpec {
-  readonly schemaVersion: 8;
+  readonly schemaVersion: 9;
   /**
    * Fixed BIP39 seed phrase of the account the screenshot run seeds and signs
    * in as. Its deterministic signing key makes the Contacts system slot,
@@ -166,6 +215,10 @@ export interface SeedSpec {
    * valid phrase.
    */
   readonly identitySeedPhrase: string;
+  /** Display name written to the owner's `organization_profile` document. */
+  readonly organizationName?: string;
+  /** Owner self-contact seeded into Contacts as `isSelf: "1"`. */
+  readonly owner?: SeedContact;
   readonly contacts?: readonly SeedContact[];
   readonly notes?: readonly SeedNote[];
   readonly files?: readonly SeedFile[];
@@ -173,4 +226,8 @@ export interface SeedSpec {
   readonly groups?: readonly SeedGroup[];
   /** Created under the root; grants and additions need the groups. */
   readonly folders?: readonly SeedFolder[];
+  /** Soft-deleted items placed in the organization's Trash container. */
+  readonly trash?: SeedTrash;
+  /** Peer organizations sharing folders inbound with the owner (`--roster`). */
+  readonly externalShares?: readonly SeedExternalShare[];
 }

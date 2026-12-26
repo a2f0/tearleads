@@ -4,7 +4,8 @@ use serde_json::{Map, Value, json};
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 
 use crate::cli_transfer_mock_write::{
-    build_stored_container_from_req, build_stored_doc_from_req, normalize_stored_update,
+    apply_link_document_req, build_stored_container_from_req, build_stored_doc_from_req,
+    normalize_stored_update,
 };
 use crate::error::CliError;
 use crate::online_sync_mock_attachments::empty_policy_evidence;
@@ -27,6 +28,7 @@ pub(crate) struct StoredDoc {
     pub(crate) container_id: String,
     pub(crate) manifest_hash: String,
     pub(crate) bundle: Value,
+    pub(crate) history: Vec<Value>,
     pub(crate) kek_targets: Value,
     pub(crate) content_key_bundle: Value,
     pub(crate) updates: Vec<Value>,
@@ -45,6 +47,10 @@ pub(crate) struct TransferState {
     pub(crate) omit_device_chain: bool,
     /// Folders that the listing gives another name document than their signed head.
     pub(crate) misnamed: BTreeMap<String, String>,
+    /// Remaining one-shot HTTP 500 write-sync failures injected per document ID.
+    pub(crate) fail_next_write_sync: BTreeMap<String, usize>,
+    /// Concurrent peer updates appended and returned on the next accepted push for `doc_id`.
+    pub(crate) peer_updates_on_next_push: BTreeMap<String, Vec<Value>>,
 }
 
 impl TransferState {
@@ -188,14 +194,20 @@ impl TransferState {
                 let items: Vec<Value> = self
                     .docs
                     .values()
-                    .filter(|d| d.container_id == cid)
+                    .filter(|d| doc_linked_container_ids(d).iter().any(|id| id == cid))
                     .map(|d| {
+                        let linked = doc_linked_container_ids(d);
+                        let epoch = d
+                            .bundle
+                            .pointer("/state/epoch")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(1);
                         json!({
                             "id": d.id,
-                            "currentAccessEpoch": 1,
+                            "currentAccessEpoch": epoch,
                             "currentAccessStateHash": d.manifest_hash,
                             "effectiveAccessLevel": "admin",
-                            "linkedContainerIds": [d.container_id],
+                            "linkedContainerIds": linked,
                             "updateCount": d.updates.len(),
                             "createdAt": NOW,
                             "updatedAt": NOW,
@@ -222,29 +234,45 @@ impl TransferState {
         let mut bundles = Map::new();
         let mut results = Vec::new();
         for did in ids.iter().filter_map(Value::as_str) {
-            let Some(doc) = self.docs.get(did) else {
+            let Some(doc) = self.docs.get(did).or_else(|| self.meta_docs.get(did)) else {
                 continue;
             };
-            let chain = self.container_chain(&doc.container_id);
-            let path_hashes: Vec<Value> = chain
+            let linked_cids = doc_linked_container_ids(doc);
+            let mut auth_paths = Vec::with_capacity(linked_cids.len());
+            for cid in &linked_cids {
+                let chain = self.container_chain(cid);
+                let path_hashes: Vec<Value> = chain
+                    .iter()
+                    .map(|c| {
+                        insert_served(&mut bundles, &c.bundle);
+                        Value::String(c.manifest_hash.clone())
+                    })
+                    .collect();
+                let keks: Vec<Value> = chain.iter().map(|c| c.kek_level.clone()).collect();
+                auth_paths.push(json!({
+                    "containerId": cid, "organizationId": doc.org_id,
+                    "path": path_hashes, "containerKeks": keks,
+                }));
+            }
+            let history_hashes: Vec<Value> = doc
+                .history
                 .iter()
-                .map(|c| {
-                    insert_served(&mut bundles, &c.bundle);
-                    Value::String(c.manifest_hash.clone())
+                .filter_map(|hist| {
+                    insert_served(&mut bundles, hist);
+                    hist.get("manifestHash")
+                        .and_then(Value::as_str)
+                        .map(|h| Value::String(h.to_owned()))
                 })
                 .collect();
-            let keks: Vec<Value> = chain.iter().map(|c| c.kek_level.clone()).collect();
             insert_served(&mut bundles, &doc.bundle);
             results.push(json!({
                 "documentId": did,
                 "projection": {
                     "documentId": did, "organizationId": doc.org_id,
-                    "authorizingContainerPaths": [{
-                        "containerId": doc.container_id, "organizationId": doc.org_id,
-                        "path": path_hashes, "containerKeks": keks,
-                    }],
+                    "authorizingContainerPaths": auth_paths,
                     "documentManifest": doc.manifest_hash,
-                    "documentManifestHistory": [], "documentContainerManifestHistory": [],
+                    "documentManifestHistory": history_hashes,
+                    "documentContainerManifestHistory": [],
                     "documentManifestContainerPaths": [],
                     "documentKekTargets": doc.kek_targets,
                     "contentKeyBundle": doc.content_key_bundle,
@@ -299,14 +327,37 @@ impl TransferState {
         Ok((201, ack))
     }
 
-    pub(crate) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> Value {
+    pub(crate) fn handle_link_document(
+        &mut self,
+        doc_id: &str,
+        req: &Value,
+    ) -> Result<(u16, Value), CliError> {
+        let Some(doc) = self.docs.get_mut(doc_id) else {
+            return Ok((404, json!({ "error": "Document not found" })));
+        };
+        let ack = apply_link_document_req(doc, req)?;
+        Ok((200, ack))
+    }
+
+    pub(crate) fn handle_doc_sync(&mut self, doc_id: &str, body: &Value) -> (u16, Value) {
         let outgoing = body
             .get("outgoingUpdates")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
+        if !outgoing.is_empty()
+            && let Some(rem) = self.fail_next_write_sync.get_mut(doc_id)
+            && *rem > 0
+        {
+            *rem -= 1;
+            return (500, json!({ "error": "injected transient sync failure" }));
+        }
         let processed_through = body.get("processedThroughUpdateId").and_then(Value::as_str);
 
         let mut accepted = Vec::new();
+        let staged_peer = (!outgoing.is_empty())
+            .then(|| self.peer_updates_on_next_push.remove(doc_id))
+            .flatten()
+            .unwrap_or_default();
         let doc_opt = self
             .docs
             .get_mut(doc_id)
@@ -315,7 +366,8 @@ impl TransferState {
             for upd in outgoing {
                 if let Some(id) = upd.get("id").and_then(Value::as_str) {
                     accepted.push(Value::String(id.to_owned()));
-                    let stored = normalize_stored_update(doc_id, upd);
+                    let targets = doc.content_key_bundle.get("targets");
+                    let stored = normalize_stored_update(doc_id, upd, targets);
                     if !doc
                         .updates
                         .iter()
@@ -326,7 +378,10 @@ impl TransferState {
                 }
             }
             if !accepted.is_empty() {
-                Vec::new()
+                for peer_upd in &staged_peer {
+                    doc.updates.push(peer_upd.clone());
+                }
+                staged_peer
             } else if let Some(pt) = processed_through {
                 doc.updates
                     .iter()
@@ -347,20 +402,39 @@ impl TransferState {
             .and_then(|u| u.get("id"))
             .cloned()
             .unwrap_or(Value::Null);
-        json!({
-            "documentId": doc_id,
-            "commitLsn": "0/20",
-            "commitLsnMode": "tracked",
-            "acceptedOutgoingUpdateIds": accepted,
-            "contentKeyBundles": [],
-            "pullPage": {
-                "hasMore": false,
-                "nextCursor": Value::Null,
-                "throughUpdateCount": updates.len(),
-                "throughUpdateId": through_id,
-            },
-            "updates": updates,
-        })
+        (
+            200,
+            json!({
+                "documentId": doc_id,
+                "commitLsn": "0/20",
+                "commitLsnMode": "tracked",
+                "acceptedOutgoingUpdateIds": accepted,
+                "contentKeyBundles": [],
+                "pullPage": {
+                    "hasMore": false,
+                    "nextCursor": Value::Null,
+                    "throughUpdateCount": updates.len(),
+                    "throughUpdateId": through_id,
+                },
+                "updates": updates,
+            }),
+        )
+    }
+}
+
+fn doc_linked_container_ids(doc: &StoredDoc) -> Vec<String> {
+    let ids: Vec<String> = doc
+        .bundle
+        .pointer("/state/linkedContainerIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    if ids.is_empty() {
+        vec![doc.container_id.clone()]
+    } else {
+        ids
     }
 }
 

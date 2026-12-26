@@ -22,7 +22,7 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
-use super::documents::{PreparedAttachment, SeedDocument, prepare_continuity_attachments};
+use super::documents::PreparedAttachment;
 use super::held_containers::current_container_projection;
 use super::runner_online::SeedContinuityOnlineInput;
 use super::runner_online_attachments_reconcile::{
@@ -30,24 +30,21 @@ use super::runner_online_attachments_reconcile::{
     build_attachment_access_material, build_initial_bind_state, cleanup_pending,
     load_pending_or_default, make_pending_record, seed_slot_matches_local_doc,
 };
-use super::spec::{LoadedContinuityAssets, SeedAssetSource};
 
 const MAX_SEED_BIND_DOC_REFRESHES: usize = 4;
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn resume_existing_doc_vacant_attachments<S, B, H, C, R, K, A>(
+pub(super) fn resume_existing_doc_vacant_attachments<S, B, H, C, R, K>(
     storage: &mut S,
     blob_store: &mut B,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    asset_source: &mut A,
-    assets: &LoadedContinuityAssets,
-    doc_spec: &SeedDocument,
     existing: &DocumentRecord,
     existing_doc_id: &str,
     local_id: &str,
     container_id: &str,
+    prepared: &[PreparedAttachment],
     input: &mut SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError>
@@ -58,13 +55,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
-    A: SeedAssetSource + ?Sized,
 {
-    if doc_spec.attachments.is_empty() {
-        return Ok(0);
-    }
-    let prepared =
-        prepare_continuity_attachments(local_id, doc_spec, &assets.manifest_entries, asset_source)?;
     if prepared.is_empty() {
         return Ok(0);
     }
@@ -90,7 +81,7 @@ where
         doc_manifest_hash,
         &existing.snapshot_end_version,
         target_container_id,
-        &prepared,
+        prepared,
         input,
         timestamp_iso,
         true,

@@ -257,6 +257,8 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
                 container_projections: BTreeMap::new(),
                 known_keks: StringMap::new(),
                 existing_grants: Vec::new(),
+                owner_self_contact_local_id: None,
+                owner_encapsulation_public_key_b64: None,
             },
             NoRoster::None,
         )
@@ -330,6 +332,9 @@ fn assert_local_online_db_mixing_rejected(
             epoch1_user_encryption_secret_key: None,
             reference_date: Some("2026-04-01"),
             apply_member_additions: false,
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
+            runtime_peer_seed: None,
         },
     )
     .unwrap();
@@ -368,6 +373,8 @@ fn assert_local_online_db_mixing_rejected(
             container_projections: BTreeMap::new(),
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
         },
         NoRoster::None,
     )

@@ -319,7 +319,7 @@ fn build_doc_content_key_bundle(
     }))
 }
 
-fn build_doc_sync_update(
+pub(crate) fn build_doc_sync_update(
     fx: &CryptoFixture,
     spec: &BuildDocSpec<'_>,
     dek: &[u8; 32],

@@ -31,7 +31,7 @@ export function createMinimalContinuityAssetMap(): ReadonlyMap<
       identitySeedPhrase:
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
       notes: [{ text: "Wave 8A Continuity Note\n\nSeeded via Rust WASM" }],
-      schemaVersion: 8,
+      schemaVersion: 9,
     }),
   );
   const expectationsBytes = encoder.encode(
