@@ -282,6 +282,14 @@ export function createNativeDeviceBacking(
   };
 }
 
+const MAX_MEMORY_INCIDENTS = 1_000;
+
+type MemoryBackingState =
+  | { readonly status: "idle" }
+  | { readonly status: "open"; readonly host: NativeEngineHost }
+  | { readonly status: "engine_closed" }
+  | { readonly status: "closed" };
+
 /**
  * One install on `tearleads-native` backed by an in-memory SQLite database and
  * memory blob store, skipping ChaCha20 key derivation and disk journal fsyncs.
@@ -292,10 +300,9 @@ export function createNativeMemoryDeviceBacking(
   identity: DeviceStorageIdentity,
   options?: { readonly fastLaneBackoff?: boolean | undefined },
 ): DeviceBacking {
-  let status: "idle" | "open" | "closed" = "idle";
-  let liveHost: NativeEngineHost | null = null;
+  let state: MemoryBackingState = { status: "idle" };
   const refuseSql = (): never => {
-    if (status === "closed") {
+    if (state.status === "closed") {
       throw new DeviceStorageClosedError(`${identity.databaseId} is closed`);
     }
     throw new Error(
@@ -303,23 +310,31 @@ export function createNativeMemoryDeviceBacking(
     );
   };
   const close = (): void => {
-    status = "closed";
-    liveHost = null;
+    state = { status: "closed" };
   };
   return {
     close,
     destroy: close,
     engineHost: "native",
     listSecurityIncidents() {
-      return status === "open" && liveHost !== null
-        ? liveHost.listSecurityIncidents().map(normalizeSecurityIncident)
-        : [];
+      if (state.status !== "open") return [];
+      return state.host
+        .listSecurityIncidents(MAX_MEMORY_INCIDENTS)
+        .map(normalizeSecurityIncident)
+        .reverse()
+        .sort((left, right) =>
+          left.detectedAt < right.detectedAt
+            ? -1
+            : left.detectedAt > right.detectedAt
+              ? 1
+              : 0,
+        );
     },
     async openEngineHost() {
-      if (status === "closed") {
+      if (state.status === "closed") {
         throw new DeviceStorageClosedError(`${identity.databaseId} is closed`);
       }
-      if (status === "open") {
+      if (state.status === "open" || state.status === "engine_closed") {
         throw new Error(
           `Cannot reopen in-memory device "${identity.databaseId}"; pass \`persistent: true\` or call \`keepPersistentDeviceBacking\`.`,
         );
@@ -331,12 +346,13 @@ export function createNativeMemoryDeviceBacking(
         ),
         fastLaneBackoff,
       );
-      status = "open";
-      liveHost = host;
+      state = { host, status: "open" };
       return {
         ...host,
         close() {
-          if (liveHost === host) liveHost = null;
+          if (state.status === "open" && state.host === host) {
+            state = { status: "engine_closed" };
+          }
           host.close();
         },
       };

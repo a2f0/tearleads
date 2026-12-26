@@ -180,7 +180,7 @@ test("pre-revocation manifest replay split view is detected by a checkpointed de
   world = await World.create();
   const { alice, bob, folder, document, aliceDevice, bobDevice } =
     await sharedFolder(world);
-  const carol = await world.register("carol");
+  const carol = await world.register("carol", { persistent: true });
   await world.addToOrganization(alice, carol);
   const carolDevice = carol.devices[0];
   if (!carolDevice) throw new Error("Expected Carol's device");

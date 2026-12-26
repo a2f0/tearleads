@@ -131,10 +131,21 @@ test("a device's storage defaults to in-memory tearleads-native", async () => {
     host.migrateSchema();
     expect(storage.listSecurityIncidents?.()).toEqual([]);
 
-    host.recordSecurityIncident(INCIDENT);
+    host.recordSecurityIncident({
+      ...INCIDENT,
+      detectedAt: "2026-01-01T00:00:01.000Z",
+      lastDetectedAt: "2026-01-01T00:00:01.000Z",
+      operation: "first incident",
+    });
+    host.recordSecurityIncident({
+      ...INCIDENT,
+      detectedAt: "2026-01-01T00:00:02.000Z",
+      lastDetectedAt: "2026-01-01T00:00:02.000Z",
+      operation: "second incident",
+    });
     expect(
       storage.listSecurityIncidents?.().map((row) => row.operation),
-    ).toEqual(["engine wrote this"]);
+    ).toEqual(["first incident", "second incident"]);
 
     expect(() => storage.sql.all("SELECT 1")).toThrow(
       "Direct SQL inspection is unavailable on in-memory device",

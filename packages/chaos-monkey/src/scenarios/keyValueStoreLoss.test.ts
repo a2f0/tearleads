@@ -25,8 +25,10 @@ afterEach(() => {
 // and recording no incident.
 test("devices sign in again after the key-value store is wiped", async () => {
   world = await World.create();
-  const { alice, bob, document, aliceDevice, bobDevice } =
-    await sharedFolder(world);
+  const { alice, bob, document, aliceDevice, bobDevice } = await sharedFolder(
+    world,
+    { persistentAlice: true },
+  );
   wipeKeyValueStore();
 
   await world.editDocument(alice, document, "seed\nafter wipe\n");
@@ -46,8 +48,10 @@ test("devices sign in again after the key-value store is wiped", async () => {
 // meanwhile are kept on the device and land once the user signs in.
 test("a key-value store wipe signs out a two-factor user until they enter a code", async () => {
   world = await World.create();
-  const { alice, bob, document, aliceDevice, bobDevice } =
-    await sharedFolder(world);
+  const { alice, bob, document, aliceDevice, bobDevice } = await sharedFolder(
+    world,
+    { persistentBob: true },
+  );
   const ref = world.documentRef(document);
   const setup = await bobDevice.sdk.twoFactor.beginSetup();
   const [recoveryCode] = await bobDevice.sdk.twoFactor.enable(

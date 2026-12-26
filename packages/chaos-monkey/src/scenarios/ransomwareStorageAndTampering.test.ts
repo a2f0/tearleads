@@ -164,7 +164,9 @@ test("a fresh install is blocked by a tampered principal policy state and conver
 // security-incident ledger; once repaired, it converges without a restart.
 test("a fresh install refuses a tampered user device state and converges once repaired", async () => {
   world = await World.create();
-  const { alice, bob, document, bobDevice } = await sharedFolder(world);
+  const { alice, bob, document, bobDevice } = await sharedFolder(world, {
+    persistentAlice: true,
+  });
   const ref = world.documentRef(document);
   // Restart Alice so her edits are signed by her enrolled device key, forcing
   // readers to verify her user device chain.
@@ -319,7 +321,7 @@ test("a forged grant projection with discovery publication and a fake key wrap f
   }
   targetKek.wraps.push({ ...forgedWrap });
 
-  const carolFresh = await world.newDevice(carol);
+  const carolFresh = await world.newDevice(carol, { persistent: true });
   carolFresh.transport.rewriteResponses(
     (req) =>
       req.path === "/containers/parent-lanes/query" &&
