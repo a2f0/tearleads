@@ -97,6 +97,20 @@ async function insertUpdate(input: {
   return id;
 }
 
+async function insertTestDocument(createdByFingerprint: string) {
+  const [document] = await db
+    .insert(documents)
+    .values({ createdByFingerprint })
+    .returning({
+      attributionIncarnation: documents.attributionIncarnation,
+      id: documents.id,
+    });
+  if (!document) {
+    throw new Error("Failed to create document");
+  }
+  return document;
+}
+
 async function insertSpan(input: {
   documentId: string;
   updateId: string;
@@ -105,6 +119,24 @@ async function insertSpan(input: {
   endCounter: number;
 }): Promise<void> {
   await db.insert(documentUpdateSpans).values(input);
+}
+
+async function insertAttributedUpdate(
+  input: Parameters<typeof insertUpdate>[0] & {
+    readonly endCounter: number;
+    readonly peerId?: string;
+    readonly startCounter?: number;
+  },
+): Promise<string> {
+  const updateId = await insertUpdate(input);
+  await insertSpan({
+    documentId: input.documentId,
+    endCounter: input.endCounter,
+    peerId: input.peerId ?? "1",
+    startCounter: input.startCounter ?? 0,
+    updateId,
+  });
+  return updateId;
 }
 
 function attributionShape(
@@ -129,96 +161,79 @@ function attributionShape(
 // alice first.
 test("attributes original uploads ahead of a wider re-assertion", async () => {
   const { early, late } = await buildVersions();
-  const [document] = await db
-    .insert(documents)
-    .values({ createdByFingerprint: "attribution-creator" })
-    .returning({ id: documents.id });
-  if (!document) {
-    throw new Error("Failed to create document");
+  const { id: documentId } = await insertTestDocument("attribution-creator");
+
+  // alice's incremental pre-rotation update first delivered peer-1 ops [0,3)
+  // (her device's clock ran a day ahead of the server's); bob then rotates the
+  // key (new epoch) and uploads an update covering [0,10) at a later sequence.
+  const specs = [
+    [
+      1,
+      "alice",
+      "alice-pre-rotation-payload",
+      3,
+      early,
+      "2030-01-01T10:00:00.000Z",
+      "2030-01-02T10:00:00.000Z",
+      0,
+    ],
+    [
+      2,
+      "bob",
+      "bob-later-payload",
+      10,
+      late,
+      "2030-01-03T12:30:00.000Z",
+      "2030-01-03T12:29:59.500Z",
+      3,
+    ],
+  ] as const;
+  const expected: ReturnType<typeof attributionShape> = [];
+  for (const [
+    contentKeyEpoch,
+    writerUserId,
+    encryptedData,
+    endCounter,
+    partialEndVersionVector,
+    createdAt,
+    signedAt,
+    expectedStartCounter,
+  ] of specs) {
+    const writerKeyFingerprint = `fp-${writerUserId}`;
+    const updateId = await insertAttributedUpdate({
+      contentKeyEpoch,
+      createdAt,
+      documentId,
+      encryptedData,
+      endCounter,
+      partialEndVersionVector,
+      signedAt,
+      writerKeyFingerprint,
+      writerUserId,
+    });
+    // Earliest-span-wins: alice keeps [0,3) under her own key; only the
+    // genuinely-new [3,10) first delivered by bob's upload is credited to bob.
+    // Each range carries its own upload's times: the server's receipt and what
+    // the writer signed, which need not agree.
+    expected.push({
+      authorityKind: "direct",
+      createdAt,
+      endCounter,
+      peerId: "1",
+      signedAt,
+      startCounter: expectedStartCounter,
+      updateId,
+      writerKeyFingerprint,
+      writerUserId,
+    });
   }
-  const documentId = document.id;
-
-  // alice's incremental pre-rotation update first delivered peer-1 ops [0,3).
-  const aliceUpdateId = await insertUpdate({
-    contentKeyEpoch: 1,
-    documentId,
-    encryptedData: "alice-pre-rotation-payload",
-    partialEndVersionVector: early,
-    // Her device's clock ran a day ahead of the server's.
-    createdAt: "2030-01-01T10:00:00.000Z",
-    signedAt: "2030-01-02T10:00:00.000Z",
-    writerKeyFingerprint: "fp-alice",
-    writerUserId: "alice",
-  });
-  await insertSpan({
-    documentId,
-    endCounter: 3,
-    peerId: "1",
-    startCounter: 0,
-    updateId: aliceUpdateId,
-  });
-
-  // bob rotates the key (new epoch) and uploads an update covering [0,10) at a
-  // later server sequence.
-  const bobUpdateId = await insertUpdate({
-    contentKeyEpoch: 2,
-    documentId,
-    encryptedData: "bob-later-payload",
-    partialEndVersionVector: late,
-    createdAt: "2030-01-03T12:30:00.000Z",
-    signedAt: "2030-01-03T12:29:59.500Z",
-    writerKeyFingerprint: "fp-bob",
-    writerUserId: "bob",
-  });
-  await insertSpan({
-    documentId,
-    endCounter: 10,
-    peerId: "1",
-    startCounter: 0,
-    updateId: bobUpdateId,
-  });
-
-  // Earliest-span-wins: alice keeps [0,3) under her own key; only the
-  // genuinely-new [3,10) first delivered by bob's upload is credited to bob.
-  const expected: ReturnType<typeof attributionShape> = [
-    {
-      authorityKind: "direct",
-      // Each range carries its own upload's times: the server's receipt and
-      // what the writer signed, which need not agree.
-      createdAt: "2030-01-01T10:00:00.000Z",
-      endCounter: 3,
-      peerId: "1",
-      signedAt: "2030-01-02T10:00:00.000Z",
-      startCounter: 0,
-      updateId: aliceUpdateId,
-      writerKeyFingerprint: "fp-alice",
-      writerUserId: "alice",
-    },
-    {
-      authorityKind: "direct",
-      createdAt: "2030-01-03T12:30:00.000Z",
-      endCounter: 10,
-      peerId: "1",
-      signedAt: "2030-01-03T12:29:59.500Z",
-      startCounter: 3,
-      updateId: bobUpdateId,
-      writerKeyFingerprint: "fp-bob",
-      writerUserId: "bob",
-    },
-  ];
 
   const attribution = await computeDocumentEditAttribution(documentId, db);
   expect(attributionShape(attribution)).toEqual(expected);
 });
 
 test("rejects attribution spans whose write-header identity is missing", async () => {
-  const [document] = await db
-    .insert(documents)
-    .values({ createdByFingerprint: "attribution-integrity-test" })
-    .returning({ id: documents.id });
-  if (!document) {
-    throw new Error("Failed to create document");
-  }
+  const document = await insertTestDocument("attribution-integrity-test");
 
   const updateId = crypto.randomUUID();
   await db.insert(documentUpdates).values({
@@ -252,28 +267,16 @@ test("rejects attribution spans whose write-header identity is missing", async (
 
 test("a header without a signed time fails only the ranges page, naming its update", async () => {
   const { early } = await buildVersions();
-  const [document] = await db
-    .insert(documents)
-    .values({ createdByFingerprint: "attribution-signed-at-test" })
-    .returning({ id: documents.id });
-  if (!document) {
-    throw new Error("Failed to create document");
-  }
-  const updateId = await insertUpdate({
+  const document = await insertTestDocument("attribution-signed-at-test");
+  const updateId = await insertAttributedUpdate({
     contentKeyEpoch: 1,
     createdAt: "2030-01-01T10:00:00.000Z",
     documentId: document.id,
     encryptedData: "unsigned-time-payload",
+    endCounter: 1,
     partialEndVersionVector: early,
     writerKeyFingerprint: "fp-alice",
     writerUserId: "alice",
-  });
-  await insertSpan({
-    documentId: document.id,
-    endCounter: 1,
-    peerId: "1",
-    startCounter: 0,
-    updateId,
   });
 
   const attribution = await computeDocumentEditAttribution(document.id, db);
@@ -310,16 +313,7 @@ test("a header without a signed time fails only the ranges page, naming its upda
 });
 
 test("returns the current attribution revision for a document with no spans", async () => {
-  const [document] = await db
-    .insert(documents)
-    .values({ createdByFingerprint: "empty-attribution-test" })
-    .returning({
-      attributionIncarnation: documents.attributionIncarnation,
-      id: documents.id,
-    });
-  if (!document) {
-    throw new Error("Failed to create document");
-  }
+  const document = await insertTestDocument("empty-attribution-test");
 
   await expect(
     computeDocumentEditAttribution(document.id, db),
@@ -347,13 +341,7 @@ test("returns the current attribution revision for a document with no spans", as
 });
 
 test("rejects attribution data from a recreated document incarnation", async () => {
-  const [document] = await db
-    .insert(documents)
-    .values({ createdByFingerprint: "incarnation-test" })
-    .returning({ id: documents.id });
-  if (!document) {
-    throw new Error("Failed to create document");
-  }
+  const document = await insertTestDocument("incarnation-test");
 
   await expect(
     runPreparedDocumentEditAttributionDataWorkflow(db, {

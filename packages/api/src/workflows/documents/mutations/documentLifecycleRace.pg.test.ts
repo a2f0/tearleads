@@ -1,19 +1,19 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { documents } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { authenticate } from "../../../../test/helpers/authenticate";
 import { buildDocumentPurgeRequest } from "../../../../test/helpers/documentPurge";
+import { expectDocumentRowAbsent } from "../../../../test/helpers/documents/routeFixtures";
 import {
-  bootstrapRoot,
+  type RaceOutcome,
+  settleRaceOutcome,
+} from "../../../../test/helpers/documentWorkflows/syncMutationFixtures";
+import {
   createDocumentRequest,
+  registeredRoot,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
 import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../../test/helpers/registerUser";
 import { runCreateDocumentWorkflow } from "./createDocument";
 import { lockDocumentLifecycleInTransaction } from "./documentLifecycleLock";
 import { runPurgeDocumentWorkflow } from "./purgeDocument";
@@ -21,10 +21,7 @@ import { runPurgeDocumentWorkflow } from "./purgeDocument";
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "purge and replayed create serialize on the terminal document identity",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
+    const { owner, root } = await registeredRoot();
     const createRequest = await createDocumentRequest({ owner, root });
     const { response: created } = await runCreateDocumentWorkflow(db, {
       fingerprint: owner.fingerprint,
@@ -48,30 +45,21 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       request: purgeRequest,
       userId: owner.userId,
     });
-    let replay:
-      | Promise<
-          | { readonly kind: "fulfilled" }
-          | { readonly error: unknown; readonly kind: "rejected" }
-        >
-      | undefined;
+    let replay: Promise<RaceOutcome<unknown>> | undefined;
     let synchronizationError: unknown;
     try {
       await waitForPostgresLockWait({
         blockerPid: blocker.backendPid,
         queryFragment: "pg_advisory_xact_lock",
       });
-      replay = runCreateDocumentWorkflow(db, {
-        fingerprint: owner.fingerprint,
-        request: createRequest,
-        userId: owner.userId,
-      }).then(
+      replay = settleRaceOutcome(
+        runCreateDocumentWorkflow(db, {
+          fingerprint: owner.fingerprint,
+          request: createRequest,
+          userId: owner.userId,
+        }),
         () => {
           replaySettled = true;
-          return { kind: "fulfilled" as const };
-        },
-        (error: unknown) => {
-          replaySettled = true;
-          return { error, kind: "rejected" as const };
         },
       );
       await waitForPostgresLockWait({
@@ -98,12 +86,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       },
       kind: "rejected",
     });
-    expect(
-      await db
-        .select({ id: documents.id })
-        .from(documents)
-        .where(eq(documents.id, created.id)),
-    ).toEqual([]);
+    await expectDocumentRowAbsent(created.id);
   },
   30_000,
 );

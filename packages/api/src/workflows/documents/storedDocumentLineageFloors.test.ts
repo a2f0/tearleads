@@ -42,15 +42,50 @@ import {
 const ROLLBACK_MESSAGE =
   "does not descend from the head an earlier signed document statement already proved current";
 
+function toDocumentManifestBundle(manifest: {
+  readonly event: unknown;
+  readonly manifest: unknown;
+  readonly manifestHash: string;
+  readonly state: unknown;
+}) {
+  return toManifestBundleResponse({
+    event: manifest.event,
+    manifest: manifest.manifest,
+    manifestHash: manifest.manifestHash,
+    state: manifest.state as KeyingCanonicalJson,
+  } as Parameters<typeof toManifestBundleResponse>[0]);
+}
+
+function verifyManifest(
+  manifest: Parameters<typeof toDocumentManifestBundle>[0],
+  containerContext = createContainerWriterProjectionContext(db),
+) {
+  return verifyStoredDocumentManifest({
+    bundle: toDocumentManifestBundle(manifest),
+    containerContext,
+  });
+}
+
+function expectRollbackRejection(
+  manifest: Parameters<typeof toDocumentManifestBundle>[0],
+) {
+  return expect(verifyManifest(manifest)).rejects.toMatchObject({
+    message: expect.stringContaining(ROLLBACK_MESSAGE),
+    name: StoredDocumentManifestError.name,
+  });
+}
+
 async function createContainerLineageScenario() {
   const alice = createTestUser();
   const mallory = createTestUser();
   await registerUser(alice);
   await registerUser(mallory);
   const organizationId = crypto.randomUUID();
-  const c1Id = crypto.randomUUID();
-  const c2Id = crypto.randomUUID();
-  const c3Id = crypto.randomUUID();
+  const [c1Id, c2Id, c3Id] = [
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+    crypto.randomUUID(),
+  ];
 
   const bothGrants = [
     {
@@ -65,16 +100,20 @@ async function createContainerLineageScenario() {
     },
   ].sort((a, b) => compareCanonicalStrings(a.subjectId, b.subjectId));
 
-  const c1e1 = await createContainerManifestFixture({
-    containerId: c1Id,
-    containerKeyEpochId: crypto.randomUUID(),
-    directGrants: bothGrants,
-    organizationId,
-    signer: alice.signing,
-    signerUserId: alice.userId,
-  });
-  await storeVerifiedAccessManifest({ verifiedManifest: c1e1 }, db);
+  const storeInitialContainer = async (containerId: string) => {
+    const manifest = await createContainerManifestFixture({
+      containerId,
+      containerKeyEpochId: crypto.randomUUID(),
+      directGrants: bothGrants,
+      organizationId,
+      signer: alice.signing,
+      signerUserId: alice.userId,
+    });
+    await storeVerifiedAccessManifest({ verifiedManifest: manifest }, db);
+    return manifest;
+  };
 
+  const c1e1 = await storeInitialContainer(c1Id);
   const c1e2KeyEpochId = crypto.randomUUID();
   const c1e2UserHeads = removeReferencedUserDeviceHead(
     c1e1.state.referencedUserDeviceHeads,
@@ -113,10 +152,9 @@ async function createContainerLineageScenario() {
     previousManifestHash: c1e1.manifestHash,
   };
   const c1e2Manifest = await deriveContainerAccessManifest(c1e2State);
-  const c1e2ManifestHash = await computeAccessManifestHash(c1e2Manifest);
   const verifiedC1e2 = await verifyContainerAccessManifest({
     event: c1e2Event,
-    expectedManifestHash: c1e2ManifestHash,
+    expectedManifestHash: await computeAccessManifestHash(c1e2Manifest),
     manifest: c1e2Manifest,
     previousContainerPath: [c1e1],
     previousManifest: c1e1,
@@ -127,28 +165,70 @@ async function createContainerLineageScenario() {
   const c1e2 = verifiedC1e2.value;
   await storeVerifiedAccessManifest({ verifiedManifest: c1e2 }, db);
 
-  const c2e1 = await createContainerManifestFixture({
-    containerId: c2Id,
-    containerKeyEpochId: crypto.randomUUID(),
-    directGrants: bothGrants,
-    organizationId,
-    signer: alice.signing,
-    signerUserId: alice.userId,
-  });
-  await storeVerifiedAccessManifest({ verifiedManifest: c2e1 }, db);
+  const c2e1 = await storeInitialContainer(c2Id);
+  const c3e1 = await storeInitialContainer(c3Id);
 
-  const c3e1 = await createContainerManifestFixture({
-    containerId: c3Id,
-    containerKeyEpochId: crypto.randomUUID(),
-    directGrants: bothGrants,
-    organizationId,
-    signer: alice.signing,
-    signerUserId: alice.userId,
-  });
-  await storeVerifiedAccessManifest({ verifiedManifest: c3e1 }, db);
+  const createDocumentChain = (documentId = crypto.randomUUID()) => {
+    let epoch = 0;
+    let previousManifestHash: string | null = null;
+    const step = async (input: {
+      readonly containerId: string;
+      readonly containerManifestHash: string;
+      readonly dependencyManifestHashes: readonly string[];
+      readonly eventType?: "document.link" | "document.unlink";
+      readonly linkedContainerIds: readonly string[];
+      readonly signer?: ReturnType<typeof createTestUser>;
+    }) => {
+      epoch += 1;
+      const signer = input.signer ?? alice;
+      const event = await createVerifiedDocumentAccessEvent({
+        body: {
+          blobRewraps: [],
+          containerId: input.containerId,
+          containerManifestHash: input.containerManifestHash,
+          eventType: input.eventType ?? "document.link",
+        },
+        dependencyManifestHashes: [...input.dependencyManifestHashes].sort(),
+        objectId: documentId,
+        organizationId,
+        previousManifestHash,
+        signer: signer.signing,
+        signerUserId: signer.userId,
+      });
+      const manifest = await createDocumentLinkSetManifestFixture({
+        documentId,
+        epoch,
+        event,
+        linkedContainerIds: [...input.linkedContainerIds].sort(),
+        organizationId,
+        previousManifestHash,
+      });
+      await storeVerifiedAccessManifest({ verifiedManifest: manifest }, db);
+      previousManifestHash = manifest.manifestHash;
+      return manifest;
+    };
+    return {
+      documentId,
+      linkC1Current: () =>
+        step({
+          containerId: c1Id,
+          containerManifestHash: c1e2.manifestHash,
+          dependencyManifestHashes: [c1e2.manifestHash],
+          linkedContainerIds: [c1Id],
+        }),
+      linkC2WithStaleC1: () =>
+        step({
+          containerId: c2Id,
+          containerManifestHash: c2e1.manifestHash,
+          dependencyManifestHashes: [c1e1.manifestHash, c2e1.manifestHash],
+          linkedContainerIds: [c1Id, c2Id],
+          signer: mallory,
+        }),
+      step,
+    };
+  };
 
   return {
-    alice,
     c1e1,
     c1e2,
     c1Id,
@@ -156,138 +236,41 @@ async function createContainerLineageScenario() {
     c2Id,
     c3e1,
     c3Id,
+    createDocumentChain,
     mallory,
-    organizationId,
   };
 }
 
-async function storeDocStep(input: {
-  readonly containerId: string;
-  readonly containerManifestHash: string;
-  readonly dependencyManifestHashes: readonly string[];
-  readonly documentId: string;
-  readonly epoch: number;
-  readonly eventType: "document.link" | "document.unlink";
-  readonly linkedContainerIds: readonly string[];
-  readonly organizationId: string;
-  readonly previousManifestHash: string | null;
-  readonly signer: ReturnType<typeof createTestUser>;
-}) {
-  const event = await createVerifiedDocumentAccessEvent({
-    body: {
-      blobRewraps: [],
-      containerId: input.containerId,
-      containerManifestHash: input.containerManifestHash,
-      eventType: input.eventType,
-    },
-    dependencyManifestHashes: [...input.dependencyManifestHashes].sort(),
-    objectId: input.documentId,
-    organizationId: input.organizationId,
-    previousManifestHash: input.previousManifestHash,
-    signer: input.signer.signing,
-    signerUserId: input.signer.userId,
-  });
-  const manifest = await createDocumentLinkSetManifestFixture({
-    documentId: input.documentId,
-    epoch: input.epoch,
-    event,
-    linkedContainerIds: [...input.linkedContainerIds].sort(),
-    organizationId: input.organizationId,
-    previousManifestHash: input.previousManifestHash,
-  });
-  await storeVerifiedAccessManifest({ verifiedManifest: manifest }, db);
-  return manifest;
-}
-
 test("verifyStoredDocumentManifest rejects a stored successor regressing a cited container head", async () => {
-  const { alice, c1e1, c1e2, c1Id, c2e1, c2Id, mallory, organizationId } =
+  const { c1e1, c1e2, c1Id, c2e1, c2Id, createDocumentChain } =
     await createContainerLineageScenario();
-  const documentId = crypto.randomUUID();
 
-  const d1 = await storeDocStep({
-    containerId: c1Id,
-    containerManifestHash: c1e2.manifestHash,
-    dependencyManifestHashes: [c1e2.manifestHash],
-    documentId,
-    epoch: 1,
-    eventType: "document.link",
-    linkedContainerIds: [c1Id],
-    organizationId,
-    previousManifestHash: null,
-    signer: alice,
-  });
-  const verifiedD1 = await verifyStoredDocumentManifest({
-    bundle: toManifestBundleResponse({
-      ...d1,
-      state: d1.state as unknown as KeyingCanonicalJson,
-    }),
-    containerContext: createContainerWriterProjectionContext(db),
-  });
-  expect(verifiedD1.manifestHash).toBe(d1.manifestHash);
+  const regressed = createDocumentChain();
+  const d1 = await regressed.linkC1Current();
+  expect((await verifyManifest(d1)).manifestHash).toBe(d1.manifestHash);
 
-  const d2 = await storeDocStep({
-    containerId: c2Id,
-    containerManifestHash: c2e1.manifestHash,
-    dependencyManifestHashes: [c1e1.manifestHash, c2e1.manifestHash],
-    documentId,
-    epoch: 2,
-    eventType: "document.link",
-    linkedContainerIds: [c1Id, c2Id],
-    organizationId,
-    previousManifestHash: d1.manifestHash,
-    signer: mallory,
-  });
-  await expect(
-    verifyStoredDocumentManifest({
-      bundle: toManifestBundleResponse({
-        ...d2,
-        state: d2.state as unknown as KeyingCanonicalJson,
-      }),
-      containerContext: createContainerWriterProjectionContext(db),
-    }),
-  ).rejects.toMatchObject({
-    message: expect.stringContaining(ROLLBACK_MESSAGE),
-    name: StoredDocumentManifestError.name,
-  });
+  const d2 = await regressed.linkC2WithStaleC1();
+  await expectRollbackRejection(d2);
+
   // Positive: an honest successor advancing from c1e1 to descendant c1e2 succeeds.
-  const advancingDocId = crypto.randomUUID();
-  const adv1 = await storeDocStep({
+  const advancing = createDocumentChain();
+  await advancing.step({
     containerId: c1Id,
     containerManifestHash: c1e1.manifestHash,
     dependencyManifestHashes: [c1e1.manifestHash],
-    documentId: advancingDocId,
-    epoch: 1,
-    eventType: "document.link",
     linkedContainerIds: [c1Id],
-    organizationId,
-    previousManifestHash: null,
-    signer: alice,
   });
-  const adv2 = await storeDocStep({
+  const adv2 = await advancing.step({
     containerId: c2Id,
     containerManifestHash: c2e1.manifestHash,
     dependencyManifestHashes: [c1e2.manifestHash, c2e1.manifestHash],
-    documentId: advancingDocId,
-    epoch: 2,
-    eventType: "document.link",
     linkedContainerIds: [c1Id, c2Id],
-    organizationId,
-    previousManifestHash: adv1.manifestHash,
-    signer: alice,
   });
-  const verifiedAdv2 = await verifyStoredDocumentManifest({
-    bundle: toManifestBundleResponse({
-      ...adv2,
-      state: adv2.state as unknown as KeyingCanonicalJson,
-    }),
-    containerContext: createContainerWriterProjectionContext(db),
-  });
-  expect(verifiedAdv2.manifestHash).toBe(adv2.manifestHash);
+  expect((await verifyManifest(adv2)).manifestHash).toBe(adv2.manifestHash);
 });
 
 test("verifyStoredDocumentManifest preserves historical container floors across verification markers", async () => {
   const {
-    alice,
     c1e1,
     c1e2,
     c1Id,
@@ -295,73 +278,39 @@ test("verifyStoredDocumentManifest preserves historical container floors across 
     c2Id,
     c3e1,
     c3Id,
+    createDocumentChain,
     mallory,
-    organizationId,
   } = await createContainerLineageScenario();
-  const documentId = crypto.randomUUID();
 
-  const d1 = await storeDocStep({
-    containerId: c1Id,
-    containerManifestHash: c1e2.manifestHash,
-    dependencyManifestHashes: [c1e2.manifestHash],
-    documentId,
-    epoch: 1,
-    eventType: "document.link",
-    linkedContainerIds: [c1Id],
-    organizationId,
-    previousManifestHash: null,
-    signer: alice,
-  });
-  const d2 = await storeDocStep({
+  const chain = createDocumentChain();
+  const d1 = await chain.linkC1Current();
+  const d2 = await chain.step({
     containerId: c2Id,
     containerManifestHash: c2e1.manifestHash,
     dependencyManifestHashes: [c1e2.manifestHash, c2e1.manifestHash],
-    documentId,
-    epoch: 2,
-    eventType: "document.link",
     linkedContainerIds: [c1Id, c2Id],
-    organizationId,
-    previousManifestHash: d1.manifestHash,
-    signer: alice,
   });
-  const d3 = await storeDocStep({
+  const d3 = await chain.step({
     containerId: c1Id,
     containerManifestHash: c1e2.manifestHash,
     dependencyManifestHashes: [c1e2.manifestHash, c2e1.manifestHash],
-    documentId,
-    epoch: 3,
     eventType: "document.unlink",
     linkedContainerIds: [c2Id],
-    organizationId,
-    previousManifestHash: d2.manifestHash,
-    signer: alice,
   });
   // D4 cites only C2 and C3 (omitting C1); verifying it persists a DB marker.
-  const d4 = await storeDocStep({
+  const d4 = await chain.step({
     containerId: c3Id,
     containerManifestHash: c3e1.manifestHash,
     dependencyManifestHashes: [c2e1.manifestHash, c3e1.manifestHash],
-    documentId,
-    epoch: 4,
-    eventType: "document.link",
     linkedContainerIds: [c2Id, c3Id],
-    organizationId,
-    previousManifestHash: d3.manifestHash,
-    signer: alice,
   });
   const d4Context = createContainerWriterProjectionContext(db);
-  const verifiedD4 = await verifyStoredDocumentManifest({
-    bundle: toManifestBundleResponse({
-      ...d4,
-      state: d4.state as unknown as KeyingCanonicalJson,
-    }),
-    containerContext: d4Context,
-  });
+  const verifiedD4 = await verifyManifest(d4, d4Context);
   await d4Context.verificationMarkers.flush();
   expect(verifiedD4.manifestHash).toBe(d4.manifestHash);
 
   // D5 tries to re-link C1 using stale C1@e1 across D4's verification marker.
-  const d5 = await storeDocStep({
+  const d5 = await chain.step({
     containerId: c1Id,
     containerManifestHash: c1e1.manifestHash,
     dependencyManifestHashes: [
@@ -369,26 +318,10 @@ test("verifyStoredDocumentManifest preserves historical container floors across 
       c2e1.manifestHash,
       c3e1.manifestHash,
     ],
-    documentId,
-    epoch: 5,
-    eventType: "document.link",
     linkedContainerIds: [c1Id, c2Id, c3Id],
-    organizationId,
-    previousManifestHash: d4.manifestHash,
     signer: mallory,
   });
-  await expect(
-    verifyStoredDocumentManifest({
-      bundle: toManifestBundleResponse({
-        ...d5,
-        state: d5.state as unknown as KeyingCanonicalJson,
-      }),
-      containerContext: createContainerWriterProjectionContext(db),
-    }),
-  ).rejects.toMatchObject({
-    message: expect.stringContaining(ROLLBACK_MESSAGE),
-    name: StoredDocumentManifestError.name,
-  });
+  await expectRollbackRejection(d5);
 
   // Tampering with D1–D3 in storage to strip C1@e2 while D4's DB marker stays
   // intact must be rejected during floor reconstruction, never bypassing floors.
@@ -403,52 +336,19 @@ test("verifyStoredDocumentManifest preserves historical container floors across 
       .where(eq(accessEvents.eventHash, eventHash));
   }
   clearProcessVerificationMarkers();
-  await expect(
-    verifyStoredDocumentManifest({
-      bundle: toManifestBundleResponse({
-        ...d5,
-        state: d5.state as unknown as KeyingCanonicalJson,
-      }),
-      containerContext: createContainerWriterProjectionContext(db),
-    }),
-  ).rejects.toThrow(StoredDocumentManifestError);
+  await expect(verifyManifest(d5)).rejects.toThrow(StoredDocumentManifestError);
 });
 
 test("old-revision verification markers are retired so regressed histories re-verify and fail", async () => {
   expect(ACCESS_MANIFEST_VERIFICATION_REVISION).toBeGreaterThanOrEqual(2);
-  const { alice, c1e1, c1e2, c1Id, c2e1, c2Id, mallory, organizationId } =
+  const { createDocumentChain, mallory } =
     await createContainerLineageScenario();
-  const documentId = crypto.randomUUID();
 
-  const d1 = await storeDocStep({
-    containerId: c1Id,
-    containerManifestHash: c1e2.manifestHash,
-    dependencyManifestHashes: [c1e2.manifestHash],
-    documentId,
-    epoch: 1,
-    eventType: "document.link",
-    linkedContainerIds: [c1Id],
-    organizationId,
-    previousManifestHash: null,
-    signer: alice,
-  });
-  const d2 = await storeDocStep({
-    containerId: c2Id,
-    containerManifestHash: c2e1.manifestHash,
-    dependencyManifestHashes: [c1e1.manifestHash, c2e1.manifestHash],
-    documentId,
-    epoch: 2,
-    eventType: "document.link",
-    linkedContainerIds: [c1Id, c2Id],
-    organizationId,
-    previousManifestHash: d1.manifestHash,
-    signer: mallory,
-  });
+  const chain = createDocumentChain();
+  await chain.linkC1Current();
+  const d2 = await chain.linkC2WithStaleC1();
 
-  const bundle = toManifestBundleResponse({
-    ...d2,
-    state: d2.state as unknown as KeyingCanonicalJson,
-  });
+  const bundle = toDocumentManifestBundle(d2);
   if (!isKeyingCanonicalJson(bundle)) {
     throw new Error("Expected canonical manifest bundle");
   }
@@ -482,15 +382,7 @@ test("old-revision verification markers are retired so regressed histories re-ve
       new Map([[d2.manifestHash, mac]]),
       db,
     );
-    await expect(
-      verifyStoredDocumentManifest({
-        bundle,
-        containerContext: createContainerWriterProjectionContext(db),
-      }),
-    ).rejects.toMatchObject({
-      message: expect.stringContaining(ROLLBACK_MESSAGE),
-      name: StoredDocumentManifestError.name,
-    });
+    await expectRollbackRejection(d2);
   } finally {
     if (previousSecret === undefined) delete process.env[secretKey];
     else process.env[secretKey] = previousSecret;

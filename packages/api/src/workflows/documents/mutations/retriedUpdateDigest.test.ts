@@ -1,18 +1,12 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
-import { isDocumentCreateResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { authenticate } from "../../../../test/helpers/authenticate";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
 import { traceDocumentCreate } from "../../../../test/helpers/documentCreateTouchFixture";
 import { peerSpan } from "../../../../test/helpers/documentPeerOwnership";
-import { createSignedDocumentSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
+import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import {
-  bootstrapRoot,
-  createDocumentRequest,
-} from "../../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../../test/helpers/registerUser";
-import { routeApp } from "../../../routeApp";
+  createDocumentViaRoute,
+  postSignedSyncUpdate,
+} from "../../../../test/helpers/documentWorkflows/syncMutationFixtures";
 
 const CONTENT_COLUMNS = [
   "encrypted_data",
@@ -22,37 +16,15 @@ const CONTENT_COLUMNS = [
   "plaintext_hash",
 ];
 
-function post(token: string, path: string, body: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-}
-
 async function writtenUpdate() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const createRequest = await createDocumentRequest({ owner, root });
-  const createResponse = await post(owner.token, "/documents", createRequest);
-  expect(createResponse.status).toBe(200);
-  const createdBody = await createResponse.json();
-  invariant(isDocumentCreateResponse(createdBody), "expected created document");
-  const created = withDocumentMutationArtifacts(createRequest, createdBody);
-  const { request } = await createSignedDocumentSyncRequest({
+  const { created, owner, root } = await createDocumentViaRoute();
+  const { request } = await postSignedSyncUpdate({
     created,
     declaredSpan: peerSpan("5150", 0, 3),
     owner,
     root,
   });
-  const path = `/documents/${created.id}/sync`;
-  expect((await post(owner.token, path, request)).status).toBe(200);
-  return { owner, path, request };
+  return { documentId: created.id, owner, request };
 }
 
 /**
@@ -75,10 +47,10 @@ function existingRowLookups(queries: readonly { readonly sql: string }[]) {
 }
 
 test("a retried update is matched by digest without loading stored content", async () => {
-  const { owner, path, request } = await writtenUpdate();
+  const { documentId, owner, request } = await writtenUpdate();
 
   const retry = await traceDocumentCreate(async () =>
-    post(owner.token, path, request),
+    postDocumentRoute(owner.token, documentId, "sync", request),
   );
 
   expect(retry.result.status).toBe(200);
@@ -106,11 +78,11 @@ test("a retried update is matched by digest without loading stored content", asy
 }, 30_000);
 
 test("a retried id whose content changed is still an id conflict", async () => {
-  const { owner, path, request } = await writtenUpdate();
+  const { documentId, owner, request } = await writtenUpdate();
   const [update, ...rest] = request.outgoingUpdates;
   invariant(update, "expected an outgoing update");
 
-  const response = await post(owner.token, path, {
+  const response = await postDocumentRoute(owner.token, documentId, "sync", {
     ...request,
     outgoingUpdates: [
       { ...update, encryptedData: `${update.encryptedData}A` },

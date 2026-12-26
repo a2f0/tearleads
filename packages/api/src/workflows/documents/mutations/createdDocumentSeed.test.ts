@@ -1,13 +1,10 @@
 import { expect, test } from "bun:test";
 import { type DatabaseTransaction, db } from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
-import { authenticate } from "../../../../test/helpers/authenticate";
 import {
-  bootstrapRoot,
   createDocumentRequest,
+  registeredRoot,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../../test/helpers/registerUser";
 import {
   requireAndRefreshCurrentDocumentContentKeyBundle,
   storeDocumentContentKeyBundleInTransaction,
@@ -17,10 +14,7 @@ import { takeCreatedDocumentSeed } from "./shared/createdDocumentSeed";
 import { toStoredContentKeyBundleInput } from "./shared/records";
 
 async function fixture() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   return { owner, root, request: await createDocumentRequest({ owner, root }) };
 }
 
@@ -68,7 +62,14 @@ function requireBundle(
   });
 }
 
-test("a created bundle for another document falls back to the stored bundle", async () => {
+async function withTwoCreatedSeeds(
+  run: (context: {
+    readonly executor: DatabaseTransaction;
+    readonly f: Awaited<ReturnType<typeof fixture>>;
+    readonly first: ReturnType<typeof readSeed>;
+    readonly other: ReturnType<typeof readSeed>;
+  }) => Promise<void>,
+): Promise<void> {
   const f = await fixture();
   const otherRequest = await createDocumentRequest(f);
   await db.transaction(async (executor) => {
@@ -77,6 +78,12 @@ test("a created bundle for another document falls back to the stored bundle", as
       executor,
       await create(executor, { ...f, request: otherRequest }),
     );
+    await run({ executor, f, first, other });
+  });
+}
+
+test("a created bundle for another document falls back to the stored bundle", async () => {
+  await withTwoCreatedSeeds(async ({ executor, first, other }) => {
     expect(other.bundle.linkSetManifestHash).not.toBe(
       first.bundle.linkSetManifestHash,
     );
@@ -105,14 +112,7 @@ test("a created bundle cannot stand in for an unstored epoch", async () => {
 });
 
 test("created bundle reuse still checks the link-set hash", async () => {
-  const f = await fixture();
-  const otherRequest = await createDocumentRequest(f);
-  await db.transaction(async (executor) => {
-    const first = readSeed(executor, await create(executor, f));
-    const other = readSeed(
-      executor,
-      await create(executor, { ...f, request: otherRequest }),
-    );
+  await withTwoCreatedSeeds(async ({ executor, first, other }) => {
     expect(other.frontier.linkSetManifestHash).not.toBe(
       first.frontier.linkSetManifestHash,
     );
@@ -128,14 +128,7 @@ test("created bundle reuse still checks the link-set hash", async () => {
 });
 
 test("a supplied bundle store ignores another document's created bundle", async () => {
-  const f = await fixture();
-  const otherRequest = await createDocumentRequest(f);
-  await db.transaction(async (executor) => {
-    const first = readSeed(executor, await create(executor, f));
-    const other = readSeed(
-      executor,
-      await create(executor, { ...f, request: otherRequest }),
-    );
+  await withTwoCreatedSeeds(async ({ executor, f, first, other }) => {
     expect(other.bundle.documentId).not.toBe(first.bundle.documentId);
     const result = storeDocumentContentKeyBundleInTransaction(
       {
