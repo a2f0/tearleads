@@ -28,6 +28,7 @@ export interface BillingClient {
 export interface ScopedBillingState {
   readonly organizationId: string | null;
   readonly billing: OrganizationBilling | null;
+  readonly blockVersion: number;
   readonly loading: boolean;
   readonly error: string | null;
 }
@@ -38,6 +39,7 @@ export function emptyBillingState(
   return {
     organizationId,
     billing: null,
+    blockVersion: 0,
     loading: organizationId !== null,
     error: null,
   };
@@ -116,6 +118,8 @@ export function retainBillingState(
   return (current) => ({
     organizationId,
     billing: current.organizationId === organizationId ? current.billing : null,
+    blockVersion:
+      current.organizationId === organizationId ? current.blockVersion : 0,
     loading,
     error,
   });
