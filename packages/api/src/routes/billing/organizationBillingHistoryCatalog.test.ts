@@ -1,19 +1,26 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
-import { isOrganizationBillingHistoryResponse } from "@tearleads/validators/response";
-import invariant from "invariant";
 import {
-  billingAuthHeader,
+  expectOkBillingHistory,
+  registerBillingOrg,
+  requestBillingRoute,
+} from "../../../test/helpers/billing/billingRouteFixtures";
+import {
   clearBillingHistory,
   insertSeatEvent,
   insertWebhookEvent,
 } from "../../../test/helpers/organizationBillingHistory";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
+const NO_CATALOG_FACTS = {
+  currency: null,
+  interval: null,
+  intervalCount: null,
+  seatCount: null,
+  unitAmount: null,
+} as const;
+
 test("catalog facts require an applied recognized grant", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   await clearBillingHistory(organizationId);
   const base = Date.parse("2026-07-04T00:00:00.000Z");
   const expirationEventId = "revoked-tier";
@@ -38,103 +45,103 @@ test("catalog facts require an applied recognized grant", async () => {
     sourceId: expirationEventId,
     sourceType: "provider_event",
   });
-  await insertWebhookEvent({
-    appUserId: admin.userId,
-    eventTimestamp: new Date(base + 1_000),
-    eventType: "INITIAL_PURCHASE",
-    id: "00000000-0000-4000-8000-000000000061",
-    organizationId,
-    outcome: "ignored",
-    productId: "sync_team_10_monthly_staging:monthly",
-    store: "PLAY_STORE",
-  });
-  await insertWebhookEvent({
-    appUserId: admin.userId,
-    eventTimestamp: new Date(base + 2_000),
-    eventType: "RENEWAL",
-    id: "00000000-0000-4000-8000-000000000062",
-    organizationId,
-    outcome: "applied",
-    productId: "unrecognized_product",
-    store: "PLAY_STORE",
-  });
-  await insertWebhookEvent({
-    appUserId: admin.userId,
-    eventTimestamp: new Date(base + 3_000),
-    eventType: "INITIAL_PURCHASE",
-    id: "00000000-0000-4000-8000-000000000063",
-    organizationId,
-    outcome: "applied",
-    productId: "sync_team_5_monthly",
-    store: "PROMOTIONAL",
-  });
-  await insertWebhookEvent({
-    appUserId: admin.userId,
-    eventTimestamp: new Date(base + 4_000),
-    eventType: "INITIAL_PURCHASE",
-    id: "00000000-0000-4000-8000-000000000064",
-    organizationId,
-    outcome: "applied",
-    productId: "sync_team_10_monthly_staging:monthly",
-    store: null,
-  });
+  const unenriched: ReadonlyArray<
+    readonly [
+      string,
+      number,
+      string,
+      "applied" | "ignored",
+      string,
+      string | null,
+    ]
+  > = [
+    [
+      "00000000-0000-4000-8000-000000000061",
+      1_000,
+      "INITIAL_PURCHASE",
+      "ignored",
+      "sync_team_10_monthly_staging:monthly",
+      "PLAY_STORE",
+    ],
+    [
+      "00000000-0000-4000-8000-000000000062",
+      2_000,
+      "RENEWAL",
+      "applied",
+      "unrecognized_product",
+      "PLAY_STORE",
+    ],
+    [
+      "00000000-0000-4000-8000-000000000063",
+      3_000,
+      "INITIAL_PURCHASE",
+      "applied",
+      "sync_team_5_monthly",
+      "PROMOTIONAL",
+    ],
+    [
+      "00000000-0000-4000-8000-000000000064",
+      4_000,
+      "INITIAL_PURCHASE",
+      "applied",
+      "sync_team_10_monthly_staging:monthly",
+      null,
+    ],
+  ];
+  for (const [
+    id,
+    offsetMs,
+    eventType,
+    outcome,
+    productId,
+    store,
+  ] of unenriched) {
+    await insertWebhookEvent({
+      appUserId: admin.userId,
+      eventTimestamp: new Date(base + offsetMs),
+      eventType,
+      id,
+      organizationId,
+      outcome,
+      productId,
+      store,
+    });
+  }
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: billingAuthHeader(admin) },
-  );
-  const history = await response.json();
-  invariant(
-    isOrganizationBillingHistoryResponse(history),
-    "expected billing history response",
+  const history = await expectOkBillingHistory(
+    await requestBillingRoute(
+      routeApp,
+      `/organizations/${organizationId}/billing/history`,
+      { user: admin },
+    ),
   );
   expect(history.entries).toHaveLength(5);
   expect(history.entries[0]).toMatchObject({
+    ...NO_CATALOG_FACTS,
     productId: "sync_team_10_monthly_staging:monthly",
-    seatCount: null,
-    unitAmount: null,
-    currency: null,
-    interval: null,
-    intervalCount: null,
   });
   expect(history.entries[1]).toMatchObject({
+    ...NO_CATALOG_FACTS,
     productId: "sync_team_5_monthly",
-    seatCount: null,
-    unitAmount: null,
-    currency: null,
-    interval: null,
-    intervalCount: null,
   });
   expect(history.entries[2]).toMatchObject({
+    ...NO_CATALOG_FACTS,
     productId: "unrecognized_product",
-    seatCount: null,
-    unitAmount: null,
-    currency: null,
-    interval: null,
-    intervalCount: null,
   });
   expect(history.entries[3]).toMatchObject({
+    ...NO_CATALOG_FACTS,
     outcome: "ignored",
-    seatCount: null,
-    unitAmount: null,
-    currency: null,
-    interval: null,
-    intervalCount: null,
   });
   expect(history.entries[4]).toMatchObject({
+    ...NO_CATALOG_FACTS,
     eventType: "EXPIRATION",
     seatCount: 0,
     seatDelta: -10,
-    unitAmount: null,
-    currency: null,
-    interval: null,
-    intervalCount: null,
   });
 });
 
 test("sandbox and trial lifecycle events never imply a paid total", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  const { organizationId, user: admin } = await registerBillingOrg();
   await clearBillingHistory(organizationId);
   const base = Date.parse("2026-07-05T00:00:00.000Z");
 
@@ -165,14 +172,12 @@ test("sandbox and trial lifecycle events never imply a paid total", async () => 
     store: "APP_STORE",
   });
 
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/billing/history`,
-    { headers: billingAuthHeader(admin) },
-  );
-  const history = await response.json();
-  invariant(
-    isOrganizationBillingHistoryResponse(history),
-    "expected billing history response",
+  const history = await expectOkBillingHistory(
+    await requestBillingRoute(
+      routeApp,
+      `/organizations/${organizationId}/billing/history`,
+      { user: admin },
+    ),
   );
   expect(history.entries).toHaveLength(2);
   expect(history.entries[0]).toMatchObject({

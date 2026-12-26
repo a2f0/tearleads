@@ -1,93 +1,47 @@
-import { expect, spyOn, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { organizationBillingInvoiceEvents } from "@tearleads/api-shared/schema";
-import { eq } from "drizzle-orm";
+import { expect, test } from "bun:test";
 import {
-  createRespondingFetch,
-  createWebhookBillingOrganization,
-  paidInvoiceEvent,
-  STRIPE_WEBHOOK_ENV,
-  stripeSubscriptionBody,
-} from "../../../test/helpers/stripeWebhook";
-import { getDefaultApiServiceRuntime } from "../runtime";
-import { processAuthenticatedStripeWebhook } from "./stripeCheckout";
+  deliverStripeInvoiceWebhook,
+  partialPaidInvoiceEvent,
+  readInvoiceEventsByInvoice,
+  readInvoiceEventsByOrg,
+  seedStripeInvoiceAuditOrg,
+  withMutedConsoleWarn,
+} from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
+import { paidInvoiceEvent } from "../../../test/helpers/stripeWebhook";
 
-function recoverableUpdateFixture() {
-  const organizationId = crypto.randomUUID();
-  const subscriptionId = `sub_${organizationId}`;
-  const invoiceId = `in_${organizationId}`;
-  const subscription = stripeSubscriptionBody(
-    2,
-    1_783_036_800,
-    1_785_715_200,
-    subscriptionId,
-    `si_${organizationId}`,
-    organizationId,
-  );
+async function recoverableUpdateFixture() {
+  const seeded = await seedStripeInvoiceAuditOrg({ quantity: 2 });
   const completeEvent = paidInvoiceEvent({
     amountPaid: 842,
     billingReason: "subscription_update",
-    invoiceId,
-    subscription,
+    invoiceId: seeded.invoiceId,
+    subscription: seeded.subscription,
   });
-  const partialEvent = {
-    id: `evt_${invoiceId}_partial`,
-    type: "invoice.paid",
+  const partialEvent = partialPaidInvoiceEvent({
+    billingReason: "subscription_update",
     created: 1_783_123_456,
-    data: {
-      object: {
-        id: invoiceId,
-        billing_reason: "subscription_update",
-        subscription: subscriptionId,
-      },
-    },
-  };
-  return {
-    completeEvent,
-    invoiceId,
-    organizationId,
-    partialEvent,
-    subscription,
-    subscriptionId,
-  };
+    invoiceId: seeded.invoiceId,
+    subscriptionId: seeded.subscriptionId,
+  });
+  return { ...seeded, completeEvent, partialEvent };
 }
 
 test("an incomplete non-seat invoice is acknowledged without provider retries", async () => {
-  const organizationId = crypto.randomUUID();
-  const subscriptionId = `sub_${organizationId}`;
-  const subscription = stripeSubscriptionBody(
-    2,
-    1_783_036_800,
-    1_785_715_200,
-    subscriptionId,
-    `si_${organizationId}`,
-    organizationId,
-  );
-  const event = {
-    id: `evt_${organizationId}`,
-    type: "invoice.paid",
+  const { organizationId, subscription, subscriptionId } =
+    await seedStripeInvoiceAuditOrg({ quantity: 2 });
+  const event = partialPaidInvoiceEvent({
+    billingReason: "subscription_update",
     created: 1_783_123_456,
-    data: {
-      object: {
-        billing_reason: "subscription_update",
-        subscription: subscriptionId,
-      },
-    },
-  };
-  await createWebhookBillingOrganization(organizationId);
+    id: `evt_${organizationId}`,
+    subscriptionId,
+  });
   const urls: string[] = [];
-  const warningSpy = spyOn(console, "warn").mockImplementation(() => undefined);
-  try {
-    const outcome = await processAuthenticatedStripeWebhook(
-      getDefaultApiServiceRuntime(),
-      event,
-      {
-        stripe: {
-          env: STRIPE_WEBHOOK_ENV,
-          fetchImpl: createRespondingFetch([{ body: subscription }], urls),
-        },
-      },
-    );
+
+  await withMutedConsoleWarn(async (warningSpy) => {
+    const outcome = await deliverStripeInvoiceWebhook(event, {
+      stripeResponses: [{ body: subscription }],
+      stripeUrls: urls,
+    });
 
     expect(outcome).toEqual({
       status: "ignored",
@@ -104,28 +58,13 @@ test("an incomplete non-seat invoice is acknowledged without provider retries", 
         providerEventId: `evt_${organizationId}`,
       },
     );
-  } finally {
-    warningSpy.mockRestore();
-  }
-  const rows = await db
-    .select()
-    .from(organizationBillingInvoiceEvents)
-    .where(eq(organizationBillingInvoiceEvents.organizationId, organizationId));
-  expect(rows).toHaveLength(0);
+  });
+  expect(await readInvoiceEventsByOrg(organizationId)).toHaveLength(0);
 });
 
 test("a truncated non-seat invoice records its exact total without pagination", async () => {
-  const organizationId = crypto.randomUUID();
-  const subscriptionId = `sub_${organizationId}`;
-  const invoiceId = `in_${organizationId}`;
-  const subscription = stripeSubscriptionBody(
-    2,
-    1_783_036_800,
-    1_785_715_200,
-    subscriptionId,
-    `si_${organizationId}`,
-    organizationId,
-  );
+  const { invoiceId, subscription, subscriptionId } =
+    await seedStripeInvoiceAuditOrg({ quantity: 2 });
   const event = paidInvoiceEvent({
     amountPaid: 317,
     billingReason: "subscription_update",
@@ -133,19 +72,12 @@ test("a truncated non-seat invoice records its exact total without pagination", 
     subscription,
   });
   event.data.object.lines.has_more = true;
-  await createWebhookBillingOrganization(organizationId);
   const urls: string[] = [];
 
-  const outcome = await processAuthenticatedStripeWebhook(
-    getDefaultApiServiceRuntime(),
-    event,
-    {
-      stripe: {
-        env: STRIPE_WEBHOOK_ENV,
-        fetchImpl: createRespondingFetch([{ body: subscription }], urls),
-      },
-    },
-  );
+  const outcome = await deliverStripeInvoiceWebhook(event, {
+    stripeResponses: [{ body: subscription }],
+    stripeUrls: urls,
+  });
 
   expect(outcome).toEqual({
     status: "ignored",
@@ -154,10 +86,7 @@ test("a truncated non-seat invoice records its exact total without pagination", 
   expect(urls).toEqual([
     `GET https://api.stripe.com/v1/subscriptions/${subscriptionId}?expand[]=customer&expand[]=default_payment_method`,
   ]);
-  const [row] = await db
-    .select()
-    .from(organizationBillingInvoiceEvents)
-    .where(eq(organizationBillingInvoiceEvents.invoiceId, invoiceId));
+  const [row] = await readInvoiceEventsByInvoice(invoiceId);
   expect(row).toMatchObject({
     seatCount: null,
     totalAmount: 317,
@@ -166,26 +95,16 @@ test("a truncated non-seat invoice records its exact total without pagination", 
 });
 
 test("a recoverable non-seat invoice is completed from the pinned lookup", async () => {
-  const fixture = recoverableUpdateFixture();
-  await createWebhookBillingOrganization(fixture.organizationId);
+  const fixture = await recoverableUpdateFixture();
   const urls: string[] = [];
 
-  const outcome = await processAuthenticatedStripeWebhook(
-    getDefaultApiServiceRuntime(),
-    fixture.partialEvent,
-    {
-      stripe: {
-        env: STRIPE_WEBHOOK_ENV,
-        fetchImpl: createRespondingFetch(
-          [
-            { body: fixture.subscription },
-            { body: fixture.completeEvent.data.object },
-          ],
-          urls,
-        ),
-      },
-    },
-  );
+  const outcome = await deliverStripeInvoiceWebhook(fixture.partialEvent, {
+    stripeResponses: [
+      { body: fixture.subscription },
+      { body: fixture.completeEvent.data.object },
+    ],
+    stripeUrls: urls,
+  });
 
   expect(outcome).toEqual({
     status: "ignored",
@@ -195,10 +114,7 @@ test("a recoverable non-seat invoice is completed from the pinned lookup", async
     `GET https://api.stripe.com/v1/subscriptions/${fixture.subscriptionId}?expand[]=customer&expand[]=default_payment_method`,
     `GET https://api.stripe.com/v1/invoices/${fixture.invoiceId}`,
   ]);
-  const [row] = await db
-    .select()
-    .from(organizationBillingInvoiceEvents)
-    .where(eq(organizationBillingInvoiceEvents.invoiceId, fixture.invoiceId));
+  const [row] = await readInvoiceEventsByInvoice(fixture.invoiceId);
   expect(row).toMatchObject({
     providerEventId: `evt_${fixture.invoiceId}_partial`,
     seatCount: 5,
@@ -208,113 +124,57 @@ test("a recoverable non-seat invoice is completed from the pinned lookup", async
 });
 
 test("a missing non-seat invoice is acknowledged after its pinned 404", async () => {
-  const fixture = recoverableUpdateFixture();
-  await createWebhookBillingOrganization(fixture.organizationId);
-  const warningSpy = spyOn(console, "warn").mockImplementation(() => undefined);
-  try {
-    const outcome = await processAuthenticatedStripeWebhook(
-      getDefaultApiServiceRuntime(),
-      fixture.partialEvent,
-      {
-        stripe: {
-          env: STRIPE_WEBHOOK_ENV,
-          fetchImpl: createRespondingFetch(
-            [{ body: fixture.subscription }, { body: {}, status: 404 }],
-            [],
-          ),
-        },
-      },
-    );
+  const fixture = await recoverableUpdateFixture();
+
+  await withMutedConsoleWarn(async (warningSpy) => {
+    const outcome = await deliverStripeInvoiceWebhook(fixture.partialEvent, {
+      stripeResponses: [
+        { body: fixture.subscription },
+        { body: {}, status: 404 },
+      ],
+    });
 
     expect(outcome).toEqual({
       status: "ignored",
       reason: "Paid invoice audit details unavailable",
     });
     expect(warningSpy).toHaveBeenCalledTimes(1);
-  } finally {
-    warningSpy.mockRestore();
-  }
-  const rows = await db
-    .select()
-    .from(organizationBillingInvoiceEvents)
-    .where(
-      eq(
-        organizationBillingInvoiceEvents.organizationId,
-        fixture.organizationId,
-      ),
-    );
-  expect(rows).toHaveLength(0);
+  });
+  expect(await readInvoiceEventsByOrg(fixture.organizationId)).toHaveLength(0);
 });
 
 test("a transient non-seat invoice lookup still asks Stripe to redeliver", async () => {
-  const fixture = recoverableUpdateFixture();
-  await createWebhookBillingOrganization(fixture.organizationId);
+  const fixture = await recoverableUpdateFixture();
 
   await expect(
-    processAuthenticatedStripeWebhook(
-      getDefaultApiServiceRuntime(),
-      fixture.partialEvent,
-      {
-        stripe: {
-          env: STRIPE_WEBHOOK_ENV,
-          fetchImpl: createRespondingFetch(
-            [{ body: fixture.subscription }, { body: {}, status: 500 }],
-            [],
-          ),
-        },
-      },
-    ),
+    deliverStripeInvoiceWebhook(fixture.partialEvent, {
+      stripeResponses: [
+        { body: fixture.subscription },
+        { body: {}, status: 500 },
+      ],
+    }),
   ).rejects.toThrow("Stripe invoice lookup failed with status 500");
 
-  const rows = await db
-    .select()
-    .from(organizationBillingInvoiceEvents)
-    .where(
-      eq(
-        organizationBillingInvoiceEvents.organizationId,
-        fixture.organizationId,
-      ),
-    );
-  expect(rows).toHaveLength(0);
+  expect(await readInvoiceEventsByOrg(fixture.organizationId)).toHaveLength(0);
 });
 
 test("a renewal without an invoice id is terminally acknowledged", async () => {
-  const organizationId = crypto.randomUUID();
-  const subscriptionId = `sub_${organizationId}`;
-  const subscription = stripeSubscriptionBody(
-    2,
-    1_783_036_800,
-    1_785_715_200,
-    subscriptionId,
-    `si_${organizationId}`,
-    organizationId,
-  );
+  const { invoiceId, organizationId, subscription } =
+    await seedStripeInvoiceAuditOrg({ quantity: 2 });
   const event = paidInvoiceEvent({
     billingReason: "subscription_cycle",
-    invoiceId: `in_${organizationId}`,
+    invoiceId,
     subscription,
   });
   Reflect.deleteProperty(event.data.object, "id");
-  await createWebhookBillingOrganization(organizationId);
 
-  const outcome = await processAuthenticatedStripeWebhook(
-    getDefaultApiServiceRuntime(),
-    event,
-    {
-      stripe: {
-        env: STRIPE_WEBHOOK_ENV,
-        fetchImpl: createRespondingFetch([{ body: subscription }], []),
-      },
-    },
-  );
+  const outcome = await deliverStripeInvoiceWebhook(event, {
+    stripeResponses: [{ body: subscription }],
+  });
 
   expect(outcome).toEqual({
     status: "ignored",
     reason: "Renewal invoice carries no id",
   });
-  const rows = await db
-    .select()
-    .from(organizationBillingInvoiceEvents)
-    .where(eq(organizationBillingInvoiceEvents.organizationId, organizationId));
-  expect(rows).toHaveLength(0);
+  expect(await readInvoiceEventsByOrg(organizationId)).toHaveLength(0);
 });
