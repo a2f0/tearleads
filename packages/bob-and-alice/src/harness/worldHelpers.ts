@@ -25,6 +25,10 @@ export async function heldSummary(device: Device, document: SharedDocument) {
   return note;
 }
 
+function batchIdleTimeoutMs(count: number): number {
+  return Math.max(20_000, count * 4_000);
+}
+
 /** Creates several sibling folders on `actor`'s device and settles once. */
 export async function createFoldersBatch(
   world: ModelOwner,
@@ -41,7 +45,7 @@ export async function createFoldersBatch(
     if (!folder) throw device.failure(`could not create ${name}`);
     created.push({ id: folder.id, name });
   }
-  await device.idle();
+  await device.idle(batchIdleTimeoutMs(names.length));
   for (const folder of created) {
     world.model.addContainer({ containerId: folder.id, parentId: parent.id });
   }
@@ -58,11 +62,11 @@ export async function linkDocumentToFoldersBatch(
 ): Promise<void> {
   if (folders.length === 0) return;
   trace("linkDocumentToFoldersBatch");
-  const note = await heldSummary(device, document);
-  const links = device.sdk.containerContents.documentLinks();
   // Hold the engine offline while queuing sibling links so an earlier link
   // intent is not already in flight when the next target folder is added.
   await device.idle();
+  const note = await heldSummary(device, document);
+  const links = device.sdk.containerContents.documentLinks();
   await setEngineSyncOnline(device.engine, false);
   try {
     for (const folder of folders) {
@@ -80,7 +84,7 @@ export async function linkDocumentToFoldersBatch(
       device.sdk.network.online && device.sdk.session.syncEnabled,
     );
   }
-  await device.idle();
+  await device.idle(batchIdleTimeoutMs(folders.length));
   for (const folder of folders) {
     world.model.linkDocument(document.documentId, folder.id);
   }
@@ -105,7 +109,7 @@ export async function shareFoldersWithGroupBatch(
     });
     if (!shared) throw device.failure(`could not share with ${group.name}`);
   }
-  await device.idle();
+  await device.idle(batchIdleTimeoutMs(folders.length));
   for (const folder of folders) {
     world.model.grant(folder.id, { kind: "group", id: group.id }, level);
   }
