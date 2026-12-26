@@ -57,6 +57,39 @@ function collectNestedFavoriteGroups(
   return out;
 }
 
+async function scrollTableToFindButton(
+  scope: Scope,
+  button: Locator,
+): Promise<void> {
+  const frame = scope.locator(".mini-app-table-frame").first();
+  if (await frame.count()) {
+    await frame.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+  }
+  for (let step = 0; step < 30; step += 1) {
+    if ((await button.count()) > 0) {
+      await button.first().evaluate((el) => {
+        el.scrollIntoView({ block: "center" });
+      });
+      await pageOf(scope).evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      return;
+    }
+    if (!(await frame.count())) break;
+    const reachedEnd = await frame.evaluate((el) => {
+      const prev = el.scrollTop;
+      el.scrollTop = Math.min(el.scrollTop + 320, el.scrollHeight);
+      return el.scrollTop === prev;
+    });
+    if (reachedEnd) break;
+  }
+}
+
 async function addItemToFavoritesViaMenu(
   scope: Scope,
   title: string,
@@ -65,6 +98,7 @@ async function addItemToFavoritesViaMenu(
     name: `Actions for ${title}`,
     exact: true,
   });
+  await scrollTableToFindButton(scope, actions);
   await expect(actions).toHaveCount(1, { timeout: 30_000 });
   await actions.click();
   const page = pageOf(scope);
@@ -243,7 +277,7 @@ async function openSearchTrashDetail(scope: Scope): Promise<void> {
 }
 
 async function openOrgSwitcherDetail(scope: Scope): Promise<void> {
-  const trigger = scope.getByRole("button", {
+  const trigger = scope.getByRole("combobox", {
     name: "Organizations",
     exact: true,
   });
@@ -279,7 +313,10 @@ async function openExplorerGridDetail(scope: Scope): Promise<void> {
   }
   await expect(gridFrame).toBeVisible({ timeout: 20_000 });
   await expect(
-    gridFrame.getByText(seedExpectations.driversLicense.title, { exact: true }),
+    gridFrame.getByText("Family", { exact: true }).first(),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    gridFrame.getByText("2021 Vespera Ridgeway", { exact: true }).first(),
   ).toBeVisible({ timeout: 30_000 });
   await assertImagesDecoded(gridFrame.locator("img"), 1);
 }
@@ -302,10 +339,16 @@ async function openContactContainerMomDetail(scope: Scope): Promise<void> {
     timeout: 30_000,
   });
   await expect(
-    scope.getByRole("heading", { name: "Rosa Reyes", exact: true }).first(),
+    scope.getByRole("heading", { name: "Mom", exact: true }).first(),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(
+    scope
+      .locator(".structured-document-read-fields")
+      .getByText("Rosa", { exact: true })
+      .first(),
   ).toBeVisible({ timeout: 30_000 });
   await assertImagesDecoded(
-    scope.getByRole("img", { name: "Avatar for Rosa Reyes", exact: true }),
+    scope.getByRole("img", { name: "Avatar for Mom", exact: true }),
     1,
   );
   await expect(
