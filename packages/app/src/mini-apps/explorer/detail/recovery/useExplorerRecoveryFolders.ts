@@ -4,7 +4,7 @@ import type {
   LocalSyncNotice,
   RecoveryFolder,
 } from "@tearleads/client-sdk";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   containerTopologyKey,
   isDetachedOrganizationId,
@@ -12,6 +12,15 @@ import {
 } from "../../../../stores/explorer/orphanedDocuments";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
 import { useSettledRevision } from "../../../../utils/useSettledRevision";
+import {
+  INITIAL_RECOVERY_DISCARD_STATE,
+  INITIAL_RECOVERY_SNAPSHOT_STATE,
+  isCurrentDiscardRequest,
+  type RecoveryDiscardEvent,
+  type RecoveryDiscardState,
+  transitionRecoveryDiscard,
+  transitionRecoverySnapshot,
+} from "./recoveryFoldersMachine";
 
 export interface UseExplorerRecoveryFoldersParams {
   accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
@@ -23,30 +32,80 @@ export interface UseExplorerRecoveryFoldersParams {
 }
 
 function useRecoveryDiscard(input: {
-  confirm: RecoveryFolder | null;
   documentQueries: ContainerDocumentQueries;
-  onResult: (removed: boolean) => void;
+  onResult: (removed: boolean, folder: RecoveryFolder) => void;
   setError: (message: string | null) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<RecoveryDiscardState>(
+    INITIAL_RECOVERY_DISCARD_STATE,
+  );
+  const stateRef = useRef<RecoveryDiscardState>(INITIAL_RECOVERY_DISCARD_STATE);
+  const mountedRef = useRef(true);
+  const nextRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stateRef.current = INITIAL_RECOVERY_DISCARD_STATE;
+    };
+  }, []);
+
+  const send = useCallback((event: RecoveryDiscardEvent) => {
+    const prev = stateRef.current;
+    const next = transitionRecoveryDiscard(prev, event);
+    stateRef.current = next;
+    if (next !== prev && mountedRef.current) {
+      setState(next);
+    }
+    return { next, prev };
+  }, []);
+
+  const setConfirm = useCallback(
+    (folder: RecoveryFolder | null) => {
+      send(folder ? { folder, type: "open" } : { type: "cancel" });
+    },
+    [send],
+  );
+
+  const resetDiscard = useCallback(() => {
+    send({ type: "reset" });
+  }, [send]);
+
   const discard = async () => {
-    if (!input.confirm || busy) return;
-    setBusy(true);
+    const requestId = nextRequestIdRef.current + 1;
+    nextRequestIdRef.current = requestId;
+    const { next } = send({ requestId, type: "start" });
+    if (!isCurrentDiscardRequest(next, requestId)) {
+      return;
+    }
     try {
-      input.onResult(
-        await input.documentQueries.discardRecoveryFolder(input.confirm),
+      const removed = await input.documentQueries.discardRecoveryFolder(
+        next.folder,
       );
+      const { prev } = send({ requestId, type: "succeed" });
+      if (isCurrentDiscardRequest(prev, requestId)) {
+        input.onResult(removed, prev.folder);
+      }
     } catch (cause) {
-      input.setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not discard the local copy.",
-      );
-    } finally {
-      setBusy(false);
+      const { prev } = send({ requestId, type: "fail" });
+      if (isCurrentDiscardRequest(prev, requestId)) {
+        input.setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not discard the local copy.",
+        );
+      }
     }
   };
-  return { busy, discard };
+
+  return {
+    busy: state.status === "discarding",
+    confirm: state.status === "idle" ? null : state.folder,
+    discard,
+    resetDiscard,
+    setConfirm,
+  };
 }
 
 function fetchRecoveryFolderSnapshot(
@@ -85,68 +144,67 @@ function useRecoveryFolderSnapshotState(params: {
   documentListRevision: number;
   documentQueries: ContainerDocumentQueries;
   nodeIdsKey: string;
+  onScopeReset: () => void;
   revision: number;
-  setConfirm: (folder: RecoveryFolder | null) => void;
-  setError: (error: string | null) => void;
 }) {
-  const [folders, setFolders] = useState<RecoveryFolder[]>([]);
-  const [notices, setNotices] = useState<ReadonlyArray<LocalSyncNotice>>([]);
-  const [pendingMoveIds, setPendingMoveIds] = useState<ReadonlySet<string>>(
-    new Set(),
+  const [snapshot, dispatch] = useReducer(
+    transitionRecoverySnapshot,
+    INITIAL_RECOVERY_SNAPSHOT_STATE,
   );
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const nextRequestIdRef = useRef(0);
   const {
     accessibleOrganizationIds,
     currentOrganizationId,
     documentListRevision,
     documentQueries,
     nodeIdsKey,
+    onScopeReset,
     revision,
-    setConfirm,
-    setError,
   } = params;
+
   useEffect(() => {
-    setFolders([]);
-    setNotices([]);
-    setPendingMoveIds(new Set());
-    setLoadError(null);
-    setConfirm(null);
-    setError(null);
+    dispatch({ type: "reset" });
+    onScopeReset();
   }, [
     accessibleOrganizationIds,
     currentOrganizationId,
     documentQueries,
-    setConfirm,
-    setError,
+    onScopeReset,
   ]);
-  const [isLoading, setIsLoading] = useState(false);
+
   const settledDocumentListRevision = useSettledRevision(
     documentListRevision,
-    isLoading,
+    snapshot.status === "loading",
   );
+
   useEffect(() => {
-    let current = true;
-    setIsLoading(true);
+    let active = true;
+    const requestId = nextRequestIdRef.current + 1;
+    nextRequestIdRef.current = requestId;
+    dispatch({ requestId, type: "start" });
     void fetchRecoveryFolderSnapshot(
       documentQueries,
       currentOrganizationId,
       accessibleOrganizationIds,
-    )
-      .then((results) => {
-        if (!current) return;
-        // A question that failed leaves its last answer in place.
-        const [next, moves, nextNotices] = results;
-        if (next.status === "fulfilled") setFolders(next.value);
-        if (moves.status === "fulfilled")
-          setPendingMoveIds(new Set(moves.value));
-        if (nextNotices.status === "fulfilled") setNotices(nextNotices.value);
-        setLoadError(getLoadError(results));
-      })
-      .finally(() => {
-        if (current) setIsLoading(false);
+    ).then((results) => {
+      if (!active) return;
+      // A question that failed leaves its last answer in place.
+      const [next, moves, nextNotices] = results;
+      dispatch({
+        ...(next.status === "fulfilled" ? { folders: next.value } : {}),
+        loadError: getLoadError(results),
+        ...(nextNotices.status === "fulfilled"
+          ? { notices: nextNotices.value }
+          : {}),
+        ...(moves.status === "fulfilled"
+          ? { pendingMoveIds: new Set(moves.value) }
+          : {}),
+        requestId,
+        type: "complete",
       });
+    });
     return () => {
-      current = false;
+      active = false;
     };
   }, [
     accessibleOrganizationIds,
@@ -156,13 +214,22 @@ function useRecoveryFolderSnapshotState(params: {
     settledDocumentListRevision,
     revision,
   ]);
+
+  const removeFolder = useCallback((containerId: string) => {
+    dispatch({ containerId, type: "remove-folder" });
+  }, []);
+
+  const removeNotice = useCallback((noticeId: string) => {
+    dispatch({ noticeId, type: "remove-notice" });
+  }, []);
+
   return {
-    folders,
-    loadError,
-    notices,
-    pendingMoveIds,
-    setFolders,
-    setNotices,
+    folders: snapshot.folders,
+    loadError: snapshot.loadError,
+    notices: snapshot.notices,
+    pendingMoveIds: snapshot.pendingMoveIds,
+    removeFolder,
+    removeNotice,
   };
 }
 
@@ -196,12 +263,37 @@ export function partitionRecoveryFolders(params: {
   };
 }
 
+async function dismissScopedNotice(input: {
+  documentQueries: ContainerDocumentQueries;
+  generation: number;
+  noticeId: string;
+  onRecoveryChanged: () => void;
+  removeNotice: (noticeId: string) => void;
+  scopeGenerationRef: { readonly current: number };
+  setError: (message: string | null) => void;
+}) {
+  if (typeof input.documentQueries.dismissLocalSyncNotice !== "function") {
+    return;
+  }
+  try {
+    await input.documentQueries.dismissLocalSyncNotice(input.noticeId);
+    if (input.scopeGenerationRef.current !== input.generation) return;
+    input.removeNotice(input.noticeId);
+    input.onRecoveryChanged();
+  } catch (cause) {
+    if (input.scopeGenerationRef.current !== input.generation) return;
+    input.setError(
+      cause instanceof Error ? cause.message : "Could not dismiss notice.",
+    );
+  }
+}
+
 export function useExplorerRecoveryFolders(
   params: UseExplorerRecoveryFoldersParams,
 ) {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<RecoveryFolder | null>(null);
+  const scopeGenerationRef = useRef(0);
   const {
     accessibleOrganizationIds,
     containerNodes,
@@ -213,71 +305,65 @@ export function useExplorerRecoveryFolders(
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
-  const {
-    folders,
-    loadError,
-    notices,
-    pendingMoveIds,
-    setFolders,
-    setNotices,
-  } = useRecoveryFolderSnapshotState({
+  const removeFolderRef = useRef<(containerId: string) => void>(() => {});
+  const { busy, confirm, discard, resetDiscard, setConfirm } =
+    useRecoveryDiscard({
+      documentQueries,
+      onResult: (removed, folder) => {
+        if (!removed) {
+          setRevision((value) => value + 1);
+          setError(
+            "This folder changed. Review the updated copy before discarding it.",
+          );
+          return;
+        }
+        params.onRecoveryChanged();
+        setError(null);
+        removeFolderRef.current(folder.containerId);
+      },
+      setError,
+    });
+  const onScopeReset = useCallback(() => {
+    scopeGenerationRef.current += 1;
+    resetDiscard();
+    setError(null);
+  }, [resetDiscard]);
+  const snapshot = useRecoveryFolderSnapshotState({
     accessibleOrganizationIds: stableAccessibleIds,
     currentOrganizationId,
     documentListRevision,
     documentQueries,
     nodeIdsKey,
+    onScopeReset,
     revision,
-    setConfirm,
-    setError,
   });
+  removeFolderRef.current = snapshot.removeFolder;
   const localFolders = listLocalOrphanFolders(
     containerNodes,
     currentOrganizationId,
-    pendingMoveIds,
+    snapshot.pendingMoveIds,
     stableAccessibleIds,
   );
-  const { busy, discard } = useRecoveryDiscard({
-    confirm,
-    documentQueries,
-    setError,
-    onResult: (removed) => {
-      setConfirm(null);
-      if (!removed) {
-        setRevision((value) => value + 1);
-        setError(
-          "This folder changed. Review the updated copy before discarding it.",
-        );
-      } else {
-        params.onRecoveryChanged();
-        setError(null);
-        setFolders((rows) =>
-          rows.filter((row) => row.containerId !== confirm?.containerId),
-        );
-      }
-    },
-  });
   const refresh = () => {
     setError(null);
     setRevision((value) => value + 1);
   };
-  const dismissNotice = async (noticeId: string) => {
-    if (typeof documentQueries.dismissLocalSyncNotice !== "function") return;
-    try {
-      await documentQueries.dismissLocalSyncNotice(noticeId);
-      setNotices((rows) => rows.filter((row) => row.id !== noticeId));
-      params.onRecoveryChanged();
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not dismiss notice.",
-      );
-    }
-  };
+  const dismissNotice = (noticeId: string) =>
+    dismissScopedNotice({
+      documentQueries,
+      generation: scopeGenerationRef.current,
+      noticeId,
+      onRecoveryChanged: params.onRecoveryChanged,
+      removeNotice: snapshot.removeNotice,
+      scopeGenerationRef,
+      setError,
+    });
 
   return {
-    folders,
-    notices,
+    folders: snapshot.folders,
+    notices: snapshot.notices,
     localFolders,
-    error: error ?? loadError,
+    error: error ?? snapshot.loadError,
     confirm,
     setConfirm,
     busy,
