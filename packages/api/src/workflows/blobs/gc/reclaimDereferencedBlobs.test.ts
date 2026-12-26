@@ -7,59 +7,28 @@ import {
   blobs,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
+import {
+  blobRowExists,
+  cleanupGcBlobRows,
+  expectReclaimAuditMismatch,
+  GC_GRACE_PERIOD_MS,
+  GC_HOUR_MS,
+  gcStorageKeyFor,
+  insertDereferencedBlob,
+} from "../../../../test/helpers/blobWorkflows/gcFixtures";
 import { runReclaimDereferencedBlobsWorkflow } from "./reclaimDereferencedBlobs";
 
-const ORGANIZATION_ID = "fd48148f-2bb0-420d-925a-7007d5c1c40f";
-
-const HOUR_MS = 60 * 60 * 1000;
-
-async function insertDereferencedBlob(input: {
-  readonly id: string;
-  readonly dereferencedAt: Date;
-  readonly storageKey?: string;
-}): Promise<void> {
-  const storageKey =
-    input.storageKey ??
-    `organizations/${ORGANIZATION_ID}/blob-stages/${input.id}`;
-  await db.insert(blobs).values({
-    id: input.id,
-    storageKey,
-    sha256: `sha256:${input.id}`,
-    byteLength: 1,
-    dereferencedAt: input.dereferencedAt,
-  });
-  await db.insert(blobAuditObjects).values({
-    blobId: input.id,
-    byteLength: 1,
-    historicalBytesRetained: false,
-    liveStorageKey: storageKey,
-    organizationId: ORGANIZATION_ID,
-    retentionMode: "live_only",
-    sha256: `sha256:${input.id}`,
-  });
-}
-
-async function blobExists(id: string): Promise<boolean> {
-  const rows = await db
-    .select({ id: blobs.id })
-    .from(blobs)
-    .where(eq(blobs.id, id));
-  return rows.length > 0;
-}
-
 test("reclaims an unreferenced blob dereferenced past the grace period", async () => {
-  const blobId = crypto.randomUUID();
-  await insertDereferencedBlob({
-    id: blobId,
-    dereferencedAt: new Date(Date.now() - 48 * HOUR_MS),
+  const blobId = await insertDereferencedBlob({
+    dereferencedAt: new Date(Date.now() - 48 * GC_HOUR_MS),
   });
 
   const result = await runReclaimDereferencedBlobsWorkflow(db, {
-    gracePeriodMs: 24 * HOUR_MS,
+    gracePeriodMs: GC_GRACE_PERIOD_MS,
   });
 
   expect(result.reclaimedBlobIds).toContain(blobId);
-  expect(await blobExists(blobId)).toBe(false);
+  expect(await blobRowExists(blobId)).toBe(false);
   const [auditObject] = await db
     .select({
       liveStorageKey: blobAuditObjects.liveStorageKey,
@@ -68,106 +37,71 @@ test("reclaims an unreferenced blob dereferenced past the grace period", async (
     })
     .from(blobAuditObjects)
     .where(eq(blobAuditObjects.blobId, blobId));
-  expect(auditObject?.liveStorageKey).toBe(
-    `organizations/${ORGANIZATION_ID}/blob-stages/${blobId}`,
-  );
+  expect(auditObject?.liveStorageKey).toBe(gcStorageKeyFor(blobId));
   expect(auditObject?.objectDeletedAt).toBeNull();
   expect(auditObject?.prunedAt).toBeInstanceOf(Date);
 });
 
 test("does not reclaim a blob still within the grace period", async () => {
-  const blobId = crypto.randomUUID();
-  await insertDereferencedBlob({
-    id: blobId,
-    dereferencedAt: new Date(Date.now() - 1 * HOUR_MS),
+  const blobId = await insertDereferencedBlob({
+    dereferencedAt: new Date(Date.now() - 1 * GC_HOUR_MS),
   });
 
   const result = await runReclaimDereferencedBlobsWorkflow(db, {
-    gracePeriodMs: 24 * HOUR_MS,
+    gracePeriodMs: GC_GRACE_PERIOD_MS,
   });
 
   expect(result.reclaimedBlobIds).not.toContain(blobId);
-  expect(await blobExists(blobId)).toBe(true);
+  expect(await blobRowExists(blobId)).toBe(true);
 });
 
 test("fails closed when required audit deletion state is missing", async () => {
   const blobId = crypto.randomUUID();
   await db.insert(blobs).values({
     byteLength: 1,
-    dereferencedAt: new Date(Date.now() - 48 * HOUR_MS),
+    dereferencedAt: new Date(Date.now() - 48 * GC_HOUR_MS),
     id: blobId,
     sha256: `sha256:${blobId}`,
-    storageKey: `organizations/${ORGANIZATION_ID}/blob-stages/${blobId}`,
+    storageKey: gcStorageKeyFor(blobId),
   });
 
-  await expect(
-    runReclaimDereferencedBlobsWorkflow(db, {
-      gracePeriodMs: 24 * HOUR_MS,
-    }),
-  ).rejects.toThrow("audit metadata does not match live storage");
-  expect(await blobExists(blobId)).toBe(true);
+  await expectReclaimAuditMismatch({});
+  expect(await blobRowExists(blobId)).toBe(true);
   await db.delete(blobs).where(eq(blobs.id, blobId));
 });
 
 test("a corrupt first candidate does not block later healthy reclamation", async () => {
-  const corruptBlobId = crypto.randomUUID();
-  const healthyBlobId = crypto.randomUUID();
-  await insertDereferencedBlob({
-    dereferencedAt: new Date(Date.now() - 49 * HOUR_MS),
-    id: corruptBlobId,
+  const corruptBlobId = await insertDereferencedBlob({
+    corruptAudit: true,
+    dereferencedAt: new Date(Date.now() - 49 * GC_HOUR_MS),
   });
-  await db
-    .update(blobAuditObjects)
-    .set({ sha256: "mismatched-audit-digest" })
-    .where(eq(blobAuditObjects.blobId, corruptBlobId));
-  await insertDereferencedBlob({
-    dereferencedAt: new Date(Date.now() - 48 * HOUR_MS),
-    id: healthyBlobId,
+  const healthyBlobId = await insertDereferencedBlob({
+    dereferencedAt: new Date(Date.now() - 48 * GC_HOUR_MS),
   });
 
-  await expect(
-    runReclaimDereferencedBlobsWorkflow(db, {
-      gracePeriodMs: 24 * HOUR_MS,
-    }),
-  ).rejects.toThrow("audit metadata does not match live storage");
-  expect(await blobExists(corruptBlobId)).toBe(true);
-  expect(await blobExists(healthyBlobId)).toBe(false);
+  await expectReclaimAuditMismatch({});
+  expect(await blobRowExists(corruptBlobId)).toBe(true);
+  expect(await blobRowExists(healthyBlobId)).toBe(false);
   const [healthyAudit] = await db
     .select({ prunedAt: blobAuditObjects.prunedAt })
     .from(blobAuditObjects)
     .where(eq(blobAuditObjects.blobId, healthyBlobId));
   expect(healthyAudit?.prunedAt).toBeInstanceOf(Date);
-  await db.delete(blobs).where(eq(blobs.id, corruptBlobId));
-  await db
-    .delete(blobAuditObjects)
-    .where(eq(blobAuditObjects.blobId, corruptBlobId));
+  await cleanupGcBlobRows([corruptBlobId]);
 });
 
 test("a corrupt bounded candidate rotates behind healthy work", async () => {
   const now = new Date();
-  const corruptBlobId = crypto.randomUUID();
-  const healthyBlobId = crypto.randomUUID();
-  const corruptDereferencedAt = new Date(now.getTime() - 49 * HOUR_MS);
-  await insertDereferencedBlob({
+  const corruptDereferencedAt = new Date(now.getTime() - 49 * GC_HOUR_MS);
+  const corruptBlobId = await insertDereferencedBlob({
+    corruptAudit: true,
     dereferencedAt: corruptDereferencedAt,
-    id: corruptBlobId,
   });
-  await db
-    .update(blobAuditObjects)
-    .set({ sha256: "mismatched-audit-digest" })
-    .where(eq(blobAuditObjects.blobId, corruptBlobId));
-  await insertDereferencedBlob({
-    dereferencedAt: new Date(now.getTime() - 48 * HOUR_MS),
-    id: healthyBlobId,
+  const healthyBlobId = await insertDereferencedBlob({
+    dereferencedAt: new Date(now.getTime() - 48 * GC_HOUR_MS),
   });
 
-  await expect(
-    runReclaimDereferencedBlobsWorkflow(db, {
-      gracePeriodMs: 24 * HOUR_MS,
-      limit: 1,
-      now,
-    }),
-  ).rejects.toThrow("audit metadata does not match live storage");
+  await expectReclaimAuditMismatch({ limit: 1, now });
   const [rotated] = await db
     .select({
       dereferencedAt: blobs.dereferencedAt,
@@ -179,23 +113,18 @@ test("a corrupt bounded candidate rotates behind healthy work", async () => {
   expect(rotated?.reclaimAttemptedAt).toEqual(now);
 
   const result = await runReclaimDereferencedBlobsWorkflow(db, {
-    gracePeriodMs: 24 * HOUR_MS,
+    gracePeriodMs: GC_GRACE_PERIOD_MS,
     limit: 1,
     now,
   });
   expect(result.reclaimedBlobIds).toEqual([healthyBlobId]);
-  expect(await blobExists(corruptBlobId)).toBe(true);
-  await db.delete(blobs).where(eq(blobs.id, corruptBlobId));
-  await db
-    .delete(blobAuditObjects)
-    .where(eq(blobAuditObjects.blobId, corruptBlobId));
+  expect(await blobRowExists(corruptBlobId)).toBe(true);
+  await cleanupGcBlobRows([corruptBlobId]);
 });
 
 test("revives a dereferenced blob that a binding re-references", async () => {
-  const blobId = crypto.randomUUID();
-  await insertDereferencedBlob({
-    id: blobId,
-    dereferencedAt: new Date(Date.now() - 48 * HOUR_MS),
+  const blobId = await insertDereferencedBlob({
+    dereferencedAt: new Date(Date.now() - 48 * GC_HOUR_MS),
   });
   // A bind re-referenced the blob after purge soft-deleted it.
   await db.insert(attachmentBindings).values({
@@ -206,7 +135,7 @@ test("revives a dereferenced blob that a binding re-references", async () => {
   });
 
   const result = await runReclaimDereferencedBlobsWorkflow(db, {
-    gracePeriodMs: 24 * HOUR_MS,
+    gracePeriodMs: GC_GRACE_PERIOD_MS,
   });
 
   expect(result.revivedBlobIds).toContain(blobId);
@@ -219,25 +148,22 @@ test("revives a dereferenced blob that a binding re-references", async () => {
 });
 
 test("detached bindings preserve audit history without keeping bytes live", async () => {
-  const blobId = crypto.randomUUID();
-  await insertDereferencedBlob({
-    id: blobId,
-    dereferencedAt: new Date(Date.now() - 48 * HOUR_MS),
-  });
+  const dereferencedAt = new Date(Date.now() - 48 * GC_HOUR_MS);
+  const blobId = await insertDereferencedBlob({ dereferencedAt });
   await db.insert(attachmentBindings).values({
     id: crypto.randomUUID(),
     documentId: crypto.randomUUID(),
     slotId: "slot_detached_history",
     blobId,
-    detachedAt: new Date(Date.now() - 48 * HOUR_MS),
+    detachedAt: dereferencedAt,
   });
 
   const result = await runReclaimDereferencedBlobsWorkflow(db, {
-    gracePeriodMs: 24 * HOUR_MS,
+    gracePeriodMs: GC_GRACE_PERIOD_MS,
   });
 
   expect(result.reclaimedBlobIds).toContain(blobId);
-  expect(await blobExists(blobId)).toBe(false);
+  expect(await blobRowExists(blobId)).toBe(false);
   const bindings = await db
     .select({ id: attachmentBindings.id })
     .from(attachmentBindings)
@@ -251,10 +177,8 @@ test("detached bindings preserve audit history without keeping bytes live", asyn
 });
 
 test("reclaims a blob's content-key epoch rows", async () => {
-  const blobId = crypto.randomUUID();
-  await insertDereferencedBlob({
-    id: blobId,
-    dereferencedAt: new Date(Date.now() - 48 * HOUR_MS),
+  const blobId = await insertDereferencedBlob({
+    dereferencedAt: new Date(Date.now() - 48 * GC_HOUR_MS),
   });
   await db.insert(blobContentKeyEpochs).values({
     blobId,
@@ -263,7 +187,7 @@ test("reclaims a blob's content-key epoch rows", async () => {
   });
 
   await runReclaimDereferencedBlobsWorkflow(db, {
-    gracePeriodMs: 24 * HOUR_MS,
+    gracePeriodMs: GC_GRACE_PERIOD_MS,
   });
 
   const epochRows = await db

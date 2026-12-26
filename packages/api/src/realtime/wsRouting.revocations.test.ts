@@ -1,35 +1,23 @@
 import { expect, test } from "bun:test";
 import {
-  applyContainerInterest,
-  C1,
-  documentEvent,
-  fakeSocket,
-} from "../../test/helpers/wsRouting";
-import { WsEventRouter } from "./wsRouting";
+  createRouterFixture,
+  routeJsonEvent,
+} from "../../test/helpers/realtime/wsRoutingFixtures";
+import { C1, documentEvent } from "../../test/helpers/wsRouting";
 
 const X = "00000000-0000-4000-8000-000000000008";
 const Y = "00000000-0000-4000-8000-000000000009";
 
 test("access_changed evicts interest and tells interested sockets to resync", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket("alice");
-  const bob = fakeSocket("bob");
-  router.open(alice);
-  router.open(bob);
-  applyContainerInterest(
+  const {
     router,
-    alice,
-    JSON.stringify({ type: "known_containers", containerIds: [X, Y] }),
-  );
-  applyContainerInterest(
-    router,
-    bob,
-    JSON.stringify({ type: "known_containers", containerIds: [X] }),
-  );
+    sockets: [alice, bob],
+  } = createRouterFixture([
+    { containerIds: [X, Y], userId: "alice" },
+    { containerIds: [X], userId: "bob" },
+  ]);
 
-  router.routeServerEvent(
-    JSON.stringify({ type: "access_changed", containerId: X }),
-  );
+  routeJsonEvent(router, { type: "access_changed", containerId: X });
 
   const resync = JSON.stringify({ containerIds: [X], type: "resync_required" });
   // Y has an independent verified path and keeps its subscription.
@@ -44,26 +32,20 @@ test("access_changed evicts interest and tells interested sockets to resync", ()
 });
 
 test("session_revoked closes only sockets for that session", () => {
-  const router = new WsEventRouter();
-  const aliceA = fakeSocket("alice", "alice-a");
-  const aliceB = fakeSocket("alice", "alice-b");
-  const bob = fakeSocket("bob", "alice-a");
-  router.open(aliceA);
-  router.open(aliceB);
-  router.open(bob);
-  applyContainerInterest(
+  const {
     router,
-    aliceA,
-    JSON.stringify({ type: "known_containers", containerIds: [C1] }),
-  );
+    sockets: [aliceA, aliceB, bob],
+  } = createRouterFixture([
+    { containerIds: [C1], sessionId: "alice-a", userId: "alice" },
+    { sessionId: "alice-b", userId: "alice" },
+    { sessionId: "alice-a", userId: "bob" },
+  ]);
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "session_revoked",
-      userId: "alice",
-      sessionId: "alice-a",
-    }),
-  );
+  routeJsonEvent(router, {
+    type: "session_revoked",
+    userId: "alice",
+    sessionId: "alice-a",
+  });
 
   expect(aliceA.closed).toEqual([{ code: 1008, reason: "Session revoked" }]);
   expect(aliceB.closed).toEqual([]);

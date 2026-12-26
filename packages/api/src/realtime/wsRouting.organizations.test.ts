@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
-import { fakeSocket } from "../../test/helpers/wsRouting";
-import { type WsConnection, WsEventRouter } from "./wsRouting";
+import {
+  createRouterFixture,
+  declareAuthorizedOrganization,
+  parsedSentFrames,
+  routeJsonEvent,
+} from "../../test/helpers/realtime/wsRoutingFixtures";
 
 const ORG_A = "00000000-0000-4000-8000-00000000000a";
 const ORG_B = "00000000-0000-4000-8000-00000000000b";
@@ -9,51 +13,33 @@ const USER_B = "20000000-0000-4000-8000-00000000000b";
 const DECLARATION_ID = "organization-interest-a";
 const CURSOR = "eyJ2ZXJzaW9uIjo2fQ";
 
-function declareAuthorizedOrganization(
-  router: WsEventRouter,
-  ws: WsConnection,
-  organizationId: string | null,
-): void {
-  const action = router.handleClientMessage(
-    ws,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: DECLARATION_ID,
-      organizationIds: organizationId ? [organizationId] : [],
-    }),
-  );
-  expect(action).toEqual({
-    declarationId: DECLARATION_ID,
-    kind: "organization-replace",
-    organizationId,
-  });
-  router.applyAuthorizedOrganizationInterest(ws, organizationId);
-}
-
 test("routes the committed cursor to the audience including the author session", () => {
-  const router = new WsEventRouter();
-  const author = fakeSocket(USER_A, "shared-session");
-  const sameSessionPeer = fakeSocket(USER_A, "shared-session");
-  const otherSession = fakeSocket(USER_A, "other-session");
-  const otherOrganization = fakeSocket(USER_B);
-  router.open(author);
-  router.open(sameSessionPeer);
-  router.open(otherSession);
-  router.open(otherOrganization);
-  declareAuthorizedOrganization(router, author, ORG_A);
-  declareAuthorizedOrganization(router, sameSessionPeer, ORG_A);
-  declareAuthorizedOrganization(router, otherSession, ORG_A);
-  declareAuthorizedOrganization(router, otherOrganization, ORG_B);
-
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "organization_read_model_changed",
-      organizationId: ORG_A,
-      cursor: CURSOR,
-      recipientUserIds: [USER_A],
-      internalOnly: "must not cross the websocket boundary",
-    }),
+  const {
+    router,
+    sockets: [author, sameSessionPeer, otherSession, otherOrganization],
+  } = createRouterFixture([
+    { sessionId: "shared-session", userId: USER_A },
+    { sessionId: "shared-session", userId: USER_A },
+    { sessionId: "other-session", userId: USER_A },
+    { userId: USER_B },
+  ]);
+  declareAuthorizedOrganization(router, author, ORG_A, DECLARATION_ID);
+  declareAuthorizedOrganization(router, sameSessionPeer, ORG_A, DECLARATION_ID);
+  declareAuthorizedOrganization(router, otherSession, ORG_A, DECLARATION_ID);
+  declareAuthorizedOrganization(
+    router,
+    otherOrganization,
+    ORG_B,
+    DECLARATION_ID,
   );
+
+  routeJsonEvent(router, {
+    type: "organization_read_model_changed",
+    organizationId: ORG_A,
+    cursor: CURSOR,
+    recipientUserIds: [USER_A],
+    internalOnly: "must not cross the websocket boundary",
+  });
 
   const clientMessage = {
     type: "organization_read_model_changed",
@@ -61,56 +47,50 @@ test("routes the committed cursor to the audience including the author session",
     cursor: CURSOR,
   };
   for (const socket of [author, sameSessionPeer, otherSession]) {
-    expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
-      clientMessage,
-    ]);
+    expect(parsedSentFrames(socket)).toEqual([clientMessage]);
   }
   expect(otherOrganization.sent).toEqual([]);
 });
 
 test("organization interest replaces scope and is removed on close", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket(USER_A);
-  router.open(alice);
-  declareAuthorizedOrganization(router, alice, ORG_A);
-  declareAuthorizedOrganization(router, alice, ORG_B);
+  const {
+    router,
+    sockets: [alice],
+  } = createRouterFixture([{ userId: USER_A }]);
+  declareAuthorizedOrganization(router, alice, ORG_A, DECLARATION_ID);
+  declareAuthorizedOrganization(router, alice, ORG_B, DECLARATION_ID);
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "organization_read_model_changed",
-      organizationId: ORG_A,
-      cursor: CURSOR,
-      recipientUserIds: [USER_A],
-    }),
-  );
+  routeJsonEvent(router, {
+    type: "organization_read_model_changed",
+    organizationId: ORG_A,
+    cursor: CURSOR,
+    recipientUserIds: [USER_A],
+  });
   expect(alice.sent).toEqual([]);
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "organization_read_model_changed",
-      organizationId: ORG_B,
-      cursor: CURSOR,
-      recipientUserIds: [USER_A],
-    }),
-  );
+  routeJsonEvent(router, {
+    type: "organization_read_model_changed",
+    organizationId: ORG_B,
+    cursor: CURSOR,
+    recipientUserIds: [USER_A],
+  });
   expect(alice.sent).toHaveLength(1);
 
   router.close(alice);
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "organization_read_model_changed",
-      organizationId: ORG_B,
-      cursor: CURSOR,
-      recipientUserIds: [USER_A],
-    }),
-  );
+  routeJsonEvent(router, {
+    type: "organization_read_model_changed",
+    organizationId: ORG_B,
+    cursor: CURSOR,
+    recipientUserIds: [USER_A],
+  });
   expect(alice.sent).toHaveLength(1);
 });
 
 test("rejects malformed organization interest declarations", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket(USER_A);
-  router.open(alice);
+  const {
+    router,
+    sockets: [alice],
+  } = createRouterFixture([{ userId: USER_A }]);
 
   expect(
     router.handleClientMessage(
@@ -145,22 +125,21 @@ test("rejects malformed organization interest declarations", () => {
     ).toBeNull();
   }
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "organization_read_model_changed",
-      organizationId: ORG_A,
-      cursor: CURSOR,
-      recipientUserIds: [USER_A],
-    }),
-  );
+  routeJsonEvent(router, {
+    type: "organization_read_model_changed",
+    organizationId: ORG_A,
+    cursor: CURSOR,
+    recipientUserIds: [USER_A],
+  });
   expect(alice.sent).toEqual([]);
 });
 
 test("accepts an organization declaration ID at the maximum length", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket(USER_A);
+  const {
+    router,
+    sockets: [alice],
+  } = createRouterFixture([{ userId: USER_A }]);
   const declarationId = "x".repeat(128);
-  router.open(alice);
 
   expect(
     router.handleClientMessage(
@@ -179,10 +158,11 @@ test("accepts an organization declaration ID at the maximum length", () => {
 });
 
 test("drops organization events without a strict authoritative audience", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket(USER_A);
-  router.open(alice);
-  declareAuthorizedOrganization(router, alice, ORG_A);
+  const {
+    router,
+    sockets: [alice],
+  } = createRouterFixture([{ userId: USER_A }]);
+  declareAuthorizedOrganization(router, alice, ORG_A, DECLARATION_ID);
 
   for (const event of [
     { type: "organization_read_model_changed", organizationId: ORG_A },
@@ -198,35 +178,29 @@ test("drops organization events without a strict authoritative audience", () => 
       recipientUserIds: [USER_A],
     },
   ]) {
-    router.routeServerEvent(JSON.stringify(event));
+    routeJsonEvent(router, event);
   }
 
   expect(alice.sent).toEqual([]);
 });
 
 test("notifies an audience revocation once and restores later delivery", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket(USER_A);
-  const bob = fakeSocket(USER_B);
-  router.open(alice);
-  router.open(bob);
-  declareAuthorizedOrganization(router, alice, ORG_A);
-  declareAuthorizedOrganization(router, bob, ORG_A);
+  const {
+    router,
+    sockets: [alice, bob],
+  } = createRouterFixture([{ userId: USER_A }, { userId: USER_B }]);
+  declareAuthorizedOrganization(router, alice, ORG_A, DECLARATION_ID);
+  declareAuthorizedOrganization(router, bob, ORG_A, DECLARATION_ID);
 
   const publishTo = (recipientUserIds: string[]) =>
-    router.routeServerEvent(
-      JSON.stringify({
-        type: "organization_read_model_changed",
-        organizationId: ORG_A,
-        cursor: CURSOR,
-        recipientUserIds,
-      }),
-    );
+    routeJsonEvent(router, {
+      type: "organization_read_model_changed",
+      organizationId: ORG_A,
+      cursor: CURSOR,
+      recipientUserIds,
+    });
 
-  publishTo([USER_A, USER_B]);
-  publishTo([USER_B]);
-  publishTo([USER_B]);
-  expect(alice.sent.map((message) => JSON.parse(message))).toEqual([
+  const cycleFrames = [
     {
       type: "organization_read_model_changed",
       organizationId: ORG_A,
@@ -236,29 +210,15 @@ test("notifies an audience revocation once and restores later delivery", () => {
       type: "organization_read_model_access_revoked",
       organizationId: ORG_A,
     },
-  ]);
+  ];
+
+  publishTo([USER_A, USER_B]);
+  publishTo([USER_B]);
+  publishTo([USER_B]);
+  expect(parsedSentFrames(alice)).toEqual(cycleFrames);
   expect(bob.sent).toHaveLength(3);
 
   publishTo([USER_A, USER_B]);
   publishTo([USER_B]);
-  expect(alice.sent.map((message) => JSON.parse(message))).toEqual([
-    {
-      type: "organization_read_model_changed",
-      organizationId: ORG_A,
-      cursor: CURSOR,
-    },
-    {
-      type: "organization_read_model_access_revoked",
-      organizationId: ORG_A,
-    },
-    {
-      type: "organization_read_model_changed",
-      organizationId: ORG_A,
-      cursor: CURSOR,
-    },
-    {
-      type: "organization_read_model_access_revoked",
-      organizationId: ORG_A,
-    },
-  ]);
+  expect(parsedSentFrames(alice)).toEqual([...cycleFrames, ...cycleFrames]);
 });

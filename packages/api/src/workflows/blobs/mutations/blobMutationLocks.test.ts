@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { blobs } from "@tearleads/api-shared/schema";
+import { runWithHeldTransactionLock } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import {
   lockBlobMutationRows,
   planBlobMutationLockIds,
@@ -52,42 +53,24 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       })),
     );
 
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
-    });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
-    const holder = db.transaction(async (tx) => {
-      await lockBlobMutationRows({
-        blobIds: [firstBlobId, secondBlobId],
-        executor: tx,
+    const { settledAfterRelease, settledWhileHeld } =
+      await runWithHeldTransactionLock({
+        acquireLock: (tx) =>
+          lockBlobMutationRows({
+            blobIds: [firstBlobId, secondBlobId],
+            executor: tx,
+          }),
+        runContender: () =>
+          db.transaction((tx) =>
+            lockBlobMutationRows({
+              blobIds: [secondBlobId, firstBlobId],
+              executor: tx,
+            }),
+          ),
       });
-      markHeld();
-      await hold;
-    });
-
-    await held;
-    let contenderSettled = false;
-    const contender = db
-      .transaction((tx) =>
-        lockBlobMutationRows({
-          blobIds: [secondBlobId, firstBlobId],
-          executor: tx,
-        }),
-      )
-      .then(() => {
-        contenderSettled = true;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const settledWhileHeld = contenderSettled;
-    releaseHold();
-    await Promise.all([holder, contender]);
 
     expect(settledWhileHeld).toBe(false);
-    expect(contenderSettled).toBe(true);
+    expect(settledAfterRelease).toBe(true);
   },
   30_000,
 );

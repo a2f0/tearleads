@@ -1,90 +1,53 @@
 import { expect, setSystemTime, test } from "bun:test";
-import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
+import {
+  type DatabaseTransaction,
+  db,
+  getDefaultApiDatabaseKind,
+} from "@tearleads/api-shared/postgres";
 import {
   attachmentBindings,
   blobAuditObjects,
   blobs,
 } from "@tearleads/api-shared/schema";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import {
+  blobRowExists,
+  cleanupGcBlobRows,
+  corruptBlobAuditDigest,
+  expectReclaimAuditMismatch,
+  GC_GRACE_PERIOD_MS,
+  GC_HOUR_MS,
+  insertDereferencedBlob,
+  readDatabaseWallClock,
+} from "../../../../test/helpers/blobWorkflows/gcFixtures";
+import { runWithHeldTransactionLock } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../../test/helpers/postgresConcurrency";
-import { wallClockNowExpression } from "../../../utils/postgresSql";
 import { lockBlobMutationRows } from "../mutations/blobMutationLocks";
 import {
   deferFailedBlobReclaim,
   runReclaimDereferencedBlobsWorkflow,
 } from "./reclaimDereferencedBlobs";
 
-const ORGANIZATION_ID = "fd48148f-2bb0-420d-925a-7007d5c1c40f";
-
-const HOUR_MS = 60 * 60 * 1000;
-
-async function insertDereferencedBlob(input: {
-  readonly id: string;
-  readonly dereferencedAt: Date;
-}): Promise<void> {
-  const storageKey = `organizations/${ORGANIZATION_ID}/blob-stages/${input.id}`;
-  await db.insert(blobs).values({
-    id: input.id,
-    storageKey,
-    sha256: `sha256:${input.id}`,
-    byteLength: 1,
-    dereferencedAt: input.dereferencedAt,
-  });
-  await db.insert(blobAuditObjects).values({
-    blobId: input.id,
-    byteLength: 1,
-    historicalBytesRetained: false,
-    liveStorageKey: storageKey,
-    organizationId: ORGANIZATION_ID,
-    retentionMode: "live_only",
-    sha256: `sha256:${input.id}`,
-  });
-}
-
-async function blobExists(id: string): Promise<boolean> {
-  const rows = await db
-    .select({ id: blobs.id })
-    .from(blobs)
-    .where(eq(blobs.id, id));
-  return rows.length > 0;
-}
-
-async function readDatabaseWallClock(): Promise<Date> {
-  const [row] = await db
-    .select({ now: wallClockNowExpression().mapWith(blobs.createdAt) })
-    .from(sql`(select 1) as database_clock`);
-  if (!row) {
-    throw new Error("Database wall clock query returned no row");
-  }
-  return row.now;
-}
-
-async function cleanupBlob(blobId: string): Promise<void> {
-  await db.delete(blobs).where(eq(blobs.id, blobId));
-  await db.delete(blobAuditObjects).where(eq(blobAuditObjects.blobId, blobId));
-}
-
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "uses the database clock for the default cutoff under API host skew",
   async () => {
     const actualNow = new Date();
-    const blobId = crypto.randomUUID();
-    await insertDereferencedBlob({ id: blobId, dereferencedAt: actualNow });
+    const blobId = await insertDereferencedBlob({ dereferencedAt: actualNow });
 
-    setSystemTime(new Date(actualNow.getTime() + 48 * HOUR_MS));
+    setSystemTime(new Date(actualNow.getTime() + 48 * GC_HOUR_MS));
     try {
       const result = await runReclaimDereferencedBlobsWorkflow(db, {
-        gracePeriodMs: 24 * HOUR_MS,
+        gracePeriodMs: GC_GRACE_PERIOD_MS,
       });
 
       expect(result.reclaimedBlobIds).not.toContain(blobId);
-      expect(await blobExists(blobId)).toBe(true);
+      expect(await blobRowExists(blobId)).toBe(true);
     } finally {
       setSystemTime();
-      await cleanupBlob(blobId);
+      await cleanupGcBlobRows([blobId]);
     }
   },
 );
@@ -93,10 +56,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a PostgreSQL timestamp with microseconds rotates after reclaim failure",
   async () => {
     const retryAt = new Date();
-    const blobId = crypto.randomUUID();
-    await insertDereferencedBlob({
-      dereferencedAt: new Date(retryAt.getTime() - 49 * HOUR_MS),
-      id: blobId,
+    const blobId = await insertDereferencedBlob({
+      dereferencedAt: new Date(retryAt.getTime() - 49 * GC_HOUR_MS),
     });
     try {
       await db
@@ -107,18 +68,9 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         .select({ dereferencedAt: blobs.dereferencedAt })
         .from(blobs)
         .where(eq(blobs.id, blobId));
-      await db
-        .update(blobAuditObjects)
-        .set({ sha256: "mismatched-audit-digest" })
-        .where(eq(blobAuditObjects.blobId, blobId));
+      await corruptBlobAuditDigest(blobId);
 
-      await expect(
-        runReclaimDereferencedBlobsWorkflow(db, {
-          gracePeriodMs: 24 * HOUR_MS,
-          limit: 1,
-          now: retryAt,
-        }),
-      ).rejects.toThrow("audit metadata does not match live storage");
+      await expectReclaimAuditMismatch({ limit: 1, now: retryAt });
       const [rotated] = await db
         .select({
           dereferencedAt: blobs.dereferencedAt,
@@ -129,7 +81,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       expect(rotated?.dereferencedAt).toEqual(before?.dereferencedAt);
       expect(rotated?.reclaimAttemptedAt).toEqual(retryAt);
     } finally {
-      await cleanupBlob(blobId);
+      await cleanupGcBlobRows([blobId]);
     }
   },
   30_000,
@@ -138,18 +90,15 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a late overlapping sweep cannot move a newer retry marker backward",
   async () => {
-    const blobId = crypto.randomUUID();
     const olderSweepAt = new Date("2026-08-22T00:00:00.000Z");
     const newerSweepAt = new Date("2026-08-22T01:00:00.000Z");
-    const dereferencedAt = new Date("2026-08-20T00:00:00.000Z");
-    await insertDereferencedBlob({ dereferencedAt, id: blobId });
-
-    let releaseOlderSweep!: () => void;
-    const olderSweepDelay = new Promise<void>((resolve) => {
-      releaseOlderSweep = resolve;
+    const blobId = await insertDereferencedBlob({
+      dereferencedAt: new Date("2026-08-20T00:00:00.000Z"),
     });
+
+    const olderSweepDelay = Promise.withResolvers<void>();
     const olderSweep = (async () => {
-      await olderSweepDelay;
+      await olderSweepDelay.promise;
       await deferFailedBlobReclaim(db, {
         blobId,
         cutoff: olderSweepAt,
@@ -163,7 +112,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         cutoff: newerSweepAt,
         retryAt: newerSweepAt,
       });
-      releaseOlderSweep();
+      olderSweepDelay.resolve();
       await olderSweep;
 
       const [row] = await db
@@ -172,66 +121,57 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         .where(eq(blobs.id, blobId));
       expect(row?.reclaimAttemptedAt).toEqual(newerSweepAt);
     } finally {
-      releaseOlderSweep();
+      olderSweepDelay.resolve();
       await olderSweep.catch(() => undefined);
-      await cleanupBlob(blobId);
+      await cleanupGcBlobRows([blobId]);
     }
   },
   30_000,
 );
 
+async function runReclaimBehindHeldBlobLock(input: {
+  readonly beforeCommit?: (tx: DatabaseTransaction) => Promise<void>;
+  readonly blobId: string;
+  readonly now: Date;
+  readonly onBlocked?: () => Promise<void>;
+}) {
+  return runWithHeldTransactionLock({
+    acquireLock: (tx) =>
+      lockBlobMutationRows({ blobIds: [input.blobId], executor: tx }),
+    ...(input.beforeCommit ? { beforeCommit: input.beforeCommit } : {}),
+    ...(input.onBlocked ? { onBlocked: input.onBlocked } : {}),
+    runContender: () =>
+      runReclaimDereferencedBlobsWorkflow(db, {
+        gracePeriodMs: GC_GRACE_PERIOD_MS,
+        now: input.now,
+      }),
+  });
+}
+
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a fresh re-detach after selection restarts the grace period",
   async () => {
     const now = new Date();
-    const blobId = crypto.randomUUID();
-    await insertDereferencedBlob({
-      dereferencedAt: new Date(now.getTime() - 48 * HOUR_MS),
-      id: blobId,
-    });
-
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
-    });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
-    const holder = db.transaction(async (tx) => {
-      await lockBlobMutationRows({ blobIds: [blobId], executor: tx });
-      markHeld();
-      await hold;
-      await tx
-        .update(blobs)
-        .set({ dereferencedAt: now })
-        .where(eq(blobs.id, blobId));
-    });
-
-    await held;
-    let reclaimSettled = false;
-    const reclaim = runReclaimDereferencedBlobsWorkflow(db, {
-      gracePeriodMs: 24 * HOUR_MS,
-      now,
-    }).then((result) => {
-      reclaimSettled = true;
-      return result;
+    const blobId = await insertDereferencedBlob({
+      dereferencedAt: new Date(now.getTime() - 48 * GC_HOUR_MS),
     });
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(reclaimSettled).toBe(false);
-      releaseHold();
-      const [, result] = await Promise.all([holder, reclaim]);
+      const { result, settledWhileHeld } = await runReclaimBehindHeldBlobLock({
+        beforeCommit: async (tx) => {
+          await tx
+            .update(blobs)
+            .set({ dereferencedAt: now })
+            .where(eq(blobs.id, blobId));
+        },
+        blobId,
+        now,
+      });
+      expect(settledWhileHeld).toBe(false);
       expect(result.reclaimedBlobIds).not.toContain(blobId);
-      expect(await blobExists(blobId)).toBe(true);
+      expect(await blobRowExists(blobId)).toBe(true);
     } finally {
-      releaseHold();
-      await Promise.all([
-        holder.catch(() => undefined),
-        reclaim.catch(() => undefined),
-      ]);
-      await cleanupBlob(blobId);
+      await cleanupGcBlobRows([blobId]);
     }
   },
   30_000,
@@ -241,43 +181,20 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "starts the prune audit timestamp after a delayed row lock",
   async () => {
     const sweepStartedAt = new Date();
-    const blobId = crypto.randomUUID();
-    await insertDereferencedBlob({
-      dereferencedAt: new Date(sweepStartedAt.getTime() - 48 * HOUR_MS),
-      id: blobId,
-    });
-
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
-    });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
-    const holder = db.transaction(async (tx) => {
-      await lockBlobMutationRows({ blobIds: [blobId], executor: tx });
-      markHeld();
-      await hold;
-    });
-
-    await held;
-    let reclaimSettled = false;
-    const reclaim = runReclaimDereferencedBlobsWorkflow(db, {
-      gracePeriodMs: 24 * HOUR_MS,
-      now: sweepStartedAt,
-    }).then((result) => {
-      reclaimSettled = true;
-      return result;
+    const blobId = await insertDereferencedBlob({
+      dereferencedAt: new Date(sweepStartedAt.getTime() - 48 * GC_HOUR_MS),
     });
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      const releaseClock = await readDatabaseWallClock();
-      expect(reclaimSettled).toBe(false);
-
-      releaseHold();
-      const [, result] = await Promise.all([holder, reclaim]);
+      let releaseClock = new Date(0);
+      const { result, settledWhileHeld } = await runReclaimBehindHeldBlobLock({
+        blobId,
+        now: sweepStartedAt,
+        onBlocked: async () => {
+          releaseClock = await readDatabaseWallClock();
+        },
+      });
+      expect(settledWhileHeld).toBe(false);
       expect(result.reclaimedBlobIds).toContain(blobId);
 
       const [auditObject] = await db
@@ -288,12 +205,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         auditObject?.prunedAt?.getTime() ?? Number.NEGATIVE_INFINITY,
       ).toBeGreaterThanOrEqual(releaseClock.getTime());
     } finally {
-      releaseHold();
-      await Promise.all([
-        holder.catch(() => undefined),
-        reclaim.catch(() => undefined),
-      ]);
-      await cleanupBlob(blobId);
+      await cleanupGcBlobRows([blobId]);
     }
   },
   30_000,
@@ -312,7 +224,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     }
     for (const id of [lowerId, higherId]) {
       await insertDereferencedBlob({
-        dereferencedAt: new Date(now.getTime() - 48 * HOUR_MS),
+        dereferencedAt: new Date(now.getTime() - 48 * GC_HOUR_MS),
         id,
       });
     }
@@ -329,7 +241,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     });
     const reclaim = runReclaimDereferencedBlobsWorkflow(db, {
       blobIds: [lowerId, higherId],
-      gracePeriodMs: 24 * HOUR_MS,
+      gracePeriodMs: GC_GRACE_PERIOD_MS,
       now,
     });
 
@@ -345,7 +257,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         reclaimedBlobIds: [lowerId],
         revivedBlobIds: [higherId],
       });
-      expect(await blobExists(lowerId)).toBe(false);
+      expect(await blobRowExists(lowerId)).toBe(false);
       const [revived] = await db
         .select({ dereferencedAt: blobs.dereferencedAt })
         .from(blobs)
@@ -360,11 +272,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     } finally {
       await holder.release();
       await reclaim.catch(() => undefined);
-      await db
-        .delete(attachmentBindings)
-        .where(inArray(attachmentBindings.blobId, [lowerId, higherId]));
-      await cleanupBlob(lowerId);
-      await cleanupBlob(higherId);
+      await cleanupGcBlobRows([lowerId, higherId], { includeBindings: true });
     }
   },
   30_000,

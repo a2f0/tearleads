@@ -3,43 +3,34 @@ import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import { authenticate } from "../../../../test/helpers/authenticate";
+import {
+  createDeferred,
+  expectContainerShareLockBlocksUpdate,
+} from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
+import { registerAndAuthenticateUsers } from "../../../../test/helpers/blobWorkflows/mutationFixtures";
 import { gateTransactionExecuteAfterExecution } from "../../../../test/helpers/gateDatabaseExecute";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../../test/helpers/registerUser";
-import {
-  lockAccessManifestHeadsForShare,
-  lockAccessManifestHeadsForUpdate,
-} from "../../../access/read/accessManifestStore";
 import { listCurrentContainerKekTargetClosureIdsMapped } from "../../../access/read/containerKekTargets";
 import { createAttachmentAuthorizationLockPlan } from "./authorization";
 
-function deferred(): {
-  readonly promise: Promise<void>;
-  readonly resolve: () => void;
-} {
-  let resolvePromise = () => {};
-  const promise = new Promise<void>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return { promise, resolve: resolvePromise };
+async function bootstrapRootAndChild() {
+  const owner = createTestUser();
+  await registerAndAuthenticateUsers(owner);
+  const root = await bootstrapRoot(owner);
+  const child = await createChildContainer({ parent: root, signer: owner });
+  return { child, owner, root, rootContainerId: root.kekState.containerId };
 }
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "attachment locks block rekey on a key-target ancestor",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
-    const child = await createChildContainer({ parent: root, signer: owner });
+    const { child, rootContainerId } = await bootstrapRootAndChild();
     const closureIds = await listCurrentContainerKekTargetClosureIdsMapped(
       [child.containerId],
       db,
       (message) => new Error(message),
     );
-    const rootContainerId = root.kekState.containerId;
     expect(closureIds).toEqual([rootContainerId, child.containerId].sort());
     const lockPlan = createAttachmentAuthorizationLockPlan({
       authorizingContainerIds: [child.containerId],
@@ -49,40 +40,10 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       linkedContainerIds: [child.containerId],
     });
 
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
-    });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
-    const holder = db.transaction(async (tx) => {
-      await lockAccessManifestHeadsForShare(
-        "container",
-        lockPlan.containerIds,
-        tx,
-      );
-      markHeld();
-      await hold;
-    });
-
-    await held;
-    let rekeySettled = false;
-    const rekey = db
-      .transaction((tx) =>
-        lockAccessManifestHeadsForUpdate("container", [rootContainerId], tx),
-      )
-      .then(() => {
-        rekeySettled = true;
-      });
-    await new Promise<void>((resolve) => setTimeout(resolve, 300));
-    const settledWhileHeld = rekeySettled;
-    releaseHold();
-    await Promise.all([holder, rekey]);
-
-    expect(settledWhileHeld).toBe(false);
-    expect(rekeySettled).toBe(true);
+    await expectContainerShareLockBlocksUpdate(
+      lockPlan.containerIds,
+      rootContainerId,
+    );
   },
   30_000,
 );
@@ -90,12 +51,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "attachment closure rejects an ancestor recreated after a missing-head read",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
-    const child = await createChildContainer({ parent: root, signer: owner });
-    const rootContainerId = root.kekState.containerId;
+    const { child, rootContainerId } = await bootstrapRootAndChild();
     const [rootHead] = await db
       .select()
       .from(accessManifestHeads)
@@ -118,8 +74,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         ),
       );
 
-    const closureReadReturned = deferred();
-    const releaseClosureRead = deferred();
+    const closureReadReturned = createDeferred();
+    const releaseClosureRead = createDeferred();
     const gatedDatabase = gateTransactionExecuteAfterExecution({
       database: db,
       occurrence: 1,

@@ -1,34 +1,38 @@
 import { expect, test } from "bun:test";
 import {
-  applyContainerInterest,
-  C1,
-  C2,
-  documentEvent,
-  fakeSocket,
-} from "../../test/helpers/wsRouting";
-import { WsEventRouter } from "./wsRouting";
+  createRouterFixture,
+  routeContainerCreateEvent,
+  routeDocumentUpdateEvent,
+} from "../../test/helpers/realtime/wsRoutingFixtures";
+import { C1, C2, documentEvent } from "../../test/helpers/wsRouting";
 
 const CHILD = "00000000-0000-4000-8000-000000000003";
 const PARENT = "00000000-0000-4000-8000-000000000005";
 const SHARED = "00000000-0000-4000-8000-000000000007";
 
-test("delivers a document event only to sockets interested in its containers", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket("alice");
-  const bob = fakeSocket("bob");
-  router.open(alice);
-  router.open(bob);
+function createTwoAliceTabs(
+  containerId: string,
+  firstSessionId: string,
+  secondSessionId: string,
+) {
+  return createRouterFixture([
+    { containerIds: [containerId], sessionId: firstSessionId, userId: "alice" },
+    {
+      containerIds: [containerId],
+      sessionId: secondSessionId,
+      userId: "alice",
+    },
+  ]);
+}
 
-  applyContainerInterest(
+test("delivers a document event only to sockets interested in its containers", () => {
+  const {
     router,
-    alice,
-    JSON.stringify({ type: "known_containers", containerIds: [C1, C2] }),
-  );
-  applyContainerInterest(
-    router,
-    bob,
-    JSON.stringify({ type: "known_containers", containerIds: [C2] }),
-  );
+    sockets: [alice, bob],
+  } = createRouterFixture([
+    { containerIds: [C1, C2], userId: "alice" },
+    { containerIds: [C2], userId: "bob" },
+  ]);
 
   const event = documentEvent([C1]);
   router.routeServerEvent(event);
@@ -39,32 +43,16 @@ test("delivers a document event only to sockets interested in its containers", (
 });
 
 test("excludes the authoring session's own socket from its update echo", () => {
-  const router = new WsEventRouter();
   // Two sessions of the same user, both interested in c1.
-  const authorTab = fakeSocket("alice", "alice-tab-a");
-  const otherTab = fakeSocket("alice", "alice-tab-b");
-  router.open(authorTab);
-  router.open(otherTab);
-  applyContainerInterest(
+  const {
     router,
-    authorTab,
-    JSON.stringify({ type: "known_containers", containerIds: [C1] }),
-  );
-  applyContainerInterest(
-    router,
-    otherTab,
-    JSON.stringify({ type: "known_containers", containerIds: [C1] }),
-  );
+    sockets: [authorTab, otherTab],
+  } = createTwoAliceTabs(C1, "alice-tab-a", "alice-tab-b");
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "document_update_created",
-      containerIds: [C1],
-      documentId: "doc-1",
-      updateIds: ["update-1"],
-      origin: { sessionId: "alice-tab-a", userId: "alice" },
-    }),
-  );
+  routeDocumentUpdateEvent(router, {
+    containerIds: [C1],
+    origin: { sessionId: "alice-tab-a", userId: "alice" },
+  });
 
   // The authoring socket gets nothing back; its other tab still syncs.
   expect(authorTab.sent).toEqual([]);
@@ -72,77 +60,48 @@ test("excludes the authoring session's own socket from its update echo", () => {
 });
 
 test("strips origin from the payload forwarded to clients", () => {
-  const router = new WsEventRouter();
-  const reader = fakeSocket("bob");
-  router.open(reader);
-  applyContainerInterest(
+  const {
     router,
-    reader,
-    JSON.stringify({ type: "known_containers", containerIds: [C1] }),
-  );
+    sockets: [reader],
+  } = createRouterFixture([{ containerIds: [C1], userId: "bob" }]);
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "document_update_created",
-      containerIds: [C1],
-      documentId: "doc-1",
-      updateIds: ["update-1"],
-      origin: { sessionId: "alice-tab-a", userId: "alice" },
-    }),
-  );
+  routeDocumentUpdateEvent(router, {
+    containerIds: [C1],
+    origin: { sessionId: "alice-tab-a", userId: "alice" },
+  });
 
   // The reader is not the author, so it receives the event — but the internal
   // origin (and its sensitive sessionId) is stripped before it goes out. The
   // router re-serializes the remaining fields in their original order, so the
   // forwarded payload is exactly the event minus `origin`.
-  expect(reader.sent).toEqual([
-    JSON.stringify({
-      type: "document_update_created",
-      containerIds: [C1],
-      documentId: "doc-1",
-      updateIds: ["update-1"],
-    }),
-  ]);
+  expect(reader.sent).toEqual([documentEvent([C1])]);
 });
 
 test("drops an event with a malformed origin to prevent session id leaks", () => {
-  const router = new WsEventRouter();
-  const reader = fakeSocket("bob");
-  router.open(reader);
-  applyContainerInterest(
+  const {
     router,
-    reader,
-    JSON.stringify({ type: "known_containers", containerIds: [C1] }),
-  );
+    sockets: [reader],
+  } = createRouterFixture([{ containerIds: [C1], userId: "bob" }]);
 
   // A partial origin (sessionId present, userId missing) is not a valid
   // identity. The published-event schema fails closed on it, so the event is
   // not delivered at all — and the sensitive sessionId in the payload can
   // never reach a client.
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "document_update_created",
-      containerIds: [C1],
-      documentId: "doc-1",
-      updateIds: ["update-1"],
-      origin: { sessionId: "sensitive-session-id" },
-    }),
-  );
+  routeDocumentUpdateEvent(router, {
+    containerIds: [C1],
+    origin: { sessionId: "sensitive-session-id" },
+  });
 
   expect(reader.sent).toEqual([]);
 });
 
 test("delivers to every interested socket when no origin is tagged", () => {
-  const router = new WsEventRouter();
   // An untagged event (e.g. attachment-bind, or pre-origin events) excludes
   // nobody — the author's own socket included — preserving prior behavior.
-  const author = fakeSocket("alice");
-  router.open(author);
-  applyContainerInterest(
+  const {
     router,
-    author,
-    JSON.stringify({ type: "known_containers", containerIds: [C1] }),
-  );
+    sockets: [author],
+  } = createRouterFixture([{ containerIds: [C1], userId: "alice" }]);
 
   const event = documentEvent([C1]);
   router.routeServerEvent(event);
@@ -151,21 +110,13 @@ test("delivers to every interested socket when no origin is tagged", () => {
 });
 
 test("delivers a shared-container event to every interested socket once", () => {
-  const router = new WsEventRouter();
-  const alice = fakeSocket("alice");
-  const bob = fakeSocket("bob");
-  router.open(alice);
-  router.open(bob);
-  applyContainerInterest(
+  const {
     router,
-    alice,
-    JSON.stringify({ type: "known_containers", containerIds: [SHARED] }),
-  );
-  applyContainerInterest(
-    router,
-    bob,
-    JSON.stringify({ type: "known_containers", containerIds: [SHARED] }),
-  );
+    sockets: [alice, bob],
+  } = createRouterFixture([
+    { containerIds: [SHARED], userId: "alice" },
+    { containerIds: [SHARED], userId: "bob" },
+  ]);
 
   // Two containers on the event, both mapping to the same socket -> one send.
   const event = documentEvent([SHARED, SHARED]);
@@ -176,23 +127,14 @@ test("delivers a shared-container event to every interested socket once", () => 
 });
 
 test("routes container events by container, parent, and previous parent", () => {
-  const router = new WsEventRouter();
-  const parentWatcher = fakeSocket("parent-watcher");
-  router.open(parentWatcher);
-  applyContainerInterest(
+  const {
     router,
-    parentWatcher,
-    JSON.stringify({ type: "known_containers", containerIds: [PARENT] }),
-  );
+    sockets: [parentWatcher],
+  } = createRouterFixture([
+    { containerIds: [PARENT], userId: "parent-watcher" },
+  ]);
 
-  const event = JSON.stringify({
-    type: "container_mutation_created",
-    containerId: CHILD,
-    eventType: "container.create",
-    parentId: PARENT,
-    updatedAt: "2026-06-22T00:00:00.000Z",
-  });
-  router.routeServerEvent(event);
+  routeContainerCreateEvent(router, { containerId: CHILD, parentId: PARENT });
 
   // The parent's watcher learns a child changed even without declaring the child.
   expect(parentWatcher.sent).toEqual([
@@ -204,30 +146,17 @@ test("routes container events by container, parent, and previous parent", () => 
 });
 
 test("delivers an origin-tagged container create to the author's other session, not the author", () => {
-  const router = new WsEventRouter();
-  const authorTab = fakeSocket("alice", "alice-a");
-  const recoveredPeer = fakeSocket("alice", "alice-b");
-  router.open(authorTab);
-  router.open(recoveredPeer);
   // Both sessions of the same identity already know the parent (root) container.
-  for (const ws of [authorTab, recoveredPeer]) {
-    applyContainerInterest(
-      router,
-      ws,
-      JSON.stringify({ type: "known_containers", containerIds: [PARENT] }),
-    );
-  }
+  const {
+    router,
+    sockets: [authorTab, recoveredPeer],
+  } = createTwoAliceTabs(PARENT, "alice-a", "alice-b");
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "container_mutation_created",
-      containerId: CHILD,
-      eventType: "container.create",
-      parentId: PARENT,
-      updatedAt: "2026-06-22T00:00:00.000Z",
-      origin: { sessionId: "alice-a", userId: "alice" },
-    }),
-  );
+  routeContainerCreateEvent(router, {
+    containerId: CHILD,
+    origin: { sessionId: "alice-a", userId: "alice" },
+    parentId: PARENT,
+  });
 
   // The authoring tab does not receive its own create echoed back...
   expect(authorTab.sent).toEqual([]);

@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { flushAsyncRouting } from "../../test/helpers/realtime/gatewayFixtures";
 import {
   fixture,
   recordingSocket,
@@ -10,8 +11,6 @@ import { resolveProofAgePolicy } from "./containerInterestRevalidation";
 afterEach(() => {
   mock.restore();
 });
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function silenceReports() {
   spyOn(console, "error").mockImplementation(() => undefined);
@@ -32,6 +31,23 @@ function ticking(
     random: () => 0,
     schedule: clock.schedule,
   };
+}
+
+function createDeferredSessionReadFixture(options: {
+  readonly sessionReadTimeoutMs?: number;
+}) {
+  const report = silenceReports();
+  const clock = virtualClock();
+  const deferred = Promise.withResolvers<boolean>();
+  const f = fixture({
+    revalidation: ticking(clock, 0),
+    ...(options.sessionReadTimeoutMs === undefined
+      ? {}
+      : { sessionReadTimeoutMs: options.sessionReadTimeoutMs }),
+    validateSession: () => deferred.promise,
+    authorize: async (_user, ids) => ids,
+  });
+  return { clock, deferred, f, report };
 }
 
 test("a session the store cannot confirm closes at its deadline", async () => {
@@ -99,15 +115,13 @@ test("a confirmed session outlives its deadline", async () => {
 test("a ticket upgrade confirms the session, and older reads never undo it", async () => {
   silenceReports();
   const clock = virtualClock();
-  let answer: (live: boolean) => void = () => undefined;
+  const deferred = Promise.withResolvers<boolean>();
   let reads = 0;
   const f = fixture({
     revalidation: ticking(clock, 300),
     validateSession: () => {
       if (++reads > 1) return Promise.reject(new Error("Store unavailable"));
-      return new Promise<boolean>((resolve) => {
-        answer = resolve;
-      });
+      return deferred.promise;
     },
     authorize: async (_user, ids) => ids,
   });
@@ -116,8 +130,8 @@ test("a ticket upgrade confirms the session, and older reads never undo it", asy
     // The tick at 50 starts a read that answers only after the upgrade below.
     await clock.advance(200);
     f.gateway.websocket.open(recordingSocket("user", "session").socket);
-    answer(true);
-    await flush();
+    deferred.resolve(true);
+    await flushAsyncRouting();
     // The upgrade at 200 confirmed the session; the read from 50 cannot move
     // the deadline back to 350, and later reads all fail.
     await clock.advance(299);
@@ -157,24 +171,15 @@ test("a hung session read times out and the next tick joins it", async () => {
 });
 
 test("a read that answers after its timeout still closes an ended session", async () => {
-  const report = silenceReports();
-  const clock = virtualClock();
-  let answer: (live: boolean) => void = () => undefined;
-  const f = fixture({
-    revalidation: ticking(clock, 0),
+  const { clock, deferred, f, report } = createDeferredSessionReadFixture({
     sessionReadTimeoutMs: 5,
-    validateSession: () =>
-      new Promise<boolean>((resolve) => {
-        answer = resolve;
-      }),
-    authorize: async (_user, ids) => ids,
   });
   try {
     f.gateway.websocket.open(f.socket);
     await clock.advance(55);
     expect(report).toHaveBeenCalledTimes(1);
-    answer(false);
-    await flush();
+    deferred.resolve(false);
+    await flushAsyncRouting();
     expect(f.closed).toEqual([1008]);
   } finally {
     f.gateway.stop();
@@ -182,23 +187,12 @@ test("a read that answers after its timeout still closes an ended session", asyn
 });
 
 test("a stopped gateway reports no session check still in flight", async () => {
-  const report = silenceReports();
-  const clock = virtualClock();
-  let fail: (error: Error) => void = () => undefined;
-  const f = fixture({
-    revalidation: ticking(clock, 0),
-    validateSession: () =>
-      new Promise<boolean>((_resolve, reject) => {
-        fail = reject;
-      }),
-    authorize: async (_user, ids) => ids,
-  });
+  const { clock, deferred, f, report } = createDeferredSessionReadFixture({});
   f.gateway.websocket.open(f.socket);
   await clock.advance(50);
   f.gateway.stop();
-  fail(new Error("Session store unavailable"));
-  await flush();
-  await flush();
+  deferred.reject(new Error("Session store unavailable"));
+  await flushAsyncRouting(2);
   expect(report).not.toHaveBeenCalled();
 });
 
@@ -282,8 +276,7 @@ test("a failure without a reason is still reported", async () => {
   try {
     f.gateway.websocket.open(f.socket);
     f.reconnect();
-    await flush();
-    await flush();
+    await flushAsyncRouting(2);
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith(undefined, "websocket.session");
   } finally {
