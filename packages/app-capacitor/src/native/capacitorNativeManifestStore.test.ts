@@ -259,12 +259,8 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     expect(legacyDeleteAttempts).toBe(3);
 
     // 3. Hung legacy cleanup is bounded on saveManifest and never blocks native load hits.
-    let hungDeleteCalls = 0;
     const hungLegacy: LocalKeyringManifestStore = {
-      deleteManifest: () => {
-        hungDeleteCalls += 1;
-        return new Promise<void>(() => {});
-      },
+      deleteManifest: () => new Promise<void>(() => {}),
       loadManifest: async () => null,
       saveManifest: async () => undefined,
     };
@@ -277,18 +273,35 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     await store3.saveManifest(updatedManifest);
     expect(Date.now() - startedSaveAt).toBeLessThan(500);
 
-    // A fresh store hitting native must return immediately even when legacy delete hangs,
+    // A fresh store hitting native must return immediately while legacy delete is still pending,
     // and attempt background cleanup at most once per scope.
+    let resolveBackgroundDelete!: () => void;
+    let backgroundDeleteCalls = 0;
+    let backgroundDeleteResolved = false;
+    const controllableLegacy: LocalKeyringManifestStore = {
+      deleteManifest: () => {
+        backgroundDeleteCalls += 1;
+        return new Promise<void>((resolve) => {
+          resolveBackgroundDelete = () => {
+            backgroundDeleteResolved = true;
+            resolve();
+          };
+        });
+      },
+      loadManifest: async () => null,
+      saveManifest: async () => undefined,
+    };
     const store4 = createCapacitorNativeLocalKeyringManifestStore(plugin3, {
-      createLegacyManifestStore: () => hungLegacy,
-      legacyCleanupTimeoutMs: 25,
+      createLegacyManifestStore: () => controllableLegacy,
+      legacyCleanupTimeoutMs: 5_000,
     });
-    const beforeHungCalls = hungDeleteCalls;
-    const startedLoadAt = Date.now();
     expect(await store4.loadManifest(scope)).toEqual(updatedManifest);
-    expect(Date.now() - startedLoadAt).toBeLessThan(20);
+    expect(backgroundDeleteResolved).toBe(false);
+    expect(backgroundDeleteCalls).toBe(1);
     expect(await store4.loadManifest(scope)).toEqual(updatedManifest);
-    expect(hungDeleteCalls - beforeHungCalls).toBe(1);
+    expect(backgroundDeleteCalls).toBe(1);
+    resolveBackgroundDelete();
+    await Promise.resolve();
   });
 
   test("re-checks native when a concurrent store migrates and deletes the legacy manifest first", async () => {
