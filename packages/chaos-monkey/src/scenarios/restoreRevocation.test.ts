@@ -1,7 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import type { Device } from "@tearleads/bob-and-alice/harness/device";
 import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
+import { readServedKeyEpoch } from "@tearleads/bob-and-alice/harness/servedFolder";
+import { until } from "@tearleads/bob-and-alice/harness/until";
 import {
+  type Folder,
   type SharedDocument,
   type User,
   World,
@@ -36,16 +39,27 @@ async function reapplyFromFreshInstall(input: {
   readonly bobDevice: Device;
   readonly current: World;
   readonly document: SharedDocument;
+  readonly folder: Folder;
   readonly reapply: (fresh: Device) => Promise<void>;
   readonly writtenText: string;
-}): Promise<void> {
-  const { alice, bobDevice, current, document, reapply, writtenText } = input;
+}): Promise<Device> {
+  const { alice, bobDevice, current, document, folder, reapply, writtenText } =
+    input;
   const laptop = await current.newDevice(alice);
   await reapply(laptop);
   await current.editDocument(alice, document, writtenText, laptop);
+  const bobTree = await bobDevice.tree();
+  await until(
+    () => bobTree.refresh(),
+    "Bob's tree refresh after re-applied removal",
+  );
+  expect(
+    bobTree.getSnapshot().nodes.some((node) => node.id === folder.id),
+  ).toBe(false);
   expect(await readText(bobDevice, current.documentRef(document))).toBe(
     "seed\n",
   );
+  return laptop;
 }
 
 // Gap (#3625): a restore that undoes a revocation looks like a rollback to
@@ -132,6 +146,7 @@ test("gap (#3625): a fresh install re-applies an undone revocation and the origi
     bobDevice,
     current,
     document,
+    folder,
     reapply: (laptop) => current.revoke(alice, folder, bob, laptop),
     writtenText: "seed\nre-revoked\n",
   });
@@ -163,17 +178,22 @@ test("gap (#3625): a fresh install re-applies an undone group removal and the or
   expect(await readText(bobDevice, current.documentRef(groupDoc))).toBe(
     "seed\n",
   );
+  const epochBeforeRestore = await current.keyEpoch(alice, groupFolder);
 
   await undoByRestore(() => current.removeFromGroup(alice, group, bob));
 
-  await reapplyFromFreshInstall({
+  const laptop = await reapplyFromFreshInstall({
     alice,
     bobDevice,
     current,
     document: groupDoc,
-    reapply: (laptop) => current.removeFromGroup(alice, group, bob, laptop),
+    folder: groupFolder,
+    reapply: (fresh) => current.removeFromGroup(alice, group, bob, fresh),
     writtenText: "seed\nre-removed\n",
   });
+  expect(await readServedKeyEpoch(laptop, groupFolder)).toBe(
+    epochBeforeRestore + 1,
+  );
 
   // Re-applying the removal forks the group's policy history at the version
   // the original device checkpointed, stranding both folder writes and group

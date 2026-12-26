@@ -9,9 +9,15 @@ import {
   World,
 } from "@tearleads/bob-and-alice/harness/world";
 import {
+  authVerifyRequests,
   type ConnectedRealtimeSocket,
   connectRealtimeSocket,
+  currentRealtimeState,
+  documentSyncRequests,
+  ticketRequests,
   type WsFrame,
+  waitForRealtimeAcknowledged,
+  withObservedSyncTraces,
 } from "../harness/realtimeClient";
 import { dropRealtimeHub } from "../harness/serverFaults";
 import { refusalCodes, sharedFolder } from "../harness/sharedFolder";
@@ -26,36 +32,6 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
-
-function ticketRequests(device: Device) {
-  return device.transport.history.filter(
-    ({ method, path }) => method === "POST" && path === "/auth/ws-ticket",
-  );
-}
-
-function authVerifyRequests(device: Device) {
-  return device.transport.history.filter(
-    ({ method, path }) => method === "POST" && path === "/auth/verify",
-  );
-}
-
-async function currentRealtimeState(device: Device): Promise<string | null> {
-  const status = await device.engine.dispatch({ method: "syncStatus" });
-  return status.kind === "syncStatus" ? status.status.realtimeState : null;
-}
-
-async function waitForRealtimeAcknowledged(
-  device: Device,
-  label: string,
-  timeoutMs = 15_000,
-): Promise<void> {
-  await until(
-    async () => (await currentRealtimeState(device)) === "acknowledged",
-    label,
-    timeoutMs,
-  );
-  await device.idle();
-}
 
 async function localDocumentText(
   device: Device,
@@ -84,24 +60,6 @@ async function waitForLocalText(
   );
 }
 
-async function withObservedSyncTraces(
-  device: Device,
-  run: (traces: readonly string[]) => Promise<void>,
-): Promise<void> {
-  if (!device.engine.onSyncTrace) {
-    throw device.failure("engine does not expose onSyncTrace");
-  }
-  const traces: string[] = [];
-  const unsubscribe = device.engine.onSyncTrace((message) => {
-    traces.push(message);
-  });
-  try {
-    await run(traces);
-  } finally {
-    unsubscribe();
-  }
-}
-
 async function dropHubAndWaitForClose(
   traces: readonly string[],
   label: string,
@@ -111,11 +69,6 @@ async function dropHubAndWaitForClose(
     () => traces.some((message) => message.includes("code=1012")),
     label,
   );
-}
-
-function documentSyncRequests(device: Device, documentId: string) {
-  const path = `/documents/${documentId}/sync`;
-  return device.transport.history.filter((entry) => entry.path === path);
 }
 
 async function editAndWaitForUpdateHint(
@@ -404,6 +357,10 @@ test("the live sync engine automatically reconnects with backoff and resumes hin
     // Let reconnect catch-up settle so the next edit is delivered only by hint.
     await bobDevice.idle();
 
+    const sharedSyncsBefore = documentSyncRequests(
+      bobDevice,
+      document.documentId,
+    ).length;
     const revokedSyncsBefore = documentSyncRequests(
       bobDevice,
       revokedDoc.documentId,
@@ -421,6 +378,9 @@ test("the live sync engine automatically reconnects with backoff and resumes hin
       "Bob's engine to pull post-reconnect edit via automatic live hint",
     );
     await bobDevice.idle();
+    expect(
+      documentSyncRequests(bobDevice, document.documentId).length,
+    ).toBeGreaterThan(sharedSyncsBefore);
     // Fresh hub dropped interest for `revokedFolder` on reconnect, so Alice's
     // post-reconnect edit triggers no hint-driven sync for `revokedDoc`.
     expect(documentSyncRequests(bobDevice, revokedDoc.documentId).length).toBe(
@@ -462,8 +422,10 @@ test("the live sync engine renews its session and automatically reconnects after
         const recentTickets = ticketRequests(bobDevice).slice(ticketsBefore);
         const recentLogins = authVerifyRequests(bobDevice).slice(loginsBefore);
         return (
-          refusalCodes(bobDevice).includes("session_refresh_required") &&
-          recentTickets.some(({ status }) => status === 401) &&
+          recentTickets.some(
+            ({ errorCode, status }) =>
+              status === 401 && errorCode === "session_refresh_required",
+          ) &&
           recentLogins.some(({ status }) => status === 200) &&
           (await currentRealtimeState(bobDevice)) === "acknowledged"
         );
