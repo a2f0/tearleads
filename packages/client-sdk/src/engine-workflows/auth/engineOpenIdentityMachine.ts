@@ -42,6 +42,7 @@ export type EngineOpenIdentityEvent =
       readonly requestId: number;
       readonly type: "closeFailed";
     }
+  | { readonly type: "invalidate" }
   | { readonly type: "engineRestarted" };
 
 export const INITIAL_ENGINE_OPEN_IDENTITY_STATE: EngineOpenIdentityState = {
@@ -97,5 +98,9 @@ export function transitionEngineOpenIdentityState(
         return UNKNOWN_ENGINE_OPEN_IDENTITY_STATE;
       }
       return state;
+    case "invalidate":
+      return state.status === "open"
+        ? UNKNOWN_ENGINE_OPEN_IDENTITY_STATE
+        : state;
   }
 }

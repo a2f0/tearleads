@@ -14,7 +14,10 @@ import {
   ensureUnauthenticatedEngineSyncActive,
   mapDeviceDescriptorInput,
 } from "./engineAuthSessionHelpers";
-import { ensureEngineRootIdentity } from "./engineOpenIdentity";
+import {
+  ensureEngineRootIdentity,
+  retryOnceOnStaleEngineRootIdentity,
+} from "./engineOpenIdentity";
 
 export async function resolveBoundUserIdStrictly(
   client: EngineClient,
@@ -97,45 +100,51 @@ export async function signInWithEngine(
   let stopWatching: (() => void) | undefined;
   let started = false;
   try {
-    const data = await runEngineRemoteAuthWorkflow(
-      client,
-      {
-        addDevice: input.addDevice === true,
-        ...(input.challengeHex ? { challengeHex: input.challengeHex } : {}),
-        claimToken: generateEngineClaimToken(),
-        ...(deviceDescriptor ? { deviceDescriptor } : {}),
-        installSession: true,
-        operation: "login",
-        ...(signingFingerprint
-          ? { rootSigningKeyFingerprint: signingFingerprint }
-          : {}),
-        ...(hasRootKeys ? { useOpenRootIdentity: true } : {}),
-        ...(input.twoFactor ? { twoFactor: input.twoFactor } : {}),
-        ...(twoFactorDeviceToken ? { twoFactorDeviceToken } : {}),
-        ...(input.userId ? { userId: input.userId } : {}),
-      },
-      {
-        beforeStart: async () => {
-          if (!input.isCurrent()) return;
-          await ensureUnauthenticatedEngineSyncActive(
-            client,
-            input.apiBaseUrl,
-            signingFingerprint,
-          );
-          if (!input.isCurrent()) return;
-          await ensureEngineRootIdentity(client, identitySnapshot);
+    const startLogin = () =>
+      runEngineRemoteAuthWorkflow(
+        client,
+        {
+          addDevice: input.addDevice === true,
+          ...(input.challengeHex ? { challengeHex: input.challengeHex } : {}),
+          claimToken: generateEngineClaimToken(),
+          ...(deviceDescriptor ? { deviceDescriptor } : {}),
+          installSession: true,
+          operation: "login",
+          ...(signingFingerprint
+            ? { rootSigningKeyFingerprint: signingFingerprint }
+            : {}),
+          ...(hasRootKeys ? { useOpenRootIdentity: true } : {}),
+          ...(input.twoFactor ? { twoFactor: input.twoFactor } : {}),
+          ...(twoFactorDeviceToken ? { twoFactorDeviceToken } : {}),
+          ...(input.userId ? { userId: input.userId } : {}),
         },
-        mayStart: () => input.isCurrent(),
-        onStarted: () => {
-          started = true;
-          stopWatching ??= endSignInOnceLeft(input);
-          if (!input.isCurrent() && !tearleads.session.isAuthenticated) {
-            stopWatching();
-            endEngineSignIn(client);
-          }
+        {
+          beforeStart: async () => {
+            if (!input.isCurrent()) return;
+            await ensureUnauthenticatedEngineSyncActive(
+              client,
+              input.apiBaseUrl,
+              signingFingerprint,
+            );
+            if (!input.isCurrent()) return;
+            await ensureEngineRootIdentity(client, identitySnapshot);
+          },
+          mayStart: () => input.isCurrent(),
+          onStarted: () => {
+            started = true;
+            stopWatching ??= endSignInOnceLeft(input);
+            if (!input.isCurrent() && !tearleads.session.isAuthenticated) {
+              stopWatching();
+              endEngineSignIn(client);
+            }
+          },
         },
-      },
-    );
+      );
+    const data = hasRootKeys
+      ? await retryOnceOnStaleEngineRootIdentity(client, startLogin, () =>
+          input.isCurrent(),
+        )
+      : await startLogin();
     const enrollmentError = readNonEmptyString(
       readRecordField(data, "enrollmentError"),
     );

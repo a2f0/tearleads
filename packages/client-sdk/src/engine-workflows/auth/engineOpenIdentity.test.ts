@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { openNativeMemoryEngine } from "@tearleads/core/native";
 import {
   generateKemSeedAndKeyPair,
   generateSigningKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
 import {
+  createDirectEngineTransport,
   createEngineClient,
   createWorkerEngineTransport,
   type EngineClient,
@@ -26,6 +28,7 @@ import type { CoLocatedEngineOpenOptions } from "../../sqlite/engine-worker/prot
 import {
   closeEngineRootIdentity,
   ensureEngineRootIdentity,
+  retryOnceOnStaleEngineRootIdentity,
 } from "./engineOpenIdentity";
 import {
   INITIAL_ENGINE_OPEN_IDENTITY_STATE,
@@ -141,6 +144,12 @@ describe("engineOpenIdentityMachine", () => {
         type: "closeSucceeded",
       }),
     ).toEqual({ status: "closed" });
+    expect(
+      transitionEngineOpenIdentityState(opened, { type: "invalidate" }),
+    ).toEqual({ status: "unknown" });
+    expect(
+      transitionEngineOpenIdentityState(opening, { type: "invalidate" }),
+    ).toEqual(opening);
   });
 });
 
@@ -382,6 +391,57 @@ describe("engineOpenIdentity", () => {
     } finally {
       await clientB.close();
       await coordA.close();
+    }
+  });
+
+  test("re-opens once when another client on the same engine closes the open root identity", async () => {
+    const id = await makeRootIdentity(17);
+    const engine = openNativeMemoryEngine();
+    const clientA = createEngineClient(createDirectEngineTransport(engine));
+    const clientB = createEngineClient(createDirectEngineTransport(engine));
+    try {
+      await clientA.dispatch({ method: "migrateSchema" });
+      await clientA.dispatch({
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-shared",
+          userId: "u-shared",
+        },
+        initialCrawl: false,
+        method: "syncStart",
+      });
+
+      expect(await ensureEngineRootIdentity(clientA, id)).toBe(
+        id.signingFingerprint,
+      );
+      expect(await ensureEngineRootIdentity(clientB, id)).toBe(
+        id.signingFingerprint,
+      );
+      await closeEngineRootIdentity(clientB);
+
+      let attempts = 0;
+      const loginRes = await retryOnceOnStaleEngineRootIdentity(
+        clientA,
+        async () => {
+          attempts += 1;
+          await ensureEngineRootIdentity(clientA, id);
+          return clientA.dispatch({
+            input: {
+              claimToken: "b".repeat(32),
+              operation: "login",
+              rootSigningKeyFingerprint: id.signingFingerprint,
+              useOpenRootIdentity: true,
+            },
+            method: "remoteAuthWorkflow",
+          });
+        },
+      );
+      expect(attempts).toBe(2);
+      expect(loginRes.kind).toBe("syncStatus");
+    } finally {
+      await clientB.close();
+      await clientA.close();
+      engine.close();
     }
   });
 

@@ -43,10 +43,12 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 
 ### Secrets the page sends to the engine
 
-None of these come back. `openIdentity` sends raw `Uint8Array` bytes (copied
-and zeroed on the page side) once per open engine; the remaining rows below
-still go in as base64 strings, which JavaScript cannot zero afterwards, until
-the rest of step 9 removes them.
+None of these come back. `openIdentity` sends raw `Uint8Array` bytes once per
+open engine: the page keeps its live key arrays while the protobuf encoder
+copies and zeroes the secret bytes and transfers a `rawProto` frame that the
+worker zeroes after dispatch; the remaining rows below still go in as base64
+strings, which JavaScript cannot zero afterwards, until the rest of step 9
+removes them.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |

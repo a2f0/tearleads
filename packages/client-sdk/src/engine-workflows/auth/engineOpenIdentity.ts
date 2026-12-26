@@ -1,3 +1,4 @@
+import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
 import {
@@ -194,4 +195,43 @@ export async function closeEngineRootIdentity(
       throw error;
     }
   });
+}
+
+const STALE_OPEN_ROOT_IDENTITY_PATTERN =
+  /open root identity (?:is required|does not match)/i;
+
+/**
+ * Moves a cached `"open"` tracker back to `"unknown"` when a shared leader
+ * engine dropped or replaced its open root identity (for example, after
+ * another tab closed or switched identities).
+ */
+function invalidateEngineRootIdentity(client: EngineClient): void {
+  const tracker = trackers.get(client);
+  if (tracker) {
+    dispatchEvent(tracker, { type: "invalidate" });
+  }
+}
+
+/**
+ * Retries a workflow call once if the shared engine rejected it before any
+ * network request because its held root identity was dropped or replaced by
+ * another tab or client sharing the same engine.
+ */
+export async function retryOnceOnStaleEngineRootIdentity<T>(
+  client: EngineClient,
+  run: () => Promise<T>,
+  mayRetry?: () => boolean,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error: unknown) {
+    if (!STALE_OPEN_ROOT_IDENTITY_PATTERN.test(unknownErrorMessage(error))) {
+      throw error;
+    }
+    invalidateEngineRootIdentity(client);
+    if (mayRetry && !mayRetry()) {
+      throw error;
+    }
+    return run();
+  }
 }

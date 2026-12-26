@@ -33,7 +33,10 @@ import {
   type RemoteEngineLogoutOutcome,
   trackSubsequentAuthenticatedSignIn,
 } from "./engineDeviceLogout";
-import { ensureEngineRootIdentity } from "./engineOpenIdentity";
+import {
+  ensureEngineRootIdentity,
+  retryOnceOnStaleEngineRootIdentity,
+} from "./engineOpenIdentity";
 import { engineLocalRootContainerId } from "./engineSessionRoot";
 
 function asStringArray(value: unknown): string[] {
@@ -347,26 +350,31 @@ export async function registerViaEngine(
   let data: Readonly<Record<string, unknown>>;
   try {
     refuseIfKeptOffline(tearleads, "register");
-    data = await runEngineRemoteAuthWorkflow(
+    data = await retryOnceOnStaleEngineRootIdentity(
       client,
-      buildRegisterWorkflowRequest(
-        input,
-        signingFingerprint,
-        engineLocalRootContainerId(tearleads),
-      ),
-      {
-        beforeStart: async () => {
-          if (!isCurrent()) return;
-          await ensureUnauthenticatedEngineSyncActive(
-            client,
-            apiBaseUrl,
+      () =>
+        runEngineRemoteAuthWorkflow(
+          client,
+          buildRegisterWorkflowRequest(
+            input,
             signingFingerprint,
-          );
-          if (!isCurrent()) return;
-          await ensureEngineRootIdentity(client, identitySnapshot);
-        },
-        mayStart: () => isCurrent(),
-      },
+            engineLocalRootContainerId(tearleads),
+          ),
+          {
+            beforeStart: async () => {
+              if (!isCurrent()) return;
+              await ensureUnauthenticatedEngineSyncActive(
+                client,
+                apiBaseUrl,
+                signingFingerprint,
+              );
+              if (!isCurrent()) return;
+              await ensureEngineRootIdentity(client, identitySnapshot);
+            },
+            mayStart: () => isCurrent(),
+          },
+        ),
+      () => isCurrent(),
     );
   } catch (error: unknown) {
     if (

@@ -38,6 +38,7 @@ import {
   isDeviceStillRegistered,
 } from "./engineDevicePairingStart";
 import { updateEngineDeviceDescriptor } from "./engineDevicesAndTwoFactor";
+import { closeEngineRootIdentity } from "./engineOpenIdentity";
 import {
   runRustEngineSeedPhraseRecoveryWith,
   type SeedPhraseAccount,
@@ -201,6 +202,7 @@ export async function finishEngineDevicePairing(
     }
     await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
   }
+  await closeEngineRootIdentity(client);
   if (!applyAuthenticatedEngineSession(tearleads, data)) {
     return {
       reason: "Could not complete device pairing.",
@@ -438,6 +440,7 @@ export async function recoverEngineWithSeedPhrase(
   ) {
     await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
   }
+  await closeEngineRootIdentity(client);
   if (!applyAuthenticatedEngineSession(tearleads, data)) {
     return {
       reason: "Could not recover account with seed phrase.",

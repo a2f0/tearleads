@@ -222,9 +222,9 @@ describe("a sign-in that the user leaves", () => {
     expect(tearleads.session.authToken).toBe("tok-2");
   });
 
-  test("does not keep the account from being recovered", async () => {
+  test("does not keep the account from being recovered and closes worker root keys", async () => {
     let leave = () => {};
-    const { engine, signIn, tearleads } = await install({
+    const { engine, methods, signIn, tearleads } = await install({
       onSignIn: () => {
         leave();
         return null;
@@ -236,6 +236,7 @@ describe("a sign-in that the user leaves", () => {
     if (!rootIdentity) throw new Error("expected imported rootIdentity");
     leave = () => tearleads.session.logout();
     expect(await signIn()).toBe(false);
+    expect(methods()).toContain("openIdentity");
 
     const outcome = await recoverEngineWithSeedPhrase(
       engine.client,
@@ -248,6 +249,7 @@ describe("a sign-in that the user leaves", () => {
     );
     expect(outcome.status).toBe("recovered");
     expect(tearleads.session.authToken).toBe("tok-recovered");
+    expect(methods()).toContain("closeIdentity");
   });
 
   test("lets a recovery queued behind a left sign-in restart sync first", async () => {
