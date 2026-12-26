@@ -1,17 +1,14 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { verifyContainerKekState } from "@tearleads/crypto";
 import {
-  createContainerKekPredecessorBridge,
-  verifyContainerKekState,
-} from "@tearleads/crypto";
-import {
-  createTestContainerKekKeyring,
-  createTestContainerKekMaterial,
-} from "../../../test/helpers/containerKekMaterial";
+  createContainerRotationArtifacts,
+  verifyUserContainerKekState,
+} from "../../../test/helpers/accessWrite/containerKekFixtures";
+import { createTestContainerKekMaterial } from "../../../test/helpers/containerKekMaterial";
 import {
   createContainerKekStoreUserKey,
   createContainerKekStoreKeyEpoch as createContainerKeyEpochFixture,
-  createContainerKekStoreKeyWrap as createContainerKeyWrap,
   createContainerKekStoreManifestFixture as createContainerManifestFixture,
 } from "../../../test/helpers/containerKekStoreFixtures";
 import {
@@ -24,15 +21,9 @@ test("container KEK store advances a revoke rekey with its sealed keyring", asyn
   const containerId = crypto.randomUUID();
   const organizationId = crypto.randomUUID();
   const { containerKeyEpochId: oldKeyEpochId, plaintextKek: oldKey } =
-    await createTestContainerKekMaterial({
-      containerId,
-      keyEpoch: 1,
-    });
+    await createTestContainerKekMaterial({ containerId, keyEpoch: 1 });
   const { containerKeyEpochId: newKeyEpochId, plaintextKek: newKey } =
-    await createTestContainerKekMaterial({
-      containerId,
-      keyEpoch: 2,
-    });
+    await createTestContainerKekMaterial({ containerId, keyEpoch: 2 });
   const adminUserId = crypto.randomUUID();
   const removedUserId = crypto.randomUUID();
   const previousManifest = await createContainerManifestFixture({
@@ -40,16 +31,8 @@ test("container KEK store advances a revoke rekey with its sealed keyring", asyn
     containerKeyEpochId: oldKeyEpochId,
     organizationId,
     directGrants: [
-      {
-        subjectType: "user",
-        subjectId: adminUserId,
-        accessLevel: "admin",
-      },
-      {
-        subjectType: "user",
-        subjectId: removedUserId,
-        accessLevel: "read",
-      },
+      { subjectType: "user", subjectId: adminUserId, accessLevel: "admin" },
+      { subjectType: "user", subjectId: removedUserId, accessLevel: "read" },
     ],
     salt: "revoke-previous",
   });
@@ -60,11 +43,7 @@ test("container KEK store advances a revoke rekey with its sealed keyring", asyn
     epoch: 2,
     previousManifestHash: previousManifest.manifestHash,
     directGrants: [
-      {
-        subjectType: "user",
-        subjectId: adminUserId,
-        accessLevel: "admin",
-      },
+      { subjectType: "user", subjectId: adminUserId, accessLevel: "admin" },
     ],
     salt: "revoke-current",
   });
@@ -74,72 +53,33 @@ test("container KEK store advances a revoke rekey with its sealed keyring", asyn
     manifest: previousManifest,
     keyEpoch: 1,
   });
-  const newEpoch = await createContainerKeyEpochFixture({
+  const oldState = await verifyUserContainerKekState({
+    manifest: previousManifest,
+    keyEpoch: 1,
+    userWraps: [{ userKey: adminKey }, { userKey: removedKey }],
+  });
+  const newState = await verifyUserContainerKekState({
     manifest: currentManifest,
     keyEpoch: 2,
+    userWraps: [{ userKey: adminKey }],
   });
-  const oldState = await verifyContainerKekState({
-    containerManifest: previousManifest,
-    keyEpoch: oldEpoch,
-    userRecipientKeys: [adminKey, removedKey],
-    wraps: [
-      await createContainerKeyWrap({
-        containerKeyEpochId: oldKeyEpochId,
-        recipientId: adminUserId,
-        recipientKeyEpochId: adminKey.recipientKeyEpochId,
-        recipientKeyFingerprint: adminKey.recipientKeyFingerprint,
-        wrapManifestHash: previousManifest.manifestHash,
-      }),
-      await createContainerKeyWrap({
-        containerKeyEpochId: oldKeyEpochId,
-        recipientId: removedUserId,
-        recipientKeyEpochId: removedKey.recipientKeyEpochId,
-        recipientKeyFingerprint: removedKey.recipientKeyFingerprint,
-        wrapManifestHash: previousManifest.manifestHash,
-      }),
-    ],
-  });
-  const newState = await verifyContainerKekState({
-    containerManifest: currentManifest,
-    keyEpoch: newEpoch,
-    userRecipientKeys: [adminKey],
-    wraps: [
-      await createContainerKeyWrap({
-        containerKeyEpochId: newKeyEpochId,
-        recipientId: adminUserId,
-        recipientKeyEpochId: adminKey.recipientKeyEpochId,
-        recipientKeyFingerprint: adminKey.recipientKeyFingerprint,
-        wrapManifestHash: currentManifest.manifestHash,
-      }),
-    ],
-  });
-  expect(oldState.ok).toBe(true);
-  expect(newState.ok).toBe(true);
-  if (!oldState.ok || !newState.ok) {
-    throw new Error("Expected fixture states to verify");
-  }
-  const predecessorBridge = await createContainerKekPredecessorBridge({
-    containerId,
-    predecessorContainerKey: oldKey,
-    predecessorContainerKeyEpochId: oldKeyEpochId,
-    successorContainerKey: newKey,
-    successorContainerKeyEpochId: newKeyEpochId,
-  });
-  const keyring = await createTestContainerKekKeyring({
-    containerId,
-    keyEpoch: 2,
-    retiringContainerKey: oldKey,
-    retiringContainerKeyEpochId: oldKeyEpochId,
-    successorContainerKey: newKey,
-    successorContainerKeyEpochId: newKeyEpochId,
-  });
+  const { predecessorBridge, keyring } = await createContainerRotationArtifacts(
+    {
+      containerId,
+      keyEpoch: 2,
+      oldKey,
+      oldKeyEpochId,
+      newKey,
+      newKeyEpochId,
+    },
+  );
 
   await storeVerifiedContainerKekState(
-    { keyring: null, predecessorBridge: null, verifiedState: oldState.value },
+    { keyring: null, predecessorBridge: null, verifiedState: oldState },
     db,
   );
   await storeVerifiedContainerKekState(
-    { keyring, predecessorBridge, verifiedState: newState.value },
+    { keyring, predecessorBridge, verifiedState: newState },
     db,
   );
   await expect(
@@ -162,7 +102,7 @@ test("container KEK store advances a revoke rekey with its sealed keyring", asyn
       containerManifest: currentManifest,
       keyEpoch: oldEpoch,
       userRecipientKeys: [adminKey, removedKey],
-      wraps: oldState.value.wraps,
+      wraps: oldState.wraps,
     }),
   ).resolves.toMatchObject({
     ok: false,

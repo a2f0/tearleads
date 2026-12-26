@@ -14,7 +14,7 @@
     "packages/api/src": 373,
     "packages/api/src/access/read": 207,
     "packages/api/src/access/shared/internal": 1258,
-    "packages/api/src/access/write": 928,
+    "packages/api/src/access/write": 211,
     "packages/api/src/adapters": 204,
     "packages/api/src/billing": 446,
     "packages/api/src/diagnostics": 164,

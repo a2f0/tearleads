@@ -16,41 +16,22 @@ import {
   policyMember,
 } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  buildSignedPrincipalState,
+  createSignedPrincipalSigner,
+} from "../../../test/helpers/accessWrite/principalStateFixtures";
 import { registeredProjection } from "../../../test/helpers/policyProjection";
 import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
-import {
-  createPrincipalStateSigner,
-  signPrincipalState,
-} from "../../../test/helpers/principalStateStoreFixtures";
 
 test("storeVerifiedPrincipalState rejects invalid signatures", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
   const { signingPrivateKey } = generateSigningSeedAndKeyPair();
-  const { signingPublicKey: wrongSigningPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(wrongSigningPublicKey);
-  const principalId = crypto.randomUUID();
-  const signedState = await signPrincipalState(
-    {
-      principalType: "organization",
-      principalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members: [{ userId: signer.signerUserId }],
-      projection: [
-        {
-          userId: signer.signerUserId,
-          role: "admin",
-        },
-      ],
-      signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
-      ...signer,
-    },
+  const signer = await createSignedPrincipalSigner();
+  const signedState = await buildSignedPrincipalState({
+    principalType: "organization",
+    signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
+    signer,
     signingPrivateKey,
-  );
+  });
 
   await expect(storeVerifiedPrincipalState(signedState, db)).rejects.toThrow(
     "Invalid principal state signature",
@@ -58,32 +39,12 @@ test("storeVerifiedPrincipalState rejects invalid signatures", async () => {
 });
 
 test("storeVerifiedPrincipalState rejects projection roots that do not match the projection", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
-  const principalId = crypto.randomUUID();
-  const signedState = await signPrincipalState(
-    {
-      principalType: "group",
-      principalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members: [{ userId: signer.signerUserId }],
-      projection: [
-        {
-          userId: signer.signerUserId,
-          role: "admin",
-        },
-      ],
-      signedAt: new Date("2026-04-07T12:05:00.000Z").toISOString(),
-      ...signer,
-    },
-    signingPrivateKey,
-  );
+  const signer = await createSignedPrincipalSigner();
+  const signedState = await buildSignedPrincipalState({
+    principalType: "group",
+    signedAt: new Date("2026-04-07T12:05:00.000Z").toISOString(),
+    signer,
+  });
   await expect(
     storeVerifiedPrincipalState(
       {
@@ -99,32 +60,12 @@ test("storeVerifiedPrincipalState rejects projection roots that do not match the
 });
 
 test("storeVerifiedPrincipalState rejects encrypted payloads that do not match the signed header", async () => {
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const signer = await createPrincipalStateSigner(signingPublicKey);
-  const principalId = crypto.randomUUID();
-  const signedState = await signPrincipalState(
-    {
-      principalType: "organization",
-      principalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members: [{ userId: signer.signerUserId }],
-      projection: [
-        {
-          userId: signer.signerUserId,
-          role: "admin",
-        },
-      ],
-      signedAt: new Date("2026-04-07T12:06:00.000Z").toISOString(),
-      ...signer,
-    },
-    signingPrivateKey,
-  );
+  const signer = await createSignedPrincipalSigner();
+  const signedState = await buildSignedPrincipalState({
+    principalType: "organization",
+    signedAt: new Date("2026-04-07T12:06:00.000Z").toISOString(),
+    signer,
+  });
   const tamperedCiphertext = JSON.stringify({
     members: [],
     tampered: true,
@@ -147,9 +88,7 @@ test.each(["memberCount", "grantCount", "grantRoot"] as const)(
   "storeVerifiedPrincipalState rejects signed headers whose %s does not match its projection",
   async (mismatchedArtifact) => {
     const { publicKey } = generateKemSeedAndKeyPair();
-    const { signingPrivateKey, signingPublicKey } =
-      generateSigningSeedAndKeyPair();
-    const signer = await createPrincipalStateSigner(signingPublicKey);
+    const signer = await createSignedPrincipalSigner();
     const principalId = crypto.randomUUID();
     const projection = await registeredProjection([
       {
@@ -190,7 +129,7 @@ test.each(["memberCount", "grantCount", "grantRoot"] as const)(
         signerUserId: signer.signerUserId,
         signerUserKeyFingerprint: signer.signerUserKeyFingerprint,
       },
-      signingPrivateKey,
+      signer.signingPrivateKey,
     );
 
     await expect(

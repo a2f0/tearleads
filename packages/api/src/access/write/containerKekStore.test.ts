@@ -11,6 +11,7 @@ import {
   verifyContainerKekState,
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
+import { verifyUserContainerKekState } from "../../../test/helpers/accessWrite/containerKekFixtures";
 import { createTestContainerKekMaterial } from "../../../test/helpers/containerKekMaterial";
 import {
   createContainerKekStoreUserKey,
@@ -79,11 +80,7 @@ test("container KEK store persists additive wraps and resolves verified state", 
     containerKeyEpochId,
     organizationId,
     directGrants: [
-      {
-        subjectType: "user",
-        subjectId: aliceUserId,
-        accessLevel: "read",
-      },
+      { subjectType: "user", subjectId: aliceUserId, accessLevel: "read" },
     ],
     salt: "additive-original",
   });
@@ -93,11 +90,7 @@ test("container KEK store persists additive wraps and resolves verified state", 
     organizationId,
     directGrants: [
       ...originalManifest.state.directGrants,
-      {
-        subjectType: "user",
-        subjectId: bobUserId,
-        accessLevel: "read",
-      },
+      { subjectType: "user", subjectId: bobUserId, accessLevel: "read" },
     ],
     epoch: 2,
     previousManifestHash: originalManifest.manifestHash,
@@ -105,45 +98,19 @@ test("container KEK store persists additive wraps and resolves verified state", 
   });
   const aliceKey = await createContainerKekStoreUserKey(aliceUserId);
   const bobKey = await createContainerKekStoreUserKey(bobUserId);
-  const keyEpoch = await createContainerKeyEpochFixture({
+  const verifiedState = await verifyUserContainerKekState({
     manifest: currentManifest,
     createdByManifest: originalManifest,
-    keyEpoch: 1,
-  });
-  const verifiedState = await verifyContainerKekState({
-    containerManifest: currentManifest,
     containerManifestHistory: [originalManifest],
-    keyEpoch,
-    userRecipientKeys: [aliceKey, bobKey],
-    wraps: [
-      await createContainerKeyWrap({
-        containerKeyEpochId,
-        recipientId: aliceUserId,
-        recipientKeyEpochId: aliceKey.recipientKeyEpochId,
-        recipientKeyFingerprint: aliceKey.recipientKeyFingerprint,
-        wrapManifestHash: originalManifest.manifestHash,
-      }),
-      await createContainerKeyWrap({
-        containerKeyEpochId,
-        recipientId: bobUserId,
-        recipientKeyEpochId: bobKey.recipientKeyEpochId,
-        recipientKeyFingerprint: bobKey.recipientKeyFingerprint,
-        wrapManifestHash: currentManifest.manifestHash,
-      }),
+    keyEpoch: 1,
+    userWraps: [
+      { userKey: aliceKey, wrapManifestHash: originalManifest.manifestHash },
+      { userKey: bobKey, wrapManifestHash: currentManifest.manifestHash },
     ],
   });
 
-  expect(verifiedState.ok).toBe(true);
-  if (!verifiedState.ok) {
-    throw verifiedState.error;
-  }
-
   await storeVerifiedContainerKekState(
-    {
-      keyring: null,
-      predecessorBridge: null,
-      verifiedState: verifiedState.value,
-    },
+    { keyring: null, predecessorBridge: null, verifiedState },
     db,
   );
 
@@ -217,34 +184,27 @@ test("container KEK store replaces stale same-epoch principal wraps", async () =
     createdByManifest: originalManifest,
     keyEpoch: 1,
   });
-  const initialWrap = await createContainerKeyWrap({
-    containerKeyEpochId,
-    recipientKind: "group",
-    recipientId: groupId,
-    recipientKeyEpochId: derivePrincipalRecipientKeyEpochId(initialGroupHead),
-    recipientKeyFingerprint: initialGroupHead.keyFingerprint,
-    wrapManifestHash: originalManifest.manifestHash,
-  });
-  const rotatedWrap = await createContainerKeyWrap({
-    containerKeyEpochId,
-    recipientKind: "group",
-    recipientId: groupId,
-    recipientKeyEpochId: derivePrincipalRecipientKeyEpochId(rotatedGroupHead),
-    recipientKeyFingerprint: rotatedGroupHead.keyFingerprint,
-    wrapManifestHash: currentManifest.manifestHash,
-  });
+  const groupWrap = (head: ReferencedPrincipalHead, wrapManifestHash: string) =>
+    createContainerKeyWrap({
+      containerKeyEpochId,
+      recipientKind: "group",
+      recipientId: groupId,
+      recipientKeyEpochId: derivePrincipalRecipientKeyEpochId(head),
+      recipientKeyFingerprint: head.keyFingerprint,
+      wrapManifestHash,
+    });
   const initialState = await verifyContainerKekState({
     containerManifest: originalManifest,
     keyEpoch,
     principalPolicies: [principalPolicyFixture(initialGroupHead)],
-    wraps: [initialWrap],
+    wraps: [await groupWrap(initialGroupHead, originalManifest.manifestHash)],
   });
   const currentState = await verifyContainerKekState({
     containerManifest: currentManifest,
     containerManifestHistory: [originalManifest],
     keyEpoch,
     principalPolicies: [principalPolicyFixture(rotatedGroupHead)],
-    wraps: [rotatedWrap],
+    wraps: [await groupWrap(rotatedGroupHead, currentManifest.manifestHash)],
   });
 
   expect(initialState.ok).toBe(true);
@@ -315,45 +275,19 @@ test("container KEK resolver rejects tampered stored wrap fingerprints", async (
     containerId,
     containerKeyEpochId,
     directGrants: [
-      {
-        subjectType: "user",
-        subjectId: aliceUserId,
-        accessLevel: "read",
-      },
+      { subjectType: "user", subjectId: aliceUserId, accessLevel: "read" },
     ],
     salt: "tamper",
   });
   const aliceKey = await createContainerKekStoreUserKey(aliceUserId);
-  const keyEpoch = await createContainerKeyEpochFixture({
+  const verifiedState = await verifyUserContainerKekState({
     manifest,
     keyEpoch: 1,
+    userWraps: [{ userKey: aliceKey }],
   });
-  const verifiedState = await verifyContainerKekState({
-    containerManifest: manifest,
-    keyEpoch,
-    userRecipientKeys: [aliceKey],
-    wraps: [
-      await createContainerKeyWrap({
-        containerKeyEpochId,
-        recipientId: aliceUserId,
-        recipientKeyEpochId: aliceKey.recipientKeyEpochId,
-        recipientKeyFingerprint: aliceKey.recipientKeyFingerprint,
-        wrapManifestHash: manifest.manifestHash,
-      }),
-    ],
-  });
-
-  expect(verifiedState.ok).toBe(true);
-  if (!verifiedState.ok) {
-    throw verifiedState.error;
-  }
 
   await storeVerifiedContainerKekState(
-    {
-      keyring: null,
-      predecessorBridge: null,
-      verifiedState: verifiedState.value,
-    },
+    { keyring: null, predecessorBridge: null, verifiedState },
     db,
   );
   await db
@@ -363,10 +297,7 @@ test("container KEK resolver rejects tampered stored wrap fingerprints", async (
 
   await expect(
     resolveStoredContainerKekState(
-      {
-        containerManifest: manifest,
-        userRecipientKeys: [aliceKey],
-      },
+      { containerManifest: manifest, userRecipientKeys: [aliceKey] },
       db,
     ),
   ).rejects.toMatchObject({ code: "hash_mismatch" });
