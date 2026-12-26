@@ -1,16 +1,14 @@
 import { expect, test } from "bun:test";
 import { computeDocumentContentKeyTargetHash } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   isContainerWriterProjectionResponse,
   isDocumentSyncResponse,
 } from "@tearleads/validators/response";
 import { MAX_INLINE_CONTAINER_REKEYS } from "@tearleads/validators/util";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { buildRotatedRootSyncRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+import { buildDocumentPullSyncRequest } from "../../../test/helpers/documents/pullQueryFixtures";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
+import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import {
   buildBareRekeyMutation,
@@ -24,14 +22,40 @@ import {
   fetchDocumentProjection,
   syncPureApiDocument,
 } from "../../../test/helpers/pureApiDocumentOps";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjectionItem,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
 
 const DEEP_DESCENDANT_COUNT = MAX_INLINE_CONTAINER_REKEYS + 2;
+
+function expectAcceptedPureApiSync(
+  result: Awaited<ReturnType<typeof syncPureApiDocument>>,
+  label: string,
+): void {
+  expect(result.status).toBe(200);
+  expect(isDocumentSyncResponse(result.body)).toBe(true);
+  if (!isDocumentSyncResponse(result.body)) {
+    throw new Error(`Expected ${label}`);
+  }
+  expect(result.body.acceptedOutgoingUpdateIds).toContain(result.updateId);
+}
+
+async function expectProjectionTargetHashMatches(
+  projection: Awaited<ReturnType<typeof fetchDocumentProjection>>,
+): Promise<void> {
+  expect(projection.contentKeyBundle.targetHash).toBe(
+    await computeDocumentContentKeyTargetHash(
+      projection.contentKeyBundle.targets.map((entry) => ({
+        containerId: entry.containerId,
+        containerKeyEpoch: entry.containerKeyEpoch,
+        containerKeyEpochId: entry.containerKeyEpochId,
+        containerManifestHash: entry.containerManifestHash,
+      })),
+    ),
+  );
+}
 
 test.each([
   { mode: "prefix-16", standaloneCount: MAX_INLINE_CONTAINER_REKEYS },
@@ -39,10 +63,7 @@ test.each([
 ] as const)(
   "18-descendant chain enforces the 16-rekey inline cap and commits after $mode standalone prefix repair",
   async ({ standaloneCount }) => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
+    const { owner, root } = await registeredRoot();
     const rootId = root.kekState.containerId;
 
     const descendantIds: string[] = [];
@@ -95,13 +116,9 @@ test.each([
       repairStaleContainers: true,
       writer: owner,
     });
-    expect(tailWrite.status).toBe(200);
-    expect(isDocumentSyncResponse(tailWrite.body)).toBe(true);
-    if (!isDocumentSyncResponse(tailWrite.body)) {
-      throw new Error("Expected document sync response after prefix repair");
-    }
-    expect(tailWrite.body.acceptedOutgoingUpdateIds).toContain(
-      tailWrite.updateId,
+    expectAcceptedPureApiSync(
+      tailWrite,
+      "document sync response after prefix repair",
     );
 
     const projection = await fetchDocumentProjection(owner, created.documentId);
@@ -109,28 +126,18 @@ test.each([
       (target) => target.containerId === leafId,
     );
     expect(leafTarget?.containerKeyEpoch).toBeGreaterThan(1);
-    expect(projection.contentKeyBundle.targetHash).toBe(
-      await computeDocumentContentKeyTargetHash(
-        projection.contentKeyBundle.targets.map((entry) => ({
-          containerId: entry.containerId,
-          containerKeyEpoch: entry.containerKeyEpoch,
-          containerKeyEpochId: entry.containerKeyEpochId,
-          containerManifestHash: entry.containerManifestHash,
-        })),
-      ),
-    );
-    const readBack = await postJson({
-      path: `/documents/${created.documentId}/sync`,
-      request: {
+    await expectProjectionTargetHashMatches(projection);
+    const readBack = await postDocumentRoute(
+      owner.token,
+      created.documentId,
+      "sync",
+      buildDocumentPullSyncRequest({
         contentKeyEpoch: projection.contentKeyBundle.contentKeyEpoch,
-        expectedLinkSetManifestHash: projection.documentManifest.manifestHash,
-        expectedTargetHash: projection.contentKeyBundle.targetHash,
-        localVersionVector: null,
-        outgoingUpdates: [],
-        supportsPullPagination: true,
-      },
-      token: owner.token,
-    });
+        id: created.documentId,
+        manifestHash: projection.documentManifest.manifestHash,
+        targetHash: projection.contentKeyBundle.targetHash,
+      }),
+    );
     expect(readBack.status).toBe(200);
     const readBody = await readBack.json();
     expect(isDocumentSyncResponse(readBody)).toBe(true);
@@ -145,13 +152,8 @@ test.each([
 );
 
 test("child-only writer cannot read an unreadable root projection yet repairs its own stale child inline", async () => {
-  const owner = createTestUser();
-  const writer = createTestUser();
-  for (const user of [owner, writer]) {
-    await registerUser(user);
-    await authenticate(user);
-  }
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const writer = await registeredUser();
   const rootId = root.kekState.containerId;
   const organizationId = String(
     Reflect.get(root.bundle.state, "organizationId"),
@@ -190,14 +192,7 @@ test("child-only writer cannot read an unreadable root projection yet repairs it
     repairStaleContainers: true,
     writer,
   });
-  expect(writerSync.status).toBe(200);
-  expect(isDocumentSyncResponse(writerSync.body)).toBe(true);
-  if (!isDocumentSyncResponse(writerSync.body)) {
-    throw new Error("Expected child-only writer sync response");
-  }
-  expect(writerSync.body.acceptedOutgoingUpdateIds).toContain(
-    writerSync.updateId,
-  );
+  expectAcceptedPureApiSync(writerSync, "child-only writer sync response");
   const afterWriterProj = await fetchDocumentProjection(
     writer,
     created.documentId,
@@ -211,10 +206,7 @@ test("child-only writer cannot read an unreadable root projection yet repairs it
 }, 30_000);
 
 test("shallow 2-level inline repair commits post-rekey targets and updates document projection target hash", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const rootId = root.kekState.containerId;
   const parentId = await createPureApiChild(owner, rootId);
   const leafId = await createPureApiChild(owner, parentId);
@@ -232,14 +224,7 @@ test("shallow 2-level inline repair commits post-rekey targets and updates docum
     repairStaleContainers: true,
     writer: owner,
   });
-  expect(repairedSync.status).toBe(200);
-  expect(isDocumentSyncResponse(repairedSync.body)).toBe(true);
-  if (!isDocumentSyncResponse(repairedSync.body)) {
-    throw new Error("Expected document sync response");
-  }
-  expect(repairedSync.body.acceptedOutgoingUpdateIds).toContain(
-    repairedSync.updateId,
-  );
+  expectAcceptedPureApiSync(repairedSync, "document sync response");
 
   const afterProj = await fetchDocumentProjection(owner, created.documentId);
   const afterLeaf = afterProj.authorizingContainerPaths[0]?.path.at(-1);
@@ -248,16 +233,7 @@ test("shallow 2-level inline repair commits post-rekey targets and updates docum
   expect(afterProj.contentKeyBundle.targetHash).not.toBe(
     beforeProj.contentKeyBundle.targetHash,
   );
-  expect(afterProj.contentKeyBundle.targetHash).toBe(
-    await computeDocumentContentKeyTargetHash(
-      afterProj.contentKeyBundle.targets.map((entry) => ({
-        containerId: entry.containerId,
-        containerKeyEpoch: entry.containerKeyEpoch,
-        containerKeyEpochId: entry.containerKeyEpochId,
-        containerManifestHash: entry.containerManifestHash,
-      })),
-    ),
-  );
+  await expectProjectionTargetHashMatches(afterProj);
   const targetForLeaf = afterProj.contentKeyBundle.targets.find(
     (entry) => entry.containerId === leafId,
   );
@@ -266,10 +242,7 @@ test("shallow 2-level inline repair commits post-rekey targets and updates docum
 }, 30_000);
 
 test("document sync commits an inline root rekey against post-rekey targets", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const rootId = root.kekState.containerId;
   const organizationId = String(
     Reflect.get(root.bundle.state, "organizationId"),
@@ -279,56 +252,19 @@ test("document sync commits an inline root rekey against post-rekey targets", as
     owner,
   });
   const rotatedRoot = await buildBareRekeyMutation(owner, rootId);
-  const nextTargets = [
+  const { nextTargetHash, request, updateId } =
+    await buildRotatedRootSyncRequest({
+      created,
+      envelopeSeed: `inline-root-rekey:${created.documentId}`,
+      organizationId,
+      owner,
+      rotatedRoot,
+    });
+  const syncRes = await postDocumentRoute(
+    owner.token,
+    created.documentId,
+    "sync",
     {
-      containerId: rootId,
-      containerKeyEpoch: rotatedRoot.kekState.containerKeyEpoch,
-      containerKeyEpochId: rotatedRoot.kekState.containerKeyEpochId,
-      containerManifestHash: rotatedRoot.bundle.manifestHash,
-      ...contentKeyEnvelopeFixture(
-        "Document",
-        `inline-root-rekey:${created.documentId}`,
-      ),
-    },
-  ];
-  const nextTargetHash = await computeDocumentContentKeyTargetHash(
-    nextTargets.map((entry) => ({
-      containerId: entry.containerId,
-      containerKeyEpoch: entry.containerKeyEpoch,
-      containerKeyEpochId: entry.containerKeyEpochId,
-      containerManifestHash: entry.containerManifestHash,
-    })),
-  );
-  const signedBundle = await buildSignedDocumentContentKeyBundleArtifacts({
-    authorizingManifestHashes: [rotatedRoot.bundle.manifestHash],
-    contentKeyEpoch: created.contentKeyEpoch + 1,
-    documentId: created.documentId,
-    linkSetManifestHash: created.manifestHash,
-    openingContainerManifestHashes: [rotatedRoot.bundle.manifestHash],
-    organizationId,
-    signer: owner,
-  });
-  const contentKeyBundle = {
-    ...signedBundle,
-    contentKeyEpoch: created.contentKeyEpoch + 1,
-    documentId: created.documentId,
-    linkSetManifestHash: created.manifestHash,
-    targetHash: nextTargetHash,
-    targets: nextTargets,
-  };
-  const { request, updateId } = await createSignedDocumentSyncRequest({
-    authorizingContainerPathRefs: [
-      [{ containerId: rootId, manifestHash: rotatedRoot.bundle.manifestHash }],
-    ],
-    contentKeyBundle,
-    created,
-    includeContentKeyBundle: true,
-    owner,
-    root: { bundle: rotatedRoot.bundle, kekState: rotatedRoot.kekState },
-  });
-  const syncRes = await postJson({
-    path: `/documents/${created.documentId}/sync`,
-    request: {
       ...request,
       containerRekeys: [rotatedRoot.request],
       inlineRekeyCommitId: new Bun.CryptoHasher("sha256")
@@ -337,8 +273,7 @@ test("document sync commits an inline root rekey against post-rekey targets", as
         )
         .digest("hex"),
     },
-    token: owner.token,
-  });
+  );
   expect(syncRes.status, await syncRes.clone().text()).toBe(200);
   const syncBody = await syncRes.json();
   expect(isDocumentSyncResponse(syncBody)).toBe(true);

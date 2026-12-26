@@ -1,12 +1,6 @@
 import { test } from "bun:test";
-import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
-import {
-  expectKeyingVectorFile,
-  type KeyingVectorCase,
-} from "../core/keyingVectors.testFixtures";
+import { expectSingleOpVectorFile } from "../containerKek/containerKekScenario.testFixtures";
 import { computeDevicePairingCommitment } from "./devicePairing";
-
-const OP = "devicePairingCommitment";
 
 type Pairing = Parameters<typeof computeDevicePairingCommitment>[0];
 
@@ -38,27 +32,18 @@ const PAIRINGS: readonly (readonly [string, unknown])[] = [
   ["an empty pairing", {}],
 ];
 
-const cases: KeyingVectorCase[] = [
-  ...PAIRINGS.map(([name, value]) => ({
-    name: `${OP} of ${name}`,
-    op: OP,
-    args: { pairing: value },
-  })),
-  ...fieldProbeCases(OP, "pairing", pairing),
-];
-
 test("the pairing commitment answers as its recorded vectors say", async () => {
-  await expectKeyingVectorFile(
-    "device/pairing_commitment.jsonl",
-    [
+  await expectSingleOpVectorFile<Pairing>({
+    file: "device/pairing_commitment.jsonl",
+    header: [
       "computeDevicePairingCommitment.",
       "Recorded from packages/crypto/src/keying/userDeviceState/devicePairing.ts",
       "at 384338cc1, before the core replaced it, under Bun 1.4.3.",
     ],
-    cases,
-    {
-      [OP]: (args: { pairing: Pairing }) =>
-        computeDevicePairingCommitment(args.pairing),
-    },
-  );
+    op: "devicePairingCommitment",
+    argument: "pairing",
+    samples: PAIRINGS,
+    probeBase: pairing,
+    run: computeDevicePairingCommitment,
+  });
 });

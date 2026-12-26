@@ -5,6 +5,7 @@ import {
   trapTabInDialog,
 } from "./modalFocusTrap";
 import {
+  isDisabledControl,
   isElementHiddenOrInert,
   MODAL_DIALOG_SELECTOR,
   OVERLAY_POPUP_SELECTOR,
@@ -188,6 +189,107 @@ function handleDocumentKeyDown(event: KeyboardEvent): void {
   }
 }
 
+interface ModalEscapeOptions {
+  /** Keep Escape intercepted by this modal without invoking `onClose` (e.g. while an in-flight mutation runs). */
+  readonly escapeDisabled?: boolean | undefined;
+}
+
+const DEFERRED_FOCUS_RESTORE_TIMEOUT_MS = 250;
+let cancelPendingFocusRestore: (() => void) | null = null;
+
+function cancelDeferredFocusRestore(): void {
+  cancelPendingFocusRestore?.();
+}
+
+function restoreOpenerFocus(previouslyFocused: HTMLElement): void {
+  cancelDeferredFocusRestore();
+  if (!previouslyFocused.isConnected) {
+    return;
+  }
+  previouslyFocused.focus();
+  if (
+    previouslyFocused.ownerDocument.activeElement === previouslyFocused ||
+    !isDisabledControl(previouslyFocused)
+  ) {
+    return;
+  }
+
+  // A triggering toolbar action may re-enable in a sibling passive effect
+  // (e.g. `useWindowTitleBarAction`), which React schedules in a later task
+  // after this unmount cleanup runs. Watch for `disabled` to clear within a
+  // bounded window and cancel immediately if focus moves, the user interacts,
+  // or another modal opens.
+  const doc = previouslyFocused.ownerDocument;
+  const view = doc.defaultView;
+  let settled = false;
+  let observer: MutationObserver | null = null;
+  let timerId: number | undefined;
+
+  const cleanup = () => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (cancelPendingFocusRestore === cleanup) {
+      cancelPendingFocusRestore = null;
+    }
+    observer?.disconnect();
+    observer = null;
+    doc.removeEventListener("focusin", cleanup, true);
+    doc.removeEventListener("pointerdown", cleanup, true);
+    if (timerId !== undefined && view) {
+      view.clearTimeout(timerId);
+    }
+  };
+
+  const tryRestore = () => {
+    if (settled) {
+      return;
+    }
+    if (
+      !previouslyFocused.isConnected ||
+      hasRegisteredModalDialog() ||
+      !isDocumentFallbackFocus(doc.activeElement)
+    ) {
+      cleanup();
+      return;
+    }
+    if (!isDisabledControl(previouslyFocused)) {
+      cleanup();
+      previouslyFocused.focus();
+    }
+  };
+
+  cancelPendingFocusRestore = cleanup;
+  doc.addEventListener("focusin", cleanup, true);
+  doc.addEventListener("pointerdown", cleanup, true);
+
+  if (typeof MutationObserver === "function") {
+    observer = new MutationObserver(tryRestore);
+    observer.observe(previouslyFocused, {
+      attributeFilter: ["disabled"],
+      attributes: true,
+    });
+    let ancestor = previouslyFocused.parentElement;
+    while (ancestor) {
+      if (ancestor.tagName === "FIELDSET") {
+        observer.observe(ancestor, {
+          attributeFilter: ["disabled"],
+          attributes: true,
+        });
+      }
+      ancestor = ancestor.parentElement;
+    }
+  }
+
+  if (view) {
+    timerId = view.setTimeout(() => {
+      tryRestore();
+      cleanup();
+    }, DEFERRED_FOCUS_RESTORE_TIMEOUT_MS);
+  }
+}
+
 /**
  * The app's modal dismiss-and-focus contract: close on Escape, trap Tab and
  * Shift+Tab inside the active dialog, move focus to `initialFocusRef` on open,
@@ -204,8 +306,14 @@ function handleDocumentKeyDown(event: KeyboardEvent): void {
 export function useModalEscapeAndFocusRestore(
   onClose: () => void,
   initialFocusRef: RefObject<HTMLElement | null>,
+  options?: ModalEscapeOptions,
 ): void {
-  const close = useEffectEvent(onClose);
+  const escapeDisabled = options?.escapeDisabled ?? false;
+  const close = useEffectEvent(() => {
+    if (!escapeDisabled) {
+      onClose();
+    }
+  });
 
   useEffect(() => {
     let cachedDialog: HTMLElement | null = null;
@@ -248,14 +356,12 @@ export function useModalEscapeAndFocusRestore(
   }, [initialFocusRef]);
 
   useEffect(() => {
+    cancelDeferredFocusRestore();
     const previouslyFocused = document.activeElement;
     initialFocusRef.current?.focus();
     return () => {
-      if (
-        previouslyFocused instanceof HTMLElement &&
-        previouslyFocused.isConnected
-      ) {
-        previouslyFocused.focus();
+      if (previouslyFocused instanceof HTMLElement) {
+        restoreOpenerFocus(previouslyFocused);
       }
     };
   }, [initialFocusRef]);

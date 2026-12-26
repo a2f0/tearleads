@@ -13,14 +13,16 @@ import type {
 } from "./userDeviceStateTypes";
 import type { UserDeviceVectorScene } from "./userDeviceVectorScene.testFixtures";
 
-export const ENVELOPES = "normalizeUserKeyEnvelopes";
-export const ENVELOPES_HASH = "computeUserKeyEnvelopesHash";
-export const ENVELOPES_MATCH = "assertUserKeyEnvelopesMatchState";
-export const KEYRING = "normalizeSealedUserKeyring";
-export const KEYRING_HASH = "computeSealedUserKeyringHash";
-export const HEAD_ARTIFACTS = "verifyUserDeviceHeadArtifacts";
-export const BUNDLE = "verifyUserDeviceStateBundle";
-export const NORMALIZE_BUNDLE = "normalizeUserDeviceStateBundle";
+export const ARTIFACT_VECTOR_OPS = {
+  envelopes: "normalizeUserKeyEnvelopes",
+  envelopesHash: "computeUserKeyEnvelopesHash",
+  envelopesMatch: "assertUserKeyEnvelopesMatchState",
+  keyring: "normalizeSealedUserKeyring",
+  keyringHash: "computeSealedUserKeyringHash",
+  headArtifacts: "verifyUserDeviceHeadArtifacts",
+  bundle: "verifyUserDeviceStateBundle",
+  normalizeBundle: "normalizeUserDeviceStateBundle",
+} as const;
 
 const OTHER_ID = "123e4567-e89b-42d3-a456-426614174000";
 
@@ -189,89 +191,69 @@ function headArtifactCases(
     ...head,
     head: { ...head.head, ...change },
   });
+  const headCase = (
+    overrides: Partial<{
+      progress: unknown;
+      keyEnvelopes: unknown;
+      sealedUserKeyring: unknown;
+    }> = {},
+  ) => ({
+    progress: head,
+    keyEnvelopes: last.keyEnvelopes,
+    sealedUserKeyring: keyring,
+    ...overrides,
+  });
   const cases: Record<
     string,
     { progress: unknown; keyEnvelopes: unknown; sealedUserKeyring: unknown }
   > = {
-    "the head's artifacts": {
-      progress: head,
-      keyEnvelopes: last.keyEnvelopes,
-      sealedUserKeyring: keyring,
-    },
-    "a head at key epoch 1": {
+    "the head's artifacts": headCase(),
+    "a head at key epoch 1": headCase({
       progress: progress(1),
       keyEnvelopes: bundle(1).keyEnvelopes,
       sealedUserKeyring: null,
-    },
-    "envelopes in another order": {
-      progress: head,
+    }),
+    "envelopes in another order": headCase({
       keyEnvelopes: [...last.keyEnvelopes].reverse(),
-      sealedUserKeyring: keyring,
-    },
-    "another state's envelopes": {
-      progress: head,
+    }),
+    "another state's envelopes": headCase({
       keyEnvelopes: bundle(3).keyEnvelopes,
-      sealedUserKeyring: keyring,
-    },
-    "envelopes that are no array and no keyring": {
-      progress: head,
+    }),
+    "envelopes that are no array and no keyring": headCase({
       keyEnvelopes: {},
       sealedUserKeyring: null,
-    },
-    "signed envelopes that leave a device out": {
+    }),
+    "signed envelopes that leave a device out": headCase({
       progress: withHead({ keyEnvelopesHash: hashes.partialEnvelopes }),
       keyEnvelopes: last.keyEnvelopes.slice(1),
-      sealedUserKeyring: keyring,
-    },
-    "envelopes for a state with another recovery key": {
+    }),
+    "envelopes for a state with another recovery key": headCase({
       progress: withHead({ rootRecoveryKeyFingerprint: "c".repeat(64) }),
-      keyEnvelopes: last.keyEnvelopes,
-      sealedUserKeyring: keyring,
-    },
-    "no keyring past key epoch 1": {
-      progress: head,
-      keyEnvelopes: last.keyEnvelopes,
-      sealedUserKeyring: null,
-    },
-    "a keyring at key epoch 1": {
+    }),
+    "no keyring past key epoch 1": headCase({ sealedUserKeyring: null }),
+    "a keyring at key epoch 1": headCase({
       progress: progress(1),
       keyEnvelopes: bundle(1).keyEnvelopes,
-      sealedUserKeyring: keyring,
-    },
-    "a keyring that is undefined": {
-      progress: head,
-      keyEnvelopes: last.keyEnvelopes,
-      sealedUserKeyring: undefined,
-    },
-    "another state's keyring": {
-      progress: head,
-      keyEnvelopes: last.keyEnvelopes,
-      sealedUserKeyring: earlierKeyring,
-    },
-    "a signed keyring of an earlier epoch": {
+    }),
+    "a keyring that is undefined": headCase({ sealedUserKeyring: undefined }),
+    "another state's keyring": headCase({ sealedUserKeyring: earlierKeyring }),
+    "a signed keyring of an earlier epoch": headCase({
       progress: withHead({ sealedUserKeyringHash: hashes.earlierKeyring }),
-      keyEnvelopes: last.keyEnvelopes,
       sealedUserKeyring: earlierKeyring,
-    },
-    "a keyring for a state of another user": {
+    }),
+    "a keyring for a state of another user": headCase({
       progress: withHead({ userId: OTHER_ID }),
-      keyEnvelopes: last.keyEnvelopes,
-      sealedUserKeyring: keyring,
-    },
-    "a keyring for a state under another user key": {
+    }),
+    "a keyring for a state under another user key": headCase({
       progress: withHead({ userEncryptionKeyFingerprint: "c".repeat(64) }),
-      keyEnvelopes: last.keyEnvelopes,
-      sealedUserKeyring: keyring,
-    },
-    "a keyring that is no keyring": {
-      progress: head,
-      keyEnvelopes: last.keyEnvelopes,
+    }),
+    "a keyring that is no keyring": headCase({
       sealedUserKeyring: { ...(keyring as SealedUserKeyring), version: 2 },
-    },
+    }),
   };
   return Object.entries(cases).map(([name, args]) => ({
-    name: `${HEAD_ARTIFACTS} of ${name}`,
-    op: HEAD_ARTIFACTS,
+    name: `${ARTIFACT_VECTOR_OPS.headArtifacts} of ${name}`,
+    op: ARTIFACT_VECTOR_OPS.headArtifacts,
     args,
   }));
 }
@@ -294,27 +276,29 @@ export function artifactCases(
     "envelopes that are no array": { state, value: null },
   };
   return [
-    ...named(ENVELOPES, "value", sets),
-    ...named(ENVELOPES_HASH, "value", {
+    ...named(ARTIFACT_VECTOR_OPS.envelopes, "value", sets),
+    ...named(ARTIFACT_VECTOR_OPS.envelopesHash, "value", {
       "a state's envelopes": last.keyEnvelopes,
       "envelopes in another order": [...last.keyEnvelopes].reverse(),
       "an object": {},
     }),
-    ...fieldProbeCases(ENVELOPES, "envelope", { ...first }).map((probe) => {
+    ...fieldProbeCases(ARTIFACT_VECTOR_OPS.envelopes, "envelope", {
+      ...first,
+    }).map((probe) => {
       const { envelope } = probe.args;
       return { ...probe, args: { value: [envelope, recovery] } };
     }),
     ...Object.entries(matches).map(([name, args]) => ({
-      name: `${ENVELOPES_MATCH} of ${name}`,
-      op: ENVELOPES_MATCH,
+      name: `${ARTIFACT_VECTOR_OPS.envelopesMatch} of ${name}`,
+      op: ARTIFACT_VECTOR_OPS.envelopesMatch,
       args,
     })),
-    ...named(KEYRING, "value", rings),
-    ...named(KEYRING_HASH, "value", {
+    ...named(ARTIFACT_VECTOR_OPS.keyring, "value", rings),
+    ...named(ARTIFACT_VECTOR_OPS.keyringHash, "value", {
       "a state's keyring": keyring,
       "no keyring": null,
     }),
-    ...fieldProbeCases(KEYRING, "value", { ...keyring }),
+    ...fieldProbeCases(ARTIFACT_VECTOR_OPS.keyring, "value", { ...keyring }),
     ...headArtifactCases(scene, hashes),
   ];
 }
@@ -326,8 +310,8 @@ function verifiedBundleCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
     given: unknown,
     identity: unknown = scene.identity,
   ): KeyingVectorCase => ({
-    name: `${BUNDLE} of ${name}`,
-    op: BUNDLE,
+    name: `${ARTIFACT_VECTOR_OPS.bundle} of ${name}`,
+    op: ARTIFACT_VECTOR_OPS.bundle,
     args: { identity, progress: held, bundle: given },
   });
   const forgedLink = {
@@ -388,10 +372,16 @@ function verifiedBundleCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
       link: null,
       extra: true,
     }),
-    ...fieldProbeCases(BUNDLE, "bundle", { ...last }).map((probe) => ({
-      ...probe,
-      args: { identity: scene.identity, progress: progress(3), ...probe.args },
-    })),
+    ...fieldProbeCases(ARTIFACT_VECTOR_OPS.bundle, "bundle", { ...last }).map(
+      (probe) => ({
+        ...probe,
+        args: {
+          identity: scene.identity,
+          progress: progress(3),
+          ...probe.args,
+        },
+      }),
+    ),
   ];
 }
 
@@ -400,8 +390,8 @@ function normalizedBundleCases(
 ): KeyingVectorCase[] {
   const { bundle, last } = parts(scene);
   const normalize = (name: string, given: unknown): KeyingVectorCase => ({
-    name: `${NORMALIZE_BUNDLE} of ${name}`,
-    op: NORMALIZE_BUNDLE,
+    name: `${ARTIFACT_VECTOR_OPS.normalizeBundle} of ${name}`,
+    op: ARTIFACT_VECTOR_OPS.normalizeBundle,
     args: { bundle: given },
   });
   const paired = bundle(1);
@@ -447,17 +437,19 @@ function normalizedBundleCases(
       sealedUserKeyring: { ...last.sealedUserKeyring, version: 2 },
     }),
     normalize("a bundle that is no object", null),
-    ...fieldProbeCases(NORMALIZE_BUNDLE, "bundle", { ...last }),
-    ...fieldProbeCases(NORMALIZE_BUNDLE, "link", { ...paired.link }).map(
-      (probe) => {
-        const { link } = probe.args;
-        return {
-          ...probe,
-          name: probe.name.replace(" with ", " with a link's "),
-          args: { bundle: { ...paired, link } },
-        };
-      },
-    ),
+    ...fieldProbeCases(ARTIFACT_VECTOR_OPS.normalizeBundle, "bundle", {
+      ...last,
+    }),
+    ...fieldProbeCases(ARTIFACT_VECTOR_OPS.normalizeBundle, "link", {
+      ...paired.link,
+    }).map((probe) => {
+      const { link } = probe.args;
+      return {
+        ...probe,
+        name: probe.name.replace(" with ", " with a link's "),
+        args: { bundle: { ...paired, link } },
+      };
+    }),
   ];
 }
 

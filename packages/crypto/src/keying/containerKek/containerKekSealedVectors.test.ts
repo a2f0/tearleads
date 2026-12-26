@@ -1,9 +1,6 @@
 import { test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  fieldProbeCases,
-  PROBES,
-} from "../core/keyingVectorProbes.testFixtures";
+import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
   type KeyingVectorCase,
@@ -18,6 +15,11 @@ import {
   computeContainerKekPredecessorBridgeHash,
   normalizeContainerKekPredecessorBridge,
 } from "./containerKekPredecessor";
+import {
+  type NamedVectorValue,
+  namedVectorCases,
+  valueProbeVectorCases,
+} from "./containerKekScenario.testFixtures";
 import { measureSealedText } from "./containerKekSealedWire";
 import {
   CONTAINER_KEK_KEYRING_SEAL_SUITE,
@@ -30,24 +32,19 @@ import {
   ROOT_ID,
 } from "./containerKekVectors.testFixtures";
 
-const KEYRING = "normalizeContainerKekKeyring";
-const KEYRING_HASH = "computeContainerKekKeyringHash";
-const LENGTH = "assertSealedContainerKekKeyringLength";
-const EXPECTED = "expectedSealedContainerKekKeyringBytes";
-const BRIDGE = "normalizeContainerKekPredecessorBridge";
-const BRIDGE_HASH = "computeContainerKekPredecessorBridgeHash";
-const SPELLS = "sealedTextSpells";
+const KEYRING_OPS = {
+  normalize: "normalizeContainerKekKeyring",
+  hash: "computeContainerKekKeyringHash",
+  length: "assertSealedContainerKekKeyringLength",
+  expected: "expectedSealedContainerKekKeyringBytes",
+} as const;
+const BRIDGE_OPS = {
+  normalize: "normalizeContainerKekPredecessorBridge",
+  hash: "computeContainerKekPredecessorBridgeHash",
+  spells: "sealedTextSpells",
+} as const;
 
-type Named = readonly (readonly [string, unknown])[];
-
-const named = (op: string, argument: string, values: Named) =>
-  values.map(
-    ([name, value]): KeyingVectorCase => ({
-      name: `${op} of ${name}`,
-      op,
-      args: { [argument]: value },
-    }),
-  );
+type Named = readonly NamedVectorValue[];
 
 /** `length` bytes that are not all one byte, in canonical base64. */
 const base64Of = (length: number) =>
@@ -90,31 +87,53 @@ const NOT_BASE64: Named = [
   ["with a letter that is not ASCII", "AAA\u00e9"],
 ];
 
-const sealedCases = (field: "iv" | "sealed", text: string): Named => [
-  ...loose(text).map(([name, value]): readonly [string, unknown] => [
-    `a keyring whose ${field} is spelled ${name}`,
-    { ...keyring, [field]: value },
-  ]),
-  ...NOT_BASE64.map(([name, value]): readonly [string, unknown] => [
-    `a keyring whose ${field} is text ${name}`,
-    { ...keyring, [field]: value },
-  ]),
+const base64FieldCases = (
+  kind: "keyring" | "bridge",
+  base: Record<string, unknown>,
+  field: string,
+  text: string,
+): Named => [
+  ...loose(text).map(
+    ([name, value]): NamedVectorValue => [
+      `a ${kind} whose ${field} is spelled ${name}`,
+      { ...base, [field]: value },
+    ],
+  ),
+  ...NOT_BASE64.map(
+    ([name, value]): NamedVectorValue => [
+      `a ${kind} whose ${field} is text ${name}`,
+      { ...base, [field]: value },
+    ],
+  ),
+];
+
+const versionAndSuiteCases = (
+  kind: "keyring" | "bridge",
+  base: Record<string, unknown>,
+  suiteField: "sealingSuite" | "wrappingSuite",
+  otherSuiteLabel: string,
+  otherSuite: string,
+): Named => [
+  [
+    `a ${kind} with its keys in another order`,
+    Object.fromEntries(Object.entries(base).reverse()),
+  ],
+  [`a ${kind} with a field too many`, { ...base, extra: 1 }],
+  [`a ${kind} of version 2`, { ...base, version: 2 }],
+  [`a ${kind} of another suite`, { ...base, [suiteField]: "other" }],
+  [`a ${kind} of ${otherSuiteLabel}`, { ...base, [suiteField]: otherSuite }],
 ];
 
 const KEYRINGS: Named = [
   ["a keyring of one entry", keyring],
   ["a keyring of two entries", { ...keyring, sealed: SEALED_2 }],
-  [
-    "a keyring with its keys in another order",
-    Object.fromEntries(Object.entries(keyring).reverse()),
-  ],
-  ["a keyring with a field too many", { ...keyring, extra: 1 }],
-  ["a keyring of version 2", { ...keyring, version: 2 }],
-  ["a keyring of another suite", { ...keyring, sealingSuite: "other" }],
-  [
-    "a keyring of a bridge's suite",
-    { ...keyring, sealingSuite: CONTAINER_KEK_PREDECESSOR_WRAP_SUITE },
-  ],
+  ...versionAndSuiteCases(
+    "keyring",
+    keyring,
+    "sealingSuite",
+    "a bridge's suite",
+    CONTAINER_KEK_PREDECESSOR_WRAP_SUITE,
+  ),
   [
     "a keyring sealed at a legacy epoch id",
     { ...keyring, containerKeyEpochId: "key-epoch-2" },
@@ -131,11 +150,11 @@ const KEYRINGS: Named = [
     "a keyring of a container whose id is not well-formed",
     { ...keyring, containerId: "a\ud800" },
   ],
-  ...sealedCases("iv", IV),
+  ...base64FieldCases("keyring", keyring, "iv", IV),
   ["a keyring whose iv is 11 bytes", { ...keyring, iv: base64Of(11) }],
   ["a keyring whose iv is 13 bytes", { ...keyring, iv: base64Of(13) }],
   ["a keyring whose iv is 16 bytes", { ...keyring, iv: base64Of(16) }],
-  ...sealedCases("sealed", SEALED_1),
+  ...base64FieldCases("keyring", keyring, "sealed", SEALED_1),
   ["a keyring with no entry", { ...keyring, sealed: base64Of(sealedBytes(0)) }],
   [
     "a keyring one byte short of an entry",
@@ -230,30 +249,15 @@ const bridge = {
   wrappedKey: WRAPPED,
 };
 
-const bridgeCases = (field: "iv" | "wrappedKey", text: string): Named => [
-  ...loose(text).map(([name, value]): readonly [string, unknown] => [
-    `a bridge whose ${field} is spelled ${name}`,
-    { ...bridge, [field]: value },
-  ]),
-  ...NOT_BASE64.map(([name, value]): readonly [string, unknown] => [
-    `a bridge whose ${field} is text ${name}`,
-    { ...bridge, [field]: value },
-  ]),
-];
-
 const BRIDGES: Named = [
   ["a bridge", bridge],
-  [
-    "a bridge with its keys in another order",
-    Object.fromEntries(Object.entries(bridge).reverse()),
-  ],
-  ["a bridge with a field too many", { ...bridge, extra: 1 }],
-  ["a bridge of version 2", { ...bridge, version: 2 }],
-  ["a bridge of another suite", { ...bridge, wrappingSuite: "other" }],
-  [
-    "a bridge of a keyring's suite",
-    { ...bridge, wrappingSuite: CONTAINER_KEK_KEYRING_SEAL_SUITE },
-  ],
+  ...versionAndSuiteCases(
+    "bridge",
+    bridge,
+    "wrappingSuite",
+    "a keyring's suite",
+    CONTAINER_KEK_KEYRING_SEAL_SUITE,
+  ),
   [
     "a bridge from a legacy epoch id",
     { ...bridge, predecessorContainerKeyEpochId: "key-epoch-1" },
@@ -285,10 +289,10 @@ const BRIDGES: Named = [
     "a bridge of a container whose id is not well-formed",
     { ...bridge, containerId: "a\ud800" },
   ],
-  ...bridgeCases("iv", IV),
+  ...base64FieldCases("bridge", bridge, "iv", IV),
   ["a bridge whose iv is 11 bytes", { ...bridge, iv: base64Of(11) }],
   ["a bridge whose iv is 13 bytes", { ...bridge, iv: base64Of(13) }],
-  ...bridgeCases("wrappedKey", WRAPPED),
+  ...base64FieldCases("bridge", bridge, "wrappedKey", WRAPPED),
   [
     "a bridge whose wrapped key is 47 bytes",
     { ...bridge, wrappedKey: base64Of(47) },
@@ -397,17 +401,6 @@ function spells(text: string) {
   };
 }
 
-const valueProbes = (op: string, argument: string, what: string) =>
-  PROBES.filter(
-    ([, probe]) => typeof probe !== "symbol" || probe.description === "value",
-  ).map(
-    ([name, probe]): KeyingVectorCase => ({
-      name: `${op} of ${name} for ${what}`,
-      op,
-      args: { [argument]: probe },
-    }),
-  );
-
 test("sealed container KEK artifacts answer as their recorded vectors say", async () => {
   await expectKeyingVectorFile(
     "container/container_kek_sealed.jsonl",
@@ -421,30 +414,30 @@ test("sealed container KEK artifacts answer as their recorded vectors say", asyn
       "before the core replaced it, under Bun 1.4.3.",
     ],
     [
-      ...named(KEYRING, "keyring", KEYRINGS),
-      ...valueProbes(KEYRING, "keyring", "a keyring"),
-      ...fieldProbeCases(KEYRING, "keyring", keyring),
-      ...named(KEYRING_HASH, "keyring", KEYRINGS),
-      ...named(LENGTH, "input", LENGTHS),
-      ...named(EXPECTED, "keyEpoch", EPOCHS),
-      ...named(BRIDGE, "bridge", BRIDGES),
-      ...valueProbes(BRIDGE, "bridge", "a bridge"),
-      ...fieldProbeCases(BRIDGE, "bridge", bridge),
-      ...named(BRIDGE_HASH, "bridge", BRIDGES),
+      ...namedVectorCases(KEYRING_OPS.normalize, "keyring", KEYRINGS),
+      ...valueProbeVectorCases(KEYRING_OPS.normalize, "keyring", "a keyring"),
+      ...fieldProbeCases(KEYRING_OPS.normalize, "keyring", keyring),
+      ...namedVectorCases(KEYRING_OPS.hash, "keyring", KEYRINGS),
+      ...namedVectorCases(KEYRING_OPS.length, "input", LENGTHS),
+      ...namedVectorCases(KEYRING_OPS.expected, "keyEpoch", EPOCHS),
+      ...namedVectorCases(BRIDGE_OPS.normalize, "bridge", BRIDGES),
+      ...valueProbeVectorCases(BRIDGE_OPS.normalize, "bridge", "a bridge"),
+      ...fieldProbeCases(BRIDGE_OPS.normalize, "bridge", bridge),
+      ...namedVectorCases(BRIDGE_OPS.hash, "bridge", BRIDGES),
       ...TEXTS.map(
         (text, index): KeyingVectorCase => ({
-          name: `${SPELLS} of text ${index}`,
-          op: SPELLS,
+          name: `${BRIDGE_OPS.spells} of text ${index}`,
+          op: BRIDGE_OPS.spells,
           args: { text },
         }),
       ),
     ],
     {
-      [KEYRING]: (args: { keyring: unknown }) =>
+      [KEYRING_OPS.normalize]: (args: { keyring: unknown }) =>
         normalizeContainerKekKeyring(args.keyring),
-      [KEYRING_HASH]: (args: { keyring: unknown }) =>
+      [KEYRING_OPS.hash]: (args: { keyring: unknown }) =>
         computeContainerKekKeyringHash(args.keyring),
-      [LENGTH]: (args: {
+      [KEYRING_OPS.length]: (args: {
         input: { keyring: ContainerKekKeyring; keyEpoch: number };
       }) => {
         assertSealedContainerKekKeyringLength(
@@ -453,13 +446,13 @@ test("sealed container KEK artifacts answer as their recorded vectors say", asyn
         );
         return true;
       },
-      [EXPECTED]: (args: { keyEpoch: number }) =>
+      [KEYRING_OPS.expected]: (args: { keyEpoch: number }) =>
         expectedSealedContainerKekKeyringBytes(args.keyEpoch),
-      [BRIDGE]: (args: { bridge: unknown }) =>
+      [BRIDGE_OPS.normalize]: (args: { bridge: unknown }) =>
         normalizeContainerKekPredecessorBridge(args.bridge),
-      [BRIDGE_HASH]: (args: { bridge: unknown }) =>
+      [BRIDGE_OPS.hash]: (args: { bridge: unknown }) =>
         computeContainerKekPredecessorBridgeHash(args.bridge),
-      [SPELLS]: (args: { text: string }) => spells(args.text),
+      [BRIDGE_OPS.spells]: (args: { text: string }) => spells(args.text),
     },
   );
 });

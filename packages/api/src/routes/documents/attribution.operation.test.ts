@@ -3,24 +3,20 @@ import {
   getDocumentAttributionOperation,
   listDocumentAttributionRangesOperation,
 } from "@tearleads/validators/operation";
-import type { MiddlewareHandler } from "hono";
 import {
   assertRouteJsonResponses,
   assertRouteOperationsRegistered,
+  createRouteWithStubRuntime,
+  passThroughRouteAuth,
+  unauthorizedRouteAuth,
 } from "../../../test/helpers/documents/routeFixtures";
-import type { SessionEnv } from "../../middleware/session";
-import type { ApiServiceRuntime } from "../../services/runtime";
 import { createDocumentAttributionRoute } from "./attribution";
 
-function createRoute(requireAuth: MiddlewareHandler<SessionEnv>) {
-  return createDocumentAttributionRoute({
-    requireAuth,
-    runtime: {} as ApiServiceRuntime,
-  });
-}
-
 test("document attribution routes register from shared operations", () => {
-  const route = createRoute((_c, next) => next());
+  const route = createRouteWithStubRuntime(
+    createDocumentAttributionRoute,
+    passThroughRouteAuth,
+  );
   assertRouteOperationsRegistered(route, [
     getDocumentAttributionOperation,
     listDocumentAttributionRangesOperation,
@@ -28,8 +24,9 @@ test("document attribution routes register from shared operations", () => {
 });
 
 test("document attribution authenticates before boundary parsing", async () => {
-  const route = createRoute(async (c) =>
-    c.json({ error: "Unauthorized" }, 401),
+  const route = createRouteWithStubRuntime(
+    createDocumentAttributionRoute,
+    unauthorizedRouteAuth,
   );
   await assertRouteJsonResponses(route, [
     {

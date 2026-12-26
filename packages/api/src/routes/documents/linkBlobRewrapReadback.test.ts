@@ -11,7 +11,7 @@ import {
   postBlobRewrap,
   snapshotBlobRewrap,
 } from "../../../test/helpers/blobRewrapReadbackKit";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import { buildLinkRequestWithBlobRewrap } from "../../../test/helpers/documents/blobRewrapFixtures";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { probeTransactions } from "../../../test/helpers/transactionProgress";
 import { BlobContentKeyBundleError } from "../../access/write/blobContentKeyStore";
@@ -24,16 +24,9 @@ for (const failure of [
 ] as const) {
   test(`signed blob rewrap rolls back ${failure}`, async () => {
     const fixture = await blobRewrapFixture();
-    const request = await buildDocumentLinkRequest({
+    const request = await buildLinkRequestWithBlobRewrap({
       ...fixture,
-      createdDocument: fixture.document,
-      blobRewraps: [
-        {
-          blobId: fixture.blobId,
-          contentKeyEpoch: 1,
-          targets: [fixture.rootTarget, fixture.childTarget],
-        },
-      ],
+      targets: [fixture.rootTarget, fixture.childTarget],
     });
     const before = await snapshotBlobRewrap(fixture);
     let reached = 0;

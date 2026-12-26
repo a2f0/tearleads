@@ -1,7 +1,6 @@
 import { test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { bytesToBase64 } from "@tearleads/encoding";
 import { generateUserDeviceKeys } from "../../identity/userDeviceKeys";
 import {
   fieldProbeCases,
@@ -16,11 +15,13 @@ import {
   formatDevicePairingSasCode,
   formatDevicePairingToken,
   parseDevicePairingToken,
-  signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
   verifyDevicePairingRequest,
 } from "./devicePairing";
-import { flipLastBase64Byte } from "./userDeviceState.testFixtures";
+import {
+  flipLastBase64Byte,
+  signedDevicePairingFields,
+} from "./userDeviceState.testFixtures";
 
 const FILE = "device/pairing.jsonl";
 const PARSE = "parseDevicePairingToken";
@@ -55,20 +56,7 @@ function signedRequest(): Request {
       .find((line) => line.startsWith("{"));
     return JSON.parse(first ?? "").args.request;
   }
-  const device = generateUserDeviceKeys();
-  return {
-    deviceId: device.deviceId,
-    signingPublicKey: bytesToBase64(device.signingKeyPair.signingPublicKey),
-    encapsulationPublicKey: bytesToBase64(
-      device.encapsulationKeyPair.publicKey,
-    ),
-    selfSignature: signDevicePairingRequest({
-      deviceId: device.deviceId,
-      signingPrivateKey: device.signingKeyPair.signingPrivateKey,
-      signingPublicKey: device.signingKeyPair.signingPublicKey,
-      encapsulationPublicKey: device.encapsulationKeyPair.publicKey,
-    }),
-  };
+  return signedDevicePairingFields(generateUserDeviceKeys());
 }
 
 function named(

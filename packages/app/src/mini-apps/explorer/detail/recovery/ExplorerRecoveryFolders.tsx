@@ -3,7 +3,7 @@ import type {
   LocalSyncNotice,
   RecoveryFolder,
 } from "@tearleads/client-sdk";
-import { type MouseEvent, useId } from "react";
+import { type MouseEvent, useId, useRef } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -13,6 +13,7 @@ import {
   MiniAppModalPanel,
   MiniAppNoticeBanner,
   MiniAppStatus,
+  useModalEscapeAndFocusRestore,
 } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
 import { getLocalSyncNoticePresentation } from "../../shared/syncAttentionPresentation";
@@ -107,7 +108,13 @@ function RecoveryDiscardDialog(params: {
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const { busy, confirm, onCancel, onConfirm } = params;
   const titleId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef, {
+    escapeDisabled: busy,
+  });
+
   return (
     <MiniAppModalBackdrop role="presentation">
       <MiniAppModalPanel
@@ -118,21 +125,25 @@ function RecoveryDiscardDialog(params: {
         <MiniAppModalForm
           onSubmit={(event) => {
             event.preventDefault();
-            params.onConfirm();
+            onConfirm();
           }}
         >
           <h2 id={titleId}>Discard local folder copy?</h2>
           <MiniAppStatus>
             This permanently removes saved metadata and queued edits for{" "}
-            <MiniAppModalHighlight>{params.confirm.name}</MiniAppModalHighlight>
-            , and cancels pending links to this folder. Documents and remote
-            data are kept.
+            <MiniAppModalHighlight>{confirm.name}</MiniAppModalHighlight>, and
+            cancels pending links to this folder. Documents and remote data are
+            kept.
           </MiniAppStatus>
           <MiniAppActions>
-            <MiniAppButton disabled={params.busy} onClick={params.onCancel}>
+            <MiniAppButton
+              ref={cancelButtonRef}
+              disabled={busy}
+              onClick={onCancel}
+            >
               Cancel
             </MiniAppButton>
-            <MiniAppButton disabled={params.busy} type="submit">
+            <MiniAppButton disabled={busy} type="submit">
               Discard local copy
             </MiniAppButton>
           </MiniAppActions>

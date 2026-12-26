@@ -189,7 +189,7 @@ function wrapProbeCases(): KeyingVectorCase[] {
 }
 
 test("container KEK states answer as their recorded vectors say", async () => {
-  const scenes = [
+  const verifyScenes = [
     ...ACCEPTED,
     ...EPOCH_SCENES,
     ...RECIPIENT_SCENES,
@@ -197,6 +197,17 @@ test("container KEK states answer as their recorded vectors say", async () => {
     ...PARENT_SCENES,
     ...PINNED_SCENES,
     ...HISTORY_SCENES,
+  ];
+  const deriveScenes = [
+    ...ACCEPTED.slice(0, 3),
+    ...RECIPIENT_SCENES,
+    ...PARENT_SCENES.slice(0, 7),
+  ];
+  const cases = [
+    ...verifyScenes.map(verifyCase),
+    ...wrapProbeCases(),
+    ...deriveScenes.map(deriveCase),
+    ...userKeyCases(),
   ];
   await expectKeyingVectorFile(
     "container/container_kek_state.jsonl",
@@ -210,16 +221,7 @@ test("container KEK states answer as their recorded vectors say", async () => {
       "containerKekEvidence.ts writes it now: its shape changed once after",
       "the port, and every answer was held equal to the one recorded.",
     ],
-    [
-      ...scenes.map(verifyCase),
-      ...wrapProbeCases(),
-      ...[
-        ...ACCEPTED.slice(0, 3),
-        ...RECIPIENT_SCENES,
-        ...PARENT_SCENES.slice(0, 7),
-      ].map(deriveCase),
-      ...userKeyCases(),
-    ],
+    cases,
     {
       [VERIFY]: async (args: Parameters<typeof withPublicKey>[0]) => {
         const result = await verifyContainerKekState(withPublicKey(args));

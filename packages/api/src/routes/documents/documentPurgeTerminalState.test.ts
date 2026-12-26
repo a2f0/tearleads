@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessEvents } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   isDocumentPurgeProofResponse,
   isDocumentPurgeResponse,
@@ -12,23 +11,17 @@ import {
   countDocumentRows,
   countTombstones,
 } from "../../../test/helpers/documentPurgeFootprint";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
+import { getAuthedRoute } from "../../../test/helpers/documents/routeFixtures";
+import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createFailingRuntime } from "../../../test/helpers/serviceRuntime";
-import { createRouteApp, routeApp } from "../../routeApp";
+import { createRouteApp } from "../../routeApp";
 
 test("document purge succeeds when event publication fails", async () => {
-  const owner = createTestUser();
   const publishedEvents: Array<Record<string, unknown>> = [];
   const app = createRouteApp({
     runtime: createFailingRuntime((event) => publishedEvents.push(event)),
   });
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
   const before = await countDocumentRows(created.id);
   expect(before.documents).toBe(1);
@@ -57,9 +50,11 @@ test("document purge succeeds when event publication fails", async () => {
   expect(purged.reclaimedBlobStorageKeys).toEqual([]);
   expect(publishedEvents).toHaveLength(1);
 
-  const proofResponse = await app.request(`/documents/${created.id}/purge`, {
-    headers: { Authorization: `Bearer ${owner.token}` },
-  });
+  const proofResponse = await getAuthedRoute(
+    owner.token,
+    `/documents/${created.id}/purge`,
+    app,
+  );
   expect(proofResponse.status).toBe(200);
   const proof = await proofResponse.json();
   expect(isDocumentPurgeProofResponse(proof)).toBe(true);
@@ -103,10 +98,7 @@ test("document purge succeeds when event publication fails", async () => {
 });
 
 test("purge proof retrieval rejects a database-tampered terminal event", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
   const purgeResponse = await postDocumentPurge({
     documentId: created.id,
     documentManifestHash: created.manifestHash,
@@ -133,9 +125,9 @@ test("purge proof retrieval rejects a database-tampered terminal event", async (
       ),
     );
 
-  const proofResponse = await routeApp.request(
+  const proofResponse = await getAuthedRoute(
+    owner.token,
     `/documents/${created.id}/purge`,
-    { headers: { Authorization: `Bearer ${owner.token}` } },
   );
   expect(proofResponse.status).not.toBe(200);
   expect(await proofResponse.json()).toEqual({

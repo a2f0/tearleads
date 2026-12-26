@@ -1,5 +1,4 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { defaultCoreTransport } from "@tearleads/core/wasm";
+import { afterEach, expect, mock, test } from "bun:test";
 import {
   hash,
   KEY_1,
@@ -11,6 +10,7 @@ import {
   containerKekRecipientEvidence,
   containerKekStateEvidence,
 } from "./containerKekEvidence";
+import { captureCoreTransportRequests } from "./containerKekScenario.testFixtures";
 import type {
   DeriveContainerKekRecipientTargetsInput,
   VerifyContainerKekStateInput,
@@ -49,21 +49,6 @@ afterEach(() => {
 
 const verify = (scene: Scene) =>
   verifyContainerKekState(scene as unknown as VerifyContainerKekStateInput);
-
-/** The text of every request the core is sent while `run` runs. */
-async function requestsOf(run: () => Promise<unknown>): Promise<string[]> {
-  const requests: string[] = [];
-  const { dispatch } = defaultCoreTransport;
-  // The transport reuses its request buffer, so a request is read as it is
-  // sent and not afterwards.
-  spyOn(defaultCoreTransport, "dispatch").mockImplementation((request) => {
-    requests.push(Buffer.from(request).toString("latin1"));
-    return dispatch.call(defaultCoreTransport, request);
-  });
-  await run();
-  mock.restore();
-  return requests;
-}
 
 const { keyEpoch: ROOT_KEY_EPOCH } = rootScene as { keyEpoch: Scene };
 /** One property of a value a test reads back as it crossed. */
@@ -165,7 +150,7 @@ test("a history crosses as its manifests at the key epoch, however long it is", 
   // The 20,000 are one mark; each of the 1,024 is itself.
   expect(evidence.containerManifestHistory.manifests).toHaveLength(1025);
   expect(evidence.containerManifestHistory.manifests[0]).toBe(0);
-  const requests = await requestsOf(async () => {
+  const requests = await captureCoreTransportRequests(async () => {
     const result = await verify(scene);
     if (!result.ok) throw result.error;
   });
@@ -261,7 +246,7 @@ test("a parent's lineage crosses as one count, however many manifests and epochs
   expect(shape.headEpochId).toBe("later-epoch-65534");
   expect(at(shape.pinned, "position")).toBe(0);
   expect(at(shape.pinned, "manifestHash")).toBe(ROOT.manifestHash);
-  const requests = await requestsOf(async () => {
+  const requests = await captureCoreTransportRequests(async () => {
     const result = await verify(scene);
     if (!result.ok) throw result.error;
   });

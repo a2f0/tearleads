@@ -1,12 +1,19 @@
 import { expect } from "bun:test";
+import { db } from "@tearleads/api-shared/postgres";
 import type { TestUser } from "@tearleads/test-utils";
 import type {
   DocumentPullQueryItem,
   DocumentSyncRequest,
 } from "@tearleads/validators/request";
 import { MAX_DOCUMENT_SYNC_OUTGOING_UPDATES } from "@tearleads/validators/util";
+import { getDefaultApiServiceRuntime } from "../../../src/services/runtime";
+import { runQueryDocumentPullsWorkflow } from "../../../src/workflows/documents/mutations";
 import type { CreatedDocumentFixture } from "../documentAcknowledgementFixture";
-import { sharedWriterDocument } from "../documentPeerOwnership";
+import {
+  peerSpan,
+  sharedWriterDocument,
+  syncPeerSpans,
+} from "../documentPeerOwnership";
 import { createSignedDocumentSyncRequest } from "../documentUpdateRequests";
 import {
   bootstrapRoot,
@@ -16,6 +23,7 @@ import {
 } from "../keyingWriterProjectionKit";
 import { getDefaultOrganizationId } from "../organizationMembership";
 import { postDocumentSync } from "../staleBundleHealKit";
+import { postDocumentPullsQuery } from "./routeFixtures";
 
 export interface DocumentPullTargetRef {
   readonly contentKeyEpoch: number;
@@ -24,17 +32,23 @@ export interface DocumentPullTargetRef {
   readonly targetHash: string;
 }
 
+function baseDocumentPullFields(doc: DocumentPullTargetRef) {
+  return {
+    contentKeyEpoch: doc.contentKeyEpoch,
+    expectedLinkSetManifestHash: doc.manifestHash,
+    expectedTargetHash: doc.targetHash,
+    localVersionVector: null,
+    supportsPullPagination: true,
+  } as const;
+}
+
 export function buildDocumentPullQueryItem(
   doc: DocumentPullTargetRef,
   overrides: Partial<DocumentPullQueryItem> = {},
 ): DocumentPullQueryItem {
   return {
-    contentKeyEpoch: doc.contentKeyEpoch,
+    ...baseDocumentPullFields(doc),
     documentId: doc.id,
-    expectedLinkSetManifestHash: doc.manifestHash,
-    expectedTargetHash: doc.targetHash,
-    localVersionVector: null,
-    supportsPullPagination: true,
     ...overrides,
   };
 }
@@ -44,14 +58,35 @@ export function buildDocumentPullSyncRequest(
   overrides: Partial<DocumentSyncRequest> = {},
 ): DocumentSyncRequest {
   return {
-    contentKeyEpoch: doc.contentKeyEpoch,
-    expectedLinkSetManifestHash: doc.manifestHash,
-    expectedTargetHash: doc.targetHash,
-    localVersionVector: null,
+    ...baseDocumentPullFields(doc),
     outgoingUpdates: [],
-    supportsPullPagination: true,
     ...overrides,
   };
+}
+
+export function postDocumentPullBatch(
+  token: string,
+  documents: readonly DocumentPullTargetRef[],
+): Promise<Response> {
+  return postDocumentPullsQuery(token, {
+    items: documents.map((doc) => buildDocumentPullQueryItem(doc)),
+  });
+}
+
+export function runDocumentPullsWorkflow(input: {
+  readonly fingerprint: string;
+  readonly items: readonly DocumentPullQueryItem[];
+  readonly userId: string;
+}) {
+  return runQueryDocumentPullsWorkflow(
+    db,
+    {
+      fingerprint: input.fingerprint,
+      request: { items: [...input.items] },
+      userId: input.userId,
+    },
+    getDefaultApiServiceRuntime().documentSyncCursorHmacKey,
+  );
 }
 
 export async function commitDocumentUpdate(input: {
@@ -112,4 +147,19 @@ export async function createSharedAndPersonalPullBatch() {
     buildDocumentPullQueryItem(docShared),
   ];
   return { docPersonal, docShared, items, shared, sharedOrgId };
+}
+
+export async function sharedWriterWithCommittedOwnerPeer(
+  ownerPeer: string,
+  endCounter: number,
+) {
+  const fixture = await sharedWriterDocument();
+  expect(
+    (
+      await syncPeerSpans(fixture, fixture.owner, [
+        peerSpan(ownerPeer, 0, endCounter),
+      ])
+    ).response.status,
+  ).toBe(200);
+  return fixture;
 }

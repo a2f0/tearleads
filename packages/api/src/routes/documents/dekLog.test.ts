@@ -1,60 +1,81 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
+import type { DocumentCreateRequest } from "@tearleads/validators/request";
 import {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
   type DocumentDekLogResponse,
   isDocumentDekLogResponse,
 } from "@tearleads/validators/response";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  commitDocumentLinkSet,
 } from "../../../test/helpers/documentLinkMutation";
+import {
+  getAuthedRoute,
+  postContainerRoute,
+  postDocumentCreate,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
   createDocument,
   createDocumentRequest,
   kekStateFromContainerResponse,
+  registeredRoot,
+  type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
-import { routeApp } from "../../routeApp";
 
 function getDekLog(token: string, documentId: string, query = "") {
-  return routeApp.request(
+  return getAuthedRoute(
+    token,
     `/documents/${documentId}/dek-log${query ? `?${query}` : ""}`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-    },
   );
 }
 
-function postJson(token: string, path: string, body: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
+async function expectDekLogResponse(
+  token: string,
+  documentId: string,
+  query = "",
+): Promise<DocumentDekLogResponse> {
+  const response = await getDekLog(token, documentId, query);
+  expect(response.status).toBe(200);
+  const body = (await response.json()) as DocumentDekLogResponse;
+  expect(isDocumentDekLogResponse(body)).toBe(true);
+  return body;
+}
+
+async function postCreateWithSignedBundle(
+  owner: TestUser,
+  root: StoredRootFixture,
+  override: (
+    signedBundle: NonNullable<
+      DocumentCreateRequest["contentKeyBundle"]["signedBundle"]
+    >,
+  ) => DocumentCreateRequest["contentKeyBundle"]["signedBundle"],
+): Promise<Response> {
+  const request = await createDocumentRequest({ owner, root });
+  const signedBundle = request.contentKeyBundle.signedBundle;
+  if (!signedBundle) throw new Error("Expected signedBundle");
+  return postDocumentCreate(owner.token, {
+    ...request,
+    contentKeyBundle: {
+      ...request.contentKeyBundle,
+      signedBundle: override(signedBundle),
     },
-    body: JSON.stringify(body),
   });
 }
 
 test("GET /documents/:documentId/dek-log validates ids, enforces read access, scopes targets, and serves one keyring per request", async () => {
-  const owner = createTestUser();
-  const childReader = createTestUser();
-  const outsider = createTestUser();
-  for (const user of [owner, childReader, outsider]) {
-    await registerUser(user);
-    await authenticate(user);
-  }
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const childReader = await registeredUser();
+  const outsider = await registeredUser();
   const childA = await createChildContainer({ parent: root, signer: owner });
   const childB = await createChildContainer({ parent: root, signer: owner });
 
@@ -79,9 +100,10 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
     recipient: childReader,
     signer: owner,
   });
-  const shareARes = await postJson(
+  const shareARes = await postContainerRoute(
     owner.token,
-    `/containers/${childA.containerId}/share`,
+    childA.containerId,
+    "share",
     shareAReq,
   );
   expect(shareARes.status).toBe(200);
@@ -101,15 +123,14 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
     owner,
     root,
   });
-  const linkARes = await postJson(
-    owner.token,
-    `/documents/${created.id}/link`,
-    linkAReq,
-  );
-  expect(linkARes.status).toBe(200);
   const linkedA = withDocumentMutationArtifacts(
     linkAReq,
-    await linkARes.json(),
+    await commitDocumentLinkSet({
+      documentId: created.id,
+      operation: "link",
+      owner,
+      request: linkAReq,
+    }),
   );
 
   const epoch1Update = await createSignedDocumentSyncRequest({
@@ -119,9 +140,10 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
   });
   expect(
     (
-      await postJson(
+      await postDocumentRoute(
         owner.token,
-        `/documents/${created.id}/sync`,
+        created.id,
+        "sync",
         epoch1Update.request,
       )
     ).status,
@@ -141,15 +163,14 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
     unlinkedContainer: root,
     unlinkedContainerPath: [root.bundle],
   });
-  const unlinkRes = await postJson(
-    owner.token,
-    `/documents/${created.id}/unlink`,
-    unlinkRootReq,
-  );
-  expect(unlinkRes.status).toBe(200);
   const unlinked = withDocumentMutationArtifacts(
     unlinkRootReq,
-    await unlinkRes.json(),
+    await commitDocumentLinkSet({
+      documentId: created.id,
+      operation: "unlink",
+      owner,
+      request: unlinkRootReq,
+    }),
   );
 
   const linkBReq = await buildDocumentLinkRequest({
@@ -159,19 +180,18 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
     owner,
     root,
   });
-  expect(
-    (await postJson(owner.token, `/documents/${created.id}/link`, linkBReq))
-      .status,
-  ).toBe(200);
+  await commitDocumentLinkSet({
+    documentId: created.id,
+    operation: "link",
+    owner,
+    request: linkBReq,
+  });
 
   // Outsider is refused with 403.
   expect((await getDekLog(outsider.token, created.id)).status).toBe(403);
 
   // Without keyringForEpoch, both epochs return signedBundle + bridge, and ZERO keyrings.
-  const ownerLogRes = await getDekLog(owner.token, created.id);
-  expect(ownerLogRes.status).toBe(200);
-  const ownerLog = (await ownerLogRes.json()) as DocumentDekLogResponse;
-  expect(isDocumentDekLogResponse(ownerLog)).toBe(true);
+  const ownerLog = await expectDekLogResponse(owner.token, created.id);
   expect(ownerLog.hasMore).toBe(false);
   expect(ownerLog.epochs.map((e) => e.contentKeyEpoch)).toEqual([1, 2]);
   expect(ownerLog.epochs[0]?.predecessorBridge).toBeNull();
@@ -180,31 +200,28 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
   expect(ownerLog.epochs[1]?.sealedKeyring).toBeNull();
 
   // With keyringForEpoch=2, ONLY epoch 2 carries sealedKeyring.
-  const keyringRes = await getDekLog(
+  const keyringLog = await expectDekLogResponse(
     owner.token,
     created.id,
     "keyringForEpoch=2",
   );
-  expect(keyringRes.status).toBe(200);
-  const keyringLog = (await keyringRes.json()) as DocumentDekLogResponse;
   expect(keyringLog.epochs[0]?.sealedKeyring).toBeNull();
   expect(keyringLog.epochs[1]?.sealedKeyring?.contentKeyEpoch).toBe(2);
 
   // Pagination via afterKeyEpoch=1 returns only epoch 2.
-  const pagedRes = await getDekLog(owner.token, created.id, "afterKeyEpoch=1");
-  expect(pagedRes.status).toBe(200);
-  const pagedLog = (await pagedRes.json()) as DocumentDekLogResponse;
+  const pagedLog = await expectDekLogResponse(
+    owner.token,
+    created.id,
+    "afterKeyEpoch=1",
+  );
   expect(pagedLog.epochs.map((e) => e.contentKeyEpoch)).toEqual([2]);
 
   // childReader ONLY sees wraps for childA — NEVER root (unlinked) or childB (inaccessible).
-  const readerLogRes = await getDekLog(
+  const readerLog = await expectDekLogResponse(
     childReader.token,
     created.id,
     "keyringForEpoch=2",
   );
-  expect(readerLogRes.status).toBe(200);
-  const readerLog = (await readerLogRes.json()) as DocumentDekLogResponse;
-  expect(isDocumentDekLogResponse(readerLog)).toBe(true);
   for (const epoch of readerLog.epochs) {
     expect(epoch.targets.map((t) => t.containerId)).toEqual([
       childA.containerId,
@@ -214,58 +231,34 @@ test("GET /documents/:documentId/dek-log validates ids, enforces read access, sc
 });
 
 test("POST /documents rejects unsigned, forged-signature, and mismatched-signer content-key bundles", async () => {
-  const owner = createTestUser();
-  const other = createTestUser();
-  for (const user of [owner, other]) {
-    await registerUser(user);
-    await authenticate(user);
-  }
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
+  const other = await registeredUser();
 
   // 1. Missing signedBundle -> 400.
-  const missingReq = await createDocumentRequest({ owner, root });
-  const missingRes = await postJson(owner.token, "/documents", {
-    ...missingReq,
-    contentKeyBundle: {
-      ...missingReq.contentKeyBundle,
-      signedBundle: undefined,
-    },
-  });
-  expect(missingRes.status).toBe(400);
+  expect(
+    (await postCreateWithSignedBundle(owner, root, () => undefined)).status,
+  ).toBe(400);
 
   // 2. Tampered signature -> 403 (signature_mismatch).
-  const tamperedReq = await createDocumentRequest({ owner, root });
-  const tamperedSignedBundle = tamperedReq.contentKeyBundle.signedBundle;
-  if (!tamperedSignedBundle) throw new Error("Expected signedBundle");
-  const originalSig = tamperedSignedBundle.signature;
-  const tamperedRes = await postJson(owner.token, "/documents", {
-    ...tamperedReq,
-    contentKeyBundle: {
-      ...tamperedReq.contentKeyBundle,
-      signedBundle: {
-        ...tamperedSignedBundle,
-        signature: originalSig.startsWith("A")
-          ? `B${originalSig.slice(1)}`
-          : `A${originalSig.slice(1)}`,
-      },
-    },
-  });
-  expect(tamperedRes.status).toBe(403);
+  expect(
+    (
+      await postCreateWithSignedBundle(owner, root, (signedBundle) => ({
+        ...signedBundle,
+        signature: signedBundle.signature.startsWith("A")
+          ? `B${signedBundle.signature.slice(1)}`
+          : `A${signedBundle.signature.slice(1)}`,
+      }))
+    ).status,
+  ).toBe(403);
 
   // 3. Signed by another user (not the authenticated actor) -> 403 (signer_mismatch).
-  const wrongSignerReq = await createDocumentRequest({ owner, root });
-  const wrongSignedBundle = wrongSignerReq.contentKeyBundle.signedBundle;
-  if (!wrongSignedBundle) throw new Error("Expected signedBundle");
-  const wrongSignerRes = await postJson(owner.token, "/documents", {
-    ...wrongSignerReq,
-    contentKeyBundle: {
-      ...wrongSignerReq.contentKeyBundle,
-      signedBundle: {
-        ...wrongSignedBundle,
-        signerUserId: other.userId,
+  expect(
+    (
+      await postCreateWithSignedBundle(owner, root, (signedBundle) => ({
+        ...signedBundle,
         signerKeyFingerprint: other.fingerprint,
-      },
-    },
-  });
-  expect(wrongSignerRes.status).toBe(403);
+        signerUserId: other.userId,
+      }))
+    ).status,
+  ).toBe(403);
 });

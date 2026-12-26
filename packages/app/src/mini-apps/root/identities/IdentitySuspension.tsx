@@ -19,6 +19,7 @@ import {
   MiniAppModalForm,
   MiniAppModalPanel,
   MiniAppStatus,
+  useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { useRootAdminClient } from "../../../providers/engine/useRootAdminClient";
 import {
@@ -63,6 +64,11 @@ function SuspendConfirmationDialog({
 }) {
   const titleId = useId();
   const messageId = useId();
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  useModalEscapeAndFocusRestore(onCancel, cancelButtonRef, {
+    escapeDisabled: busy,
+  });
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     // Reflects the last render only; the suspension machine is what keeps a
@@ -87,7 +93,12 @@ function SuspendConfirmationDialog({
             the suspension is lifted. Its data is untouched.
           </MiniAppStatus>
           <MiniAppActions>
-            <MiniAppButton disabled={busy} onClick={onCancel} type="button">
+            <MiniAppButton
+              ref={cancelButtonRef}
+              disabled={busy}
+              onClick={onCancel}
+              type="button"
+            >
               Cancel
             </MiniAppButton>
             <MiniAppButton disabled={busy} type="submit">

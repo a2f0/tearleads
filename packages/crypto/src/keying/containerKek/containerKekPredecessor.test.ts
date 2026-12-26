@@ -7,38 +7,11 @@ import {
   normalizeContainerKekPredecessorBridge,
   unwrapContainerKekPredecessorBridge,
 } from "./containerKekPredecessor";
-
-async function epochId(
-  containerId: string,
-  keyEpoch: number,
-  keyMaterial: Uint8Array,
-) {
-  return computeContainerKekMaterialId({
-    containerId,
-    keyEpoch,
-    keyMaterial,
-  });
-}
+import { createPredecessorBridgePairFixture } from "./containerKekScenario.testFixtures";
 
 test("a successor container KEK unwraps its authenticated predecessor", async () => {
-  const containerId = crypto.randomUUID();
-  const predecessorContainerKey = crypto.getRandomValues(new Uint8Array(32));
-  const successorContainerKey = crypto.getRandomValues(new Uint8Array(32));
-  const bridge = await createContainerKekPredecessorBridge({
-    containerId,
-    predecessorContainerKey,
-    predecessorContainerKeyEpochId: await epochId(
-      containerId,
-      1,
-      predecessorContainerKey,
-    ),
-    successorContainerKey,
-    successorContainerKeyEpochId: await epochId(
-      containerId,
-      2,
-      successorContainerKey,
-    ),
-  });
+  const { predecessorContainerKey, successorContainerKey, bridge } =
+    await createPredecessorBridgePairFixture();
 
   expect(
     await unwrapContainerKekPredecessorBridge({
@@ -61,36 +34,28 @@ test("a predecessor bridge rejects key-dependent self-wrapping", async () => {
     createContainerKekPredecessorBridge({
       containerId,
       predecessorContainerKey: containerKey,
-      predecessorContainerKeyEpochId: await epochId(
+      predecessorContainerKeyEpochId: await computeContainerKekMaterialId({
         containerId,
-        1,
-        containerKey,
-      ),
+        keyEpoch: 1,
+        keyMaterial: containerKey,
+      }),
       successorContainerKey: containerKey,
-      successorContainerKeyEpochId: await epochId(containerId, 2, containerKey),
+      successorContainerKeyEpochId: await computeContainerKekMaterialId({
+        containerId,
+        keyEpoch: 2,
+        keyMaterial: containerKey,
+      }),
     }),
   ).rejects.toThrow("must use distinct key material");
 });
 
 test("predecessor bridge metadata is authenticated", async () => {
-  const containerId = crypto.randomUUID();
-  const predecessorContainerKey = crypto.getRandomValues(new Uint8Array(32));
-  const successorContainerKey = crypto.getRandomValues(new Uint8Array(32));
-  const bridge = await createContainerKekPredecessorBridge({
+  const {
     containerId,
     predecessorContainerKey,
-    predecessorContainerKeyEpochId: await epochId(
-      containerId,
-      1,
-      predecessorContainerKey,
-    ),
     successorContainerKey,
-    successorContainerKeyEpochId: await epochId(
-      containerId,
-      2,
-      successorContainerKey,
-    ),
-  });
+    bridge,
+  } = await createPredecessorBridgePairFixture();
 
   await expect(
     unwrapContainerKekPredecessorBridge({

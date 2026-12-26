@@ -1,77 +1,43 @@
 import { expect, test } from "bun:test";
-import {
-  type ApiDatabase,
-  createDefaultManagedApiDatabase,
-  db,
-} from "@tearleads/api-shared/postgres";
-import { createTestUser } from "@tearleads/test-utils";
+import { type ApiDatabase, db } from "@tearleads/api-shared/postgres";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import type { DocumentSyncResponse } from "@tearleads/validators/response";
 import {
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
   parseWalLsn,
 } from "@tearleads/validators/util";
-import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  traceSyncRouteOnDatabase,
+  withPrimaryOnlyDatabase,
+} from "../../../test/helpers/documents/primaryOnlyFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import {
-  commitLsnEvents,
-  traceSyncQueries,
-} from "../../../test/helpers/syncQueryTrace";
-import { createRouteApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";
+import { commitLsnEvents } from "../../../test/helpers/syncQueryTrace";
 
 async function post(
   database: ApiDatabase,
   token: string,
-  id: string,
+  documentId: string,
   request: DocumentSyncRequest,
 ) {
-  return traceSyncQueries(database, async (observed) => {
-    const app = createRouteApp({
-      runtime: { ...getDefaultApiServiceRuntime(), db: observed },
-    });
-    const response = await app.request(`/documents/${id}/sync`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    });
-    expect(response.status).toBe(200);
-    return (await response.json()) as DocumentSyncResponse;
+  const { events, result: response } = await traceSyncRouteOnDatabase({
+    database,
+    documentId,
+    request,
+    token,
   });
+  expect(response.status).toBe(200);
+  return { events, result: (await response.json()) as DocumentSyncResponse };
 }
 
 const { API_DATABASE } = process.env;
 const pgTest = test.skipIf(API_DATABASE !== "postgres");
+
 pgTest(
   "pull pagination retains its snapshot across primary/tracked mode switches",
-  async () => {
-    const { DATABASE_URL: connectionString } = process.env;
-    if (!connectionString) throw new Error("DATABASE_URL is required");
-    const primary = createDefaultManagedApiDatabase(
-      { API_DATABASE: "postgres", DATABASE_URL: connectionString },
-      {
-        readRouting: {
-          connectionString,
-          transport: "direct",
-          readTarget: "primary",
-          queryCache: "disabled",
-        },
-      },
-    );
-    try {
-      const owner = createTestUser();
-      await registerUser(owner);
-      await authenticate(owner);
-      const root = await bootstrapRoot(owner);
-      const created = await createDocument({ owner, root });
+  () =>
+    withPrimaryOnlyDatabase(async (primaryDb) => {
+      const { created, owner, root } = await registeredRootDocument();
       const signed = await Promise.all(
         Array.from(
           { length: MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES + 1 },
@@ -95,7 +61,7 @@ pgTest(
         minLsn: "FFFFFFFF/FFFFFFFF",
         supportsPullPagination: true,
       };
-      const page = await post(primary.db, owner.token, created.id, request);
+      const page = await post(primaryDb, owner.token, created.id, request);
       expect(page.result).toMatchObject({
         commitLsn: "0/0",
         commitLsnMode: "untracked",
@@ -134,7 +100,7 @@ pgTest(
       const received: string[] = [];
       let cursor: string | undefined;
       do {
-        const next = await post(primary.db, owner.token, created.id, {
+        const next = await post(primaryDb, owner.token, created.id, {
           ...request,
           minLsn: tail.result.commitLsn,
           ...(cursor ? { pullCursor: cursor } : {}),
@@ -149,9 +115,6 @@ pgTest(
       } while (cursor);
       expect(new Set(received)).toEqual(new Set([...snapshot, late.updateId]));
       expect(received.length).toBe(new Set(received).size);
-    } finally {
-      await primary.close();
-    }
-  },
+    }),
   30_000,
 );

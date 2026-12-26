@@ -1,6 +1,6 @@
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import type { FormEvent, RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documentRuntime";
 import type { ExplorerContainerRulesContext } from "../model/containerRules";
 import {
@@ -22,59 +22,6 @@ import type {
   ExplorerModalControllerParams,
   ExplorerModalState,
 } from "./types";
-
-function useExplorerModalEffects(params: {
-  closeModal: () => void;
-  isSubmittingModal: boolean;
-  modalState: ExplorerModalState | null;
-  nameInputRef: RefObject<HTMLInputElement | null>;
-  targetSelectRef: RefObject<HTMLButtonElement | null>;
-}) {
-  const {
-    closeModal,
-    isSubmittingModal,
-    modalState,
-    nameInputRef,
-    targetSelectRef,
-  } = params;
-
-  useEffect(() => {
-    if (!modalState) {
-      return;
-    }
-
-    if (modalState.mode === "create-child" || modalState.mode === "rename") {
-      nameInputRef.current?.focus();
-      nameInputRef.current?.select();
-      return;
-    }
-
-    if (
-      modalState.mode === "copy-document" ||
-      modalState.mode === "link-document" ||
-      modalState.mode === "move" ||
-      modalState.mode === "move-document"
-    ) {
-      targetSelectRef.current?.focus();
-    }
-  }, [modalState, nameInputRef, targetSelectRef]);
-
-  useEffect(() => {
-    if (!modalState) {
-      return;
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !isSubmittingModal) {
-        event.preventDefault();
-        closeModal();
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [closeModal, isSubmittingModal, modalState]);
-}
 
 function useExplorerModalState(
   canShareWithPeer: boolean,
@@ -121,13 +68,6 @@ function useExplorerModalState(
     setModalError,
     setModalState,
     targetLookups,
-  });
-  useExplorerModalEffects({
-    closeModal,
-    isSubmittingModal,
-    modalState,
-    nameInputRef,
-    targetSelectRef,
   });
 
   return {

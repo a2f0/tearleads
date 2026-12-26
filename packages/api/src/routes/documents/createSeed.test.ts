@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  documentPeerOwners,
-  documents,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
+import { documentPeerOwners } from "@tearleads/api-shared/schema";
 import type { UnsignedWriteHeader } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import {
@@ -20,51 +16,46 @@ import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { signWithDocumentEnvelope } from "../../../test/helpers/documentEnvelopeFixture";
 import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
 import {
+  expectDocumentRowAbsent,
+  listStoredDocumentUpdateIds,
+  postDocumentCreate,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
+import {
   asVerifiedContainerManifest,
   createDocumentRequest,
   registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
-import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 import { OrganizationSyncDisabledError } from "../../workflows/billing/organizationSyncEligibility";
 import {
   commitDocumentCreateSeedInTransaction,
   createDocumentWithExecutor,
 } from "../../workflows/documents/mutations/createDocument";
 
-function postCreate(owner: TestUser, request: unknown): Promise<Response> {
-  return postJson({ path: "/documents", request, token: owner.token });
-}
-
-async function storedUpdateIds(documentId: string): Promise<string[]> {
-  const rows = await db
-    .select({ id: documentUpdates.id })
-    .from(documentUpdates)
-    .where(eq(documentUpdates.documentId, documentId));
-  return rows.map((row) => row.id);
-}
-
-async function expectDocumentAbsent(documentId: string): Promise<void> {
-  const rows = await db
-    .select({ id: documents.id })
-    .from(documents)
-    .where(eq(documents.id, documentId));
-  expect(rows).toEqual([]);
+async function setupSeededCreate(
+  options: { readonly signedTargetHash?: string } = {},
+) {
+  const { owner, root } = await registeredRoot();
+  const { documentId, request, updateId } = await createSeededDocumentRequest({
+    owner,
+    root,
+    ...options,
+  });
+  const seed = request.initialSync;
+  if (!seed) throw new Error("Expected a seed");
+  return { documentId, owner, request, root, seed, updateId };
 }
 
 test("a seeded create commits its seed in the create transaction", async () => {
-  const { owner, root } = await registeredRoot();
-  const { request, updateId } = await createSeededDocumentRequest({
-    owner,
-    root,
-  });
+  const { owner, request, updateId } = await setupSeededCreate();
 
-  const response = await postCreate(owner, request);
+  const response = await postDocumentCreate(owner.token, request);
   expect(response.status).toBe(200);
   const created = (await response.json()) as DocumentCreateResponse;
   expect(created.initialSync?.acceptedOutgoingUpdateIds).toEqual([updateId]);
   expect(created.initialSync?.commitLsnMode).toBeDefined();
-  expect(await storedUpdateIds(created.id)).toEqual([updateId]);
+  expect(await listStoredDocumentUpdateIds(created.id)).toEqual([updateId]);
   // A new document has no committed peers, so the seed claims its own.
   const owners = await db
     .select({ ownerUserId: documentPeerOwners.ownerUserId })
@@ -74,9 +65,8 @@ test("a seeded create commits its seed in the create transaction", async () => {
 });
 
 test("a seed skips its billing check only for the organization the create admitted", async () => {
-  const { owner, root } = await registeredRoot();
+  const { owner, request } = await setupSeededCreate();
   const { root: otherRoot } = await registeredRoot();
-  const { request } = await createSeededDocumentRequest({ owner, root });
   const organizationId = String(Reflect.get(request.event, "organizationId"));
   await setTestOrganizationBillingLocal(organizationId);
   const seedAfterCreate = (syncEligibleOrganizationId: string) =>
@@ -115,61 +105,50 @@ test("a seed skips its billing check only for the organization the create admitt
 
 test("a plain create reports no seed", async () => {
   const { owner, root } = await registeredRoot();
-  const response = await postCreate(
-    owner,
+  const response = await postDocumentCreate(
+    owner.token,
     await createDocumentRequest({ owner, root }),
   );
   expect(response.status).toBe(200);
   const created = (await response.json()) as DocumentCreateResponse;
   expect(created.initialSync).toBeUndefined();
-  expect(await storedUpdateIds(created.id)).toEqual([]);
+  expect(await listStoredDocumentUpdateIds(created.id)).toEqual([]);
 });
 
 test("a seed the sync would refuse fails the whole create", async () => {
-  const { owner, root } = await registeredRoot();
   // The update is signed against other targets than the create commits, so
   // the sync the seed stands for refuses its write header.
-  const { documentId, request } = await createSeededDocumentRequest({
-    owner,
-    root,
+  const { documentId, owner, request } = await setupSeededCreate({
     signedTargetHash: "0".repeat(64),
   });
 
-  const response = await postCreate(owner, request);
+  const response = await postDocumentCreate(owner.token, request);
   expect(response.status).toBe(409);
   expect(((await response.json()) as { error?: string }).error).toBe(
     "write header target hash does not match expected hash",
   );
-  await expectDocumentAbsent(documentId);
+  await expectDocumentRowAbsent(documentId);
 });
 
 test("a create seed that names a sync field or precondition is refused", async () => {
-  const { owner, root } = await registeredRoot();
-  const { documentId, request } = await createSeededDocumentRequest({
-    owner,
-    root,
-  });
-  const seed = request.initialSync;
-  if (!seed) throw new Error("Expected a seed");
+  const { documentId, owner, request, seed } = await setupSeededCreate();
 
   // The sync takes everything but the update from the create, so a seed that
   // names a minLsn precondition is refused instead of committing without it.
-  const response = await postCreate(owner, {
+  const response = await postDocumentCreate(owner.token, {
     ...request,
     initialSync: { ...seed, minLsn: "FFFFFFFF/FFFFFFFF" },
   });
   expect(response.status).toBe(400);
-  await expectDocumentAbsent(documentId);
+  await expectDocumentRowAbsent(documentId);
 });
 
 test("a create seed must hold exactly one update", async () => {
-  const { owner, root } = await registeredRoot();
-  const { request } = await createSeededDocumentRequest({ owner, root });
-  const seed = request.initialSync;
-  const [update] = seed?.outgoingUpdates ?? [];
-  if (!seed || !update) throw new Error("Expected a seed update");
+  const { owner, request, seed } = await setupSeededCreate();
+  const [update] = seed.outgoingUpdates;
+  if (!update) throw new Error("Expected a seed update");
 
-  const response = await postCreate(owner, {
+  const response = await postDocumentCreate(owner.token, {
     ...request,
     initialSync: {
       ...seed,
@@ -180,23 +159,19 @@ test("a create seed must hold exactly one update", async () => {
 });
 
 test("replaying a seeded create reports the committed manifest", async () => {
-  const { owner, root } = await registeredRoot();
-  const { request, updateId } = await createSeededDocumentRequest({
-    owner,
-    root,
-  });
-  const first = await postCreate(owner, request);
+  const { owner, request, updateId } = await setupSeededCreate();
+  const first = await postDocumentCreate(owner.token, request);
   expect(first.status).toBe(200);
   const created = (await first.json()) as DocumentCreateResponse;
 
   // A lost response replays the same create; the client then adopts it and
   // its still-queued row syncs as an ordinary update.
-  const replay = await postCreate(owner, request);
+  const replay = await postDocumentCreate(owner.token, request);
   expect(replay.status).toBe(409);
   expect(((await replay.json()) as { code?: string }).code).toBe(
     "document_manifest_already_exists",
   );
-  expect(await storedUpdateIds(created.id)).toEqual([updateId]);
+  expect(await listStoredDocumentUpdateIds(created.id)).toEqual([updateId]);
 });
 
 /** The seed as a client re-sends its row: the same id, freshly encrypted. */
@@ -225,36 +200,36 @@ async function reencryptedSeed(
 }
 
 test("a committed seed re-sent by a sync takes the update-id conflict", async () => {
-  const { owner, root } = await registeredRoot();
-  const { request, updateId } = await createSeededDocumentRequest({
-    owner,
-    root,
-  });
-  const seed = request.initialSync;
-  if (!seed) throw new Error("Expected a seed");
-  const first = await postCreate(owner, request);
+  const { owner, request, seed, updateId } = await setupSeededCreate();
+  const first = await postDocumentCreate(owner.token, request);
   expect(first.status).toBe(200);
   const created = (await first.json()) as DocumentCreateResponse;
 
   // Only a byte-identical re-send is a retry of the seed; a sync carries the
   // whole request the seed stood for.
   const sync = documentCreateSeedSyncRequest(request, seed);
-  const retried = await postDocumentSync(owner, created.id, sync);
+  const retried = await postDocumentRoute(
+    owner.token,
+    created.id,
+    "sync",
+    sync,
+  );
   expect(retried.status).toBe(200);
 
   // After a lost create response the adopted row syncs re-encrypted, so the
   // server cannot treat it as a retry of the seed; client recovery settles or
   // re-keys the row, and the duplicate ops import idempotently.
-  const resent = await postDocumentSync(
-    owner,
+  const resent = await postDocumentRoute(
+    owner.token,
     created.id,
+    "sync",
     await reencryptedSeed(owner, sync),
   );
   expect(resent.status).toBe(409);
   expect(((await resent.json()) as { code?: string }).code).toBe(
     "document_sync_update_id_conflict",
   );
-  expect(await storedUpdateIds(created.id)).toEqual([updateId]);
+  expect(await listStoredDocumentUpdateIds(created.id)).toEqual([updateId]);
 });
 
 /** Every field within its own bound; only the serialized seed is too large. */
@@ -275,28 +250,19 @@ function oversizedSeed(
 }
 
 test("a create seed over the sync request limit is refused before the create", async () => {
-  const { owner, root } = await registeredRoot();
-  const { documentId, request } = await createSeededDocumentRequest({
-    owner,
-    root,
-  });
-  const seed = request.initialSync;
-  if (!seed) throw new Error("Expected a seed");
+  const { documentId, owner, request, seed } = await setupSeededCreate();
 
-  const response = await postCreate(owner, {
+  const response = await postDocumentCreate(owner.token, {
     ...request,
     initialSync: oversizedSeed(seed),
   });
   expect(response.status).toBe(400);
   await expect(response.json()).resolves.toEqual({ error: "Invalid request" });
-  await expectDocumentAbsent(documentId);
+  await expectDocumentRowAbsent(documentId);
 }, 30_000);
 
 test("a container metadata seed over the sync request limit is refused", async () => {
-  const { owner, root } = await registeredRoot();
-  const { request } = await createSeededDocumentRequest({ owner, root });
-  const seed = request.initialSync;
-  if (!seed) throw new Error("Expected a seed");
+  const { owner, root, seed } = await setupSeededCreate();
 
   const response = await postJson({
     path: "/containers/with-metadata-document",

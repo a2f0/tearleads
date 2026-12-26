@@ -1,26 +1,31 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { documents, documentUpdates } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import type { DocumentSyncRequest } from "@tearleads/validators/request";
+import { documentUpdates } from "@tearleads/api-shared/schema";
 import {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
   DOCUMENT_SYNC_ERROR_CODES,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { runDirectGrantRosterRemovalRace } from "../../../test/helpers/containerGrantConcurrency";
 import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import {
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
+  lockCurrentDocumentWriteFrontier,
+  setupDocumentWithSignedUpdate,
+} from "../../../test/helpers/documents/concurrencyFixtures";
+import {
+  expectDocumentRowAbsent,
+  listStoredDocumentUpdateIds,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   bootstrapRoot,
   createDocument,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { lockAccessManifestHeadsForUpdate } from "../../access/read/accessManifestStore";
-import { resolveCurrentDocumentKekTargets } from "../../access/read/documentKekTargets";
-import { routeApp } from "../../routeApp";
-import { lockSyncDocumentWriteFrontier } from "../../workflows/documents/mutations/syncWriteFrontier";
 
 // These races only exist on a multi-connection backend: the default pglite
 // test database serializes every transaction, so every concurrency finding in
@@ -28,7 +33,6 @@ import { lockSyncDocumentWriteFrontier } from "../../workflows/documents/mutatio
 // dedicated Postgres lane runs this file against a real server; under pglite
 // the tests skip.
 const onConcurrencyBackend = getDefaultApiDatabaseKind() === "postgres";
-const concurrencyTimeoutMs = 30_000;
 
 const syncErrorCodes: readonly string[] = Object.values(
   DOCUMENT_SYNC_ERROR_CODES,
@@ -40,23 +44,8 @@ const CONCURRENT_SUBMISSIONS = 6;
 test.skipIf(!onConcurrencyBackend)(
   "a direct grant cannot commit after a Members policy removes its user",
   runDirectGrantRosterRemovalRace,
-  concurrencyTimeoutMs,
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
 );
-
-function postDocumentSync(
-  owner: TestUser,
-  documentId: string,
-  request: DocumentSyncRequest,
-) {
-  return routeApp.request(`/documents/${documentId}/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
-}
 
 // H3 regression (#1613, fixed in #1616): a concurrent insert of the same
 // update id surfaced the raw unique-violation as an unmapped 500. The fix
@@ -65,10 +54,7 @@ function postDocumentSync(
 test.skipIf(!onConcurrencyBackend)(
   "concurrent identical sync submissions settle without server errors",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
+    const { owner, root } = await registeredRoot();
 
     for (let round = 0; round < RACE_ROUNDS; round += 1) {
       const created = await createDocument({ owner, root });
@@ -80,7 +66,7 @@ test.skipIf(!onConcurrencyBackend)(
 
       const responses = await Promise.all(
         Array.from({ length: CONCURRENT_SUBMISSIONS }, () =>
-          postDocumentSync(owner, created.id, request),
+          postDocumentRoute(owner.token, created.id, "sync", request),
         ),
       );
 
@@ -100,26 +86,14 @@ test.skipIf(!onConcurrencyBackend)(
       expect(storedUpdates).toHaveLength(1);
     }
   },
-  concurrencyTimeoutMs,
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
 );
 
 test("sync rejects a plaintext hash not committed by signed metadata", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
-  const update = request.outgoingUpdates[0];
-  if (!update) {
-    throw new Error("Expected a signed outgoing update");
-  }
+  const { created, owner, request, update } =
+    await setupDocumentWithSignedUpdate();
 
-  const response = await postDocumentSync(owner, created.id, {
+  const response = await postDocumentRoute(owner.token, created.id, "sync", {
     ...request,
     outgoingUpdates: [{ ...update, plaintextHash: "unsigned-plaintext-hash" }],
   });
@@ -131,25 +105,18 @@ test("sync rejects a plaintext hash not committed by signed metadata", async () 
 });
 
 test("an idempotent retry rejects a changed plaintext hash", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
-  const update = request.outgoingUpdates[0];
-  if (!update) {
-    throw new Error("Expected a signed outgoing update");
-  }
+  const { created, owner, request, update } =
+    await setupDocumentWithSignedUpdate();
 
-  const accepted = await postDocumentSync(owner, created.id, request);
+  const accepted = await postDocumentRoute(
+    owner.token,
+    created.id,
+    "sync",
+    request,
+  );
   expect(accepted.status).toBe(200);
 
-  const response = await postDocumentSync(owner, created.id, {
+  const response = await postDocumentRoute(owner.token, created.id, "sync", {
     ...request,
     outgoingUpdates: [
       { ...update, plaintextHash: "retry-plaintext-hash-conflict" },
@@ -167,18 +134,9 @@ test("an idempotent retry rejects a changed plaintext hash", async () => {
 // backend: a malformed container id must 400 before it reaches the uuid-typed
 // lock query, where it would surface as an uncaught SQLSTATE 22P02 500.
 test("sync rejects a malformed authorizing container id with 400", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-  const { request } = await createSignedDocumentSyncRequest({
-    created,
-    owner,
-    root,
-  });
+  const { created, owner, request } = await setupDocumentWithSignedUpdate();
 
-  const response = await postDocumentSync(owner, created.id, {
+  const response = await postDocumentRoute(owner.token, created.id, "sync", {
     ...request,
     authorizingContainerPathRefs: [
       [{ containerId: "not-a-uuid", manifestHash: "manifest-hash" }],
@@ -200,43 +158,23 @@ test("sync rejects a malformed authorizing container id with 400", async () => {
 test.skipIf(!onConcurrencyBackend)(
   "sync write frontier blocks head updates on authorizing ancestors",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
+    const { created, owner } = await registeredRootDocument();
     const ancestor = await bootstrapRoot(owner);
-    const created = await createDocument({ owner, root });
 
-    let markHeld!: () => void;
-    const held = new Promise<void>((resolve) => {
-      markHeld = resolve;
-    });
-    let releaseHold!: () => void;
-    const hold = new Promise<void>((resolve) => {
-      releaseHold = resolve;
-    });
+    const held = Promise.withResolvers<void>();
+    const hold = Promise.withResolvers<void>();
 
     const holder = db.transaction(async (tx) => {
-      const currentTargets = await resolveCurrentDocumentKekTargets(
-        created.id,
-        tx,
-      );
-      await lockSyncDocumentWriteFrontier({
+      await lockCurrentDocumentWriteFrontier({
         authorizingContainerIds: [ancestor.kekState.containerId],
         documentId: created.id,
-        frontier: {
-          linkSetManifestHash: currentTargets.linkSetManifestHash,
-          linkedContainerIds: currentTargets.targets.map(
-            (target) => target.containerId,
-          ),
-        },
         tx,
       });
-      markHeld();
-      await hold;
+      held.resolve();
+      await hold.promise;
     });
 
-    await held;
+    await held.promise;
     let contenderSettled = false;
     const contender = db
       .transaction(async (tx) => {
@@ -250,15 +188,15 @@ test.skipIf(!onConcurrencyBackend)(
         contenderSettled = true;
       });
 
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await Bun.sleep(300);
     expect(contenderSettled).toBe(false);
 
-    releaseHold();
+    hold.resolve();
     await holder;
     await contender;
     expect(contenderSettled).toBe(true);
   },
-  concurrencyTimeoutMs,
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
 );
 
 // H2 regression (#1613, fixed in #1616): purge without the manifest-head lock
@@ -270,10 +208,7 @@ test.skipIf(!onConcurrencyBackend)(
 test.skipIf(!onConcurrencyBackend)(
   "concurrent purge and sync leave no orphan document rows",
   async () => {
-    const owner = createTestUser();
-    await registerUser(owner);
-    await authenticate(owner);
-    const root = await bootstrapRoot(owner);
+    const { owner, root } = await registeredRoot();
 
     for (let round = 0; round < RACE_ROUNDS; round += 1) {
       const created = await createDocument({ owner, root });
@@ -290,7 +225,7 @@ test.skipIf(!onConcurrencyBackend)(
           owner,
           root,
         }),
-        postDocumentSync(owner, created.id, request),
+        postDocumentRoute(owner.token, created.id, "sync", request),
       ]);
 
       expect(purgeResponse.status).toBe(200);
@@ -302,17 +237,9 @@ test.skipIf(!onConcurrencyBackend)(
         expect(body.code).toBe(DOCUMENT_NOT_FOUND_ERROR_CODE);
       }
 
-      const documentRows = await db
-        .select({ id: documents.id })
-        .from(documents)
-        .where(eq(documents.id, created.id));
-      const updateRows = await db
-        .select({ id: documentUpdates.id })
-        .from(documentUpdates)
-        .where(eq(documentUpdates.documentId, created.id));
-      expect(documentRows).toHaveLength(0);
-      expect(updateRows).toHaveLength(0);
+      await expectDocumentRowAbsent(created.id);
+      expect(await listStoredDocumentUpdateIds(created.id)).toEqual([]);
     }
   },
-  concurrencyTimeoutMs,
+  DOCUMENT_CONCURRENCY_TIMEOUT_MS,
 );

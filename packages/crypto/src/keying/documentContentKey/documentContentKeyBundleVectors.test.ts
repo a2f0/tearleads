@@ -1,5 +1,6 @@
 import { test } from "bun:test";
 import { bytesToHex } from "../../primitives/hex";
+import { namedVectorCases } from "../containerKek/containerKekScenario.testFixtures";
 import { fieldProbeCases } from "../core/keyingVectorProbes.testFixtures";
 import {
   expectKeyingVectorFile,
@@ -214,17 +215,6 @@ const SIGNED_BUNDLES: readonly (readonly [string, unknown])[] = [
   ...NOT_ARTIFACTS,
 ];
 
-function bundleCases(
-  op: string,
-  bundles: readonly (readonly [string, unknown])[],
-): KeyingVectorCase[] {
-  return bundles.map(([name, bundle]) => ({
-    name: `${op} of ${name}`,
-    op,
-    args: { bundle },
-  }));
-}
-
 /** The probes of the fields a signed bundle adds to, or reads before, an
  * unsigned one's. */
 const signedProbes = fieldProbeCases(SIGNED, "bundle", signed).filter(
@@ -234,12 +224,12 @@ const signedProbes = fieldProbeCases(SIGNED, "bundle", signed).filter(
 );
 
 const cases: KeyingVectorCase[] = [
-  ...bundleCases(UNSIGNED, UNSIGNED_BUNDLES),
+  ...namedVectorCases(UNSIGNED, "bundle", UNSIGNED_BUNDLES),
   ...fieldProbeCases(UNSIGNED, "bundle", unsigned),
-  ...bundleCases(SIGNED, SIGNED_BUNDLES),
+  ...namedVectorCases(SIGNED, "bundle", SIGNED_BUNDLES),
   ...signedProbes,
-  ...bundleCases(HASH, SIGNED_BUNDLES),
-  ...bundleCases(FRAME, UNSIGNED_BUNDLES),
+  ...namedVectorCases(HASH, "bundle", SIGNED_BUNDLES),
+  ...namedVectorCases(FRAME, "bundle", UNSIGNED_BUNDLES),
 ];
 
 test("the bundle normalizers and hashes answer as their recorded vectors say", async () => {

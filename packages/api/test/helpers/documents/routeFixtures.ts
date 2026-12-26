@@ -3,6 +3,11 @@ import {
   db,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
+import {
+  accessManifestHeads,
+  documents,
+  documentUpdates,
+} from "@tearleads/api-shared/schema";
 import type { TestUser } from "@tearleads/test-utils";
 import {
   type HttpOperation,
@@ -13,14 +18,19 @@ import type {
   ContainerMutationRequest,
   QueryDocumentPullsRequest,
 } from "@tearleads/validators/request";
+import { and, eq } from "drizzle-orm";
 import type { Logger } from "drizzle-orm/logger";
+import type { MiddlewareHandler } from "hono";
+import type { SessionEnv } from "../../../src/middleware/session";
 import { routeApp } from "../../../src/routeApp";
+import type { ApiServiceRuntime } from "../../../src/services/runtime";
 import { withMetadataDocumentForCreate } from "../containerCreateRequests";
 import { buildChildCreateRequest } from "../containerMutationArtifactKit";
 import { postJson } from "../containerMutationRoutes";
 import type { StoredRootFixture } from "../keyingWriterProjectionKit";
 
-export type DocumentRouteOperation = "link" | "sync" | "unlink";
+export type ContainerRouteOperation = "rekey" | "revoke" | "share";
+export type DocumentRouteOperation = "link" | "purge" | "sync" | "unlink";
 
 type RequestApp = Pick<typeof routeApp, "request">;
 
@@ -40,6 +50,42 @@ function postAuthedJson(
       method: "POST",
     }),
   );
+}
+
+export function getAuthedRoute(
+  token: string,
+  path: string,
+  app: RequestApp = routeApp,
+): Promise<Response> {
+  return Promise.resolve(
+    app.request(path, {
+      headers: { Authorization: `Bearer ${token}` },
+      method: "GET",
+    }),
+  );
+}
+
+export function postContainerRoute(
+  token: string,
+  containerId: string,
+  operation: ContainerRouteOperation,
+  request: unknown,
+  app: RequestApp = routeApp,
+): Promise<Response> {
+  return postAuthedJson(
+    token,
+    `/containers/${containerId}/${operation}`,
+    request,
+    app,
+  );
+}
+
+export function postDocumentCreate(
+  token: string,
+  request: unknown,
+  app: RequestApp = routeApp,
+): Promise<Response> {
+  return postAuthedJson(token, "/documents", request, app);
 }
 
 export function postDocumentRoute(
@@ -178,4 +224,69 @@ export async function assertRouteJsonResponses(
     expect(response.status).toBe(entry.expectedStatus);
     expect(await response.json()).toEqual(entry.expectedBody);
   }
+}
+
+export const passThroughRouteAuth: MiddlewareHandler<SessionEnv> = (_c, next) =>
+  next();
+
+export const unauthorizedRouteAuth: MiddlewareHandler<SessionEnv> = async (c) =>
+  c.json({ error: "Unauthorized" }, 401);
+
+export function createRouteWithStubRuntime<TRoute>(
+  factory: (deps: {
+    readonly requireAuth: MiddlewareHandler<SessionEnv>;
+    readonly runtime: ApiServiceRuntime;
+  }) => TRoute,
+  requireAuth: MiddlewareHandler<SessionEnv>,
+): TRoute {
+  return factory({
+    requireAuth,
+    runtime: {} as ApiServiceRuntime,
+  });
+}
+
+export async function listStoredDocumentUpdateIds(
+  documentId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: documentUpdates.id })
+    .from(documentUpdates)
+    .where(eq(documentUpdates.documentId, documentId));
+  return rows.map((row) => row.id);
+}
+
+export async function expectStoredUpdateAbsent(
+  updateId: string,
+): Promise<void> {
+  const rows = await db
+    .select({ id: documentUpdates.id })
+    .from(documentUpdates)
+    .where(eq(documentUpdates.id, updateId));
+  expect(rows).toHaveLength(0);
+}
+
+export async function expectDocumentRowAbsent(
+  documentId: string,
+): Promise<void> {
+  const rows = await db
+    .select({ id: documents.id })
+    .from(documents)
+    .where(eq(documents.id, documentId));
+  expect(rows).toEqual([]);
+}
+
+export async function readStoredAccessManifestHeadHash(
+  objectKind: "blob" | "container" | "document",
+  objectId: string,
+): Promise<string | undefined> {
+  const [head] = await db
+    .select({ manifestHash: accessManifestHeads.manifestHash })
+    .from(accessManifestHeads)
+    .where(
+      and(
+        eq(accessManifestHeads.objectKind, objectKind),
+        eq(accessManifestHeads.objectId, objectId),
+      ),
+    );
+  return head?.manifestHash;
 }

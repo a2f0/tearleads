@@ -1,28 +1,27 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { signWriteHeader, type WriteHeader } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import {
   DOCUMENT_SYNC_ERROR_CODES,
   isDocumentSyncResponse,
 } from "@tearleads/validators/response";
-import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
 import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import { stageAndBindDocumentBlob } from "../../../test/helpers/documents/blobRewrapFixtures";
+import { buildDocumentPullSyncRequest } from "../../../test/helpers/documents/pullQueryFixtures";
+import {
+  getAuthedRoute,
+  postContainerRoute,
+  postDocumentRoute,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   decodeServedDocumentProjection,
@@ -33,13 +32,9 @@ import {
   prefetchBlobKekTargets,
   resolveCurrentBlobKekTargets,
 } from "../../access/read/blobKekTargets";
-import { routeApp } from "../../routeApp";
 
 test("ancestor rotation keeps recovery projections and document reads available while writes fail closed", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const child = await createChildContainer({ parent: root, signer: owner });
   const childFixture = {
     bundle: await accessManifestFromContainerResponse(child),
@@ -51,26 +46,14 @@ test("ancestor rotation keeps recovery projections and document reads available 
     root: childFixture,
     containerPath: [root.bundle, childFixture.bundle],
   });
-  const blobId = crypto.randomUUID();
-  const attachment = await buildBind({
-    blobId,
+  const attachment = await stageAndBindDocumentBlob({
+    containerPath: [root.bundle, childFixture.bundle],
     document: created,
     owner,
     root: childFixture,
-    containerPath: [root.bundle, childFixture.bundle],
-    stagedBlob: await stageBlob(owner, blobId),
   });
-  await bindForTest({ blobId, owner, request: attachment.request });
-  const headers = {
-    Authorization: `Bearer ${owner.token}`,
-    "Content-Type": "application/json",
-  };
   const postSync = (request: DocumentSyncRequest) =>
-    routeApp.request(`/documents/${created.id}/sync`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(request),
-    });
+    postDocumentRoute(owner.token, created.id, "sync", request);
   const createChildWrite = async () => {
     const result = await createSignedDocumentSyncRequest({
       created,
@@ -110,17 +93,23 @@ test("ancestor rotation keeps recovery projections and document reads available 
     previous: root,
     signer: owner,
   });
-  const rotated = await routeApp.request(
-    `/containers/${root.kekState.containerId}/rekey`,
-    { method: "POST", headers, body: JSON.stringify(rotation.request) },
+  const rotated = await postContainerRoute(
+    owner.token,
+    root.kekState.containerId,
+    "rekey",
+    rotation.request,
   );
   expect(rotated.status).toBe(200);
 
-  const historicalPrefetch = await prefetchBlobKekTargets([blobId], db, true);
+  const historicalPrefetch = await prefetchBlobKekTargets(
+    [attachment.blobId],
+    db,
+    true,
+  );
   expect(historicalPrefetch.allowHistoricalParentEpochs).toBe(true);
   expect(historicalPrefetch.containerTargetById).not.toBeNull();
   const recoveredTargets = await resolveCurrentBlobKekTargets(
-    blobId,
+    attachment.blobId,
     db,
     true,
     historicalPrefetch,
@@ -129,7 +118,7 @@ test("ancestor rotation keeps recovery projections and document reads available 
     child.containerId,
   ]);
   const strictError = await resolveCurrentBlobKekTargets(
-    blobId,
+    attachment.blobId,
     db,
     false,
     historicalPrefetch,
@@ -151,15 +140,15 @@ test("ancestor rotation keeps recovery projections and document reads available 
   );
   expect(documentProjection.status).toBe(200);
   decodeServedDocumentProjection(await documentProjection.json());
-  const attachments = await routeApp.request(
+  const attachments = await getAuthedRoute(
+    owner.token,
     `/documents/${created.id}/attachments`,
-    { headers },
   );
   expect(attachments.status).toBe(200);
   expect(await attachments.json()).toMatchObject([
     {
       bindingId: attachment.binding.bindingId,
-      blobId,
+      blobId: attachment.blobId,
       contentKeyBundle: attachment.request.contentKeyBundle,
       blobKekTargets: {
         targets: [
@@ -171,14 +160,7 @@ test("ancestor rotation keeps recovery projections and document reads available 
       },
     },
   ]);
-  const read = await postSync({
-    contentKeyEpoch: created.contentKeyEpoch,
-    expectedLinkSetManifestHash: created.manifestHash,
-    expectedTargetHash: created.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  });
+  const read = await postSync(buildDocumentPullSyncRequest(created));
   expect(read.status).toBe(200);
   const body = await read.json();
   expect(isDocumentSyncResponse(body)).toBe(true);
