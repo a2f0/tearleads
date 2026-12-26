@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::attachments::update_pending_attachment_upload_if_matching;
+use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::attachments::{
@@ -15,12 +16,12 @@ use super::attachments::{
 };
 use super::error::find_header;
 use super::step_attach_repair::{
-    is_possible_repair_slot_conflict, mark_repair_key_attempted,
-    persist_repaired_attachment_projection,
+    mark_repair_key_attempted, persist_repaired_attachment_projection,
 };
 use super::step_attach_stage::{ActiveAttachmentUpload, build_part_put_request};
 use super::step_http::{
     StepPorts, StepRuntimeDeps, decode_step_json_response, decode_step_raw_response,
+    require_incoming_response,
 };
 
 pub(super) enum StageActivation {
@@ -201,6 +202,56 @@ pub(super) fn settle_adopt_bindings_response<P: StepPorts>(
     )?;
     if updated {
         active.pending.upload = Some(fresh);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// True when a repair `POST /blobs/{id}/attachment-bindings` hit an uncoded
+/// HTTP `409` that may be a concurrent slot race and should be verified by
+/// re-listing `GET /documents/{id}/attachments`.
+pub(super) fn is_possible_repair_slot_conflict(err: &SyncError) -> bool {
+    matches!(err, SyncError::HttpStatus(http) if http.status == 409 && http.code.is_none())
+}
+
+/// Verifies after an uncoded `409` on repair bind whether the broken binding
+/// was already replaced or healed. Returns `Ok(true)` if resolved (race lost),
+/// or `Ok(false)` if the same broken binding is still active and missing bytes.
+pub(super) fn settle_verify_repair_conflict<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    active: &ActiveAttachmentUpload,
+    existing_bindings: &mut StringMap<String>,
+    existing_binding_missing: &mut StringMap<bool>,
+    raw: Option<Result<HttpResponse, PortError>>,
+) -> Result<bool, SyncError> {
+    let raw = require_incoming_response(raw, "verify_repair_conflict")?;
+    let resp = decode_step_json_response(raw)?;
+    let listed = parse_document_attachments_list(&resp)?;
+    *existing_bindings = StringMap::from_pairs(
+        listed
+            .iter()
+            .map(|b| (b.slot_id.clone(), b.binding_id.clone())),
+    );
+    *existing_binding_missing =
+        StringMap::from_pairs(listed.into_iter().map(|b| (b.slot_id, b.bytes_missing)));
+    let still_broken = active.kind.broken_binding_id().is_some_and(|broken| {
+        existing_bindings
+            .get(&active.pending.slot_id)
+            .is_some_and(|id| id == broken)
+            && existing_binding_missing
+                .get(&active.pending.slot_id)
+                .copied()
+                .unwrap_or(false)
+    });
+    if !still_broken {
+        if let Some(broken) = active.kind.broken_binding_id() {
+            mark_repair_key_attempted(
+                deps,
+                &active.pending.slot_id,
+                broken,
+                &active.plaintext_sha256,
+            );
+        }
         return Ok(true);
     }
     Ok(false)

@@ -5257,7 +5257,6 @@ export type components = {
             bindingId: string;
             blobId: string;
             blobKekTargets: components["schemas"]["BlobKekTargetsResponse"];
-            bytesMissing?: boolean;
             contentKeyBundle: components["schemas"]["BlobContentKeyBundleResponse"];
             /** @description ISO-8601 timestamp when the attachment binding was detached. */
             detachedAt: string;

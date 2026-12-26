@@ -5,8 +5,10 @@
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpMethod, HttpRequest};
+use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_client::repos::document_runtime::{
-    list_document_attachment_repairs_requested, mark_document_attachment_repair_requested,
+    get_document_attachment_repair_requested, list_document_attachment_repairs_requested,
+    mark_document_attachment_repair_requested,
 };
 use tearleads_client::repos::documents::{DocumentSyncFailure, get_document};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
@@ -26,12 +28,14 @@ use super::super::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps};
 use super::super::executor_attach::execute_attachment_sync;
 use super::super::http::SessionContext;
 use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_attach::AttachmentSyncStepMachine;
 use super::super::step_doc_refused_fixtures::Note;
-use super::CLOCK;
+use super::super::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use super::repair_tests::{
-    broken_listing, run_broken_repair_pass, run_part_put_status_pass, run_repair_pass,
-    writable_repair_note,
+    BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, broken_listing, dummy_summary, run_broken_repair_pass,
+    run_part_put_status_pass, run_repair_pass, seed_held_slot, writable_repair_note,
 };
+use super::{CLOCK, replace_loro_slots};
 
 fn new_test_engine(note: &Note) -> SyncEngine {
     let user_id = note.device.exec.author().signer_user_id.clone();
@@ -55,6 +59,34 @@ fn new_test_engine(note: &Note) -> SyncEngine {
 
 fn durable_repairs(note: &mut Note) -> Vec<(String, String)> {
     list_document_attachment_repairs_requested(&mut note.device.storage, "documents", 10).unwrap()
+}
+
+fn mark_durable_repair(note: &mut Note, token: &str) {
+    mark_document_attachment_repair_requested(
+        &mut note.device.storage,
+        "documents",
+        note.device.local_id,
+        token,
+    )
+    .unwrap();
+}
+
+fn run_stage_error_pass(
+    note: &mut Note,
+    blobs: &mut MemoryBlobStore,
+    proj: &Value,
+    status: u16,
+    body: &Value,
+) -> super::repair_tests::RepairRun {
+    run_repair_pass(note, blobs, proj, |req| {
+        if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+            return Some(broken_listing());
+        }
+        if req.url.ends_with("/blobs/stages/multipart") {
+            return Some(status_resp(status, body));
+        }
+        None
+    })
 }
 
 fn run_native_stage_status(
@@ -98,13 +130,7 @@ fn run_native_stage_status(
 #[test]
 fn part_put_403_re_verifies_access_and_retries_next_pass() {
     let (mut note, _wf, proj, mut blobs) = writable_repair_note();
-    mark_document_attachment_repair_requested(
-        &mut note.device.storage,
-        "documents",
-        note.device.local_id,
-        SIGNED_AT,
-    )
-    .unwrap();
+    mark_durable_repair(&mut note, SIGNED_AT);
     let pass1 = run_part_put_status_pass(&mut note, &mut blobs, &proj, 403, "SignatureExpired");
     assert!(matches!(pass1.result, Err(SyncError::HttpStatus(ref h)) if h.status == 403));
     assert!(
@@ -125,13 +151,7 @@ fn revoked_writer_403_during_repair_stops_and_clears_durable_obligation() {
     let (mut note, write_folder, write_proj, mut blobs) = writable_repair_note();
     let read_folder = note.share(&write_folder, "read");
     let read_proj = note.at(&read_folder);
-    mark_document_attachment_repair_requested(
-        &mut note.device.storage,
-        "documents",
-        note.device.local_id,
-        SIGNED_AT,
-    )
-    .unwrap();
+    mark_durable_repair(&mut note, SIGNED_AT);
     let mut proj_calls = 0usize;
     let revoked = run_repair_pass(&mut note, &mut blobs, &write_proj, |req| {
         if req.url.ends_with("/documents/writer-projections/query") {
@@ -288,4 +308,190 @@ fn native_executor_retry_parity_matches_needs_repair_retry() {
     let (res_400, retry_400) = run_native_stage_status(&mut note, &proj, &mut blobs, 400);
     assert!(res_400.is_err());
     assert!(!retry_400, "permanent 400 must not arm native retry");
+}
+
+#[test]
+fn two_broken_slots_permanent_failure_on_first_still_binds_second() {
+    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
+    let second_payload = b"second healthy attachment bytes";
+    replace_loro_slots(
+        &mut note.device.storage,
+        note.device.local_id,
+        &[("slot-1", PAYLOAD), ("slot-2", second_payload)],
+    );
+    let broken_blob2 = "55555555-5555-4555-8555-555555555509";
+    seed_held_slot(
+        &mut note,
+        &mut blobs,
+        "slot-2",
+        broken_blob2,
+        second_payload,
+    );
+    mark_durable_repair(&mut note, SIGNED_AT);
+    let both_broken = status_resp(
+        200,
+        &json!([
+            dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true),
+            dummy_summary("slot-2", "bind-broken-2", broken_blob2, true),
+        ]),
+    );
+    let mut stage_calls = 0usize;
+    let pass1 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
+        if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+            return Some(both_broken.clone());
+        }
+        if req.url.ends_with("/blobs/stages/multipart") {
+            stage_calls += 1;
+            if stage_calls == 1 {
+                return Some(status_resp(413, &json!({ "error": "Payload too large" })));
+            }
+        }
+        None
+    });
+    assert!(
+        matches!(pass1.result, Err(SyncError::HttpStatus(ref h)) if h.status == 413),
+        "unexpected pass1 result: {:?}",
+        pass1.result
+    );
+    assert!(!pass1.needs_retry);
+    assert_eq!(stage_calls, 2);
+    assert_eq!(pass1.stage_posts, 1);
+    assert_eq!(pass1.bind_posts, 1);
+    assert_eq!(pass1.bound_prev_id.as_deref(), Some("bind-broken-2"));
+    assert_eq!(durable_repairs(&mut note), Vec::<(String, String)>::new());
+
+    let new_slot2_blob = pass1.bound_blob_id.as_deref().unwrap();
+    let rows =
+        list_attachment_blob_projections(&mut note.device.storage, note.device.local_id).unwrap();
+    let slot2_row = rows.iter().find(|r| r.slot_id == "slot-2").unwrap();
+    assert_eq!(slot2_row.blob_id.as_deref(), Some(new_slot2_blob));
+
+    // Slot 1 was marked attempted; a repeat pass does not re-stage it.
+    let pass2 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
+        req.url
+            .ends_with(&format!("/documents/{DOC}/attachments"))
+            .then(|| {
+                status_resp(
+                    200,
+                    &json!([
+                        dummy_summary("slot-1", BROKEN_BINDING, BROKEN_BLOB, true),
+                        dummy_summary("slot-2", "bind-repaired-2", new_slot2_blob, false),
+                    ]),
+                )
+            })
+    });
+    pass2.result.unwrap();
+    assert_eq!(pass2.stage_posts, 0);
+}
+
+#[test]
+fn two_factor_required_during_repair_preserves_durable_obligation() {
+    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
+    mark_durable_repair(&mut note, SIGNED_AT);
+
+    // 1. Account 2FA challenge (`SyncError::TwoFactorRequired`).
+    let pass1 = run_stage_error_pass(
+        &mut note,
+        &mut blobs,
+        &proj,
+        401,
+        &json!({ "code": "two_factor_required", "error": "2FA required" }),
+    );
+    assert!(matches!(pass1.result, Err(SyncError::TwoFactorRequired(_))));
+    assert!(pass1.needs_retry);
+    assert_eq!(durable_repairs(&mut note).len(), 1);
+
+    // 2. Organization 2FA challenge (`403 organization_two_factor_required`).
+    let pass2 = run_stage_error_pass(
+        &mut note,
+        &mut blobs,
+        &proj,
+        403,
+        &json!({ "code": "organization_two_factor_required", "error": "Org 2FA required" }),
+    );
+    assert!(matches!(
+        pass2.result,
+        Err(SyncError::HttpStatus(ref h))
+            if h.status == 403 && h.code.as_deref() == Some("organization_two_factor_required")
+    ));
+    assert!(pass2.needs_retry);
+    assert_eq!(durable_repairs(&mut note).len(), 1);
+
+    // 3. Once 2FA is satisfied, the next pass repairs and clears the durable request.
+    let pass3 = run_broken_repair_pass(&mut note, &mut blobs, &proj);
+    pass3.result.unwrap();
+    assert!(!pass3.needs_retry);
+    assert_eq!(pass3.bind_posts, 1);
+    assert_eq!(durable_repairs(&mut note), Vec::<(String, String)>::new());
+}
+
+#[test]
+fn concurrent_remark_during_inflight_repair_is_not_cleared_by_cas() {
+    let (mut note, _wf, proj, mut blobs) = writable_repair_note();
+    let token1 = format!("{SIGNED_AT}#token-1");
+    let token2 = format!("{SIGNED_AT}#token-2");
+    mark_durable_repair(&mut note, &token1);
+
+    let mut machine =
+        AttachmentSyncStepMachine::new(note.device.local_id, DOC).with_check_repair(true);
+    let mut rng = SplitMixRng(0xCA50);
+    let mut held = HeldProjectionCitations::default();
+    let mut incoming = None;
+    let mut remarked = false;
+    loop {
+        let mut deps = StepRuntimeDeps::<ConcreteStepPorts<_, PureRustBulkCrypto, SplitMixRng>> {
+            exec: &mut note.device.exec,
+            storage: &mut note.device.storage,
+            blob_store: Some(&mut blobs),
+            crypto: &PureRustBulkCrypto,
+            rng: &mut rng,
+            held_citations: &mut held,
+            editing_sessions: None,
+            env: StepHttpEnv {
+                api_origin: "https://api.tearleads.test",
+                bearer_token: Some("tok-1"),
+                now_iso: SIGNED_AT,
+                now_ms: CLOCK.0,
+            },
+        };
+        match machine.step(&mut deps, incoming.take()).unwrap() {
+            SyncStepProgress::Done(()) => break,
+            SyncStepProgress::NeedHttp(req) => {
+                if !remarked {
+                    mark_durable_repair(&mut note, &token2);
+                    remarked = true;
+                }
+                let resp = if req.url.ends_with("/documents/writer-projections/query") {
+                    encode_document_query_response(&proj)
+                } else if req.url.ends_with(&format!("/documents/{DOC}/attachments")) {
+                    status_resp(200, &json!([]))
+                } else {
+                    status_resp(404, &json!({ "error": format!("unexpected {}", req.url) }))
+                };
+                incoming = Some(Ok(resp));
+            }
+        }
+    }
+    assert!(remarked && !machine.needs_repair_retry());
+    let stored = get_document_attachment_repair_requested(
+        &mut note.device.storage,
+        "documents",
+        note.device.local_id,
+    )
+    .unwrap();
+    assert_eq!(stored.as_deref(), Some(token2.as_str()));
+
+    let pass2 = run_repair_pass(&mut note, &mut blobs, &proj, |req| {
+        req.url
+            .ends_with(&format!("/documents/{DOC}/attachments"))
+            .then(|| status_resp(200, &json!([])))
+    });
+    pass2.result.unwrap();
+    let cleared = get_document_attachment_repair_requested(
+        &mut note.device.storage,
+        "documents",
+        note.device.local_id,
+    )
+    .unwrap();
+    assert_eq!(cleared, None);
 }

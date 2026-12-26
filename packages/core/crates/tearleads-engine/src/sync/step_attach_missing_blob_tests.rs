@@ -396,7 +396,7 @@ fn removing_missing_attachment_slot_clears_blob_bytes_missing() {
 #[test]
 fn possible_repair_slot_conflict_only_matches_uncoded_409() {
     use crate::sync::SyncError;
-    use crate::sync::step_attach_repair::is_possible_repair_slot_conflict;
+    use crate::sync::step_attach_bind::is_possible_repair_slot_conflict;
 
     let slot_race =
         SyncError::http_status(409, None, "previousBindingId mismatch".into(), None, None);

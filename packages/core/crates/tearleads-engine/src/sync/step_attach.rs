@@ -20,7 +20,7 @@ use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
 pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
 use super::step_attach_refused::{AttachWriteCheck, DetachAfterPrune};
-use super::step_attach_repair::RepairAttachmentTask;
+use super::step_attach_repair::{RepairAttachmentTask, is_retryable_repair_error};
 use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome};
 use super::step_doc_refused::has_refused_pending_attachments;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -86,6 +86,7 @@ pub struct AttachmentSyncStepMachine {
     pub(super) outgoing: OutgoingWrites,
     pub(super) hydrate_only: bool,
     pub(super) check_repair: bool,
+    pub(super) captured_repair_token: Option<String>,
     pub(super) pending_repairs: Vec<RepairAttachmentTask>,
     pub(super) pending_missing_blob_message: Option<String>,
     pub(super) completed_downloads: Vec<HydratedAttachmentDownload>,
@@ -113,6 +114,7 @@ impl AttachmentSyncStepMachine {
             outgoing: OutgoingWrites::Send,
             hydrate_only: false,
             check_repair: false,
+            captured_repair_token: None,
             pending_repairs: Vec::new(),
             pending_missing_blob_message: None,
             completed_downloads: Vec::new(),
@@ -199,6 +201,7 @@ impl AttachmentSyncStepMachine {
                 self.document_id
             )));
         }
+        self.capture_durable_repair_request(deps)?;
         // Refused notes with waiting uploads always fetch a fresh verified
         // projection so restored access is never masked by a cached read-only copy.
         let app_kind = deps.exec.default_app_kind().to_owned();
@@ -448,14 +451,10 @@ impl AttachmentSyncStepMachine {
             }
             Err(err) if is_repair && is_forbidden_error(&err) => {
                 self.pending_repairs = sub.take_remaining_repair_tasks();
-                self.phase = AttachPhase::CheckWriteAccess(Box::new(
-                    AttachWriteCheck::for_repair_refusal(self.document_id.clone(), err),
-                ));
-                Ok(None)
+                Ok(self.begin_repair_refusal_check(err))
             }
             Err(err) if is_repair => {
-                if !err.is_transient_failure() {
-                    sub.mark_active_repair_attempted(deps);
+                if sub.settled_with_slot_error() || !is_retryable_repair_error(&err) {
                     self.check_repair = false;
                     self.clear_durable_repair_request(deps)?;
                 }

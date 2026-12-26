@@ -10,7 +10,8 @@ pub use super::document_loro::{
     mark_loro_windows_not_counting, set_loro_isolation, write_loro_window,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_text, run_in_savepoint,
+    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_text, req_text,
+    run_in_savepoint,
 };
 
 /// Link operation stored in `document_intent_link_targets.operation`: whether the
@@ -342,33 +343,38 @@ pub fn restore_attachment_slots<S: StoragePort + ?Sized>(
     })
 }
 
-fn set_attachment_repair_requested_at<S: StoragePort + ?Sized>(
+fn update_attachment_repair_requested_at<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
-    requested_at: Option<&str>,
+    token: &str,
+    clear: bool,
 ) -> Result<(), RepoError> {
-    let mut bindings = vec![
-        SqlValue::Text(app_kind.to_owned()),
-        SqlValue::Text(local_id.to_owned()),
-    ];
-    let sql = if let Some(ts) = requested_at {
-        bindings.push(SqlValue::Text(ts.to_owned()));
-        r#"UPDATE "documents"
-           SET attachment_repair_requested_at = COALESCE(attachment_repair_requested_at, ?3)
-           WHERE app_kind = ?1 AND local_id = ?2"#
-    } else {
+    let sql = if clear {
         r#"UPDATE "documents"
            SET attachment_repair_requested_at = NULL
-           WHERE app_kind = ?1 AND local_id = ?2 AND attachment_repair_requested_at IS NOT NULL"#
+           WHERE app_kind = ?1 AND local_id = ?2 AND attachment_repair_requested_at = ?3"#
+    } else {
+        r#"UPDATE "documents"
+           SET attachment_repair_requested_at = ?3
+           WHERE app_kind = ?1 AND local_id = ?2"#
     };
-    let _ = exec_sql(storage, sql, bindings)?;
+    let _ = exec_sql(
+        storage,
+        sql,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(token.to_owned()),
+        ],
+    )?;
     Ok(())
 }
 
 /// Durably marks `(app_kind, local_id)` as owing a holder-side missing-blob
-/// repair check so a restart or mid-crawl failure cannot lose the obligation
-/// after the container document lane watermark advances.
+/// repair check with a fresh request token so a restart, mid-crawl failure, or
+/// concurrent re-mark while an older pass is in flight cannot lose the
+/// obligation after the container document lane watermark advances.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -378,11 +384,40 @@ pub fn mark_document_attachment_repair_requested<S: StoragePort + ?Sized>(
     local_id: &str,
     requested_at: &str,
 ) -> Result<(), RepoError> {
-    set_attachment_repair_requested_at(storage, app_kind, local_id, Some(requested_at))
+    update_attachment_repair_requested_at(storage, app_kind, local_id, requested_at, false)
 }
 
-/// Clears the durable holder-side missing-blob repair obligation for
-/// `(app_kind, local_id)` once a repair check settles terminally.
+/// Reads the current durable holder-side missing-blob repair request token for
+/// `(app_kind, local_id)`, if any, so a pass can CAS-clear only the token it
+/// observed at start.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_document_attachment_repair_requested<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+) -> Result<Option<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT attachment_repair_requested_at
+           FROM "documents"
+           WHERE app_kind = ?1 AND local_id = ?2
+           LIMIT 1"#,
+        vec![
+            SqlValue::Text(app_kind.to_owned()),
+            SqlValue::Text(local_id.to_owned()),
+        ],
+    )?;
+    match res.rows.first() {
+        Some(row) => opt_text(row, "documents", "attachment_repair_requested_at"),
+        None => Ok(None),
+    }
+}
+
+/// CAS-clears the durable holder-side missing-blob repair obligation for
+/// `(app_kind, local_id)` only if its stored request token still matches
+/// `expected_token`, preserving any newer re-mark written while the pass ran.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -390,8 +425,9 @@ pub fn clear_document_attachment_repair_requested<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
+    expected_token: &str,
 ) -> Result<(), RepoError> {
-    set_attachment_repair_requested_at(storage, app_kind, local_id, None)
+    update_attachment_repair_requested_at(storage, app_kind, local_id, expected_token, true)
 }
 
 /// Lists `(local_id, document_id)` pairs that durably owe a holder-side

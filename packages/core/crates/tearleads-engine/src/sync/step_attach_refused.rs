@@ -164,20 +164,16 @@ impl AttachmentSyncStepMachine {
                 self.phase = AttachPhase::hydrate_keks(proj, FolderKeys::Repaired, false);
                 Ok(None)
             }
-            Err(RepairStepError::PossibleWriteRefusal(_)) if is_repair => {
-                self.pending_repairs.clear();
-                deps.exec.stats_mut().incr_attachment_sync();
-                Ok(Some(SyncStepProgress::Done(())))
-            }
-            Err(RepairStepError::Other(err)) if is_repair && is_forbidden_error(&err) => {
-                self.pending_repairs.clear();
-                deps.exec.stats_mut().incr_attachment_sync();
-                Ok(Some(SyncStepProgress::Done(())))
-            }
-            Err(RepairStepError::PossibleWriteRefusal(err)) => Ok(self.begin_refusal_check(err)),
-            Err(RepairStepError::Other(err)) if is_forbidden_error(&err) => {
-                Ok(self.begin_refusal_check(err))
-            }
+            Err(RepairStepError::PossibleWriteRefusal(err)) => Ok(if is_repair {
+                self.begin_repair_refusal_check(err)
+            } else {
+                self.begin_refusal_check(err)
+            }),
+            Err(RepairStepError::Other(err)) if is_forbidden_error(&err) => Ok(if is_repair {
+                self.begin_repair_refusal_check(err)
+            } else {
+                self.begin_refusal_check(err)
+            }),
             Err(RepairStepError::Other(err)) => Err(err),
         }
     }

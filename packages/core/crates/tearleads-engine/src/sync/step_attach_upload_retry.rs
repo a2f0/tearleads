@@ -17,11 +17,10 @@ use super::attachments::{
 use super::executor_keys::build_attachment_access_material;
 use super::step_attach_bind::{
     BindPostOutcome, StageActivation, activate_stage_for_upload, settle_bind_post_response,
-    verify_grant_and_build_put, verify_part_put_etag,
+    settle_verify_repair_conflict, verify_grant_and_build_put, verify_part_put_etag,
 };
 use super::step_attach_repair::{
     RepairAttachmentTask, mark_repair_key_attempted, mark_repair_tasks_attempted,
-    settle_verify_repair_conflict,
 };
 use super::step_attach_stage::{
     ActiveAttachmentUpload, NextPartAction, UploadKind, build_list_attachments_request,
@@ -55,14 +54,17 @@ impl UploadPendingAttachmentsStep {
             existing_binding_missing: StringMap::new(),
             work,
             active_repair_task: None,
+            deferred_slot_error: None,
+            settled_with_slot_error: false,
             need_doc_sync_retry: false,
             phase: UploadPhase::StartRound,
         }
     }
 
-    pub(super) fn mark_active_repair_attempted<P: StepPorts>(
+    pub(super) fn record_slot_repair_error<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
+        err: SyncError,
     ) {
         if let Some(task) = self.active_repair_task.take() {
             mark_repair_key_attempted(
@@ -72,6 +74,10 @@ impl UploadPendingAttachmentsStep {
                 &task.content_sha256,
             );
         }
+        if self.deferred_slot_error.is_none() {
+            self.deferred_slot_error = Some(err);
+        }
+        self.phase = UploadPhase::NextPending;
     }
 
     pub(super) fn take_remaining_repair_tasks(&mut self) -> Vec<RepairAttachmentTask> {
@@ -121,6 +127,10 @@ impl UploadPendingAttachmentsStep {
         deps: &StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<UploadPendingOutcome>>, SyncError> {
         if !self.need_doc_sync_retry {
+            if let Some(err) = self.deferred_slot_error.take() {
+                self.settled_with_slot_error = true;
+                return Err(err);
+            }
             return Ok(Some(self.finished(OutgoingWrites::Send)));
         }
         if self.version_round >= MAX_DOCUMENT_VERSION_REFRESHES {
@@ -339,10 +349,10 @@ impl UploadPendingAttachmentsStep {
                 )? {
                     self.active_repair_task = None;
                     self.phase = UploadPhase::NextPending;
-                    Ok(None)
                 } else {
-                    Err(*original_err)
+                    self.record_slot_repair_error(deps, *original_err);
                 }
+                Ok(None)
             }
             _ => Err(SyncError::protocol(
                 "unexpected attachment upload phase in part/bind dispatcher",

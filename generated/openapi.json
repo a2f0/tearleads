@@ -339,10 +339,6 @@
           "blobKekTargets": {
             "$ref": "#/components/schemas/BlobKekTargetsResponse"
           },
-          "bytesMissing": {
-            "type": "boolean",
-            "description": "Present and true when the API has verified this bound blob's object-store bytes are missing and needs an authorized holder to upload and bind a replacement."
-          },
           "contentKeyBundle": {
             "$ref": "#/components/schemas/BlobContentKeyBundleResponse"
           },
@@ -430,6 +426,10 @@
             "properties": {},
             "additionalProperties": {},
             "description": "The blob's signed write header."
+          },
+          "bytesMissing": {
+            "type": "boolean",
+            "description": "Present and true when the API has verified this bound blob's object-store bytes are missing and needs an authorized holder to upload and bind a replacement."
           }
         },
         "required": [
@@ -11590,9 +11590,6 @@
           },
           "blobKekTargets": {
             "$ref": "#/components/schemas/BlobKekTargetsResponse"
-          },
-          "bytesMissing": {
-            "type": "boolean"
           },
           "contentKeyBundle": {
             "$ref": "#/components/schemas/BlobContentKeyBundleResponse"

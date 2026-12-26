@@ -269,7 +269,13 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Si
                 page_discovered.push(item.id.clone());
             }
             if item.has_missing_blob_bytes {
-                mark_document_attachment_repair_requested(tx, app_kind, &record.local_id, now_iso)?;
+                let repair_token = format!("{now_iso}#{new_row_salt}");
+                mark_document_attachment_repair_requested(
+                    tx,
+                    app_kind,
+                    &record.local_id,
+                    &repair_token,
+                )?;
                 page_repair.push(item.id.clone());
             }
         }

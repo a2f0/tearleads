@@ -125,7 +125,6 @@ const blobAttachmentSummaryShape = {
   bindingId: z.string(),
   blobId: z.string(),
   blobKekTargets: BlobKekTargetsResponseSchema,
-  bytesMissing: z.boolean().optional(),
   contentKeyBundle: BlobContentKeyBundleResponseSchema,
   documentManifestHash: z.string(),
   previousBindingId: z.string().nullable(),
@@ -134,9 +133,10 @@ const blobAttachmentSummaryShape = {
   writeHeader: plainObjectSchema,
 };
 
-export const BlobAttachmentSummarySchema = loosePlainObject(
-  blobAttachmentSummaryShape,
-);
+export const BlobAttachmentSummarySchema = loosePlainObject({
+  ...blobAttachmentSummaryShape,
+  bytesMissing: z.boolean().optional(),
+});
 
 export type BlobAttachmentSummary = z.infer<typeof BlobAttachmentSummarySchema>;
 

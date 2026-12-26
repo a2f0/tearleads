@@ -18,9 +18,12 @@ use super::attachments::{
 };
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
+use super::mutations::wire_types::is_forbidden_error;
 use super::signed_places::outgoing_for_place;
 use super::step_attach_bind::settle_adopt_bindings_response;
-use super::step_attach_repair::{RepairAttachmentTask, prepare_repair_upload_start};
+use super::step_attach_repair::{
+    RepairAttachmentTask, is_retryable_repair_error, prepare_repair_upload_start,
+};
 use super::step_attach_stage::{
     ActiveAttachmentUpload, PreparedStageStart, build_list_attachments_request,
     prepare_pending_upload_start,
@@ -132,6 +135,8 @@ pub(super) struct UploadPendingAttachmentsStep {
     pub(super) existing_binding_missing: StringMap<bool>,
     pub(super) work: UploadWork,
     pub(super) active_repair_task: Option<RepairAttachmentTask>,
+    pub(super) deferred_slot_error: Option<SyncError>,
+    pub(super) settled_with_slot_error: bool,
     pub(super) need_doc_sync_retry: bool,
     pub(super) phase: UploadPhase,
 }
@@ -189,6 +194,10 @@ impl UploadPendingAttachmentsStep {
         matches!(self.work, UploadWork::Repair(_))
     }
 
+    pub(super) const fn settled_with_slot_error(&self) -> bool {
+        self.settled_with_slot_error
+    }
+
     #[inline(never)]
     pub(super) fn step<P: StepPorts>(
         &mut self,
@@ -197,8 +206,18 @@ impl UploadPendingAttachmentsStep {
         warmed_users: &mut StringSet,
     ) -> Result<SyncStepProgress<UploadPendingOutcome>, SyncError> {
         loop {
-            if let Some(progress) = self.step_phase(deps, incoming.take(), warmed_users)? {
-                return Ok(progress);
+            match self.step_phase(deps, incoming.take(), warmed_users) {
+                Ok(Some(progress)) => return Ok(progress),
+                Ok(None) => {}
+                Err(err)
+                    if self.is_repair_mode()
+                        && self.active_repair_task.is_some()
+                        && !is_retryable_repair_error(&err)
+                        && !is_forbidden_error(&err) =>
+                {
+                    self.record_slot_repair_error(deps, err);
+                }
+                Err(err) => return Err(err),
             }
         }
     }

@@ -32,13 +32,18 @@ use super::super::step_machine_repair_tests::seed_typed_places_from_projection;
 use super::super::{SyncError, hex_lower};
 use super::{CLOCK, replace_loro_slots, seed_unfailed_pending_attachment};
 
-const BROKEN_BINDING: &str = "bind-broken-1";
-const BROKEN_BLOB: &str = "55555555-5555-4555-8555-555555555501";
+pub(super) const BROKEN_BINDING: &str = "bind-broken-1";
+pub(super) const BROKEN_BLOB: &str = "55555555-5555-4555-8555-555555555501";
 const OTHER_BINDING: &str = "bind-other-2";
 const OTHER_BLOB: &str = "55555555-5555-4555-8555-555555555502";
-const PAYLOAD: &[u8] = b"repairable attachment payload bytes";
+pub(super) const PAYLOAD: &[u8] = b"repairable attachment payload bytes";
 
-fn dummy_summary(slot_id: &str, binding_id: &str, blob_id: &str, bytes_missing: bool) -> Value {
+pub(super) fn dummy_summary(
+    slot_id: &str,
+    binding_id: &str,
+    blob_id: &str,
+    bytes_missing: bool,
+) -> Value {
     json!({
         "bindingId": binding_id,
         "blobId": blob_id,
@@ -100,13 +105,19 @@ fn bind_ack_resp(req: &HttpRequest) -> (String, Option<String>, HttpResponse) {
     (blob_id, prev, status_resp(200, &ack))
 }
 
-fn seed_held_slot(note: &mut Note, blobs: &mut MemoryBlobStore, slot: &str, bytes: &[u8]) {
+pub(super) fn seed_held_slot(
+    note: &mut Note,
+    blobs: &mut MemoryBlobStore,
+    slot: &str,
+    blob_id: &str,
+    bytes: &[u8],
+) {
     let storage_key = format!("local-{slot}");
     blobs.write_blob(&storage_key, bytes).unwrap();
     let rec = AttachmentBlobProjectionRecord {
         local_id: note.device.local_id.to_owned(),
         slot_id: slot.to_owned(),
-        blob_id: Some(BROKEN_BLOB.to_owned()),
+        blob_id: Some(blob_id.to_owned()),
         storage_key,
         mime_type: Some("application/octet-stream".to_owned()),
         byte_length: i64::try_from(bytes.len()).unwrap(),
@@ -219,7 +230,7 @@ pub(super) fn writable_repair_note() -> (Note, Value, Value, MemoryBlobStore) {
         note.device.local_id,
         &[("slot-1", PAYLOAD)],
     );
-    seed_held_slot(&mut note, &mut blobs, "slot-1", PAYLOAD);
+    seed_held_slot(&mut note, &mut blobs, "slot-1", BROKEN_BLOB, PAYLOAD);
     (note, write_folder, proj, blobs)
 }
 
