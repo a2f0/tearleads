@@ -359,3 +359,91 @@ fn local_seed_v8_backfilled_icon_survives_rename() {
     .unwrap();
     assert_eq!(renamed_v8.icon.as_deref(), Some("theme:users"));
 }
+
+#[test]
+fn local_seed_owner_merge_respects_removed_portrait_and_cleared_field_across_reseeds() {
+    use serde_json::json;
+    use tearleads_core::canonical::StringMap;
+
+    use crate::crdt::document_shape::{list_document_attachments, read_raw_structured_fields};
+    use crate::editing::DocumentSessionEdit;
+
+    use super::tests_v9_owner_merge::{
+        apply_owner_session_edit, build_owner_rows_source, owner_input, owner_verify,
+    };
+
+    let dir = TempTestDir::new("seed-v9-owner-portrait");
+    let mut db = open_chacha_db(&dir, "owner-portrait.db", 97);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [57_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let self_local = "self_contact_v1_portraitfp";
+
+    let mut src_v1 = build_owner_rows_source(&json!([]), &json!([]), "maya@reyes.example");
+    let input = owner_input(&key, self_local);
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut src_v1, &input).unwrap();
+
+    // User removes the seeded portrait (clearing `avatarPhotoSlotId`) and clears `email`.
+    let mut clear_patch = StringMap::new();
+    clear_patch.insert("avatarPhotoSlotId".to_owned(), None);
+    clear_patch.insert("email".to_owned(), None);
+    apply_owner_session_edit(
+        &mut db,
+        self_local,
+        &contacts_id,
+        97,
+        &DocumentSessionEdit::Batch(vec![
+            DocumentSessionEdit::RemoveAttachments {
+                slot_ids: vec!["contact-photos:portrait".to_owned()],
+            },
+            DocumentSessionEdit::PatchFields { patch: clear_patch },
+        ]),
+    );
+
+    // 1. Same-tag reseed must not revive portrait or cleared fields, and verify passes.
+    assert_eq!(
+        seed_continuity_local(&mut db, &mut blobs, &clock, &mut src_v1, &input)
+            .unwrap()
+            .attachments_written,
+        0
+    );
+    assert_eq!(
+        verify_seed_local(
+            &mut db,
+            &mut blobs,
+            &mut src_v1,
+            &owner_verify(&key, self_local)
+        )
+        .unwrap()
+        .attachments_verified,
+        0
+    );
+
+    // 2. Changed-tag reseed must NOT refill dangling `avatarPhotoSlotId` or cleared `email`.
+    let mut src_v2 = build_owner_rows_source(&json!([]), &json!([]), "maya.v2@reyes.example");
+    assert_eq!(
+        seed_continuity_local(&mut db, &mut blobs, &clock, &mut src_v2, &input)
+            .unwrap()
+            .attachments_written,
+        0
+    );
+    let recon = reconstruct_document_from_storage(&mut db, "documents", self_local, 1).unwrap();
+    assert_eq!(list_document_attachments(&recon.doc).len(), 0);
+    let fields = read_raw_structured_fields(&recon.doc);
+    assert!(fields.get("avatarPhotoSlotId").is_none());
+    assert!(fields.get("email").is_none());
+    assert_eq!(
+        verify_seed_local(
+            &mut db,
+            &mut blobs,
+            &mut src_v2,
+            &owner_verify(&key, self_local)
+        )
+        .unwrap()
+        .attachments_verified,
+        0
+    );
+}

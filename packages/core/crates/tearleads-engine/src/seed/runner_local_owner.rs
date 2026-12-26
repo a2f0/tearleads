@@ -34,9 +34,7 @@ use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, owner_seed_document,
     prepare_continuity_attachments, with_continuity_avatar,
 };
-use super::owner_merge::{
-    OWNER_SEEDED_SLOTS_KEY, apply_owner_merge_to_loro_doc, read_owner_seeded_set,
-};
+use super::owner_merge::apply_owner_merge_to_loro_doc;
 use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_docs::seed_one_document_local;
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
@@ -180,34 +178,13 @@ where
     )?;
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, writer.peer_id)?;
     let tag_matches = read_seed_tag(&recon.doc).as_deref() == Some(seed_tag);
-    let doc_slots: StringSet = list_document_attachments(&recon.doc)
-        .into_iter()
-        .map(|a| a.slot_id)
-        .collect();
-    let seeded_slots = read_owner_seeded_set(&recon.doc, OWNER_SEEDED_SLOTS_KEY);
-    let existing_projections = list_attachment_blob_projections(storage, local_id)?;
-    let held_slots: StringSet = existing_projections
-        .iter()
-        .map(|r| r.slot_id.clone())
-        .collect();
-    let detached_slots: StringSet = existing_projections
-        .iter()
-        .filter(|r| r.detached_at.is_some())
-        .map(|r| r.slot_id.clone())
-        .collect();
-    let (blob_records, newly_written_keys) = write_missing_owner_blobs(
-        blob_store,
-        local_id,
-        prepared,
-        &held_slots,
-        &seeded_slots,
-        &doc_slots,
-        tag_matches,
-        timestamp_iso,
-    )?;
-    if tag_matches && blob_records.is_empty() {
+    // A synced self-contact whose seedTag already matches needs no local merge
+    // or re-upload; any unhydrated server blobs are fetched by normal hydration.
+    if tag_matches && existing.document_id.is_some() {
         return Ok(0);
     }
+    let slots_before = collect_attachment_slot_ids(&recon.doc);
+    let (held_slots, detached_slots) = collect_projection_slot_sets(storage, local_id)?;
 
     let before_vv = encode_version_vector(&recon.doc);
     if !tag_matches {
@@ -224,16 +201,36 @@ where
         )?;
         recon.doc.commit();
     }
-    let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))?;
-    let snapshot = export_full_history_snapshot(&recon.doc)?;
     let end_vv = encode_version_vector(&recon.doc);
-    let update_id = random_uuid_v4(&mut rng)?;
+    let eligible_slots = eligible_owner_blob_slots(
+        existing.document_id.is_none(),
+        &slots_before,
+        collect_attachment_slot_ids(&recon.doc),
+    );
+    let (blob_records, newly_written_keys) = write_missing_owner_blobs(
+        blob_store,
+        local_id,
+        prepared,
+        &held_slots,
+        &eligible_slots,
+        timestamp_iso,
+    )?;
+    let queued_row = if before_vv == end_vv {
+        None
+    } else {
+        let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))?;
+        let update_id = random_uuid_v4(&mut rng)?;
+        build_queued_owner_delta(&delta_bytes, update_id, local_id, timestamp_iso)?
+    };
+    if queued_row.is_none() && blob_records.is_empty() {
+        return Ok(0);
+    }
+    let snapshot = export_full_history_snapshot(&recon.doc)?;
     let expected_rev = recon.checkpoint.as_ref().map(|c| c.revision.as_str());
     let next_rev = expected_rev.map_or_else(
         || "seed-owner-merge".to_owned(),
         |p| format!("{p}+owner-seed"),
     );
-    let queued_row = build_queued_owner_delta(&delta_bytes, update_id, local_id, timestamp_iso)?;
     let persist_res = persist_owner_merge_local(
         storage,
         existing,
@@ -256,6 +253,48 @@ where
         return Err(err);
     }
     Ok(blob_records.len())
+}
+
+fn collect_attachment_slot_ids(doc: &loro::LoroDoc) -> StringSet {
+    list_document_attachments(doc)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect()
+}
+
+fn collect_projection_slot_sets<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(StringSet, StringSet), SeedError> {
+    let existing_projections = list_attachment_blob_projections(storage, local_id)?;
+    let held_slots: StringSet = existing_projections
+        .iter()
+        .map(|r| r.slot_id.clone())
+        .collect();
+    let detached_slots: StringSet = existing_projections
+        .iter()
+        .filter(|r| r.detached_at.is_some())
+        .map(|r| r.slot_id.clone())
+        .collect();
+    Ok((held_slots, detached_slots))
+}
+
+/// Queue local blob uploads only for slots newly added by this merge or for
+/// unsynced contacts (`document_id: None`); synced pre-existing slots on a
+/// second device are left for normal attachment hydration.
+fn eligible_owner_blob_slots(
+    is_unsynced: bool,
+    slots_before: &StringSet,
+    slots_after: StringSet,
+) -> StringSet {
+    if is_unsynced {
+        slots_after
+    } else {
+        slots_after
+            .into_iter()
+            .filter(|slot| !slots_before.contains(slot.as_str()))
+            .collect()
+    }
 }
 
 fn build_queued_owner_delta(
@@ -370,15 +409,12 @@ type OwnerBlobWriteResult<'a> = (
     Vec<String>,
 );
 
-#[allow(clippy::too_many_arguments)]
 fn write_missing_owner_blobs<'a, B>(
     blob_store: &mut B,
     local_id: &str,
     prepared: &'a [PreparedAttachment],
     held_slots: &StringSet,
-    seeded_slots: &StringSet,
-    doc_slots: &StringSet,
-    tag_matches: bool,
+    eligible_slots: &StringSet,
     timestamp_iso: &str,
 ) -> Result<OwnerBlobWriteResult<'a>, SeedError>
 where
@@ -388,13 +424,7 @@ where
     let mut newly_written_keys: Vec<String> = Vec::new();
     for att in prepared {
         let slot = att.intent.slot_id.as_str();
-        if held_slots.contains(slot) {
-            continue;
-        }
-        // Skip slots previously seeded and later removed from the synced doc
-        // (detected via synced `seededOwnerSlots`, or via `doc_slots` when
-        // `seedTag` already matches on a second device without local markers).
-        if !doc_slots.contains(slot) && (tag_matches || seeded_slots.contains(slot)) {
+        if held_slots.contains(slot) || !eligible_slots.contains(slot) {
             continue;
         }
         let storage_key = seed_file_key(&att.intent.content_sha256);

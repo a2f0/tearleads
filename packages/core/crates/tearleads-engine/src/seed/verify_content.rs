@@ -334,7 +334,6 @@ pub fn check_document_content_with_seed_tag(
             expected_seed_tag,
             prepared,
             doc,
-            writer_user_id,
         );
     }
     check_seed_roots(&fixture.key, doc)?;

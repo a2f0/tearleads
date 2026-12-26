@@ -24,7 +24,7 @@ use super::runner::{SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::MemoryAssetSource;
 use super::verify::{VerifySeedLocalInput, verify_seed_local};
 
-fn build_owner_rows_source(
+pub(super) fn build_owner_rows_source(
     rows: &serde_json::Value,
     photos: &serde_json::Value,
     email: &str,
@@ -65,7 +65,10 @@ fn build_owner_rows_source(
     src
 }
 
-fn owner_input<'a>(key: &'a [u8; 32], self_local: &'a str) -> SeedContinuityLocalInput<'a> {
+pub(super) fn owner_input<'a>(
+    key: &'a [u8; 32],
+    self_local: &'a str,
+) -> SeedContinuityLocalInput<'a> {
     SeedContinuityLocalInput {
         organization_id: "org-1",
         root_id: "root-1",
@@ -80,7 +83,7 @@ fn owner_input<'a>(key: &'a [u8; 32], self_local: &'a str) -> SeedContinuityLoca
     }
 }
 
-fn owner_verify<'a>(key: &'a [u8; 32], self_local: &'a str) -> VerifySeedLocalInput<'a> {
+pub(super) fn owner_verify<'a>(key: &'a [u8; 32], self_local: &'a str) -> VerifySeedLocalInput<'a> {
     VerifySeedLocalInput {
         root_id: "root-1",
         writer_user_id: "user-maya",
@@ -93,7 +96,7 @@ fn owner_verify<'a>(key: &'a [u8; 32], self_local: &'a str) -> VerifySeedLocalIn
     }
 }
 
-fn apply_owner_session_edit(
+pub(super) fn apply_owner_session_edit(
     db: &mut impl StoragePort,
     self_local: &str,
     contacts_id: &str,

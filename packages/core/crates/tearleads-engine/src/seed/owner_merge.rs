@@ -15,8 +15,12 @@ use crate::crdt::document_shape::{
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid, seed_digest_str};
-use super::documents::{PreparedAttachment, SeedDocument};
+use super::documents::{AVATAR_PHOTO_FIELD, PreparedAttachment, SeedDocument};
 use super::ordered_json::{OrderedFields, OrderedJson};
+
+/// Loro `content` map key storing the sorted JSON array of owner contact field
+/// names previously seeded onto this self-contact.
+pub(super) const OWNER_SEEDED_FIELDS_KEY: &str = "seededOwnerFields";
 
 /// Loro `content` map key storing the sorted JSON array of content-derived
 /// owner contact row IDs previously seeded onto this self-contact.
@@ -79,25 +83,28 @@ pub(super) fn write_owner_seeded_set(
     Ok(())
 }
 
-/// Records the initial seeded row IDs and attachment slots on a freshly built
-/// owner self-contact Loro document so future merges across any device respect
-/// subsequent user edits or removals.
+/// Records the initial seeded field keys, row IDs, and attachment slots on a
+/// freshly built owner self-contact Loro document so future merges across any
+/// device respect subsequent user edits, clears, or removals.
 pub(super) fn record_initial_owner_seeded_markers(
     doc: &LoroDoc,
+    field_keys: &[String],
     row_ids: &[String],
     slot_ids: &[String],
 ) -> Result<(), SeedError> {
+    let fields = StringSet::from_iter(field_keys.iter().cloned());
     let rows = StringSet::from_iter(row_ids.iter().cloned());
     let slots = StringSet::from_iter(slot_ids.iter().cloned());
+    write_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY, &fields)?;
     write_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY, &rows)?;
     write_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY, &slots)?;
     Ok(())
 }
 
-/// Merges `spec.owner` fields, new rows (content-addressed, never overwriting
-/// an existing row ID or reviving a previously seeded row), new attachment
-/// intents (excluding previously seeded or locally detached slots), and
-/// `seedTag` into `doc` in place without clobbering user customisations.
+/// Merges `spec.owner` attachments, fields, rows, and `seedTag` into `doc` in
+/// place without clobbering user edits, cleared fields, deleted rows, or
+/// removed photos (backed by synced `seededOwnerFields`, `seededOwnerRows`,
+/// and `seededOwnerSlots` sets).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_owner_merge_to_loro_doc(
     doc: &LoroDoc,
@@ -110,6 +117,31 @@ pub(super) fn apply_owner_merge_to_loro_doc(
     writer_user_id: &str,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
+    // Merge attachments first so `avatarPhotoSlotId` is only populated when
+    // its target slot is actually live on the document after the merge.
+    let mut seeded_slots = read_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY);
+    let mut live_slots: StringSet = list_document_attachments(doc)
+        .into_iter()
+        .map(|a| a.slot_id)
+        .collect();
+    let mut missing_intents = Vec::new();
+    for p in prepared {
+        let slot = p.intent.slot_id.as_str();
+        if seeded_slots.contains(slot) || live_slots.contains(slot) || skipped_slots.contains(slot)
+        {
+            seeded_slots.insert(slot.to_owned());
+            continue;
+        }
+        missing_intents.push(p.intent.clone());
+        live_slots.insert(slot.to_owned());
+        seeded_slots.insert(slot.to_owned());
+    }
+    if !missing_intents.is_empty() {
+        let intents: Vec<DocumentAttachment> = missing_intents;
+        add_document_attachments(doc, &intents)?;
+    }
+
+    let mut seeded_fields = read_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY);
     if let Some(ref fields) = doc_with_avatar.fields {
         let existing_fields = read_raw_structured_fields(doc);
         let mut patch = StringMap::new();
@@ -118,11 +150,19 @@ pub(super) fn apply_owner_merge_to_loro_doc(
                 Some(tearleads_client::projectors::RawFieldValue::String(s)) => s.trim(),
                 _ => "",
             };
+            if k != "isSelf" && seeded_fields.contains(k) {
+                continue;
+            }
+            if k == AVATAR_PHOTO_FIELD && !live_slots.contains(v) {
+                seeded_fields.insert(k.to_owned());
+                continue;
+            }
             let should_fill =
                 k == "isSelf" || current.is_empty() || (k == "firstName" && current == "You");
             if should_fill && current != v {
                 patch.insert(k.to_owned(), Some(v.to_owned()));
             }
+            seeded_fields.insert(k.to_owned());
         }
         if !patch.is_empty() {
             write_structured_fields(doc, &patch)?;
@@ -155,29 +195,7 @@ pub(super) fn apply_owner_merge_to_loro_doc(
         }
     }
 
-    let mut seeded_slots = read_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY);
-    let existing_slots: StringSet = list_document_attachments(doc)
-        .into_iter()
-        .map(|a| a.slot_id)
-        .collect();
-    let mut missing_intents = Vec::new();
-    for p in prepared {
-        let slot = p.intent.slot_id.as_str();
-        if seeded_slots.contains(slot)
-            || existing_slots.contains(slot)
-            || skipped_slots.contains(slot)
-        {
-            seeded_slots.insert(slot.to_owned());
-            continue;
-        }
-        missing_intents.push(p.intent.clone());
-        seeded_slots.insert(slot.to_owned());
-    }
-    if !missing_intents.is_empty() {
-        let intents: Vec<DocumentAttachment> = missing_intents;
-        add_document_attachments(doc, &intents)?;
-    }
-
+    write_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY, &seeded_fields)?;
     write_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY, &seeded_rows)?;
     write_owner_seeded_set(doc, OWNER_SEEDED_SLOTS_KEY, &seeded_slots)?;
     write_seed_tag(doc, seed_tag)?;

@@ -17,6 +17,7 @@ use crate::crdt::document_shape::{
 
 use super::SeedError;
 use super::documents::{PreparedAttachment, SeedDocument};
+use super::owner_merge::{OWNER_SEEDED_FIELDS_KEY, OWNER_SEEDED_ROWS_KEY, read_owner_seeded_set};
 use super::verify::{VerifySeedReport, verify_seed_bytes};
 use super::verify_content::{
     check_seed_roots, is_canonical_utc_iso_timestamp, stored_metadata_matches,
@@ -26,19 +27,21 @@ use super::verify_content::{
 /// `expected_seed_tag`, and `prepared` attachments.
 ///
 /// Accepts a freshly seeded owner self-contact, an app-bootstrapped `"You"`
-/// self-contact merged with `spec.owner`, and a user-customised self-contact
-/// preserving pre-existing non-empty fields, extra fields, and extra user
-/// attachments while ensuring every fixture field, row, and attachment is present.
+/// self-contact merged with `spec.owner`, and user customisations (preserving
+/// customised fields/rows/attachments as well as deliberately cleared fields,
+/// deleted rows, and removed portraits tracked by synced `seededOwner*` markers)
+/// while enforcing `isSelf=1`, valid field/row/attachment metadata, and clean
+/// contact projection.
 ///
 /// # Errors
-/// Returns [`SeedError::VerificationFailed`] if any owner field, row,
-/// attachment, root, or projector check fails.
+/// Returns [`SeedError::VerificationFailed`] if any owner root, `seedTag`,
+/// required field, row attribution/presence, attachment metadata, or projector
+/// check fails.
 pub(super) fn check_owner_self_contact_content(
     fixture: &SeedDocument,
     expected_seed_tag: &str,
     prepared: &[PreparedAttachment],
     doc: &LoroDoc,
-    writer_user_id: &str,
 ) -> Result<(), SeedError> {
     check_seed_roots(&fixture.key, doc)?;
     if read_seed_tag(doc).as_deref() != Some(expected_seed_tag)
@@ -59,18 +62,29 @@ pub(super) fn check_owner_self_contact_content(
             fixture.key
         )));
     }
+    let seeded_fields = read_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY);
     if let Some(exp) = fixture.fields.as_ref() {
         for (k, v) in exp.iter() {
-            let Some(RawFieldValue::String(actual)) = raw_fields.get(k) else {
+            let actual = match raw_fields.get(k) {
+                Some(RawFieldValue::String(s)) => Some(s.trim()),
+                Some(_) => {
+                    return Err(SeedError::VerificationFailed(format!(
+                        "Non-string owner self-contact field '{k}': {}",
+                        fixture.key
+                    )));
+                }
+                None => None,
+            };
+            if k == "firstName" && actual == Some("You") {
                 return Err(SeedError::VerificationFailed(format!(
-                    "Owner self-contact field '{k}' missing: {}",
+                    "Owner self-contact field '{k}' unpopulated: {}",
                     fixture.key
                 )));
-            };
-            let trimmed = actual.trim();
-            if !v.trim().is_empty()
-                && (trimmed.is_empty() || (k == "firstName" && trimmed == "You"))
-            {
+            }
+            if k != "isSelf" && seeded_fields.contains(k) {
+                continue;
+            }
+            if !v.trim().is_empty() && actual.is_none_or(str::is_empty) {
                 return Err(SeedError::VerificationFailed(format!(
                     "Owner self-contact field '{k}' unpopulated: {}",
                     fixture.key
@@ -87,7 +101,6 @@ pub(super) fn check_owner_self_contact_content(
         }
     }
 
-    let _ = writer_user_id;
     let actual_rows = list_document_rows(doc);
     let mut seen_ids = StringSet::new();
     for row in &actual_rows {
@@ -100,6 +113,16 @@ pub(super) fn check_owner_self_contact_content(
         {
             return Err(SeedError::VerificationFailed(format!(
                 "Owner self-contact row attribution invalid: {}",
+                fixture.key
+            )));
+        }
+    }
+    let expected_rows = fixture.rows.as_deref().unwrap_or(&[]);
+    if !expected_rows.is_empty() {
+        let seeded_rows = read_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY);
+        if seeded_rows.is_empty() && actual_rows.len() < expected_rows.len() {
+            return Err(SeedError::VerificationFailed(format!(
+                "Owner self-contact missing expected rows: {}",
                 fixture.key
             )));
         }

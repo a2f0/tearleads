@@ -178,8 +178,14 @@ pub fn build_seeded_loro_document(
         add_document_attachments(&doc, &intents)?;
     }
     if is_owner {
+        let field_keys: Vec<String> = input
+            .document
+            .fields
+            .as_ref()
+            .map(|f| f.iter().map(|(k, _)| k.to_owned()).collect())
+            .unwrap_or_default();
         let slot_ids: Vec<String> = intents.iter().map(|i| i.slot_id.clone()).collect();
-        record_initial_owner_seeded_markers(&doc, &initial_owner_row_ids, &slot_ids)?;
+        record_initial_owner_seeded_markers(&doc, &field_keys, &initial_owner_row_ids, &slot_ids)?;
     }
 
     let kind = read_document_kind(&doc);
