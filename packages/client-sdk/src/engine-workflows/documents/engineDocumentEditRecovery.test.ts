@@ -8,6 +8,11 @@ import { toFingerprint } from "@tearleads/crypto";
 import { remainingDocumentEdit } from "./engineDocumentEditRecovery";
 import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
 import {
+  createDocumentStoreLifecycle,
+  createInitialStoreState,
+} from "./engineDocumentStoreLifecycle";
+import { createEngineDocumentWriter } from "./engineDocumentWrites";
+import {
   makeDocumentsRuntime,
   ReplaceableEngine,
 } from "./replaceableEngine.testUtils";
@@ -146,6 +151,30 @@ test("edit recovery bundles without pulling in page-WASM transport", async () =>
   expect(bundled.join("\n")).not.toContain("defaultCoreTransport");
 });
 
+function pauseFirstDigest() {
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let calls = 0;
+  const spy = spyOn(crypto.subtle, "digest").mockImplementation(
+    async (algorithm, data) => {
+      calls += 1;
+      const result = await realDigest(algorithm, data);
+      if (calls === 1) {
+        started.resolve();
+        await gate.promise;
+      }
+      return result;
+    },
+  );
+  return {
+    calls: () => calls,
+    release: () => gate.resolve(),
+    restore: () => spy.mockRestore(),
+    started: started.promise,
+  };
+}
+
 test("replacement recovery rechecks if the engine restarts while hashing", async () => {
   const engine = new ReplaceableEngine();
   const initial = {
@@ -161,21 +190,11 @@ test("replacement recovery rechecks if the engine restarts while hashing", async
   store.retainSession();
   expect(await store.ensureInitialized()).toBe(true);
 
-  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
-  const started = Promise.withResolvers<void>();
-  const gate = Promise.withResolvers<void>();
-  let intercepted = false;
-  const spy = spyOn(crypto.subtle, "digest").mockImplementation(
-    async (algorithm, data) => {
-      const result = await realDigest(algorithm, data);
-      if (!intercepted) {
-        intercepted = true;
-        started.resolve();
-        await gate.promise;
-      }
-      return result;
-    },
-  );
+  const updatedAttachment = {
+    ...(await heldFile("slot-1", "two")),
+    mimeType: "text/plain",
+  };
+  const digest = pauseFirstDigest();
   try {
     engine.nextEdits.push("lost-before");
     const replacementBytes = new TextEncoder().encode("two");
@@ -184,23 +203,106 @@ test("replacement recovery rechecks if the engine restarts while hashing", async
       mimeType: "text/plain",
       name: "a.txt",
     });
-    await started.promise;
+    await digest.started;
     // The engine restarts with the replacement already stored while WebCrypto
     // is still hashing the attachment.
     engine.store("note-1", {
-      attachments: [
-        { ...(await heldFile("slot-1", "two")), mimeType: "text/plain" },
-      ],
+      attachments: [updatedAttachment],
       text: "Note",
     });
     engine.replace();
-    gate.resolve();
+    digest.release();
     await replacing;
     expect(store.getSnapshot().attachments[0]?.contentSha256).toBe(
-      await toFingerprint(replacementBytes),
+      updatedAttachment.contentSha256,
     );
     expect(engine.edits).toHaveLength(0);
+    // The cached digest is reused across the post-restart recheck.
+    expect(digest.calls()).toBe(1);
   } finally {
-    spy.mockRestore();
+    digest.restore();
+  }
+});
+
+async function openWriterWithAttachment() {
+  const engine = new ReplaceableEngine();
+  const initial = {
+    ...(await heldFile("slot-1", "one")),
+    mimeType: "text/plain",
+  };
+  engine.store("note-1", { attachments: [initial], text: "Note" });
+  const state = createInitialStoreState(makeDocumentsRuntime(), {});
+  state.retainCount = 1;
+  const lifecycle = createDocumentStoreLifecycle(
+    engine.client,
+    "note-1",
+    state,
+    {
+      onIdleUnused: () => {},
+      onSynced: () => {},
+      onSyncReady: () => {},
+    },
+  );
+  expect(await lifecycle.openSession()).toBe("open");
+  const writer = createEngineDocumentWriter(
+    engine.client,
+    "note-1",
+    state,
+    lifecycle,
+  );
+  const replacement: EngineDocumentSessionEdit = {
+    attachment: {
+      data: new TextEncoder().encode("two"),
+      mimeType: "text/plain",
+      name: "a.txt",
+      slotId: "slot-1",
+    },
+    kind: "replaceAttachment",
+  };
+  return { engine, lifecycle, replacement, state, writer };
+}
+
+test("replacement recovery skips dispatch if stillCurrent turns false while hashing", async () => {
+  const { engine, replacement, writer } = await openWriterWithAttachment();
+  const digest = pauseFirstDigest();
+  try {
+    let current = true;
+    const applied = writer.applyEdit(replacement, {
+      mayAlreadyBeStored: true,
+      stillCurrent: () => current,
+    });
+    await digest.started;
+    current = false;
+    digest.release();
+    expect(await applied).toBe(false);
+    expect(engine.edits).toHaveLength(0);
+  } finally {
+    digest.restore();
+  }
+});
+
+test("replacement recovery re-evaluates and reuses digest if engineSession refreshes while hashing", async () => {
+  const { engine, lifecycle, replacement, state, writer } =
+    await openWriterWithAttachment();
+  const updatedAttachment = {
+    ...(await heldFile("slot-1", "two")),
+    mimeType: "text/plain",
+  };
+  const digest = pauseFirstDigest();
+  try {
+    const applied = writer.applyEdit(replacement, { mayAlreadyBeStored: true });
+    await digest.started;
+    // Same open session receives a newer snapshot that already holds the replacement.
+    if (!state.engineSession) throw new Error("Expected open engine session");
+    lifecycle.applySessionSnapshot({
+      ...state.engineSession,
+      attachments: [updatedAttachment],
+    });
+    digest.release();
+    expect(await applied).toBe(true);
+    expect(engine.edits).toHaveLength(0);
+    expect(digest.calls()).toBe(1);
+  } finally {
+    digest.restore();
   }
 });

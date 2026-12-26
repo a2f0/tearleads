@@ -308,21 +308,23 @@ export function createEngineDocumentWriter(
 ): EngineDocumentWriter {
   const ctx: WriterContext = { client, lifecycle, localId, state };
   return {
-    applyEdit: (edit, options) =>
-      writeToSession(ctx, {
+    applyEdit: (edit, options) => {
+      const digests = new Map<Uint8Array, Promise<string>>();
+      return writeToSession(ctx, {
         ...(options?.onBeforeApplySnapshot
           ? { onStored: options.onBeforeApplySnapshot }
           : {}),
         prepare: (session, retried) => {
           if (retried || options?.mayAlreadyBeStored) {
-            return remainingDocumentEdit(edit, session).then(
+            return remainingDocumentEdit(edit, session, digests).then(
               (left) => left && editParams(ctx, left, options?.commitMode),
             );
           }
           return editParams(ctx, edit, options?.commitMode);
         },
         stillCurrent: options?.stillCurrent,
-      }),
+      });
+    },
     settleDeferredInitialUpdate: async () => {
       await writeToSession(ctx, {
         prepare: (session, retried) =>

@@ -75,9 +75,21 @@ function remainingAttachments(
   return attachments.length > 0 || settles ? { ...edit, attachments } : null;
 }
 
+function fingerprintAttachment(
+  data: Uint8Array,
+  digests?: Map<Uint8Array, Promise<string>>,
+): Promise<string> {
+  const cached = digests?.get(data);
+  if (cached) return cached;
+  const computed = toFingerprint(data);
+  digests?.set(data, computed);
+  return computed;
+}
+
 async function remainingReplacement(
   edit: EditOf<"replaceAttachment">,
   session: EngineDocumentSessionSnapshot,
+  digests?: Map<Uint8Array, Promise<string>>,
 ): Promise<EngineDocumentSessionEdit | null> {
   const { data, mimeType, name, slotId } = edit.attachment;
   const matchesMetadata = session.attachments.filter(
@@ -88,7 +100,7 @@ async function remainingReplacement(
   );
   let isReplaced = false;
   if (matchesMetadata.length > 0) {
-    const contentSha256 = await toFingerprint(data);
+    const contentSha256 = await fingerprintAttachment(data, digests);
     isReplaced = matchesMetadata.some(
       (held) => held.contentSha256 === contentSha256,
     );
@@ -111,10 +123,11 @@ function remainingRemovals(
 async function remainingBatch(
   edit: EditOf<"batch">,
   session: EngineDocumentSessionSnapshot,
+  digests?: Map<Uint8Array, Promise<string>>,
 ): Promise<EngineDocumentSessionEdit | null> {
   const edits: EngineDocumentSessionEdit[] = [];
   for (const one of edit.edits) {
-    const remaining = await remainingDocumentEdit(one, session);
+    const remaining = await remainingDocumentEdit(one, session, digests);
     if (remaining) edits.push(remaining);
   }
   return edits.length > 0 ? { ...edit, edits } : null;
@@ -127,6 +140,7 @@ async function remainingBatch(
 export async function remainingDocumentEdit(
   edit: EngineDocumentSessionEdit,
   session: EngineDocumentSessionSnapshot,
+  digests?: Map<Uint8Array, Promise<string>>,
 ): Promise<EngineDocumentSessionEdit | null> {
   switch (edit.kind) {
     case "setText":
@@ -146,11 +160,11 @@ export async function remainingDocumentEdit(
     case "addAttachments":
       return remainingAttachments(edit, session);
     case "replaceAttachment":
-      return remainingReplacement(edit, session);
+      return remainingReplacement(edit, session, digests);
     case "removeAttachments":
       return remainingRemovals(edit, session);
     case "batch":
-      return remainingBatch(edit, session);
+      return remainingBatch(edit, session, digests);
     case "spliceText":
       // It says where, not what, so it cannot be compared with the text.
       return edit;
