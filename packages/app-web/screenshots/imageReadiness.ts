@@ -25,14 +25,15 @@ export async function assertAtLeastImagesDecoded(
     .poll(
       () =>
         images.evaluateAll(
-          (elements) =>
-            elements.length >= minCount &&
+          (elements, min) =>
+            elements.length >= min &&
             elements.every(
               (el) =>
                 el instanceof HTMLImageElement &&
                 el.complete &&
                 el.naturalWidth > 0,
             ),
+          minCount,
         ),
       { timeout: 20_000 },
     )
