@@ -6,6 +6,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { scopeRetirements } from "../test/helpers/scopeRetirementTestHelpers";
 import { ApiClient } from "./ApiClient";
 
 const blobId = "44444444-4444-4444-8444-444444444444";
@@ -28,16 +29,6 @@ function descriptor(source: "signed-url" | "api") {
           },
   };
 }
-
-/** A host can retire a caller by switching organization or by signing in again. */
-const retirements = {
-  "organization change": (scope: { current: boolean }) => {
-    scope.current = false;
-  },
-  "independent sign-in": (_scope: { current: boolean }, client: ApiClient) => {
-    client.setAuthToken("identity-b", { boundary: "replacement" });
-  },
-} as const;
 
 /** Two five-byte chunks; the second waits until the test releases it. */
 function gatedBody(secondChunk: Promise<void>) {
@@ -72,7 +63,7 @@ async function readDelivered(stream: ReadableStream<Uint8Array>) {
   }
 }
 
-for (const [name, retire] of Object.entries(retirements)) {
+for (const [name, retire] of Object.entries(scopeRetirements)) {
   testApiClient(
     `a signed download answered after its caller retired returns no stream (${name})`,
     async () => {

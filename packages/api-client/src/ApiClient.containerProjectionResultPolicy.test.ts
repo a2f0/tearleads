@@ -6,30 +6,38 @@ import {
   type CapturedHttpCall,
   captureHttpCall,
   createDeferred,
+  recordedRoute,
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
-import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
+import { paymentRequiredResponse } from "../test/helpers/paymentRequiredTestHelpers";
+import {
+  encodeSingleContainerProjectionBatch,
+  holdProjectionQuery,
+} from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
+
+function stubDeferredPaymentRequiredProjection() {
+  const calls: CapturedHttpCall[] = [];
+  const finishFetch = createDeferred<void>();
+  server.use(
+    recordedRoute(
+      "post",
+      "/containers/writer-projections/query",
+      calls,
+      async () => {
+        await finishFetch.promise;
+        return paymentRequiredResponse({ error: "Payment required" });
+      },
+    ),
+  );
+  return { calls, finish: () => finishFetch.resolve() };
+}
 
 testApiClient(
   "concurrent container writer projection result callers share one failing fetch",
   async () => {
-    const calls: CapturedHttpCall[] = [];
-    const finishFetch = createDeferred<void>();
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          await finishFetch.promise;
-          return HttpResponse.json(
-            { error: "Payment required" },
-            { status: 402, statusText: "Payment Required" },
-          );
-        },
-      ),
-    );
+    const { calls, finish } = stubDeferredPaymentRequiredProjection();
 
     const client = new ApiClient(apiBaseUrl);
     const first = client.getContainerWriterProjectionResult("container-1", {
@@ -38,7 +46,7 @@ testApiClient(
     const second = client.getContainerWriterProjectionResult("container-1", {
       reportErrors: false,
     });
-    finishFetch.resolve();
+    finish();
 
     // The burst shares one fetch, failure included, so the request and its
     // side effects (reporting, the 402 billing signal) fire once.
@@ -59,22 +67,8 @@ testApiClient(
 testApiClient(
   "coalesced result callers apply their own reporting policy",
   async () => {
-    const calls: CapturedHttpCall[] = [];
-    const finishFetch = createDeferred<void>();
+    const { calls, finish } = stubDeferredPaymentRequiredProjection();
     const reportedErrors: string[] = [];
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          await finishFetch.promise;
-          return HttpResponse.json(
-            { error: "Payment required" },
-            { status: 402, statusText: "Payment Required" },
-          );
-        },
-      ),
-    );
 
     const client = new ApiClient(apiBaseUrl);
     client.setOnError((message) => {
@@ -84,7 +78,7 @@ testApiClient(
       reportErrors: false,
     });
     const reporting = client.getContainerWriterProjectionResult("container-1");
-    finishFetch.resolve();
+    finish();
 
     // One shared fetch, but reporting follows each caller's own policy: the
     // default caller reports the failure, the silent caller does not.
@@ -98,22 +92,8 @@ testApiClient(
 testApiClient(
   "plain callers keep their own reporting during a silent result fetch",
   async () => {
-    const calls: CapturedHttpCall[] = [];
-    const finishFetch = createDeferred<void>();
+    const { calls, finish } = stubDeferredPaymentRequiredProjection();
     const reportedErrors: string[] = [];
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          await finishFetch.promise;
-          return HttpResponse.json(
-            { error: "Payment required" },
-            { status: 402, statusText: "Payment Required" },
-          );
-        },
-      ),
-    );
 
     const client = new ApiClient(apiBaseUrl);
     client.setOnError((message) => {
@@ -124,7 +104,7 @@ testApiClient(
       { reportErrors: false },
     );
     const plain = client.getContainerWriterProjection("container-1");
-    finishFetch.resolve();
+    finish();
 
     // The silent result fetch is never published to the plain cache while in
     // flight, so the plain caller runs (and reports) its own request instead
@@ -185,20 +165,16 @@ testApiClient(
     const projection = createContainerWriterProjectionResponse();
     let denyFetch = true;
     server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async ({ request }) => {
-          calls.push(await captureHttpCall(request));
-          if (denyFetch) {
-            return HttpResponse.json(
-              { error: "Payment required" },
-              { status: 402, statusText: "Payment Required" },
-            );
-          }
-          return HttpResponse.json(
-            encodeSingleContainerProjectionBatch(projection),
-          );
-        },
+      recordedRoute(
+        "post",
+        "/containers/writer-projections/query",
+        calls,
+        () =>
+          denyFetch
+            ? paymentRequiredResponse({ error: "Payment required" })
+            : HttpResponse.json(
+                encodeSingleContainerProjectionBatch(projection),
+              ),
       ),
     );
 
@@ -223,34 +199,23 @@ testApiClient(
 testApiClient(
   "a projection queued behind the old plain read cannot start a new fetch after sign-in",
   async () => {
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    let requests = 0;
-    server.use(
-      http.post(
-        `${apiBaseUrl}/containers/writer-projections/query`,
-        async () => {
-          requests++;
-          started.resolve();
-          await release.promise;
-          return HttpResponse.json({ error: "Unavailable" }, { status: 404 });
-        },
-      ),
+    const held = holdProjectionQuery("container", () =>
+      HttpResponse.json({ error: "Unavailable" }, { status: 404 }),
     );
     const client = new ApiClient(apiBaseUrl);
     client.setAuthToken("first");
     const plain = client.getContainerWriterProjection("container-1");
-    await started.promise;
+    await held.started;
     const pending = client.getContainerWriterProjectionResult("container-1", {
       reportErrors: false,
     });
     client.setAuthToken("next", { boundary: "replacement" });
-    release.resolve();
+    held.release();
     expect(await plain).toBeNull();
     await expect(pending).resolves.toMatchObject({
       ok: false,
       kind: "cancelled",
     });
-    expect(requests).toBe(1);
+    expect(held.calls).toHaveLength(1);
   },
 );
