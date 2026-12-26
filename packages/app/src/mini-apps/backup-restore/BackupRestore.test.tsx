@@ -146,6 +146,8 @@ async function exportBackup(view: BackupRestoreView, password?: string) {
 
 test("exposes Backup and Restore as separate tabs, Backup first", async () => {
   const view = await renderBackupRestore();
+  expect(view.container.querySelectorAll("main")).toHaveLength(0);
+  expect(view.queryByRole("main")).toBeNull();
   expect(view.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
     "Backup",
     "Restore",

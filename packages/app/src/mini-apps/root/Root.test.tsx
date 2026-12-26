@@ -25,6 +25,8 @@ test("the root console refuses non-root sessions", async () => {
       ).toBeTruthy();
     });
     expect(view.queryByRole("table", { name: "Identities" })).toBeNull();
+    expect(view.container.querySelectorAll("main")).toHaveLength(0);
+    expect(view.queryByRole("main")).toBeNull();
   } finally {
     restore();
   }
@@ -33,6 +35,8 @@ test("the root console refuses non-root sessions", async () => {
 test("the root console lists identities and opens their detail", async () => {
   const { restore, view } = await renderRootWithSession(true);
   try {
+    expect(view.container.querySelectorAll("main")).toHaveLength(0);
+    expect(view.queryByRole("main")).toBeNull();
     fireEvent.click(view.getByRole("button", { name: "Identities" }));
     const table = await waitFor(() =>
       view.getByRole("table", { name: "Identities" }),

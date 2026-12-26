@@ -142,11 +142,17 @@ async function renderAuthenticatedIdentityManagerWithSessions(
   };
 }
 
+function expectNoMainLandmark(view: ReturnType<typeof render>) {
+  expect(view.container.querySelectorAll("main")).toHaveLength(0);
+  expect(view.queryByRole("main")).toBeNull();
+}
+
 test("active sessions hide diagnostic columns by default and expose the columns menu", async () => {
   const { restore, view } =
     await renderAuthenticatedIdentityManagerWithSessions([ACTIVE_SESSION]);
 
   try {
+    expectNoMainLandmark(view);
     const table = view.getByRole("table");
     expect(
       within(table).getByRole("columnheader", { name: "Last IP" }),
@@ -384,6 +390,7 @@ test("toolbar logout stays hidden while signed out", async () => {
     });
 
     expect(view.queryByRole("button", { name: "Log Out" })).toBeNull();
+    expectNoMainLandmark(view);
   } finally {
     Reflect.set(globalThis, "WebSocket", originalWebSocket);
   }

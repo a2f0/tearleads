@@ -6,6 +6,10 @@ import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const DEFAULT_DIST_URL = new URL("../dist/", import.meta.url);
+const webAppManifestSource = new URL(
+  "../public/manifest.webmanifest",
+  import.meta.url,
+);
 const pdfWorkerSource = new URL(
   "../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs",
   import.meta.url,
@@ -55,6 +59,10 @@ export async function buildStaticAssets(options?: {
   await writeFile(
     fileURLToPath(new URL("robots.txt", distDir)),
     "User-agent: *\nAllow: /\n",
+  );
+  await copyFile(
+    fileURLToPath(webAppManifestSource),
+    fileURLToPath(new URL("manifest.webmanifest", distDir)),
   );
 
   // buildApp writes the engine itself, under a name of its own (engineAsset.ts).
