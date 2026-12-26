@@ -8,159 +8,30 @@ import type {
   CalendarSearchResultRow,
   SearchCalendarItemsResult,
 } from "@tearleads/client-sdk";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import {
-  act,
-  cleanup,
-  fireEvent,
-  waitFor,
-  within,
-} from "@testing-library/react";
+  createCalendarFromMiniApp,
+  createEventFromMiniApp,
+  dismissDialogWithEscape,
+  findNamedDialog,
+  getCalendarHeading,
+  getCalendarRoot,
+  openCalendarWindow,
+  resetCalendarPaneEnvironment,
+  seedPassportInExplorer,
+} from "../../../../test/helpers/calendar/calendarMiniAppHarness";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { renderLifecyclePane } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
-  cleanupPaneTestEnvironment,
-  clickPaneAppMenuItem,
   createTestHostConfig,
   generateIdentityAndWaitForDb,
-  openExplorer,
-  openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
 import { hasPendingPageDocumentWrites } from "../../../providers/db/pageDocumentWrites";
 import * as engineCalendarSearch from "../../../providers/engine/engineCalendarSearch";
 import { formatCalendarHeading } from "../model/calendarViewModel";
 
-afterEach(async () => {
-  cleanup();
-  globalThis.localStorage.clear();
-  await cleanupPaneTestEnvironment();
-}, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-async function openCalendarWindow(
-  view: ReturnType<typeof renderLifecyclePane>["view"],
-): Promise<HTMLElement> {
-  fireEvent.contextMenu(view.getByRole("application"), {
-    clientX: 140,
-    clientY: 140,
-  });
-  clickPaneAppMenuItem(view, "Calendar");
-
-  let calendarWindow: HTMLElement | null = null;
-  await waitFor(() => {
-    const windows = Array.from(
-      view.container.querySelectorAll<HTMLElement>(".window"),
-    );
-    calendarWindow =
-      windows.find((win) =>
-        within(win).queryByRole("button", { name: "Today" }),
-      ) ?? null;
-    expect(calendarWindow).toBeTruthy();
-  });
-  if (!calendarWindow) {
-    throw new Error("Calendar window did not open.");
-  }
-  return calendarWindow;
-}
-
-async function createCalendar(
-  view: ReturnType<typeof renderLifecyclePane>["view"],
-  calendarWindow: HTMLElement,
-  name: string,
-): Promise<void> {
-  const cal = within(calendarWindow);
-  const [newCalButton] = cal.getAllByRole("button", { name: "New Calendar" });
-  if (!newCalButton) throw new Error("Expected New Calendar button.");
-  fireEvent.click(newCalButton);
-  const dialog = within(
-    await within(view.baseElement).findByRole("dialog", {
-      name: "New Calendar",
-    }),
-  );
-  const nameInput = await waitFor(() => {
-    const input = dialog.getByLabelText("Calendar Name");
-    if (!(input instanceof HTMLInputElement)) {
-      throw new Error("Expected Calendar Name input.");
-    }
-    expect(input.disabled).toBe(false);
-    return input;
-  });
-  fireEvent.change(nameInput, { target: { value: name } });
-  fireEvent.click(dialog.getByRole("button", { name: "Create Calendar" }));
-  await waitFor(() => expect(cal.getByLabelText(name)).toBeTruthy());
-}
-
-async function createEvent(params: {
-  readonly calendarName: string;
-  readonly calendarWindow: HTMLElement;
-  readonly location?: string;
-  readonly notes?: string;
-  readonly startDate: string;
-  readonly title: string;
-  readonly view: ReturnType<typeof renderLifecyclePane>["view"];
-}): Promise<void> {
-  const {
-    calendarName,
-    calendarWindow,
-    location,
-    notes,
-    startDate,
-    title,
-    view,
-  } = params;
-  const cal = within(calendarWindow);
-  const [newEventButton] = cal.getAllByRole("button", { name: "New Event" });
-  if (!newEventButton) throw new Error("Expected New Event button.");
-  fireEvent.click(newEventButton);
-  const dialog = within(
-    await within(view.baseElement).findByRole("dialog", { name: "New Event" }),
-  );
-  const titleInput = await waitFor(() => {
-    const input = dialog.getByLabelText("Event Title");
-    if (!(input instanceof HTMLInputElement)) {
-      throw new Error("Expected Event Title input.");
-    }
-    expect(input.disabled).toBe(false);
-    return input;
-  });
-  const calSelect = dialog.getByLabelText("Calendar");
-  if (calSelect instanceof HTMLSelectElement) {
-    const option = Array.from(calSelect.options).find(
-      (opt) => opt.textContent === calendarName,
-    );
-    if (option) {
-      fireEvent.change(calSelect, { target: { value: option.value } });
-    }
-  }
-  fireEvent.change(titleInput, { target: { value: title } });
-  fireEvent.change(dialog.getByLabelText("Start Date"), {
-    target: { value: startDate },
-  });
-  fireEvent.change(dialog.getByLabelText("End Date"), {
-    target: { value: startDate },
-  });
-  if (location !== undefined) {
-    fireEvent.change(dialog.getByLabelText("Location"), {
-      target: { value: location },
-    });
-  }
-  if (notes !== undefined) {
-    fireEvent.change(dialog.getByLabelText("Notes"), {
-      target: { value: notes },
-    });
-  }
-  await waitFor(() =>
-    expect(
-      dialog.getByRole<HTMLButtonElement>("button", { name: "Add Event" })
-        .disabled,
-    ).toBe(false),
-  );
-  fireEvent.click(dialog.getByRole("button", { name: "Add Event" }));
-  await waitFor(() =>
-    expect(
-      within(view.baseElement).queryByRole("dialog", { name: "New Event" }),
-    ).toBeNull(),
-  );
-}
+afterEach(resetCalendarPaneEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 function listResultButtonTexts(resultsRegion: HTMLElement): string[] {
   return Array.from(
@@ -181,30 +52,10 @@ test(
 
     // Seed a Passport expiration matching "Summit" so we can verify vault
     // overlays stay live during calendar search.
-    const explorer = await openExplorer(view);
-    const explorerPanel = within(explorer);
-    await openExplorerNewStructuredDocumentRoute(explorer);
-    fireEvent.click(explorerPanel.getByRole("button", { name: "Passport" }));
-    const holderInput = await waitFor(() => {
-      const control = explorerPanel.getByRole<HTMLInputElement>("textbox", {
-        name: "Passport full name",
-      });
-      expect(control.disabled).toBe(false);
-      return control;
+    await seedPassportInExplorer(view, {
+      expirationDate: addDaysIso(today, 5),
+      fullName: "Summit Traveler",
     });
-    fireEvent.change(holderInput, { target: { value: "Summit Traveler" } });
-    fireEvent.change(explorerPanel.getByLabelText("Passport expiration date"), {
-      target: { value: addDaysIso(today, 5) },
-    });
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
-    fireEvent.click(
-      explorerPanel.getByRole("button", { name: "Close window" }),
-    );
-    await waitFor(() =>
-      expect(
-        view.queryByRole("textbox", { name: "Passport full name" }),
-      ).toBeNull(),
-    );
 
     const calendarWindow = await openCalendarWindow(view);
     const cal = within(calendarWindow);
@@ -215,32 +66,32 @@ test(
     // focus moved away is not taken back while the user works.
     await waitFor(() => expect(document.activeElement).toBe(searchInput));
     act(() => searchInput.blur());
-    await createCalendar(view, calendarWindow, "Work");
-    await createCalendar(view, calendarWindow, "Personal");
+    await createCalendarFromMiniApp(view, calendarWindow, "Work");
+    await createCalendarFromMiniApp(view, calendarWindow, "Personal");
 
     // Past event with "Summit" in title (highest relevance, but past date).
-    await createEvent({
+    await createEventFromMiniApp({
       calendarName: "Work",
       calendarWindow,
       location: "Alpine Lodge",
       startDate: pastDate,
       title: "Summit Keynote",
       view,
+      waitForClose: true,
     });
     // Future event 3 months ahead matching "Summit" only in notes (lower relevance, upcoming date).
-    await createEvent({
+    await createEventFromMiniApp({
       calendarName: "Personal",
       calendarWindow,
       notes: "Pack gear for Summit trip and check trail map",
       startDate: futureDate,
       title: "Trail Packing",
       view,
+      waitForClose: true,
     });
     await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
 
-    const calendarRoot =
-      calendarWindow.querySelector<HTMLElement>(".calendar-app");
-    if (!calendarRoot) throw new Error("Expected .calendar-app root.");
+    const calendarRoot = getCalendarRoot(calendarWindow);
 
     // Pressing "/" focuses the Calendar search input.
     expect(document.activeElement).not.toBe(searchInput);
@@ -330,33 +181,27 @@ test(
         const region = cal.getByRole("region", {
           name: "Calendar search results",
         });
-        const btn = within(region).getByRole("button", {
+        return within(region).getByRole("button", {
           name: /Trail Packing/iu,
         });
-        return btn;
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
     fireEvent.click(trailButton);
 
-    const editDialog = await within(view.baseElement).findByRole("dialog", {
-      name: "Edit Event",
-    });
+    const editDialog = await findNamedDialog(view, "Edit Event");
     expect(editDialog).toBeTruthy();
     expect(searchInput.value).toBe("");
     expect(cal.getByRole("region", { name: "Month grid" })).toBeTruthy();
-    expect(
-      calendarRoot.querySelector(".calendar-toolbar-heading")?.textContent,
-    ).toBe(formatCalendarHeading("month", futureDate, 0));
+    expect(getCalendarHeading(calendarRoot)).toBe(
+      formatCalendarHeading("month", futureDate, 0),
+    );
 
     // Closing the modal leaves the user anchored on futureDate's month.
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() =>
-      expect(within(view.baseElement).queryByRole("dialog")).toBeNull(),
+    await dismissDialogWithEscape(view);
+    expect(getCalendarHeading(calendarRoot)).toBe(
+      formatCalendarHeading("month", futureDate, 0),
     );
-    expect(
-      calendarRoot.querySelector(".calendar-toolbar-heading")?.textContent,
-    ).toBe(formatCalendarHeading("month", futureDate, 0));
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );

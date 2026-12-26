@@ -1,74 +1,31 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  type ContainerNode,
-  type DocumentSearchInput,
-  type DocumentSearchResult,
-  type DocumentSearchResultRow,
-  syncedContainerDocumentObjectSyncState,
+import type {
+  DocumentSearchInput,
+  DocumentSearchResult,
 } from "@tearleads/client-sdk";
-import {
-  useWindowStatusBarRegistration,
-  WindowStateProvider,
-  WindowStatusBarProvider,
-} from "@tearleads/windowing";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
-import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import {
   createFakeDocumentIndexes,
   type FakeDocumentIndexes,
 } from "../../../test/helpers/fakeDocumentIndexes";
-import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
-import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
-import * as SystemBootstrapProvider from "../../providers/system-bootstrap/SystemBootstrapProvider";
-import * as UserSystemContainersProvider from "../../providers/system-bootstrap/UserSystemContainersProvider";
-import { MiniAppBusProvider } from "../shared/bus/bus";
+import { makeSearchDocumentRow } from "../../../test/helpers/search/searchResultFixtures";
+import {
+  createDeferred,
+  createSpyCleanup,
+  type Deferred,
+  getSearchStatusBar,
+  makeSearchContainerNode,
+  renderStandaloneSearch,
+  setupMockSearchRuntime,
+} from "../../../test/helpers/search/searchTestHarness";
 import { SEARCH_LABELS } from "./labels";
-import { Search } from "./Search";
 
-function createDeferred<T>(): {
-  readonly promise: Promise<T>;
-  readonly reject: (reason?: unknown) => void;
-  readonly resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, reject, resolve };
-}
+const ROOT_NODE = makeSearchContainerNode({ id: "folder-root", name: "Home" });
 
-const ROOT_NODE: ContainerNode = {
-  createdAt: "2026-01-01T00:00:00.000Z",
-  effectiveAccessLevel: "admin",
-  icon: null,
-  id: "folder-root",
-  kind: "container",
-  metadataDocumentId: null,
-  name: "Home",
-  organizationId: "org-1",
-  parentId: null,
-  syncState: syncedContainerDocumentObjectSyncState,
-  systemSlot: null,
-  updatedAt: "2026-01-01T00:00:00.000Z",
-};
-
-const PASSPORT_ROW: DocumentSearchResultRow = {
+const PASSPORT_ROW = makeSearchDocumentRow({
   containerId: "folder-root",
   documentId: "remote-passport",
-  documentKind: "note",
-  itemKind: "document",
-  linkedContainerCount: 1,
   localId: "doc-passport",
-  matchSource: "word",
   snippet: {
     field: "body",
     segments: [
@@ -77,21 +34,13 @@ const PASSPORT_ROW: DocumentSearchResultRow = {
       { highlighted: false, text: " before June." },
     ],
   },
-  syncState: syncedContainerDocumentObjectSyncState,
   title: "Travel Checklist",
   titleSegments: [{ highlighted: false, text: "Travel Checklist" }],
-  updatedAt: "2026-02-01T12:00:00.000Z",
-};
-
-const activeSpies: Array<{ mockRestore: () => void }> = [];
-
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-  window.history.replaceState(null, "", "/");
 });
+
+const spies = createSpyCleanup({ resetHistory: true });
+
+afterEach(() => spies.reset());
 
 function setupSearchMocks(options: {
   readonly documentIndexes: FakeDocumentIndexes;
@@ -99,86 +48,16 @@ function setupSearchMocks(options: {
     input: DocumentSearchInput,
   ) => Promise<DocumentSearchResult>;
 }) {
-  const storeSnapshot = { nodes: [ROOT_NODE], ready: true };
-  const containerStore = {
-    getSnapshot: () => storeSnapshot,
-    subscribe: () => () => undefined,
-  };
-  const domainScope = {};
-
-  activeSpies.push(
-    spyOn(DatabaseProvider, "useDatabase").mockReturnValue({
-      clearWorker: () => undefined,
-      status: "ready",
-      engineWait: null,
-    } as unknown as ReturnType<typeof DatabaseProvider.useDatabase>),
-    spyOn(SystemBootstrapProvider, "useSystemBootstrap").mockReturnValue({
-      isBootstrapping: false,
-    } as unknown as ReturnType<
-      typeof SystemBootstrapProvider.useSystemBootstrap
-    >),
-    spyOn(
-      UserSystemContainersProvider,
-      "useUserSystemContainers",
-    ).mockReturnValue([]),
-    spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue({
-      auth: { organizationId: "org-1" },
-      infra: { dbStatus: "ready" },
-      state: { domainScope, online: true },
-      util: { logError: () => undefined },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>),
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      containerContents: {
-        documentQueries: () => ({}),
-        searchDocuments: options.searchDocuments,
-      },
-      deviceFirst: {
-        open: () => ({
-          containerStore,
-          documentIndexes: options.documentIndexes,
-        }),
-      },
-      documents: { getDocumentAttachmentBytes: async () => null },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
-  );
-}
-
-// Stands in for the window or routed shell's status bar, which draws what
-// Search claims it with.
-function StatusBarOutlet() {
-  const registration = useWindowStatusBarRegistration();
-  return registration ? (
-    <div className="status-bar-outlet">{registration.content}</div>
-  ) : null;
-}
-
-function getStatusBar(container: HTMLElement): HTMLElement {
-  const statusBar = container.querySelector<HTMLElement>(".status-bar-outlet");
-  if (!statusBar) {
-    throw new Error("Expected Search to claim the status bar.");
-  }
-  return statusBar;
+  setupMockSearchRuntime(spies, {
+    documentIndexes: options.documentIndexes,
+    includeDatabaseAndBootstrap: true,
+    nodes: [ROOT_NODE],
+    searchDocuments: options.searchDocuments,
+  });
 }
 
 function renderSearch() {
-  const happyDomWindow = window as typeof window & {
-    happyDOM?: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM?.setURL("http://localhost/app/search");
-  window.history.replaceState(null, "", "/app/search");
-  const miniApps = createMiniApps(() => null);
-  return render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
-        <MiniAppBusProvider>
-          <WindowStatusBarProvider>
-            <Search />
-            <StatusBarOutlet />
-          </WindowStatusBarProvider>
-        </MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
-  );
+  return renderStandaloneSearch({ withStatusBar: true });
 }
 
 function indexing(indexedCount: number) {
@@ -223,7 +102,7 @@ describe("Search indexing status placement and live querying", () => {
     });
     // The bar is claimed before any indexing status exists, so the status
     // arriving later never adds a row below the results pane.
-    const statusBar = getStatusBar(view.container);
+    const statusBar = getSearchStatusBar(view.container);
     const panel = view.container.querySelector(".search-panel");
     const statePanel = view.container.querySelector(".mini-app-state-panel");
     expect(panel).not.toBeNull();
@@ -234,7 +113,7 @@ describe("Search indexing status placement and live querying", () => {
       documentIndexes.publish("search", indexing(0));
     });
 
-    expect(getStatusBar(view.container)).toBe(statusBar);
+    expect(getSearchStatusBar(view.container)).toBe(statusBar);
     expect(panel?.contains(statusBar)).toBe(false);
     // Indexing status stays out of the panel, so the empty state keeps its place.
     expect(panel?.lastElementChild).toBe(statePanel);
@@ -296,7 +175,7 @@ describe("Search indexing status placement and live querying", () => {
     await waitFor(() => {
       expect(statusBar.textContent).toBe("");
     });
-    expect(getStatusBar(view.container)).toBe(statusBar);
+    expect(getSearchStatusBar(view.container)).toBe(statusBar);
     expect(panel?.lastElementChild).toBe(
       view.container.querySelector(".search-item-table-wrap"),
     );
@@ -333,18 +212,16 @@ describe("Search indexing status placement and live querying", () => {
     expect(toolbar?.nextElementSibling).toBe(alert);
     expect(alert.nextElementSibling).toBe(statePanel);
     expect(panel?.lastElementChild).toBe(statePanel);
-    expect(getStatusBar(view.container).textContent).toBe("");
+    expect(getSearchStatusBar(view.container).textContent).toBe("");
   });
 
   test("defers intermediate progress refreshes while an active search is still in flight", async () => {
     const documentIndexes = createFakeDocumentIndexes({
       search: { status: "idle" },
     });
-    const pendingSearches: Array<
-      ReturnType<typeof createDeferred<DocumentSearchResult>>
-    > = [];
+    const pendingSearches: Array<Deferred<DocumentSearchResult>> = [];
     let nowMs = 30_000;
-    activeSpies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
+    spies.push(spyOn(Date, "now").mockImplementation(() => nowMs));
 
     setupSearchMocks({
       documentIndexes,
