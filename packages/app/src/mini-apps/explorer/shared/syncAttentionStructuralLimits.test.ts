@@ -106,6 +106,7 @@ describe("terminal structural limits (path_too_deep and carried_rekey_limit_reac
   test.each([
     ["path_too_deep", EXPLORER_LABELS.writeQueueEntryReasonPathTooDeep],
     ["carried_rekey_limit_reached", EXPECTED_CARRIED_REKEY_COPY],
+    ["blob_bytes_missing", EXPLORER_LABELS.writeQueueRefusalBlobBytesMissing],
   ] as const)(
     "hides retry-sync in document attention banners for %s regardless of category",
     (refusalCode, expectedDescription) => {

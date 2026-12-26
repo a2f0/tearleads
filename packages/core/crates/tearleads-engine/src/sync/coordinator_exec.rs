@@ -5,6 +5,7 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
 use tearleads_client::repos::watermarks::{
     get_document_lane_revalidation, is_full_rescan_revalidation, list_owed_document_lane_containers,
@@ -206,12 +207,11 @@ impl SyncEngine {
                 document_id,
             } => {
                 let app_kind = self.config().app_kind.clone();
-                let was_refused = tearleads_client::repos::documents::get_document(
-                    deps.storage,
-                    &app_kind,
-                    local_id,
-                )?
-                .is_some_and(|rec| rec.sync_failure.is_write_access_denied());
+                let should_wake_attach = get_document(deps.storage, &app_kind, local_id)?
+                    .is_some_and(|r| {
+                        r.sync_failure.is_write_access_denied()
+                            || r.sync_failure.is_blob_bytes_missing()
+                    });
                 let ran = self.run_document_or_doubtful(
                     deps,
                     executor,
@@ -221,7 +221,7 @@ impl SyncEngine {
                     true,
                     now_iso,
                 )?;
-                if ran && was_refused {
+                if ran && should_wake_attach {
                     self.wake_recovered_attachments(
                         deps.storage,
                         &app_kind,

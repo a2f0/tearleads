@@ -189,3 +189,56 @@ fn a_note_waiting_on_a_changed_folder_place_is_marked() -> TestRes {
     );
     Ok(())
 }
+
+#[test]
+fn a_note_with_missing_blob_bytes_surfaces_fallback_and_yields_to_intent_refusal() -> TestRes {
+    let mut h = with_rows(&[
+        "INSERT INTO document_projection (local_id, document_id, container_id, title, updated_at)
+         VALUES ('missing', 'server-missing', 'folder', '1', '1'),
+                ('moving', 'server-moving', 'folder', '2', '1')",
+        "INSERT INTO documents
+           (app_kind, local_id, document_id, sync_failure_code, sync_failure_message,
+            snapshot_end_version, updated_at)
+         VALUES ('documents', 'missing', 'server-missing', 'blob_bytes_missing', 'gone', 'v', '1'),
+                ('documents', 'moving', 'server-moving', 'blob_bytes_missing', 'gone', 'v', '1')",
+        "INSERT INTO document_history_updates
+           (id, app_kind, local_id, update_data, origin, created_at, update_id)
+         VALUES ('u-moving', 'documents', 'moving', '', 'local', '1', 'u-moving')",
+        "INSERT INTO local_intents (id, lane, intent_type, subject_id, local_id, target_container_id,
+           sync_status, failure_code, last_error, created_at, updated_at)
+         VALUES ('mv-1', 'document.placement', 'document.move', 'server-moving', 'moving', 'folder',
+                 'denied', 'move_access_denied', 'no', '1', '1')",
+    ])?;
+    let window = list(&mut h, &in_folder("folder"))?;
+    let states: Vec<_> = window
+        .items
+        .iter()
+        .map(|it| {
+            let s = it.sync_state.as_ref().unwrap();
+            (
+                id_of(it),
+                s.blocked,
+                s.refusal_code.as_deref(),
+                s.category.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (
+                "missing",
+                true,
+                Some("blob_bytes_missing"),
+                Some("sync-problem")
+            ),
+            (
+                "moving",
+                true,
+                Some("move_access_denied"),
+                Some("access-lost")
+            ),
+        ]
+    );
+    Ok(())
+}
