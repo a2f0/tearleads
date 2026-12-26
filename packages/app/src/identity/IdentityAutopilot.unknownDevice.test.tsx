@@ -126,6 +126,7 @@ for (const lost of ["at the log out", "with its database"] as const) {
       await pairInstall(other, install);
       const device = await storedDevice(install);
       await writeNote(install, EARLIER_NOTE);
+      await expectNotes(other, [EARLIER_NOTE]);
       await waitForLifecycleSettled();
       if (lost === "at the log out") await logOutDeletingData(install);
       else await loseDatabase(install, config);

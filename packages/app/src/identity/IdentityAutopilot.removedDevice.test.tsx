@@ -55,22 +55,20 @@ function expectStoredPrivateKeys(namespace: string | undefined): void {
   expect(rows).toEqual([{ decrypts: 1, signs: 1, status: "enrolled" }]);
 }
 
-const CASES: ReadonlyArray<readonly ["created" | "paired", boolean]> = [
+for (const [removed, reload] of [
   ["created", false],
   ["paired", true],
-];
-
-for (const [removed, reload] of CASES) {
+] as const) {
   test(
     `a removed install that ${removed === "created" ? "created" : "was paired with"} the account comes back as one new device with its recovery key${reload ? " after a reload" : ""}`,
     async () => {
       useTestApiAppHandlers();
       const configs = {
-        created: installConfig("created", reload && removed === "created", {
+        created: installConfig("created", false, {
           promptAccountName: false,
           reopenable: removed === "created",
         }),
-        paired: installConfig("paired", reload && removed === "paired", {
+        paired: installConfig("paired", reload, {
           reopenable: removed === "paired",
         }),
       };
@@ -86,6 +84,7 @@ for (const [removed, reload] of CASES) {
       const { seedPhrase: storedPhrase } = install.sdk().identity.snapshot;
 
       await writeNote(install, SENT_NOTE);
+      await expectNotes(other, [SENT_NOTE]);
       await waitForLifecycleSettled();
       await setLifecycleNetworkMode(install.pane, true);
       await writeNote(install, UNSENT_NOTE);
