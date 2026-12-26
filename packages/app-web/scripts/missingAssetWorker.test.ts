@@ -69,7 +69,7 @@ test("a missing asset is a non-cacheable 404, never the app shell", async () => 
   }
 });
 
-test("missing asset 404 logs strip query parameters and contain no PII", async () => {
+test("missing asset 404 logs strip query parameters, redact non-asset paths, and contain no PII", async () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
     const { response } = await serve(
@@ -94,6 +94,26 @@ test("missing asset 404 logs strip query parameters and contain no PII", async (
       pathname: "/chunk-vvvh3yfx.js",
       secFetchDest: "script",
       secFetchMode: "cors",
+      status: 404,
+    });
+
+    // Non-HTML requests to client routes (e.g., link unfurlers) must never log
+    // user record identifiers.
+    warn.mockClear();
+    const clientRoute = await serve(
+      "/app/contacts/contact/9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+      { accept: "*/*" },
+    );
+    expect(clientRoute.response.status).toBe(404);
+    expect(warn).toHaveBeenCalledTimes(1);
+    const redactedRaw = String(warn.mock.calls[0]?.[0]);
+    expect(redactedRaw).not.toContain("9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d");
+    expect(JSON.parse(redactedRaw)).toEqual({
+      event: "missing_asset",
+      method: "GET",
+      pathname: "other",
+      secFetchDest: null,
+      secFetchMode: null,
       status: 404,
     });
   } finally {

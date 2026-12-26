@@ -135,8 +135,9 @@ Both [`wrangler.app.jsonc`](wrangler.app.jsonc) and
 with `invocation_logs: false` (so raw request URLs—such as Stripe 3-D Secure
 return query parameters—are never logged), and
 [`missingAssetWorker.ts`](src/worker/missingAssetWorker.ts) logs one non-PII
-JSON warning per missing-asset 404 (query string stripped). Alert on deploy
-skew in Cloudflare Workers Observability with:
+JSON warning per missing-asset 404 (query string stripped and non-asset paths
+redacted to `"other"`). Alert on deploy skew in Cloudflare Workers Observability
+with:
 
 ```text
 event = "missing_asset" AND status = 404 AND pathname STARTS_WITH "/chunk-"

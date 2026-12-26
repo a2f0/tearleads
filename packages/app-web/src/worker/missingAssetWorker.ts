@@ -23,6 +23,13 @@ export interface MissingAssetWorkerEnv {
   ASSETS: AssetsBinding;
 }
 
+const LOGGED_ASSET_PATH_PATTERN =
+  /^\/(?:chunk-[a-z0-9]+\.(?:js|css)|bundled-icons-[a-z0-9]+\.json|tearleads-core-[a-z0-9]+\.wasm|(?:engine\/[a-z0-9]+\/)?(?:engine-worker\.js|sqlite3\.wasm|tearleads_engine_wasm\.wasm)|pdfjs\/[A-Za-z0-9._/-]+|boot-recovery\.js|sw\.js)$/u;
+
+function sanitizeLoggedPathname(pathname: string): string {
+  return LOGGED_ASSET_PATH_PATTERN.test(pathname) ? pathname : "other";
+}
+
 export default {
   fetch(
     request: Request,
@@ -41,7 +48,7 @@ export default {
       JSON.stringify({
         event: "missing_asset",
         method: request.method,
-        pathname,
+        pathname: sanitizeLoggedPathname(pathname),
         secFetchDest: request.headers.get("sec-fetch-dest"),
         secFetchMode: request.headers.get("sec-fetch-mode"),
         status: 404,
