@@ -52,10 +52,7 @@ impl WasmEngineState {
 
 #[cfg(test)]
 mod tests {
-    use tearleads_client::repos::intents::{
-        LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
-        upsert_local_intent,
-    };
+    use tearleads_client::ports::{SqlQuery, StoragePort as _};
     use tearleads_engine::sync::coordinator::SyncEngineConfig;
 
     use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
@@ -74,28 +71,17 @@ mod tests {
             user_id: "u1".to_owned(),
             device_id: "d1".to_owned(),
         });
-        let rec = LocalIntentRecord {
-            id: "create-cooldown-1".to_owned(),
-            lane: LocalIntentLane::ContainerCreate,
-            intent_type: "container.create".to_owned(),
-            subject_id: "c-create-1".to_owned(),
-            local_id: None,
-            target_container_id: "root-1".to_owned(),
-            source_container_id: None,
-            replace_linked_containers: false,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: "2026-04-01T00:00:00.000Z".to_owned(),
-            updated_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        };
-        upsert_local_intent(&mut HostStoragePort::new(&host), &rec).expect("seed");
-        // Records a >= 2,000 ms retry cooldown from host.now_ms().
+        HostStoragePort::new(&host)
+            .exec(&SqlQuery {
+                sql: concat!(
+                    "INSERT INTO local_intents ",
+                    "(id, lane, intent_type, subject_id, target_container_id, sync_status, created_at, updated_at) ",
+                    "VALUES ('create-cooldown-1', 'container.create', 'container.create', 'c-create-1', 'root-1', 'pending', '2026-04-01T00:00:00.000Z', '2026-04-01T00:00:00.000Z')"
+                )
+                .to_owned(),
+                bindings: Vec::new(),
+            })
+            .expect("seed");
         let retry_at = rt.record_adoption_retry_backoff("c-create-1", host.now_ms());
         assert!(retry_at >= host.now_ms() + 2_000);
         assert!(matches!(
@@ -104,9 +90,7 @@ mod tests {
         ));
         state.sync = Some(rt);
 
-        // Cooldown past a 500 ms remaining budget is NOT runnable.
         assert!(!state.has_runnable_local_intents(&host, 500));
-        // Cooldown within a 10,000 ms remaining budget IS runnable.
         assert!(state.has_runnable_local_intents(&host, 10_000));
     }
 }
