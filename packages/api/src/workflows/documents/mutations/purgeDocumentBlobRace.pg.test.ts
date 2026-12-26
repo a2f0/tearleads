@@ -79,7 +79,10 @@ async function readBlobDereferencedAt(blobId: string): Promise<Date | null> {
     .select({ dereferencedAt: blobs.dereferencedAt })
     .from(blobs)
     .where(eq(blobs.id, blobId));
-  return blob?.dereferencedAt ?? null;
+  if (!blob) {
+    throw new Error(`Expected blob row ${blobId}`);
+  }
+  return blob.dereferencedAt;
 }
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
