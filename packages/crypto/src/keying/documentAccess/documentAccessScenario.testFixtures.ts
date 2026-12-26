@@ -1,5 +1,5 @@
-import type { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedDocumentAccessEvent } from "../access/accessEvent.testFixtures";
+import type { SigningFixture } from "../containerAccess/containerAccessScenario.testFixtures";
 import type {
   DocumentAccessEventBody,
   VerifiedContainerAccessManifest,
@@ -7,8 +7,6 @@ import type {
 } from "../index";
 import { verifyDocumentLinkSetManifest } from "../index";
 import { createDocumentLinkSetManifestFixture } from "./documentLinkSetManifest.testFixtures";
-
-type SigningFixture = ReturnType<typeof generateSigningSeedAndKeyPair>;
 
 export async function buildDocumentLinkTransition(input: {
   readonly documentId: string;
@@ -51,7 +49,6 @@ export async function buildDocumentLinkTransition(input: {
 export async function verifyDocumentLinkTransition(
   input: Parameters<typeof buildDocumentLinkTransition>[0] & {
     readonly authorizingContainerPaths?: readonly VerifiedContainerAccessManifest[][];
-    readonly targetContainerPath?: readonly VerifiedContainerAccessManifest[];
   },
 ) {
   const built = await buildDocumentLinkTransition(input);
@@ -59,7 +56,7 @@ export async function verifyDocumentLinkTransition(
     manifest: built.manifest.manifest,
     expectedManifestHash: built.manifest.manifestHash,
     event: built.event,
-    targetContainerPath: input.targetContainerPath ?? [input.targetContainer],
+    targetContainerPath: [input.targetContainer],
     ...(input.previousManifest !== undefined
       ? { previousManifest: input.previousManifest }
       : {}),

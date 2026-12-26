@@ -100,28 +100,24 @@ export function createRekeyBody(
 export function createMoveBody(
   previous: VerifiedContainerAccessManifest,
   destinationParent: VerifiedContainerAccessManifest,
-  overrides: {
-    readonly containerKeyEpochId?: string;
+  options: {
+    readonly containerKeyEpochId: string;
     readonly containerKeyPublicKey?: string;
     readonly keyringHash?: string;
     readonly predecessorBridgeHash?: string;
-  } = {},
+  },
 ): ContainerMoveAccessEventBody {
-  const containerKeyEpochId =
-    overrides.containerKeyEpochId ??
-    previous.state.containerKeyEpochId ??
-    "moved-key-epoch-2";
   return {
     containerKeyPublicKey:
-      overrides.containerKeyPublicKey ??
-      containerWrappingPublicKeyForTest(containerKeyEpochId),
+      options.containerKeyPublicKey ??
+      containerWrappingPublicKeyForTest(options.containerKeyEpochId),
     eventType: "container.move",
     parentContainerId: destinationParent.state.containerId,
     parentManifestHash: destinationParent.manifestHash,
-    containerKeyEpochId,
-    keyringHash: overrides.keyringHash ?? KEYRING_HASH,
+    containerKeyEpochId: options.containerKeyEpochId,
+    keyringHash: options.keyringHash ?? KEYRING_HASH,
     predecessorBridgeHash:
-      overrides.predecessorBridgeHash ?? PREDECESSOR_BRIDGE_HASH,
+      options.predecessorBridgeHash ?? PREDECESSOR_BRIDGE_HASH,
     referencedUserDeviceHeads: previous.state.referencedUserDeviceHeads,
   };
 }
@@ -178,18 +174,26 @@ export async function verifyContainerCreateTransition(input: {
   return { event, state, manifest, manifestHash, result };
 }
 
-export async function verifyContainerNextTransition(input: {
-  readonly previous: VerifiedContainerAccessManifest;
-  readonly body: ContainerAccessEventBody;
-  readonly signer: SigningFixture;
-  readonly signerUserId: string;
-  readonly previousContainerPath?: readonly VerifiedContainerAccessManifest[];
-  readonly destinationParentContainerPath?: readonly VerifiedContainerAccessManifest[];
-  readonly principalPolicies?: readonly VerifiedPrincipalPolicy[];
-  readonly authorizationMembership?: "current" | "referenced";
-  readonly stateOverrides?: Partial<ContainerAccessManifestState>;
-  readonly reusePreviousManifest?: boolean;
-}) {
+export async function verifyContainerNextTransition(
+  input: {
+    readonly previous: VerifiedContainerAccessManifest;
+    readonly body: ContainerAccessEventBody;
+    readonly signer: SigningFixture;
+    readonly signerUserId: string;
+    readonly previousContainerPath?: readonly VerifiedContainerAccessManifest[];
+    readonly destinationParentContainerPath?: readonly VerifiedContainerAccessManifest[];
+    readonly principalPolicies?: readonly VerifiedPrincipalPolicy[];
+  } & (
+    | {
+        readonly reusePreviousManifest: true;
+        readonly stateOverrides?: never;
+      }
+    | {
+        readonly reusePreviousManifest?: false;
+        readonly stateOverrides?: Partial<ContainerAccessManifestState>;
+      }
+  ),
+) {
   const { previous, body } = input;
   const event = await createVerifiedContainerAccessEvent({
     body,
@@ -199,13 +203,15 @@ export async function verifyContainerNextTransition(input: {
     signer: input.signer,
     signerUserId: input.signerUserId,
   });
-  const state: ContainerAccessManifestState = {
-    ...previous.state,
-    epoch: previous.state.epoch + 1,
-    previousManifestHash: previous.manifestHash,
-    eventHash: event.eventHash,
-    ...input.stateOverrides,
-  };
+  const state: ContainerAccessManifestState = input.reusePreviousManifest
+    ? previous.state
+    : {
+        ...previous.state,
+        epoch: previous.state.epoch + 1,
+        previousManifestHash: previous.manifestHash,
+        eventHash: event.eventHash,
+        ...input.stateOverrides,
+      };
   const manifest = input.reusePreviousManifest
     ? previous.manifest
     : await deriveContainerAccessManifest(state);
@@ -225,9 +231,6 @@ export async function verifyContainerNextTransition(input: {
       : {}),
     ...(input.principalPolicies !== undefined
       ? { principalPolicies: input.principalPolicies }
-      : {}),
-    ...(input.authorizationMembership !== undefined
-      ? { authorizationMembership: input.authorizationMembership }
       : {}),
   });
   return { event, state, manifest, manifestHash, result };

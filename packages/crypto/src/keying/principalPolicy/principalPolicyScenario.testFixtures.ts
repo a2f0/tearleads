@@ -53,16 +53,37 @@ export function externalAuthorityFromVerified(
   };
 }
 
-export function signInitialPolicyState(input: {
-  readonly principalId: string;
-  readonly signer: PolicySigner;
+interface OptionalPolicyStateFields {
   readonly principalKeyPair?: ReturnType<typeof generateKemSeedAndKeyPair>;
-  readonly members?: readonly PrincipalStateMember[];
+  readonly keyEpoch?: number;
   readonly projection?: readonly PrincipalProjectionMember[];
   readonly grants?: readonly PrincipalContainerGrant[];
   readonly externalAuthority?: PrincipalStateExternalAuthority | null;
   readonly signedAt?: string;
-}) {
+}
+
+function optionalPolicyFields(input: OptionalPolicyStateFields) {
+  return {
+    ...(input.principalKeyPair !== undefined
+      ? { principalKeyPair: input.principalKeyPair }
+      : {}),
+    ...(input.keyEpoch !== undefined ? { keyEpoch: input.keyEpoch } : {}),
+    ...(input.projection !== undefined ? { projection: input.projection } : {}),
+    ...(input.grants !== undefined ? { grants: input.grants } : {}),
+    ...(input.externalAuthority !== undefined
+      ? { externalAuthority: input.externalAuthority }
+      : {}),
+    ...(input.signedAt !== undefined ? { signedAt: input.signedAt } : {}),
+  };
+}
+
+export function signInitialPolicyState(
+  input: OptionalPolicyStateFields & {
+    readonly principalId: string;
+    readonly signer: PolicySigner;
+    readonly members?: readonly PrincipalStateMember[];
+  },
+) {
   return signPolicyState({
     principalId: input.principalId,
     version: 1,
@@ -73,47 +94,35 @@ export function signInitialPolicyState(input: {
         ? input.projection.map(({ userId }) => ({ userId }))
         : [{ userId: input.signer.userId }]),
     signer: input.signer,
-    ...(input.principalKeyPair !== undefined
-      ? { principalKeyPair: input.principalKeyPair }
-      : {}),
-    ...(input.projection !== undefined ? { projection: input.projection } : {}),
-    ...(input.grants !== undefined ? { grants: input.grants } : {}),
-    ...(input.externalAuthority !== undefined
-      ? { externalAuthority: input.externalAuthority }
-      : {}),
-    ...(input.signedAt !== undefined ? { signedAt: input.signedAt } : {}),
+    ...optionalPolicyFields(input),
   });
 }
 
-export function signNextPolicyState(input: {
-  readonly previous: SignedPolicyFixture;
-  readonly signer: PolicySigner;
-  readonly principalKeyPair?: ReturnType<typeof generateKemSeedAndKeyPair>;
-  readonly keyEpoch?: number;
-  readonly members?: readonly PrincipalStateMember[];
-  readonly projection?: readonly PrincipalProjectionMember[];
-  readonly grants?: readonly PrincipalContainerGrant[];
-  readonly externalAuthority?: PrincipalStateExternalAuthority | null;
-}) {
+export function signNextPolicyState(
+  input: OptionalPolicyStateFields & {
+    readonly previous: SignedPolicyFixture;
+    readonly signer: PolicySigner;
+    readonly members?: readonly PrincipalStateMember[];
+  },
+) {
+  const projection =
+    input.projection ??
+    (input.members === undefined ? input.previous.entry.projection : undefined);
   return signPolicyState({
     principalId: input.previous.state.principalId,
     version: input.previous.state.version + 1,
     prevStateHash: input.previous.state.stateHash,
     members:
       input.members ??
-      (input.projection ?? input.previous.entry.projection).map(
-        ({ userId }) => ({ userId }),
-      ),
+      (projection ?? input.previous.entry.projection).map(({ userId }) => ({
+        userId,
+      })),
+    grants: input.grants ?? input.previous.entry.grants,
     signer: input.signer,
-    ...(input.principalKeyPair !== undefined
-      ? { principalKeyPair: input.principalKeyPair }
-      : {}),
-    ...(input.keyEpoch !== undefined ? { keyEpoch: input.keyEpoch } : {}),
-    ...(input.projection !== undefined ? { projection: input.projection } : {}),
-    ...(input.grants !== undefined ? { grants: input.grants } : {}),
-    ...(input.externalAuthority !== undefined
-      ? { externalAuthority: input.externalAuthority }
-      : {}),
+    ...optionalPolicyFields({
+      ...input,
+      ...(projection !== undefined ? { projection } : {}),
+    }),
   });
 }
 
