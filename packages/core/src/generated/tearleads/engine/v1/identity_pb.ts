@@ -310,7 +310,8 @@ export const IdentityCheckStatusSchema: GenEnum<IdentityCheckStatus> = /*@__PURE
  * database, session, or network request; `OpenIdentity` and `CloseIdentity`
  * manage the root key pairs held in memory by an open engine instance so
  * `login`, `register`, device management (`listDevices`, `renameDevice`,
- * `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`), and
+ * `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`),
+ * two-factor (`twoFactorSetup`, `twoFactorEnable`), and
  * `flushPersonalOrgRotation` name the open identity by fingerprint instead of
  * carrying root secret keys across the worker boundary.
  *

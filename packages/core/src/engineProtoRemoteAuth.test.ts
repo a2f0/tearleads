@@ -153,6 +153,45 @@ function expectSendHttp(
   return eff.requestId;
 }
 
+function openRootAuthCases(
+  fp: string,
+): ReadonlyArray<EngineRemoteAuthWorkflowInput> {
+  return [
+    {
+      acceptedLegalTermsVersion: "2026-01",
+      operation: "register",
+      rootSigningKeyFingerprint: fp,
+    },
+    {
+      operation: "listDevices",
+      rootRecoveryPublicKeyBase64: KEM_PUB_B64,
+      rootSigningKeyFingerprint: fp,
+      rootSigningPublicKeyBase64: SIG_PUB_B64,
+      useOpenRootIdentity: true,
+      userId: USER_ID,
+    },
+    {
+      ...DEVICE_TARGET,
+      actor: { kind: "root", rootSigningKeyFingerprint: fp },
+      operation: "removeDevice",
+    },
+    {
+      claimToken: CLAIM,
+      operation: "twoFactorSetup",
+      rootSigningKeyFingerprint: fp,
+      rootSigningPublicKeyBase64: SIG_PUB_B64,
+    },
+    {
+      claimToken: CLAIM,
+      operation: "twoFactorEnable",
+      rootSigningKeyFingerprint: fp,
+      rootSigningPublicKeyBase64: SIG_PUB_B64,
+      setupChallenge: "ab".repeat(32),
+      totpCode: "123456",
+    },
+  ];
+}
+
 describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow operations", () => {
   test("every EngineRemoteAuthWorkflowInput routes cleanly to its Rust executor branch", () => {
     const { host, signingFingerprint } = openAuthedAuthHost();
@@ -203,8 +242,8 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
           {
             claimToken: CLAIM,
             operation: "twoFactorSetup",
+            rootSigningKeyFingerprint: signingFingerprint,
             rootSigningPublicKeyBase64: SIG_PUB_B64,
-            rootSigningSecretKeyBase64: SIG_SEC_B64,
           },
           "POST",
           "/auth/challenge",
@@ -214,8 +253,8 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
             claimToken: CLAIM,
             operation: "twoFactorEnable",
             rememberDevice: true,
+            rootSigningKeyFingerprint: signingFingerprint,
             rootSigningPublicKeyBase64: SIG_PUB_B64,
-            rootSigningSecretKeyBase64: SIG_SEC_B64,
             setupChallenge: "ab".repeat(32),
             totpCode: "123456",
           },
@@ -380,70 +419,29 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
     }
   });
 
-  test("openIdentity holds root keys for register/login and closeIdentity clears them", () => {
+  test("openIdentity holds root keys for auth workflows and closeIdentity clears them", () => {
     const { host, signingFingerprint } = openAuthedAuthHost();
     try {
       host.closeIdentity();
-      expect(() =>
-        host.remoteAuthWorkflow({
-          acceptedLegalTermsVersion: "2026-01",
-          operation: "register",
-          rootSigningKeyFingerprint: signingFingerprint,
-        }),
-      ).toThrow(/open root identity/i);
-      expect(() =>
-        host.remoteAuthWorkflow({
-          operation: "listDevices",
-          rootRecoveryPublicKeyBase64: KEM_PUB_B64,
-          rootSigningKeyFingerprint: signingFingerprint,
-          rootSigningPublicKeyBase64: SIG_PUB_B64,
-          useOpenRootIdentity: true,
-          userId: USER_ID,
-        }),
-      ).toThrow(/open root identity/i);
-      expect(() =>
-        host.remoteAuthWorkflow({
-          ...DEVICE_TARGET,
-          actor: {
-            kind: "root",
-            rootSigningKeyFingerprint: signingFingerprint,
-          },
-          operation: "removeDevice",
-        }),
-      ).toThrow(/open root identity/i);
+      for (const input of openRootAuthCases(signingFingerprint)) {
+        expect(() => host.remoteAuthWorkflow(input)).toThrow(
+          /open root identity/i,
+        );
+      }
     } finally {
       host.close();
     }
   });
 
   test("buildRemoteAuthWorkflowRequest collects decoded secret buffers for caller zeroization", () => {
-    const loginBuilt = buildRemoteAuthWorkflowRequest({
-      claimToken: CLAIM,
-      operation: "login",
-      rootSigningKeyFingerprint: "ab".repeat(32),
-    });
-    expect(loginBuilt.secrets).toHaveLength(0);
-    const registerBuilt = buildRemoteAuthWorkflowRequest({
-      acceptedLegalTermsVersion: "2026-01",
-      operation: "register",
-      rootSigningKeyFingerprint: "ab".repeat(32),
-    });
-    expect(registerBuilt.secrets).toHaveLength(0);
-    const listBuilt = buildRemoteAuthWorkflowRequest({
-      operation: "listDevices",
-      rootRecoveryPublicKeyBase64: KEM_PUB_B64,
-      rootSigningKeyFingerprint: "ab".repeat(32),
-      rootSigningPublicKeyBase64: SIG_PUB_B64,
-      useOpenRootIdentity: true,
-      userId: USER_ID,
-    });
-    expect(listBuilt.secrets).toHaveLength(0);
-    const removeRootBuilt = buildRemoteAuthWorkflowRequest({
-      ...DEVICE_TARGET,
-      actor: { kind: "root", rootSigningKeyFingerprint: "ab".repeat(32) },
-      operation: "removeDevice",
-    });
-    expect(removeRootBuilt.secrets).toHaveLength(0);
+    const fp = "ab".repeat(32);
+    const zeroSecretCases: ReadonlyArray<EngineRemoteAuthWorkflowInput> = [
+      { claimToken: CLAIM, operation: "login", rootSigningKeyFingerprint: fp },
+      ...openRootAuthCases(fp),
+    ];
+    for (const input of zeroSecretCases) {
+      expect(buildRemoteAuthWorkflowRequest(input).secrets).toHaveLength(0);
+    }
     const built = buildRemoteAuthWorkflowRequest({
       ...DEVICE_TARGET,
       actor: DEVICE_ACTOR,

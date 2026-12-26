@@ -13,8 +13,8 @@ use crate::proto_identity::InstalledRootIdentity;
 use crate::proto_remote_auth_shared::{
     decode_descriptor, decode_device_actor, decode_operation_enum, decode_opt_descriptor,
     decode_opt_two_factor, decode_org_profile_and_containers, decode_two_factor_method,
-    opt_secret_string, opt_string, require_bytes, require_secret_bytes, resolve_open_root_identity,
-    verify_root_matches_public_keys,
+    opt_secret_string, opt_string, require_bytes, resolve_open_root_identity,
+    verify_root_matches_public_keys, verify_root_matches_signing_public_key,
 };
 
 fn decode_root_device_identity(
@@ -73,10 +73,20 @@ fn decode_two_factor_tail(
 
 fn decode_root_signing_keypair(
     req: &RemoteAuthWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
+    operation: &str,
 ) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), EngineProtoError> {
+    let root_signing_public_key =
+        require_bytes(req.signing_public_key.as_ref(), "rootSigningPublicKey")?;
+    let fp = require_opt_non_empty(
+        req.root_signing_key_fingerprint.as_deref(),
+        "rootSigningKeyFingerprint",
+    )?;
+    let open = resolve_open_root_identity(open_root_identity, fp, operation)?;
+    verify_root_matches_signing_public_key(open.keys(), &root_signing_public_key)?;
     Ok((
-        require_bytes(req.signing_public_key.as_ref(), "rootSigningPublicKey")?,
-        require_secret_bytes(req.signing_secret_key.as_ref(), "rootSigningSecretKey")?,
+        root_signing_public_key,
+        open.keys().signing_secret_key.clone(),
     ))
 }
 
@@ -280,8 +290,10 @@ fn decode_update_device_descriptor(
 
 fn decode_two_factor_enable(
     req: &RemoteAuthWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<AuthWorkflowSpec, EngineProtoError> {
-    let (root_signing_public_key, root_signing_secret_key) = decode_root_signing_keypair(req)?;
+    let (root_signing_public_key, root_signing_secret_key) =
+        decode_root_signing_keypair(req, open_root_identity, "twoFactorEnable")?;
     Ok(AuthWorkflowSpec::TwoFactorEnable {
         root_signing_public_key,
         root_signing_secret_key,
@@ -377,13 +389,15 @@ pub(crate) fn decode_remote_auth_workflow_request(
         RemoteAuthWorkflowOperation::TwoFactorStatus => Ok(AuthWorkflowSpec::TwoFactorStatus),
         RemoteAuthWorkflowOperation::TwoFactorSetup => {
             let (root_signing_public_key, root_signing_secret_key) =
-                decode_root_signing_keypair(req)?;
+                decode_root_signing_keypair(req, open_root_identity, "twoFactorSetup")?;
             Ok(AuthWorkflowSpec::TwoFactorSetup {
                 root_signing_public_key,
                 root_signing_secret_key,
             })
         }
-        RemoteAuthWorkflowOperation::TwoFactorEnable => decode_two_factor_enable(req),
+        RemoteAuthWorkflowOperation::TwoFactorEnable => {
+            decode_two_factor_enable(req, open_root_identity)
+        }
         RemoteAuthWorkflowOperation::TwoFactorDisable => {
             let (code, method) = decode_code_and_method(req)?;
             Ok(AuthWorkflowSpec::TwoFactorDisable { code, method })
