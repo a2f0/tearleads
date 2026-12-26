@@ -180,11 +180,13 @@ function isValidConfirmHeldPlaceInput(value: unknown): boolean {
 }
 
 function isValidOrganizationRootInput(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  const rootSigningPublicKey = prop(value, "rootSigningPublicKey");
   return (
-    isPlainRecord(value) &&
     isNonEmptyString(prop(value, "identityTrustDomain")) &&
     isNullableStr(prop(value, "organizationId")) &&
-    isNullableStr(prop(value, "ownerUserId"))
+    isNullableStr(prop(value, "ownerUserId")) &&
+    (rootSigningPublicKey === undefined || isNullableStr(rootSigningPublicKey))
   );
 }
 

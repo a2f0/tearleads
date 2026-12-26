@@ -40,6 +40,7 @@ impl WasmSyncRuntime {
             return;
         }
         self.try_start_open_enrollment(host, now_ms, effects);
+        self.try_start_due_personal_org_rotation(host, now_ms, effects);
         if matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Unread
@@ -88,6 +89,9 @@ impl WasmSyncRuntime {
         }
         self.start_pending_leave_request_checks(host, now_ms, effects);
         self.start_due_group_names(host, now_ms, effects);
+        if idle(self) {
+            self.try_start_local_personal_org_rotation(host, now_ms, effects);
+        }
     }
 
     /// Starts the next hinted read-model pass, leaving an organization that a

@@ -404,6 +404,7 @@ where
         &OrgBootstrapPersistInput {
             founder_user_id: input.user_id,
             organization_id: &response.organization_id,
+            root_signing_public_key: None,
             policies: &[
                 &bundle.admin_policy,
                 &bundle.member_policy,

@@ -18,7 +18,7 @@ afterEach(() => {
 // Sync runs in the engine, so only the engine sees the API refuse a write for
 // payment. The app asks the gate which organization to show a prompt for.
 test("a write refused for payment names its organization, and goes out once it is paid", async () => {
-  const current = await World.create();
+  const current = await World.create({ fastLaneBackoff: true });
   world = current;
   const alice = await current.register("alice");
   const [laptop] = alice.devices;

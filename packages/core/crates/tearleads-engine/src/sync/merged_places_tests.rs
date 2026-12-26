@@ -122,6 +122,7 @@ fn merge(db: &mut NativeSqliteConnection, from: &str, path: &[Value], groups: &G
         container_id: &verified.container_id,
         organization_id: &verified.organization_id,
         verified: Some(&verified),
+        root_proof: None,
         place: place.as_deref(),
     };
     fold_local_container(db, from, &into, NOW).unwrap();

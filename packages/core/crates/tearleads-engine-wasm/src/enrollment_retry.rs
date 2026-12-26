@@ -188,9 +188,12 @@ impl EnrollmentRetry {
     }
 }
 
-/// Classifies an HTTP response for an open-enrollment retry. Returns `None` for non-captive-portal
-/// `2xx` responses so the caller can inspect the finished workflow outcome.
-fn classify_enrollment_http(response: &Result<HttpResponse, PortError>) -> Option<RenewalFailure> {
+/// Classifies an HTTP response for background auth/rotation retries. Returns `None`
+/// for non-captive-portal `2xx` responses so the caller can inspect the finished outcome.
+pub(crate) fn classify_retry_http(
+    response: &Result<HttpResponse, PortError>,
+    retry_401_and_any_409: bool,
+) -> Option<RenewalFailure> {
     let response = match response {
         Ok(response) => response,
         Err(PortError::Network(_)) => return Some(RenewalFailure::Temporary),
@@ -209,7 +212,10 @@ fn classify_enrollment_http(response: &Result<HttpResponse, PortError>) -> Optio
             Some(RenewalFailure::Final)
         }
         408 | 429 | 500..=599 => Some(RenewalFailure::Temporary),
-        409 if code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE) => {
+        401 if retry_401_and_any_409 => Some(RenewalFailure::Temporary),
+        409 if retry_401_and_any_409
+            || code.as_deref() == Some(USER_DEVICE_STATE_CONFLICT_CODE) =>
+        {
             Some(RenewalFailure::Temporary)
         }
         400..=499 => Some(RenewalFailure::Final),
@@ -218,15 +224,22 @@ fn classify_enrollment_http(response: &Result<HttpResponse, PortError>) -> Optio
     }
 }
 
-fn classify_enrollment_failure(
+pub(crate) fn classify_retry_failure(
     http_failure: Option<RenewalFailure>,
     result: &Value,
+    retry_preparation_pending: bool,
 ) -> RenewalFailure {
     http_failure.unwrap_or_else(|| {
         // A 2xx response or synchronous local fault that failed means local verification refused
-        // the answer; only transient storage locks and mid-flight tape aborts are retryable.
+        // the answer; only transient storage locks, typed retryable prep/staleness errors, and
+        // mid-flight tape aborts are retryable.
+        let code = result.get("errorCode").and_then(Value::as_str);
         let msg = result.get("error").and_then(Value::as_str).unwrap_or("");
-        if msg.starts_with("storage busy:") {
+        if code == Some("storage_busy")
+            || msg.starts_with("storage busy:")
+            || (retry_preparation_pending
+                && matches!(code, Some("preparation_exhausted" | "recipient_behind")))
+        {
             RenewalFailure::Temporary
         } else if msg.starts_with("remote workflow aborted") {
             RenewalFailure::Unclear
@@ -234,6 +247,17 @@ fn classify_enrollment_failure(
             RenewalFailure::Final
         }
     })
+}
+
+fn classify_enrollment_http(response: &Result<HttpResponse, PortError>) -> Option<RenewalFailure> {
+    classify_retry_http(response, false)
+}
+
+fn classify_enrollment_failure(
+    http_failure: Option<RenewalFailure>,
+    result: &Value,
+) -> RenewalFailure {
+    classify_retry_failure(http_failure, result, false)
 }
 
 impl WasmSyncRuntime {
@@ -336,6 +360,8 @@ impl WasmSyncRuntime {
             self.deliver_session_renewal(host, blob_encryption, op, response, effects);
         } else if self.enrollment_retry.in_flight_workflow_id() == workflow_id {
             self.deliver_open_enrollment(host, blob_encryption, op, response, effects);
+        } else if self.personal_org_rotation.in_flight_workflow_id() == workflow_id {
+            self.deliver_personal_org_rotation(host, blob_encryption, op, response, effects);
         } else {
             return self.deliver_remote_workflow(host, blob_encryption, op, response, effects);
         }
@@ -402,6 +428,7 @@ impl WasmSyncRuntime {
         let own = [
             self.session_renewal.in_flight_workflow_id(),
             self.enrollment_retry.in_flight_workflow_id(),
+            self.personal_org_rotation.in_flight_workflow_id(),
         ];
         for workflow_id in own.into_iter().flatten() {
             self.driver.drop_remote_workflow(workflow_id);

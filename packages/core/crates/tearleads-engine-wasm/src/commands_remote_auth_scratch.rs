@@ -13,8 +13,10 @@ use tearleads_engine::sync::session_root::accept_served_root;
 use zeroize::Zeroizing;
 
 use crate::commands_remote_auth_enroll::SignInEnrollment;
+use crate::commands_remote_auth_removal::RemovalRotationOutcome;
 use crate::enrollment_retry::EnrollmentRetryEvent;
 use crate::host_bridge::EngineHostCallbacks;
+use crate::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::session_renewal::SessionEvent;
 use crate::sync_runtime::WasmSyncRuntime;
 
@@ -71,6 +73,8 @@ pub(crate) struct AuthRuntimeScratch {
     pub(crate) has_signed_in: bool,
     /// How the enrollment ended that belongs to a sign-in with the root key.
     pub(crate) enrollment: SignInEnrollment,
+    /// How the inline personal-org rotation of `RemoveDevice` ended.
+    pub(crate) personal_org_rotation: RemovalRotationOutcome,
 }
 
 /// Copy of the active pairings that commits only those a workflow changed, so
@@ -163,6 +167,7 @@ impl AuthRuntimeScratch {
             removed_for: None,
             has_signed_in: false,
             enrollment: SignInEnrollment::Settled,
+            personal_org_rotation: RemovalRotationOutcome::Unchanged,
         }
     }
 
@@ -219,6 +224,7 @@ impl AuthRuntimeScratch {
         if let Some(binding) = self.authenticated_root {
             rt.session_root_binding = Some(binding);
             rt.rejected_reconcile_targets.clear();
+            rt.attempted_root_proof_backfills.get_mut().clear();
             rt.unsettled_deletion_orgs.clear();
             rt.pending_deleted_create_widening.clear();
             let _ = rt.clear_adoption_retry_backoff();
@@ -227,6 +233,16 @@ impl AuthRuntimeScratch {
         }
         if let Some(primed) = self.primed_bootstrap {
             rt.primed_bootstrap = Some(primed);
+        }
+        match self.personal_org_rotation {
+            RemovalRotationOutcome::Unchanged => {}
+            mut outcome => {
+                if let RemovalRotationOutcome::Open { now_ms: at, .. } = &mut outcome {
+                    *at = now_ms;
+                }
+                rt.personal_org_rotation
+                    .apply(PersonalOrgRotationEvent::RemovalFinished(outcome));
+            }
         }
         match self.session_transition {
             AuthSessionTransition::Install {

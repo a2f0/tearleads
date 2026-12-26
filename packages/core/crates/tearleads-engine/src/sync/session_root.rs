@@ -6,9 +6,7 @@
 //! (`SystemDestination.tla::RefuseRootSwap`). This module is the one place that
 //! decides which signature an organization's root needs.
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
     ContainerRecord, VerifiedSessionRoot, get_verified_root_signer, list_all_containers,
     list_verified_organization_roots, upsert_verified_session_root,
@@ -19,7 +17,6 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_client::repos::incidents::{
     SecurityIncidentWrite, append_security_incident, has_security_incident,
 };
-use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
 use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
@@ -30,14 +27,21 @@ use super::local_root_reconcile::{
     is_personal_root, organization_root, require_personal_root, root_creator_in_history,
     verify_root_projection, verify_root_reconciliation_target,
 };
-use super::projections_wire::{
-    HeldProjectionCitations, complete_served_access_manifest_bundle,
-    compute_access_manifest_bundle_digest,
+use super::projections_wire::HeldProjectionCitations;
+#[path = "session_root_proof.rs"]
+pub(crate) mod proof;
+
+pub use self::proof::{
+    PersonalRootProofBackfill, backfill_personal_root_proof_from_stored_manifests,
+    verify_personal_root_proof,
+};
+use self::proof::{
+    load_verified_container_manifest_bundles, record_personal_root_proof_from_projection,
+    verified_personal_root_proof_creator,
 };
 use super::step_projection_checkpoints::keying_incident_code;
 
 const ROOT_INCIDENT_OPERATION: &str = "session.root.acknowledge";
-const MAX_ROOT_HISTORY: i64 = 2_048;
 
 /// Whose signature the creation of an organization's root has to carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,11 +163,24 @@ fn find_known_root<S: StoragePort + ?Sized>(
         if container.organization_id == organization_id
             && is_root_row(&container)
             && may_be_it(&container.id)
-            && let Some(creator) = root_creator_on_record(storage, organization_id, &container.id)?
-            && owner.is_none_or(|user_id| user_id == creator)
         {
-            let root = organization_root(organization_id, &container.id, &creator);
-            return Ok(Some(KnownRoot::InHistory(root)));
+            let creator = match root_creator_on_record(storage, organization_id, &container.id)? {
+                Some(creator) => Some(creator),
+                None if owner.is_some() => verified_personal_root_proof_creator(
+                    storage,
+                    trust_domain,
+                    organization_id,
+                    &container.id,
+                    None,
+                )?,
+                None => None,
+            };
+            if let Some(creator) = creator
+                && owner.is_none_or(|user_id| user_id == creator)
+            {
+                let root = organization_root(organization_id, &container.id, &creator);
+                return Ok(Some(KnownRoot::InHistory(root)));
+            }
         }
     }
     Ok(None)
@@ -171,16 +188,19 @@ fn find_known_root<S: StoragePort + ?Sized>(
 
 /// The root of the personal organization of this install's own user, for a page
 /// without a session. A returning user finds their documents again before the
-/// next sign-in. Other organizations that the user founded may be shared, so their
-/// roots do not count, even if the server hides the personal one. `None` when
-/// several personal roots are on record: those of two users, or a replaced one that
-/// is not cleared yet.
+/// next sign-in, and a new device that has restored a backup carrying the user's
+/// ML-DSA-87-signed root creation statement verifies it offline against
+/// `root_signing_public_key`. Other organizations that the user founded may be
+/// shared, so their roots do not count, even if the server hides the personal
+/// one. `None` when several personal roots are on record: those of two users, or
+/// a replaced one that is not cleared yet.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read.
 pub fn own_root_on_record<S: StoragePort + ?Sized>(
     storage: &mut S,
     trust_domain: &str,
+    root_signing_public_key: Option<&[u8]>,
 ) -> Result<Option<String>, SyncError> {
     let mut own_root = None;
     for container in list_all_containers(storage)? {
@@ -193,9 +213,20 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
                 Some(creator) => Some(creator),
                 None => root_creator_on_record(storage, &container.organization_id, &container.id)?,
             };
-        if let Some(creator) = creator
-            && own_identity_is_pinned(storage, trust_domain, &creator)?
-            && own_root.replace(container.id).is_some()
+        let verified_from_local = match creator {
+            Some(creator) => own_identity_is_pinned(storage, trust_domain, &creator)?,
+            None => false,
+        };
+        let verified_from_proof = !verified_from_local
+            && verified_personal_root_proof_creator(
+                storage,
+                trust_domain,
+                &container.organization_id,
+                &container.id,
+                root_signing_public_key,
+            )?
+            .is_some();
+        if (verified_from_local || verified_from_proof) && own_root.replace(container.id).is_some()
         {
             return Ok(None);
         }
@@ -211,33 +242,13 @@ fn root_creator_on_record<S: StoragePort + ?Sized>(
     organization_id: &str,
     container_id: &str,
 ) -> Result<Option<String>, SyncError> {
-    let Some(pinned) =
-        get_access_manifest_checkpoint(storage, "container", organization_id, container_id)?
+    let Some((head_hash, bundles)) =
+        load_verified_container_manifest_bundles(storage, organization_id, container_id)?
     else {
         return Ok(None);
     };
-    let rows = list_object_manifest_bundles(
-        storage,
-        organization_id,
-        "container",
-        container_id,
-        MAX_ROOT_HISTORY,
-    )?;
-    let mut bundles: StringMap<Value> = StringMap::new();
-    for row in rows {
-        // Stored as the server sends it, without what can be computed again.
-        if let Ok(served) = serde_json::from_str::<Value>(&row.bundle_json)
-            && compute_access_manifest_bundle_digest(&served)
-                .is_ok_and(|digest| digest == row.bundle_digest)
-            && let Ok(bundle) = complete_served_access_manifest_bundle(&served)
-            && bundle.get("manifestHash").and_then(Value::as_str)
-                == Some(row.manifest_hash.as_str())
-        {
-            let _ = bundles.insert(row.manifest_hash, bundle);
-        }
-    }
     // A missing or damaged row only means that the server has to be asked.
-    Ok(bundles.get(&pinned.manifest_hash).and_then(|head| {
+    Ok(bundles.get(&head_hash).and_then(|head| {
         root_creator_in_history(head, &bundles, container_id, organization_id).ok()
     }))
 }
@@ -379,6 +390,17 @@ where
         }
     };
     upsert_verified_session_root(storage, &verified)?;
+    if let RootAuthority::Owner(user_id) = authority {
+        record_personal_root_proof_from_projection(
+            storage,
+            client.api_origin(),
+            &projection,
+            organization_id,
+            root_id,
+            user_id,
+            now_iso,
+        )?;
+    }
     Ok(RootCheck::Verified)
 }
 

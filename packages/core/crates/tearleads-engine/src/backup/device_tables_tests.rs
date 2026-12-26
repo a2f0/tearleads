@@ -66,12 +66,22 @@ const TAKEN_FROM_THE_FILE: &[&str] = &[
     "organization_sync_pauses",
     "organization_sync_resume_resets",
     "refuted_container_roles",
-    "superseded_container_bindings",
     // Made from the rows above.
     "container_search_content",
     "document_search_content",
     // Checked against the steps that this version knows.
     "local_schema_migrations",
+];
+
+/// Regular tables whose existing device rows are merged with the restored file's
+/// rows so restoring an older backup never drops valid proofs or replay fences.
+const MERGED_BY_A_RESTORE: &[&str] = &[
+    // Self-verifying ML-DSA-87 epoch-1 personal-root creation proof; every reader
+    // re-verifies the signature against the active user's own root signing key.
+    "personal_root_proofs",
+    // Replay fences for replaced organizations and re-homed folders; merged so an
+    // older backup never revives a personal root this device already replaced.
+    "superseded_container_bindings",
 ];
 
 /// The tables that a restore reads from the file, and then empties.
@@ -140,7 +150,7 @@ fn a_restore_takes_from_the_file_only_what_no_reader_takes_as_checked() {
         .filter(|it| it.kind == TableKind::Table && !is_security_anchor_table_name(it.name))
         .map(|it| it.name)
         .collect();
-    for name in TAKEN_FROM_THE_FILE {
+    for name in TAKEN_FROM_THE_FILE.iter().chain(MERGED_BY_A_RESTORE) {
         assert!(tables.contains(name), "{name} is no table");
     }
     for name in &tables {
@@ -158,6 +168,8 @@ fn a_restore_takes_from_the_file_only_what_no_reader_takes_as_checked() {
             &[]
         } else if TAKEN_FROM_THE_FILE.contains(name) {
             &["file"]
+        } else if MERGED_BY_A_RESTORE.contains(name) {
+            &["device", "file"]
         } else if KEPT_BY_A_RESTORE.contains(name) {
             &["device"]
         } else {

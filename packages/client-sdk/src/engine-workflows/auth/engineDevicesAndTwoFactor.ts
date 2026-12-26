@@ -189,68 +189,35 @@ export function updateEngineDeviceDescriptor(
 }
 
 interface KeyRotationOptions {
-  readonly includeAllMembers?: boolean | undefined;
   readonly organizationId?: string | null | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly userId?: string | null | undefined;
 }
 
 /** Returns what the engine answered, which is nothing if there is no user. */
-async function runKeyRotation(
+async function runSharedKeyLook(
   client: EngineClient,
   tearleads: Tearleads,
-  includeAllMembers: boolean,
-  options?: KeyRotationOptions,
+  options: KeyRotationOptions & { readonly organizationId: string },
 ): Promise<Readonly<Record<string, unknown>>> {
-  const userId = options?.userId ?? tearleads.session.userId;
-  const organizationId =
-    options?.organizationId ?? tearleads.session.snapshot.defaultOrganizationId;
+  const userId = options.userId ?? tearleads.session.userId;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
-  if (!userId || !organizationId || !rootPub) {
+  if (!userId || !rootPub) {
     return {};
   }
   return runEngineRemoteOrgWorkflow(
     client,
     {
       actor: offerDeviceActor(tearleads.identity),
-      ...(includeAllMembers ? { includeAllMembers } : {}),
+      includeAllMembers: true,
       operation: "flushPersonalOrgRotation",
-      organizationId,
+      organizationId: options.organizationId,
       rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
       rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
       userId,
     },
-    { signal: options?.signal },
+    { signal: options.signal },
   );
-}
-
-/**
- * Rotates the groups still wrapped to an older user key. Returns `unanswered`
- * while a removal asked for here may still reach the server, `none` if there was
- * nothing to rotate, or null if nobody is signed in.
- */
-export async function runEnginePersonalOrgRotation(
-  client: EngineClient,
-  tearleads: Tearleads,
-  options?: KeyRotationOptions,
-): Promise<string | null> {
-  const data = await runKeyRotation(
-    client,
-    tearleads,
-    options?.includeAllMembers === true,
-    options,
-  );
-  return readNonEmptyString(readRecordField(data, "status"));
-}
-
-/** Rotates the groups of the user's personal organization if one needs it. */
-export async function flushEnginePersonalOrgRotation(
-  client: EngineClient,
-  tearleads: Tearleads,
-  options?: KeyRotationOptions,
-): Promise<boolean> {
-  const status = await runEnginePersonalOrgRotation(client, tearleads, options);
-  return status === "rotated";
 }
 
 /**
@@ -266,7 +233,7 @@ export async function lookAtSharedOrganizationKeys(
   readonly refusals: ReadonlyArray<GroupKeyRefusal>;
   readonly status: string | null;
 }> {
-  const data = await runKeyRotation(client, tearleads, true, options);
+  const data = await runSharedKeyLook(client, tearleads, options);
   return {
     refusals: readGroupKeyRefusals(data, options.organizationId),
     status: readNonEmptyString(readRecordField(data, "status")),
@@ -278,11 +245,16 @@ export async function removeEngineDevice(
   tearleads: Tearleads,
   deviceId: string,
 ): Promise<RemoveDeviceOutcome> {
+  const defaultOrganizationId =
+    tearleads.session.snapshot.defaultOrganizationId;
   const outcome = await runDeviceMutation(
     client,
     tearleads,
     (creds) => ({
       ...creds,
+      ...(defaultOrganizationId
+        ? { organizationId: defaultOrganizationId }
+        : {}),
       operation: "removeDevice",
       targetDeviceId: deviceId,
     }),
@@ -292,24 +264,26 @@ export async function removeEngineDevice(
       if (thisInstall) {
         tearleads.session.logout();
       }
-      return { status: "removed" as const, thisInstall };
+      const personalOrgRotated =
+        !thisInstall &&
+        Boolean(defaultOrganizationId) &&
+        readRecordField(data, "personalOrgRotated") === true;
+      return {
+        ...(defaultOrganizationId && !thisInstall
+          ? { personalOrgRotated }
+          : {}),
+        status: "removed" as const,
+        thisInstall,
+      };
     },
   );
-  if (
-    outcome.status === "removed" &&
-    !outcome.thisInstall &&
-    tearleads.session.snapshot.defaultOrganizationId
-  ) {
-    const personalOrgRotated = await flushEnginePersonalOrgRotation(
-      client,
-      tearleads,
-    ).catch(() => false);
-    reportDeviceRemoval(client, { personalOrgRotated });
-    return { ...outcome, personalOrgRotated };
+  if (outcome.status === "removed" && !outcome.thisInstall) {
+    reportDeviceRemoval(client);
+    return outcome;
   }
   if (outcome.status !== "unavailable") return outcome;
   const { reason, serverMayHaveCommitted: mayBeRemoved, status } = outcome;
   // The server may have removed the device without this install hearing of it.
-  if (mayBeRemoved) reportDeviceRemoval(client, { personalOrgRotated: false });
+  if (mayBeRemoved) reportDeviceRemoval(client);
   return { mayBeRemoved, reason, status };
 }

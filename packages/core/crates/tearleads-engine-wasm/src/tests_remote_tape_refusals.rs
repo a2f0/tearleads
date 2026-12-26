@@ -8,6 +8,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_engine::sync::step_projection_checkpoints::keying_incident_code;
 
 use super::*;
+use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::sync_intent_eligible::record_intent_keying_incident;
 use crate::sync_intent_lanes::ReplayWorkItem;
 use crate::sync_step_lanes::push_refusal_effect;

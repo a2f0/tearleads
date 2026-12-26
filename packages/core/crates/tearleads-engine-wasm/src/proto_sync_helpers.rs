@@ -57,14 +57,26 @@ pub(crate) fn init_sync_runtime_core(
         .sync
         .as_mut()
         .map(|prev| prev.enrollment_retry.handed_to(&user_id));
+    let personal_org_rotation = state
+        .sync
+        .as_mut()
+        .map(|prev| prev.personal_org_rotation.handed_to(&user_id));
     let wanted_names = state
         .sync
         .as_mut()
         .filter(|prev| prev.engine.config().user_id == user_id)
         .map(|prev| std::mem::take(&mut prev.checks.group_names).handed_over());
     let mut runtime = WasmSyncRuntime::new(cfg);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some((base_ms, max_ms)) = state.lane_backoff_ms {
+        runtime
+            .engine
+            .scheduler_mut()
+            .set_backoff_bounds(base_ms, max_ms);
+    }
     runtime.checks.group_names = wanted_names.unwrap_or_default();
     runtime.enrollment_retry = open_enrollment.unwrap_or_default();
+    runtime.personal_org_rotation = personal_org_rotation.unwrap_or_default();
     runtime.session_root_binding = carried_root_binding;
     runtime.pending_login_ws_ticket = carried_ws_ticket;
     runtime.primed_bootstrap = carried_primed;

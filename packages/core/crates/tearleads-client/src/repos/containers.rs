@@ -401,7 +401,9 @@ pub fn clear_container_tombstone_if_generation<S: StoragePort + ?Sized>(
 }
 
 pub use super::containers_session_roots::{
-    VerifiedSessionRoot, get_verified_root_signer, is_container_binding_superseded,
+    PersonalRootProof, SupersededContainerBinding, VerifiedSessionRoot, get_personal_root_proof,
+    get_verified_root_signer, insert_personal_root_proof_if_absent,
+    is_container_binding_superseded, list_personal_root_proofs, list_superseded_container_bindings,
     list_verified_organization_roots, record_superseded_container_binding,
-    upsert_verified_session_root,
+    upsert_personal_root_proof, upsert_verified_session_root,
 };

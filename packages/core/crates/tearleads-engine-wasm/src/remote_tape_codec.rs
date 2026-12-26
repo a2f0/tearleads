@@ -2,6 +2,7 @@
 //! for step-driven remote workflows.
 
 use serde_json::Value;
+use tearleads_client::ports::PortError;
 use tearleads_client::repos::RepoError;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::json_obj;
@@ -58,6 +59,21 @@ pub(crate) fn encode_sync_error_payload(err: &SyncError, server_may_have_committ
             "error": err.to_string(),
             "errorCode": "folder_key_not_renewed",
         },
+        SyncError::PreparationExhausted { .. } => json_obj! {
+            "error": err.to_string(),
+            "errorCode": "preparation_exhausted",
+        },
+        SyncError::RecipientBehind { .. } => json_obj! {
+            "error": err.to_string(),
+            "errorCode": "recipient_behind",
+        },
+        SyncError::Port(PortError::Busy(_))
+        | SyncError::Repo(RepoError::Storage(PortError::Busy(_))) => {
+            json_obj! {
+                "error": err.to_string(),
+                "errorCode": "storage_busy",
+            }
+        }
         other => json_obj! { "error": other.to_string() },
     };
     if server_may_have_committed && let Some(map) = payload.as_object_mut() {

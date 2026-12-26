@@ -25,7 +25,7 @@ use crate::commands_session_root::get_organization_root_core;
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync_intent_reconcile::tests::{QueueHttp, json_http};
-use crate::sync_intent_roots::ReplayWorkItem;
+use crate::sync_intent_roots::ReplayWorkItem::VerifyOrganizationRoot as Verify;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
@@ -115,7 +115,7 @@ pub(crate) fn selected_root(
 ) -> Option<(String, bool)> {
     match select_next_eligible_intent(state.sync.as_ref().unwrap(), host).unwrap() {
         SelectedIntent::Run(work) => match *work {
-            ReplayWorkItem::VerifyOrganizationRoot { root_id, own, .. } => Some((root_id, own)),
+            Verify { root_id, kind, .. } => Some((root_id, kind.is_own())),
             other => panic!("expected a root to verify, got {other:?}"),
         },
         _ => None,
@@ -166,6 +166,7 @@ pub(crate) fn ask_root(
             identity_trust_domain: ORIGIN.to_owned(),
             organization_id: organization_id.to_owned(),
             owner_user_id: owner.map(str::to_owned),
+            ..Default::default()
         },
     )
     .unwrap()

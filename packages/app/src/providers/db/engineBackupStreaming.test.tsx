@@ -310,32 +310,37 @@ test.each([
 ] as const)(
   "folders are hidden after a restore only if a new root covers them: %s",
   async (_, root, names, isHidden) => {
+    let seenRootSigningPublicKey: string | null | undefined;
     const { client } = createFakeEngineClient({
-      dispatch: async (command) =>
-        command.method === "getOrganizationRoot"
-          ? {
-              kind: "organizationRoot",
-              root: {
-                localRootContainerId: root === "local" ? "root" : null,
-                rootContainerId: root === "known" ? "root" : null,
-              },
-            }
-          : {
-              containers: names.map((name) => ({
-                displayName: name,
-                effectiveAccessLevel: "admin",
-                id: name,
-                localUpdatedAt: "2026-01-01T00:00:00Z",
-                organizationId: "org-1",
-                parentId: name === "/" ? null : "/",
-                rootLaneMember: true,
-                systemSlot: null,
-              })),
-              kind: "containers",
+      dispatch: async (command) => {
+        if (command.method === "getOrganizationRoot") {
+          seenRootSigningPublicKey = command.input.rootSigningPublicKey;
+          return {
+            kind: "organizationRoot",
+            root: {
+              localRootContainerId: root === "local" ? "root" : null,
+              rootContainerId: root === "known" ? "root" : null,
             },
+          };
+        }
+        return {
+          containers: names.map((name) => ({
+            displayName: name,
+            effectiveAccessLevel: "admin",
+            id: name,
+            localUpdatedAt: "2026-01-01T00:00:00Z",
+            organizationId: "org-1",
+            parentId: name === "/" ? null : "/",
+            rootLaneMember: true,
+            systemSlot: null,
+          })),
+          kind: "containers",
+        };
+      },
     });
-    expect(await hidesRestoredFolders(client, "https://api.test")).toBe(
-      isHidden,
-    );
+    expect(
+      await hidesRestoredFolders(client, "https://api.test", "root-pk-b64"),
+    ).toBe(isHidden);
+    expect(seenRootSigningPublicKey).toBe("root-pk-b64");
   },
 );

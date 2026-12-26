@@ -1,12 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
 import type { EngineClient, EngineClientCommand } from "../../engine";
+import { WorkflowTimeoutError } from "../engineWorkflowTimeout";
 import {
   removeEngineDevice,
   renameEngineDevice,
   updateEngineDeviceDescriptor,
 } from "./engineDevicesAndTwoFactor";
 import { CONNECTED, cleanUp, signedIn } from "./engineKeyRotation.testFixtures";
+import { subscribeToDeviceRemovals } from "./engineKeyRotationRemovals";
 import {
   approveEngineDevicePairing,
   inspectEngineDevicePairing,
@@ -101,8 +103,6 @@ test("the page offers the root key it holds and leaves the choice to the engine"
     "updateDeviceDescriptor",
     "approveDevicePairing",
     "removeDevice",
-    // The groups get a new key after a removal.
-    "flushPersonalOrgRotation",
   ]);
   for (const { actor } of asked) {
     expect(actor).toMatchObject({
@@ -177,5 +177,102 @@ test("a correction that the engine refuses is told, and the device stays approve
     descriptorError: REMOVED,
     deviceId: CANDIDATE.deviceId,
     status: "approved",
+  });
+});
+
+test("removeEngineDevice distinguishes lost, timed-out, refused, and missing removals", async () => {
+  const runCase = async (
+    dispatch: (command: EngineClientCommand) => Promise<unknown>,
+  ) => {
+    const client = {
+      dispatch,
+      onSyncStatus: () => () => {},
+    } as unknown as EngineClient;
+    let notified = 0;
+    const unsubscribe = subscribeToDeviceRemovals(client, () => {
+      notified += 1;
+    });
+    try {
+      const outcome = await removeEngineDevice(client, signedIn(), "phone");
+      return { notified, outcome };
+    } finally {
+      unsubscribe();
+    }
+  };
+
+  // Timeout: removal may have reached the server; report to shared-org followers.
+  expect(
+    await runCase(async () => {
+      throw new WorkflowTimeoutError("remoteAuthWorkflow:removeDevice", 1_000);
+    }),
+  ).toMatchObject({
+    notified: 1,
+    outcome: { mayBeRemoved: true, status: "unavailable" },
+  });
+
+  // Network drop after PUT: serverMayHaveCommitted=true reports mayBeRemoved=true.
+  expect(
+    await runCase(async () => ({
+      kind: "syncStatus",
+      status: {
+        ...CONNECTED,
+        effects: [],
+        lastWorkflowResult: {
+          error: "connection reset",
+          kind: "remoteAuthWorkflow",
+          ok: false,
+          operation: "removeDevice",
+          requestId: 1,
+          serverMayHaveCommitted: true,
+        },
+      },
+    })),
+  ).toMatchObject({
+    notified: 1,
+    outcome: { mayBeRemoved: true, status: "unavailable" },
+  });
+
+  // Clear 403 refusal: serverMayHaveCommitted=false, no shared-org notification.
+  expect(
+    await runCase(async () => ({
+      kind: "syncStatus",
+      status: {
+        ...CONNECTED,
+        effects: [],
+        lastWorkflowResult: {
+          error: "forbidden",
+          kind: "remoteAuthWorkflow",
+          ok: false,
+          operation: "removeDevice",
+          requestId: 2,
+          status: 403,
+        },
+      },
+    })),
+  ).toMatchObject({
+    notified: 0,
+    outcome: { mayBeRemoved: false, status: "unavailable" },
+  });
+
+  // 404: device already inactive, no shared-org notification.
+  expect(
+    await runCase(async () => ({
+      kind: "syncStatus",
+      status: {
+        ...CONNECTED,
+        effects: [],
+        lastWorkflowResult: {
+          error: "not found",
+          kind: "remoteAuthWorkflow",
+          ok: false,
+          operation: "removeDevice",
+          requestId: 3,
+          status: 404,
+        },
+      },
+    })),
+  ).toEqual({
+    notified: 0,
+    outcome: { status: "not_active" },
   });
 });

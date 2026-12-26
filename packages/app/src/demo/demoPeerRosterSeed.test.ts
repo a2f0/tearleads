@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { DATABASE_BUSY_RUN_LIMIT } from "@tearleads/client-sdk/sqlite";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
@@ -107,15 +107,16 @@ test("attemptPeerRosterSeed retries ordinary failures but preserves integrity fa
   expect(logged).toEqual([transient]);
 });
 
-// #3360: the demo loops gave up after ten failures of any kind, so a run of
-// refusals behind another tab's transaction ended the peer bootstrap.
-test("a roster seed refused as busy is retried in place, then reported as busy", async () => {
+async function runBusyRosterSeed(options?: {
+  readonly isCurrent?: (loads: number) => boolean;
+  readonly log?: (message: string) => void;
+  readonly logError?: (message: string, error: unknown) => void;
+}) {
   const fixture = fakeRosterSeedActions({ directoryAndGroups: null });
-  const logged: string[] = [];
-  const reported: unknown[] = [];
   let loads = 0;
-  await expect(
-    attemptPeerRosterSeed(
+  jest.useFakeTimers();
+  try {
+    const pending = attemptPeerRosterSeed(
       {
         ...fixture.actions,
         loadDirectoryAndGroups: async () => {
@@ -126,11 +127,28 @@ test("a roster seed refused as busy is retried in place, then reported as busy",
       "peer",
       "Peer 2",
       {
-        log: (message) => logged.push(message),
-        logError: (_message, error) => reported.push(error),
+        log: options?.log ?? (() => undefined),
+        logError: options?.logError ?? (() => undefined),
       },
-    ),
-  ).resolves.toBe("busy");
+      options?.isCurrent ? () => options.isCurrent?.(loads) ?? true : undefined,
+    );
+    await jest.advanceTimersByTimeAsync(DATABASE_BUSY_RUN_LIMIT * 100);
+    return { loads, outcome: await pending };
+  } finally {
+    jest.useRealTimers();
+  }
+}
+
+// #3360: the demo loops gave up after ten failures of any kind, so a run of
+// refusals behind another tab's transaction ended the peer bootstrap.
+test("a roster seed refused as busy is retried in place, then reported as busy", async () => {
+  const logged: string[] = [];
+  const reported: unknown[] = [];
+  const { loads, outcome } = await runBusyRosterSeed({
+    log: (message) => logged.push(message),
+    logError: (_message, error) => reported.push(error),
+  });
+  expect(outcome).toBe("busy");
   expect(loads).toBe(DATABASE_BUSY_RUN_LIMIT);
   expect(logged).toHaveLength(1);
   expect(reported).toEqual([]);
@@ -144,23 +162,10 @@ test("a busy refusal spends none of a demo loop's attempts", () => {
 });
 
 test("a roster seed stops retrying a busy refusal once its pane moves on", async () => {
-  const fixture = fakeRosterSeedActions({ directoryAndGroups: null });
-  let loads = 0;
-  await expect(
-    attemptPeerRosterSeed(
-      {
-        ...fixture.actions,
-        loadDirectoryAndGroups: async () => {
-          loads += 1;
-          throw new Error(DATABASE_TRANSACTION_BUSY_MESSAGE);
-        },
-      },
-      "peer",
-      "Peer 2",
-      { log: () => undefined, logError: () => undefined },
-      () => loads < 2,
-    ),
-  ).resolves.toBe("busy");
+  const { loads, outcome } = await runBusyRosterSeed({
+    isCurrent: (count) => count < 2,
+  });
+  expect(outcome).toBe("busy");
   expect(loads).toBe(2);
 });
 

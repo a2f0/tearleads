@@ -9,7 +9,10 @@ import {
 import type { SessionContext } from "../../client";
 import { DETECTION_LIMIT_MS } from "../../client/runtime/deviceDescriptorDetection";
 import { loginViaEngine } from "./engineAuthActions";
-import { recoverEngineWithSeedPhrase } from "./enginePairingAndDevices";
+import {
+  finishEngineDevicePairing,
+  recoverEngineWithSeedPhrase,
+} from "./enginePairingAndDevices";
 
 const cleanups: Array<() => void> = [];
 
@@ -45,12 +48,13 @@ const STALE_SESSION: SessionContext = {
 };
 
 describe("what the engine gets for a sign-in", () => {
-  test("is both root keys and what this install is", async () => {
-    const { engine, signIn, tearleads } = await install(undefined, {
+  test("opens the root identity once and passes its fingerprint and descriptor", async () => {
+    const { engine, methods, signIn, tearleads } = await install(undefined, {
       detectDeviceDescriptor: async () => ({ os: "iOS 19", platform: "ios" }),
     });
     expect(await signIn({ addDevice: true })).toBe(true);
     expect(tearleads.session.authToken).toBe("tok-1");
+    expect(methods().filter((m) => m === "openIdentity")).toHaveLength(1);
     expect(engine.signIns).toEqual([
       {
         addDevice: true,
@@ -58,33 +62,31 @@ describe("what the engine gets for a sign-in", () => {
         deviceDescriptor: { os: "iOS 19", platform: "ios" },
         installSession: true,
         operation: "login",
-        rootKeys: {
-          recoveryPublicKeyBase64: expect.any(String),
-          recoverySecretKeyBase64: expect.any(String),
-          signingPublicKeyBase64: expect.any(String),
-          signingSecretKeyBase64: expect.any(String),
-        },
         rootSigningKeyFingerprint: tearleads.identity.signingFingerprint ?? "",
+        useOpenRootIdentity: true,
       },
     ]);
   });
 
   test("adds no device and offers the trusted one if a session ended", async () => {
-    const { engine, tearleads } = await install();
+    const { engine, methods, tearleads } = await install();
     tearleads.session.setContext(STALE_SESSION);
     expect(await tearleads.session.renewExpired()).toBe(true);
     expect(tearleads.session.snapshot).toMatchObject({
       authToken: "tok-1",
       twoFactorDeviceToken: "trusted",
     });
+    expect(methods().filter((m) => m === "openIdentity")).toHaveLength(1);
     expect(engine.signIns).toMatchObject([
       {
         addDevice: false,
+        rootSigningKeyFingerprint: tearleads.identity.signingFingerprint ?? "",
         twoFactorDeviceToken: "trusted",
+        useOpenRootIdentity: true,
         userId: SIGN_IN_USER_ID,
       },
     ]);
-    expect(engine.signIns[0]).toHaveProperty("rootKeys");
+    expect(engine.signIns[0]).not.toHaveProperty("rootKeys");
   });
 
   for (const [os, sealed] of [
@@ -223,9 +225,9 @@ describe("a sign-in that the user leaves", () => {
     expect(tearleads.session.authToken).toBe("tok-2");
   });
 
-  test("does not keep the account from being recovered", async () => {
+  test("does not keep the account from being recovered and closes worker root keys", async () => {
     let leave = () => {};
-    const { engine, signIn, tearleads } = await install({
+    const { engine, methods, signIn, tearleads } = await install({
       onSignIn: () => {
         leave();
         return null;
@@ -237,6 +239,7 @@ describe("a sign-in that the user leaves", () => {
     if (!rootIdentity) throw new Error("expected imported rootIdentity");
     leave = () => tearleads.session.logout();
     expect(await signIn()).toBe(false);
+    expect(methods()).toContain("openIdentity");
 
     const outcome = await recoverEngineWithSeedPhrase(
       engine.client,
@@ -249,6 +252,57 @@ describe("a sign-in that the user leaves", () => {
     );
     expect(outcome.status).toBe("recovered");
     expect(tearleads.session.authToken).toBe("tok-recovered");
+    expect(methods()).toContain("closeIdentity");
+  });
+
+  test("recovery and pairing still succeed if closeIdentity rejects and respect logout while close is pending", async () => {
+    const closeGate = Promise.withResolvers<void>();
+    let mode: "reject" | "block" = "reject";
+    let logoutOnClose: (() => void) | null = null;
+    const { engine, methods, signIn, tearleads } = await install({
+      onCommand: async (method) => {
+        if (method !== "closeIdentity") return;
+        if (mode === "reject") throw new Error("close timed out");
+        logoutOnClose?.();
+        await closeGate.promise;
+      },
+    });
+    const seedPhrase = createIdentitySeedPhrase();
+    await tearleads.identity.importSeedPhrase(seedPhrase);
+    const rootIdentity = tearleads.identity.rootIdentity;
+    if (!rootIdentity) throw new Error("expected imported rootIdentity");
+    expect(await signIn()).toBe(true);
+
+    // 1. Rejection on closeIdentity must not roll back a committed recovery.
+    const recovered = await recoverEngineWithSeedPhrase(
+      engine.client,
+      tearleads,
+      SIGN_IN_API_BASE_URL,
+      { rootIdentity, seedPhrase },
+    );
+    expect(recovered.status).toBe("recovered");
+    expect(tearleads.session.authToken).toBe("tok-recovered");
+    expect(methods().filter((m) => m === "closeIdentity")).toHaveLength(1);
+
+    // 2. Logout while closeIdentity is pending must not be overwritten on pairing.
+    mode = "block";
+    logoutOnClose = () => tearleads.session.logout();
+    const pendingPair = finishEngineDevicePairing(
+      engine.client,
+      tearleads,
+      "pair-1",
+      rootIdentity.signingFingerprint,
+      undefined,
+      null,
+      SIGN_IN_API_BASE_URL,
+    );
+    closeGate.resolve();
+    const paired = await pendingPair;
+    expect(paired.status).toBe("paired");
+    expect(tearleads.session.isAuthenticated).toBe(false);
+    expect(tearleads.session.authToken).toBeNull();
+    // Tracker was unknown after the rejected close, so pairing retried closeIdentity.
+    expect(methods().filter((m) => m === "closeIdentity")).toHaveLength(2);
   });
 
   test("lets a recovery queued behind a left sign-in restart sync first", async () => {

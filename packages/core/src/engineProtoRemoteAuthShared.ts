@@ -68,7 +68,7 @@ export function decodeSigningKeyPair(
   };
 }
 
-export function encodeRemoteRootKeys(
+function encodeRemoteRootKeys(
   keys: EngineRemoteRootKeysInput,
   secrets: Uint8Array[],
 ): MessageInitShape<typeof RemoteRootKeysSchema> {

@@ -95,6 +95,8 @@ type AsyncRemoteWorkflowCommand = Extract<
   AsyncProjectionAndRemoteCommand,
   {
     readonly method:
+      | "openIdentity"
+      | "closeIdentity"
       | "remoteContainerMutation"
       | "remoteAuthWorkflow"
       | "remoteOrgWorkflow"
@@ -114,6 +116,14 @@ async function dispatchAsyncRemoteWorkflowCommand(
     status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
   ) => sync.applyStatus(status);
   switch (command.method) {
+    case "openIdentity":
+      return {
+        kind: "identityOpened",
+        result: await engine.openIdentity(command.keyPairs),
+      };
+    case "closeIdentity":
+      await engine.closeIdentity();
+      return { kind: "identityClosed" };
     case "remoteContainerMutation": {
       const status = await engine.remoteContainerMutation(command.input);
       applyIfOpen(status);
@@ -206,6 +216,8 @@ async function dispatchAsyncProjectionAndRemoteCommand(
   sync: EngineDispatchSync,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
+    case "openIdentity":
+    case "closeIdentity":
     case "remoteContainerMutation":
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":

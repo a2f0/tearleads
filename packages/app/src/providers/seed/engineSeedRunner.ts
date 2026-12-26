@@ -15,7 +15,7 @@ import { type BrowserSeedOutcome, plural } from "./browserSeedOutcome";
 import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
 import type { SeedRunTraceEmitter } from "./seedRunTrace";
 
-export function encodeSecretBytesZeroizingCopy(secret: Uint8Array): string {
+function encodeSecretBytesZeroizingCopy(secret: Uint8Array): string {
   const copy = secret.slice();
   try {
     return bytesToBase64(copy);

@@ -125,6 +125,8 @@ type RemoteWorkflowCommand = Extract<
   ProjectionAndRemoteCommand,
   {
     readonly method:
+      | "openIdentity"
+      | "closeIdentity"
       | "remoteContainerMutation"
       | "remoteAuthWorkflow"
       | "remoteOrgWorkflow"
@@ -141,6 +143,14 @@ function dispatchRemoteWorkflowCommand(
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): WorkflowDispatchResult {
   switch (request.method) {
+    case "openIdentity":
+      return {
+        kind: "identityOpened",
+        result: engine.openIdentity(request.keyPairs),
+      };
+    case "closeIdentity":
+      engine.closeIdentity();
+      return { kind: "identityClosed" };
     case "remoteContainerMutation": {
       const status = engine.remoteContainerMutation(request.input);
       syncRunner?.applyStatus(status);
@@ -232,6 +242,8 @@ function dispatchProjectionAndRemoteCommand(
   syncRunner?: CoLocatedRustSyncEffectRunner,
 ): WorkflowDispatchResult {
   switch (request.method) {
+    case "openIdentity":
+    case "closeIdentity":
     case "remoteContainerMutation":
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":

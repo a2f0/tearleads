@@ -216,13 +216,21 @@ impl ScheduledLane {
 }
 
 /// Deterministic coordinator lane scheduler wrapping `select_coordinator_lane`.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct SyncLaneScheduler {
     pub(super) lanes: StringMap<ScheduledLane>,
     next_registration_index: u64,
     pub(super) next_run_order: u64,
     pub(super) next_token: u64,
     pub(super) disposed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::sync) backoff_bounds: (u64, u64),
+}
+
+impl Default for SyncLaneScheduler {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SyncLaneScheduler {
@@ -235,6 +243,8 @@ impl SyncLaneScheduler {
             next_run_order: FIRST_RUN_ORDER,
             next_token: 1,
             disposed: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            backoff_bounds: (DEFAULT_LANE_BACKOFF_MS, MAX_LANE_BACKOFF_MS),
         }
     }
 
@@ -417,6 +427,7 @@ impl SyncLaneScheduler {
     /// Returns whether the failure counts. It does not if the lane was woken after the run
     /// had asked: then the lane asks again at once.
     pub fn settle_failure(&mut self, key: &str, token: u64, now_ms: u64, requeue: bool) -> bool {
+        let (base_ms, max_ms) = self.backoff_bounds();
         let Some(lane) = self.lanes.get_mut(key) else {
             return true;
         };
@@ -428,9 +439,7 @@ impl SyncLaneScheduler {
         }
         let shift = lane.consecutive_failures.min(6);
         lane.consecutive_failures = lane.consecutive_failures.saturating_add(1);
-        let delay = DEFAULT_LANE_BACKOFF_MS
-            .saturating_mul(1_u64 << shift)
-            .min(MAX_LANE_BACKOFF_MS);
+        let delay = base_ms.saturating_mul(1_u64 << shift).min(max_ms);
         let backoff_token = self.next_token;
         self.next_token = self.next_token.saturating_add(1);
         lane.run = transition_sync_lane_run(

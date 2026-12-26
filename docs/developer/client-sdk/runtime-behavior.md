@@ -67,29 +67,34 @@ has ended.
 
 Removing a device gives its user a new key, but the groups the user belongs to
 stay wrapped to the old one, which the removed device still holds, until an
-administrator's install rotates them. A host calls
-[`bindEngineKeyRotation`](../../../packages/client-sdk/src/engine-workflows/auth/engineKeyRotation.ts)
-once per engine to have this done for the personal organization. The app mounts
-it in `CryptoSessionProvider`, and the
-[scenarios](../../../packages/bob-and-alice/) mount the same binding.
+administrator's install rotates them. Removing another device through
+`removeDevice` rotates the user's personal organization in the same workflow. If
+only the rotation fails or stalls, the removal stands (`personalOrgRotated:
+false`) and the engine
+[retries it](../../../packages/core/crates/tearleads-engine-wasm/src/personal_org_rotation_retry.rs)
+while the session lasts, with growing intervals from 5 seconds up to 30 minutes
+and immediately when the network returns or the user asks to sync. A host has
+nothing to mount for the personal organization.
 
-It looks for stale groups on every acknowledged connection, and after a removal
-on this install that failed or whose rotation failed. A check reads local state
-first. It sends nothing when this install knows of no new key, or when this host
-has already checked the groups against the newest one. Otherwise the engine
-reads the groups again and rotates those that are still wrapped to an old key.
+On startup, reload, session install/renewal, or acknowledged reconnect, the
+engine reads local SQLite state first once background sync is quiet (waiting at
+most 10 seconds). It sends nothing when this install knows of no new key, or
+when this runtime has already checked the groups against the newest one.
+Otherwise the engine reads the groups again and rotates those that are still
+wrapped to an old key.
 
 The answer to a removal can get lost, or the app can close before it arrives.
 The engine therefore stores a marker with the new key's number before it sends
 the request; everything else is stored once the answer is there. While a marker
-is stored, a check runs although no new key is known. The engine then reads the
-user's own devices again:
+is stored, the engine follows up even without a restart (starting after 2
+seconds, then doubling from 10 seconds up to 30 minutes) and although no new key
+is known yet, reading the user's own devices again:
 
 - The server took the removal: the install gets its new key and rotates.
 - The server did not: the marker is dropped two minutes after the request, when
-  it can no longer arrive. Until then the check counts as failed and stays due.
+  it can no longer arrive. Until then the check retries with backoff.
 - This install was itself removed meanwhile: its keys and the marker go.
-- The devices cannot be read: the marker stays, and the check stays due.
+- The devices cannot be read: the marker stays, and the check retries with backoff.
 
 An install knows of a new key if it removed the device itself, or if it has
 signed in since. The answer to a sign-in names the newest state of the user's
@@ -99,14 +104,16 @@ includes the sign-in that the engine does by itself when a session expires, so a
 install that stays open hears of the key within 24 hours. A sign-in stands even
 if this read fails, and the next one looks again.
 
-A check waits until sync is quiet, for at most 10 seconds, and checks are at
-least 30 seconds apart. A failed one stays due; its retries start at 30 seconds
-and grow to 30 minutes. What a check costs is in the
+What a check costs is in the
 [request budgets](../../sync/request-budgets.md#checks-for-stale-keys).
 
 ### Shared organizations
 
-The same binding follows every shared organization that the user has not paused.
+A host calls
+[`bindEngineKeyRotation`](../../../packages/client-sdk/src/engine-workflows/auth/engineKeyRotation.ts)
+once per engine (mounted in `CryptoSessionProvider` and the
+[scenarios](../../../packages/bob-and-alice/)) to follow every shared
+organization that the user has not paused.
 It asks the engine when the install connects, when an organization changed, after
 a removal on this install, and every 10 minutes. Asking costs no request: the
 engine decides from local state whether a look is due

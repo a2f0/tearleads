@@ -24,6 +24,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import {
+  createMockIdentityOpenedResult,
   createTestTearleads,
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
@@ -54,6 +55,9 @@ test("registerViaEngine drops late response and skips binding when identity chan
   const client = createEngineClient({
     async close() {},
     async execute(command) {
+      if (command.method === "openIdentity") {
+        return createMockIdentityOpenedResult(command.keyPairs);
+      }
       if (command.method === "setIdentityAccountBinding") {
         bindingWrites += 1;
         return { kind: "closed" };

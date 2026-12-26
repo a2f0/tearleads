@@ -3,14 +3,17 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CheckIdentityResponse, CreateIdentityResponse, DeriveIdentityResponse } from "./identity_pb";
-import { CheckIdentityRequestSchema, CheckIdentityResponseSchema, CreateIdentityRequestSchema, CreateIdentityResponseSchema, DeriveIdentityRequestSchema, DeriveIdentityResponseSchema } from "./identity_pb";
+import type { CheckIdentityResponse, CloseIdentityResponse, CreateIdentityResponse, DeriveIdentityResponse, OpenIdentityResponse } from "./identity_pb";
+import { CheckIdentityRequestSchema, CheckIdentityResponseSchema, CloseIdentityRequestSchema, CloseIdentityResponseSchema, CreateIdentityRequestSchema, CreateIdentityResponseSchema, DeriveIdentityRequestSchema, DeriveIdentityResponseSchema, OpenIdentityRequestSchema, OpenIdentityResponseSchema } from "./identity_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
 /**
- * The keys of an identity, before any database is open. No call reads or writes
- * local data, needs a session, or sends a request.
+ * Identity key work in the engine. The first three calls run without an open
+ * database, session, or network request; `OpenIdentity` and `CloseIdentity`
+ * manage the root key pairs held in memory by an open engine instance so
+ * `login` and `register` name the open identity by fingerprint instead of
+ * carrying root secret keys across the worker boundary.
  *
  * @generated from service tearleads.engine.v1.EngineIdentityService
  */
@@ -18,6 +21,8 @@ export interface EngineIdentityServiceClient {
   readonly createIdentity: (request?: MessageInitShape<typeof CreateIdentityRequestSchema>) => CreateIdentityResponse;
   readonly deriveIdentity: (request?: MessageInitShape<typeof DeriveIdentityRequestSchema>) => DeriveIdentityResponse;
   readonly checkIdentity: (request?: MessageInitShape<typeof CheckIdentityRequestSchema>) => CheckIdentityResponse;
+  readonly openIdentity: (request?: MessageInitShape<typeof OpenIdentityRequestSchema>) => OpenIdentityResponse;
+  readonly closeIdentity: (request?: MessageInitShape<typeof CloseIdentityRequestSchema>) => CloseIdentityResponse;
 }
 
 export function createEngineIdentityServiceClient(transport: CoreWasmTransport): EngineIdentityServiceClient {
@@ -31,12 +36,21 @@ export function createEngineIdentityServiceClient(transport: CoreWasmTransport):
     checkIdentity(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineIdentityService/CheckIdentity", CheckIdentityRequestSchema, CheckIdentityResponseSchema, request);
     },
+    openIdentity(request) {
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineIdentityService/OpenIdentity", OpenIdentityRequestSchema, OpenIdentityResponseSchema, request);
+    },
+    closeIdentity(request) {
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineIdentityService/CloseIdentity", CloseIdentityRequestSchema, CloseIdentityResponseSchema, request);
+    },
   };
 }
 
 /**
- * The keys of an identity, before any database is open. No call reads or writes
- * local data, needs a session, or sends a request.
+ * Identity key work in the engine. The first three calls run without an open
+ * database, session, or network request; `OpenIdentity` and `CloseIdentity`
+ * manage the root key pairs held in memory by an open engine instance so
+ * `login` and `register` name the open identity by fingerprint instead of
+ * carrying root secret keys across the worker boundary.
  *
  * @generated from service tearleads.engine.v1.EngineIdentityService
  */
@@ -44,6 +58,8 @@ export interface AsyncEngineIdentityServiceClient {
   readonly createIdentity: (request?: MessageInitShape<typeof CreateIdentityRequestSchema>) => Promise<CreateIdentityResponse>;
   readonly deriveIdentity: (request?: MessageInitShape<typeof DeriveIdentityRequestSchema>) => Promise<DeriveIdentityResponse>;
   readonly checkIdentity: (request?: MessageInitShape<typeof CheckIdentityRequestSchema>) => Promise<CheckIdentityResponse>;
+  readonly openIdentity: (request?: MessageInitShape<typeof OpenIdentityRequestSchema>) => Promise<OpenIdentityResponse>;
+  readonly closeIdentity: (request?: MessageInitShape<typeof CloseIdentityRequestSchema>) => Promise<CloseIdentityResponse>;
 }
 
 export function createAsyncEngineIdentityServiceClient(transport: CoreAsyncTransport): AsyncEngineIdentityServiceClient {
@@ -56,6 +72,12 @@ export function createAsyncEngineIdentityServiceClient(transport: CoreAsyncTrans
     },
     checkIdentity(request) {
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineIdentityService/CheckIdentity", CheckIdentityRequestSchema, CheckIdentityResponseSchema, request);
+    },
+    openIdentity(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineIdentityService/OpenIdentity", OpenIdentityRequestSchema, OpenIdentityResponseSchema, request);
+    },
+    closeIdentity(request) {
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineIdentityService/CloseIdentity", CloseIdentityRequestSchema, CloseIdentityResponseSchema, request);
     },
   };
 }

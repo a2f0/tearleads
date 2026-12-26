@@ -62,6 +62,7 @@ const RULES = new Map<string, CoLocatedRustRawRpcRule>([
     "DeriveIdentity",
     "CheckIdentity",
   ]),
+  ...ruled(IDENTITY_SERVICE, FORWARD, ["OpenIdentity", "CloseIdentity"]),
   ...ruled(SYNC_SERVICE, FORWARD, [
     "GetSyncStatus",
     "SyncRequestDocumentSync",
