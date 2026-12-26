@@ -200,3 +200,71 @@ test("a failed discard preserves the confirmation dialog and recovers cleanly un
   await waitFor(() => expect(view.queryByRole("dialog")).toBeNull());
   expect(view.queryByText("Temporary disk busy")).toBeNull();
 });
+
+test.each([{ mode: "resolve" as const }, { mode: "reject" as const }])(
+  "changing organization scope guards notice dismissal UI while keeping recovery notifications ($mode)",
+  async ({ mode }) => {
+    const deferred = Promise.withResolvers<boolean>();
+    let changed = 0;
+    const sharedNotice = {
+      createdAt: "2026-07-17T12:00:00.000Z",
+      id: "notice-shared-id",
+      kind: "container_move_reverted" as const,
+      message: "",
+      objectId: "folder-1",
+      organizationId: "org",
+      refusalCode: "destination_deleted" as const,
+    };
+    const orgTwoNotice = {
+      ...sharedNotice,
+      organizationId: "org-2",
+    };
+    const documentQueries = {
+      dismissLocalSyncNotice: async () => deferred.promise,
+      listLocalSyncNotices: async (input: {
+        currentOrganizationId: string | null;
+      }) =>
+        input.currentOrganizationId === "org-2"
+          ? [orgTwoNotice]
+          : [sharedNotice],
+      listRecoveryFolderMoveIds: async () => [],
+      listRecoveryFolders: async () => [],
+    } as unknown as ContainerDocumentQueries;
+    const baseProps = {
+      containerNodes: [],
+      documentListRevision: 0,
+      documentQueries,
+      onContainerContextMenu: () => {},
+      onRecoveryChanged: () => {
+        changed += 1;
+      },
+      setSelectedId: () => {},
+    };
+
+    const view = render(
+      <ExplorerRecoveryFolders {...baseProps} currentOrganizationId="org" />,
+    );
+    fireEvent.click(await view.findByRole("button", { name: "Dismiss" }));
+
+    view.rerender(
+      <ExplorerRecoveryFolders {...baseProps} currentOrganizationId="org-2" />,
+    );
+    await view.findByText("Folder move reverted");
+
+    await act(async () => {
+      if (mode === "reject") {
+        deferred.reject(new Error("Stale org-1 notice error"));
+        await deferred.promise.catch(() => undefined);
+      } else {
+        deferred.resolve(true);
+        await deferred.promise;
+      }
+    });
+
+    // Neither a stale error nor a stale removal may disturb org-2's notice,
+    // while a committed dismissal still notifies recovery summary listeners.
+    expect(view.queryByText("Stale org-1 notice error")).toBeNull();
+    expect(view.getByText("Folder move reverted")).toBeTruthy();
+    expect(changed).toBe(mode === "resolve" ? 1 : 0);
+  },
+);
