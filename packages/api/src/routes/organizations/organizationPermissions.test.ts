@@ -6,7 +6,10 @@ import {
   createOrganizationWithMember,
   putRosterProfile,
 } from "../../../test/helpers/organizationRosterProfile";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
+import {
+  postOrganizationGroup,
+  putOrganizationProfile,
+} from "../../../test/helpers/organizations/groupRouteFixtures";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 
@@ -41,23 +44,15 @@ test("org manager routes allow organization members to read but reserve mutation
     [actor.userId, member.userId].sort(),
   );
 
-  const createResponse = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${member.token}`,
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor: member,
-          groupId: crypto.randomUUID(),
-          name: "Operators",
-        }),
-      ),
-    },
-  );
+  const createResponse = await postOrganizationGroup({
+    actor: member,
+    body: await createGroupRequest({
+      actor: member,
+      groupId: crypto.randomUUID(),
+      name: "Operators",
+    }),
+    organizationId,
+  });
 
   expect(createResponse.status).toBe(403);
 
@@ -77,16 +72,10 @@ test("org manager routes allow organization members to read but reserve mutation
   });
   expect(otherRosterResponse.status).toBe(403);
 
-  const organizationProfileResponse = await routeApp.request(
-    `/organizations/${organizationId}/profile`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${member.token}`,
-      },
-      body: JSON.stringify({ profileDocumentId: null }),
-    },
-  );
+  const organizationProfileResponse = await putOrganizationProfile({
+    actor: member,
+    organizationId,
+    profileDocumentId: null,
+  });
   expect(organizationProfileResponse.status).toBe(403);
 });

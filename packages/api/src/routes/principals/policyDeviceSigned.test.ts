@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizations, users } from "@tearleads/api-shared/schema";
 import {
   computePrincipalStateHash,
   deviceSignerName,
@@ -9,44 +8,24 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
+import type { TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { groupPolicyPayload } from "../../../test/helpers/groupPolicyPayload";
-import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principalMemberEnvelopes";
+import { postOrganizationGroup } from "../../../test/helpers/organizations/groupRouteFixtures";
 import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  type DirectorySignerSpec,
+  loadDefaultOrganization,
+  signDirectoryPolicySuccessor,
+  submitPolicyCommitRequest,
+} from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { registeredUser } from "../../../test/helpers/registerUser";
 import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { routeApp } from "../../routeApp";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../workflows/organizations/organizationGroupDirectoryValidation";
 import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/getCurrentPrincipalPolicy";
 
-interface SignerSpec {
-  readonly signerDeviceId: string;
-  readonly signerFingerprint: string;
-  readonly signingPrivateKey: Uint8Array;
-}
-
-type TestActor = ReturnType<typeof createTestUser>;
-
-async function defaultOrganization(userId: string) {
-  const [row] = await db
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      memberGroupId: organizations.memberGroupId,
-      organizationId: organizations.id,
-    })
-    .from(users)
-    .innerJoin(organizations, eq(organizations.id, users.defaultOrganizationId))
-    .where(eq(users.id, userId))
-    .limit(1);
-  invariant(row, "expected default organization");
-  return row;
-}
-
-async function enrollSecondDevice(user: TestActor) {
+async function enrollSecondDevice(user: TestUser) {
   const device = generateUserDeviceKeys();
   const { stateHash } = await commitDeviceChange(user, {
     add: device,
@@ -62,7 +41,10 @@ async function enrollSecondDevice(user: TestActor) {
   };
 }
 
-function rootSigner(actor: TestActor, signerDeviceId = "root"): SignerSpec {
+function rootSigner(
+  actor: TestUser,
+  signerDeviceId = "root",
+): DirectorySignerSpec {
   return {
     signerDeviceId,
     signerFingerprint: actor.fingerprint,
@@ -70,60 +52,11 @@ function rootSigner(actor: TestActor, signerDeviceId = "root"): SignerSpec {
   };
 }
 
-async function signDirectoryPolicy(input: {
-  actor: TestActor;
-  groupHeads: Awaited<
-    ReturnType<typeof loadAuthoritativeOrganizationGroupHeads>
-  >;
-  org: Awaited<ReturnType<typeof defaultOrganization>>;
-  signedAt: string;
-  signer: SignerSpec;
-}) {
-  const orgState = await getCurrentPrincipalState(
-    "organization",
-    input.org.organizationId,
-    db,
-  );
-  invariant(orgState, "expected org state");
-  const orgBundle = await getPrincipalPolicyForStateWithExecutor(db, orgState);
-  const orgKem = generateKemSeedAndKeyPair();
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: orgKem.secretKey,
-      projection: orgBundle.currentProjection,
-    });
-  return signPrincipalStateBundle({
-    principalType: "organization",
-    principalId: input.org.organizationId,
-    version: orgState.version + 1,
-    prevStateHash: orgState.stateHash,
-    keyEpoch: orgState.keyEpoch + 1,
-    encapsulationPublicKey: bytesToBase64(orgKem.publicKey),
-    keyFingerprint: await toFingerprint(orgKem.publicKey),
-    members: stateMembers,
-    projection: orgBundle.currentProjection,
-    grants: [],
-    externalAuthority: null,
-    payloadCiphertext: Buffer.from(
-      JSON.stringify({
-        adminGroupId: input.org.adminGroupId,
-        groupHeads: input.groupHeads,
-        memberGroupId: input.org.memberGroupId,
-        organizationId: input.org.organizationId,
-        version: 2,
-      }),
-    ).toString("base64"),
-    signedAt: input.signedAt,
-    signerDeviceId: input.signer.signerDeviceId,
-    signerUserId: input.actor.userId,
-    signerUserKeyFingerprint: input.signer.signerFingerprint,
-    signingPrivateKey: input.signer.signingPrivateKey,
-    memberEnvelopes,
-  });
-}
-
-async function createEmptyCustomGroup(actor: TestActor, signer: SignerSpec) {
-  const org = await defaultOrganization(actor.userId);
+async function createEmptyCustomGroup(
+  actor: TestUser,
+  signer: DirectorySignerSpec,
+) {
+  const org = await loadDefaultOrganization(actor.userId);
   const admin = await getCurrentPrincipalState("group", org.adminGroupId, db);
   invariant(admin, "expected admin state");
   const groupId = crypto.randomUUID();
@@ -155,7 +88,9 @@ async function createEmptyCustomGroup(actor: TestActor, signer: SignerSpec) {
       org.organizationId,
     ),
     signedAt,
-    signerDeviceId: signer.signerDeviceId,
+    ...(signer.signerDeviceId !== undefined
+      ? { signerDeviceId: signer.signerDeviceId }
+      : {}),
     signerUserId: actor.userId,
     signerUserKeyFingerprint: signer.signerFingerprint,
     signingPrivateKey: signer.signingPrivateKey,
@@ -165,7 +100,7 @@ async function createEmptyCustomGroup(actor: TestActor, signer: SignerSpec) {
     executor: db,
     organizationId: org.organizationId,
   });
-  const organizationPolicy = await signDirectoryPolicy({
+  const { organizationPolicy } = await signDirectoryPolicySuccessor({
     actor,
     groupHeads: [
       ...currentHeads,
@@ -178,31 +113,27 @@ async function createEmptyCustomGroup(actor: TestActor, signer: SignerSpec) {
         keyFingerprint: initialGroupPolicy.state.keyFingerprint,
       },
     ],
-    org,
+    organization: org,
     signedAt,
     signer,
   });
-  const res = await routeApp.fetch(
-    new Request(`http://localhost/organizations/${org.organizationId}/groups`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${actor.token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ groupId, initialGroupPolicy, organizationPolicy }),
-    }),
-  );
+  const res = await postOrganizationGroup({
+    actor,
+    body: { groupId, initialGroupPolicy, organizationPolicy },
+    organizationId: org.organizationId,
+    raw: true,
+  });
   expect(res.status).toBe(200);
   return { groupId, org };
 }
 
 async function buildSignedCompoundCommit(input: {
-  actor: TestActor;
+  actor: TestUser;
   groupId: string;
   signedAt: string;
-  signer: SignerSpec;
+  signer: DirectorySignerSpec;
 }) {
-  const org = await defaultOrganization(input.actor.userId);
+  const org = await loadDefaultOrganization(input.actor.userId);
   const admin = await getCurrentPrincipalState("group", org.adminGroupId, db);
   const groupState = await getCurrentPrincipalState("group", input.groupId, db);
   invariant(admin && groupState, "expected admin and group states");
@@ -231,7 +162,9 @@ async function buildSignedCompoundCommit(input: {
     },
     payloadCiphertext: groupBundle.currentPayload.ciphertext,
     signedAt: input.signedAt,
-    signerDeviceId: input.signer.signerDeviceId,
+    ...(input.signer.signerDeviceId !== undefined
+      ? { signerDeviceId: input.signer.signerDeviceId }
+      : {}),
     signerUserId: input.actor.userId,
     signerUserKeyFingerprint: input.signer.signerFingerprint,
     signingPrivateKey: input.signer.signingPrivateKey,
@@ -249,45 +182,29 @@ async function buildSignedCompoundCommit(input: {
     executor: db,
     organizationId: org.organizationId,
   });
-  const organizationPolicy = await signDirectoryPolicy({
+  const { organizationPolicy } = await signDirectoryPolicySuccessor({
     actor: input.actor,
     groupHeads: currentHeads.map((head) =>
       head.principalId === nextHead.principalId ? nextHead : head,
     ),
-    org,
+    organization: org,
     signedAt: input.signedAt,
     signer: input.signer,
   });
   return { org, body: { groupPolicy, organizationPolicy } };
 }
 
-function submitPolicyCommit(
-  token: string,
-  orgId: string,
-  groupId: string,
-  body: Record<string, unknown>,
-) {
-  return routeApp.fetch(
-    new Request(
-      `http://localhost/organizations/${orgId}/groups/${groupId}/policy-commit`,
-      {
-        method: "PUT",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(body),
-      },
-    ),
-  );
-}
-
 test("active device commits policy, removed device is refused on new states while replay and history remain valid", async () => {
-  const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
+  const actor = await registeredUser();
   const secondary = await enrollSecondDevice(actor);
   const { groupId, org } = await createEmptyCustomGroup(actor, secondary);
+  const commit = (body: Record<string, unknown>) =>
+    submitPolicyCommitRequest({
+      token: actor.token,
+      organizationId: org.organizationId,
+      groupId,
+      body,
+    });
 
   const first = await buildSignedCompoundCommit({
     actor,
@@ -295,16 +212,7 @@ test("active device commits policy, removed device is refused on new states whil
     signedAt: "2026-09-01T12:00:00.000Z",
     signer: secondary,
   });
-  expect(
-    (
-      await submitPolicyCommit(
-        actor.token,
-        org.organizationId,
-        groupId,
-        first.body,
-      )
-    ).status,
-  ).toBe(200);
+  expect((await commit(first.body)).status).toBe(200);
 
   await commitDeviceChange(actor, {
     removeDeviceId: secondary.device.deviceId,
@@ -312,16 +220,7 @@ test("active device commits policy, removed device is refused on new states whil
   });
 
   // Exact replay of the state committed before removal stays idempotent.
-  expect(
-    (
-      await submitPolicyCommit(
-        actor.token,
-        org.organizationId,
-        groupId,
-        first.body,
-      )
-    ).status,
-  ).toBe(200);
+  expect((await commit(first.body)).status).toBe(200);
 
   // A new successor signed by the removed device is rejected with 403.
   const afterRemoval = await buildSignedCompoundCommit({
@@ -330,16 +229,7 @@ test("active device commits policy, removed device is refused on new states whil
     signedAt: "2026-09-03T12:00:00.000Z",
     signer: secondary,
   });
-  expect(
-    (
-      await submitPolicyCommit(
-        actor.token,
-        org.organizationId,
-        groupId,
-        afterRemoval.body,
-      )
-    ).status,
-  ).toBe(403);
+  expect((await commit(afterRemoval.body)).status).toBe(403);
 
   // Root successor building on the removed device's historical state succeeds.
   const rootNext = await buildSignedCompoundCommit({
@@ -348,27 +238,23 @@ test("active device commits policy, removed device is refused on new states whil
     signedAt: "2026-09-04T12:00:00.000Z",
     signer: rootSigner(actor),
   });
-  expect(
-    (
-      await submitPolicyCommit(
-        actor.token,
-        org.organizationId,
-        groupId,
-        rootNext.body,
-      )
-    ).status,
-  ).toBe(200);
+  expect((await commit(rootNext.body)).status).toBe(200);
 });
 
 test("root key cannot claim a device signer name and device key cannot claim root", async () => {
-  const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
+  const actor = await registeredUser();
   const secondary = await enrollSecondDevice(actor);
   const { groupId, org } = await createEmptyCustomGroup(
     actor,
     rootSigner(actor),
   );
+  const commit = (body: Record<string, unknown>) =>
+    submitPolicyCommitRequest({
+      token: actor.token,
+      organizationId: org.organizationId,
+      groupId,
+      body,
+    });
 
   const rootSpoof = await buildSignedCompoundCommit({
     actor,
@@ -376,16 +262,7 @@ test("root key cannot claim a device signer name and device key cannot claim roo
     signedAt: "2026-09-05T12:00:00.000Z",
     signer: rootSigner(actor, secondary.signerDeviceId),
   });
-  expect(
-    (
-      await submitPolicyCommit(
-        actor.token,
-        org.organizationId,
-        groupId,
-        rootSpoof.body,
-      )
-    ).status,
-  ).toBe(403);
+  expect((await commit(rootSpoof.body)).status).toBe(403);
 
   const deviceSpoof = await buildSignedCompoundCommit({
     actor,
@@ -393,14 +270,5 @@ test("root key cannot claim a device signer name and device key cannot claim roo
     signedAt: "2026-09-05T12:01:00.000Z",
     signer: { ...secondary, signerDeviceId: "root" },
   });
-  expect(
-    (
-      await submitPolicyCommit(
-        actor.token,
-        org.organizationId,
-        groupId,
-        deviceSpoof.body,
-      )
-    ).status,
-  ).toBe(403);
+  expect((await commit(deviceSpoof.body)).status).toBe(403);
 });

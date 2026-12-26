@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
 import { computePrincipalStatePayloadCiphertextHash } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
@@ -13,12 +12,8 @@ import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import {
-  signPrincipalStateBundle,
-  storePrincipalState,
-} from "../../../test/helpers/principalState";
+import { advanceStoredOrganizationPolicy } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../access/write/principalMemberEnvelopes";
 import { routeApp } from "../../routeApp";
 
 test("container projections serve policy successors over cited manifests and recover cold without them", async () => {
@@ -36,30 +31,12 @@ test("container projections serve policy successors over cited manifests and rec
   );
   let previous = organization.currentState;
   const advance = async () => {
-    const successor = await signPrincipalStateBundle({
-      ...previous,
-      version: previous.version + 1,
-      prevStateHash: previous.stateHash,
-      payloadCiphertext: organization.currentPayload.ciphertext,
-      members: organization.currentProjection.map(({ userId }) => ({ userId })),
-      projection: organization.currentProjection,
-      grants: organization.currentGrants,
-      memberEnvelopes: organization.currentMemberEnvelopes.envelopes,
+    previous = await advanceStoredOrganizationPolicy({
+      organization,
+      organizationId,
+      previous,
       signingPrivateKey: owner.signing.signingPrivateKey,
     });
-    const stored = await storePrincipalState(successor, db);
-    await db.transaction((tx) =>
-      replaceCurrentPrincipalMemberEnvelopesInTransaction(
-        {
-          principalType: "organization",
-          principalId: organizationId,
-          stateHash: stored.stateHash,
-          envelopes: organization.currentMemberEnvelopes.envelopes,
-        },
-        tx,
-      ),
-    );
-    previous = { ...previous, ...successor.state, stateHash: stored.stateHash };
   };
   for (let index = 0; index < 32; index++) await advance();
   const samples: { bytes: number; hinted: boolean; omitted: number }[] = [];

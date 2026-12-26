@@ -3,43 +3,43 @@ import { db } from "@tearleads/api-shared/postgres";
 import { groups } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { getDefaultOrganizationId } from "../../../test/helpers/principalPolicy";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { postOrganizationGroup } from "../../../test/helpers/organizations/groupRouteFixtures";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
-import { routeApp } from "../../routeApp";
 
-test("group creation rejects plaintext listing names", async () => {
+async function prepareGroupCreate(name: string) {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const groupId = crypto.randomUUID();
-  const request = await createGroupRequest({
-    actor,
-    groupId,
-    name: "Operators",
-  });
-  const response = await routeApp.request(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify({ ...request, name: "Executives" }),
-    },
-  );
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({
-    error: "Invalid request",
-  });
+  const request = await createGroupRequest({ actor, groupId, name });
+  return { actor, groupId, organizationId, request };
+}
+
+async function expectGroupRejected(
+  groupId: string,
+  response: Response,
+  expectedStatus: number,
+  expectedError: string,
+) {
+  expect(response.status).toBe(expectedStatus);
+  expect(await response.json()).toEqual({ error: expectedError });
   expect(await getCurrentPrincipalState("group", groupId, db)).toBeNull();
   expect(await db.select().from(groups).where(eq(groups.id, groupId))).toEqual(
     [],
   );
+}
+
+test("group creation rejects plaintext listing names", async () => {
+  const { actor, groupId, organizationId, request } =
+    await prepareGroupCreate("Operators");
+  const response = await postOrganizationGroup({
+    actor,
+    body: { ...request, name: "Executives" },
+    organizationId,
+    raw: true,
+  });
+  await expectGroupRejected(groupId, response, 400, "Invalid request");
 });
 
 test.each([
@@ -71,16 +71,8 @@ test.each([
 ])(
   "group creation binds the signed organization successor to the route %s",
   async (mismatch, expectedStatus, expectedError) => {
-    const actor = createTestUser();
-    await registerUser(actor);
-    await authenticate(actor);
-    const organizationId = await getDefaultOrganizationId(actor.userId);
-    const groupId = crypto.randomUUID();
-    const request = await createGroupRequest({
-      actor,
-      groupId,
-      name: "Mismatched successor",
-    });
+    const { actor, groupId, organizationId, request } =
+      await prepareGroupCreate("Mismatched successor");
     const differentId = crypto.randomUUID();
     let body = request;
     if (mismatch === "organization id") {
@@ -147,26 +139,12 @@ test.each([
       };
     }
 
-    const response = await routeApp.request(
-      `/organizations/${organizationId}/groups`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${actor.token}`,
-        },
-        body: JSON.stringify(body),
-      },
-    );
-
-    expect(response.status).toBe(expectedStatus);
-    expect(await response.json()).toEqual({ error: expectedError });
-    expect(
-      await db
-        .select({ groupId: groups.id })
-        .from(groups)
-        .where(eq(groups.id, groupId)),
-    ).toEqual([]);
-    expect(await getCurrentPrincipalState("group", groupId, db)).toBeNull();
+    const response = await postOrganizationGroup({
+      actor,
+      body,
+      organizationId,
+      raw: true,
+    });
+    await expectGroupRejected(groupId, response, expectedStatus, expectedError);
   },
 );

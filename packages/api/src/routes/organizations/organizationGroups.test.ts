@@ -1,14 +1,8 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  groups as groupsTable,
-  organizations,
-} from "@tearleads/api-shared/schema";
+import { groups as groupsTable } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import {
-  isCreateOrganizationGroupResponse,
-  isDeleteOrganizationGroupResponse,
-} from "@tearleads/validators/response";
+import { isDeleteOrganizationGroupResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
@@ -17,40 +11,25 @@ import {
   deleteGroupRequest,
 } from "../../../test/helpers/organizationGroup";
 import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
+import {
+  createOrganizationGroupAndAssert,
+  postOrganizationGroup,
+} from "../../../test/helpers/organizations/groupRouteFixtures";
+import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 
 test("org manager routes let admins create empty externally-administered groups", async () => {
   const actor = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(actor);
-  const groupId = crypto.randomUUID();
+  const { created: createBody, groupId } =
+    await createOrganizationGroupAndAssert({
+      actor,
+      includeActorAsAdmin: false,
+      name: "Operators",
+      organizationId,
+    });
 
-  const createResponse = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor,
-          groupId,
-          includeActorAsAdmin: false,
-          name: "Operators",
-        }),
-      ),
-    },
-  );
-
-  expect(createResponse.status).toBe(200);
-  const createBody = await createResponse.json();
-  invariant(
-    isCreateOrganizationGroupResponse(createBody),
-    "expected organization group summary response",
-  );
   expect(createBody.group.groupId).toBe(groupId);
   expect(createBody.group).not.toHaveProperty("name");
   expect(createBody.group.isBuiltin).toBe(false);
@@ -84,17 +63,11 @@ test("org manager group creation rejects a stale signed Admins authority head", 
     organizationId,
   });
 
-  const response = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(request),
-    },
-  );
+  const response = await postOrganizationGroup({
+    actor,
+    body: request,
+    organizationId,
+  });
 
   expect(response.status).toBe(403);
   expect(await response.json()).toEqual({
@@ -112,38 +85,14 @@ test("org manager group creation rejects a stale signed Admins authority head", 
 test("org manager routes create and list groups with members", async () => {
   const actor = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(actor);
-  const [organization] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  invariant(organization, "expected organization row");
-  const groupId = crypto.randomUUID();
+  const { adminGroupId } = await loadOrganizationGroups(organizationId);
+  const { created: createBody, groupId } =
+    await createOrganizationGroupAndAssert({
+      actor,
+      name: "Operators",
+      organizationId,
+    });
 
-  const createResponse = await requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor,
-          groupId,
-          name: "Operators",
-        }),
-      ),
-    },
-  );
-
-  expect(createResponse.status).toBe(200);
-  const createBody = await createResponse.json();
-  invariant(
-    isCreateOrganizationGroupResponse(createBody),
-    "expected organization group summary response",
-  );
   expect(createBody.group.groupId).toBe(groupId);
   expect(createBody.group).not.toHaveProperty("name");
   expect(createBody.group.isBuiltin).toBe(false);
@@ -166,7 +115,7 @@ test("org manager routes create and list groups with members", async () => {
 
   const builtinDeleteResponse = await deleteGroupRequest({
     actor,
-    groupId: organization.adminGroupId,
+    groupId: adminGroupId,
     organizationId,
   });
   expect(builtinDeleteResponse.status).toBe(409);

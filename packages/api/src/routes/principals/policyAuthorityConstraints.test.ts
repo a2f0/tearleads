@@ -1,88 +1,38 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizations, users } from "@tearleads/api-shared/schema";
-import {
-  generateKemSeedAndKeyPair,
-  type PrincipalContainerGrant,
-  type PrincipalProjectionMember,
-  type PrincipalStateExternalAuthority,
-  toFingerprint,
+import type {
+  PrincipalContainerGrant,
+  PrincipalProjectionMember,
+  PrincipalStateExternalAuthority,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
+import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
+import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
 import { registeredProjection } from "../../../test/helpers/policyProjection";
-import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principalMemberEnvelopes";
-import { submitOrganizationGroupPolicyCommit } from "../../../test/helpers/principalPolicy";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
-import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import { registerUser } from "../../../test/helpers/registerUser";
+import {
+  getDefaultOrganizationId,
+  submitOrganizationGroupPolicyCommit,
+} from "../../../test/helpers/principalPolicy";
+import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
+import { expectPrincipalStateHashes } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import {
+  putOrganizationPolicyCommit,
+  signPolicySuccessorBundle,
+} from "../../../test/helpers/principals/policyFixtures";
+import {
+  registerAndAuthenticateWithOrganization,
+  registerUser,
+} from "../../../test/helpers/registerUser";
 import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
 } from "../../access/read/principalStateStore";
-import { routeApp } from "../../routeApp";
 import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/getCurrentPrincipalPolicy";
 
-async function getDefaultOrganizationId(userId: string): Promise<string> {
-  const [user] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  invariant(user, "expected registered user");
-  return user.organizationId;
-}
-
-async function createSignedSuccessor(input: {
-  readonly actor: ReturnType<typeof createTestUser>;
-  readonly currentState: {
-    readonly keyEpoch: number;
-    readonly stateHash: string;
-    readonly version: number;
-  };
-  readonly externalAuthority?: PrincipalStateExternalAuthority | null;
-  readonly grants?: readonly PrincipalContainerGrant[];
-  readonly payloadCiphertext?: string;
-  readonly principalId: string;
-  readonly principalType: "group" | "organization";
-  readonly projection: PrincipalProjectionMember[];
-}) {
-  const principalKem = generateKemSeedAndKeyPair();
-  const { memberEnvelopes, stateMembers } =
-    await createPrincipalMemberEnvelopes({
-      principalSecretKey: principalKem.secretKey,
-      projection: input.projection,
-    });
-  return signPrincipalStateBundle({
-    principalType: input.principalType,
-    principalId: input.principalId,
-    version: input.currentState.version + 1,
-    prevStateHash: input.currentState.stateHash,
-    keyEpoch: input.currentState.keyEpoch + 1,
-    encapsulationPublicKey: bytesToBase64(principalKem.publicKey),
-    keyFingerprint: await toFingerprint(principalKem.publicKey),
-    members: stateMembers,
-    projection: input.projection,
-    grants: [...(input.grants ?? [])],
-    externalAuthority: input.externalAuthority ?? null,
-    payloadCiphertext:
-      input.payloadCiphertext ??
-      bytesToBase64(new TextEncoder().encode(JSON.stringify(stateMembers))),
-    signedAt: new Date("2026-04-08T16:00:00.000Z").toISOString(),
-    signerUserId: input.actor.userId,
-    signerUserKeyFingerprint: input.actor.fingerprint,
-    signingPrivateKey: input.actor.signing.signingPrivateKey,
-    memberEnvelopes,
-  });
-}
-
 async function prepareOrganizationPolicySuccessor(input: {
-  readonly actor: ReturnType<typeof createTestUser>;
+  readonly actor: TestUser;
   readonly grants?: readonly PrincipalContainerGrant[];
   readonly projection?: PrincipalProjectionMember[];
 }) {
@@ -100,7 +50,7 @@ async function prepareOrganizationPolicySuccessor(input: {
   const projection =
     input.projection ??
     currentPolicy.currentProjection.map((member) => ({ ...member }));
-  const successor = await createSignedSuccessor({
+  const successor = await signPolicySuccessorBundle({
     actor: input.actor,
     currentState,
     ...(input.grants === undefined ? {} : { grants: input.grants }),
@@ -112,101 +62,30 @@ async function prepareOrganizationPolicySuccessor(input: {
   return { currentState, organizationId, successor };
 }
 
-async function putOrganizationPolicy(input: {
-  readonly actor: ReturnType<typeof createTestUser>;
-  readonly organizationId: string;
-  readonly successor: Awaited<ReturnType<typeof createSignedSuccessor>>;
-}) {
-  const [organization] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, input.organizationId))
-    .limit(1);
-  invariant(organization, "expected organization");
-  const adminState = await getCurrentPrincipalState(
-    "group",
-    organization.adminGroupId,
-    db,
-  );
-  invariant(adminState, "expected Admins policy");
-  const adminPolicy = await getPrincipalPolicyForStateWithExecutor(
-    db,
-    adminState,
-  );
-  return routeApp.request(
-    `/organizations/${input.organizationId}/groups/${organization.adminGroupId}/policy-commit`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${input.actor.token}`,
-      },
-      body: JSON.stringify({
-        groupPolicy: {
-          state: adminPolicy.currentState,
-          encryptedPayload: adminPolicy.currentPayload,
-          projection: adminPolicy.currentProjection,
-          grants: adminPolicy.currentGrants,
-          memberEnvelopes: adminPolicy.currentMemberEnvelopes.envelopes,
-        },
-        organizationPolicy: input.successor,
-      }),
-    },
-  );
-}
-
-async function postGroup(
-  actor: ReturnType<typeof createTestUser>,
-  organizationId: string,
-  body: unknown,
-): Promise<Response> {
-  return requestAfterPrincipalPreparation(
-    `/organizations/${organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(body),
-    },
-  );
-}
-
 test("PUT policy rejects non-admin roles in the reserved Admins group", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
-  const [organization] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  invariant(organization, "expected organization");
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
+  const { adminGroupId } = await loadOrganizationGroups(organizationId);
   const currentState = await getCurrentPrincipalState(
     "group",
-    organization.adminGroupId,
+    adminGroupId,
     db,
   );
   invariant(currentState, "expected Admins policy");
   const projection: PrincipalProjectionMember[] = await registeredProjection([
-    {
-      userId: actor.userId,
-      role: "member",
-    },
+    { userId: actor.userId, role: "member" },
   ]);
-  const successor = await createSignedSuccessor({
+  const successor = await signPolicySuccessorBundle({
     actor,
     currentState,
     principalType: "group",
-    principalId: organization.adminGroupId,
+    principalId: adminGroupId,
     projection,
   });
 
   const response = await submitOrganizationGroupPolicyCommit({
     actor,
-    groupId: organization.adminGroupId,
+    groupId: adminGroupId,
     groupPolicy: successor,
     organizationId,
   });
@@ -219,9 +98,7 @@ test("PUT policy rejects non-admin roles in the reserved Admins group", async ()
 
 test("PUT policy rejects an organization descriptor with the wrong reserved groups", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const currentState = await getCurrentPrincipalState(
     "organization",
     organizationId,
@@ -249,7 +126,7 @@ test("PUT policy rejects an organization descriptor with the wrong reserved grou
       }),
     ),
   );
-  const successor = await createSignedSuccessor({
+  const successor = await signPolicySuccessorBundle({
     actor,
     currentState,
     principalType: "organization",
@@ -258,10 +135,10 @@ test("PUT policy rejects an organization descriptor with the wrong reserved grou
     payloadCiphertext,
   });
 
-  const response = await putOrganizationPolicy({
+  const response = await putOrganizationPolicyCommit({
     actor,
     organizationId,
-    successor,
+    organizationPolicy: successor,
   });
 
   expect(response.status).toBe(400);
@@ -272,28 +149,34 @@ test("PUT policy rejects an organization descriptor with the wrong reserved grou
 
 test("PUT policy rejects organization container grants and preserves its head", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
+  await registerAndAuthenticateWithOrganization(actor);
   const prepared = await prepareOrganizationPolicySuccessor({
     actor,
     grants: [{ accessLevel: "admin", containerId: crypto.randomUUID() }],
   });
 
-  const response = await putOrganizationPolicy({ actor, ...prepared });
+  const response = await putOrganizationPolicyCommit({
+    actor,
+    organizationId: prepared.organizationId,
+    organizationPolicy: prepared.successor,
+  });
 
   expect(response.status).toBe(400);
   expect(await response.json()).toEqual({
     error: "Organization policy cannot contain container grants",
   });
-  expect(
-    await getCurrentPrincipalState("organization", prepared.organizationId, db),
-  ).toMatchObject({ stateHash: prepared.currentState.stateHash });
+  await expectPrincipalStateHashes([
+    {
+      principalType: "organization",
+      principalId: prepared.organizationId,
+      stateHash: prepared.currentState.stateHash,
+    },
+  ]);
 });
 
 test("PUT policy rejects projections that diverge from Admins and preserves its head", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
+  await registerAndAuthenticateWithOrganization(actor);
   const prepared = await prepareOrganizationPolicySuccessor({
     actor,
     projection: await registeredProjection([
@@ -301,34 +184,31 @@ test("PUT policy rejects projections that diverge from Admins and preserves its 
     ]),
   });
 
-  const response = await putOrganizationPolicy({ actor, ...prepared });
+  const response = await putOrganizationPolicyCommit({
+    actor,
+    organizationId: prepared.organizationId,
+    organizationPolicy: prepared.successor,
+  });
 
   expect(response.status).toBe(400);
   expect(await response.json()).toEqual({
     error:
       "Organization policy projection must match the current Admins policy",
   });
-  expect(
-    await getCurrentPrincipalState("organization", prepared.organizationId, db),
-  ).toMatchObject({ stateHash: prepared.currentState.stateHash });
+  await expectPrincipalStateHashes([
+    {
+      principalType: "organization",
+      principalId: prepared.organizationId,
+      stateHash: prepared.currentState.stateHash,
+    },
+  ]);
 });
 
 test("PUT policy rejects a stale signed Admins authority head", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
-  const [organization] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  invariant(organization, "expected organization");
-  const adminState = await getCurrentPrincipalState(
-    "group",
-    organization.adminGroupId,
-    db,
-  );
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
+  const { adminGroupId } = await loadOrganizationGroups(organizationId);
+  const adminState = await getCurrentPrincipalState("group", adminGroupId, db);
   invariant(adminState, "expected Admins policy");
   const staleAuthority: PrincipalStateExternalAuthority = {
     principalType: "group",
@@ -338,21 +218,15 @@ test("PUT policy rejects a stale signed Admins authority head", async () => {
     stateHash: adminState.stateHash,
     keyFingerprint: adminState.keyFingerprint,
   };
-  const groupId = crypto.randomUUID();
-  const createResponse = await postGroup(
+  const { groupId } = await createOrganizationGroupAndAssert({
     actor,
+    includeActorAsAdmin: false,
+    name: "Externally administered",
     organizationId,
-    await createGroupRequest({
-      actor,
-      groupId,
-      includeActorAsAdmin: false,
-      name: "Externally administered",
-    }),
-  );
-  expect(createResponse.status).toBe(200);
+  });
   const groupState = await getCurrentPrincipalState("group", groupId, db);
   invariant(groupState, "expected group policy");
-  const successor = await createSignedSuccessor({
+  const successor = await signPolicySuccessorBundle({
     actor,
     currentState: groupState,
     externalAuthority: staleAuthority,
@@ -376,7 +250,11 @@ test("PUT policy rejects a stale signed Admins authority head", async () => {
   expect(await response.json()).toEqual({
     error: "Principal state signer must be an admin",
   });
-  expect(
-    (await getCurrentPrincipalState("group", groupId, db))?.stateHash,
-  ).toBe(groupState.stateHash);
+  await expectPrincipalStateHashes([
+    {
+      principalType: "group",
+      principalId: groupId,
+      stateHash: groupState.stateHash,
+    },
+  ]);
 });
