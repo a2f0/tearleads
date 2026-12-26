@@ -1,6 +1,6 @@
 //! Shared typed Protobuf decoders for remote auth/org workflow sub-messages
-//! (`RemoteRootKeys`, `RemoteDeviceDescriptor`, `RemoteDeviceActor`,
-//! `RemoteTwoFactorInput`, `RemoteProvisionedSystemContainer`).
+//! (`RemoteDeviceDescriptor`, `RemoteDeviceActor`, `RemoteTwoFactorInput`,
+//! `RemoteProvisionedSystemContainer`).
 
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
@@ -8,7 +8,7 @@ use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 use tearleads_engine::auth::two_factor::TwoFactorMethod;
 use tearleads_proto::engine::v1::{
     RemoteDeviceActor, RemoteDeviceActorKind, RemoteDeviceDescriptor, RemoteDevicePlatform,
-    RemoteProvisionedSystemContainer, RemoteRootKeys, RemoteTwoFactorInput, RemoteTwoFactorMethod,
+    RemoteProvisionedSystemContainer, RemoteTwoFactorInput, RemoteTwoFactorMethod,
 };
 use zeroize::Zeroizing;
 
@@ -16,6 +16,7 @@ use crate::commands_remote_auth_parse::{OwnedDeviceActor, OwnedTwoFactorInput};
 use crate::proto_dispatch::{
     EngineProtoError, require_non_empty, require_opt_non_empty, validate_opt_non_empty,
 };
+use crate::proto_identity::InstalledRootIdentity;
 
 pub(crate) fn require_bytes(
     raw: Option<&Vec<u8>>,
@@ -60,26 +61,37 @@ pub(crate) fn opt_secret_string(
     Ok(validate_opt_non_empty(raw, field)?.map(|s| Zeroizing::new(s.to_owned())))
 }
 
-pub(crate) fn decode_root_keys(
-    raw: Option<&RemoteRootKeys>,
-) -> Result<RootKeyMaterial, EngineProtoError> {
-    let keys =
-        raw.ok_or_else(|| EngineProtoError::invalid_argument("missing required 'rootKeys'"))?;
-    Ok(RootKeyMaterial {
-        signing_public_key: require_slice_non_empty(&keys.signing_public_key, "signingPublicKey")?,
-        signing_secret_key: Zeroizing::new(require_slice_non_empty(
-            &keys.signing_secret_key,
-            "signingSecretKey",
-        )?),
-        recovery_public_key: require_slice_non_empty(
-            &keys.recovery_public_key,
-            "recoveryPublicKey",
-        )?,
-        recovery_secret_key: Zeroizing::new(require_slice_non_empty(
-            &keys.recovery_secret_key,
-            "recoverySecretKey",
-        )?),
-    })
+pub(crate) fn resolve_open_root_identity<'a>(
+    open_root_identity: Option<&'a InstalledRootIdentity>,
+    requested_fp: &str,
+    operation: &str,
+) -> Result<&'a InstalledRootIdentity, EngineProtoError> {
+    let open = open_root_identity.ok_or_else(|| {
+        EngineProtoError::invalid_argument(format!(
+            "open root identity is required for '{operation}'"
+        ))
+    })?;
+    if open.signing_fingerprint() != requested_fp {
+        return Err(EngineProtoError::invalid_argument(
+            "open root identity does not match 'rootSigningKeyFingerprint'",
+        ));
+    }
+    Ok(open)
+}
+
+pub(crate) fn verify_root_matches_public_keys(
+    keys: &RootKeyMaterial,
+    root_signing_public_key: &[u8],
+    root_recovery_public_key: &[u8],
+) -> Result<(), EngineProtoError> {
+    if keys.signing_public_key != root_signing_public_key
+        || keys.recovery_public_key != root_recovery_public_key
+    {
+        return Err(EngineProtoError::invalid_argument(
+            "open root identity does not match 'rootSigningPublicKey' or 'rootRecoveryPublicKey'",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn decode_descriptor(
@@ -112,13 +124,19 @@ pub(crate) fn decode_opt_descriptor(
 
 pub(crate) fn decode_device_actor(
     raw: Option<&RemoteDeviceActor>,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<OwnedDeviceActor, EngineProtoError> {
     let actor =
         raw.ok_or_else(|| EngineProtoError::invalid_argument("missing required 'actor'"))?;
     match RemoteDeviceActorKind::try_from(actor.kind) {
-        Ok(RemoteDeviceActorKind::Root) => Ok(OwnedDeviceActor::Root(decode_root_keys(
-            actor.root_keys.as_ref(),
-        )?)),
+        Ok(RemoteDeviceActorKind::Root) => {
+            let fp = require_opt_non_empty(
+                actor.root_signing_key_fingerprint.as_deref(),
+                "actor.rootSigningKeyFingerprint",
+            )?;
+            let open = resolve_open_root_identity(open_root_identity, fp, "actor")?;
+            Ok(OwnedDeviceActor::Root(open.keys().clone()))
+        }
         Ok(RemoteDeviceActorKind::Device) => Ok(OwnedDeviceActor::Device {
             device_id: require_opt_non_empty(actor.device_id.as_deref(), "actor.deviceId")?
                 .to_owned(),

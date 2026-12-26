@@ -13,7 +13,6 @@ import {
   createEngineWasmHost,
   type EngineOpenIdentityKeyPairsInput,
   type EngineRemoteAuthWorkflowInput,
-  type EngineRemoteRootKeysInput,
   type EngineWasmBlobStore,
   type EngineWasmRemoteWorkflowKind,
   type EngineWasmSqliteDatabase,
@@ -130,10 +129,17 @@ function createRandomHex(byteLength: number): string {
   ).toString("hex");
 }
 
+interface PerfSyncRootKeys {
+  readonly recoveryPublicKeyBase64: string;
+  readonly recoverySecretKeyBase64: string;
+  readonly signingPublicKeyBase64: string;
+  readonly signingSecretKeyBase64: string;
+}
+
 export interface GeneratedPerfIdentity {
   readonly encryptionFingerprint: string;
   readonly keyPairs: EngineOpenIdentityKeyPairsInput;
-  readonly rootKeys: EngineRemoteRootKeysInput;
+  readonly rootKeys: PerfSyncRootKeys;
   readonly seedPhrase: string;
   readonly signingFingerprint: string;
 }

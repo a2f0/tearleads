@@ -27,9 +27,7 @@ use zeroize::Zeroizing;
 use crate::commands_remote_auth_pairing_handoff::encode_approved_pairing_handoff;
 use crate::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
 use crate::proto_remote_auth::decode_remote_auth_workflow_request;
-use crate::tests_remote_auth_parse::{
-    actor_with, req_with, sample_open_root_identity, sample_root_keys,
-};
+use crate::tests_remote_auth_parse::{actor_with, req_with, sample_open_root_identity};
 
 fn build_valid_pairing_handoff_json(pairing_id: &str) -> String {
     let (dev_sig_pub, dev_sig_sec) = ml_dsa87_keygen(&[0x11_u8; 32]).unwrap();
@@ -343,15 +341,17 @@ fn typed_decoder_preserves_register_device_state_and_list_devices_fields() {
 
 #[test]
 fn typed_decoder_preserves_device_list_and_approve_fields() {
+    let open = sample_open_root_identity();
     let list = decode_remote_auth_workflow_request(
         &req_with(RemoteAuthWorkflowOperation::ListDevices, |r| {
             r.user_id = Some("u-list".to_owned());
-            r.signing_public_key = Some(vec![21, 22]);
-            r.recovery_public_key = Some(vec![23, 24]);
-            r.unwrap_secret_key = Some(vec![25, 26]);
+            r.signing_public_key = Some(open.keys().signing_public_key.clone());
+            r.recovery_public_key = Some(open.keys().recovery_public_key.clone());
+            r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
+            r.use_open_root_identity = true;
             r.current_device_id = Some("dev-cur".to_owned());
         }),
-        None,
+        Some(&open),
     )
     .unwrap();
     let AuthWorkflowSpec::ListDevices {
@@ -365,11 +365,11 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
         panic!("expected ListDevices");
     };
     assert_eq!(user_id, "u-list");
-    assert_eq!(root_signing_public_key, vec![21, 22]);
-    assert_eq!(root_recovery_public_key, vec![23, 24]);
+    assert_eq!(root_signing_public_key, open.keys().signing_public_key);
+    assert_eq!(root_recovery_public_key, open.keys().recovery_public_key);
     assert_eq!(
         unwrap_secret_key.as_deref().map(Vec::as_slice),
-        Some([25_u8, 26].as_slice())
+        Some(open.keys().recovery_secret_key.as_slice())
     );
     assert_eq!(current_device_id.as_deref(), Some("dev-cur"));
 
@@ -377,14 +377,14 @@ fn typed_decoder_preserves_device_list_and_approve_fields() {
         &req_with(RemoteAuthWorkflowOperation::ApproveDevicePairing, |r| {
             r.pairing_id = Some("pair-root".to_owned());
             r.user_id = Some("u-1".to_owned());
-            r.signing_public_key = Some(vec![1; 4]);
-            r.recovery_public_key = Some(vec![3; 4]);
+            r.signing_public_key = Some(open.keys().signing_public_key.clone());
+            r.recovery_public_key = Some(open.keys().recovery_public_key.clone());
             r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |a| {
-                a.root_keys = Some(sample_root_keys());
+                a.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
             }));
             r.label = Some("New Tablet".to_owned());
         }),
-        None,
+        Some(&open),
     )
     .unwrap();
     assert!(matches!(
@@ -442,7 +442,7 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.signing_public_key = Some(vec![1; 4]);
             r.recovery_public_key = Some(vec![3; 4]);
         }),
-        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0), root actor missing root_keys, empty org_id
+        // REMOTE_DEVICE_ACTOR_KIND_UNSPECIFIED (0), root actor missing root_signing_key_fingerprint, empty org_id
         remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Unspecified, |_| {}))),
         remove_req(|r| r.actor = Some(actor_with(RemoteDeviceActorKind::Root, |_| {}))),
         remove_req(|r| {

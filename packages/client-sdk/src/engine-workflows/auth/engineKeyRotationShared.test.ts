@@ -77,7 +77,13 @@ describe("shared organizations", () => {
     engine.emit(memberOf([TEAM, CLUB]));
     await until(() => engine.rotations().length === 2);
     expect(engine.rotations()).toEqual([TEAM, CLUB]);
-    expect(engine.sent[0]).toMatchObject({ includeAllMembers: true });
+    expect(engine.sent[0]).toMatchObject({
+      actor: {
+        kind: "root",
+        rootSigningKeyFingerprint: expect.any(String),
+      },
+      includeAllMembers: true,
+    });
 
     engine.emit({ ...memberOf([TEAM, CLUB]), realtimeState: "disconnected" });
     engine.emit(memberOf([TEAM, CLUB]));
@@ -374,6 +380,7 @@ describe("shared organizations", () => {
     engine.emit(memberOf([TEAM]));
     await until(() => known.getSnapshot().length === 1);
 
+    errors.length = 0;
     for (let i = 0; i < 200; i += 1) {
       engine.looks.push({ status: "continue" });
     }

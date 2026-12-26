@@ -45,7 +45,7 @@ pub(crate) fn prepare_device_list<S: StoragePort + ?Sized>(
     };
     let unwrap_secret_key = unwrap_secret_key.or(enrolled_secret).ok_or_else(|| {
         SyncError::Protocol(
-            "listDevices requires unwrapSecretKeyBase64 or an active enrolled device".to_owned(),
+            "listDevices requires an open root identity or an active enrolled device".to_owned(),
         )
     })?;
     Ok(PreparedRead::Remote(VerifiedRead::DeviceList(Box::new(

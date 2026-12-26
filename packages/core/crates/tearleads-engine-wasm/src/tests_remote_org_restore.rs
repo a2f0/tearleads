@@ -80,14 +80,14 @@ fn proto_decoder_handles_native_restore_provision_and_completion() {
     assert!(replaces_organization_id.is_none());
 
     assert!(
-        decode_remote_org_workflow_request(&org_req(
-            RemoteOrgWorkflowOperation::ProvisionOrganization,
-            |r| {
+        decode_remote_org_workflow_request(
+            &org_req(RemoteOrgWorkflowOperation::ProvisionOrganization, |r| {
                 r.user_id = Some(TEST_USER_ID.to_owned());
                 r.replaces_organization_id = Some("org-purged".to_owned());
                 r.native_subscription_restore = true;
-            },
-        ))
+            }),
+            None,
+        )
         .is_err()
     );
 
@@ -119,7 +119,7 @@ fn proto_decoder_handles_native_restore_provision_and_completion() {
     bad_complete.user_id = Some(TEST_USER_ID.to_owned());
     bad_complete.organization_id = Some("org-restored".to_owned());
     bad_complete.replaces_organization_id = Some("org-purged".to_owned());
-    assert!(decode_remote_org_workflow_request(&bad_complete).is_err());
+    assert!(decode_remote_org_workflow_request(&bad_complete, None).is_err());
 
     // Purged replacement finalizeReplacement (native_subscription_restore = false) is unchanged.
     let OrgWorkflowSpec::FinalizeOrganizationReplacement {

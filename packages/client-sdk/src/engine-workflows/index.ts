@@ -12,7 +12,6 @@ export {
 export {
   applyAuthenticatedEngineSession,
   bootstrapEngineLocalRootContainer,
-  buildRootKeysFromIdentity,
   clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
   ensureUnauthenticatedEngineSyncActive,

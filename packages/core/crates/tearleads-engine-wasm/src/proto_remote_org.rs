@@ -14,10 +14,11 @@ use crate::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
 use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_org_parse::LeaveOrgPayload;
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty};
+use crate::proto_identity::InstalledRootIdentity;
 use crate::proto_org_encode::{decode_journal_scope_proto, decode_pin_provenance};
 use crate::proto_remote_auth_shared::{
     decode_device_actor, decode_operation_enum, decode_org_profile_and_containers, opt_string,
-    require_bytes,
+    require_bytes, verify_root_matches_public_keys,
 };
 use crate::proto_remote_org_groups::decode_group_commit;
 use crate::proto_remote_org_shared::decode_principal_signer_proto;
@@ -153,7 +154,10 @@ fn decode_provision_org(
     })
 }
 
-fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, EngineProtoError> {
+fn decode_leave_org(
+    req: &RemoteOrgWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
+) -> Result<OrgWorkflowSpec, EngineProtoError> {
     let organization_id =
         require_opt_non_empty(req.organization_id.as_deref(), "organizationId")?.to_owned();
     if req.withdraw == (req.signer.is_some() || req.actor.is_some()) {
@@ -164,7 +168,7 @@ fn decode_leave_org(req: &RemoteOrgWorkflowRequest) -> Result<OrgWorkflowSpec, E
     let payload = if req.withdraw {
         LeaveOrgPayload::Withdraw
     } else if req.actor.is_some() {
-        let actor = decode_device_actor(req.actor.as_ref())?;
+        let actor = decode_device_actor(req.actor.as_ref(), open_root_identity)?;
         if req.signer.is_some() || !matches!(actor, OwnedDeviceActor::EnrolledDevice) {
             return Err(EngineProtoError::invalid_argument(
                 "leaveOrganization takes a signer, or the enrolled device as its actor",
@@ -256,12 +260,22 @@ fn decode_org_and_user_ids(
 
 fn decode_flush_personal_org_rotation(
     req: &RemoteOrgWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<OrgWorkflowSpec, EngineProtoError> {
     let (organization_id, user_id) = decode_org_and_user_ids(req)?;
+    let root_signing_public_key =
+        require_bytes(req.root_signing_public_key.as_ref(), "rootSigningPublicKey")?;
+    let root_recovery_public_key = require_bytes(
+        req.root_recovery_public_key.as_ref(),
+        "rootRecoveryPublicKey",
+    )?;
     let actor = match req.actor.as_ref() {
-        Some(a) => decode_device_actor(Some(a))?,
+        Some(a) => decode_device_actor(Some(a), open_root_identity)?,
         None => OwnedDeviceActor::EnrolledDevice,
     };
+    if let OwnedDeviceActor::Root(ref keys) = actor {
+        verify_root_matches_public_keys(keys, &root_signing_public_key, &root_recovery_public_key)?;
+    }
     let explicit_current_key_epoch = match req.current_key_epoch {
         None => None,
         Some(0) => {
@@ -275,14 +289,8 @@ fn decode_flush_personal_org_rotation(
         FlushPersonalOrgRotationSpec {
             organization_id,
             user_id,
-            root_signing_public_key: require_bytes(
-                req.root_signing_public_key.as_ref(),
-                "rootSigningPublicKey",
-            )?,
-            root_recovery_public_key: require_bytes(
-                req.root_recovery_public_key.as_ref(),
-                "rootRecoveryPublicKey",
-            )?,
+            root_signing_public_key,
+            root_recovery_public_key,
             actor,
             explicit_current_key_epoch,
             include_all_members: req.include_all_members,
@@ -293,6 +301,7 @@ fn decode_flush_personal_org_rotation(
 /// Decodes a typed `RemoteOrgWorkflowRequest`.
 pub(crate) fn decode_remote_org_workflow_request(
     req: &RemoteOrgWorkflowRequest,
+    open_root_identity: Option<&InstalledRootIdentity>,
 ) -> Result<DecodedRemoteOrgWorkflow, EngineProtoError> {
     let op: RemoteOrgWorkflowOperation =
         decode_operation_enum(req.operation, "RemoteOrgWorkflowRequest")?;
@@ -336,7 +345,7 @@ pub(crate) fn decode_remote_org_workflow_request(
         },
         RemoteOrgWorkflowOperation::CreateOrganization => decode_create_org(req)?,
         RemoteOrgWorkflowOperation::ProvisionOrganization => decode_provision_org(req)?,
-        RemoteOrgWorkflowOperation::LeaveOrganization => decode_leave_org(req)?,
+        RemoteOrgWorkflowOperation::LeaveOrganization => decode_leave_org(req, open_root_identity)?,
         RemoteOrgWorkflowOperation::ListUserOrganizations => OrgWorkflowSpec::ListUserOrganizations,
         RemoteOrgWorkflowOperation::UpdateOrganizationMembership => {
             OrgWorkflowSpec::UpdateOrganizationMembership {
@@ -373,7 +382,7 @@ pub(crate) fn decode_remote_org_workflow_request(
         RemoteOrgWorkflowOperation::LoadPolicyHistoryPage => decode_load_policy_history_page(req)?,
         RemoteOrgWorkflowOperation::ImportVerifiedUser => decode_import_verified_user(req)?,
         RemoteOrgWorkflowOperation::FlushPersonalOrgRotation => {
-            decode_flush_personal_org_rotation(req)?
+            decode_flush_personal_org_rotation(req, open_root_identity)?
         }
     };
     Ok(DecodedRemoteOrgWorkflow::Spec(Box::new(spec)))

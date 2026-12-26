@@ -334,11 +334,12 @@ test("device-key-only identity lists devices via enrolled device key and routes 
   let seenRenameActor: unknown = null;
   let seenDescriptorActor: unknown = null;
   let seenRemoveActor: unknown = null;
-  let seenUnwrapSecret: unknown = null;
+  let seenListUseOpenRoot: unknown = null;
   const harness = createWorkflowTransportHarness({
     onWorkflow: (_kind, operation, input) => {
       if (operation === "listDevices") {
-        seenUnwrapSecret = readRecordField(input, "unwrapSecretKeyBase64");
+        seenListUseOpenRoot = readRecordField(input, "useOpenRootIdentity");
+        expect(input).not.toHaveProperty("unwrapSecretKeyBase64");
         return {
           data: {
             devices: [
@@ -386,9 +387,9 @@ test("device-key-only identity lists devices via enrolled device key and routes 
   try {
     const devices = await listEngineDevices(harness.client, tearleads);
     expect(devices).toHaveLength(1);
-    // Paired/device-key-only installs omit `unwrapSecretKeyBase64` so Rust
+    // Paired/device-key-only installs omit `useOpenRootIdentity` so Rust
     // unwraps with the enrolled device's ML-KEM-1024 secret key.
-    expect(seenUnwrapSecret).toBeUndefined();
+    expect(seenListUseOpenRoot).toBeUndefined();
 
     const inspected = await inspectEngineDevicePairing(harness.client, "tok-2");
     expect(inspected.status).toBe("ready");

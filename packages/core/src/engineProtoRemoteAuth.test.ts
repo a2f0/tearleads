@@ -3,7 +3,6 @@ import { buildRemoteAuthWorkflowRequest } from "./engineProtoRemoteAuthMappers";
 import type {
   EngineRemoteAuthWorkflowInput,
   EngineRemoteDeviceActorInput,
-  EngineRemoteRootKeysInput,
 } from "./engineRemoteWorkflowTypes";
 import { encodeBase64 } from "./engineWasmCodec";
 import { createUserDeviceStateServiceClient } from "./generated/tearleads/core/v1/keying_user_device_client";
@@ -95,12 +94,6 @@ const SIG_PUB_B64 = encodeBase64(dsa.publicKey);
 const SIG_SEC_B64 = encodeBase64(dsa.secretKey);
 const KEM_PUB_B64 = encodeBase64(kem.publicKey);
 const KEM_SEC_B64 = encodeBase64(kem.secretKey);
-const ROOT_KEYS: EngineRemoteRootKeysInput = {
-  recoveryPublicKeyBase64: KEM_PUB_B64,
-  recoverySecretKeyBase64: KEM_SEC_B64,
-  signingPublicKeyBase64: SIG_PUB_B64,
-  signingSecretKeyBase64: SIG_SEC_B64,
-};
 const ENROLLED_ACTOR: EngineRemoteDeviceActorInput = { kind: "enrolledDevice" };
 const DEVICE_ACTOR: EngineRemoteDeviceActorInput = {
   deviceId: DEVICE_ID,
@@ -303,8 +296,9 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
             currentDeviceId: DEVICE_ID,
             operation: "listDevices",
             rootRecoveryPublicKeyBase64: KEM_PUB_B64,
+            rootSigningKeyFingerprint: signingFingerprint,
             rootSigningPublicKeyBase64: SIG_PUB_B64,
-            unwrapSecretKeyBase64: KEM_SEC_B64,
+            useOpenRootIdentity: true,
             userId: USER_ID,
           },
           {
@@ -327,7 +321,10 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
           },
           {
             ...DEVICE_TARGET,
-            actor: { kind: "root", ...ROOT_KEYS },
+            actor: {
+              kind: "root",
+              rootSigningKeyFingerprint: signingFingerprint,
+            },
             operation: "removeDevice",
           },
         ];
@@ -394,6 +391,26 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
           rootSigningKeyFingerprint: signingFingerprint,
         }),
       ).toThrow(/open root identity/i);
+      expect(() =>
+        host.remoteAuthWorkflow({
+          operation: "listDevices",
+          rootRecoveryPublicKeyBase64: KEM_PUB_B64,
+          rootSigningKeyFingerprint: signingFingerprint,
+          rootSigningPublicKeyBase64: SIG_PUB_B64,
+          useOpenRootIdentity: true,
+          userId: USER_ID,
+        }),
+      ).toThrow(/open root identity/i);
+      expect(() =>
+        host.remoteAuthWorkflow({
+          ...DEVICE_TARGET,
+          actor: {
+            kind: "root",
+            rootSigningKeyFingerprint: signingFingerprint,
+          },
+          operation: "removeDevice",
+        }),
+      ).toThrow(/open root identity/i);
     } finally {
       host.close();
     }
@@ -412,6 +429,21 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
       rootSigningKeyFingerprint: "ab".repeat(32),
     });
     expect(registerBuilt.secrets).toHaveLength(0);
+    const listBuilt = buildRemoteAuthWorkflowRequest({
+      operation: "listDevices",
+      rootRecoveryPublicKeyBase64: KEM_PUB_B64,
+      rootSigningKeyFingerprint: "ab".repeat(32),
+      rootSigningPublicKeyBase64: SIG_PUB_B64,
+      useOpenRootIdentity: true,
+      userId: USER_ID,
+    });
+    expect(listBuilt.secrets).toHaveLength(0);
+    const removeRootBuilt = buildRemoteAuthWorkflowRequest({
+      ...DEVICE_TARGET,
+      actor: { kind: "root", rootSigningKeyFingerprint: "ab".repeat(32) },
+      operation: "removeDevice",
+    });
+    expect(removeRootBuilt.secrets).toHaveLength(0);
     const built = buildRemoteAuthWorkflowRequest({
       ...DEVICE_TARGET,
       actor: DEVICE_ACTOR,

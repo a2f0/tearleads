@@ -1,3 +1,4 @@
+import { toFingerprint } from "@tearleads/crypto";
 import { errorMessage as unknownErrorMessage } from "../../data/shared/errorMessage";
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
@@ -21,6 +22,33 @@ interface OpenIdentityTracker {
 }
 
 const trackers = new WeakMap<EngineClient, OpenIdentityTracker>();
+const derivedSigningFingerprints = new WeakMap<Uint8Array, string>();
+
+/**
+ * Returns the root signing key fingerprint when both root key pairs are held,
+ * computing and caching it from `signingPublicKey` if the shell did not
+ * pre-populate `signingFingerprint`.
+ */
+export async function resolveRootSigningFingerprint(
+  identity: IdentityKeysView,
+): Promise<string | null> {
+  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } = identity;
+  if (!signingKeyPair || !encapsulationKeyPair) {
+    return null;
+  }
+  if (signingFingerprint) {
+    return signingFingerprint;
+  }
+  const cached = derivedSigningFingerprints.get(
+    signingKeyPair.signingPublicKey,
+  );
+  if (cached) {
+    return cached;
+  }
+  const computed = await toFingerprint(signingKeyPair.signingPublicKey);
+  derivedSigningFingerprints.set(signingKeyPair.signingPublicKey, computed);
+  return computed;
+}
 
 function dispatchEvent(
   tracker: OpenIdentityTracker,
@@ -131,14 +159,22 @@ async function attemptOpenRootIdentity(
 export async function ensureEngineRootIdentity(
   client: EngineClient,
   identity: IdentityKeysView,
+  isCurrent?: () => boolean,
 ): Promise<string | null> {
+  if (isCurrent && !isCurrent()) {
+    return null;
+  }
   const tracker = trackerFor(client);
-  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } = identity;
-  if (!signingKeyPair || !encapsulationKeyPair || !signingFingerprint) {
+  const { encapsulationKeyPair, signingKeyPair } = identity;
+  if (!signingKeyPair || !encapsulationKeyPair) {
     if (tracker.pendingOps === 0 && tracker.state.status === "closed") {
       return null;
     }
     await closeEngineRootIdentity(client);
+    return null;
+  }
+  const signingFingerprint = await resolveRootSigningFingerprint(identity);
+  if (!signingFingerprint || (isCurrent && !isCurrent())) {
     return null;
   }
 
@@ -151,6 +187,9 @@ export async function ensureEngineRootIdentity(
   }
 
   return enqueue(tracker, async () => {
+    if (isCurrent && !isCurrent()) {
+      return null;
+    }
     if (
       tracker.state.status === "open" &&
       tracker.state.fingerprint === signingFingerprint
@@ -159,6 +198,9 @@ export async function ensureEngineRootIdentity(
     }
     // Retry once if the worker restarted while waiting in queue or in flight.
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (isCurrent && !isCurrent()) {
+        return null;
+      }
       const opened = await attemptOpenRootIdentity(
         client,
         tracker,
@@ -198,19 +240,24 @@ export async function closeEngineRootIdentity(
 }
 
 /**
- * Best-effort close of any potentially open root identity on `client` (skips
- * dispatching when the tracker is already idle in `"closed"`). Never throws;
- * a failed close leaves the tracker in `"unknown"` so the next
- * `ensureEngineRootIdentity` call retries closing it.
+ * Best-effort close of any potentially open root identity on `client`.
+ * When `force` is omitted/false, skips dispatching if this client's tracker is
+ * already idle in `"closed"`; pass `force: true` after recovery or pairing so
+ * a second tab that never opened the identity still clears a shared leader
+ * engine's root keys. Never throws; a failed close leaves the tracker in
+ * `"unknown"` so the next `ensureEngineRootIdentity` call retries closing it.
  */
 export async function closeEngineRootIdentityIfOpen(
   client: EngineClient,
   onError?: (error: unknown) => void,
+  options?: { readonly force?: boolean },
 ): Promise<void> {
-  const tracker = trackers.get(client);
-  if (!tracker) return;
-  if (tracker.pendingOps === 0 && tracker.state.status === "closed") {
-    return;
+  if (!options?.force) {
+    const tracker = trackers.get(client);
+    if (!tracker) return;
+    if (tracker.pendingOps === 0 && tracker.state.status === "closed") {
+      return;
+    }
   }
   try {
     await closeEngineRootIdentity(client);
@@ -219,8 +266,8 @@ export async function closeEngineRootIdentityIfOpen(
   }
 }
 
-// Keep in sync with `decode_register` and `decode_login` errors in
-// `packages/core/crates/tearleads-engine-wasm/src/proto_remote_auth.rs`.
+// Keep in sync with `resolve_open_root_identity` and `verify_root_matches_public_keys`
+// in `packages/core/crates/tearleads-engine-wasm/src/proto_remote_auth_shared.rs`.
 const STALE_OPEN_ROOT_IDENTITY_PATTERN =
   /open root identity (?:is required|does not match)/i;
 
@@ -258,4 +305,37 @@ export async function retryOnceOnStaleEngineRootIdentity<T>(
     }
     return run();
   }
+}
+
+export interface OptionalEngineRootIdentityHooks {
+  readonly beforeStart?: (() => Promise<void>) | undefined;
+  readonly mayStart?: (() => boolean) | undefined;
+}
+
+/**
+ * Runs a workflow that uses the open root identity when `usesRoot` is true:
+ * checks `isCurrent()` before opening root keys, before starting the workflow,
+ * and before retrying once if another client sharing the same engine dropped
+ * or replaced the open root identity.
+ */
+export function runWithOptionalEngineRootIdentity<T>(
+  client: EngineClient,
+  identity: IdentityKeysView,
+  usesRoot: boolean,
+  isCurrent: () => boolean,
+  run: (hooks: OptionalEngineRootIdentityHooks) => Promise<T>,
+): Promise<T> {
+  if (!usesRoot) return run({});
+  return retryOnceOnStaleEngineRootIdentity(
+    client,
+    () =>
+      run({
+        beforeStart: async () => {
+          if (!isCurrent()) return;
+          await ensureEngineRootIdentity(client, identity, isCurrent);
+        },
+        mayStart: isCurrent,
+      }),
+    isCurrent,
+  );
 }

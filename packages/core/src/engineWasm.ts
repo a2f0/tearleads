@@ -165,7 +165,6 @@ export type {
   EngineRemoteDeviceActorInput,
   EngineRemoteDeviceDescriptorInput,
   EngineRemoteRootAdminInput,
-  EngineRemoteRootKeysInput,
   EngineRemoteTwoFactorInput,
 } from "./engineRemoteWorkflowTypes";
 export { readRpcResponseSyncStatus } from "./engineRpcSyncStatus";
