@@ -134,21 +134,67 @@ test("document move modal clears before the network mutation resolves", async ()
   expect(calls).toEqual(["select:note-1", "clear"]);
 });
 
+async function expectOfflineRefusal(
+  modalState: NonNullable<ExplorerModalSubmitParams["modalState"]>,
+  expectedError: string,
+) {
+  const backgroundErrors: Array<string | null> = [];
+  let starts = 0;
+
+  await submitExplorerModalAction(
+    createSubmitParams({
+      modalState,
+      online: false,
+      setBackgroundActionError: (error) => {
+        backgroundErrors.push(error);
+      },
+      startContainerPurge: () => {
+        starts += 1;
+      },
+      startEmptyTrash: () => {
+        starts += 1;
+      },
+    }),
+  );
+
+  expect(starts).toBe(0);
+  expect(backgroundErrors).toEqual([expectedError]);
+}
+
+async function submitAndFlush(
+  overrides: Partial<ExplorerModalSubmitParams>,
+): Promise<{
+  bannerErrors: Array<string | null>;
+  logged: Array<[string | Error, unknown]>;
+}> {
+  const logged: Array<[string | Error, unknown]> = [];
+  const bannerErrors: Array<string | null> = [];
+  await submitExplorerModalAction(
+    createSubmitParams({
+      draftTargetContainerId: "target-container",
+      logError: (message, cause) => {
+        logged.push([message, cause]);
+      },
+      setBackgroundActionError: (error) => {
+        bannerErrors.push(error);
+      },
+      ...overrides,
+    }),
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  return { bannerErrors, logged };
+}
+
 test("purge modal navigates to the parent, hands off to the purge run, and closes", async () => {
   const calls: string[] = [];
 
   await submitExplorerModalAction(
     createSubmitParams({
-      clearModal: () => {
-        calls.push("clear");
-      },
+      clearModal: () => calls.push("clear"),
       modalState: { mode: "purge", nodeId: "container-1" },
-      setSelectedId: (id) => {
-        calls.push(`select:${id}`);
-      },
-      startContainerPurge: (containerId) => {
-        calls.push(`purge:${containerId}`);
-      },
+      setSelectedId: (id) => calls.push(`select:${id}`),
+      startContainerPurge: (containerId) => calls.push(`purge:${containerId}`),
     }),
   );
 
@@ -163,28 +209,12 @@ test("purge modal navigates to the parent, hands off to the purge run, and close
 });
 
 test("purge modal refuses to permanently delete while offline", async () => {
-  const backgroundErrors: Array<string | null> = [];
-  let purgeStarts = 0;
-
-  await submitExplorerModalAction(
-    createSubmitParams({
-      modalState: { mode: "purge", nodeId: "container-1" },
-      online: false,
-      setBackgroundActionError: (error) => {
-        backgroundErrors.push(error);
-      },
-      startContainerPurge: () => {
-        purgeStarts += 1;
-      },
-    }),
-  );
-
   // Offline permanent-delete short-circuits with a clear message and never
   // starts the purge run (there is no offline delete outbox).
-  expect(purgeStarts).toBe(0);
-  expect(backgroundErrors).toEqual([
+  await expectOfflineRefusal(
+    { mode: "purge", nodeId: "container-1" },
     "You must be online to permanently delete this folder.",
-  ]);
+  );
 });
 
 test("empty-trash modal hands off to the empty-trash run and closes", async () => {
@@ -192,13 +222,10 @@ test("empty-trash modal hands off to the empty-trash run and closes", async () =
 
   await submitExplorerModalAction(
     createSubmitParams({
-      clearModal: () => {
-        calls.push("clear");
-      },
+      clearModal: () => calls.push("clear"),
       modalState: { mode: "empty-trash", nodeId: "trash-container" },
-      startEmptyTrash: (trashContainerId) => {
-        calls.push(`empty:${trashContainerId}`);
-      },
+      startEmptyTrash: (trashContainerId) =>
+        calls.push(`empty:${trashContainerId}`),
     }),
   );
 
@@ -206,48 +233,20 @@ test("empty-trash modal hands off to the empty-trash run and closes", async () =
 });
 
 test("empty-trash modal refuses while offline", async () => {
-  const backgroundErrors: Array<string | null> = [];
-  let emptyStarts = 0;
-
-  await submitExplorerModalAction(
-    createSubmitParams({
-      modalState: { mode: "empty-trash", nodeId: "trash-container" },
-      online: false,
-      setBackgroundActionError: (error) => {
-        backgroundErrors.push(error);
-      },
-      startEmptyTrash: () => {
-        emptyStarts += 1;
-      },
-    }),
+  await expectOfflineRefusal(
+    { mode: "empty-trash", nodeId: "trash-container" },
+    "You must be online to empty the Trash.",
   );
-
-  expect(emptyStarts).toBe(0);
-  expect(backgroundErrors).toEqual(["You must be online to empty the Trash."]);
 });
 
 test("a thrown document link reports the original error after the modal closed", async () => {
   const failure = new Error("link failed");
-  const logged: Array<[string | Error, unknown]> = [];
-  const bannerErrors: Array<string | null> = [];
-
-  await submitExplorerModalAction(
-    createSubmitParams({
-      draftTargetContainerId: "target-container",
-      linkDocument: async () => {
-        throw failure;
-      },
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-      modalState: { mode: "link-document", documentLocalId: "note-1" },
-      setBackgroundActionError: (error) => {
-        bannerErrors.push(error);
-      },
-    }),
-  );
-  await Promise.resolve();
-  await Promise.resolve();
+  const { bannerErrors, logged } = await submitAndFlush({
+    linkDocument: async () => {
+      throw failure;
+    },
+    modalState: { mode: "link-document", documentLocalId: "note-1" },
+  });
 
   expect(bannerErrors).toEqual(["Failed to link document."]);
   expect(logged).toEqual([[expect.any(String), failure]]);
@@ -255,43 +254,23 @@ test("a thrown document link reports the original error after the modal closed",
 });
 
 test("a document move lost to database teardown stays local", async () => {
-  const logged: unknown[] = [];
-
-  await submitExplorerModalAction(
-    createSubmitParams({
-      draftTargetContainerId: "target-container",
-      logError: (_message, cause) => {
-        logged.push(cause);
-      },
-      modalState: { mode: "move-document", documentLocalId: "note-1" },
-      moveDocument: async () => {
-        // The SQLite worker client's own teardown message: the runtime was
-        // released under the in-flight move.
-        throw new Error("Database worker client has been destroyed.");
-      },
-    }),
-  );
-  await Promise.resolve();
-  await Promise.resolve();
+  const { logged } = await submitAndFlush({
+    modalState: { mode: "move-document", documentLocalId: "note-1" },
+    moveDocument: async () => {
+      // The SQLite worker client's own teardown message: the runtime was
+      // released under the in-flight move.
+      throw new Error("Database worker client has been destroyed.");
+    },
+  });
 
   expect(logged).toEqual([]);
 });
 
 test("a refused document move logs its label without an error", async () => {
-  const logged: Array<[string | Error, unknown]> = [];
-
-  await submitExplorerModalAction(
-    createSubmitParams({
-      draftTargetContainerId: "target-container",
-      logError: (message, cause) => {
-        logged.push([message, cause]);
-      },
-      modalState: { mode: "move-document", documentLocalId: "note-1" },
-      moveDocument: async () => null,
-    }),
-  );
-  await Promise.resolve();
-  await Promise.resolve();
+  const { logged } = await submitAndFlush({
+    modalState: { mode: "move-document", documentLocalId: "note-1" },
+    moveDocument: async () => null,
+  });
 
   expect(logged).toEqual([["Failed to move document.", undefined]]);
 });
