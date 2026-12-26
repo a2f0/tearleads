@@ -4,8 +4,8 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
     advance_user_device_chain_checkpoint, get_effective_user_identity_pin,
-    get_org_observed_identity_pin, list_verified_user_identities, upsert_org_observed_identity_pin,
-    upsert_trusted_user_identity_pin,
+    get_org_observed_identity_pin, get_trusted_user_identity_pin, list_verified_user_identities,
+    upsert_org_observed_identity_pin, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -150,4 +150,74 @@ fn org_observed_pins_isolate_organizations_and_yield_to_verified_links() {
     assert_eq!(listed_after_link.len(), 1);
     assert_eq!(listed_after_link[0].organization_id, None);
     assert_eq!(listed_after_link[0].device_state_hash, "hash-real");
+}
+
+#[test]
+fn verified_link_replaces_conflicting_global_observed_pin_but_enforces_verified_immutability() {
+    let mut conn = open_db();
+    let alice_self = pin(
+        "alice",
+        "alice-s",
+        "alice-e",
+        IdentityPinProvenance::SelfPin,
+    );
+    upsert_trusted_user_identity_pin(&mut conn, &alice_self).unwrap();
+
+    // Seed a legacy or backup-restored global `Observed` pin for Fake Bob.
+    let fake_bob = pin(
+        "bob",
+        "bob-fake-s",
+        "bob-fake-e",
+        IdentityPinProvenance::Observed,
+    );
+    let real_bob_obs = pin(
+        "bob",
+        "bob-real-s",
+        "bob-real-e",
+        IdentityPinProvenance::Observed,
+    );
+    upsert_trusted_user_identity_pin(&mut conn, &fake_bob).unwrap();
+
+    // Another unverified `Observed` pin with different keys is still refused.
+    assert!(matches!(
+        upsert_trusted_user_identity_pin(&mut conn, &real_bob_obs),
+        Err(RepoError::EquivocationDetected { .. })
+    ));
+
+    // A checked `Link` stealing Alice's signing key is still refused.
+    let steals_alice = TrustedUserIdentityPin {
+        user_id: "bob".to_owned(),
+        provenance: IdentityPinProvenance::Link,
+        ..alice_self
+    };
+    assert!(matches!(
+        upsert_trusted_user_identity_pin(&mut conn, &steals_alice),
+        Err(RepoError::EquivocationDetected { .. })
+    ));
+
+    // A checked `Link` with Real Bob's keys cleanly replaces the global `Observed` pin.
+    let real_bob_link = TrustedUserIdentityPin {
+        provenance: IdentityPinProvenance::Link,
+        ..real_bob_obs
+    };
+    assert_eq!(
+        upsert_trusted_user_identity_pin(&mut conn, &real_bob_link).unwrap(),
+        real_bob_link
+    );
+    assert_eq!(
+        get_trusted_user_identity_pin(&mut conn, DOMAIN, "bob").unwrap(),
+        Some(real_bob_link)
+    );
+
+    // Once `Link` is stored, another conflicting `Link` is refused.
+    let third_link = pin(
+        "bob",
+        "bob-third-s",
+        "bob-third-e",
+        IdentityPinProvenance::Link,
+    );
+    assert!(matches!(
+        upsert_trusted_user_identity_pin(&mut conn, &third_link),
+        Err(RepoError::EquivocationDetected { .. })
+    ));
 }

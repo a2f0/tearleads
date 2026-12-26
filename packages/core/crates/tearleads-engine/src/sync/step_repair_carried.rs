@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use super::document_stale_heal_support::req_field;
-use super::executor::projection_org_id;
+use super::executor::container_projection_org_id;
 use super::executor_peer_collect::collect_missing_projection_signer_users;
 use super::executor_principal_signers::collect_projection_group_refs;
 use super::executor_principals::{StagedGroupPolicyWarmup, persist_warmed_group_policies};
@@ -183,6 +183,7 @@ pub(super) fn build_descendant_batch_request<P: StepPorts>(
 /// The folders the server sent, and the read of whoever it takes to verify them.
 pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
+    organization_id: &str,
     unique_ids: &[String],
     raw: Result<HttpResponse, PortError>,
 ) -> Result<(BTreeMap<String, Value>, CarriedReads), SyncError> {
@@ -194,7 +195,6 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
     let mut signers = Vec::new();
     let mut outdated = OutdatedRecipients::default();
     let mut referenced_groups = Vec::new();
-    let mut batch_org: Option<String> = None;
     for item in batch.results {
         match item {
             DecodedContainerProjectionItem::Projection {
@@ -202,10 +202,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
                 projection,
                 ..
             } => {
-                let org = projection_org_id(&projection);
-                if batch_org.is_none() {
-                    batch_org = org.map(str::to_owned);
-                }
+                let org = container_projection_org_id(&projection).or(Some(organization_id));
                 signers.extend(collect_missing_projection_signer_users(
                     &projection,
                     &deps.exec.signers_for_org(org),
@@ -220,7 +217,7 @@ pub(super) fn decode_descendant_batch_response<P: StepPorts>(
         }
     }
     let reads = DeferredSignerRefreshStep::of_signers(
-        batch_org.as_deref(),
+        Some(organization_id),
         signers,
         outdated.groups,
         referenced_groups,

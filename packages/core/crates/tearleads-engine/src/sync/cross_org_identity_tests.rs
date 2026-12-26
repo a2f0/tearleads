@@ -292,3 +292,57 @@ fn backup_restore_isolates_org_observed_pins_and_honors_link_supersession() {
         Some((root_key_of(&real_dana.who), IdentityPinProvenance::Link))
     );
 }
+
+/// Blocker regression: a dishonest server injecting `"documentManifest"` naming
+/// `ORG_EVIL` onto an `ORG` container projection MUST NOT trick signer selection
+/// or known-organization checks into verifying the `ORG` folder with `ORG_EVIL`'s
+/// false signer.
+#[test]
+fn injected_document_manifest_on_container_cannot_select_evil_org_signers() {
+    let [real_dana_good, fake_dana_good] = two_danas(ORG);
+    let [_, fake_dana_evil] = two_danas(ORG_EVIL);
+    let dana_id = real_dana_good.id().to_owned();
+
+    let mut here = Here::new();
+    let alice_evil = alice_in_org(&here.alice, ORG_EVIL);
+
+    // Pin Fake Dana in ORG_EVIL so Fake Dana's signers live in exec.org_user_trust[ORG_EVIL].
+    let _ = verify_rekey_in_org(&mut here, &alice_evil, EVIL_FOLDER, &fake_dana_evil);
+    let good_shared = here.folder_shared_with(&real_dana_good.actor);
+    here.has_verified(&good_shared);
+
+    // Server forges an ORG container rekey signed by Fake Dana and injects a decoy
+    // `documentManifest` pointing at ORG_EVIL to try to steer signer lookup to ORG_EVIL.
+    let mut forged = rekeyed_by(
+        &fake_dana_good.actor,
+        &good_shared,
+        [&here.alice, &fake_dana_good.actor],
+    );
+    forged.as_object_mut().unwrap().insert(
+        "documentManifest".to_owned(),
+        json!({
+            "state": {
+                "documentId": "doc-decoy",
+                "organizationId": ORG_EVIL,
+            }
+        }),
+    );
+
+    assert_eq!(
+        crate::sync::executor::container_projection_org_id(&forged),
+        Some(ORG),
+        "container_projection_org_id must ignore injected documentManifest"
+    );
+
+    let err = read_folder_as(&mut here, "ctr-folder", &forged, &fake_dana_good);
+    assert_refused(
+        "injected documentManifest cross-org forgery",
+        err.map(drop),
+        KeyingVerificationCode::HashMismatch,
+    );
+    assert_eq!(
+        org_pin_fp(&mut here, ORG, &dana_id),
+        None,
+        "ORG must never pin Fake Dana via an injected documentManifest"
+    );
+}

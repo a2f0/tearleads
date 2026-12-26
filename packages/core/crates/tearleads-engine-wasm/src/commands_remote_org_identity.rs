@@ -184,22 +184,27 @@ pub(crate) fn prepare_import_verified_user<S: StoragePort + ?Sized>(
         )));
     }
     if *use_cached_pin && let Some(cached) = load_cached_pin(storage)? {
-        verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
         if cached.provenance >= *provenance {
+            verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
             return Ok(PreparedRead::Local(encode_imported_user(&cached)?));
         }
-        return Ok(PreparedRead::RaisePin {
-            pin: Box::new(TrustedUserIdentityPin {
-                provenance: *provenance,
-                ..cached
-            }),
-            fetch: UserIdentityReadStep::for_organization(
-                organization_id.as_deref(),
-                user_id,
-                *provenance,
-                expected,
-            ),
-        });
+        if verify_cached_user_identity_pin(api_origin, user_id, &cached, expected).is_ok() {
+            return Ok(PreparedRead::RaisePin {
+                pin: Box::new(TrustedUserIdentityPin {
+                    provenance: *provenance,
+                    ..cached
+                }),
+                fetch: UserIdentityReadStep::for_organization(
+                    organization_id.as_deref(),
+                    user_id,
+                    *provenance,
+                    expected,
+                ),
+            });
+        }
+        if cached.provenance >= IdentityPinProvenance::Link {
+            verify_cached_user_identity_pin(api_origin, user_id, &cached, expected)?;
+        }
     }
     let mut signed = None;
     if *provenance == IdentityPinProvenance::Observed {

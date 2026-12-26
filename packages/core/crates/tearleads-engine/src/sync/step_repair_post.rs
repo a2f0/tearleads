@@ -134,7 +134,12 @@ impl RepairDocumentAncestorsStep {
         unique_ids: Vec<String>,
         raw: Result<HttpResponse, PortError>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
-        let (served_by_id, reads) = decode_descendant_batch_response(deps, &unique_ids, raw)?;
+        let (served_by_id, reads) = decode_descendant_batch_response(
+            deps,
+            &ctx.primary_plan.head.organization_id,
+            &unique_ids,
+            raw,
+        )?;
         self.step_refresh_carried_recipients(deps, ctx, unique_ids, served_by_id, reads, None)
     }
 

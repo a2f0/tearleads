@@ -238,45 +238,65 @@ pub fn merge_trusted_identity_pins(
     }))
 }
 
-/// Monotonically merges `organization_observed_identity_pins` per
-/// `(identity_trust_domain, organization_id, user_id)`:
-/// - Existing same-org rows are immutable; conflicting keys in the same org are refused.
-/// - Rows for a `(domain, user_id)` already holding a verified `link` or `self` pin
-///   in `merged_global_pins` are dropped so a verified link always supersedes
-///   org-scoped observed guesses without blocking backup restores.
-/// - A signing key already bound to another user in `merged_global_pins` or within
-///   the same `(domain, organization_id)` is refused.
-///
-/// # Errors
-/// Returns [`BackupError::Invalid`] on malformed data, same-org pin conflict,
-/// or cross-user signing key binding conflict.
-fn global_user_has_verified_pin(
+/// Returns `true` when `row` is superseded by a verified (`link`/`self`) pin in `global`.
+fn org_pin_superseded_by_global(
     global: Option<&BackupTable>,
-    domain: &str,
-    user_id: &str,
+    row: &BackupRow,
+    check_conflicts: bool,
 ) -> Result<bool, BackupError> {
     let Some(global) = global else {
         return Ok(false);
     };
-    for row in &global.rows {
-        if require_string(row, "identity_trust_domain", IDENTITY_PIN_LABEL)? == domain
-            && require_string(row, "user_id", IDENTITY_PIN_LABEL)? == user_id
-            && matches!(
-                require_string(row, "provenance", IDENTITY_PIN_LABEL)?,
-                "link" | "self"
-            )
-        {
-            return Ok(true);
+    let domain = require_string(row, "identity_trust_domain", ORG_IDENTITY_PIN_LABEL)?;
+    let user_id = require_string(row, "user_id", ORG_IDENTITY_PIN_LABEL)?;
+    let signing_key = require_hash(row, "signing_key_fingerprint", ORG_IDENTITY_PIN_LABEL)?;
+    for g_row in &global.rows {
+        if require_string(g_row, "identity_trust_domain", IDENTITY_PIN_LABEL)? != domain {
+            continue;
+        }
+        let g_uid = require_string(g_row, "user_id", IDENTITY_PIN_LABEL)?;
+        let g_key = require_hash(g_row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
+        let g_verified = matches!(
+            require_string(g_row, "provenance", IDENTITY_PIN_LABEL)?,
+            "link" | "self"
+        );
+        if g_uid == user_id {
+            if g_verified {
+                return Ok(true);
+            }
+            if check_conflicts {
+                ensure_immutable_pin_match(
+                    g_row,
+                    row,
+                    "Backup conflicts with a trusted identity pin",
+                )?;
+            }
+        } else if g_key == signing_key {
+            if g_verified {
+                return Ok(true);
+            }
+            if check_conflicts {
+                return Err(BackupError::invalid(format!(
+                    "Backup conflicts with a trusted identity pin (user_id) in {domain}"
+                )));
+            }
         }
     }
     Ok(false)
 }
 
-/// Monotonically merges `organization_observed_identity_pins` across local and backup tables,
-/// dropping rows superseded by a verified global pin and refusing same-org or key-binding conflicts.
+/// Monotonically merges `organization_observed_identity_pins` per
+/// `(identity_trust_domain, organization_id, user_id)`:
+/// - Existing same-org rows are immutable; conflicting keys in the same org are refused.
+/// - Rows superseded by a verified `link` or `self` pin in `merged_global_pins`
+///   (matching either `user_id` or `signing_key_fingerprint`) are dropped so a
+///   verified link always supersedes org-scoped observed guesses without blocking restore.
+/// - A signing key bound to another unverified global `observed` user or within
+///   the same `(domain, organization_id)` is refused.
 ///
 /// # Errors
-/// Returns [`BackupError::AnchorConflict`] on conflicting keys or malformed rows.
+/// Returns [`BackupError::Invalid`] on malformed data, same-org pin conflict,
+/// or cross-user signing key binding conflict.
 #[inline(never)]
 pub fn merge_organization_observed_identity_pins(
     current: Option<&BackupTable>,
@@ -299,13 +319,7 @@ pub fn merge_organization_observed_identity_pins(
 
     let mut current_rows = read_rows(current)?;
     for (key, restored_row) in read_rows(restored)?.into_entries() {
-        let domain = require_string(
-            &restored_row,
-            "identity_trust_domain",
-            ORG_IDENTITY_PIN_LABEL,
-        )?;
-        let user_id = require_string(&restored_row, "user_id", ORG_IDENTITY_PIN_LABEL)?;
-        if global_user_has_verified_pin(merged_global_pins, domain, user_id)? {
+        if org_pin_superseded_by_global(merged_global_pins, &restored_row, false)? {
             continue;
         }
         if let Some(current_row) = current_rows.get(&key) {
@@ -325,41 +339,13 @@ pub fn merge_organization_observed_identity_pins(
     let mut final_rows = Vec::new();
     let mut user_by_org_signing_key: StringMap<String> = StringMap::new();
     for row in current_rows.into_rows() {
+        if org_pin_superseded_by_global(merged_global_pins, &row, true)? {
+            continue;
+        }
         let domain = require_string(&row, "identity_trust_domain", ORG_IDENTITY_PIN_LABEL)?;
         let org_id = require_string(&row, "organization_id", ORG_IDENTITY_PIN_LABEL)?;
         let user_id = require_string(&row, "user_id", ORG_IDENTITY_PIN_LABEL)?;
         let signing_key = require_hash(&row, "signing_key_fingerprint", ORG_IDENTITY_PIN_LABEL)?;
-        let mut superseded = false;
-        if let Some(global) = merged_global_pins {
-            for g_row in &global.rows {
-                if require_string(g_row, "identity_trust_domain", IDENTITY_PIN_LABEL)? != domain {
-                    continue;
-                }
-                let g_uid = require_string(g_row, "user_id", IDENTITY_PIN_LABEL)?;
-                let g_key = require_hash(g_row, "signing_key_fingerprint", IDENTITY_PIN_LABEL)?;
-                if g_uid == user_id {
-                    if matches!(
-                        require_string(g_row, "provenance", IDENTITY_PIN_LABEL)?,
-                        "link" | "self"
-                    ) {
-                        superseded = true;
-                        break;
-                    }
-                    ensure_immutable_pin_match(
-                        g_row,
-                        &row,
-                        "Backup conflicts with a trusted identity pin",
-                    )?;
-                } else if g_key == signing_key {
-                    return Err(BackupError::invalid(format!(
-                        "Backup conflicts with a trusted identity pin (user_id) in {domain}"
-                    )));
-                }
-            }
-        }
-        if superseded {
-            continue;
-        }
         bind_unique_signing_key(
             &mut user_by_org_signing_key,
             format!("{domain}\0{org_id}\0{signing_key}"),

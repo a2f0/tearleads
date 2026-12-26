@@ -3,7 +3,8 @@
 //! override Eve's observed pin globally.
 
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin,
+    IdentityPinProvenance, TrustedUserIdentityPin, get_trusted_user_identity_pin,
+    upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::org_identity_pins::{
     get_effective_user_identity_pin, get_org_observed_identity_pin,
@@ -177,4 +178,51 @@ fn same_org_observed_pin_still_refuses_silent_key_swap() {
     let refused = installs.import_bob_with(Some(EVES_ORG), "observed", &third_fp, false);
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(installs.org_pin_fp(EVES_ORG), Some(fake_fp));
+}
+
+/// Even when an older version or restored backup left a false `observed` pin in the
+/// global `trusted_user_identity_pins` table, verifying a real checked identity link
+/// MUST replace it cleanly and unblock Alice's organization.
+#[test]
+fn checked_identity_link_replaces_legacy_global_observed_false_bob() {
+    let mut installs = Installs::with_bob_in_the_group();
+    let fake = false_bob();
+    let fake_fp = fake.signing_fp.clone();
+    let real_fp = installs.bobs();
+
+    // Seed a legacy/restored global `observed` row for Fake Bob in trusted_user_identity_pins.
+    {
+        let storage = &mut HostStoragePort::new(&installs.device.host);
+        let legacy_pin = TrustedUserIdentityPin {
+            identity_trust_domain: API.to_owned(),
+            user_id: BOB_ID.to_owned(),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: encode_canonical_base64(&fake.verify_key),
+            signing_key_fingerprint: fake.signing_fp.clone(),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: encode_canonical_base64(&fake.encap_key),
+            encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fake.encap_key)),
+            first_seen_at: "2026-04-07T00:01:00.000Z".to_owned(),
+            provenance: IdentityPinProvenance::Observed,
+        };
+        upsert_trusted_user_identity_pin(storage, &legacy_pin).unwrap();
+    }
+    assert_eq!(
+        installs.global_pin(),
+        Some((fake_fp, IdentityPinProvenance::Observed))
+    );
+
+    // Checking Real Bob's identity link replaces the global `observed` row cleanly.
+    let linked = installs.import_bob_with(None, "link", &real_fp, true);
+    assert_eq!(linked["ok"], true, "{linked}");
+    assert_eq!(linked["data"]["signingKeyFingerprint"], real_fp);
+    assert_eq!(
+        installs.global_pin(),
+        Some((real_fp, IdentityPinProvenance::Link))
+    );
+
+    // Group mutation in Alice's org now succeeds cleanly with Real Bob.
+    let commit = installs.change_group();
+    assert_eq!(members(&commit, "groupPolicy"), [BOB_ID, USER_ID]);
 }

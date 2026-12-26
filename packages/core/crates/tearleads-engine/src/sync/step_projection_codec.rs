@@ -7,7 +7,7 @@ use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::containers::container_roles::signed_metadata_document_id;
-use super::executor::projection_org_id;
+use super::executor::{container_projection_org_id, projection_org_id};
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
 use super::group_owners::check_group_owners;
@@ -259,9 +259,7 @@ fn decode_container_metadata_result(
 ) -> Result<DecodedProjectionQuery, SyncError> {
     let mut ids = Vec::with_capacity(1 + extra_containers.len());
     ids.push(container_id.to_owned());
-    for (ecid, _) in extra_containers {
-        ids.push(ecid.clone());
-    }
+    ids.extend(extra_containers.iter().map(|(ecid, _)| ecid.clone()));
     let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
     let mut primary_meta = None;
     let mut extras = Vec::with_capacity(1 + extra_containers.len() * 2);
@@ -275,16 +273,11 @@ fn decode_container_metadata_result(
             DecodedContainerProjectionItem::Failure { .. } => {}
             DecodedContainerProjectionItem::Projection {
                 container_id: cid,
-                projection: mut container_proj,
+                projection: container_proj,
                 metadata_document,
                 metadata_document_failure,
             } => {
                 let is_primary = cid == container_id;
-                // Only a document has this field, and what reads the answer tells
-                // the two apart by it.
-                if let Some(fields) = container_proj.as_object_mut() {
-                    let _ = fields.remove("documentManifest");
-                }
                 let expected_did = if is_primary {
                     document_id
                 } else if let Some((_, edid)) =
@@ -399,8 +392,7 @@ fn with_own_groups<S: StoragePort + ?Sized>(
     Ok((kept, left_out))
 }
 
-/// Whether `projection`, which the server sent for `target` or along with it as an extra, is
-/// one of a document.
+/// Whether `projection` served for `target` (or as an extra) is a document.
 pub(super) fn is_served_document(
     target: &ProjectionTarget,
     is_extra: bool,
@@ -414,6 +406,18 @@ pub(super) fn is_served_document(
         ProjectionTarget::ContainerMetadata { .. } => {
             !is_extra || projection.get("documentManifest").is_some()
         }
+    }
+}
+
+pub(super) fn projection_org_id_for<'a>(
+    target: &ProjectionTarget,
+    is_extra: bool,
+    p: &'a Value,
+) -> Option<&'a str> {
+    if is_served_document(target, is_extra, p) {
+        projection_org_id(p)
+    } else {
+        container_projection_org_id(p)
     }
 }
 
@@ -455,7 +459,7 @@ pub(super) fn verify_and_filter_staged_batch_with_signatures<'a, S: StoragePort 
     check_group_owners(storage, staged, projection)?;
     let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
     let verify = |extra, p: &Value| {
-        let signers = signers_for(projection_org_id(p));
+        let signers = signers_for(projection_org_id_for(target, extra, p));
         if is_served_document(target, extra, p) {
             Signatures::of_document(p, &signers, groups)
         } else if matches!(target, ProjectionTarget::DeletedContainer(_)) {
@@ -483,11 +487,10 @@ pub(super) fn verify_and_filter_staged_batch_with_signatures<'a, S: StoragePort 
         {
             founder_orgs.extend(staged.founders.relied_on(storage, kept)?);
         }
-        let group_refs: Vec<(String, String)> = std::iter::once(&primary)
-            .chain(verified_extras.iter().map(|(_, _, sigs)| sigs))
-            .flat_map(Signatures::group_refs)
-            .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
-            .collect();
+        let mut group_refs = Vec::new();
+        for sigs in std::iter::once(&primary).chain(verified_extras.iter().map(|(_, _, s)| s)) {
+            group_refs.extend(sigs.group_refs().map(|(o, p)| (o.to_owned(), p.to_owned())));
+        }
         retain_staged_for_group_refs(&group_refs, &founder_orgs, staged);
     }
     Ok(VerifiedServedBatch {

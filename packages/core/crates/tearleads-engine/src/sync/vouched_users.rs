@@ -10,7 +10,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use super::executor::{projection_org_id, scoped_user_id, scoped_user_key};
+use super::executor::{scoped_user_id, scoped_user_key};
 use super::executor_chains::TrustedUserChainHistory;
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::group_owners::check_stored_group_owners;
@@ -29,7 +29,9 @@ use super::step_projection_checkpoints::{
     accept_extra_projection, advance_document_manifest_checkpoint,
     enforce_and_advance_projection_checkpoints, enforce_container_projection_checkpoint,
 };
-use super::step_projection_codec::{VerifiedServedBatch, is_served_document};
+use super::step_projection_codec::{
+    VerifiedServedBatch, is_served_document, projection_org_id_for,
+};
 use super::{SyncError, WriterKeyMap};
 
 /// The IDs of users whom something that this device has accepted vouches for.
@@ -300,7 +302,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
         Some(&primary),
         env.now_iso,
     )?;
-    let primary_org = projection_org_id(projection);
+    let primary_org = projection_org_id_for(target, false, projection);
     let mut vouched = VouchedUsers::compared_one(primary_org, &primary, held, groups)?;
     let mut group_refs: Vec<(String, String)> = primary
         .group_refs()
@@ -310,7 +312,7 @@ pub(super) fn accept_served<S: StoragePort + ?Sized>(
     let mut disproved = StringSet::new();
     let mut disproved_users = StringSet::new();
     for (id, extra, signatures) in extras {
-        let extra_org = projection_org_id(&extra);
+        let extra_org = projection_org_id_for(target, true, &extra);
         let compared = run_sync_savepoint(storage, "accept_extra", |tx| {
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
             VouchedUsers::compared_one(extra_org, &signatures, held, groups)

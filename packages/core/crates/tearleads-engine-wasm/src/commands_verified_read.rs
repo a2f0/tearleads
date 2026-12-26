@@ -168,7 +168,10 @@ impl WasmSyncRuntime {
                         && stored.provenance >= IdentityPinProvenance::Link
                         && let Some(exec) = self.executor.as_mut()
                     {
-                        exec.clear_org_observed_user(&stored.user_id);
+                        exec.clear_superseded_observed_user(
+                            &stored.user_id,
+                            &stored.signing_key_fingerprint,
+                        );
                     }
                     return finish_now(
                         raised
@@ -322,7 +325,7 @@ impl WasmSyncRuntime {
                     && pin.provenance >= IdentityPinProvenance::Link
                     && let Some(exec) = self.executor.as_mut()
                 {
-                    exec.clear_org_observed_user(&pin.user_id);
+                    exec.clear_superseded_observed_user(&pin.user_id, &pin.signing_key_fingerprint);
                 }
                 Ok(VerifiedReadProgress::Done(output.encode()?))
             }

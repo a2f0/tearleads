@@ -17,7 +17,9 @@ use zeroize::Zeroizing;
 mod org_trust;
 pub use org_trust::OrgTrustScope;
 use org_trust::{ScopedUserTrust, insert_synced_chain_into};
-pub(crate) use org_trust::{projection_org_id, scoped_user_id, scoped_user_key};
+pub(crate) use org_trust::{
+    container_projection_org_id, projection_org_id, scoped_user_id, scoped_user_key,
+};
 
 use super::SyncError;
 use super::device_chain::SyncedUserDeviceChain;

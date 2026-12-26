@@ -149,7 +149,9 @@ fn org_observed_pins_isolate_orgs_enforce_same_org_immutability_and_yield_to_ver
             .is_err()
     );
 
-    // An org-observed pin cannot reuse a signing key globally bound to a different user.
+    // An org-observed pin reusing a signing key globally verified (`self`/`link`) for another
+    // user is dropped (matching live `clear_org_observed_pins_superseded_by`) so an old backup
+    // containing a rogue org's false pin never bricks restore.
     let alice_self = make_table(
         "trusted_user_identity_pins",
         GLOBAL_PIN_COLS,
@@ -157,8 +159,22 @@ fn org_observed_pins_isolate_orgs_enforce_same_org_immutability_and_yield_to_ver
             "alice", "pk-fake", &fp_fake, &fp_enc, "self",
         )],
     );
-    assert!(
+    let dropped =
         merge_organization_observed_identity_pins(None, Some(&org_evil), Some(&alice_self))
-            .is_err()
+            .unwrap()
+            .unwrap();
+    assert_eq!(dropped.rows.len(), 0);
+
+    // An org-observed pin reusing a signing key bound to a different global `observed` user
+    // is still refused.
+    let alice_obs = make_table(
+        "trusted_user_identity_pins",
+        GLOBAL_PIN_COLS,
+        vec![global_pin_row(
+            "alice", "pk-fake", &fp_fake, &fp_enc, "observed",
+        )],
+    );
+    assert!(
+        merge_organization_observed_identity_pins(None, Some(&org_evil), Some(&alice_obs)).is_err()
     );
 }

@@ -186,10 +186,44 @@ pub fn get_bound_user_id_for_signing_key<S: StoragePort + ?Sized>(
     )?))
 }
 
+fn upgrade_matching_trusted_pin<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    existing: TrustedUserIdentityPin,
+    pin: &TrustedUserIdentityPin,
+) -> Result<TrustedUserIdentityPin, RepoError> {
+    let effective = if pin.provenance > existing.provenance {
+        let _ = exec_sql(
+            tx,
+            r#"UPDATE "trusted_user_identity_pins" SET provenance = ?3 WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+            vec![
+                SqlValue::Text(pin.identity_trust_domain.clone()),
+                SqlValue::Text(pin.user_id.clone()),
+                SqlValue::Text(pin.provenance.as_str().to_owned()),
+            ],
+        )?;
+        TrustedUserIdentityPin {
+            provenance: pin.provenance,
+            ..existing
+        }
+    } else {
+        existing
+    };
+    if effective.provenance >= IdentityPinProvenance::Link {
+        clear_org_observed_pins_superseded_by(
+            tx,
+            &pin.identity_trust_domain,
+            &pin.user_id,
+            &pin.signing_key_fingerprint,
+        )?;
+    }
+    Ok(effective)
+}
+
 /// Inserts a new `trusted_user_identity_pins` row or raises `provenance`
 /// monotonically (`observed -> link -> self`) while preserving `first_seen_at`
 /// and rejecting any change to suites, public keys, or fingerprints as
-/// [`RepoError::EquivocationDetected`].
+/// [`RepoError::EquivocationDetected`], except that a verified `link` or `self`
+/// pin may supersede an unverified global `observed` row.
 ///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`], [`RepoError::EquivocationDetected`], or
@@ -205,10 +239,18 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         )));
     }
     run_in_savepoint(storage, "upsert_identity_pin", |tx| {
+        let mut replaced_observed = false;
         if let Some(existing) =
             get_trusted_user_identity_pin(tx, &pin.identity_trust_domain, &pin.user_id)?
         {
-            if !pin_keys_match(&existing, pin) {
+            if pin_keys_match(&existing, pin) {
+                return upgrade_matching_trusted_pin(tx, existing, pin);
+            }
+            if existing.provenance == IdentityPinProvenance::Observed
+                && pin.provenance >= IdentityPinProvenance::Link
+            {
+                replaced_observed = true;
+            } else {
                 return Err(RepoError::EquivocationDetected {
                     scope: format!(
                         "trusted_identity:{}/{}",
@@ -217,34 +259,6 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
                     detail: "identity pin keys or fingerprints conflict with stored pin".to_owned(),
                 });
             }
-            let effective = if pin.provenance > existing.provenance {
-                let _ = exec_sql(
-                    tx,
-                    r#"UPDATE "trusted_user_identity_pins"
-                       SET provenance = ?3
-                       WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-                    vec![
-                        SqlValue::Text(pin.identity_trust_domain.clone()),
-                        SqlValue::Text(pin.user_id.clone()),
-                        SqlValue::Text(pin.provenance.as_str().to_owned()),
-                    ],
-                )?;
-                TrustedUserIdentityPin {
-                    provenance: pin.provenance,
-                    ..existing
-                }
-            } else {
-                existing
-            };
-            if effective.provenance >= IdentityPinProvenance::Link {
-                clear_org_observed_pins_superseded_by(
-                    tx,
-                    &pin.identity_trust_domain,
-                    &pin.user_id,
-                    &pin.signing_key_fingerprint,
-                )?;
-            }
-            return Ok(effective);
         }
         if let Some(bound_user_id) = get_bound_user_id_for_signing_key(
             tx,
@@ -259,6 +273,17 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
                 ),
                 detail: format!("signing key fingerprint already bound to user {bound_user_id}"),
             });
+        }
+        if replaced_observed {
+            let _ = exec_sql(
+                tx,
+                r#"DELETE FROM "trusted_user_identity_pins"
+                   WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+                vec![
+                    SqlValue::Text(pin.identity_trust_domain.clone()),
+                    SqlValue::Text(pin.user_id.clone()),
+                ],
+            )?;
         }
         let _ = exec_sql(
             tx,

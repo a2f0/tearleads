@@ -120,23 +120,17 @@ pub(crate) fn scoped_user_id(key: &str) -> &str {
     key
 }
 
-/// Extracts the owning `organizationId` from a served container, document, or
-/// deleted-container projection.
+/// Extracts the owning `organizationId` from a container or deleted-container
+/// projection strictly from its folder path / container fields (never `documentManifest`).
 #[inline(never)]
-pub(crate) fn projection_org_id(projection: &Value) -> Option<&str> {
+pub(crate) fn container_projection_org_id(projection: &Value) -> Option<&str> {
     projection
-        .pointer("/documentManifest/state/organizationId")
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|path| path.last())
+        .and_then(|entry| entry.pointer("/state/organizationId"))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            projection
-                .get("path")
-                .and_then(Value::as_array)
-                .and_then(|path| path.last())
-                .and_then(|entry| entry.pointer("/state/organizationId"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-        })
         .or_else(|| {
             projection
                 .get("organizationId")
@@ -149,6 +143,17 @@ pub(crate) fn projection_org_id(projection: &Value) -> Option<&str> {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
         })
+}
+
+/// Extracts the owning `organizationId` from a served container, document, or
+/// deleted-container projection.
+#[inline(never)]
+pub(crate) fn projection_org_id(projection: &Value) -> Option<&str> {
+    projection
+        .pointer("/documentManifest/state/organizationId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| container_projection_org_id(projection))
 }
 
 impl DefaultSyncLaneExecutor {
@@ -168,6 +173,31 @@ impl DefaultSyncLaneExecutor {
             evicted_any |= scope.user_targets.remove(user_id).is_some();
         }
         if evicted_any || self.asked_people.has_any_refusal(user_id) {
+            self.change_asked_people(AskedPeopleEvent::ClearUser(user_id.to_owned()));
+        }
+    }
+
+    /// Evicts org-scoped observed trust and any global cached trust for `user_id`
+    /// whose root key disagrees with `verified_root_signing_fp` (e.g. when a checked
+    /// identity link replaces a legacy or backup-restored global `Observed` pin).
+    #[inline(never)]
+    pub fn clear_superseded_observed_user(
+        &mut self,
+        user_id: &str,
+        verified_root_signing_fp: &str,
+    ) {
+        self.clear_org_observed_user(user_id);
+        let global_mismatches = self.signer_public_keys.iter().any(|(id, _)| {
+            id.writer_user_id == user_id
+                && id.writer_device_id == "root"
+                && id.writer_key_fingerprint != verified_root_signing_fp
+        });
+        if global_mismatches {
+            self.signer_public_keys
+                .retain(|id, _| id.writer_user_id != user_id);
+            let _ = self.trusted_chain_histories.remove(user_id);
+            let _ = self.trusted_user_chains.remove(user_id);
+            let _ = self.user_targets.remove(user_id);
             self.change_asked_people(AskedPeopleEvent::ClearUser(user_id.to_owned()));
         }
     }
