@@ -29,7 +29,6 @@ test("storeVerifiedPrincipalState persists signed state and epoch key", async ()
     ],
     signedAt: new Date("2026-04-07T12:00:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
 
   const storedState = await storeVerifiedPrincipalState(signedState, db);
@@ -62,7 +61,6 @@ test("storeVerifiedPrincipalState rejects same-version state hash conflicts", as
     kemPublicKey: publicKey,
     signedAt: new Date("2026-04-07T12:10:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
 
   await expect(
@@ -72,7 +70,6 @@ test("storeVerifiedPrincipalState rejects same-version state hash conflicts", as
       kemPublicKey: publicKey,
       signedAt: new Date("2026-04-07T12:11:00.000Z").toISOString(),
       signer,
-      signingPrivateKey: signer.signingPrivateKey,
     }),
   ).rejects.toThrow("Principal state version conflict");
 });

@@ -35,7 +35,6 @@ test("storeVerifiedPrincipalState accepts empty initial states signed by authori
     externalAuthority,
     signedAt: "2026-04-07T12:08:00.000Z",
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
   await expect(storeVerifiedPrincipalState(signedState, db)).rejects.toThrow(
     "Principal state signer must be an admin",
@@ -100,7 +99,6 @@ test("storeVerifiedPrincipalState rejects successor states signed by non-admins"
     kemPublicKey: principalKeyPair.publicKey,
     signedAt: new Date("2026-04-07T12:08:00.000Z").toISOString(),
     signer: adminSigner,
-    signingPrivateKey: adminSigner.signingPrivateKey,
   });
   const successorState = await buildSignedPrincipalState({
     principalType: "group",
@@ -110,7 +108,6 @@ test("storeVerifiedPrincipalState rejects successor states signed by non-admins"
     kemPublicKey: principalKeyPair.publicKey,
     signedAt: new Date("2026-04-07T12:09:00.000Z").toISOString(),
     signer: outsiderSigner,
-    signingPrivateKey: outsiderSigner.signingPrivateKey,
   });
 
   await expect(storeVerifiedPrincipalState(successorState, db)).rejects.toThrow(
@@ -134,7 +131,6 @@ test("storeVerifiedPrincipalState rejects member removal without key rotation", 
     ],
     signedAt: new Date("2026-04-07T12:12:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
 
   await expect(
@@ -146,7 +142,6 @@ test("storeVerifiedPrincipalState rejects member removal without key rotation", 
       kemPublicKey: publicKey,
       signedAt: new Date("2026-04-07T12:13:00.000Z").toISOString(),
       signer,
-      signingPrivateKey: signer.signingPrivateKey,
     }),
   ).rejects.toThrow(
     "Principal policy shrink requires a new key epoch and key material",

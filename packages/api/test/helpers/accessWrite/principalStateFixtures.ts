@@ -50,11 +50,8 @@ export async function buildSignedPrincipalState(input: {
   readonly projection?: SignPrincipalStateInput["projection"];
   readonly externalAuthority?: SignPrincipalStateInput["externalAuthority"];
   readonly signedAt: string;
-  readonly signer: {
-    readonly signerUserId: string;
-    readonly signerUserKeyFingerprint: string;
-  };
-  readonly signingPrivateKey: Uint8Array;
+  readonly signer: PrincipalSignerFixture;
+  readonly signingPrivateKey?: Uint8Array;
 }) {
   const kemPublicKey =
     input.kemPublicKey ?? generateKemSeedAndKeyPair().publicKey;
@@ -80,16 +77,15 @@ export async function buildSignedPrincipalState(input: {
         ? { externalAuthority: input.externalAuthority }
         : {}),
     },
-    input.signingPrivateKey,
+    input.signingPrivateKey ?? input.signer.signingPrivateKey,
   );
 }
 
 export async function storeSignedPrincipalState(
   input: Parameters<typeof buildSignedPrincipalState>[0],
-  options?: Parameters<typeof storeVerifiedPrincipalState>[2],
 ) {
   const signedState = await buildSignedPrincipalState(input);
-  return storeVerifiedPrincipalState(signedState, db, options);
+  return storeVerifiedPrincipalState(signedState, db);
 }
 
 export interface RecipientUserFixture extends SigningKeyPair {

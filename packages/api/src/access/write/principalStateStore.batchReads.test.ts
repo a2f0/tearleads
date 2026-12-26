@@ -21,7 +21,6 @@ test("getCurrentPrincipalStates batches latest state lookup by principal id", as
     principalId: firstPrincipalId,
     signedAt: new Date("2026-04-07T15:00:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
 
   await storeSignedPrincipalState({
@@ -32,7 +31,6 @@ test("getCurrentPrincipalStates batches latest state lookup by principal id", as
     keyEpoch: 2,
     signedAt: new Date("2026-04-07T15:05:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
 
   await storeSignedPrincipalState({
@@ -40,7 +38,6 @@ test("getCurrentPrincipalStates batches latest state lookup by principal id", as
     principalId: secondPrincipalId,
     signedAt: new Date("2026-04-07T15:10:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
 
   const currentStates = await getCurrentPrincipalStates(
@@ -64,7 +61,6 @@ test("getPrincipalStatesForReferences batches exact historical state lookup by r
     principalId,
     signedAt: new Date("2026-04-07T15:20:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
   const secondState = await storeSignedPrincipalState({
     principalType: "group",
@@ -74,7 +70,6 @@ test("getPrincipalStatesForReferences batches exact historical state lookup by r
     keyEpoch: 2,
     signedAt: new Date("2026-04-07T15:25:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
 
   const states = await getPrincipalStatesForReferences(

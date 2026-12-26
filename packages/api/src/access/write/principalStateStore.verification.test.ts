@@ -44,7 +44,6 @@ test("storeVerifiedPrincipalState rejects projection roots that do not match the
     principalType: "group",
     signedAt: new Date("2026-04-07T12:05:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
   await expect(
     storeVerifiedPrincipalState(
@@ -66,7 +65,6 @@ test("storeVerifiedPrincipalState rejects encrypted payloads that do not match t
     principalType: "organization",
     signedAt: new Date("2026-04-07T12:06:00.000Z").toISOString(),
     signer,
-    signingPrivateKey: signer.signingPrivateKey,
   });
   const tamperedCiphertext = JSON.stringify({
     members: [],

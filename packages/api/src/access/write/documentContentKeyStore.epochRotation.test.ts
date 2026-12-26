@@ -31,16 +31,18 @@ const ROTATE_EPOCH_ERROR = new DocumentContentKeyBundleError(
   409,
 );
 
-async function expectSameEpochRejectedAfterTargetChange(
-  documentId: string,
-  targets: Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>,
-  envelopes: ReturnType<typeof targetEnvelopes>,
-  checkStaleLatest: boolean,
-) {
-  if (checkStaleLatest) {
+async function expectSameEpochRejectedAfterTargetChange(input: {
+  readonly documentId: string;
+  readonly targets: Awaited<
+    ReturnType<typeof resolveCurrentDocumentKekTargets>
+  >;
+  readonly envelopes: ReturnType<typeof targetEnvelopes>;
+  readonly checkStaleLatest: boolean;
+}) {
+  if (input.checkStaleLatest) {
     await expect(
       getLatestCurrentDocumentContentKeyBundle(
-        { currentTargets: targets, documentId },
+        { currentTargets: input.targets, documentId: input.documentId },
         db,
       ),
     ).rejects.toMatchObject(STALE_BUNDLE_ERROR);
@@ -48,10 +50,10 @@ async function expectSameEpochRejectedAfterTargetChange(
   await expect(
     storeDocumentBundleAttempt({
       contentKeyEpoch: 1,
-      documentId,
+      documentId: input.documentId,
       includeSignedBundle: false,
-      resolvedTargets: targets,
-      targets: envelopes,
+      resolvedTargets: input.targets,
+      targets: input.envelopes,
     }),
   ).rejects.toMatchObject(ROTATE_EPOCH_ERROR);
 }
@@ -85,12 +87,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
     setup.documentId,
     db,
   );
-  await expectSameEpochRejectedAfterTargetChange(
-    setup.documentId,
-    movedTargets,
-    targetEnvelopes(movedTargets, "moved"),
-    true,
-  );
+  await expectSameEpochRejectedAfterTargetChange({
+    documentId: setup.documentId,
+    targets: movedTargets,
+    envelopes: targetEnvelopes(movedTargets, "moved"),
+    checkStaleLatest: true,
+  });
 
   const rotatedEnvelopes = targetEnvelopes(movedTargets, "rotated");
   await expect(
@@ -133,12 +135,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after conta
     setup.documentId,
     db,
   );
-  await expectSameEpochRejectedAfterTargetChange(
-    setup.documentId,
-    rekeyedTargets,
-    targetEnvelopes(rekeyedTargets, "rekeyed"),
-    true,
-  );
+  await expectSameEpochRejectedAfterTargetChange({
+    documentId: setup.documentId,
+    targets: rekeyedTargets,
+    envelopes: targetEnvelopes(rekeyedTargets, "rekeyed"),
+    checkStaleLatest: true,
+  });
 
   const rotatedEnvelopes = targetEnvelopes(rekeyedTargets, "rotated");
   const rotatedInput = await signedDocumentContentKeyBundleInput({
@@ -176,12 +178,12 @@ test("storeDocumentContentKeyBundle requires a new content key epoch after targe
     db,
   );
   const shrunkEnvelopes = targetEnvelopes(shrunkTargets, "rotated");
-  await expectSameEpochRejectedAfterTargetChange(
-    setup.documentId,
-    shrunkTargets,
-    shrunkEnvelopes,
-    false,
-  );
+  await expectSameEpochRejectedAfterTargetChange({
+    documentId: setup.documentId,
+    targets: shrunkTargets,
+    envelopes: shrunkEnvelopes,
+    checkStaleLatest: false,
+  });
 
   await expect(
     storeDocumentBundleAttempt({

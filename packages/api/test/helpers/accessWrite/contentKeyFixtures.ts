@@ -19,20 +19,16 @@ async function createCanonicalWriteHeader(input: {
   readonly organizationId: string;
   readonly contentRecordId: string;
   readonly metadataSalt: string;
-  readonly nonceDomainHash?: string;
-  readonly signature?: string;
 }): Promise<WriteHeader> {
-  const nonceDomainHash =
-    input.nonceDomainHash ??
-    (await computeContentRecordNonceDomainHash({
-      version: 1,
-      organizationId: input.organizationId,
-      objectKind: input.objectKind,
-      objectId: input.objectId,
-      contentKeyEpoch: 1,
-      encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-      contentRecordId: input.contentRecordId,
-    }));
+  const nonceDomainHash = await computeContentRecordNonceDomainHash({
+    version: 1,
+    organizationId: input.organizationId,
+    objectKind: input.objectKind,
+    objectId: input.objectId,
+    contentKeyEpoch: 1,
+    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
+    contentRecordId: input.contentRecordId,
+  });
 
   return {
     dependencyManifestHashes: [],
@@ -52,7 +48,7 @@ async function createCanonicalWriteHeader(input: {
     writerDeviceId: "device-1",
     writerKeyFingerprint: await hashOf(`${input.metadataSalt}:writer`),
     signedAt: new Date().toISOString(),
-    signature: input.signature ?? `${input.metadataSalt}:signature`,
+    signature: `${input.metadataSalt}:signature`,
   };
 }
 
@@ -77,7 +73,6 @@ export async function assertReusedContentRecordDomainRejected(input: {
     organizationId,
     contentRecordId: input.firstRecordId,
     metadataSalt: input.saltPrefix,
-    signature: `${input.saltPrefix}:signature`,
   });
 
   await input.storeHeader({
@@ -195,13 +190,22 @@ export async function assertCanonicalWriteHeaderPersistence(input: {
   ).rejects.toMatchObject(input.mismatchError);
 
   const secondEntryId = crypto.randomUUID();
-  const secondHeader = await createCanonicalWriteHeader({
-    objectKind: input.objectKind,
-    objectId,
-    organizationId,
+  const secondHeader: WriteHeader = {
+    ...firstHeader,
     contentRecordId: input.secondRecordId,
-    metadataSalt: `${input.saltPrefix}-second`,
-  });
+    nonceDomainHash: await computeContentRecordNonceDomainHash({
+      version: 1,
+      organizationId,
+      objectKind: input.objectKind,
+      objectId,
+      contentKeyEpoch: 1,
+      encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
+      contentRecordId: input.secondRecordId,
+    }),
+    metadataHash: await hashOf(`${input.saltPrefix}-second:metadata`),
+    ciphertextHash: await hashOf(`${input.saltPrefix}-second:ciphertext`),
+    signature: `${input.saltPrefix}-second:signature`,
+  };
   const secondHeaderHash = await hashOf(`${input.saltPrefix}-second`);
   await input.storeHeader({
     objectId,
