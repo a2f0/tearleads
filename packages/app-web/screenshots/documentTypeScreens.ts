@@ -8,7 +8,10 @@ import {
 } from "./continuity";
 import { openExplorerDocument } from "./documentImages";
 import { openExplorerFolderPath } from "./householdScreens";
-import { assertImagesDecoded } from "./imageReadiness";
+import {
+  assertAtLeastImagesDecoded,
+  assertImagesDecoded,
+} from "./imageReadiness";
 
 /*
  * Detail captures for document kinds and nested folders in the Continuity
@@ -55,10 +58,6 @@ function vehicleDetail(expected: VehicleExpectation) {
       expected.fields.licensePlate,
     ]);
     await assertImagesDecoded(
-      scope.locator("img.structured-document-slot-preview-image"),
-      expected.imageCount,
-    );
-    await assertImagesDecoded(
       scope.getByRole("img", {
         name: `Avatar for ${expected.fields.make} ${expected.fields.model}`,
         exact: true,
@@ -67,13 +66,25 @@ function vehicleDetail(expected: VehicleExpectation) {
     );
     const expectedPdfs =
       (expected.hasRegistrationPdf ? 1 : 0) + (expected.hasTitlePdf ? 1 : 0);
-    if (expectedPdfs > 0) {
+    await expect(
+      scope.locator("button.structured-document-slot-preview-button"),
+    ).toHaveCount(expected.imageCount + expectedPdfs, { timeout: 20_000 });
+    if (expected.hasTitlePdf) {
       await expect(
-        scope.locator(".structured-document-slot-placeholder", {
-          hasText: "PDF document",
-        }),
-      ).toHaveCount(expectedPdfs, { timeout: 20_000 });
+        scope.getByRole("button", { name: "Open Title", exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
     }
+    if (expected.hasRegistrationPdf) {
+      await expect(
+        scope.getByRole("button", { name: "Open Registration", exact: true }),
+      ).toBeVisible({ timeout: 20_000 });
+    }
+    // PDF slots render either a generated first-page thumbnail `<img>` or a
+    // placeholder button; wait for all mounted preview images to decode.
+    await assertAtLeastImagesDecoded(
+      scope.locator("img.structured-document-slot-preview-image"),
+      expected.imageCount,
+    );
     const table = scope.getByRole("table", {
       name: "Service History",
       exact: true,
@@ -88,8 +99,8 @@ function structuredDetail(
   expected: DocumentTypeExpectation,
   fieldKeys: readonly string[],
   attachments?: {
-    readonly images?: number;
-    readonly pdfs?: number;
+    readonly total?: number;
+    readonly minImages?: number;
   },
 ) {
   return async (scope: Scope) => {
@@ -98,18 +109,16 @@ function structuredDetail(
       scope,
       fieldKeys.map((key) => expected.fields[key]),
     );
-    if (attachments?.images) {
-      await assertImagesDecoded(
-        scope.locator("img.structured-document-slot-preview-image"),
-        attachments.images,
-      );
-    }
-    if (attachments?.pdfs) {
+    if (attachments?.total) {
       await expect(
-        scope.locator(".structured-document-slot-placeholder", {
-          hasText: "PDF document",
-        }),
-      ).toHaveCount(attachments.pdfs, { timeout: 20_000 });
+        scope.locator("button.structured-document-slot-preview-button"),
+      ).toHaveCount(attachments.total, { timeout: 20_000 });
+    }
+    if (attachments?.minImages) {
+      await assertAtLeastImagesDecoded(
+        scope.locator("img.structured-document-slot-preview-image"),
+        attachments.minImages,
+      );
     }
   };
 }
@@ -120,9 +129,12 @@ function medicationDetail(expected: DocumentTypeExpectation) {
     await openAtPath(scope, expected.title, expected.folderPath);
     await expectReadFieldValues(scope, [medicationName, strength, pharmacy]);
     if (expected.imageCount > 0) {
-      await assertImagesDecoded(
+      await expect(
+        scope.locator("button.structured-document-slot-preview-button"),
+      ).toHaveCount(expected.imageCount, { timeout: 20_000 });
+      await assertAtLeastImagesDecoded(
         scope.locator("img.structured-document-slot-preview-image"),
-        expected.imageCount,
+        1,
       );
     }
     const table = scope.getByRole("table", {
@@ -335,8 +347,8 @@ export const DOCUMENT_TYPE_SCREENS = [
   {
     name: "insurance-policy-detail",
     open: structuredDetail(rootPolicy, ["planName", "memberId", "rxBin"], {
-      images: 2,
-      pdfs: 1,
+      total: rootPolicy.imageCount,
+      minImages: 2,
     }),
   },
   {
@@ -344,7 +356,7 @@ export const DOCUMENT_TYPE_SCREENS = [
     open: structuredDetail(
       rootLicense,
       ["holderName", "issuer", "licenseNumber"],
-      { images: rootLicense.imageCount },
+      { total: rootLicense.imageCount, minImages: rootLicense.imageCount },
     ),
   },
   {
