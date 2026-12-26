@@ -28,6 +28,7 @@ use conformance_abi::{NativeEngineHandle, STATUS_OK, TempDir};
 use driver::BlackBoxSyncDriver;
 use serde_json::Value;
 use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1 as pb_core;
 use zeroize::Zeroizing;
 
 struct ProvisionedAlice {
@@ -144,6 +145,17 @@ fn extract_remote_workflow_json(
 }
 
 fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice) {
+    let opened: pb::OpenIdentityResponse = driver.engine.call(
+        "tearleads.engine.v1.EngineIdentityService/OpenIdentity",
+        &pb::OpenIdentityRequest {
+            key_pairs: Some(pb_core::IdentityKeyPairs {
+                signing_public_key: alice.root_signing_pk.clone(),
+                signing_secret_key: alice.root_signing_sk.to_vec(),
+                encapsulation_public_key: alice.root_recovery_pk.clone(),
+                encapsulation_secret_key: alice.root_recovery_sk.to_vec(),
+            }),
+        },
+    );
     let claim_token = "conformance-login-claim-nonce-0123456789";
     let mut login_req = pb::RemoteAuthWorkflowRequest::default();
     login_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::Login);
@@ -151,12 +163,7 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
     login_req.user_id = Some(alice.user_id.clone());
     login_req.add_device = true;
     login_req.sign_in_only = true;
-    login_req.root_keys = Some(pb::RemoteRootKeys {
-        signing_public_key: alice.root_signing_pk.clone(),
-        signing_secret_key: alice.root_signing_sk.to_vec(),
-        recovery_public_key: alice.root_recovery_pk.clone(),
-        recovery_secret_key: alice.root_recovery_sk.to_vec(),
-    });
+    login_req.root_signing_key_fingerprint = Some(opened.signing_fingerprint);
     login_req.install_session = Some(true);
     let mut login_start: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",

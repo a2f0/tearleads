@@ -17,10 +17,13 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 - No file in the two folders signs, wraps or opens anything. An engine RPC
   already does that for every step. What the page still does is derive one pair
   of keys, and decide which call to make next.
-- The page holds the root keys of a root-key identity (package version 1) and
-  sends them to the engine with each call that needs them. A device-backed
-  identity (version 2) has only root public keys there. Device keys stay in the
-  engine, except while a new device is being paired.
+- For a root-key identity (package version 1), sign-in and registration now
+  install the root keys into the engine once via
+  `EngineIdentityService/OpenIdentity` and name `rootSigningKeyFingerprint` on
+  each call; the remaining device, two-factor, sync, and organization calls
+  still carry root keys per call until the remaining step 9 slices move them. A
+  device-backed identity (version 2) has only root public keys on the page.
+  Device keys stay in the engine, except while a new device is being paired.
 - The audit found [four gaps](#gaps). Two came with the move to the engine: after
   a device is removed, the app no longer rotates the keys that device still
   holds, except in one attempt right after the removal, and an install without

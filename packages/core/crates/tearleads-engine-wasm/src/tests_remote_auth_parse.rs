@@ -443,3 +443,20 @@ fn typed_remote_auth_decoder_covers_all_22_operations_and_rejects_malformed_inpu
         );
     }
 }
+
+#[test]
+fn login_without_root_fingerprint_omits_open_root_keys() {
+    let open = sample_open_root_identity();
+    let login_unnamed = decode_remote_auth_workflow_request(
+        &req_with(RemoteAuthWorkflowOperation::Login, |r| {
+            r.user_id = Some("u-unnamed".to_owned());
+        }),
+        Some(&open),
+    )
+    .unwrap();
+    let AuthWorkflowSpec::Login { offer, .. } = login_unnamed else {
+        panic!("expected Login");
+    };
+    assert!(offer.root_keys.is_none());
+    assert!(offer.root_fingerprint.is_none());
+}

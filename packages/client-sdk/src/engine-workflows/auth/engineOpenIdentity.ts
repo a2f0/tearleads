@@ -1,5 +1,11 @@
 import type { EngineClient } from "../../engine";
 import type { Tearleads } from "../../Tearleads";
+import {
+  type EngineOpenIdentityEvent,
+  type EngineOpenIdentityState,
+  INITIAL_ENGINE_OPEN_IDENTITY_STATE,
+  transitionEngineOpenIdentityState,
+} from "./engineOpenIdentityMachine";
 
 type IdentityKeysView = Pick<
   Tearleads["identity"],
@@ -7,17 +13,20 @@ type IdentityKeysView = Pick<
 >;
 
 interface OpenIdentityTracker {
-  epoch: number;
-  fingerprint: string | null;
-  inFlight: {
-    readonly epoch: number;
-    readonly fingerprint: string;
-    readonly promise: Promise<string>;
-  } | null;
+  nextRequestId: number;
+  pendingOps: number;
   queue: Promise<void>;
+  state: EngineOpenIdentityState;
 }
 
 const trackers = new WeakMap<EngineClient, OpenIdentityTracker>();
+
+function dispatchEvent(
+  tracker: OpenIdentityTracker,
+  event: EngineOpenIdentityEvent,
+): void {
+  tracker.state = transitionEngineOpenIdentityState(tracker.state, event);
+}
 
 function trackerFor(client: EngineClient): OpenIdentityTracker {
   const existing = trackers.get(client);
@@ -25,17 +34,15 @@ function trackerFor(client: EngineClient): OpenIdentityTracker {
     return existing;
   }
   const created: OpenIdentityTracker = {
-    epoch: 0,
-    fingerprint: null,
-    inFlight: null,
+    nextRequestId: 0,
+    pendingOps: 0,
     queue: Promise.resolve(),
+    state: INITIAL_ENGINE_OPEN_IDENTITY_STATE,
   };
   trackers.set(client, created);
   if (typeof client.onEngineRestart === "function") {
     client.onEngineRestart(() => {
-      created.epoch += 1;
-      created.fingerprint = null;
-      created.inFlight = null;
+      dispatchEvent(created, { type: "engineRestarted" });
     });
   }
   return created;
@@ -45,12 +52,72 @@ function enqueue<T>(
   tracker: OpenIdentityTracker,
   run: () => Promise<T>,
 ): Promise<T> {
-  const next = tracker.queue.then(run, run);
+  tracker.pendingOps += 1;
+  const runTracked = async (): Promise<T> => {
+    try {
+      return await run();
+    } finally {
+      tracker.pendingOps -= 1;
+    }
+  };
+  const next = tracker.queue.then(runTracked, runTracked);
   tracker.queue = next.then(
     () => undefined,
     () => undefined,
   );
   return next;
+}
+
+async function attemptOpenRootIdentity(
+  client: EngineClient,
+  tracker: OpenIdentityTracker,
+  encapsulationKeyPair: NonNullable<IdentityKeysView["encapsulationKeyPair"]>,
+  signingKeyPair: NonNullable<IdentityKeysView["signingKeyPair"]>,
+  signingFingerprint: string,
+): Promise<boolean> {
+  tracker.nextRequestId += 1;
+  const requestId = tracker.nextRequestId;
+  dispatchEvent(tracker, {
+    fingerprint: signingFingerprint,
+    requestId,
+    type: "startOpen",
+  });
+  try {
+    const response = await client.dispatch({
+      keyPairs: {
+        encapsulationPublicKey: encapsulationKeyPair.publicKey,
+        encapsulationSecretKey: encapsulationKeyPair.secretKey,
+        signingPublicKey: signingKeyPair.signingPublicKey,
+        signingSecretKey: signingKeyPair.signingPrivateKey,
+      },
+      method: "openIdentity",
+    });
+    if (response.kind !== "identityOpened") {
+      throw new Error(
+        `Unexpected openIdentity response kind: ${response.kind}`,
+      );
+    }
+    if (response.result.signingFingerprint !== signingFingerprint) {
+      await client.dispatch({ method: "closeIdentity" }).catch(() => {
+        // Best-effort drop of mismatched key material; caller still fails closed.
+      });
+      throw new Error(
+        "Opened engine root identity fingerprint does not match the active identity.",
+      );
+    }
+    dispatchEvent(tracker, {
+      fingerprint: signingFingerprint,
+      requestId,
+      type: "openSucceeded",
+    });
+    return (
+      tracker.state.status === "open" &&
+      tracker.state.fingerprint === signingFingerprint
+    );
+  } catch (error) {
+    dispatchEvent(tracker, { requestId, type: "openFailed" });
+    throw error;
+  }
 }
 
 /**
@@ -67,52 +134,38 @@ export async function ensureEngineRootIdentity(
   const tracker = trackerFor(client);
   const { encapsulationKeyPair, signingFingerprint, signingKeyPair } = identity;
   if (!signingKeyPair || !encapsulationKeyPair || !signingFingerprint) {
-    if (tracker.fingerprint !== null || tracker.inFlight !== null) {
-      await closeEngineRootIdentity(client);
+    if (tracker.pendingOps === 0 && tracker.state.status === "closed") {
+      return null;
     }
+    await closeEngineRootIdentity(client);
     return null;
   }
 
-  if (tracker.fingerprint === signingFingerprint) {
+  if (
+    tracker.pendingOps === 0 &&
+    tracker.state.status === "open" &&
+    tracker.state.fingerprint === signingFingerprint
+  ) {
     return signingFingerprint;
   }
-  if (
-    tracker.inFlight !== null &&
-    tracker.inFlight.fingerprint === signingFingerprint &&
-    tracker.inFlight.epoch === tracker.epoch
-  ) {
-    return tracker.inFlight.promise;
-  }
 
-  const startEpoch = tracker.epoch;
-  const openPromise = enqueue(tracker, async () => {
-    if (tracker.fingerprint === signingFingerprint) {
+  return enqueue(tracker, async () => {
+    if (
+      tracker.state.status === "open" &&
+      tracker.state.fingerprint === signingFingerprint
+    ) {
       return signingFingerprint;
     }
     // Retry once if the worker restarted while waiting in queue or in flight.
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const attemptEpoch = tracker.epoch;
-      const response = await client.dispatch({
-        keyPairs: {
-          encapsulationPublicKey: encapsulationKeyPair.publicKey,
-          encapsulationSecretKey: encapsulationKeyPair.secretKey,
-          signingPublicKey: signingKeyPair.signingPublicKey,
-          signingSecretKey: signingKeyPair.signingPrivateKey,
-        },
-        method: "openIdentity",
-      });
-      if (response.kind !== "identityOpened") {
-        throw new Error(
-          `Unexpected openIdentity response kind: ${response.kind}`,
-        );
-      }
-      if (response.result.signingFingerprint !== signingFingerprint) {
-        throw new Error(
-          "Opened engine root identity fingerprint does not match the active identity.",
-        );
-      }
-      if (tracker.epoch === attemptEpoch) {
-        tracker.fingerprint = signingFingerprint;
+      const opened = await attemptOpenRootIdentity(
+        client,
+        tracker,
+        encapsulationKeyPair,
+        signingKeyPair,
+        signingFingerprint,
+      );
+      if (opened) {
         return signingFingerprint;
       }
     }
@@ -120,20 +173,6 @@ export async function ensureEngineRootIdentity(
       "Engine restarted repeatedly while opening the root identity.",
     );
   });
-
-  const entry = {
-    epoch: startEpoch,
-    fingerprint: signingFingerprint,
-    promise: openPromise,
-  };
-  tracker.inFlight = entry;
-  try {
-    return await openPromise;
-  } finally {
-    if (tracker.inFlight === entry) {
-      tracker.inFlight = null;
-    }
-  }
 }
 
 /**
@@ -144,9 +183,13 @@ export async function closeEngineRootIdentity(
 ): Promise<void> {
   const tracker = trackerFor(client);
   await enqueue(tracker, async () => {
-    tracker.epoch += 1;
-    tracker.fingerprint = null;
-    tracker.inFlight = null;
-    await client.dispatch({ method: "closeIdentity" });
+    tracker.nextRequestId += 1;
+    const requestId = tracker.nextRequestId;
+    dispatchEvent(tracker, { requestId, type: "startClose" });
+    try {
+      await client.dispatch({ method: "closeIdentity" });
+    } finally {
+      dispatchEvent(tracker, { requestId, type: "closeFinished" });
+    }
   });
 }
