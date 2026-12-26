@@ -17,9 +17,9 @@ tests fit together.
 | --- | --- |
 | [`Tearleads/Transparency/Tree.lean`](Tearleads/Transparency/Tree.lean) | [`merkle_root`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs) and [`largest_power_of_two_less_than`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs), and [`empty_tree_hash`](../../packages/core/crates/tearleads-core/src/transparency/frame.rs) and [`node_hash`](../../packages/core/crates/tearleads-core/src/transparency/frame.rs) |
 | [`Tearleads/Transparency/Generate.lean`](Tearleads/Transparency/Generate.lean) | [`create_inclusion_proof`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs) and [`create_consistency_proof`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs) |
-| [`Tearleads/Transparency/Verify.lean`](Tearleads/Transparency/Verify.lean) | [`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs) and [`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs), check for check, with the same refusal codes |
+| [`Tearleads/Transparency/Verify.lean`](Tearleads/Transparency/Verify.lean) | [`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs) and [`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs), check for check (including checkpoint `log_id` equality and proof-size vs checkpoint-size checks), with the same refusal codes |
 | [`Tearleads/Transparency/Theorems.lean`](Tearleads/Transparency/Theorems.lean) | The F3 theorem statements |
-| `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Their proofs |
+| `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Core F3 proofs and checkpoint-wrapper proofs ([`Proof/Checkpoints.lean`](Tearleads/Transparency/Proof/Checkpoints.lean)) |
 | [`Tearleads/Transparency/Vectors.lean`](Tearleads/Transparency/Vectors.lean) | The cases in [`vectors/transparency.json`](vectors/transparency.json) |
 | [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs), [`reconcile_root_membership_and_effective_access`](../../packages/core/crates/tearleads-client/src/repos/container_access.rs), [`recompute_documents_effective_access_for_server_ids`](../../packages/core/crates/tearleads-client/src/repos/container_access_docs.rs), and [`resolveContainerStatePathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
 | [`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) | [`check_access_manifest_local_checkpoint`](../../packages/core/crates/tearleads-core/src/keying/container/access/checkpoint.rs), [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts), and [`lineage.rs`](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs) |
@@ -53,6 +53,8 @@ theorems for every tree size, and the modules under
 | `InclusionSound` | Against an honest root, only the committed leaf is accepted at an index, whatever the audit path | `inclusion_sound` in [`Proof/Inclusion.lean`](Tearleads/Transparency/Proof/Inclusion.lean) |
 | `ConsistencyComplete` | For every `previous <= size`, the honest consistency proof is accepted | `consistency_complete` in [`Proof/Consistency.lean`](Tearleads/Transparency/Proof/Consistency.lean) |
 | `ConsistencySound` | Against an honest current root, an accepted proof pins the previous root to the root of the current tree's prefix | `consistency_sound` in [`Proof/ConsistencySound.lean`](Tearleads/Transparency/Proof/ConsistencySound.lean) |
+| Checkpoint inclusion wrappers | Size mismatch refused (`object_mismatch`), `logId` independence, completeness, and soundness over `Checkpoint`/`InclusionProof` | `inclusionCheckpoint_{size_mismatch_refused,logId_independent,complete,sound}` in [`Proof/Checkpoints.lean`](Tearleads/Transparency/Proof/Checkpoints.lean) |
+| Checkpoint consistency wrappers | `logId`, `previousTreeSize`, and `treeSize` mismatches refused (`object_mismatch`), completeness, and soundness (pinning `logId`, sizes, monotonicity, and prefix root) | `consistencyCheckpoints_{logId_mismatch_refused,previous_size_mismatch_refused,tree_size_mismatch_refused,complete,sound}` in [`Proof/Checkpoints.lean`](Tearleads/Transparency/Proof/Checkpoints.lean) |
 
 `consistency_complete_five_six`, the 5 → 6 proof #2186 refused, is one
 instance of `consistency_complete`.
@@ -221,6 +223,12 @@ the outcome the model reaches: `ok` or a
   neighboring and out-of-range indexes.
 - Cases labeled `empty-prefix-any-root` are accepted by design, because the
   empty tree is a prefix of every tree.
+- `checkpointConsistency` (15 cases) and `checkpointInclusion` (9 cases) cover
+  checkpoint `logId` equality and precedence, `previousTreeSize`/`treeSize`
+  agreement and precedence, rollback, equivocation, `logId` independence in
+  inclusion, and empty-checkpoint/empty-proof `invalid_shape`. Shared
+  `checkpointInclusion` vectors keep `proofTreeSize >= 1` plus `(0, 0)` to match
+  TypeScript's wire normalization (see [Limits](#limits)).
 
 Two suites replay the fixture. Each hashes the same ranges with the production
 domain hashes, requires the production generators to produce every honest proof,
@@ -388,18 +396,31 @@ and
   [`transparencyProofs.test.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.test.ts)).
   Callers invoking the lower-level `verifyTransparencyInclusionProof` directly
   must likewise supply digests produced by `computeTransparencyLeafHash`.
-- Input normalization, log-id equality, and the proof-size versus
-  checkpoint-size checks are outside the transparency model. A proof's sizes
-  are the checkpoint sizes. In `CheckpointLineage.lean`, absent/falsy
-  `local_checkpoint` (which Rust accepts as `Ok(None)`) and non-numeric
-  `current.epoch == None` are likewise outside the symbolic model.
+- Checkpoint `log_id` equality and proof-size versus checkpoint-size checks are
+  modeled in [`Verify.lean`](Tearleads/Transparency/Verify.lean)
+  (`verifyInclusionCheckpoint`, `verifyConsistencyCheckpoints`), proved in
+  [`Proof/Checkpoints.lean`](Tearleads/Transparency/Proof/Checkpoints.lean),
+  and replayed through `checkpointConsistency` and `checkpointInclusion` in
+  [`vectors/transparency.json`](vectors/transparency.json). Wire input
+  normalization (exact keys, integer/hash shapes, lone-surrogate UTF-8 log-id
+  rejection, and TypeScript's `readPositiveInteger` rejecting
+  `proof.treeSize = 0` with `invalid_shape` in
+  [`transparencyProofs.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.ts)
+  before calling Rust — whereas Rust/Lean report `object_mismatch` when
+  `checkpoint.treeSize > 0` and `proof.treeSize = 0`; shared
+  `checkpointInclusion` vectors cover `proofTreeSize >= 1` plus `(0, 0)` where
+  all three layers agree on `invalid_shape`) remains outside the Lean model. In
+  `CheckpointLineage.lean`, absent/falsy `local_checkpoint` (which Rust accepts
+  as `Ok(None)`) and non-numeric `current.epoch == None` are likewise outside
+  the symbolic model.
 - The theorems hold for the models at every size, not directly for compiled
   Rust native/WASM code. The committed vector fixtures bind the Lean models to
   production code on bounded inputs: sizes through 32 leaves plus mutations
-  through 16 leaves for transparency (Rust and TypeScript), 11 path-access, 11
-  checkpoint, and 7 KEK lineage cases for Gate F4 access algebra (Rust and
-  TypeScript), 35 canonical-ordering and `.tbu` v19 backup security-anchor
-  cases (Rust only), 61 sync create-adoption, reconciliation-target, and
-  system-slot fold cases (Rust only), and 988 HTTP slot and workflow admission
-  cases (Rust only). A production divergence that shows only outside those
-  bounds is not caught by the replay.
+  through 16 leaves and 24 checkpoint-wrapper cases (`checkpointConsistency`
+  and `checkpointInclusion`) for transparency (Rust and TypeScript), 11
+  path-access, 11 checkpoint, and 7 KEK lineage cases for Gate F4 access
+  algebra (Rust and TypeScript), 35 canonical-ordering and `.tbu` v19 backup
+  security-anchor cases (Rust only), 61 sync create-adoption,
+  reconciliation-target, and system-slot fold cases (Rust only), and 988 HTTP
+  slot and workflow admission cases (Rust only). A production divergence that
+  shows only outside those bounds is not caught by the replay.

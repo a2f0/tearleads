@@ -1,20 +1,80 @@
 import { expect, test } from "bun:test";
 import * as fc from "fast-check";
+import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
+import { assertContainerPathIntegrity } from "../containerAccess/containerParentAuthority";
+import { requireContainerPathUserAccess } from "../containerAccess/containerPathAccess";
+import { fixtureContainerKekMaterialId } from "../containerKek/containerKekMaterial.testFixtures";
+import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";
+import { fixtureHash } from "../core/canonical.testFixtures";
+import {
+  type KeyingVerificationCode,
+  KeyingVerificationError,
+} from "../core/verificationError";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
   resolveContainerPathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
+  type VerifiedContainerAccessManifest,
   verifyContainerAccessManifest,
 } from "../index";
 import {
   buildContainerChain,
   containerChainPlanArb,
+  containerSuccessor,
   KEYING_PROPERTY_RUNS,
+  signerPool,
 } from "./keyingArbitraries.testFixtures";
 import {
   buildContainerPath,
   containerPathPlanArb,
 } from "./keyingPathArbitraries.testFixtures";
+
+function expectPathResolverCode(
+  run: () => unknown,
+  code: KeyingVerificationCode,
+): void {
+  let caught: unknown;
+  try {
+    run();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(KeyingVerificationError);
+  if (!(caught instanceof KeyingVerificationError)) {
+    throw new Error("Expected KeyingVerificationError");
+  }
+  expect(caught.code).toBe(code);
+}
+
+function expectMalformedPathRefused(
+  path: readonly VerifiedContainerAccessManifest[],
+  userId: string,
+  code: KeyingVerificationCode,
+): void {
+  expectPathResolverCode(
+    () => assertContainerPathIntegrity(path, "property"),
+    code,
+  );
+  expectPathResolverCode(
+    () => resolveContainerPathUserAccessLevel({ path, userId }),
+    code,
+  );
+  expectPathResolverCode(
+    () => resolveHistoricalContainerPathUserAccessLevel({ path, userId }),
+    code,
+  );
+  expectPathResolverCode(
+    () =>
+      requireContainerPathUserAccess({
+        label: "property",
+        minimumAccessLevel: "read",
+        path,
+        principalPolicies: [],
+        userId,
+      }),
+    code,
+  );
+}
 
 test("property: inherited creation requires its authorizing root and cited parent", async () => {
   await fc.assert(
@@ -105,6 +165,159 @@ test("property: an authentic stale manifest cannot satisfy a requested head hash
         await verifyStale(head.manifestHash),
         "hash_mismatch",
       );
+    }),
+    { numRuns: KEYING_PROPERTY_RUNS },
+  );
+});
+
+test("property: signed 3+ node path topology mutations fail closed while benign ancestor advancement succeeds", async () => {
+  await fc.assert(
+    fc.property(containerPathPlanArb, async (plan) => {
+      // Guarantee a 4-node signed path [root, child0, child1, leaf] without
+      // discarding runs so parentPath has 3 nodes and fullPath has two interior nodes.
+      const deepPlan =
+        plan.children.length >= 3
+          ? plan
+          : { ...plan, children: [...plan.children, []] };
+      const fullPath = await buildContainerPath(deepPlan, "path-mutations");
+      const [root, child0, child1, leaf] = fullPath;
+      if (!root || !child0 || !child1 || !leaf) {
+        throw new Error("deep path always has four nodes");
+      }
+      const parentPath = [root, child0, child1];
+      const userId = leaf.event.event.signerUserId;
+      const pool = await signerPool();
+      const creator = pool[0];
+      if (!creator) throw new Error("signer pool is never empty");
+
+      const verifyLeaf = (
+        parentContainerPath: readonly VerifiedContainerAccessManifest[],
+      ) =>
+        verifyContainerAccessManifest({
+          manifest: leaf.manifest,
+          expectedManifestHash: leaf.manifestHash,
+          event: leaf.event,
+          parentContainerPath,
+        });
+
+      // Honest twin passes both manifest verification and path resolvers.
+      expect((await verifyLeaf(parentPath)).ok).toBe(true);
+      expect(
+        resolveContainerPathUserAccessLevel({ path: fullPath, userId }),
+      ).toBe("admin");
+
+      // Skipped intermediate, duplicated ancestor/parent, and swapped interior nodes
+      // all fail closed with missing_dependency.
+      const skippedIntermediate = [root, child1];
+      const duplicatedRoot = [root, root, child0, child1];
+      const duplicatedParent = [root, child0, child1, child1];
+      const ancestorAtTail = [root, child0, child1, root];
+      const swappedInterior = [root, child1, child0, leaf];
+
+      for (const mutated of [
+        skippedIntermediate,
+        duplicatedRoot,
+        duplicatedParent,
+        ancestorAtTail,
+        swappedInterior,
+      ]) {
+        expectMalformedPathRefused(mutated, userId, "missing_dependency");
+      }
+      for (const mutatedParent of [
+        skippedIntermediate,
+        duplicatedRoot,
+        duplicatedParent,
+        [root, child1, child0],
+      ]) {
+        expectVerificationError(
+          await verifyLeaf(mutatedParent),
+          "missing_dependency",
+        );
+      }
+
+      // Cross-organization signed root splice fails closed with object_mismatch.
+      const foreignCreated = await createContainerManifestFixture({
+        containerId: "container-cross-org-root",
+        directGrants: [
+          {
+            subjectType: "user",
+            subjectId: creator.userId,
+            accessLevel: "admin",
+          },
+        ],
+        organizationId: "organization-foreign",
+        signer: creator.signing,
+        signerUserId: creator.userId,
+      });
+      const foreignVerified = await verifyContainerAccessManifest({
+        manifest: foreignCreated.manifest,
+        expectedManifestHash: foreignCreated.manifestHash,
+        event: foreignCreated.event,
+      });
+      if (!foreignVerified.ok) throw foreignVerified.error;
+      const crossOrgSplice = [foreignVerified.value, child0, child1];
+      expectMalformedPathRefused(crossOrgSplice, userId, "object_mismatch");
+      expectVerificationError(
+        await verifyLeaf(crossOrgSplice),
+        "object_mismatch",
+      );
+
+      // Benign F1 ancestor advancement: root rekeys to a newer manifest hash
+      // while child0 retains its older creation-time parentManifestHash.
+      const nextKeyEpochId = await fixtureContainerKekMaterialId(
+        `${root.state.containerId}:f1-advance:${root.state.epoch + 1}`,
+        root.state.containerId,
+        root.state.epoch + 10,
+      );
+      const nextKeyPublicKey =
+        containerWrappingPublicKeyForTest(nextKeyEpochId);
+      const advancedRoot = await containerSuccessor({
+        body: {
+          eventType: "container.rekey",
+          parentManifestHash: null,
+          containerKeyEpochId: nextKeyEpochId,
+          containerKeyPublicKey: nextKeyPublicKey,
+          keyringHash: await fixtureHash(`f1-keyring:${nextKeyEpochId}`),
+          predecessorBridgeHash: await fixtureHash(
+            `f1-bridge:${nextKeyEpochId}`,
+          ),
+          referencedPrincipalHeads: root.state.referencedPrincipalHeads,
+          referencedUserDeviceHeads: root.state.referencedUserDeviceHeads,
+        },
+        previous: root,
+        signer: creator,
+        state: {
+          containerKeyEpochId: nextKeyEpochId,
+          containerKeyPublicKey: nextKeyPublicKey,
+        },
+      });
+      expect(advancedRoot.manifestHash).not.toBe(root.manifestHash);
+      expect(child0.state.parentManifestHash).toBe(root.manifestHash);
+
+      const advancedParentPath = [advancedRoot, child0, child1];
+      const advancedFullPath = [advancedRoot, child0, child1, leaf];
+      expect((await verifyLeaf(advancedParentPath)).ok).toBe(true);
+      expect(() =>
+        assertContainerPathIntegrity(advancedFullPath, "property"),
+      ).not.toThrow();
+      expect(
+        resolveContainerPathUserAccessLevel({ path: advancedFullPath, userId }),
+      ).toBe("admin");
+      expect(
+        resolveHistoricalContainerPathUserAccessLevel({
+          path: advancedFullPath,
+          userId,
+        }),
+      ).toBe("admin");
+      expect(() =>
+        requireContainerPathUserAccess({
+          label: "property",
+          minimumAccessLevel: "admin",
+          path: advancedFullPath,
+          principalPolicies: [],
+          userId,
+        }),
+      ).not.toThrow();
     }),
     { numRuns: KEYING_PROPERTY_RUNS },
   );

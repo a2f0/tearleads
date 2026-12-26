@@ -125,6 +125,27 @@ function resolveContainerPathUserAccessLevelAt(input: {
   return accessLevel;
 }
 
+/**
+ * Resolves a user's highest effective container access level across a root-to-target
+ * verified manifest path using `"current"` principal-policy membership.
+ *
+ * Fails closed synchronously via {@link assertContainerPathIntegrity} (labeled
+ * `"container authorization"`) before folding grants, in exact precedence order:
+ * 1. Non-root start (`path[0]` has non-null parent id or hash) ->
+ *    `KeyingVerificationError("missing_dependency", "container authorization path must start at a root")`.
+ * 2. Per-entry cross-organization check ->
+ *    `KeyingVerificationError("object_mismatch", "container authorization path crosses organizations")`.
+ * 3. Per-entry duplicate container id, cycle, or parent-id gap ->
+ *    `KeyingVerificationError("missing_dependency", "container authorization path is not contiguous")`.
+ *
+ * Returns `null` for an empty path or when no grant reaches `userId`. Accepts
+ * honest ancestor advancement (F1) where a descendant cites an older ancestor
+ * manifest hash. Unlike {@link resolveContainerStatePathUserAccessLevel}, this
+ * function enforces path topology and throws on malformed paths.
+ *
+ * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`
+ *   or `object_mismatch`) when `input.path` fails topology validation.
+ */
 export function resolveContainerPathUserAccessLevel(
   input: Omit<
     Parameters<typeof resolveContainerPathUserAccessLevelAt>[0],
@@ -138,6 +159,26 @@ export function resolveContainerPathUserAccessLevel(
   });
 }
 
+/**
+ * Resolves a user's highest effective container access level across a root-to-target
+ * verified manifest path using `"referenced"` (historical) principal-policy
+ * membership at the principal heads each manifest cites.
+ *
+ * Fails closed synchronously via {@link assertContainerPathIntegrity} (labeled
+ * `"historical container authorization"`) before folding grants, with the same
+ * check precedence as {@link resolveContainerPathUserAccessLevel}:
+ * 1. Non-root start -> `missing_dependency` (`"historical container authorization path must start at a root"`).
+ * 2. Per-entry cross-organization -> `object_mismatch` (`"historical container authorization path crosses organizations"`).
+ * 3. Per-entry duplicate/cycle/non-contiguous parent -> `missing_dependency` (`"historical container authorization path is not contiguous"`).
+ *
+ * Returns `null` for an empty path or when no historical grant reaches `userId`.
+ * Accepts honest F1 ancestor advancement. Contrast with
+ * {@link resolveContainerStatePathUserAccessLevel}, which folds already-trusted
+ * states without validating path topology.
+ *
+ * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`
+ *   or `object_mismatch`) when `input.path` fails topology validation.
+ */
 export function resolveHistoricalContainerPathUserAccessLevel(
   input: Omit<
     Parameters<typeof resolveContainerPathUserAccessLevelAt>[0],
@@ -154,6 +195,29 @@ export function resolveHistoricalContainerPathUserAccessLevel(
   });
 }
 
+/**
+ * Fail-closed authorization guard requiring a non-empty, topologically sound
+ * verified manifest path that grants `input.userId` at least
+ * `input.minimumAccessLevel` (evaluated at `input.membershipAt`, defaulting to
+ * `"current"`).
+ *
+ * Throws {@link KeyingVerificationError} synchronously in exact precedence order:
+ * 1. Missing or empty path -> `KeyingVerificationError("missing_dependency",
+ *    "${input.label} path is required")`.
+ * 2. Path topology via {@link assertContainerPathIntegrity} (`input.label`):
+ *    - non-root start -> `missing_dependency` (`"${input.label} path must start at a root"`),
+ *    - per-entry cross-organization -> `object_mismatch` (`"${input.label} path crosses organizations"`),
+ *    - per-entry duplicate/cycle/non-contiguous parent -> `missing_dependency` (`"${input.label} path is not contiguous"`).
+ * 3. Insufficient effective access (`null` or rank below `minimumAccessLevel`) ->
+ *    `KeyingVerificationError("unauthorized", "${input.label} signer lacks ${input.minimumAccessLevel} access")`.
+ *
+ * Contrast with {@link resolveContainerStatePathUserAccessLevel}, which performs
+ * a pure grant fold over already-trusted states without requiring a path,
+ * checking topology, or throwing on insufficient access.
+ *
+ * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`,
+ *   `object_mismatch`, or `unauthorized`).
+ */
 export function requireContainerPathUserAccess(input: {
   readonly membershipAt?: "current" | "referenced";
   readonly label: string;
@@ -189,8 +253,17 @@ export function requireContainerPathUserAccess(input: {
 
 /**
  * Calculates current access from already-trusted states. This does not verify
- * signatures, brand manifests, or advance checkpoints. Locally acknowledged
- * plans and verified projections can both supply those immutable states.
+ * signatures, brand manifests, validate path topology, or advance checkpoints.
+ * Locally acknowledged plans and verified projections can both supply those
+ * immutable states.
+ *
+ * Contrast with {@link resolveContainerPathUserAccessLevel},
+ * {@link resolveHistoricalContainerPathUserAccessLevel}, and
+ * {@link requireContainerPathUserAccess}: this helper intentionally skips
+ * {@link assertContainerPathIntegrity} and does not throw
+ * {@link KeyingVerificationError} for non-root, cross-organization, cyclic, or
+ * non-contiguous state arrays. Callers handling untrusted or externally supplied
+ * manifest paths must use the fail-closed manifest-path resolvers instead.
  */
 export function resolveContainerStatePathUserAccessLevel(input: {
   readonly states: readonly ContainerAccessManifestState[];
