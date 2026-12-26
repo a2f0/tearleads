@@ -1,23 +1,21 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "@tearleads/validators/response";
-import { createMiddleware } from "hono/factory";
-import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   bindForTest,
-  blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
+import {
+  createAuthenticatedBlobRouteApp,
+  registerAndAuthenticateUsers,
+} from "../../../../test/helpers/blobWorkflows/mutationFixtures";
 import { deleteContainerAs } from "../../../../test/helpers/containerDelete";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../../test/helpers/registerUser";
-import type { SessionEnv } from "../../../middleware/session";
-import { createRouteApp } from "../../../routeApp";
 import { BlobMutationError } from "./types";
 
 // #2278 M9: attachment binds resolve their authorizing paths through the same
@@ -29,8 +27,7 @@ import { BlobMutationError } from "./types";
 // the route body (#4), so a client can tell it from a transient 409.
 test("attachment bind rejects an authorizing path through a deleted container", async () => {
   const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
+  await registerAndAuthenticateUsers(owner);
   const root = await bootstrapRoot(owner);
   const child = await createChildContainer({ parent: root, signer: owner });
   const document = await createDocument({ owner, root });
@@ -72,23 +69,10 @@ test("attachment bind rejects an authorizing path through a deleted container", 
 
   // The route renders the code, not just the diagnostic. The route mounts on
   // the kit's runtime so the staged bytes are visible to the service check.
-  const app = createRouteApp({
-    requireAuth: createMiddleware<SessionEnv>(async (c, next) => {
-      c.set("session", {
-        createdAt: Date.now(),
-        fingerprint: owner.fingerprint,
-        id: "deleted-container-path-session",
-        ipAddresses: [],
-        lastActiveAt: Date.now(),
-        lastActiveIp: null,
-        twoFactorRequiredOrganizationIds: [],
-        twoFactorVerified: false,
-        userId: owner.userId,
-      });
-      return next();
-    }),
-    runtime: blobAttachmentTestRuntime,
-  });
+  const app = createAuthenticatedBlobRouteApp(
+    owner,
+    "deleted-container-path-session",
+  );
   const response = await app.request(`/blobs/${blobId}/attachment-bindings`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

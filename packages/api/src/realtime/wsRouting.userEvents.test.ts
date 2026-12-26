@@ -1,15 +1,20 @@
 import { expect, test } from "bun:test";
-import { fakeSocket } from "../../test/helpers/wsRouting";
-import { WsEventRouter } from "./wsRouting";
+import {
+  createRouterFixture,
+  routeJsonEvent,
+} from "../../test/helpers/realtime/wsRoutingFixtures";
+
+const USER_EVENT_SOCKETS = [
+  { sessionId: "alice-a", userId: "alice" },
+  { sessionId: "alice-b", userId: "alice" },
+  { userId: "bob" },
+] as const;
 
 test("routes scopeless user events to that user's sockets only", () => {
-  const router = new WsEventRouter();
-  const aliceA = fakeSocket("alice", "alice-a");
-  const aliceB = fakeSocket("alice", "alice-b");
-  const bob = fakeSocket("bob");
-  router.open(aliceA);
-  router.open(aliceB);
-  router.open(bob);
+  const {
+    router,
+    sockets: [aliceA, aliceB, bob],
+  } = createRouterFixture(USER_EVENT_SOCKETS);
 
   const event = JSON.stringify({
     type: "user_registered",
@@ -24,21 +29,16 @@ test("routes scopeless user events to that user's sockets only", () => {
 });
 
 test("routes a user-scoped discovery hint to the author's other session", () => {
-  const router = new WsEventRouter();
-  const author = fakeSocket("alice", "alice-a");
-  const otherSession = fakeSocket("alice", "alice-b");
-  const bob = fakeSocket("bob");
-  router.open(author);
-  router.open(otherSession);
-  router.open(bob);
+  const {
+    router,
+    sockets: [author, otherSession, bob],
+  } = createRouterFixture(USER_EVENT_SOCKETS);
 
-  router.routeServerEvent(
-    JSON.stringify({
-      type: "shared_with_you",
-      userId: "alice",
-      origin: { sessionId: "alice-a", userId: "alice" },
-    }),
-  );
+  routeJsonEvent(router, {
+    type: "shared_with_you",
+    userId: "alice",
+    origin: { sessionId: "alice-a", userId: "alice" },
+  });
 
   expect(author.sent).toEqual([]);
   expect(otherSession.sent).toEqual([

@@ -1,60 +1,33 @@
 import { expect, test } from "bun:test";
 import { MAX_WS_CLIENT_MESSAGE_BYTES } from "@tearleads/validators/realtime";
-import type { ServerWebSocket } from "bun";
-import { type FakeSocket, fakeSocket } from "../../test/helpers/wsRouting";
-import type { SessionData } from "../validators/session";
+import {
+  asServerSocket,
+  createFakeRealtimeBus,
+  createOrganizationGatewayHarness,
+  createTestSessionData,
+  DEFAULT_ORG_CURSOR,
+  DEFAULT_ORG_DECLARATION_ID,
+  DEFAULT_ORGANIZATION_ID,
+  DEFAULT_USER_ID,
+  expectedAuthorizedOrgChangeFrames,
+  flushAsyncRouting,
+} from "../../test/helpers/realtime/gatewayFixtures";
+import { fakeSocket } from "../../test/helpers/wsRouting";
 import { createRealtimeGateway } from "./realtimeGateway";
 import { createSessionRevocationNotifier } from "./sessionRevocation";
-import type { WebSocketTicketIdentity } from "./wsIdentity";
 
-const ORGANIZATION_ID = "00000000-0000-4000-8000-00000000000a";
-const USER_ID = "10000000-0000-4000-8000-00000000000a";
-const DECLARATION_ID = "organization-interest-a";
 const CLEAR_DECLARATION_ID = "organization-interest-clear";
-const CURSOR = "eyJ2ZXJzaW9uIjo2fQ";
 
-function serverSocket(
-  ws: FakeSocket,
-): ServerWebSocket<WebSocketTicketIdentity> {
-  return ws as unknown as ServerWebSocket<WebSocketTicketIdentity>;
-}
-
-async function flushAsyncRouting(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-function createFakeBus() {
-  const listeners = new Set<(message: string) => void>();
-  return {
-    async publish(event: Record<string, unknown>): Promise<void> {
-      const message = JSON.stringify(event);
-      for (const listener of [...listeners]) {
-        try {
-          listener(message);
-        } catch (error) {
-          console.error("Error in fake bus listener:", error);
-        }
-      }
-    },
-    subscribe(listener: (message: string) => void): () => void {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-}
-
-function sessionData(userId: string, sessionId: string): SessionData {
-  return {
-    createdAt: 1,
-    fingerprint: "f".repeat(64),
-    id: sessionId,
-    ipAddresses: [],
-    lastActiveAt: 1,
-    lastActiveIp: null,
-    twoFactorRequiredOrganizationIds: [],
-    twoFactorVerified: false,
-    userId,
-  };
+function startPendingOrganizationDeclaration() {
+  const authorization = Promise.withResolvers<boolean>();
+  const harness = createOrganizationGatewayHarness({
+    authorizeOrganizationAccess: () => authorization.promise,
+  });
+  const { socket, ws } = harness.openSocket();
+  const declaration = harness.declareOrganizations(ws, [
+    DEFAULT_ORGANIZATION_ID,
+  ]);
+  return { authorization, declaration, harness, socket, ws };
 }
 
 test("caps websocket client message payloads at the router limit", () => {
@@ -64,206 +37,100 @@ test("caps websocket client message payloads at the router limit", () => {
 });
 
 test("rejects unauthorized organization declarations before indexing", async () => {
-  const bus = createFakeBus();
   const authorizationCalls: Array<{
     organizationId: string;
     userId: string;
   }> = [];
-  const gateway = createRealtimeGateway({
+  const harness = createOrganizationGatewayHarness({
     authorizeOrganizationAccess: async (userId, organizationId) => {
       authorizationCalls.push({ organizationId, userId });
       return false;
     },
-    subscribe: bus.subscribe,
   });
-  gateway.start();
-  const socket = fakeSocket(USER_ID, "session-a");
-  const ws = serverSocket(socket);
-  gateway.websocket.open(ws);
+  const { socket, ws } = harness.openSocket();
 
-  await gateway.websocket.message(
-    ws,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: DECLARATION_ID,
-      organizationIds: [ORGANIZATION_ID],
-    }),
-  );
-  await bus.publish({
-    type: "organization_read_model_changed",
-    organizationId: ORGANIZATION_ID,
-    cursor: CURSOR,
-    recipientUserIds: [USER_ID],
-  });
+  await harness.declareOrganizations(ws, [DEFAULT_ORGANIZATION_ID]);
+  await harness.publishOrganizationChange([DEFAULT_USER_ID]);
   await flushAsyncRouting();
 
   expect(authorizationCalls).toEqual([
-    { organizationId: ORGANIZATION_ID, userId: USER_ID },
-    { organizationId: ORGANIZATION_ID, userId: USER_ID },
+    { organizationId: DEFAULT_ORGANIZATION_ID, userId: DEFAULT_USER_ID },
+    { organizationId: DEFAULT_ORGANIZATION_ID, userId: DEFAULT_USER_ID },
   ]);
-  expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
+  expect(harness.sentFrames(socket)).toEqual([
     {
       type: "known_organizations_ack",
-      declarationId: DECLARATION_ID,
-      organizationId: ORGANIZATION_ID,
+      declarationId: DEFAULT_ORG_DECLARATION_ID,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       authorized: false,
     },
   ]);
-  gateway.stop();
+  harness.stop();
 });
 
 test("reauthorizes denied demand when a later audience restores access", async () => {
-  const bus = createFakeBus();
   let authorized = false;
   let authorizationCalls = 0;
-  const gateway = createRealtimeGateway({
+  const harness = createOrganizationGatewayHarness({
     authorizeOrganizationAccess: async () => {
       authorizationCalls += 1;
       return authorized;
     },
-    subscribe: bus.subscribe,
   });
-  gateway.start();
-  const socket = fakeSocket(USER_ID, "session-a");
-  const ws = serverSocket(socket);
-  gateway.websocket.open(ws);
-  await gateway.websocket.message(
-    ws,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: DECLARATION_ID,
-      organizationIds: [ORGANIZATION_ID],
-    }),
-  );
+  const { socket, ws } = harness.openSocket();
+  await harness.declareOrganizations(ws, [DEFAULT_ORGANIZATION_ID]);
 
-  await bus.publish({
-    type: "organization_read_model_changed",
-    organizationId: ORGANIZATION_ID,
-    cursor: CURSOR,
-    recipientUserIds: [USER_ID],
-  });
+  await harness.publishOrganizationChange([DEFAULT_USER_ID]);
   await flushAsyncRouting();
   expect(authorizationCalls).toBe(2);
   expect(socket.sent).toHaveLength(1);
 
   authorized = true;
-  await bus.publish({
-    type: "organization_read_model_changed",
-    organizationId: ORGANIZATION_ID,
-    cursor: CURSOR,
-    recipientUserIds: [USER_ID],
-  });
+  await harness.publishOrganizationChange([DEFAULT_USER_ID]);
   await flushAsyncRouting();
 
   expect(authorizationCalls).toBe(3);
-  expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
+  expect(harness.sentFrames(socket)).toEqual([
     {
       type: "known_organizations_ack",
-      declarationId: DECLARATION_ID,
-      organizationId: ORGANIZATION_ID,
+      declarationId: DEFAULT_ORG_DECLARATION_ID,
+      organizationId: DEFAULT_ORGANIZATION_ID,
       authorized: false,
     },
     {
       type: "organization_read_model_changed",
-      organizationId: ORGANIZATION_ID,
-      cursor: CURSOR,
+      organizationId: DEFAULT_ORGANIZATION_ID,
+      cursor: DEFAULT_ORG_CURSOR,
     },
   ]);
-  gateway.stop();
+  harness.stop();
 });
 
 test("does not index an organization until asynchronous authorization resolves", async () => {
-  const bus = createFakeBus();
-  let resolveAuthorization: ((authorized: boolean) => void) | undefined;
-  const authorization = new Promise<boolean>((resolve) => {
-    resolveAuthorization = resolve;
-  });
-  const gateway = createRealtimeGateway({
-    authorizeOrganizationAccess: () => authorization,
-    subscribe: bus.subscribe,
-  });
-  gateway.start();
-  const socket = fakeSocket(USER_ID, "session-a");
-  const ws = serverSocket(socket);
-  gateway.websocket.open(ws);
-
-  const declaration = gateway.websocket.message(
-    ws,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: DECLARATION_ID,
-      organizationIds: [ORGANIZATION_ID],
-    }),
-  );
-  await bus.publish({
-    type: "organization_read_model_changed",
-    organizationId: ORGANIZATION_ID,
-    cursor: CURSOR,
-    recipientUserIds: [USER_ID],
-  });
+  const { authorization, declaration, harness, socket } =
+    startPendingOrganizationDeclaration();
+  await harness.publishOrganizationChange([DEFAULT_USER_ID]);
   expect(socket.sent).toHaveLength(0);
 
-  resolveAuthorization?.(true);
+  authorization.resolve(true);
   await declaration;
   await flushAsyncRouting();
 
-  expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
-    {
-      type: "known_organizations_ack",
-      declarationId: DECLARATION_ID,
-      organizationId: ORGANIZATION_ID,
-      authorized: true,
-    },
-    {
-      type: "organization_read_model_changed",
-      organizationId: ORGANIZATION_ID,
-      cursor: CURSOR,
-    },
-  ]);
-  gateway.stop();
+  expect(harness.sentFrames(socket)).toEqual(
+    expectedAuthorizedOrgChangeFrames(),
+  );
+  harness.stop();
 });
 
 test("a newer clear declaration defeats stale asynchronous authorization", async () => {
-  const bus = createFakeBus();
-  let resolveAuthorization: ((authorized: boolean) => void) | undefined;
-  const authorization = new Promise<boolean>((resolve) => {
-    resolveAuthorization = resolve;
-  });
-  const gateway = createRealtimeGateway({
-    authorizeOrganizationAccess: () => authorization,
-    subscribe: bus.subscribe,
-  });
-  gateway.start();
-  const socket = fakeSocket(USER_ID, "session-a");
-  const ws = serverSocket(socket);
-  gateway.websocket.open(ws);
+  const { authorization, declaration, harness, socket, ws } =
+    startPendingOrganizationDeclaration();
+  await harness.declareOrganizations(ws, [], CLEAR_DECLARATION_ID);
+  authorization.resolve(true);
+  await declaration;
+  await harness.publishOrganizationChange([DEFAULT_USER_ID]);
 
-  const staleDeclaration = gateway.websocket.message(
-    ws,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: DECLARATION_ID,
-      organizationIds: [ORGANIZATION_ID],
-    }),
-  );
-  await gateway.websocket.message(
-    ws,
-    JSON.stringify({
-      type: "known_organizations",
-      declarationId: CLEAR_DECLARATION_ID,
-      organizationIds: [],
-    }),
-  );
-  resolveAuthorization?.(true);
-  await staleDeclaration;
-  await bus.publish({
-    type: "organization_read_model_changed",
-    organizationId: ORGANIZATION_ID,
-    cursor: CURSOR,
-    recipientUserIds: [USER_ID],
-  });
-
-  expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
+  expect(harness.sentFrames(socket)).toEqual([
     {
       type: "known_organizations_ack",
       declarationId: CLEAR_DECLARATION_ID,
@@ -271,11 +138,11 @@ test("a newer clear declaration defeats stale asynchronous authorization", async
       authorized: true,
     },
   ]);
-  gateway.stop();
+  harness.stop();
 });
 
 test("cross-instance session revocation closes only the revoked session socket", async () => {
-  const bus = createFakeBus();
+  const bus = createFakeRealtimeBus();
   const socketInstance = createRealtimeGateway({ subscribe: bus.subscribe });
   const logoutInstance = createRealtimeGateway({ subscribe: bus.subscribe });
   socketInstance.start();
@@ -289,15 +156,15 @@ test("cross-instance session revocation closes only the revoked session socket",
   const sameUserOtherSession = fakeSocket(userId, otherSessionId);
   const otherUserSameSessionId = fakeSocket(otherUserId, revokedSessionId);
 
-  socketInstance.websocket.open(serverSocket(revoked));
-  socketInstance.websocket.open(serverSocket(sameUserOtherSession));
-  socketInstance.websocket.open(serverSocket(otherUserSameSessionId));
+  socketInstance.websocket.open(asServerSocket(revoked));
+  socketInstance.websocket.open(asServerSocket(sameUserOtherSession));
+  socketInstance.websocket.open(asServerSocket(otherUserSameSessionId));
 
   const notifySessionRevoked = createSessionRevocationNotifier({
     publishEvent: bus.publish,
   });
 
-  await notifySessionRevoked(sessionData(userId, revokedSessionId));
+  await notifySessionRevoked(createTestSessionData(userId, revokedSessionId));
 
   expect(revoked.closed).toEqual([{ code: 1008, reason: "Session revoked" }]);
   expect(sameUserOtherSession.closed).toEqual([]);

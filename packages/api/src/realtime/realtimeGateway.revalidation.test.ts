@@ -1,19 +1,35 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
+import {
+  createManualClockFixture,
+  expectEvictedContainers,
+  flushAsyncRouting,
+  resyncFrames,
+  withSentryErrorCapture,
+} from "../../test/helpers/realtime/gatewayFixtures";
 import {
   CONTAINER,
   fixture,
   OTHER,
   virtualClock,
 } from "../../test/helpers/realtimeContainerAuthorization";
-import * as sentry from "../diagnostics/sentry";
 
 // Tests on real timers that are not about proof age disable it: by default it
 // lapses after three intervals of wall clock, a few milliseconds here, so a slow
 // CI runner could evict the subscription before the tick under test.
-function resyncFrames(sent: ReadonlyArray<Record<string, unknown>>) {
-  return sent.filter(
-    (frame) => Reflect.get(frame, "type") === "resync_required",
-  );
+
+function createTransientDbFailureFixture(intervalMs: number) {
+  const recovered = Promise.withResolvers<void>();
+  let calls = 0;
+  const f = fixture({
+    revalidation: { intervalMs, maxProofAgeMs: 0, random: () => 0 },
+    authorize: async (_user, ids) => {
+      calls++;
+      if (calls === 2) throw new Error("authorization database unavailable");
+      if (calls === 3) recovered.resolve();
+      return ids;
+    },
+  });
+  return { calls: () => calls, f, recovered };
 }
 
 test("periodic revalidation evicts a subscription the workflow no longer grants", async () => {
@@ -33,7 +49,7 @@ test("periodic revalidation evicts a subscription the workflow no longer grants"
   await f.declare("known_containers", [CONTAINER, OTHER]);
   readable = new Set([OTHER]);
   expect([...(await revalidated.promise)].sort()).toEqual([CONTAINER, OTHER]);
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushAsyncRouting();
   expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
   expect(f.router.interestedSocketCount(OTHER)).toBe(1);
   expect(resyncFrames(f.sent)).toEqual([
@@ -81,31 +97,19 @@ test("closing a socket stops its revalidation", async () => {
 });
 
 test("a revalidation failure keeps the socket and retries next interval", async () => {
-  const capture = spyOn(sentry, "captureApiError").mockImplementation(
-    () => undefined,
-  );
-  const retried = Promise.withResolvers<void>();
-  let calls = 0;
-  const f = fixture({
-    revalidation: { intervalMs: 4, maxProofAgeMs: 0, random: () => 0 },
-    authorize: async (_user, ids) => {
-      calls++;
-      if (calls === 2) throw new Error("authorization database unavailable");
-      if (calls === 3) retried.resolve();
-      return ids;
-    },
+  await withSentryErrorCapture(async (capture) => {
+    const { f, recovered } = createTransientDbFailureFixture(4);
+    try {
+      f.gateway.websocket.open(f.socket);
+      await f.declare();
+      await recovered.promise;
+      expect(f.closed).toEqual([]);
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
+      expect(capture).toHaveBeenCalled();
+    } finally {
+      f.gateway.stop();
+    }
   });
-  try {
-    f.gateway.websocket.open(f.socket);
-    await f.declare();
-    await retried.promise;
-    expect(f.closed).toEqual([]);
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    expect(capture).toHaveBeenCalled();
-  } finally {
-    capture.mockRestore();
-    f.gateway.stop();
-  }
 });
 
 test("a pub/sub reconnect re-verifies every live socket and resyncs all it holds", async () => {
@@ -123,7 +127,7 @@ test("a pub/sub reconnect re-verifies every live socket and resyncs all it holds
   // was disconnected and is gone for good.
   readable = new Set([OTHER]);
   f.reconnect();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushAsyncRouting();
   expect(requested).toEqual([
     [CONTAINER, OTHER],
     [CONTAINER, OTHER],
@@ -146,7 +150,7 @@ test("a reconnect with no held interest verifies nothing but re-lists shares", a
   });
   f.gateway.websocket.open(f.socket);
   f.reconnect();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushAsyncRouting();
   expect(calls).toBe(0);
   expect(resyncFrames(f.sent)).toEqual([]);
   // A share granted during the outage reached no socket; the client re-lists
@@ -156,147 +160,119 @@ test("a reconnect with no held interest verifies nothing but re-lists shares", a
 });
 
 test("a failed reconnect verification holds the full resync until a pass succeeds", async () => {
-  const capture = spyOn(sentry, "captureApiError").mockImplementation(
-    () => undefined,
-  );
-  const recovered = Promise.withResolvers<void>();
-  let calls = 0;
-  const f = fixture({
-    revalidation: { intervalMs: 40, maxProofAgeMs: 0, random: () => 0 },
-    authorize: async (_user, ids) => {
-      calls++;
-      if (calls === 2) throw new Error("authorization database unavailable");
-      if (calls === 3) recovered.resolve();
-      return ids;
-    },
+  await withSentryErrorCapture(async (capture) => {
+    const { calls, f, recovered } = createTransientDbFailureFixture(40);
+    try {
+      f.gateway.websocket.open(f.socket);
+      await f.declare("known_containers", [CONTAINER, OTHER]);
+      f.reconnect();
+      await flushAsyncRouting();
+      expect(calls()).toBe(2);
+      expect(resyncFrames(f.sent)).toEqual([]);
+      expect(f.closed).toEqual([]);
+      // The next periodic pass finds nothing revoked but still owes the client
+      // the resync the failed reconnect pass could not deliver.
+      await recovered.promise;
+      await flushAsyncRouting();
+      expect(resyncFrames(f.sent)).toEqual([
+        { type: "resync_required", containerIds: [CONTAINER, OTHER] },
+      ]);
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
+      expect(capture).toHaveBeenCalled();
+    } finally {
+      f.gateway.stop();
+    }
   });
-  try {
-    f.gateway.websocket.open(f.socket);
-    await f.declare("known_containers", [CONTAINER, OTHER]);
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(calls).toBe(2);
-    expect(resyncFrames(f.sent)).toEqual([]);
-    expect(f.closed).toEqual([]);
-    // The next periodic pass finds nothing revoked but still owes the client
-    // the resync the failed reconnect pass could not deliver.
-    await recovered.promise;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(resyncFrames(f.sent)).toEqual([
-      { type: "resync_required", containerIds: [CONTAINER, OTHER] },
-    ]);
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    expect(capture).toHaveBeenCalled();
-  } finally {
-    capture.mockRestore();
-    f.gateway.stop();
-  }
 });
 
 test("failing passes evict proofs past the max age and a success resets it", async () => {
-  const capture = spyOn(sentry, "captureApiError").mockImplementation(
-    () => undefined,
-  );
-  let now = 0;
-  let failing = false;
-  const f = fixture({
-    revalidation: { intervalMs: 0, maxProofAgeMs: 30, now: () => now },
-    authorize: async (_user, ids) => {
-      if (failing) throw new Error("Container authorization timed out");
-      return ids;
-    },
-  });
-  const pass = async (): Promise<void> => {
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  };
-  try {
-    f.gateway.websocket.open(f.socket);
-    await f.declare("known_containers", [CONTAINER, OTHER]);
-    failing = true;
-    now = 20;
-    await pass();
-    // Younger than the max age: a failure keeps the proofs.
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    expect(resyncFrames(f.sent)).toEqual([]);
-    failing = false;
-    now = 25;
-    await pass();
-    // A success re-dates the proofs (and delivers the held reconnect resync).
-    expect(resyncFrames(f.sent)).toHaveLength(1);
-    failing = true;
-    now = 54;
-    await pass();
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    expect(resyncFrames(f.sent)).toHaveLength(1);
-    now = 55;
-    await pass();
-    // Thirty ms since the last confirmation: fail closed.
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
-    expect(f.router.interestedSocketCount(OTHER)).toBe(0);
-    expect(resyncFrames(f.sent).at(-1)).toEqual({
-      type: "resync_required",
-      containerIds: [CONTAINER, OTHER],
+  await withSentryErrorCapture(async () => {
+    let failing = false;
+    const { f, reconnectAt } = createManualClockFixture({
+      authorize: async (_user, ids) => {
+        if (failing) throw new Error("Container authorization timed out");
+        return ids;
+      },
     });
-    expect(f.closed).toEqual([]);
-    // The client recovers through fresh authorization.
-    failing = false;
-    await f.declare("known_containers.add", [CONTAINER]);
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-  } finally {
-    capture.mockRestore();
-    f.gateway.stop();
-  }
+    try {
+      f.gateway.websocket.open(f.socket);
+      await f.declare("known_containers", [CONTAINER, OTHER]);
+      failing = true;
+      await reconnectAt(20);
+      // Younger than the max age: a failure keeps the proofs.
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
+      expect(resyncFrames(f.sent)).toEqual([]);
+      failing = false;
+      await reconnectAt(25);
+      // A success re-dates the proofs (and delivers the held reconnect resync).
+      expect(resyncFrames(f.sent)).toHaveLength(1);
+      failing = true;
+      await reconnectAt(54);
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
+      expect(resyncFrames(f.sent)).toHaveLength(1);
+      await reconnectAt(55);
+      // Thirty ms since the last confirmation: fail closed.
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
+      expect(f.router.interestedSocketCount(OTHER)).toBe(0);
+      expect(resyncFrames(f.sent).at(-1)).toEqual({
+        type: "resync_required",
+        containerIds: [CONTAINER, OTHER],
+      });
+      expect(f.closed).toEqual([]);
+      // The client recovers through fresh authorization.
+      failing = false;
+      await f.declare("known_containers.add", [CONTAINER]);
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
+    } finally {
+      f.gateway.stop();
+    }
+  });
 });
 
 test("repeated periodic timeouts evict a socket's subscriptions instead of keeping them", async () => {
-  const capture = spyOn(sentry, "captureApiError").mockImplementation(
-    () => undefined,
-  );
-  const clock = virtualClock();
-  let calls = 0;
-  const f = fixture({
-    revalidation: {
-      intervalMs: 4,
-      random: () => 0,
-      maxProofAgeMs: 20,
-      now: clock.now,
-      schedule: clock.schedule,
-    },
-    authorize: async (_user, ids) => {
-      if (++calls > 1) throw new Error("Container authorization timed out");
-      return ids;
-    },
+  await withSentryErrorCapture(async () => {
+    const clock = virtualClock();
+    let calls = 0;
+    const f = fixture({
+      revalidation: {
+        intervalMs: 4,
+        random: () => 0,
+        maxProofAgeMs: 20,
+        now: clock.now,
+        schedule: clock.schedule,
+      },
+      authorize: async (_user, ids) => {
+        if (++calls > 1) throw new Error("Container authorization timed out");
+        return ids;
+      },
+    });
+    try {
+      f.gateway.websocket.open(f.socket);
+      await f.declare("known_containers", [CONTAINER, OTHER]);
+      // Drive both retry ticks and proof age: host load must not let expiry
+      // overtake the repeated failures this test needs to exercise.
+      await clock.advance(19);
+      expect(calls).toBeGreaterThan(2);
+      expect(resyncFrames(f.sent)).toEqual([]);
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
+      expect(f.router.interestedSocketCount(OTHER)).toBe(1);
+      await clock.advance(1);
+      expect(resyncFrames(f.sent)).toEqual([
+        { type: "resync_required", containerIds: [CONTAINER, OTHER] },
+      ]);
+      expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
+      expect(f.router.interestedSocketCount(OTHER)).toBe(0);
+      expect(f.closed).toEqual([]);
+    } finally {
+      f.gateway.stop();
+    }
   });
-  try {
-    f.gateway.websocket.open(f.socket);
-    await f.declare("known_containers", [CONTAINER, OTHER]);
-    // Drive both retry ticks and proof age: host load must not let expiry
-    // overtake the repeated failures this test needs to exercise.
-    await clock.advance(19);
-    expect(calls).toBeGreaterThan(2);
-    expect(resyncFrames(f.sent)).toEqual([]);
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    expect(f.router.interestedSocketCount(OTHER)).toBe(1);
-    await clock.advance(1);
-    expect(resyncFrames(f.sent)).toEqual([
-      { type: "resync_required", containerIds: [CONTAINER, OTHER] },
-    ]);
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
-    expect(f.router.interestedSocketCount(OTHER)).toBe(0);
-    expect(f.closed).toEqual([]);
-  } finally {
-    capture.mockRestore();
-    f.gateway.stop();
-  }
 });
 
 test("a saturated declaration queue cannot shelter proofs past the max age", async () => {
-  let now = 0;
   let hang = false;
   const pending = Promise.withResolvers<string[]>();
-  const f = fixture({
-    revalidation: { intervalMs: 0, maxProofAgeMs: 30, now: () => now },
+  const { f, reconnectAt } = createManualClockFixture({
     authorize: async (_user, ids) => (hang ? pending.promise : ids),
   });
   let queued: Promise<void>[] = [];
@@ -309,22 +285,13 @@ test("a saturated declaration queue cannot shelter proofs past the max age", asy
     queued = Array.from({ length: 32 }, () =>
       f.declare("known_containers.add", [crypto.randomUUID()]),
     );
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncRouting();
     expect(f.closed).toEqual([]);
-    now = 29;
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await reconnectAt(29);
     expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    now = 30;
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
-    expect(f.router.interestedSocketCount(OTHER)).toBe(0);
-    expect(resyncFrames(f.sent)).toEqual([
-      { type: "resync_required", containerIds: [CONTAINER, OTHER] },
-    ]);
+    await reconnectAt(30);
     // The overflow close is untouched: the queue is still full, not closed.
-    expect(f.closed).toEqual([]);
+    expectEvictedContainers(f, [CONTAINER, OTHER]);
   } finally {
     pending.resolve([]);
     await Promise.all(queued);
@@ -333,11 +300,9 @@ test("a saturated declaration queue cannot shelter proofs past the max age", asy
 });
 
 test("proof age is enforced by wall clock while a pass waits behind slow declarations", async () => {
-  let now = 0;
   let slow = false;
   const release = Promise.withResolvers<void>();
-  const f = fixture({
-    revalidation: { intervalMs: 0, maxProofAgeMs: 30, now: () => now },
+  const { f, reconnectAt } = createManualClockFixture({
     authorize: async (_user, ids) => {
       if (slow) await release.promise;
       return ids;
@@ -352,22 +317,14 @@ test("proof age is enforced by wall clock while a pass waits behind slow declara
     slow = true;
     const added = Array.from({ length: 30 }, () => crypto.randomUUID());
     queued = added.map((id) => f.declare("known_containers.add", [id]));
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await reconnectAt(0);
     expect(f.router.interestedSocketCount(CONTAINER)).toBe(1);
-    now = 30;
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await reconnectAt(30);
     // Evicted before any slow declaration resolved.
-    expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
-    expect(f.router.interestedSocketCount(OTHER)).toBe(0);
-    expect(resyncFrames(f.sent)).toEqual([
-      { type: "resync_required", containerIds: [CONTAINER, OTHER] },
-    ]);
-    expect(f.closed).toEqual([]);
+    expectEvictedContainers(f, [CONTAINER, OTHER]);
     release.resolve();
     await Promise.all(queued);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncRouting();
     // The slow declarations install what they verified; the evicted ids stay
     // out until the client redeclares them.
     expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
@@ -381,11 +338,9 @@ test("proof age is enforced by wall clock while a pass waits behind slow declara
 });
 
 test("an in-flight pass that outlives the max age cannot reinstall evicted proofs", async () => {
-  let now = 0;
   let calls = 0;
   const release = Promise.withResolvers<void>();
-  const f = fixture({
-    revalidation: { intervalMs: 0, maxProofAgeMs: 30, now: () => now },
+  const { f, reconnectAt } = createManualClockFixture({
     authorize: async (_user, ids) => {
       if (++calls === 2) await release.promise;
       return ids;
@@ -394,18 +349,15 @@ test("an in-flight pass that outlives the max age cannot reinstall evicted proof
   try {
     f.gateway.websocket.open(f.socket);
     await f.declare("known_containers", [CONTAINER, OTHER]);
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await reconnectAt(0);
     expect(calls).toBe(2);
-    now = 30;
-    f.reconnect();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await reconnectAt(30);
     expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
     expect(resyncFrames(f.sent)).toHaveLength(1);
     // The joined tick did not start a second pass.
     expect(calls).toBe(2);
     release.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushAsyncRouting();
     // The stale result is discarded: no reinstall, no second resync frame.
     expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
     expect(f.router.interestedSocketCount(OTHER)).toBe(0);

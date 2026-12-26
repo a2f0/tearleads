@@ -1,39 +1,26 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  blobStages,
-  blobs,
-} from "@tearleads/api-shared/schema";
+import { blobStages } from "@tearleads/api-shared/schema";
 import { parseBlobEnvelopeV2Header } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq, inArray } from "drizzle-orm";
-import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
 import { completeStageAsBind } from "../../../../test/helpers/blobStageParts";
+import {
+  expectSingleBlobAndBindingDocument,
+  registerAndAuthenticateUsers,
+} from "../../../../test/helpers/blobWorkflows/mutationFixtures";
 import { gateTransactionSelectAfterExecution } from "../../../../test/helpers/gateDatabaseSelect";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../../test/helpers/registerUser";
 import { runBindBlobAttachmentWorkflow } from "./bind";
 import type { PrevalidatedMultipartBlobStage } from "./types";
-
-function deferred(): {
-  readonly promise: Promise<void>;
-  readonly resolve: () => void;
-} {
-  let resolvePromise = () => {};
-  const promise = new Promise<void>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return { promise, resolve: resolvePromise };
-}
 
 // Bind prevalidation completes the stage before the raced transaction runs.
 async function loadPrevalidatedStage(
@@ -68,10 +55,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "concurrent foreign staged binds conceal the losing organization",
   async () => {
     const actors = [createTestUser(), createTestUser()] as const;
-    for (const actor of actors) {
-      await registerUser(actor);
-      await authenticate(actor);
-    }
+    await registerAndAuthenticateUsers(...actors);
     const blobId = crypto.randomUUID();
     const fixtures = await Promise.all(
       actors.map(async (owner) => {
@@ -96,8 +80,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         };
       }),
     );
-    const releases = fixtures.map(() => deferred());
-    const reached = fixtures.map(() => deferred());
+    const releases = fixtures.map(() => Promise.withResolvers<void>());
+    const reached = fixtures.map(() => Promise.withResolvers<void>());
     let settledCount = 0;
     const binds = fixtures.map((fixture, index) =>
       runBindBlobAttachmentWorkflow(
@@ -158,16 +142,7 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         kind: "rejected",
       });
 
-      const bindingRows = await db
-        .select({ documentId: attachmentBindings.documentId })
-        .from(attachmentBindings)
-        .where(eq(attachmentBindings.blobId, blobId));
-      expect(bindingRows).toEqual([{ documentId: winner.documentId }]);
-      const blobRows = await db
-        .select({ id: blobs.id })
-        .from(blobs)
-        .where(eq(blobs.id, blobId));
-      expect(blobRows).toEqual([{ id: blobId }]);
+      await expectSingleBlobAndBindingDocument(blobId, winner.documentId);
       const remainingStages = await db
         .select({ id: blobStages.id })
         .from(blobStages)
