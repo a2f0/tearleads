@@ -1,10 +1,9 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   containerKeyEpochs,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import {
   type DocumentSyncResponse,
@@ -12,99 +11,77 @@ import {
   type QueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import type { Logger } from "drizzle-orm/logger";
-import { authenticate } from "../../../test/helpers/authenticate";
-import {
-  type CreatedDocumentFixture,
-  withDocumentMutationArtifacts,
-} from "../../../test/helpers/documentAcknowledgementFixture";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
+  linkDocumentToChild,
+  rootDocumentWithChild,
 } from "../../../test/helpers/documentLinkMutation";
-import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
+import {
+  buildDocumentPullQueryItem,
+  buildDocumentPullSyncRequest,
+  commitDocumentUpdate,
+} from "../../../test/helpers/documents/pullQueryFixtures";
+import {
+  postDocumentPullsQuery,
+  postDocumentRoute,
+  spyDrizzleQueries,
+} from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
   createDocument,
-  type StoredRootFixture,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
-import { routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { runQueryDocumentPullsWorkflow } from "../../workflows/documents/mutations";
 
-interface Fixture {
-  readonly created: CreatedDocumentFixture;
-  readonly owner: TestUser;
-  readonly root: StoredRootFixture;
-}
-
-async function commitUpdate(
-  fixture: Fixture,
-): Promise<{ end: string; id: string }> {
-  const { request, updateId } = await createSignedDocumentSyncRequest(fixture);
-  const response = await postDocumentSync(
-    fixture.owner,
-    fixture.created.id,
-    request,
-  );
+async function postExpectOkJson<T>(
+  token: string,
+  path: string,
+  request: unknown,
+): Promise<T> {
+  const response = await postJson({ path, request, token });
   expect(response.status).toBe(200);
-  const [update] = request.outgoingUpdates;
-  if (!update) throw new Error("Expected one update");
-  return { end: update.partialEndVersionVector, id: updateId };
-}
-
-async function postJson(owner: TestUser, path: string, body: unknown) {
-  const response = await routeApp.request(path, {
-    body: JSON.stringify(body),
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  });
-  expect(response.status).toBe(200);
-  return response.json();
+  return (await response.json()) as T;
 }
 
 test("batch pulls match singular pulls for non-null frontiers, processedThroughUpdateId, and post-rotation multi-epoch history", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const created = await createDocument({ owner, root });
-  const u1 = await commitUpdate({ created, owner, root });
-  const u2 = await commitUpdate({ created, owner, root });
+  const {
+    child,
+    createdDocument: created,
+    owner,
+    root,
+  } = await rootDocumentWithChild();
+  const u1 = await commitDocumentUpdate({ created, owner, root });
+  const u2 = await commitDocumentUpdate({ created, owner, root });
 
-  const linkReq = await buildDocumentLinkRequest({
+  const { linkedDocument: linked } = await linkDocumentToChild({
     child,
     createdDocument: created,
     owner,
     root,
   });
-  const linked = withDocumentMutationArtifacts(
-    linkReq,
-    await postJson(owner, `/documents/${created.id}/link`, linkReq),
-  );
   const unlinkReq = await buildDocumentUnlinkRequest({
     child,
     linkedDocument: linked,
     owner,
     root,
   });
-  const rotated = await postJson(
-    owner,
+  const rotated = await postExpectOkJson<unknown>(
+    owner.token,
     `/documents/${created.id}/unlink`,
     unlinkReq,
   );
   expect(isDocumentLinkSetMutationResponse(rotated)).toBe(true);
+  if (!isDocumentLinkSetMutationResponse(rotated)) {
+    throw new Error("Expected link-set mutation response");
+  }
 
   const plainDoc = await createDocument({ owner, root });
-  const p1 = await commitUpdate({ created: plainDoc, owner, root });
-  const p2 = await commitUpdate({ created: plainDoc, owner, root });
+  const p1 = await commitDocumentUpdate({ created: plainDoc, owner, root });
+  const p2 = await commitDocumentUpdate({ created: plainDoc, owner, root });
 
   const cases: Array<{
     readonly docId: string;
@@ -112,43 +89,45 @@ test("batch pulls match singular pulls for non-null frontiers, processedThroughU
   }> = [
     {
       docId: plainDoc.id,
-      req: {
-        contentKeyEpoch: plainDoc.contentKeyEpoch,
-        expectedLinkSetManifestHash: plainDoc.manifestHash,
-        expectedTargetHash: plainDoc.targetHash,
+      req: buildDocumentPullSyncRequest(plainDoc, {
         localVersionVector: p1.end,
-        outgoingUpdates: [],
         processedThroughUpdateId: p1.id,
-        supportsPullPagination: true,
-      },
+      }),
     },
     {
       docId: created.id,
-      req: {
-        contentKeyEpoch: rotated.contentKeyEpoch,
-        expectedLinkSetManifestHash: rotated.manifestHash,
-        expectedTargetHash: rotated.targetHash,
-        localVersionVector: u1.end,
-        outgoingUpdates: [],
-        processedThroughUpdateId: u1.id,
-        supportsPullPagination: true,
-      },
+      req: buildDocumentPullSyncRequest(
+        {
+          contentKeyEpoch: rotated.contentKeyEpoch,
+          id: created.id,
+          manifestHash: rotated.manifestHash,
+          targetHash: rotated.targetHash,
+        },
+        {
+          localVersionVector: u1.end,
+          processedThroughUpdateId: u1.id,
+        },
+      ),
     },
   ];
 
-  const batchResp = (await postJson(owner, "/documents/pulls/query", {
-    items: cases.map(({ docId, req }) => {
-      const { outgoingUpdates: _out, ...item } = req;
-      return { ...item, documentId: docId };
-    }),
-  })) as QueryDocumentPullsResponse;
+  const batchResp = await postExpectOkJson<QueryDocumentPullsResponse>(
+    owner.token,
+    "/documents/pulls/query",
+    {
+      items: cases.map(({ docId, req }) => {
+        const { outgoingUpdates: _out, ...item } = req;
+        return { ...item, documentId: docId };
+      }),
+    },
+  );
 
   for (const [idx, c] of cases.entries()) {
-    const single = (await postJson(
-      owner,
+    const single = await postExpectOkJson<DocumentSyncResponse>(
+      owner.token,
       `/documents/${c.docId}/sync`,
       c.req,
-    )) as DocumentSyncResponse;
+    );
     const item = batchResp.results[idx];
     if (!item || !("sync" in item)) throw new Error("Expected sync item");
     expect(item.sync.updates).toEqual(single.updates);
@@ -167,27 +146,18 @@ test("batch pulls match singular pulls for non-null frontiers, processedThroughU
 });
 
 test("shared batch byte budget defers overflow items before loading their payloads, and per-item minLsn defers only lagging items", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const docA = await createDocument({ owner, root });
   const docB = await createDocument({ owner, root });
-  const uA = await commitUpdate({ created: docA, owner, root });
-  const uB = await commitUpdate({ created: docB, owner, root });
+  const uA = await commitDocumentUpdate({ created: docA, owner, root });
+  const uB = await commitDocumentUpdate({ created: docB, owner, root });
 
-  const session: unknown = Reflect.get(db, "session");
-  const logger = Reflect.get(Object(session), "logger") as Logger;
-  const logQuery = logger.logQuery.bind(logger);
   const payloadFetchParams: string[] = [];
-  const spy = spyOn(logger, "logQuery").mockImplementation(
-    (querySql, params) => {
-      logQuery(querySql, params);
-      if (querySql.includes('"encrypted_data"')) {
-        payloadFetchParams.push(JSON.stringify(params));
-      }
-    },
-  );
+  const querySpy = spyDrizzleQueries((querySql, params) => {
+    if (querySql.includes('"encrypted_data"')) {
+      payloadFetchParams.push(JSON.stringify(params));
+    }
+  });
 
   try {
     const budgeted = await runQueryDocumentPullsWorkflow(
@@ -197,22 +167,8 @@ test("shared batch byte budget defers overflow items before loading their payloa
         fingerprint: owner.fingerprint,
         request: {
           items: [
-            {
-              contentKeyEpoch: docA.contentKeyEpoch,
-              documentId: docA.id,
-              expectedLinkSetManifestHash: docA.manifestHash,
-              expectedTargetHash: docA.targetHash,
-              localVersionVector: null,
-              supportsPullPagination: true,
-            },
-            {
-              contentKeyEpoch: docB.contentKeyEpoch,
-              documentId: docB.id,
-              expectedLinkSetManifestHash: docB.manifestHash,
-              expectedTargetHash: docB.targetHash,
-              localVersionVector: null,
-              supportsPullPagination: true,
-            },
+            buildDocumentPullQueryItem(docA),
+            buildDocumentPullQueryItem(docB),
           ],
         },
         userId: owner.userId,
@@ -230,65 +186,34 @@ test("shared batch byte budget defers overflow items before loading their payloa
     expect(payloadFetchParams.join(" ")).toContain(uA.id);
     expect(payloadFetchParams.join(" ")).not.toContain(uB.id);
   } finally {
-    spy.mockRestore();
+    querySpy.restore();
   }
 
   // Per-item unreachable minLsn defers only docB while docA succeeds; all-lagging returns 503.
-  const mixedLsn = (await postJson(owner, "/documents/pulls/query", {
-    items: [
-      {
-        contentKeyEpoch: docA.contentKeyEpoch,
-        documentId: docA.id,
-        expectedLinkSetManifestHash: docA.manifestHash,
-        expectedTargetHash: docA.targetHash,
-        localVersionVector: null,
-        supportsPullPagination: true,
-      },
-      {
-        contentKeyEpoch: docB.contentKeyEpoch,
-        documentId: docB.id,
-        expectedLinkSetManifestHash: docB.manifestHash,
-        expectedTargetHash: docB.targetHash,
-        localVersionVector: null,
-        minLsn: "FFFFFFFF/FFFFFFFF",
-        supportsPullPagination: true,
-      },
-    ],
-  })) as QueryDocumentPullsResponse;
+  const laggingDocBItem = buildDocumentPullQueryItem(docB, {
+    minLsn: "FFFFFFFF/FFFFFFFF",
+  });
+  const mixedLsn = await postExpectOkJson<QueryDocumentPullsResponse>(
+    owner.token,
+    "/documents/pulls/query",
+    {
+      items: [buildDocumentPullQueryItem(docA), laggingDocBItem],
+    },
+  );
   expect(mixedLsn.results[0]).toMatchObject({
     documentId: docA.id,
     sync: { documentId: docA.id },
   });
   expect(mixedLsn.results[1]).toEqual({ deferred: true, documentId: docB.id });
 
-  const allLagging = await routeApp.request("/documents/pulls/query", {
-    body: JSON.stringify({
-      items: [
-        {
-          contentKeyEpoch: docB.contentKeyEpoch,
-          documentId: docB.id,
-          expectedLinkSetManifestHash: docB.manifestHash,
-          expectedTargetHash: docB.targetHash,
-          localVersionVector: null,
-          minLsn: "FFFFFFFF/FFFFFFFF",
-          supportsPullPagination: true,
-        },
-      ],
-    }),
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
+  const allLagging = await postDocumentPullsQuery(owner.token, {
+    items: [laggingDocBItem],
   });
   expect(allLagging.status).toBe(503);
 });
 
 test("corrupt update payload or missing container KEK on one document isolates to 409 without poisoning healthy siblings", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const child = await createChildContainer({ parent: root, signer: owner });
   const healthyDoc = await createDocument({ owner, root });
   const corruptPayloadDoc = await createDocument({ owner, root });
@@ -299,16 +224,23 @@ test("corrupt update payload or missing container KEK on one document isolates t
     owner,
     root,
   });
+  const linkRes = await postDocumentRoute(
+    owner.token,
+    brokenBaseDoc.id,
+    "link",
+    linkBrokenReq,
+  );
+  expect(linkRes.status).toBe(200);
   const brokenKekDoc = withDocumentMutationArtifacts(
     linkBrokenReq,
-    await postJson(owner, `/documents/${brokenBaseDoc.id}/link`, linkBrokenReq),
+    await linkRes.json(),
   );
-  const healthyUpdate = await commitUpdate({
+  const healthyUpdate = await commitDocumentUpdate({
     created: healthyDoc,
     owner,
     root,
   });
-  const corruptUpdate = await commitUpdate({
+  const corruptUpdate = await commitDocumentUpdate({
     created: corruptPayloadDoc,
     owner,
     root,
@@ -324,34 +256,17 @@ test("corrupt update payload or missing container KEK on one document isolates t
     .delete(containerKeyEpochs)
     .where(eq(containerKeyEpochs.containerId, child.containerId));
 
-  const resp = (await postJson(owner, "/documents/pulls/query", {
-    items: [
-      {
-        contentKeyEpoch: healthyDoc.contentKeyEpoch,
-        documentId: healthyDoc.id,
-        expectedLinkSetManifestHash: healthyDoc.manifestHash,
-        expectedTargetHash: healthyDoc.targetHash,
-        localVersionVector: null,
-        supportsPullPagination: true,
-      },
-      {
-        contentKeyEpoch: corruptPayloadDoc.contentKeyEpoch,
-        documentId: corruptPayloadDoc.id,
-        expectedLinkSetManifestHash: corruptPayloadDoc.manifestHash,
-        expectedTargetHash: corruptPayloadDoc.targetHash,
-        localVersionVector: null,
-        supportsPullPagination: true,
-      },
-      {
-        contentKeyEpoch: brokenKekDoc.contentKeyEpoch,
-        documentId: brokenKekDoc.id,
-        expectedLinkSetManifestHash: brokenKekDoc.manifestHash,
-        expectedTargetHash: brokenKekDoc.targetHash,
-        localVersionVector: null,
-        supportsPullPagination: true,
-      },
-    ],
-  })) as QueryDocumentPullsResponse;
+  const resp = await postExpectOkJson<QueryDocumentPullsResponse>(
+    owner.token,
+    "/documents/pulls/query",
+    {
+      items: [
+        buildDocumentPullQueryItem(healthyDoc),
+        buildDocumentPullQueryItem(corruptPayloadDoc),
+        buildDocumentPullQueryItem(brokenKekDoc),
+      ],
+    },
+  );
 
   expect(resp.results[0]).toMatchObject({
     documentId: healthyDoc.id,

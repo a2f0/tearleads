@@ -1,50 +1,29 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  accessEvents,
   attachmentBindings,
   blobContentKeyEpochs,
   blobContentKeyTargets,
-  blobContentWriteHeaders,
-  blobs,
 } from "@tearleads/api-shared/schema";
-import {
-  type AttachmentBindAccessEventBody,
-  CONTENT_RECORD_ENCRYPTION_SUITE,
-  computeAccessEventBodyHash,
-  computeAccessEventHash,
-  type KeyingCanonicalJson,
-  signAccessEvent,
-  toFingerprint,
-  type UnsignedAccessEvent,
-  type WriteHeader,
-} from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import { ListRecoverableDocumentAttachmentsResponseSchema } from "@tearleads/validators/response";
 import { eq, sql } from "drizzle-orm";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
+  insertFixtureBlobRow,
+  insertFixtureBlobWriteHeader,
+  insertSignedAttachmentBindEvent,
+} from "../../../test/helpers/documents/recoverableAttachmentFixtures";
+import {
   asVerifiedContainerManifest,
-  bootstrapRoot,
-  createDocument,
+  registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
 import { requireAuth } from "../../middleware/session";
 import { createDocumentAttachmentsRoute } from "./attachments";
 
-function randomHash(): string {
-  return [...crypto.getRandomValues(new Uint8Array(32))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 test("recoverable attachment listing paginates past >500 detached rows and filters by slotId", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const document = await createDocument({ owner, root });
+  const { created: document, owner, root } = await registeredRootDocument();
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
   const runtime = createServiceTestRuntime();
@@ -54,57 +33,25 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
   // Seed one shared blob and one signed event template, then bulk-insert 520
   // detached bindings (519 noise rows + 1 oldest target slot) to exercise
   // pagination past the 500-row mark without 520 ML-DSA signatures.
-  const [blob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: 10,
-      sha256: "c".repeat(64),
-      storageKey: `organizations/${organizationId}/blob-stages/${crypto.randomUUID()}`,
-    })
-    .returning({ id: blobs.id });
-  if (!blob) throw new Error("Failed to insert fixture blob");
+  const blob = await insertFixtureBlobRow({
+    byteLength: 10,
+    organizationId,
+    sha256: "c".repeat(64),
+  });
 
   const targetBindingId = crypto.randomUUID();
-  const body: AttachmentBindAccessEventBody = {
-    bindingId: targetBindingId,
-    blobId: blob.id,
-    documentId: document.id,
-    documentManifestHash: document.manifestHash,
-    eventType: "attachment.bind",
-    expectedBindingId: null,
-    slotId: "slot-target",
-  };
-  const signerKeyFingerprint = await toFingerprint(
-    owner.signing.signingPublicKey,
-  );
-  const unsignedEvent: UnsignedAccessEvent = {
-    bodyHash: await computeAccessEventBodyHash(
-      body as unknown as KeyingCanonicalJson,
-    ),
-    dependencyManifestHashes: [document.manifestHash],
-    eventId: crypto.randomUUID(),
-    eventType: "attachment.bind",
-    objectId: blob.id,
-    objectKind: "blob",
-    organizationId,
-    previousManifestHash: null,
-    signedAt: "2026-06-01T00:00:00.000Z",
-    signerDeviceId: "test-device",
-    signerKeyFingerprint,
-    signerUserId: owner.userId,
-    version: 1,
-  };
-  const signedEvent = await signAccessEvent(
-    unsignedEvent,
-    owner.signing.signingPrivateKey,
-  );
-  const eventHash = await computeAccessEventHash(signedEvent);
-  await db.insert(accessEvents).values({
-    ...signedEvent,
-    body: body as unknown as KeyingCanonicalJson,
-    eventHash,
-    signedAt: new Date(signedEvent.signedAt),
-  });
+  const signedAt = "2026-06-01T00:00:00.000Z";
+  const { eventHash, signerKeyFingerprint } =
+    await insertSignedAttachmentBindEvent({
+      bindingId: targetBindingId,
+      blobId: blob.id,
+      documentId: document.id,
+      documentManifestHash: document.manifestHash,
+      organizationId,
+      owner,
+      signedAt,
+      slotId: "slot-target",
+    });
 
   // Insert active binding briefly to derive valid blob KEK targets, then detach.
   await db.insert(attachmentBindings).values({
@@ -160,52 +107,24 @@ test("recoverable attachment listing paginates past >500 detached rows and filte
       bundleTargetHash: currentTargets.blobKeyTargetHash,
     })),
   );
-  const writeHeader: WriteHeader = {
-    accessManifestHash: currentTargets.blobAccessManifestHash,
-    ciphertextHash: "c".repeat(64),
-    contentKeyEpoch: 1,
-    contentRecordId: blob.id,
-    dependencyManifestHashes: [],
-    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-    metadataHash: "metadata-hash",
-    nonceDomainHash: randomHash(),
-    objectId: blob.id,
-    objectKind: "blob",
-    organizationId,
-    signature: "signature",
-    signedAt: "2026-06-01T00:00:00.000Z",
-    targetHash: currentTargets.blobKeyTargetHash,
-    version: 1,
-    writerDeviceId: "test-device",
-    writerKeyFingerprint: signerKeyFingerprint,
-    writerUserId: owner.userId,
-  };
-  await db.insert(blobContentWriteHeaders).values({
-    authorization: currentTargets,
+  await insertFixtureBlobWriteHeader({
     blobId: blob.id,
-    contentKeyEpoch: 1,
-    contentRecordId: blob.id,
-    header: writeHeader,
-    headerHash: randomHash(),
-    nonceDomainHash: writeHeader.nonceDomainHash,
+    ciphertextHash: "c".repeat(64),
+    currentTargets,
     organizationId,
-    recordId: blob.id,
+    owner,
+    signedAt,
+    signerKeyFingerprint,
   });
 
   // Seed 105 NEWER unrecoverable detached bindings (pointing at a blob whose
   // latest epoch has no target for these bindings, simulating superseded wraps
   // on a deduplicated blob) so a post-LIMIT filter would return an empty page 1.
-  const [unrecoverableBlob] = await db
-    .insert(blobs)
-    .values({
-      byteLength: 10,
-      sha256: "d".repeat(64),
-      storageKey: `organizations/${organizationId}/blob-stages/${crypto.randomUUID()}`,
-    })
-    .returning({ id: blobs.id });
-  if (!unrecoverableBlob) {
-    throw new Error("Failed to insert unrecoverable fixture blob");
-  }
+  const unrecoverableBlob = await insertFixtureBlobRow({
+    byteLength: 10,
+    organizationId,
+    sha256: "d".repeat(64),
+  });
   await db.insert(attachmentBindings).values(
     Array.from({ length: 105 }, (_, index) => ({
       attachmentEventHash: eventHash,

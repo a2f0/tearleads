@@ -5,46 +5,39 @@ import {
   documentContentKeyEpochs,
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   bindForTest,
   buildBind,
-  stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "../../../test/helpers/documentLinkMutation";
+import { stageAndBindDocumentBlob } from "../../../test/helpers/documents/blobRewrapFixtures";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
+import {
   createDocument,
   kekStateFromContainerResponse,
+  registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
 
 // Greenfield writes validate every submitted envelope, including retained ones.
 test("a retained blob wrap with extra metadata is rejected on relink", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const document = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const { request: bind } = await buildBind({
-    blobId,
+  const {
+    child,
+    createdDocument: document,
+    owner,
+    root,
+  } = await rootDocumentWithChild();
+  const { blobId, rawTarget } = await stageAndBindDocumentBlob({
     document,
     owner,
     root,
-    stagedBlob: await stageBlob(owner, blobId),
   });
-  await bindForTest({ blobId, owner, request: bind });
 
-  const rawTarget = bind.contentKeyBundle.targets[0];
-  if (!rawTarget) throw new Error("Expected an initial blob target");
   const wrappingMetadata = {
     ...rawTarget.wrappingMetadata,
     unrecognized: "injected stored field",
@@ -80,14 +73,12 @@ test("a retained blob wrap with extra metadata is rejected on relink", async () 
       },
     ],
   });
-  const response = await routeApp.request(`/documents/${document.id}/link`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(link),
-  });
+  const response = await postDocumentRoute(
+    owner.token,
+    document.id,
+    "link",
+    link,
+  );
   const body = await response.text();
   expect({ status: response.status, body }).toMatchObject({ status: 400 });
 
@@ -106,12 +97,12 @@ test("a retained blob wrap with extra metadata is rejected on relink", async () 
 });
 
 test("a retained document wrap with extra metadata is rejected on relink", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const child = await createChildContainer({ parent: root, signer: owner });
-  const document = await createDocument({ owner, root });
+  const {
+    child,
+    createdDocument: document,
+    owner,
+    root,
+  } = await rootDocumentWithChild();
 
   const retainedTarget = document.contentKeyBundle.targets[0];
   if (!retainedTarget) throw new Error("Expected a stored document target");
@@ -146,40 +137,27 @@ test("a retained document wrap with extra metadata is rejected on relink", async
     owner,
     root,
   });
-  const post = (request: unknown) =>
-    routeApp.request(`/documents/${document.id}/link`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    });
 
-  const response = await post(link);
+  const response = await postDocumentRoute(
+    owner.token,
+    document.id,
+    "link",
+    link,
+  );
   expect(response.status).toBe(400);
   expect(await response.json()).toEqual({ error: "Invalid request" });
 });
 
 test("a shared bind refuses another document's stored envelope", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const first = await createDocument({ owner, root });
   const second = await createDocument({ owner, root });
-  const blobId = crypto.randomUUID();
-  const initial = await buildBind({
-    blobId,
+  const { blobId, rawTarget: firstTarget } = await stageAndBindDocumentBlob({
     document: first,
     owner,
     root,
-    stagedBlob: await stageBlob(owner, blobId),
   });
-  await bindForTest({ blobId, owner, request: initial.request });
 
-  const firstTarget = initial.request.contentKeyBundle.targets[0];
-  if (!firstTarget) throw new Error("Expected the first document's target");
   const shared = await buildBind({ blobId, document: second, owner, root });
   await expect(
     bindForTest({
