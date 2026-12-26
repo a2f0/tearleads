@@ -322,6 +322,7 @@ test("an ask that goes unanswered after the device went offline starts no pause"
 
   promotion.rerender({ online: false });
   listing.resolve(false);
+  await flush();
   // Several pauses pass: nothing asks while asking cannot succeed.
   await advance(200);
   expect(promotion.refreshRootLane).toHaveBeenCalledTimes(1);

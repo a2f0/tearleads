@@ -5,6 +5,7 @@ import {
   expect,
   jest,
   mock,
+  spyOn,
   test,
 } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
@@ -18,6 +19,7 @@ import type { RecoveryQrFrame } from "./recoveryKeyScanState";
 
 let camera: ReturnType<typeof installRecoveryQrCamera> | undefined;
 let cancel: (() => void) | undefined;
+let nowSpy: ReturnType<typeof spyOn> | undefined;
 
 async function flush(): Promise<void> {
   await jest.advanceTimersByTimeAsync(0);
@@ -30,6 +32,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  nowSpy = spyOn(performance, "now").mockReturnValue(0);
 });
 
 test("scanned phrases are normalized and oversized payloads are rejected", () => {
@@ -48,6 +51,8 @@ afterEach(() => {
   cancel = undefined;
   camera?.restore();
   camera = undefined;
+  nowSpy?.mockRestore();
+  nowSpy = undefined;
   jest.useRealTimers();
 });
 
@@ -91,14 +96,9 @@ test("reports each unfinished frame with the code it located", async () => {
 
   camera.clearFrame();
   const calls = onFrame.mock.calls.length;
-  for (
-    let tick = 0;
-    tick < 3 && onFrame.mock.calls.length <= calls + 1;
-    tick += 1
-  ) {
-    await jest.advanceTimersByTimeAsync(100);
-  }
-  expect(onFrame.mock.calls.length).toBeGreaterThan(calls + 1);
+  await jest.advanceTimersByTimeAsync(80);
+  await jest.advanceTimersByTimeAsync(80);
+  expect(onFrame.mock.calls.length).toBe(calls + 2);
   const empty = onFrame.mock.calls.at(-1)?.[0];
   expect(empty?.rejected).toBe(false);
   expect(empty?.outline).toBeUndefined();
