@@ -33,6 +33,7 @@ test("membership changes evict subscriptions that depend on that principal", asy
 
 test("membership changes invalidate a pending authorization before installation", async () => {
   const { authorization, calls, f, started } = createGatedAuthorizationFixture({
+    onSubsequentCall: async () => [],
     principalKeys,
   });
   f.gateway.websocket.open(f.socket);

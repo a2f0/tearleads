@@ -3,10 +3,7 @@ import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import {
-  createDeferred,
-  expectContainerShareLockBlocksUpdate,
-} from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
+import { expectContainerShareLockBlocksUpdate } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/blobWorkflows/mutationFixtures";
 import { gateTransactionExecuteAfterExecution } from "../../../../test/helpers/gateDatabaseExecute";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
@@ -74,8 +71,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         ),
       );
 
-    const closureReadReturned = createDeferred();
-    const releaseClosureRead = createDeferred();
+    const closureReadReturned = Promise.withResolvers<void>();
+    const releaseClosureRead = Promise.withResolvers<void>();
     const gatedDatabase = gateTransactionExecuteAfterExecution({
       database: db,
       occurrence: 1,

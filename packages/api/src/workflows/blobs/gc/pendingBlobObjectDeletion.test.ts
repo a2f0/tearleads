@@ -116,13 +116,11 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       ]);
       expect([...physicallyDeleted]).toEqual([storageKey]);
 
-      const { settledAfterRelease, settledWhileHeld } =
-        await runWithHeldTransactionLock({
-          acquireLock: (tx) => recordBlobObjectDeleted(tx, firstPending),
-          runContender: () => recordBlobObjectDeleted(db, secondPending),
-        });
+      const { settledWhileHeld } = await runWithHeldTransactionLock({
+        acquireLock: (tx) => recordBlobObjectDeleted(tx, firstPending),
+        runContender: () => recordBlobObjectDeleted(db, secondPending),
+      });
       expect(settledWhileHeld).toBe(false);
-      expect(settledAfterRelease).toBe(true);
 
       const [completed] = await db
         .select({

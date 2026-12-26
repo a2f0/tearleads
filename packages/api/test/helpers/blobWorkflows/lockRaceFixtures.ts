@@ -11,19 +11,6 @@ import {
   waitForPostgresLockWait,
 } from "../postgresConcurrency";
 
-export interface Deferred<Value = void> {
-  readonly promise: Promise<Value>;
-  readonly resolve: (value: Value) => void;
-}
-
-export function createDeferred<Value = void>(): Deferred<Value> {
-  let resolvePromise!: (value: Value) => void;
-  const promise = new Promise<Value>((resolve) => {
-    resolvePromise = resolve;
-  });
-  return { promise, resolve: resolvePromise };
-}
-
 export function captureSyncError(fn: () => void): unknown {
   try {
     fn();
@@ -59,14 +46,12 @@ export async function runWithHeldTransactionLock<T>(input: {
   readonly beforeCommit?: (tx: DatabaseTransaction) => Promise<void>;
   readonly onBlocked?: () => Promise<void>;
   readonly runContender: () => Promise<T>;
-  readonly waitMs?: number;
 }): Promise<{
   readonly result: T;
-  readonly settledAfterRelease: boolean;
   readonly settledWhileHeld: boolean;
 }> {
-  const held = createDeferred();
-  const releaseHold = createDeferred();
+  const held = Promise.withResolvers<void>();
+  const releaseHold = Promise.withResolvers<void>();
   const holder = db.transaction(async (tx) => {
     await input.acquireLock(tx);
     held.resolve();
@@ -74,7 +59,7 @@ export async function runWithHeldTransactionLock<T>(input: {
     await input.beforeCommit?.(tx);
   });
 
-  await held.promise;
+  await Promise.race([held.promise, holder]);
   let contenderSettled = false;
   const contender = input.runContender().then((value) => {
     contenderSettled = true;
@@ -82,16 +67,13 @@ export async function runWithHeldTransactionLock<T>(input: {
   });
 
   try {
-    await new Promise<void>((resolve) =>
-      setTimeout(resolve, input.waitMs ?? 300),
-    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
     const settledWhileHeld = contenderSettled;
     await input.onBlocked?.();
     releaseHold.resolve();
     const [, result] = await Promise.all([holder, contender]);
     return {
       result,
-      settledAfterRelease: contenderSettled,
       settledWhileHeld,
     };
   } finally {
@@ -108,20 +90,18 @@ export async function expectManifestHeadUpdateBlocksBehindLock(input: {
   readonly contenderIds: readonly string[];
   readonly contenderKind: "container" | "document";
 }): Promise<void> {
-  const { settledAfterRelease, settledWhileHeld } =
-    await runWithHeldTransactionLock({
-      acquireLock: input.acquireLock,
-      runContender: () =>
-        db.transaction((tx) =>
-          lockAccessManifestHeadsForUpdate(
-            input.contenderKind,
-            [...input.contenderIds],
-            tx,
-          ),
+  const { settledWhileHeld } = await runWithHeldTransactionLock({
+    acquireLock: input.acquireLock,
+    runContender: () =>
+      db.transaction((tx) =>
+        lockAccessManifestHeadsForUpdate(
+          input.contenderKind,
+          [...input.contenderIds],
+          tx,
         ),
-    });
+      ),
+  });
   expect(settledWhileHeld).toBe(false);
-  expect(settledAfterRelease).toBe(true);
 }
 
 export function expectContainerShareLockBlocksUpdate(
@@ -181,7 +161,6 @@ export async function runSynchronizedLockRace<First, Second>(input: {
 export async function runBehindDocumentUpdateLock(input: {
   readonly bypassedMessage: string;
   readonly documentId: string;
-  readonly holdMs?: number;
   readonly startContender: () => Promise<void>;
 }): Promise<{ readonly blockerReleasedAt: number }> {
   const lock = await holdPostgresLock(async (tx) => {
@@ -204,9 +183,7 @@ export async function runBehindDocumentUpdateLock(input: {
         throw new Error(input.bypassedMessage);
       }),
     ]);
-    await new Promise<void>((resolve) =>
-      setTimeout(resolve, input.holdMs ?? 100),
-    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
     blockerReleasedAt = Date.now();
     await lock.release();
     await contender;

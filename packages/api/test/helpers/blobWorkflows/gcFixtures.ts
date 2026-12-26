@@ -37,10 +37,9 @@ export async function insertDereferencedBlob(input: {
   readonly corruptAudit?: boolean;
   readonly dereferencedAt: Date;
   readonly id?: string;
-  readonly storageKey?: string;
 }): Promise<string> {
   const id = input.id ?? crypto.randomUUID();
-  const storageKey = input.storageKey ?? gcStorageKeyFor(id);
+  const storageKey = gcStorageKeyFor(id);
   await db.insert(blobs).values({
     byteLength: 1,
     dereferencedAt: input.dereferencedAt,
@@ -90,10 +89,11 @@ export async function insertDereferencedBlobBatch(
   return blobIds.toReversed();
 }
 
-export async function insertPrunedAuditObject(
-  input: { readonly blobId?: string; readonly prunedAt?: Date } = {},
-): Promise<{ readonly blobId: string; readonly storageKey: string }> {
-  const blobId = input.blobId ?? crypto.randomUUID();
+export async function insertPrunedAuditObject(): Promise<{
+  readonly blobId: string;
+  readonly storageKey: string;
+}> {
+  const blobId = crypto.randomUUID();
   const storageKey = gcStorageKeyFor(blobId);
   await db.insert(blobAuditObjects).values({
     blobId,
@@ -101,7 +101,7 @@ export async function insertPrunedAuditObject(
     historicalBytesRetained: false,
     liveStorageKey: storageKey,
     organizationId: GC_ORGANIZATION_ID,
-    prunedAt: input.prunedAt ?? new Date("2000-01-01T00:00:00.000Z"),
+    prunedAt: new Date("2000-01-01T00:00:00.000Z"),
     retentionMode: "live_only",
     sha256: `sha256:${blobId}`,
   });
@@ -167,13 +167,12 @@ export async function readDatabaseWallClock(): Promise<Date> {
 }
 
 export async function expectReclaimAuditMismatch(options: {
-  readonly gracePeriodMs?: number;
   readonly limit?: number;
   readonly now?: Date;
 }): Promise<void> {
   await expect(
     runReclaimDereferencedBlobsWorkflow(db, {
-      gracePeriodMs: options.gracePeriodMs ?? GC_GRACE_PERIOD_MS,
+      gracePeriodMs: GC_GRACE_PERIOD_MS,
       ...(options.limit === undefined ? {} : { limit: options.limit }),
       ...(options.now === undefined ? {} : { now: options.now }),
     }),

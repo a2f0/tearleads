@@ -53,24 +53,22 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       })),
     );
 
-    const { settledAfterRelease, settledWhileHeld } =
-      await runWithHeldTransactionLock({
-        acquireLock: (tx) =>
+    const { settledWhileHeld } = await runWithHeldTransactionLock({
+      acquireLock: (tx) =>
+        lockBlobMutationRows({
+          blobIds: [firstBlobId, secondBlobId],
+          executor: tx,
+        }),
+      runContender: () =>
+        db.transaction((tx) =>
           lockBlobMutationRows({
-            blobIds: [firstBlobId, secondBlobId],
+            blobIds: [secondBlobId, firstBlobId],
             executor: tx,
           }),
-        runContender: () =>
-          db.transaction((tx) =>
-            lockBlobMutationRows({
-              blobIds: [secondBlobId, firstBlobId],
-              executor: tx,
-            }),
-          ),
-      });
+        ),
+    });
 
     expect(settledWhileHeld).toBe(false);
-    expect(settledAfterRelease).toBe(true);
   },
   30_000,
 );

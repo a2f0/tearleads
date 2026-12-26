@@ -66,12 +66,12 @@ export function createSubtreeCoverageHarness(
     readonly revalidation?: RevalidationScheduleOptions;
   } = {},
 ) {
+  const hasInternalClock =
+    options.clockStart !== undefined && options.revalidation === undefined;
   let clock = options.clockStart ?? 1_000;
   const revalidation =
     options.revalidation ??
-    (options.clockStart === undefined
-      ? undefined
-      : { intervalMs: 0, now: () => clock });
+    (hasInternalClock ? { intervalMs: 0, now: () => clock } : undefined);
   const gateway = createRealtimeGateway({
     authorizeContainerAccess:
       options.authorizeContainerAccess ??
@@ -114,6 +114,11 @@ export function createSubtreeCoverageHarness(
 
   return {
     advanceClock(ms: number) {
+      if (!hasInternalClock) {
+        throw new Error(
+          "advanceClock requires clockStart without custom revalidation",
+        );
+      }
       clock += ms;
     },
     clearFrames(...watchers: readonly SubtreeWatcher[]) {

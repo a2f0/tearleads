@@ -111,7 +111,8 @@ test("a socket receives no container hint before its own declaration", async () 
 });
 
 test("pending container authorization cannot index a closed socket", async () => {
-  const { authorization, f, started } = createGatedAuthorizationFixture();
+  const { authorization, calls, f, started } =
+    createGatedAuthorizationFixture();
   f.gateway.websocket.open(f.socket);
   const pending = f.declare();
   await started.promise;
@@ -119,6 +120,7 @@ test("pending container authorization cannot index a closed socket", async () =>
   f.gateway.websocket.close(f.socket);
   authorization.resolve([CONTAINER]);
   await pending;
+  expect(calls()).toBe(1);
   expect(f.router.interestedSocketCount(CONTAINER)).toBe(0);
   expect(f.sent).toEqual([]);
   f.gateway.stop();
@@ -141,6 +143,7 @@ test("ancestor changes invalidate in-flight authorization", async () => {
   const { calls, f } = await runGatedAccessChange({
     accessChangedId: OTHER,
     firstResolution: [CONTAINER],
+    onSubsequentCall: async () => [],
     paths: { [CONTAINER]: [OTHER, CONTAINER] },
   });
   expect(calls).toBe(2);

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { createDeferred } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import { gateTransactionSelectAfterExecution } from "../../../../test/helpers/gateDatabaseSelect";
 import { lockAccessManifestHeadsForUpdate } from "../../../access/read/accessManifestStore";
 import { lockAttachmentAuthorizationHeadsForShare } from "./authorizationLocks";
@@ -21,8 +20,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     };
     await db.insert(accessManifestHeads).values(head);
 
-    const purgeReady = createDeferred();
-    const releasePurge = createDeferred();
+    const purgeReady = Promise.withResolvers<void>();
+    const releasePurge = Promise.withResolvers<void>();
     const purge = db.transaction(async (tx) => {
       await lockAccessManifestHeadsForUpdate("document", [documentId], tx);
       await tx
@@ -38,9 +37,9 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
     });
     await purgeReady.promise;
 
-    const lockReadReturned = createDeferred();
-    const lockAttempted = createDeferred();
-    const releaseLockRead = createDeferred();
+    const lockReadReturned = Promise.withResolvers<void>();
+    const lockAttempted = Promise.withResolvers<void>();
+    const releaseLockRead = Promise.withResolvers<void>();
     const gatedDatabase = gateTransactionSelectAfterExecution({
       database: db,
       matchesSql: (sql) => sql.includes('from "access_manifest_heads"'),

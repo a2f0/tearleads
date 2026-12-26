@@ -6,7 +6,6 @@ import {
   buildBind,
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
-import { createDeferred } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import {
   expectSingleBlobAndBindingDocument,
   registerAndAuthenticateUsers,
@@ -63,8 +62,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
       stagedBlob: await stageBlob(racingOwner, blobId),
     });
 
-    const thirdBlobReadReached = createDeferred();
-    const releaseExistingBind = createDeferred();
+    const thirdBlobReadReached = Promise.withResolvers<void>();
+    const releaseExistingBind = Promise.withResolvers<void>();
     let existingBindSettled = false;
     const existingBindResult = runBindBlobAttachmentWorkflow(
       gateThirdBlobRead({

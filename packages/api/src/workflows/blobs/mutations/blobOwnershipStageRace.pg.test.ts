@@ -10,7 +10,6 @@ import {
   stageBlob,
 } from "../../../../test/helpers/blobAttachmentKit";
 import { completeStageAsBind } from "../../../../test/helpers/blobStageParts";
-import { createDeferred } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
 import {
   expectSingleBlobAndBindingDocument,
   registerAndAuthenticateUsers,
@@ -81,8 +80,8 @@ test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
         };
       }),
     );
-    const releases = fixtures.map(() => createDeferred());
-    const reached = fixtures.map(() => createDeferred());
+    const releases = fixtures.map(() => Promise.withResolvers<void>());
+    const reached = fixtures.map(() => Promise.withResolvers<void>());
     let settledCount = 0;
     const binds = fixtures.map((fixture, index) =>
       runBindBlobAttachmentWorkflow(

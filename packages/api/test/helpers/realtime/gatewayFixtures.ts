@@ -42,11 +42,7 @@ export function createFakeRealtimeBus() {
     async publish(event: Record<string, unknown>): Promise<void> {
       const message = JSON.stringify(event);
       for (const listener of [...listeners]) {
-        try {
-          listener(message);
-        } catch (error) {
-          console.error("Error in fake bus listener:", error);
-        }
+        listener(message);
       }
     },
     subscribe(listener: (message: string) => void): () => void {
@@ -242,13 +238,10 @@ export function createGatedAuthorizationFixture(
       options.onCall?.(userId, ids);
       started.resolve();
       calls += 1;
-      if (calls === 1) {
+      if (calls === 1 || !options.onSubsequentCall) {
         return authorization.promise;
       }
-      if (options.onSubsequentCall) {
-        return options.onSubsequentCall(userId, ids);
-      }
-      return Promise.resolve([]);
+      return options.onSubsequentCall(userId, ids);
     },
   });
   return {
@@ -261,11 +254,10 @@ export function createGatedAuthorizationFixture(
 
 export function createDelayedReadableFixture(options: {
   readonly blockOnCall: number;
-  readonly initialReadable?: readonly string[];
   readonly revalidation?: RevalidationScheduleOptions;
   readonly timeoutMs?: number;
 }) {
-  let readable = new Set(options.initialReadable ?? [CONTAINER, OTHER]);
+  let readable = new Set<string>([CONTAINER, OTHER]);
   const release = Promise.withResolvers<void>();
   let calls = 0;
   const f = fixture({
@@ -323,11 +315,7 @@ export function createToggleableDeadlineFixture(options: {
 }
 
 export function createManualClockFixture(options: {
-  readonly authorize: (
-    userId: string,
-    ids: string[],
-    now: number,
-  ) => Promise<string[]>;
+  readonly authorize: (userId: string, ids: string[]) => Promise<string[]>;
   readonly maxProofAgeMs?: number;
 }) {
   let now = 0;
@@ -337,7 +325,7 @@ export function createManualClockFixture(options: {
       maxProofAgeMs: options.maxProofAgeMs ?? 30,
       now: () => now,
     },
-    authorize: (userId, ids) => options.authorize(userId, ids, now),
+    authorize: (userId, ids) => options.authorize(userId, ids),
   });
   return {
     f,
@@ -345,9 +333,6 @@ export function createManualClockFixture(options: {
       now = at;
       f.reconnect();
       await flushAsyncRouting();
-    },
-    setNow(at: number) {
-      now = at;
     },
   };
 }
