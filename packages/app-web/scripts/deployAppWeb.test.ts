@@ -1,217 +1,8 @@
 import { expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
-import {
-  chmod,
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFile, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { deployFixture, writeFixtureFile } from "./deployAppWeb.testUtils";
 import { PRODUCTION_URL_TAGS, STAGING_ROBOTS_META } from "./injectTierMeta";
-
-async function write(path: string, contents: string, executable = false) {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, contents);
-  if (executable) await chmod(path, 0o755);
-}
-
-async function deployFixture(tier: "staging" | "production", failure = "") {
-  const { PATH } = process.env;
-  const matrix = await mkdtemp(join(tmpdir(), "tearleads web "));
-  const root = join(matrix, "checkouts/tearleads");
-  const scripts = join(root, "packages/app-web/scripts");
-  const log = join(root, "commands.log");
-  const uploads = join(root, "uploads.log");
-  const suffix = tier === "staging" ? "Staging" : "Production";
-  await mkdir(scripts, { recursive: true });
-  await mkdir(join(root, "scripts/lib"), { recursive: true });
-  for (const name of ["withBuildInfoEnv.sh", "packageVersions.ts"])
-    await copyFile(
-      join(import.meta.dir, "../../../scripts/lib", name),
-      join(root, "scripts/lib", name),
-    );
-  await write(
-    join(root, "package.json"),
-    '{"workspaces":["packages/app-web"]}',
-  );
-  await write(
-    join(root, "packages/app-web/package.json"),
-    '{"name":"app-web","version":"1.0.0"}',
-  );
-  for (const name of [
-    "deployAppWeb.sh",
-    "sentryEnv.sh",
-    `deploy${suffix}AppWeb.sh`,
-  ]) {
-    await copyFile(join(import.meta.dir, name), join(scripts, name));
-    await chmod(join(scripts, name), 0o755);
-  }
-  await write(
-    join(root, "terraform/scripts/common.sh"),
-    `load_secrets_env() {
-  TF_VAR_domain=example.test
-  SENTRY_STAGING_DSN=https://${"a".repeat(32)}@o1.ingest.us.sentry.io/11
-  SENTRY_PRODUCTION_DSN=https://${"b".repeat(32)}@o1.ingest.us.sentry.io/22
-  SENTRY_STAGING_PROJECT=web-staging
-  SENTRY_PRODUCTION_PROJECT=web-production
-  SENTRY_ORG=fixture
-  export SENTRY_AUTH_TOKEN=private-upload-token
-  case "$WEB_DEPLOY_FAILURE" in
-    missing-team-id) ;;
-    lowercase-team-id) TEAM_ID=abcde12345 ;;
-    short-team-id) TEAM_ID=ABCDE1234 ;;
-    *) TEAM_ID=ABCDE12345 ;;
-  esac
-}
-validate_domain_env() { :; }
-validate_stripe_env() { :; }
-export_wrangler_env() { export CLOUDFLARE_API_TOKEN=fixture-token; }
-tier_api_hostname() { case "$1" in staging) echo api-staging.example.test ;; prod) echo api.example.test ;; esac; }
-tier_app_hostname() { case "$1" in staging) echo app-staging.example.test ;; prod) echo app.example.test ;; esac; }
-tier_demo_hostname() { case "$1" in staging) echo demo-staging.example.test ;; prod) echo demo.example.test ;; esac; }
-purge_cloudflare_cache_for_hosts() { printf 'purge|%s\\n' "$*" >> "$WEB_DEPLOY_LOG"; }
-`,
-  );
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync("git", args, {
-      cwd,
-      env: { PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
-      encoding: "utf8",
-    }).trim();
-  git(matrix, "init", "--quiet");
-  git(root, "init", "--quiet");
-  const commitFixture = (cwd: string, message: string) =>
-    git(
-      cwd,
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.test",
-      "-c",
-      "commit.gpgSign=false",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      message,
-    );
-  commitFixture(root, "checkout");
-  commitFixture(matrix, "matrix");
-  const commit = git(root, "rev-parse", "HEAD");
-  const shortCommit = git(root, "rev-parse", "--short", "HEAD");
-  // The release identifies the whole checkout, even with a nested Git directory.
-  git(join(root, "packages/app-web"), "init", "--quiet");
-  await write(
-    join(root, "bin/bun"),
-    `#!/bin/bash
-set -eu
-case "$1 $2" in
-  '--no-env-file --config=/dev/null') exec "$WEB_DEPLOY_BUN" "$@" ;;
-  'run build')
-    printf 'build|%s|%s\\n' "$BUN_PUBLIC_APP_VARIANT" "$APP_WEB_TIER" >> "$WEB_DEPLOY_LOG"
-    sh "$WEB_DEPLOY_ROOT/scripts/lib/withBuildInfoEnv.sh" sh -c 'test "$BUN_PUBLIC_GIT_SHA" = "$WEB_DEPLOY_EXPECTED_SHA"'
-    test -z "\${SENTRY_AUTH_TOKEN:-}"
-    test "$BUN_PUBLIC_API_BASE_URL" = "https://$WEB_DEPLOY_API_HOSTNAME"
-    umask 077
-    rm -rf dist
-    mkdir -p dist/pdfjs/current
-    printf '%s' "$BUN_PUBLIC_APP_VARIANT" > dist/index.html
-    # Mirrors scripts/injectTierMeta.ts, or breaks it for a failure case.
-    case "$APP_WEB_TIER:$WEB_DEPLOY_FAILURE" in
-      staging:missing-noindex | prod:missing-canonical) ;;
-      staging:staging-canonical | prod:production-noindex)
-        printf '%s' '${PRODUCTION_URL_TAGS}${STAGING_ROBOTS_META}' >> dist/index.html ;;
-      staging:*) printf '%s' '${STAGING_ROBOTS_META}' >> dist/index.html ;;
-      prod:*) printf '%s' '${PRODUCTION_URL_TAGS}' >> dist/index.html ;;
-    esac
-    printf 'app code' > "dist/chunk-$BUN_PUBLIC_APP_VARIANT.js"
-    printf 'new core' > dist/tearleads-core-new1.wasm
-    if [[ "$WEB_DEPLOY_FAILURE" == missing-script ]]; then
-      rm "dist/chunk-$BUN_PUBLIC_APP_VARIANT.js"
-    elif [[ "$WEB_DEPLOY_FAILURE" == multiple-scripts ]]; then
-      printf 'unexpected entry' > dist/chunk-other.js
-    fi
-    if [[ "$WEB_DEPLOY_FAILURE" != missing-map ]]; then
-      printf '{}' > "dist/chunk-$BUN_PUBLIC_APP_VARIANT.js.map"
-    fi
-    mkdir -p dist/engine/new1
-    printf 'new engine' > dist/engine/new1/engine-worker.js
-    printf 'new wasm' > dist/engine/new1/tearleads_engine_wasm.wasm
-    printf 'cache' > dist/sw.js
-    printf 'vendor' > dist/pdfjs/current/pdf.worker.js
-    ;;
-  'run sentry:cli')
-    test "$SENTRY_AUTH_TOKEN" = private-upload-token
-    printf 'upload|%s\\n' "$*" >> "$WEB_DEPLOY_LOG"
-    for path in "$@"; do
-      if [[ -f "$path" ]]; then
-        printf '%s\\n' "$path" >> "$WEB_DEPLOY_UPLOADS"
-      fi
-    done
-    if [[ "$WEB_DEPLOY_FAILURE" == upload ]]; then exit 7; fi
-    ;;
-  'run deploy:app' | 'run deploy:demo')
-    test "$CLOUDFLARE_API_TOKEN" = fixture-token
-    variant="\${2#deploy:}"
-    printf 'publish|%s|%s\n' "$variant" "$4" >> "$WEB_DEPLOY_LOG"
-    # Wrangler publishes whatever the staged directory holds at that moment.
-    cp -R "dist-$variant" "$WEB_DEPLOY_ROOT/published-$variant"
-    ;;
-  *) exit 1 ;;
-esac
-`,
-    true,
-  );
-  // The live site, from the files under live/<host>. None exist by default, as
-  // on the first deploy of a tier.
-  await write(
-    join(root, "bin/curl"),
-    `#!/bin/bash
-set -eu
-out=/dev/stdout
-while [[ $# -gt 1 ]]; do
-  if [[ "$1" == -o ]]; then out="$2"; shift; fi
-  shift
-done
-file="$WEB_DEPLOY_ROOT/live/\${1#https://}"
-[[ -f "$file" ]] || exit 22
-cat "$file" > "$out"
-`,
-    true,
-  );
-  return {
-    root,
-    commit,
-    log,
-    uploads,
-    run: () =>
-      Bun.spawnSync([join(scripts, `deploy${suffix}AppWeb.sh`)], {
-        cwd: matrix,
-        env: {
-          GIT_DIR: join(matrix, ".git"),
-          GIT_WORK_TREE: matrix,
-          PATH: `${join(root, "bin")}:${PATH ?? ""}`,
-          WEB_DEPLOY_ROOT: root,
-          WEB_DEPLOY_BUN: process.execPath,
-          WEB_DEPLOY_EXPECTED_SHA: shortCommit,
-          WEB_DEPLOY_LOG: log,
-          WEB_DEPLOY_UPLOADS: uploads,
-          WEB_DEPLOY_FAILURE: failure,
-          WEB_DEPLOY_API_HOSTNAME:
-            tier === "staging"
-              ? "api-staging.example.test"
-              : "api.example.test",
-        },
-        stdout: "pipe",
-        stderr: "pipe",
-      }),
-    cleanup: () => rm(matrix, { recursive: true, force: true }),
-  };
-}
 
 test.each(["staging", "production"] as const)(
   "%s uploads only the app map pair and publishes each variant from its own staged assets",
@@ -226,8 +17,10 @@ test.each(["staging", "production"] as const)(
       ).toEqual(["dist/chunk-app.js", "dist/chunk-app.js.map"]);
       for (const variant of ["app", "demo"] as const) {
         const published = join(fixture.root, `published-${variant}`);
-        expect(await readFile(join(published, "index.html"), "utf8")).toBe(
-          `${variant}${tier === "staging" ? STAGING_ROBOTS_META : PRODUCTION_URL_TAGS}`,
+        const html = await readFile(join(published, "index.html"), "utf8");
+        expect(html).toContain(`<div id="root">${variant}</div>`);
+        expect(html).toContain(
+          tier === "staging" ? STAGING_ROBOTS_META : PRODUCTION_URL_TAGS,
         );
         expect(
           await readFile(join(published, `chunk-${variant}.js`), "utf8"),
@@ -236,24 +29,24 @@ test.each(["staging", "production"] as const)(
           "*.map\n",
         );
         const headers = await readFile(join(published, "_headers"), "utf8");
-        expect(headers).toContain("Content-Security-Policy:");
-        expect(headers).toContain(
+        for (const expectedHeader of [
+          "Content-Security-Policy:",
           "script-src 'self' 'wasm-unsafe-eval' https://js.stripe.com https://*.js.stripe.com",
-        );
-        expect(headers).toContain(
           "frame-src 'self' blob: https://js.stripe.com https://*.js.stripe.com https://hooks.stripe.com https://checkout.stripe.com",
-        );
-        expect(headers).toContain("media-src 'self' blob:");
-        expect(headers).toContain("frame-ancestors 'none'");
-        expect(headers).toContain("X-Frame-Options: DENY");
-        expect(headers).toContain("X-Content-Type-Options: nosniff");
-        expect(headers).toContain(
+          "media-src 'self' blob:",
+          "frame-ancestors 'none'",
+          "X-Frame-Options: DENY",
+          "X-Content-Type-Options: nosniff",
           "Referrer-Policy: strict-origin-when-cross-origin",
-        );
-        expect(headers).toContain("/index.html\n  Cache-Control: no-cache");
-        expect(headers).toContain("/sw.js\n  Cache-Control: no-cache");
+          "/index.html\n  Cache-Control: no-cache",
+          "/boot-recovery.js\n  Cache-Control: no-cache",
+          "/sw.js\n  Cache-Control: no-cache",
+        ]) {
+          expect(headers).toContain(expectedHeader);
+        }
         for (const hashed of [
           "/chunk-*",
+          "/bundled-icons-*.json",
           "/engine/*",
           "/tearleads-core-*.wasm",
         ]) {
@@ -318,33 +111,55 @@ test.each(["staging", "production"] as const)(
   },
 );
 
-test("a deploy keeps the page core and the engine that the live release names", async () => {
+test("a deploy retains every versioned asset that the live service worker names", async () => {
   const fixture = await deployFixture("production");
   const live = (path: string) => join(fixture.root, "live", path);
   const core = "\0asm live core";
   const published = (variant: string, name: string) =>
     Bun.file(join(fixture.root, `published-${variant}`, name));
   try {
-    await write(
+    await writeFixtureFile(
       live("app.example.test/sw.js"),
-      'const PRECACHE_URLS = ["/","/chunk-live.js","/engine-worker.js","/engine/live1/engine-worker.js","/engine/live1/tearleads_engine_wasm.wasm","/tearleads-core-live1.wasm"];',
+      'const PRECACHE_URLS = ["/","/bundled-icons-live1.json","/chunk-live.css","/chunk-live.js","/engine-worker.js","/engine/live1/engine-worker.js","/engine/live1/sqlite3.wasm","/engine/live1/tearleads_engine_wasm.wasm","/pdfjs/1.0.0/pdf.worker.js","/tearleads-core-live1.wasm"];',
     );
-    await write(live("app.example.test/tearleads-core-live1.wasm"), core);
-    await write(live("app.example.test/chunk-live.js"), "live page");
-    await write(live("app.example.test/engine-worker.js"), "unhashed engine");
+    await writeFixtureFile(
+      live("app.example.test/tearleads-core-live1.wasm"),
+      core,
+    );
+    await writeFixtureFile(live("app.example.test/chunk-live.js"), "live page");
+    await writeFixtureFile(
+      live("app.example.test/chunk-live.css"),
+      "body{color:black}",
+    );
+    await writeFixtureFile(
+      live("app.example.test/bundled-icons-live1.json"),
+      '[["a","b","c","d"]]',
+    );
+    await writeFixtureFile(
+      live("app.example.test/engine-worker.js"),
+      "unhashed engine",
+    );
+    await writeFixtureFile(
+      live("app.example.test/pdfjs/1.0.0/pdf.worker.js"),
+      "old pdf worker",
+    );
     const engine = {
       "engine/live1/engine-worker.js": "live engine",
+      "engine/live1/sqlite3.wasm": "\0asm live sqlite",
       "engine/live1/tearleads_engine_wasm.wasm": "\0asm live engine",
     };
     for (const [path, text] of Object.entries(engine)) {
-      await write(live(`app.example.test/${path}`), text);
+      await writeFixtureFile(live(`app.example.test/${path}`), text);
     }
-    // The demo site names a file but answers with something else.
-    await write(
+    // The demo site names a WASM file but answers with HTML instead.
+    await writeFixtureFile(
       live("demo.example.test/sw.js"),
       'const PRECACHE_URLS = ["/tearleads-core-live2.wasm"];',
     );
-    await write(live("demo.example.test/tearleads-core-live2.wasm"), "<html>");
+    await writeFixtureFile(
+      live("demo.example.test/tearleads-core-live2.wasm"),
+      "<html>",
+    );
 
     const result = fixture.run();
     expect(result.exitCode, result.stderr.toString()).toBe(0);
@@ -352,7 +167,7 @@ test("a deploy keeps the page core and the engine that the live release names", 
       core,
     );
     expect(await published("app", "tearleads-core-new1.wasm").text()).toBe(
-      "new core",
+      "\0asm new core",
     );
     for (const [path, text] of Object.entries(engine)) {
       expect(await published("app", path).text()).toBe(text);
@@ -363,7 +178,16 @@ test("a deploy keeps the page core and the engine that the live release names", 
     expect(await published("app", "engine/new1/engine-worker.js").text()).toBe(
       "new engine",
     );
-    expect(await published("app", "chunk-live.js").exists()).toBe(false);
+    expect(await published("app", "chunk-live.js").text()).toBe("live page");
+    expect(await published("app", "chunk-live.css").text()).toBe(
+      "body{color:black}",
+    );
+    expect(await published("app", "bundled-icons-live1.json").text()).toBe(
+      '[["a","b","c","d"]]',
+    );
+    expect(await published("app", "pdfjs/1.0.0/pdf.worker.js").text()).toBe(
+      "old pdf worker",
+    );
     expect(await published("demo", "tearleads-core-live2.wasm").exists()).toBe(
       false,
     );

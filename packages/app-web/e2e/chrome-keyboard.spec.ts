@@ -115,6 +115,14 @@ test("keyboard shortcuts tray opens via click and ?, fits the viewport, and rest
   await page.goto("/");
   await switchToWindowedDesktop(page);
 
+  // Explorer's one-shot opening focus runs asynchronously after switching to
+  // the windowed desktop and would otherwise race with the tray `?` shortcut.
+  await expect(
+    page
+      .getByRole("region", { name: "Explorer", exact: true })
+      .getByRole("searchbox", { name: "Search this folder" }),
+  ).toBeFocused({ timeout: 30_000 });
+
   const trayButton = page
     .locator(".pane:not(.pane-hidden)")
     .getByRole("button", { name: "Keyboard shortcuts" });
