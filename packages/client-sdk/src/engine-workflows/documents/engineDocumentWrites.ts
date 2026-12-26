@@ -47,7 +47,10 @@ interface SessionWrite {
   readonly prepare: (
     session: EngineDocumentSessionSnapshot,
     retried: boolean,
-  ) => EngineApplyDocumentSessionEditInput | null;
+  ) =>
+    | EngineApplyDocumentSessionEditInput
+    | null
+    | Promise<EngineApplyDocumentSessionEditInput | null>;
   readonly stillCurrent?: (() => boolean) | undefined;
 }
 
@@ -99,23 +102,28 @@ async function openForWriting(
  */
 type WriteOutcome = "lost" | "not-open" | "overtaken" | "refused" | "stored";
 
-/** One attempt on the open session. Throws what opening again cannot help. */
-async function tryWrite(
+function isPreparedSessionCurrent(
+  state: EngineDocumentStoreState,
+  sessionId: number,
+  session: EngineDocumentSessionSnapshot,
+  stillCurrent?: (() => boolean) | undefined,
+): boolean {
+  return (
+    state.sessionState.status === "open" &&
+    state.sessionState.sessionId === sessionId &&
+    state.engineSession === session &&
+    stillCurrent?.() !== false
+  );
+}
+
+async function dispatchPreparedWrite(
   ctx: WriterContext,
   input: SessionWrite,
+  params: EngineApplyDocumentSessionEditInput,
+  sessionId: number,
   attempt: number,
 ): Promise<WriteOutcome> {
-  const { client, lifecycle, state } = ctx;
-  const session = state.engineSession;
-  if (state.sessionState.status !== "open") return "not-open";
-  if (!session) return "refused";
-  const { sessionId } = state.sessionState;
-  const params = input.prepare(session, attempt > 1);
-  if (params === null) {
-    input.onStored?.(session);
-    lifecycle.applySessionSnapshot(session);
-    return "stored";
-  }
+  const { client, lifecycle } = ctx;
   try {
     const response = await client.dispatch({
       method: "applyDocumentSessionEdit",
@@ -140,6 +148,37 @@ async function tryWrite(
     lifecycle.loseSession(sessionId);
     return "lost";
   }
+}
+
+/** One attempt on the open session. Throws what opening again cannot help. */
+async function tryWrite(
+  ctx: WriterContext,
+  input: SessionWrite,
+  attempt: number,
+): Promise<WriteOutcome> {
+  const { lifecycle, state } = ctx;
+  const session = state.engineSession;
+  if (state.sessionState.status !== "open") return "not-open";
+  if (!session) return "refused";
+  const { sessionId } = state.sessionState;
+  const prepared = input.prepare(session, attempt > 1);
+  let params: EngineApplyDocumentSessionEditInput | null;
+  if (prepared instanceof Promise) {
+    params = await prepared;
+    if (
+      !isPreparedSessionCurrent(state, sessionId, session, input.stillCurrent)
+    ) {
+      return "not-open";
+    }
+  } else {
+    params = prepared;
+  }
+  if (params === null) {
+    input.onStored?.(session);
+    lifecycle.applySessionSnapshot(session);
+    return "stored";
+  }
+  return dispatchPreparedWrite(ctx, input, params, sessionId, attempt);
 }
 
 /**
@@ -275,11 +314,12 @@ export function createEngineDocumentWriter(
           ? { onStored: options.onBeforeApplySnapshot }
           : {}),
         prepare: (session, retried) => {
-          const left =
-            retried || options?.mayAlreadyBeStored
-              ? remainingDocumentEdit(edit, session)
-              : edit;
-          return left && editParams(ctx, left, options?.commitMode);
+          if (retried || options?.mayAlreadyBeStored) {
+            return remainingDocumentEdit(edit, session).then(
+              (left) => left && editParams(ctx, left, options?.commitMode),
+            );
+          }
+          return editParams(ctx, edit, options?.commitMode);
         },
         stillCurrent: options?.stillCurrent,
       }),

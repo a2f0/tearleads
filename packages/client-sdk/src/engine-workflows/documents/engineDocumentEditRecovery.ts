@@ -2,7 +2,7 @@ import type {
   EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
 } from "@tearleads/core/engine-wasm";
-import { sha256Hex } from "@tearleads/crypto";
+import { toFingerprint } from "@tearleads/crypto";
 import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import { hasEngineCode } from "../engineErrorCode";
 
@@ -75,19 +75,24 @@ function remainingAttachments(
   return attachments.length > 0 || settles ? { ...edit, attachments } : null;
 }
 
-function remainingReplacement(
+async function remainingReplacement(
   edit: EditOf<"replaceAttachment">,
   session: EngineDocumentSessionSnapshot,
-): EngineDocumentSessionEdit | null {
+): Promise<EngineDocumentSessionEdit | null> {
   const { data, mimeType, name, slotId } = edit.attachment;
-  const contentSha256 = sha256Hex(data);
-  const isReplaced = session.attachments.some(
+  const matchesMetadata = session.attachments.filter(
     (held) =>
       held.slotId === slotId &&
-      held.contentSha256 === contentSha256 &&
       held.mimeType === mimeType &&
       held.name === name,
   );
+  let isReplaced = false;
+  if (matchesMetadata.length > 0) {
+    const contentSha256 = await toFingerprint(data);
+    isReplaced = matchesMetadata.some(
+      (held) => held.contentSha256 === contentSha256,
+    );
+  }
   const settles =
     edit.settleDeferredInitialUpdate && session.deferInitialUpdate;
   return isReplaced && !settles ? null : edit;
@@ -103,14 +108,26 @@ function remainingRemovals(
   return slotIds.length > 0 ? { ...edit, slotIds } : null;
 }
 
+async function remainingBatch(
+  edit: EditOf<"batch">,
+  session: EngineDocumentSessionSnapshot,
+): Promise<EngineDocumentSessionEdit | null> {
+  const edits: EngineDocumentSessionEdit[] = [];
+  for (const one of edit.edits) {
+    const remaining = await remainingDocumentEdit(one, session);
+    if (remaining) edits.push(remaining);
+  }
+  return edits.length > 0 ? { ...edit, edits } : null;
+}
+
 /**
  * What is left to do of an edit that may have been stored before its engine
  * stopped, judged by the document as another engine read it. Null: nothing.
  */
-export function remainingDocumentEdit(
+export async function remainingDocumentEdit(
   edit: EngineDocumentSessionEdit,
   session: EngineDocumentSessionSnapshot,
-): EngineDocumentSessionEdit | null {
+): Promise<EngineDocumentSessionEdit | null> {
   switch (edit.kind) {
     case "setText":
       return session.text === edit.text ? null : edit;
@@ -132,12 +149,8 @@ export function remainingDocumentEdit(
       return remainingReplacement(edit, session);
     case "removeAttachments":
       return remainingRemovals(edit, session);
-    case "batch": {
-      const edits = edit.edits.flatMap(
-        (one) => remainingDocumentEdit(one, session) ?? [],
-      );
-      return edits.length > 0 ? { ...edit, edits } : null;
-    }
+    case "batch":
+      return remainingBatch(edit, session);
     case "spliceText":
       // It says where, not what, so it cannot be compared with the text.
       return edit;

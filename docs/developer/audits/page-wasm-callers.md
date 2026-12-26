@@ -130,18 +130,20 @@ roster and metadata slots, whose callers already wait.
 
 ### Phase 4
 
-These come through `engine-workflows`. They are Team A's, and this audit
-proposes no change to them.
+All three original `engine-workflows` callers are now gone:
 
-| File | Reaches the WASM for |
-| --- | --- |
-| `documents/engineDocumentStoreHelpers.ts:140` | SHA-256 of an attachment |
-| `documents/engineContainerItemWindow.ts:34`, `:36` | sync refusal class |
-| `org/engineOrgMutationEnv.ts:94`, `org/engineOrgPolicyWorkflows.ts:52` | artifact signer name |
+- Attachment SHA-256 hashing moved into the Rust engine in `#4420`, and the
+  remaining engine-loss recovery check in
+  [`engineDocumentEditRecovery.ts`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentEditRecovery.ts)
+  now uses WebCrypto (`toFingerprint`).
+- Sync refusal classification moved into the Rust engine in `#4427` (folder
+  windows) and `#4463` (pending-write queue and per-document sync state).
+- Artifact signer naming (`parseArtifactSigner` / `deviceSignerName`) no longer
+  has any production page callers.
 
-The app also calls `createContainerDocumentObjectSyncState`, which can reach the
-sync refusal class, but never with a refusal code or an error. Only
-`engine-workflows` gets that far, so the class is not a B6 helper.
+The app still calls `createContainerDocumentObjectSyncState`, which can reach
+the sync refusal class, but never with a refusal code or an error. No module in
+`engine-workflows` reaches the page WASM now.
 
 ## In the bundle but not called
 
@@ -227,7 +229,7 @@ slim `page-only` WASM stays until its last importer is gone. All of these must
 be true first:
 
 - Steps 1 to 6 are done, plus removing the remaining seed-phrase syntax check.
-- Phase 4 has moved the `engine-workflows` callers above.
+- Phase 4 has moved the `engine-workflows` callers above (done).
 - The remaining unused paths (`IdentityService.generate` / `importSeedPhrase`)
   stay tree-shaken out of page bundles (done via `sideEffects` in slice B6c).
 

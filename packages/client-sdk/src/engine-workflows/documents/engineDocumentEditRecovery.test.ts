@@ -1,10 +1,16 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { resolve } from "node:path";
 import type {
   EngineDocumentSessionEdit,
   EngineDocumentSessionSnapshot,
 } from "@tearleads/core/engine-wasm";
-import { sha256Hex } from "@tearleads/crypto";
+import { toFingerprint } from "@tearleads/crypto";
 import { remainingDocumentEdit } from "./engineDocumentEditRecovery";
+import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
+import {
+  makeDocumentsRuntime,
+  ReplaceableEngine,
+} from "./replaceableEngine.testUtils";
 
 /** A file that an edit attaches. */
 const file = (slotId: string, content: string) => ({
@@ -15,19 +21,19 @@ const file = (slotId: string, content: string) => ({
 });
 
 /** The same file as the document has it. */
-const heldFile = (slotId: string, content: string) => {
+const heldFile = async (slotId: string, content: string) => {
   const { data, ...attachment } = file(slotId, content);
   return {
     ...attachment,
     byteLength: data.byteLength,
-    contentSha256: sha256Hex(data),
+    contentSha256: await toFingerprint(data),
   };
 };
 
 /** The document as the next engine reads it. */
-const session = (deferInitialUpdate = false) =>
+const session = async (deferInitialUpdate = false) =>
   ({
-    attachments: [heldFile("slot-1", "one")],
+    attachments: [await heldFile("slot-1", "one")],
     deferInitialUpdate,
     icon: "lucide:star",
     rows: [{ fields: { title: "One", unit: "kg" }, id: "row-1" }],
@@ -51,10 +57,13 @@ const stored: ReadonlyArray<readonly [string, EngineDocumentSessionEdit]> = [
   ["a removed file", { kind: "removeAttachments", slotIds: ["slot-2"] }],
 ];
 
-test.each(stored)("nothing is left of %s that was stored", (_, edit) => {
-  expect(remainingDocumentEdit(edit, session())).toBeNull();
+test.each(stored)("nothing is left of %s that was stored", async (_, edit) => {
+  const snapshot = await session();
+  expect(await remainingDocumentEdit(edit, snapshot)).toBeNull();
   const edits = [edit, edit];
-  expect(remainingDocumentEdit({ edits, kind: "batch" }, session())).toBeNull();
+  expect(
+    await remainingDocumentEdit({ edits, kind: "batch" }, snapshot),
+  ).toBeNull();
 });
 
 const missing: ReadonlyArray<readonly [string, EngineDocumentSessionEdit]> = [
@@ -83,42 +92,115 @@ const missing: ReadonlyArray<readonly [string, EngineDocumentSessionEdit]> = [
   ],
 ];
 
-test.each(missing)("%s that was not stored is sent again", (_, edit) => {
-  expect(remainingDocumentEdit(edit, session())).toEqual(edit);
+test.each(missing)("%s that was not stored is sent again", async (_, edit) => {
+  expect(await remainingDocumentEdit(edit, await session())).toEqual(edit);
 });
 
-test("only the missing part of an edit is sent again", () => {
+test("only the missing part of an edit is sent again", async () => {
+  const snapshot = await session();
   const left = (edit: EngineDocumentSessionEdit) =>
-    remainingDocumentEdit(edit, session());
+    remainingDocumentEdit(edit, snapshot);
   expect(
-    left({ kind: "patchFields", patch: { city: "Bern", zip: "3000" } }),
+    await left({ kind: "patchFields", patch: { city: "Bern", zip: "3000" } }),
   ).toEqual({ kind: "patchFields", patch: { zip: "3000" } });
   expect(
-    left({
+    await left({
       attachments: [file("slot-1", "one"), file("slot-2", "two")],
       kind: "addAttachments",
     }),
   ).toEqual({ attachments: [file("slot-2", "two")], kind: "addAttachments" });
   expect(
-    left({ kind: "removeAttachments", slotIds: ["slot-1", "slot-2"] }),
+    await left({ kind: "removeAttachments", slotIds: ["slot-1", "slot-2"] }),
   ).toEqual({ kind: "removeAttachments", slotIds: ["slot-1"] });
 });
 
-test("a document that still waits for its file is sent with the stored one", () => {
+test("a document that still waits for its file is sent with the stored one", async () => {
   const replaced: EngineDocumentSessionEdit = {
     attachment: file("slot-1", "one"),
     kind: "replaceAttachment",
     settleDeferredInitialUpdate: true,
   };
-  expect(remainingDocumentEdit(replaced, session(true))).toEqual(replaced);
-  expect(remainingDocumentEdit(replaced, session())).toBeNull();
+  expect(await remainingDocumentEdit(replaced, await session(true))).toEqual(
+    replaced,
+  );
+  expect(await remainingDocumentEdit(replaced, await session())).toBeNull();
   const added: EngineDocumentSessionEdit = {
     attachments: [file("slot-1", "one")],
     kind: "addAttachments",
     settleDeferredInitialUpdate: true,
   };
-  expect(remainingDocumentEdit(added, session(true))).toEqual({
+  expect(await remainingDocumentEdit(added, await session(true))).toEqual({
     ...added,
     attachments: [],
   });
+});
+
+test("edit recovery bundles without pulling in page-WASM transport", async () => {
+  const build = await Bun.build({
+    entrypoints: [resolve(import.meta.dir, "engineDocumentEditRecovery.ts")],
+    minify: false,
+    target: "browser",
+  });
+  expect(build.success).toBe(true);
+  const bundled = await Promise.all(build.outputs.map((out) => out.text()));
+  expect(bundled.join("\n")).not.toContain("defaultCoreTransport");
+});
+
+test("replacement recovery rechecks if the engine restarts while hashing", async () => {
+  const engine = new ReplaceableEngine();
+  const initial = {
+    ...(await heldFile("slot-1", "one")),
+    mimeType: "text/plain",
+  };
+  engine.store("note-1", { attachments: [initial], text: "Note" });
+  const store = getOrCreateEngineDocumentStore(
+    engine.client,
+    "note-1",
+    makeDocumentsRuntime(),
+  );
+  store.retainSession();
+  expect(await store.ensureInitialized()).toBe(true);
+
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let intercepted = false;
+  const spy = spyOn(crypto.subtle, "digest").mockImplementation(
+    async (algorithm, data) => {
+      const result = await realDigest(algorithm, data);
+      if (!intercepted) {
+        intercepted = true;
+        started.resolve();
+        await gate.promise;
+      }
+      return result;
+    },
+  );
+  try {
+    engine.nextEdits.push("lost-before");
+    const replacementBytes = new TextEncoder().encode("two");
+    const replacing = store.replaceAttachment("slot-1", {
+      bytes: replacementBytes,
+      mimeType: "text/plain",
+      name: "a.txt",
+    });
+    await started.promise;
+    // The engine restarts with the replacement already stored while WebCrypto
+    // is still hashing the attachment.
+    engine.store("note-1", {
+      attachments: [
+        { ...(await heldFile("slot-1", "two")), mimeType: "text/plain" },
+      ],
+      text: "Note",
+    });
+    engine.replace();
+    gate.resolve();
+    await replacing;
+    expect(store.getSnapshot().attachments[0]?.contentSha256).toBe(
+      await toFingerprint(replacementBytes),
+    );
+    expect(engine.edits).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
+  }
 });
