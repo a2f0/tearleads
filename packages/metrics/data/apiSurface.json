@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-21T14:34:15.101Z",
+  "generatedAt": "2026-12-26T20:41:36.966Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","endpoints":0},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","endpoints":0},
@@ -257,6 +257,11 @@
     {"date":"2026-12-18","revision":"718b10d639c539c1dd48690625a9db007c71e551","endpoints":104},
     {"date":"2026-12-19","revision":"e8df04fb19f94c1a736e0dbbcdd6a2d5cf2eaf41","endpoints":104},
     {"date":"2026-12-20","revision":"1dc0fbbb4e44991c1f28a7e650452aee98f42669","endpoints":104},
-    {"date":"2026-12-21","revision":"aeaab82b13e209aefb099ee695e9971b64c913f9","endpoints":104}
+    {"date":"2026-12-21","revision":"011f0409dd25ccbc71b90f7ec77f8b80c7d2441a","endpoints":104},
+    {"date":"2026-12-22","revision":"0cf20a0d4e2008db27fa801d606c1ec11281eda4","endpoints":105,"added":["POST /containers/{containerId}/delete"]},
+    {"date":"2026-12-23","revision":"9564bfef33b50292eb05974be991589d8aeff95f","endpoints":104,"removed":["DELETE /containers/{containerId}"]},
+    {"date":"2026-12-24","revision":"a0dd6e350b4f9af709593b25d4dd91b36923df11","endpoints":104},
+    {"date":"2026-12-25","revision":"7765e56ac874abb3f44cd2b7a7e50af45dcee1fb","endpoints":104},
+    {"date":"2026-12-26","revision":"2963f2bfab72580cbbfb63a6c8b10facd4b4f805","endpoints":104}
   ]
 }
