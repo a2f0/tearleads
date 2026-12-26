@@ -1,483 +1,264 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor } from "@testing-library/react";
+import {
+  clickHistoryAndWaitForExplorerRoute,
+  clickHistoryAndWaitForQuery,
+  openDocumentAndWaitForExplorerRoute,
+  queryDocumentRow,
+  readResultScrollTop,
+  readSearchBoxValue,
+  searchAndWaitForDocument,
+  setResultScrollTop,
+  waitForDocumentRow,
+  waitForEnabledCurrentFolderButton,
+  withRoutedSearchShell,
+} from "../../../test/helpers/search/searchShellHarness";
+import { createSpyCleanup } from "../../../test/helpers/search/searchTestHarness";
 import {
   clickHistoryButton,
-  createSearchShellFixture,
-  installBrowserHistoryHarness,
-  renderRoutedSearchShell,
   seedSearchNote,
 } from "../../../test/helpers/searchHistoryRestoreTestUtils";
 import { SEARCH_LABELS } from "./labels";
 
-const activeSpies: Array<{ mockRestore: () => void }> = [];
+const spies = createSpyCleanup();
 
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-});
-
-function readSearchBoxValue(
-  view: ReturnType<typeof renderRoutedSearchShell>,
-): string {
-  return (view.getByRole("searchbox") as HTMLInputElement).value;
-}
-
-function queryResultRow(
-  view: ReturnType<typeof renderRoutedSearchShell>,
-  docId: string,
-): Element | null {
-  return view.container.querySelector(`[data-document-local-id="${docId}"]`);
-}
-
-function setResultScrollTop(
-  view: ReturnType<typeof renderRoutedSearchShell>,
-  scrollTop: number,
-): void {
-  const frame = view.container.querySelector<HTMLDivElement>(
-    ".search-item-table-wrap",
-  );
-  expect(frame).not.toBeNull();
-  if (frame) {
-    frame.scrollTop = scrollTop;
-    fireEvent.scroll(frame);
-  }
-}
-
-function readResultScrollTop(
-  view: ReturnType<typeof renderRoutedSearchShell>,
-): number | undefined {
-  return view.container.querySelector<HTMLDivElement>(".search-item-table-wrap")
-    ?.scrollTop;
-}
+afterEach(() => spies.reset());
 
 describe("Search routed Back/Forward restoration", () => {
   test("restores query, scope, filters, sort, and scroll position when drilling into a document and going Back", async () => {
-    const history = installBrowserHistoryHarness("/app/search");
-    const { database, sdk } = await createSearchShellFixture(
+    await withRoutedSearchShell(
       "search-restore-core",
-      activeSpies,
-    );
-    let view: ReturnType<typeof renderRoutedSearchShell> | null = null;
-    try {
-      const mounted = renderRoutedSearchShell();
-      view = mounted;
+      spies,
+      async ({ view }) => {
+        // Wait for containerStore hydration so Current folder scope is enabled.
+        const currentFolderBtn = await waitForEnabledCurrentFolderButton(view);
 
-      // Wait for containerStore hydration so Current folder scope is enabled.
-      const currentFolderBtn = await waitFor(() => {
-        const button = mounted.getByRole("button", {
-          name: /Current folder/,
-        }) as HTMLButtonElement;
-        expect(button.disabled).toBe(false);
-        return button;
-      });
+        fireEvent.click(currentFolderBtn);
+        fireEvent.click(
+          view.getByLabelText(SEARCH_LABELS.includeSubfoldersLabel),
+        );
+        fireEvent.click(
+          view.getByRole("combobox", {
+            name: SEARCH_LABELS.documentTypeFilterLabel,
+          }),
+        );
+        fireEvent.click(view.getByRole("option", { name: "Note" }));
+        await searchAndWaitForDocument(view, "Roadmap", "doc-roadmap");
 
-      fireEvent.click(currentFolderBtn);
-      fireEvent.click(
-        mounted.getByLabelText(SEARCH_LABELS.includeSubfoldersLabel),
-      );
-      fireEvent.click(
-        mounted.getByRole("combobox", {
-          name: SEARCH_LABELS.documentTypeFilterLabel,
-        }),
-      );
-      fireEvent.click(mounted.getByRole("option", { name: "Note" }));
-      fireEvent.change(mounted.getByRole("searchbox"), {
-        target: { value: "Roadmap" },
-      });
-
-      await waitFor(() => {
+        fireEvent.click(
+          view.getByRole("button", { name: SEARCH_LABELS.nameColumn }),
+        );
         expect(
-          mounted.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).not.toBeNull();
-      });
+          view
+            .getByRole("columnheader", { name: SEARCH_LABELS.nameColumn })
+            .getAttribute("aria-sort"),
+        ).toBe("ascending");
+        setResultScrollTop(view, 180);
 
-      fireEvent.click(
-        mounted.getByRole("button", { name: SEARCH_LABELS.nameColumn }),
-      );
-      expect(
-        mounted
-          .getByRole("columnheader", { name: SEARCH_LABELS.nameColumn })
-          .getAttribute("aria-sort"),
-      ).toBe("ascending");
-      const frame = mounted.container.querySelector<HTMLDivElement>(
-        ".search-item-table-wrap",
-      );
-      expect(frame).not.toBeNull();
-      if (frame) {
-        frame.scrollTop = 180;
-        fireEvent.scroll(frame);
-      }
+        // Plaintext query must never appear in the browser URL.
+        expect(window.location.pathname).toBe(
+          "/app/search/containers/folder-root",
+        );
+        expect(window.location.href).not.toContain("Roadmap");
 
-      // Plaintext query must never appear in the browser URL.
-      expect(window.location.pathname).toBe(
-        "/app/search/containers/folder-root",
-      );
-      expect(window.location.href).not.toContain("Roadmap");
-
-      fireEvent.click(
-        mounted.container.querySelector(
-          '[data-document-local-id="doc-roadmap"]',
-        ) as Element,
-      );
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
+        await openDocumentAndWaitForExplorerRoute(
+          view,
+          "doc-roadmap",
           "containers/folder-root/documents/doc-roadmap",
         );
-      });
-      expect(mounted.queryByRole("searchbox")).toBeNull();
+        expect(view.queryByRole("searchbox")).toBeNull();
 
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(mounted.queryByRole("searchbox")).not.toBeNull();
-      });
-      expect(readSearchBoxValue(mounted)).toBe("Roadmap");
-      expect(
-        (
-          mounted.getByLabelText(
-            SEARCH_LABELS.includeSubfoldersLabel,
-          ) as HTMLInputElement
-        ).checked,
-      ).toBe(false);
-      expect(
-        mounted.getByRole("combobox", {
-          name: SEARCH_LABELS.documentTypeFilterLabel,
-        }).textContent,
-      ).toContain("Note");
-      expect(
-        mounted
-          .getByRole("columnheader", { name: SEARCH_LABELS.nameColumn })
-          .getAttribute("aria-sort"),
-      ).toBe("ascending");
-      expect(
-        mounted.container.querySelector(
-          '[data-document-local-id="doc-roadmap"]',
-        ),
-      ).not.toBeNull();
-      expect(
-        mounted.container.querySelector<HTMLDivElement>(
-          ".search-item-table-wrap",
-        )?.scrollTop,
-      ).toBe(180);
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-      history.restore();
-    }
+        clickHistoryButton(view, "Back");
+        await waitFor(() => {
+          expect(view.queryByRole("searchbox")).not.toBeNull();
+        });
+        expect(readSearchBoxValue(view)).toBe("Roadmap");
+        expect(
+          (
+            view.getByLabelText(
+              SEARCH_LABELS.includeSubfoldersLabel,
+            ) as HTMLInputElement
+          ).checked,
+        ).toBe(false);
+        expect(
+          view.getByRole("combobox", {
+            name: SEARCH_LABELS.documentTypeFilterLabel,
+          }).textContent,
+        ).toContain("Note");
+        expect(
+          view
+            .getByRole("columnheader", { name: SEARCH_LABELS.nameColumn })
+            .getAttribute("aria-sort"),
+        ).toBe("ascending");
+        expect(queryDocumentRow(view, "doc-roadmap")).not.toBeNull();
+        expect(readResultScrollTop(view)).toBe(180);
+      },
+    );
   });
 
   test("handles multi-hop Back, Back -> Forward -> Back, and independent fresh Explorer folder searches", async () => {
-    const history = installBrowserHistoryHarness("/app/search");
-    const { database, sdk } = await createSearchShellFixture(
+    await withRoutedSearchShell(
       "search-restore-multihop",
-      activeSpies,
-    );
-    let view: ReturnType<typeof renderRoutedSearchShell> | null = null;
-    try {
-      const mounted = renderRoutedSearchShell();
-      view = mounted;
-
-      fireEvent.change(mounted.getByRole("searchbox"), {
-        target: { value: "994411" },
-      });
-      await waitFor(() => {
-        expect(
-          mounted.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).not.toBeNull();
-      });
-      fireEvent.click(
-        mounted.container.querySelector(
-          '[data-document-local-id="doc-roadmap"]',
-        ) as Element,
-      );
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
-          "containers/folder-root/documents/doc-roadmap",
+      spies,
+      async ({ view }) => {
+        const roadmapRoute = "containers/folder-root/documents/doc-roadmap";
+        await searchAndWaitForDocument(view, "994411", "doc-roadmap");
+        await openDocumentAndWaitForExplorerRoute(
+          view,
+          "doc-roadmap",
+          roadmapRoute,
         );
-      });
-      fireEvent.click(mounted.getByRole("button", { name: "Open Info" }));
-      expect(mounted.getByTestId("explorer-route").textContent).toBe(
-        "containers/folder-root/documents/doc-roadmap/info",
-      );
-
-      // Multi-hop Back: Info -> Document -> Search ("994411").
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
-          "containers/folder-root/documents/doc-roadmap",
+        fireEvent.click(view.getByRole("button", { name: "Open Info" }));
+        expect(view.getByTestId("explorer-route").textContent).toBe(
+          `${roadmapRoute}/info`,
         );
-      });
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(readSearchBoxValue(mounted)).toBe("994411");
-      });
 
-      // Forward -> Back again still restores "994411" (not one-shot).
-      clickHistoryButton(mounted, "Forward");
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
-          "containers/folder-root/documents/doc-roadmap",
+        // Multi-hop Back: Info -> Document -> Search ("994411").
+        await clickHistoryAndWaitForExplorerRoute(view, "Back", roadmapRoute);
+        await clickHistoryAndWaitForQuery(view, "Back", "994411");
+
+        // Forward -> Back again still restores "994411" (not one-shot).
+        await clickHistoryAndWaitForExplorerRoute(
+          view,
+          "Forward",
+          roadmapRoute,
         );
-      });
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(readSearchBoxValue(mounted)).toBe("994411");
-      });
+        await clickHistoryAndWaitForQuery(view, "Back", "994411");
 
-      // Forward to Explorer -> fresh folder Search via bus starts clean.
-      clickHistoryButton(mounted, "Forward");
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
-          "containers/folder-root/documents/doc-roadmap",
+        // Forward to Explorer -> fresh folder Search via bus starts clean.
+        await clickHistoryAndWaitForExplorerRoute(
+          view,
+          "Forward",
+          roadmapRoute,
         );
-      });
-      fireEvent.click(
-        mounted.getByRole("button", { name: "Search Work Folder" }),
-      );
-      await waitFor(() => {
-        expect(mounted.queryByRole("searchbox")).not.toBeNull();
-      });
-      expect(readSearchBoxValue(mounted)).toBe("");
+        fireEvent.click(
+          view.getByRole("button", { name: "Search Work Folder" }),
+        );
+        await waitFor(() => {
+          expect(view.queryByRole("searchbox")).not.toBeNull();
+        });
+        expect(readSearchBoxValue(view)).toBe("");
 
-      // Search "Budget" in Work, drill into doc-budget, then walk Back.
-      fireEvent.change(mounted.getByRole("searchbox"), {
-        target: { value: "Budget" },
-      });
-      await waitFor(() => {
-        expect(
-          mounted.container.querySelector(
-            '[data-document-local-id="doc-budget"]',
-          ),
-        ).not.toBeNull();
-      });
-      fireEvent.click(
-        mounted.container.querySelector(
-          '[data-document-local-id="doc-budget"]',
-        ) as Element,
-      );
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
+        // Search "Budget" in Work, drill into doc-budget, then walk Back.
+        await searchAndWaitForDocument(view, "Budget", "doc-budget");
+        await openDocumentAndWaitForExplorerRoute(
+          view,
+          "doc-budget",
           "containers/folder-work/documents/doc-budget",
         );
-      });
 
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(readSearchBoxValue(mounted)).toBe("Budget");
-      });
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
-          "containers/folder-root/documents/doc-roadmap",
-        );
-      });
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(readSearchBoxValue(mounted)).toBe("994411");
-      });
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-      history.restore();
-    }
+        await clickHistoryAndWaitForQuery(view, "Back", "Budget");
+        await clickHistoryAndWaitForExplorerRoute(view, "Back", roadmapRoute);
+        await clickHistoryAndWaitForQuery(view, "Back", "994411");
+      },
+    );
   });
 
   test("restores Search after Open containing folder and drops cache on DomainScope rotation", async () => {
-    const history = installBrowserHistoryHarness("/app/search");
-    const { database, rotateDomainScope, sdk } = await createSearchShellFixture(
+    await withRoutedSearchShell(
       "search-restore-folder-and-lock",
-      activeSpies,
-    );
-    let view: ReturnType<typeof renderRoutedSearchShell> | null = null;
-    try {
-      const mounted = renderRoutedSearchShell();
-      view = mounted;
-
-      fireEvent.change(mounted.getByRole("searchbox"), {
-        target: { value: "Roadmap" },
-      });
-      await waitFor(() => {
-        expect(
-          mounted.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).not.toBeNull();
-      });
-      fireEvent.click(
-        mounted.getByRole("button", {
-          name: `${SEARCH_LABELS.actionsButtonPrefix} Quarterly Roadmap`,
-        }),
-      );
-      fireEvent.click(
-        mounted.getByRole("button", {
-          name: SEARCH_LABELS.openContainingFolderAction,
-        }),
-      );
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
-          "items/folder-root",
+      spies,
+      async ({ rotateDomainScope, view }) => {
+        await searchAndWaitForDocument(view, "Roadmap", "doc-roadmap");
+        fireEvent.click(
+          view.getByRole("button", {
+            name: `${SEARCH_LABELS.actionsButtonPrefix} Quarterly Roadmap`,
+          }),
         );
-      });
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(readSearchBoxValue(mounted)).toBe("Roadmap");
-      });
+        fireEvent.click(
+          view.getByRole("button", {
+            name: SEARCH_LABELS.openContainingFolderAction,
+          }),
+        );
+        await waitFor(() => {
+          expect(view.getByTestId("explorer-route").textContent).toBe(
+            "items/folder-root",
+          );
+        });
+        await clickHistoryAndWaitForQuery(view, "Back", "Roadmap");
 
-      // Rotate domainScope (keyring lock / identity switch) -> Back starts clean.
-      fireEvent.click(
-        mounted.container.querySelector(
-          '[data-document-local-id="doc-roadmap"]',
-        ) as Element,
-      );
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
+        // Rotate domainScope (keyring lock / identity switch) -> Back starts clean.
+        await openDocumentAndWaitForExplorerRoute(
+          view,
+          "doc-roadmap",
           "containers/folder-root/documents/doc-roadmap",
         );
-      });
-      rotateDomainScope();
-      clickHistoryButton(mounted, "Back");
-      await waitFor(() => {
-        expect(mounted.queryByRole("searchbox")).not.toBeNull();
-      });
-      expect(readSearchBoxValue(mounted)).toBe("");
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-      history.restore();
-    }
+        rotateDomainScope();
+        clickHistoryButton(view, "Back");
+        await waitFor(() => {
+          expect(view.queryByRole("searchbox")).not.toBeNull();
+        });
+        expect(readSearchBoxValue(view)).toBe("");
+      },
+    );
   });
 
   test("shows restored rows immediately on Back and refreshes from SQLite for edits made while away", async () => {
-    const history = installBrowserHistoryHarness("/app/search");
-    const { database, engineClient, sdk } = await createSearchShellFixture(
+    await withRoutedSearchShell(
       "search-restore-refresh",
-      activeSpies,
-    );
-    let view: ReturnType<typeof renderRoutedSearchShell> | null = null;
-    try {
-      const mounted = renderRoutedSearchShell();
-      view = mounted;
-
-      fireEvent.change(mounted.getByRole("searchbox"), {
-        target: { value: "Roadmap" },
-      });
-      await waitFor(() => {
-        expect(
-          mounted.container.querySelector(
-            '[data-document-local-id="doc-roadmap"]',
-          ),
-        ).not.toBeNull();
-      });
-
-      fireEvent.click(
-        mounted.container.querySelector(
-          '[data-document-local-id="doc-roadmap"]',
-        ) as Element,
-      );
-      await waitFor(() => {
-        expect(mounted.getByTestId("explorer-route").textContent).toBe(
+      spies,
+      async ({ engineClient, view }) => {
+        await searchAndWaitForDocument(view, "Roadmap", "doc-roadmap");
+        await openDocumentAndWaitForExplorerRoute(
+          view,
+          "doc-roadmap",
           "containers/folder-root/documents/doc-roadmap",
         );
-      });
 
-      // Simulate adding another matching note while away in Explorer.
-      await seedSearchNote(engineClient, {
-        containerId: "folder-root",
-        id: "doc-roadmap-v2",
-        text: "Updated Roadmap\nSecond roadmap note",
-        title: "Updated Roadmap",
-      });
+        // Simulate adding another matching note while away in Explorer.
+        await seedSearchNote(engineClient, {
+          containerId: "folder-root",
+          id: "doc-roadmap-v2",
+          text: "Updated Roadmap\nSecond roadmap note",
+          title: "Updated Roadmap",
+        });
 
-      clickHistoryButton(mounted, "Back");
-      // Frame 0 already renders the restored result without flashing the empty prompt.
-      expect(mounted.queryByText(SEARCH_LABELS.emptyPromptTitle)).toBeNull();
-      expect(
-        mounted.container.querySelector(
-          '[data-document-local-id="doc-roadmap"]',
-        ),
-      ).not.toBeNull();
+        clickHistoryButton(view, "Back");
+        // Frame 0 already renders the restored result without flashing the empty prompt.
+        expect(view.queryByText(SEARCH_LABELS.emptyPromptTitle)).toBeNull();
+        expect(queryDocumentRow(view, "doc-roadmap")).not.toBeNull();
 
-      // Background SQLite re-query picks up the newly added matching note.
-      await waitFor(() => {
-        expect(
-          mounted.container.querySelector(
-            '[data-document-local-id="doc-roadmap-v2"]',
-          ),
-        ).not.toBeNull();
-      });
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-      history.restore();
-    }
+        // Background SQLite re-query picks up the newly added matching note.
+        await waitForDocumentRow(view, "doc-roadmap-v2");
+      },
+    );
   });
 
   test("restores distinct rows and scroll positions cleanly across Search -> Search Back/Forward with equal result counts", async () => {
-    const history = installBrowserHistoryHarness("/app/search");
-    const { database, sdk } = await createSearchShellFixture(
+    await withRoutedSearchShell(
       "search-restore-search-to-search",
-      activeSpies,
+      spies,
+      async ({ view }) => {
+        // Entry 1 (/app/search): 1 result (doc-roadmap), scrolled to 180.
+        await searchAndWaitForDocument(view, "Roadmap", "doc-roadmap");
+        setResultScrollTop(view, 180);
+
+        // Push a second Search entry directly while Search stays the active app.
+        fireEvent.click(view.getByRole("button", { name: "Push Work Search" }));
+        expect(window.location.pathname).toBe(
+          "/app/search/containers/folder-work",
+        );
+        expect(readSearchBoxValue(view)).toBe("");
+        expect(queryDocumentRow(view, "doc-roadmap")).toBeNull();
+
+        // Entry 2 (/app/search/containers/folder-work): also 1 result (doc-budget), scrolled to 40.
+        await searchAndWaitForDocument(view, "Budget", "doc-budget");
+        setResultScrollTop(view, 40);
+
+        // Back to Entry 1: frame 0 shows Roadmap rows (never Budget's) and scrollTop 180.
+        clickHistoryButton(view, "Back");
+        expect(readSearchBoxValue(view)).toBe("Roadmap");
+        expect(queryDocumentRow(view, "doc-roadmap")).not.toBeNull();
+        expect(queryDocumentRow(view, "doc-budget")).toBeNull();
+        expect(readResultScrollTop(view)).toBe(180);
+
+        // Forward to Entry 2: Budget's snapshot was not clobbered, and scrollTop 40 restores.
+        clickHistoryButton(view, "Forward");
+        expect(readSearchBoxValue(view)).toBe("Budget");
+        expect(queryDocumentRow(view, "doc-budget")).not.toBeNull();
+        expect(queryDocumentRow(view, "doc-roadmap")).toBeNull();
+        expect(readResultScrollTop(view)).toBe(40);
+      },
     );
-    let view: ReturnType<typeof renderRoutedSearchShell> | null = null;
-    try {
-      const mounted = renderRoutedSearchShell();
-      view = mounted;
-
-      // Entry 1 (/app/search): 1 result (doc-roadmap), scrolled to 180.
-      fireEvent.change(mounted.getByRole("searchbox"), {
-        target: { value: "Roadmap" },
-      });
-      await waitFor(() => {
-        expect(queryResultRow(mounted, "doc-roadmap")).not.toBeNull();
-      });
-      setResultScrollTop(mounted, 180);
-
-      // Push a second Search entry directly while Search stays the active app.
-      fireEvent.click(
-        mounted.getByRole("button", { name: "Push Work Search" }),
-      );
-      expect(window.location.pathname).toBe(
-        "/app/search/containers/folder-work",
-      );
-      expect(readSearchBoxValue(mounted)).toBe("");
-      expect(queryResultRow(mounted, "doc-roadmap")).toBeNull();
-
-      // Entry 2 (/app/search/containers/folder-work): also 1 result (doc-budget), scrolled to 40.
-      fireEvent.change(mounted.getByRole("searchbox"), {
-        target: { value: "Budget" },
-      });
-      await waitFor(() => {
-        expect(queryResultRow(mounted, "doc-budget")).not.toBeNull();
-      });
-      setResultScrollTop(mounted, 40);
-
-      // Back to Entry 1: frame 0 shows Roadmap rows (never Budget's) and scrollTop 180.
-      clickHistoryButton(mounted, "Back");
-      expect(readSearchBoxValue(mounted)).toBe("Roadmap");
-      expect(queryResultRow(mounted, "doc-roadmap")).not.toBeNull();
-      expect(queryResultRow(mounted, "doc-budget")).toBeNull();
-      expect(readResultScrollTop(mounted)).toBe(180);
-
-      // Forward to Entry 2: Budget's snapshot was not clobbered, and scrollTop 40 restores.
-      clickHistoryButton(mounted, "Forward");
-      expect(readSearchBoxValue(mounted)).toBe("Budget");
-      expect(queryResultRow(mounted, "doc-budget")).not.toBeNull();
-      expect(queryResultRow(mounted, "doc-roadmap")).toBeNull();
-      expect(readResultScrollTop(mounted)).toBe(40);
-    } finally {
-      view?.unmount();
-      sdk.dispose();
-      database.close();
-      history.restore();
-    }
   });
 });

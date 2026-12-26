@@ -1,74 +1,42 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  type ContainerNode,
-  type DocumentSearchInput,
-  type DocumentSearchResult,
-  syncedContainerDocumentObjectSyncState,
+import { afterEach, describe, expect, test } from "bun:test";
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
+import type {
+  ContainerNode,
+  DocumentSearchInput,
+  DocumentSearchResult,
 } from "@tearleads/client-sdk";
-import { WindowStateProvider } from "@tearleads/windowing";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  waitFor,
-} from "@testing-library/react";
-import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
-import { createFakeDocumentIndexes } from "../../../../test/helpers/fakeDocumentIndexes";
-import { createMiniApps } from "../../../../test/helpers/miniAppBusFixtures";
-import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
-import * as UserSystemContainersProvider from "../../../providers/system-bootstrap/UserSystemContainersProvider";
-import { MiniAppBusProvider } from "../../shared/bus/bus";
+  createDeferred,
+  createSpyCleanup,
+  type Deferred,
+  makeSearchContainerNode,
+  renderWithSearchProviders,
+  setupMockSearchRuntime,
+} from "../../../../test/helpers/search/searchTestHarness";
 import { useSearchModel } from "./useSearchModel";
 import { useSearchScopeState } from "./useSearchScopeState";
 
-type SearchResultDeferred = {
-  readonly promise: Promise<DocumentSearchResult>;
-  readonly reject: (reason?: unknown) => void;
-  readonly resolve: (value: DocumentSearchResult) => void;
-};
+const spies = createSpyCleanup({ resetHistory: true });
 
-function createDeferred<T>(): {
-  readonly promise: Promise<T>;
-  readonly reject: (reason?: unknown) => void;
-  readonly resolve: (value: T) => void;
-} {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, reject, resolve };
-}
+afterEach(() => spies.reset());
 
-function makeContainerNode(
-  overrides: Partial<ContainerNode> & { id: string; name: string },
-): ContainerNode {
-  return {
-    createdAt: "2026-01-01T00:00:00.000Z",
-    effectiveAccessLevel: "admin",
-    icon: null,
-    kind: "container",
-    metadataDocumentId: null,
-    organizationId: "org-1",
-    parentId: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-    systemSlot: null,
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    ...overrides,
-  };
-}
-
-const activeSpies: Array<{ mockRestore: () => void }> = [];
-
-afterEach(() => {
-  cleanup();
-  while (activeSpies.length > 0) {
-    activeSpies.pop()?.mockRestore();
-  }
-  window.history.replaceState(null, "", "/");
-});
+const USER_SYSTEM_CONTAINERS: ReadonlyArray<UserSystemContainer> = [
+  {
+    icon: "theme:address-book",
+    kind: "contacts",
+    name: "Contacts",
+    provisionedAtOrganizationCreation: false,
+    systemSlot: "contacts-slot",
+  },
+  {
+    icon: "theme:trash",
+    kind: "trash",
+    name: "Trash",
+    provisionedAtOrganizationCreation: true,
+    systemSlot: "trash-slot",
+  },
+];
 
 function setupSearchMocks(options: {
   readonly containersReady: boolean;
@@ -77,88 +45,12 @@ function setupSearchMocks(options: {
     input: DocumentSearchInput,
   ) => Promise<DocumentSearchResult>;
 }) {
-  const loggedErrors: Array<{ error: unknown; message: string }> = [];
-  const storeSnapshot = {
+  return setupMockSearchRuntime(spies, {
+    containersReady: options.containersReady,
     nodes: options.nodes,
-    ready: options.containersReady,
-  };
-  const containerStore = {
-    getSnapshot: () => storeSnapshot,
-    subscribe: () => () => undefined,
-  };
-  const domainScope = {};
-  const documentIndexes = createFakeDocumentIndexes();
-
-  activeSpies.push(
-    spyOn(
-      UserSystemContainersProvider,
-      "useUserSystemContainers",
-    ).mockReturnValue([
-      {
-        icon: "theme:address-book",
-        kind: "contacts",
-        name: "Contacts",
-        provisionedAtOrganizationCreation: false,
-        systemSlot: "contacts-slot",
-      },
-      {
-        icon: "theme:trash",
-        kind: "trash",
-        name: "Trash",
-        provisionedAtOrganizationCreation: true,
-        systemSlot: "trash-slot",
-      },
-    ]),
-  );
-
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue({
-      auth: { organizationId: "org-1" },
-      infra: { dbStatus: "ready" },
-      state: { domainScope, online: true },
-      util: {
-        logError: (message: string, error?: unknown) => {
-          loggedErrors.push({ error, message });
-        },
-      },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>),
-  );
-
-  activeSpies.push(
-    spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
-      containerContents: {
-        documentQueries: () => ({}),
-        searchDocuments: options.searchDocuments,
-      },
-      deviceFirst: {
-        open: () => ({ containerStore, documentIndexes }),
-      },
-      documents: {
-        getDocumentAttachmentBytes: async () => null,
-      },
-    } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>),
-  );
-
-  return { loggedErrors };
-}
-
-function renderWithSearchProviders(
-  ui: React.ReactElement,
-  initialPath = "/app/search",
-) {
-  const happyDomWindow = window as typeof window & {
-    happyDOM?: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM?.setURL(`http://localhost${initialPath}`);
-  window.history.replaceState(null, "", initialPath);
-  const miniApps = createMiniApps(() => null);
-  return render(
-    <WindowStateProvider>
-      <AppNavigationTestProvider launcher={{ apps: miniApps }} mode="routed">
-        <MiniAppBusProvider>{ui}</MiniAppBusProvider>
-      </AppNavigationTestProvider>
-    </WindowStateProvider>,
-  );
+    searchDocuments: options.searchDocuments,
+    userSystemContainers: USER_SYSTEM_CONTAINERS,
+  });
 }
 
 describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () => {
@@ -167,26 +59,26 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
     setupSearchMocks({
       containersReady: false,
       nodes: [
-        makeContainerNode({ id: "root", name: "Home", parentId: null }),
-        makeContainerNode({
+        makeSearchContainerNode({ id: "root", name: "Home", parentId: null }),
+        makeSearchContainerNode({
           id: "contacts",
           name: "Contacts",
           parentId: "root",
           systemSlot: "contacts-slot",
         }),
-        makeContainerNode({
+        makeSearchContainerNode({
           id: "roster",
           name: "Roster Profiles",
           parentId: "root",
           systemSlot: "roster-profiles-slot",
         }),
-        makeContainerNode({
+        makeSearchContainerNode({
           id: "unhydrated-parent",
           metadataReady: false,
           name: "Pending",
           parentId: "root",
         }),
-        makeContainerNode({
+        makeSearchContainerNode({
           id: "child-of-unhydrated",
           name: "Hidden Child",
           parentId: "unhydrated-parent",
@@ -215,10 +107,9 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       );
     }
 
-    const view = renderWithSearchProviders(
-      <Probe />,
-      "/app/search/containers/folder-work",
-    );
+    const view = renderWithSearchProviders(<Probe />, {
+      initialPath: "/app/search/containers/folder-work",
+    });
 
     const probe = view.getByTestId("probe");
     // Before containerStore hydrates, folder scope stays pinned (never downgrades
@@ -247,20 +138,20 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
     setupSearchMocks({
       containersReady: true,
       nodes: [
-        makeContainerNode({ id: "root", name: "Home", parentId: null }),
-        makeContainerNode({
+        makeSearchContainerNode({ id: "root", name: "Home", parentId: null }),
+        makeSearchContainerNode({
           id: "trash",
           name: "Trash",
           parentId: "root",
           systemSlot: "trash-slot",
         }),
-        makeContainerNode({
+        makeSearchContainerNode({
           id: "trash-dup",
           name: "Trash",
           parentId: "root",
           systemSlot: "trash-slot",
         }),
-        makeContainerNode({
+        makeSearchContainerNode({
           icon: "theme:trash",
           id: "spoofed-system",
           name: "Hidden System",
@@ -285,10 +176,9 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
       );
     }
 
-    const view = renderWithSearchProviders(
-      <Probe />,
-      "/app/search/containers/deleted-folder",
-    );
+    const view = renderWithSearchProviders(<Probe />, {
+      initialPath: "/app/search/containers/deleted-folder",
+    });
 
     await waitFor(() => {
       expect(
@@ -311,10 +201,10 @@ describe("useSearchModel, useSearchScopeState, and useSearchIndexBackfill", () =
   });
 
   test("synchronously clears on empty query so superseded in-flight searches and post-unmount callbacks cannot overwrite state", async () => {
-    const pendingSearches: SearchResultDeferred[] = [];
+    const pendingSearches: Array<Deferred<DocumentSearchResult>> = [];
     const { loggedErrors } = setupSearchMocks({
       containersReady: true,
-      nodes: [makeContainerNode({ id: "root", name: "Home" })],
+      nodes: [makeSearchContainerNode({ id: "root", name: "Home" })],
       searchDocuments: (input) => {
         if (input.query === "") {
           return Promise.resolve({

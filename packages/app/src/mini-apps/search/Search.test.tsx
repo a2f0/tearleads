@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  type ContainerNode,
-  type DocumentSearchDocumentRow,
-  type DocumentSearchResultRow,
-  syncedContainerDocumentObjectSyncState,
+import type {
+  ContainerNode,
+  DocumentSearchDocumentRow,
+  DocumentSearchResultRow,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { createRef } from "react";
+import {
+  makeSearchContextMenuProps,
+  makeSearchDocumentRow,
+  makeSearchResultGridProps,
+  makeSearchResultTableProps,
+} from "../../../test/helpers/search/searchResultFixtures";
+import { makeSearchContainerNode } from "../../../test/helpers/search/searchTestHarness";
 import { CONTAINER_SELECT_LABELS } from "../shared/containers/ContainerSelect";
 import { SearchContextMenu } from "../shared/search/SearchContextMenu";
 import { SearchResultGrid } from "../shared/search/SearchResultGrid";
@@ -25,36 +30,17 @@ afterEach(() => {
   globalThis.localStorage.clear();
 });
 
-const ROOT_NODE: ContainerNode = {
-  createdAt: "2026-01-01T00:00:00.000Z",
-  effectiveAccessLevel: "admin",
-  icon: null,
-  id: "root-folder",
-  kind: "container",
-  metadataDocumentId: null,
-  name: "Home",
-  organizationId: "org-1",
-  parentId: null,
-  syncState: syncedContainerDocumentObjectSyncState,
-  systemSlot: null,
-  updatedAt: "2026-01-01T00:00:00.000Z",
-};
-
-const WORK_NODE: ContainerNode = {
-  ...ROOT_NODE,
+const ROOT_NODE = makeSearchContainerNode({ id: "root-folder", name: "Home" });
+const WORK_NODE = makeSearchContainerNode({
   id: "work-folder",
   name: "Work",
   parentId: "root-folder",
-};
+});
 
-const SAMPLE_RESULT: DocumentSearchDocumentRow = {
+const SAMPLE_RESULT = makeSearchDocumentRow({
   containerId: "work-folder",
-  documentId: "remote-1",
-  documentKind: "note",
-  itemKind: "document",
   linkedContainerCount: 2,
   localId: "doc-budget",
-  matchSource: "word",
   snippet: {
     field: "body",
     segments: [
@@ -63,15 +49,13 @@ const SAMPLE_RESULT: DocumentSearchDocumentRow = {
       { highlighted: false, text: " numbers for Q4." },
     ],
   },
-  syncState: syncedContainerDocumentObjectSyncState,
   title: "Q4 Budget Plan",
   titleSegments: [
     { highlighted: false, text: "Q4 " },
     { highlighted: true, text: "Budget" },
     { highlighted: false, text: " Plan" },
   ],
-  updatedAt: "2026-02-01T12:00:00.000Z",
-};
+});
 
 describe("Search routes", () => {
   test("parses and formats global and folder-scoped routes", () => {
@@ -204,23 +188,12 @@ describe("Search UI components", () => {
 
     const view = render(
       <SearchResultTable
-        avatarUrlByLocalId={{}}
-        compact={false}
-        contextRowKey={null}
-        frameRef={createRef<HTMLDivElement>()}
-        isSearching={false}
-        nodesById={nodesById}
-        onOpenContainer={() => undefined}
-        onOpenDocument={(row) => opened.push(row)}
-        onRowContextMenu={(_event, row) => contextRows.push(row)}
-        onSort={() => undefined}
-        online
-        rowHeight={56}
-        rowOffset={0}
-        rows={[SAMPLE_RESULT]}
-        sort={{ direction: "asc", key: "relevance" }}
-        totalCount={1}
-        view="rows"
+        {...makeSearchResultTableProps({
+          nodesById,
+          onOpenDocument: (row) => opened.push(row),
+          onRowContextMenu: (_event, row) => contextRows.push(row),
+          rows: [SAMPLE_RESULT],
+        })}
       />,
     );
 
@@ -261,31 +234,22 @@ describe("Search UI components", () => {
     const view = render(
       <>
         <SearchResultGrid
-          avatarUrlByLocalId={{}}
-          columns={2}
-          contextRowKey={null}
-          frameRef={createRef<HTMLDivElement>()}
-          isSearching={false}
-          onOpenContainer={(id) => openedFolders.push(id)}
-          onOpenDocument={(row) => openedDocs.push(row.localId)}
-          onRowContextMenu={() => undefined}
-          onSort={() => undefined}
-          rowHeight={136}
-          rowOffset={0}
-          rows={[SAMPLE_RESULT]}
-          sort={{ direction: "asc", key: "relevance" }}
-          totalCount={1}
+          {...makeSearchResultGridProps({
+            onOpenContainer: (id) => openedFolders.push(id),
+            onOpenDocument: (row) => openedDocs.push(row.localId),
+            rows: [SAMPLE_RESULT],
+          })}
         />
         <SearchContextMenu
-          onClose={() => {
-            closedCount += 1;
-          }}
-          onOpenContainingFolder={(id) => openedFolders.push(id)}
-          onOpenDocument={(row) => openedDocs.push(row.localId)}
-          onSearchInFolder={(id) => scopedFolders.push(id)}
-          openDocumentLabel={SEARCH_LABELS.openInExplorerAction}
-          position={{ x: 10, y: 20 }}
-          row={SAMPLE_RESULT}
+          {...makeSearchContextMenuProps({
+            onClose: () => {
+              closedCount += 1;
+            },
+            onOpenContainingFolder: (id) => openedFolders.push(id),
+            onOpenDocument: (row) => openedDocs.push(row.localId),
+            onSearchInFolder: (id) => scopedFolders.push(id),
+            row: SAMPLE_RESULT,
+          })}
         />
       </>,
     );
@@ -319,39 +283,10 @@ describe("Search UI components", () => {
     const view = render(
       <>
         <SearchResultTable
-          avatarUrlByLocalId={{}}
-          compact={false}
-          contextRowKey={null}
-          frameRef={createRef<HTMLDivElement>()}
-          isSearching
-          nodesById={new Map()}
-          onOpenContainer={() => undefined}
-          onOpenDocument={() => undefined}
-          onRowContextMenu={() => undefined}
-          onSort={() => undefined}
-          online
-          rowHeight={56}
-          rowOffset={0}
-          rows={[]}
-          sort={{ direction: "asc", key: "relevance" }}
-          totalCount={0}
-          view="rows"
+          {...makeSearchResultTableProps({ isSearching: true })}
         />
         <SearchResultGrid
-          avatarUrlByLocalId={{}}
-          columns={2}
-          contextRowKey={null}
-          frameRef={createRef<HTMLDivElement>()}
-          isSearching
-          onOpenContainer={() => undefined}
-          onOpenDocument={() => undefined}
-          onRowContextMenu={() => undefined}
-          onSort={() => undefined}
-          rowHeight={136}
-          rowOffset={0}
-          rows={[]}
-          sort={{ direction: "asc", key: "relevance" }}
-          totalCount={0}
+          {...makeSearchResultGridProps({ isSearching: true })}
         />
       </>,
     );
@@ -443,31 +378,20 @@ describe("Search UI components", () => {
 
     const view = render(
       <SearchResultTable
-        avatarUrlByLocalId={{}}
-        compact={false}
-        contextRowKey={null}
-        frameRef={createRef<HTMLDivElement>()}
-        isSearching={false}
-        nodesById={
-          new Map([
+        {...makeSearchResultTableProps({
+          nodesById: new Map([
             [ROOT_NODE.id, ROOT_NODE],
             [WORK_NODE.id, WORK_NODE],
-          ])
-        }
-        onOpenContainer={() => undefined}
-        onOpenDocument={(row) => openedDocs.push(row.localId)}
-        onRowContextMenu={(event, row) => {
-          event.preventDefault();
-          contextDocs.push(row.itemKind === "container" ? row.id : row.localId);
-        }}
-        onSort={() => undefined}
-        online
-        rowHeight={56}
-        rowOffset={0}
-        rows={[SAMPLE_RESULT, secondResult]}
-        sort={{ direction: "asc", key: "relevance" }}
-        totalCount={2}
-        view="rows"
+          ]),
+          onOpenDocument: (row) => openedDocs.push(row.localId),
+          onRowContextMenu: (event, row) => {
+            event.preventDefault();
+            contextDocs.push(
+              row.itemKind === "container" ? row.id : row.localId,
+            );
+          },
+          rows: [SAMPLE_RESULT, secondResult],
+        })}
       />,
     );
 
