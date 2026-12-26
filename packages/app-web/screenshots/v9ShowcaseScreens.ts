@@ -5,6 +5,7 @@ import {
   type FolderExpectation,
   seedExpectations,
 } from "./continuity";
+import { scrollToExplorerRow } from "./documentImages";
 import { assertImagesDecoded } from "./imageReadiness";
 
 /*
@@ -57,39 +58,6 @@ function collectNestedFavoriteGroups(
   return out;
 }
 
-async function scrollTableToFindButton(
-  scope: Scope,
-  button: Locator,
-): Promise<void> {
-  const frame = scope.locator(".mini-app-table-frame").first();
-  if (await frame.count()) {
-    await frame.evaluate((el) => {
-      el.scrollTop = 0;
-    });
-  }
-  for (let step = 0; step < 30; step += 1) {
-    if ((await button.count()) > 0) {
-      await button.first().evaluate((el) => {
-        el.scrollIntoView({ block: "center" });
-      });
-      await pageOf(scope).evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-          ),
-      );
-      return;
-    }
-    if (!(await frame.count())) break;
-    const reachedEnd = await frame.evaluate((el) => {
-      const prev = el.scrollTop;
-      el.scrollTop = Math.min(el.scrollTop + 320, el.scrollHeight);
-      return el.scrollTop === prev;
-    });
-    if (reachedEnd) break;
-  }
-}
-
 async function addItemToFavoritesViaMenu(
   scope: Scope,
   title: string,
@@ -98,8 +66,20 @@ async function addItemToFavoritesViaMenu(
     name: `Actions for ${title}`,
     exact: true,
   });
-  await scrollTableToFindButton(scope, actions);
+  await scrollToExplorerRow(scope, actions);
   await expect(actions).toHaveCount(1, { timeout: 30_000 });
+  // Center the row before clicking so Playwright's click does not scroll the
+  // virtual table and trigger Explorer's scroll-to-dismiss menu handler.
+  await actions.evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
+  });
+  await pageOf(scope).evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(actions).toBeVisible({ timeout: 10_000 });
   await actions.click();
   const page = pageOf(scope);
   const menu = page.locator(".menu").last();
@@ -126,6 +106,7 @@ async function openFolderExact(
       exact: true,
     }),
   });
+  await scrollToExplorerRow(scope, row);
   await expect(row).toHaveCount(1, { timeout: 20_000 });
   await row.click();
 }
@@ -180,26 +161,20 @@ export async function seedShowcaseFavorites(
   ];
 
   const rootSession = await openFreshExplorerScope(page, routed);
-  try {
-    for (const title of rootFavoriteTitles) {
-      await addItemToFavoritesViaMenu(rootSession.scope, title);
-    }
-  } finally {
-    await rootSession.close();
+  for (const title of rootFavoriteTitles) {
+    await addItemToFavoritesViaMenu(rootSession.scope, title);
   }
+  await rootSession.close();
 
   for (const group of nestedGroups) {
     const nestedSession = await openFreshExplorerScope(page, routed);
-    try {
-      for (const segment of group.path) {
-        await openFolderExact(nestedSession.scope, segment);
-      }
-      for (const title of group.titles) {
-        await addItemToFavoritesViaMenu(nestedSession.scope, title);
-      }
-    } finally {
-      await nestedSession.close();
+    for (const segment of group.path) {
+      await openFolderExact(nestedSession.scope, segment);
     }
+    for (const title of group.titles) {
+      await addItemToFavoritesViaMenu(nestedSession.scope, title);
+    }
+    await nestedSession.close();
   }
 }
 
@@ -366,10 +341,34 @@ async function openContactContainerMomDetail(scope: Scope): Promise<void> {
 
 async function openOwnerContactDetail(scope: Scope): Promise<void> {
   const ownerName = seedExpectations.owner.displayName;
-  await scope
+  await expect(scope.locator(".mini-app-row--button").first()).toBeVisible({
+    timeout: 30_000,
+  });
+  const row = scope
     .locator(".mini-app-row--button", { hasText: ownerName })
-    .first()
-    .click();
+    .first();
+  if ((await row.count()) === 0) {
+    const frame = scope.locator(".mini-app-virtual-list-frame").first();
+    for (let step = 0; step < 30 && (await row.count()) === 0; step += 1) {
+      if ((await frame.count()) === 0) break;
+      const moved = await frame.evaluate((el) => {
+        const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (el.scrollTop >= maxTop) return false;
+        const delta = Math.max(120, Math.floor(el.clientHeight * 0.7));
+        el.scrollTop = Math.min(maxTop, el.scrollTop + delta);
+        return true;
+      });
+      if (!moved) break;
+      await pageOf(scope).evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          ),
+      );
+    }
+  }
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.click();
   await expect(
     scope.getByRole("heading", { name: ownerName, exact: true }),
   ).toBeVisible({ timeout: 20_000 });
