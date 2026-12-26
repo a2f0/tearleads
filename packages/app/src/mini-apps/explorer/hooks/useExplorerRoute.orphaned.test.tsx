@@ -1,112 +1,66 @@
 import { afterEach, expect, test } from "bun:test";
-import { getVisibleExplorerNodes } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { type ReactNode, useCallback, useMemo } from "react";
-import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
+import { useCallback } from "react";
+import {
+  createExplorerContainerNode,
+  createExplorerDocumentSummary,
+  DESTROYED_WORKER_ERROR_MESSAGE,
+} from "../../../../test/helpers/explorer-hooks/documentActionTestFixtures";
+import {
+  ExplorerRouteTestProviders,
+  renderRoutedExplorerSelection,
+  renderVisibleNodesExplorerRoute,
+  setExplorerTestLocation,
+} from "../../../../test/helpers/explorer-hooks/routeTestHarness";
 import {
   createExplorerOrphanedDocumentsNode,
   EXPLORER_ORPHANED_DOCUMENTS_ID,
 } from "../../../stores/explorer/orphanedDocuments";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../stores/explorer/useExplorerDocumentSummaryState";
-import type { MiniAppDefinition, MiniAppId } from "../../types";
 import { useExplorerRoute } from "./useExplorerRoute";
 import { useExplorerSelection } from "./useExplorerSelection";
 
 const nodes: ContainerNode[] = [
-  {
-    id: "root-container",
-    kind: "container",
+  createExplorerContainerNode("root-container", {
     name: "Root",
-    organizationId: "org-1",
     parentId: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
+  }),
   createExplorerOrphanedDocumentsNode("org-1", "Orphaned Documents"),
 ];
-const cachedForeignOrphan: DocumentSummary = {
+const cachedForeignOrphan: DocumentSummary = createExplorerDocumentSummary({
   containerId: null,
   documentId: "remote-foreign-orphan",
   id: "foreign-orphan",
   title: "Foreign orphan",
   updatedAt: "2026-07-30T00:00:00.000Z",
-};
+});
 const routeLoadCalls: Array<[string, string]> = [];
-const rejectOrphanRouteDocument = (
-  localId: string,
-  routeContainerId: string,
-) => {
-  routeLoadCalls.push([localId, routeContainerId]);
-  return Promise.resolve({ status: "rejected" as const });
-};
-const deferUndiscoveredRouteDocument = (
-  localId: string,
-  routeContainerId: string,
-) => {
-  routeLoadCalls.push([localId, routeContainerId]);
-  return Promise.resolve({ status: "pending" as const });
-};
-const resolveCachedForeignRouteDocument = (
-  localId: string,
-  routeContainerId: string,
-) => {
-  routeLoadCalls.push([localId, routeContainerId]);
-  return Promise.resolve({
+
+function recordRouteLoad(
+  result: () => Promise<ExplorerRouteDocumentSummaryResult>,
+) {
+  return (localId: string, routeContainerId: string) => {
+    routeLoadCalls.push([localId, routeContainerId]);
+    return result();
+  };
+}
+
+const rejectOrphanRouteDocument = recordRouteLoad(() =>
+  Promise.resolve({ status: "rejected" as const }),
+);
+const deferUndiscoveredRouteDocument = recordRouteLoad(() =>
+  Promise.resolve({ status: "pending" as const }),
+);
+const resolveCachedForeignRouteDocument = recordRouteLoad(() =>
+  Promise.resolve({
     documentSummary: cachedForeignOrphan,
     status: "loaded" as const,
-  });
-};
-
-const rejectDestroyedWorkerRouteDocument = (
-  localId: string,
-  routeContainerId: string,
-) => {
-  routeLoadCalls.push([localId, routeContainerId]);
-  return Promise.reject(
-    new Error("Database worker client has been destroyed."),
-  );
-};
-
-function EmptyMiniApp() {
-  return null;
-}
-
-const TEST_MINI_APPS = {
-  "backup-restore": { createComponent: () => EmptyMiniApp, title: "Backup" },
-  calendar: { createComponent: () => EmptyMiniApp, title: "Calendar" },
-  contacts: { createComponent: () => EmptyMiniApp, title: "Contacts" },
-  "display-properties": {
-    createComponent: () => EmptyMiniApp,
-    title: "Display",
-  },
-  explorer: { createComponent: () => EmptyMiniApp, title: "Explorer" },
-  favorites: { createComponent: () => EmptyMiniApp, title: "Favorites" },
-  "identity-manager": {
-    createComponent: () => EmptyMiniApp,
-    title: "Identity",
-  },
-  notes: { createComponent: () => EmptyMiniApp, title: "Notes" },
-  "org-manager": { createComponent: () => EmptyMiniApp, title: "Org" },
-  root: { createComponent: () => () => null, title: "Root" },
-  search: { createComponent: () => EmptyMiniApp, title: "Search" },
-  "shared-with-me": { createComponent: () => EmptyMiniApp, title: "Shared" },
-  "system-monitor": { createComponent: () => EmptyMiniApp, title: "System" },
-} satisfies Readonly<Record<MiniAppId, MiniAppDefinition>>;
-
-function TestProviders({ children }: { children: ReactNode }) {
-  return (
-    <WindowStateProvider>
-      <AppNavigationTestProvider
-        mode="routed"
-        launcher={{ apps: TEST_MINI_APPS }}
-      >
-        {children}
-      </AppNavigationTestProvider>
-    </WindowStateProvider>
-  );
-}
+  }),
+);
+const rejectDestroyedWorkerRouteDocument = recordRouteLoad(() =>
+  Promise.reject(new Error(DESTROYED_WORKER_ERROR_MESSAGE)),
+);
 
 afterEach(() => {
   cleanup();
@@ -115,26 +69,12 @@ afterEach(() => {
 });
 
 test("a rejected orphan deep link cannot select a cached foreign document", async () => {
-  const path = `/app/explorer/containers/${EXPLORER_ORPHANED_DOCUMENTS_ID}/documents/foreign-orphan`;
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-  const view = renderHook(
-    () => {
-      const selection = useExplorerSelection(nodes, [cachedForeignOrphan]);
-      useExplorerRoute({
-        loadDocumentSummary: rejectOrphanRouteDocument,
-        logError: () => undefined,
-        nodes,
-        selectDocument: selection.selectDocument,
-        setSelectedId: selection.setSelectedId,
-      });
-      return selection.selectedId;
-    },
-    { wrapper: TestProviders },
-  );
+  const view = renderRoutedExplorerSelection({
+    documents: [cachedForeignOrphan],
+    loadDocumentSummary: rejectOrphanRouteDocument,
+    nodes,
+    path: `/app/explorer/containers/${EXPLORER_ORPHANED_DOCUMENTS_ID}/documents/foreign-orphan`,
+  });
 
   await waitFor(() => {
     expect(routeLoadCalls).toEqual([
@@ -145,27 +85,12 @@ test("a rejected orphan deep link cannot select a cached foreign document", asyn
 });
 
 test("an ordinary-container deep link cannot select a cached orphan", async () => {
-  const path =
-    "/app/explorer/containers/root-container/documents/foreign-orphan";
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-  const view = renderHook(
-    () => {
-      const selection = useExplorerSelection(nodes, [cachedForeignOrphan]);
-      useExplorerRoute({
-        loadDocumentSummary: resolveCachedForeignRouteDocument,
-        logError: () => undefined,
-        nodes,
-        selectDocument: selection.selectDocument,
-        setSelectedId: selection.setSelectedId,
-      });
-      return selection.selectedId;
-    },
-    { wrapper: TestProviders },
-  );
+  const view = renderRoutedExplorerSelection({
+    documents: [cachedForeignOrphan],
+    loadDocumentSummary: resolveCachedForeignRouteDocument,
+    nodes,
+    path: "/app/explorer/containers/root-container/documents/foreign-orphan",
+  });
 
   await waitFor(() => {
     expect(routeLoadCalls).toEqual([["foreign-orphan", "root-container"]]);
@@ -174,27 +99,11 @@ test("an ordinary-container deep link cannot select a cached orphan", async () =
 });
 
 test("an undiscovered deep link remains an optimistic pending selection", async () => {
-  const path =
-    "/app/explorer/containers/root-container/documents/future-document";
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-  const view = renderHook(
-    () => {
-      const selection = useExplorerSelection(nodes, []);
-      useExplorerRoute({
-        loadDocumentSummary: deferUndiscoveredRouteDocument,
-        logError: () => undefined,
-        nodes,
-        selectDocument: selection.selectDocument,
-        setSelectedId: selection.setSelectedId,
-      });
-      return selection.selectedId;
-    },
-    { wrapper: TestProviders },
-  );
+  const view = renderRoutedExplorerSelection({
+    loadDocumentSummary: deferUndiscoveredRouteDocument,
+    nodes,
+    path: "/app/explorer/containers/root-container/documents/future-document",
+  });
 
   await waitFor(() => {
     expect(routeLoadCalls).toEqual([["future-document", "root-container"]]);
@@ -203,20 +112,15 @@ test("an undiscovered deep link remains an optimistic pending selection", async 
 });
 
 test("a deferred deep link remains pending until the database is ready", async () => {
-  const path =
-    "/app/explorer/containers/root-container/documents/ready-document";
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-  const readyDocument: DocumentSummary = {
-    containerId: "root-container",
+  setExplorerTestLocation(
+    "/app/explorer/containers/root-container/documents/ready-document",
+  );
+  const readyDocument = createExplorerDocumentSummary({
     documentId: "remote-ready-document",
     id: "ready-document",
     title: "Ready document",
     updatedAt: "2026-07-30T00:00:00.000Z",
-  };
+  });
   const view = renderHook(
     ({ ready }: { ready: boolean }) => {
       const selection = useExplorerSelection(nodes, [readyDocument]);
@@ -238,7 +142,7 @@ test("a deferred deep link remains pending until the database is ready", async (
       });
       return selection.selectedId;
     },
-    { initialProps: { ready: false }, wrapper: TestProviders },
+    { initialProps: { ready: false }, wrapper: ExplorerRouteTestProviders },
   );
 
   await waitFor(() => expect(view.result.current).toBe("root-container"));
@@ -248,29 +152,15 @@ test("a deferred deep link remains pending until the database is ready", async (
 
 test("a worker teardown rejection is handled during route restoration", async () => {
   const teardownReports: unknown[] = [];
-  const path =
-    "/app/explorer/containers/root-container/documents/foreign-orphan";
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-  const view = renderHook(
-    () => {
-      const selection = useExplorerSelection(nodes, [cachedForeignOrphan]);
-      useExplorerRoute({
-        loadDocumentSummary: rejectDestroyedWorkerRouteDocument,
-        logError: (_message, cause) => {
-          teardownReports.push(cause);
-        },
-        nodes,
-        selectDocument: selection.selectDocument,
-        setSelectedId: selection.setSelectedId,
-      });
-      return selection.selectedId;
+  const view = renderRoutedExplorerSelection({
+    documents: [cachedForeignOrphan],
+    loadDocumentSummary: rejectDestroyedWorkerRouteDocument,
+    logError: (_message, cause) => {
+      teardownReports.push(cause);
     },
-    { wrapper: TestProviders },
-  );
+    nodes,
+    path: "/app/explorer/containers/root-container/documents/foreign-orphan",
+  });
 
   await waitFor(() => {
     expect(routeLoadCalls).toEqual([["foreign-orphan", "root-container"]]);
@@ -282,13 +172,9 @@ test("a worker teardown rejection is handled during route restoration", async ()
 test("a failed route restoration reports the original error", async () => {
   const failure = new Error("route summary lookup failed");
   const logged: Array<[string | Error, unknown]> = [];
-  const path =
-    "/app/explorer/containers/root-container/documents/foreign-orphan";
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
+  setExplorerTestLocation(
+    "/app/explorer/containers/root-container/documents/foreign-orphan",
+  );
   const view = renderHook(
     () => {
       const selection = useExplorerSelection(nodes, [cachedForeignOrphan]);
@@ -303,7 +189,7 @@ test("a failed route restoration reports the original error", async () => {
       });
       return selection.selectedId;
     },
-    { wrapper: TestProviders },
+    { wrapper: ExplorerRouteTestProviders },
   );
 
   // The selection effect can run more than once per mount; every run reports
@@ -320,60 +206,34 @@ test("a failed route restoration reports the original error", async () => {
   expect(view.result.current).toBeNull();
 });
 
-const pendingRoot: ContainerNode = {
-  id: "root",
-  kind: "container",
-  name: "/",
-  parentId: null,
-  organizationId: "org",
+const pendingRoot: ContainerNode = createExplorerContainerNode("root", {
   metadataReady: false,
-  syncState: syncedContainerDocumentObjectSyncState,
-};
-const child: ContainerNode = {
-  ...pendingRoot,
-  id: "child",
-  name: "Ready child",
-  parentId: "root",
+  name: "/",
+  organizationId: "org",
+  parentId: null,
+});
+const child: ContainerNode = createExplorerContainerNode("child", {
   metadataReady: true,
-};
-const loadDocumentSummary = async () => ({ status: "pending" as const });
-const logError = () => undefined;
+  name: "Ready child",
+  organizationId: "org",
+  parentId: "root",
+});
+const loadPendingSummary = async () => ({ status: "pending" as const });
 
 for (const targetId of ["root", "child"]) {
   test(`a cold ancestor does not replace the restored ${targetId} route`, () => {
     const path = `/app/explorer/containers/${targetId}/info`;
-    const happyDomWindow = window as typeof window & {
-      happyDOM: { setURL: (url: string) => void };
-    };
-    happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-    window.history.replaceState(null, "", path);
-    const view = renderHook(
-      ({ knownNodes }: { knownNodes: ReadonlyArray<ContainerNode> }) => {
-        const nodes = useMemo(
-          () => getVisibleExplorerNodes(knownNodes),
-          [knownNodes],
-        );
-        const selection = useExplorerSelection(nodes, []);
-        const route = useExplorerRoute({
-          nodes,
-          knownNodes,
-          loadDocumentSummary,
-          logError,
-          selectDocument: selection.selectDocument,
-          setSelectedId: selection.setSelectedId,
-        });
-        return { nodes, route };
-      },
-      {
-        wrapper: TestProviders,
-        initialProps: { knownNodes: [pendingRoot, child] },
-      },
-    );
+    const view = renderVisibleNodesExplorerRoute({
+      initialKnownNodes: [pendingRoot, child],
+      loadDocumentSummary: loadPendingSummary,
+      path,
+    });
+
     expect(view.result.current.nodes).toEqual([]);
     expect(window.location.pathname).toBe(path);
     expect(view.result.current.route.route).toEqual({
-      view: "container-info",
       containerId: targetId,
+      view: "container-info",
     });
     view.rerender({
       knownNodes: [{ ...pendingRoot, metadataReady: true }, child],
@@ -388,82 +248,57 @@ for (const targetId of ["root", "child"]) {
 
 test("a folder selection resumes after its metadata arrives", () => {
   const path = "/app/explorer/containers/child";
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
-  const view = renderHook(
-    ({ knownNodes }: { knownNodes: ReadonlyArray<ContainerNode> }) => {
-      const nodes = useMemo(
-        () => getVisibleExplorerNodes(knownNodes),
-        [knownNodes],
-      );
-      const selection = useExplorerSelection(nodes, []);
-      useExplorerRoute({
-        nodes,
-        knownNodes,
-        loadDocumentSummary,
-        logError,
-        selectDocument: selection.selectDocument,
-        setSelectedId: selection.setSelectedId,
-      });
-      return selection;
-    },
-    {
-      wrapper: TestProviders,
-      initialProps: { knownNodes: [pendingRoot, child] },
-    },
-  );
-  expect(view.result.current.selectedNode).toBeUndefined();
+  const view = renderVisibleNodesExplorerRoute({
+    initialKnownNodes: [pendingRoot, child],
+    loadDocumentSummary: loadPendingSummary,
+    path,
+  });
+
+  expect(view.result.current.selection.selectedNode).toBeUndefined();
   view.rerender({
     knownNodes: [{ ...pendingRoot, metadataReady: true }, child],
   });
-  expect(view.result.current.selectedNode?.id).toBe("child");
+  expect(view.result.current.selection.selectedNode?.id).toBe("child");
   expect(window.location.pathname).toBe(path);
 });
 
 test("route validation and selection wait for the container store to be ready", async () => {
   const path =
     "/app/explorer/containers/root-container/documents/future-document";
-  const happyDomWindow = window as typeof window & {
-    happyDOM: { setURL: (url: string) => void };
-  };
-  happyDomWindow.happyDOM.setURL(`http://localhost${path}`);
-  window.history.replaceState(null, "", path);
+  setExplorerTestLocation(path);
   const view = renderHook(
     ({
-      ready,
       knownNodes,
+      ready,
     }: {
-      ready: boolean;
       knownNodes: ReadonlyArray<ContainerNode>;
+      ready: boolean;
     }) => {
       const selection = useExplorerSelection(knownNodes, []);
       return useExplorerRoute({
-        nodes: knownNodes,
-        ready,
         loadDocumentSummary: deferUndiscoveredRouteDocument,
         logError: () => undefined,
+        nodes: knownNodes,
+        ready,
         selectDocument: selection.selectDocument,
         setSelectedId: selection.setSelectedId,
       });
     },
     {
-      wrapper: TestProviders,
       initialProps: {
-        ready: false,
         knownNodes: [] as ReadonlyArray<ContainerNode>,
+        ready: false,
       },
+      wrapper: ExplorerRouteTestProviders,
     },
   );
   expect(window.location.pathname).toBe(path);
   expect(routeLoadCalls).toEqual([]);
-  view.rerender({ ready: true, knownNodes: nodes });
+  view.rerender({ knownNodes: nodes, ready: true });
   await waitFor(() =>
     expect(routeLoadCalls).toEqual([["future-document", "root-container"]]),
   );
   expect(window.location.pathname).toBe(path);
-  view.rerender({ ready: true, knownNodes: [] });
+  view.rerender({ knownNodes: [], ready: true });
   expect(view.result.current.route.view).toBe("selection");
 });
