@@ -300,3 +300,134 @@ fn local_seed_owner_merge_second_device_changed_tag_respects_synced_photo_remova
         2
     );
 }
+
+fn calendar_date_only_source() -> MemoryAssetSource {
+    let seed_json = json!({
+        "schemaVersion": 9,
+        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "contacts": [{ "id": "rosa", "fields": { "firstName": "Rosa", "lastName": "Reyes" } }],
+        "groups": [{ "name": "Family", "members": ["rosa"] }],
+        "folders": [{
+            "name": "Family",
+            "grants": [{ "group": "Family", "access": "write" }],
+            "calendars": [{
+                "name": "Team",
+                "color": "blue",
+                "timeZone": "America/Los_Angeles",
+                "events": [{ "title": "Standup", "start": { "kind": "offsetDays", "days": 1 }, "startTime": "09:00", "endTime": "09:30" }],
+                "additions": [
+                    { "author": "rosa", "events": [{ "title": "Standup", "start": { "kind": "offsetDays", "days": 2 }, "startTime": "09:00", "endTime": "09:30" }] },
+                    { "author": "rosa", "events": [{ "title": "Standup", "start": { "kind": "offsetDays", "days": 3 }, "startTime": "09:00", "endTime": "09:30" }] }
+                ]
+            }]
+        }]
+    })
+    .to_string();
+    let expectations = r#"{"schemaVersion":9}"#.to_owned();
+    let manifest = json!({
+        "files": [
+            { "path": "tearleads/seed.json", "bytes": seed_json.len(), "sha256": seed_digest_str(&seed_json) },
+            { "path": "tearleads/expectations.json", "bytes": expectations.len(), "sha256": seed_digest_str(&expectations) }
+        ]
+    })
+    .to_string();
+    let mut src = MemoryAssetSource::new();
+    src.insert("manifest.json", manifest.into_bytes());
+    src.insert("tearleads/seed.json", seed_json.into_bytes());
+    src.insert("tearleads/expectations.json", expectations.into_bytes());
+    src
+}
+
+#[test]
+fn calendar_member_additions_differing_only_by_date_all_apply_survive_edits_and_verify() {
+    use super::deterministic::{seed_folder_id, seed_local_id};
+
+    let dir = TempTestDir::new("seed-v9-cal-date-only");
+    let mut db = open_chacha_db(&dir, "cal-date-only.db", 96);
+    let mut blobs = MemoryBlobStore::new();
+    let clock = FixedClock(1_775_001_600_000);
+    let key = [56_u8; 32];
+    seed_container(&mut db, "root-1", "org-1", None, true);
+    let contacts_id = seed_system_container_id(&key, "root-1", "contacts").unwrap();
+    seed_container(&mut db, &contacts_id, "org-1", Some("root-1"), false);
+    let mut src = calendar_date_only_source();
+
+    let mut input = SeedContinuityLocalInput {
+        organization_id: "org-1",
+        root_id: "root-1",
+        writer_user_id: "user-maya",
+        signing_private_key: &key,
+        epoch1_user_encryption_secret_key: None,
+        reference_date: Some("2026-04-01"),
+        apply_member_additions: true,
+        owner_self_contact_local_id: None,
+        owner_encapsulation_public_key_b64: None,
+        runtime_peer_seed: Some("device-seed-cal-date"),
+    };
+    let r1 = seed_continuity_local(&mut db, &mut blobs, &clock, &mut src, &input).unwrap();
+    let cal_local =
+        seed_local_id(&key, "root-1", &r1.dataset_sha256, "folder/0/calendar/0").unwrap();
+    let recon1 = reconstruct_document_from_storage(&mut db, "documents", &cal_local, 1).unwrap();
+    let rows1 = list_document_rows(&recon1.doc);
+    assert_eq!(
+        rows1.len(),
+        3,
+        "owner + both date-differing member Standup rows must apply"
+    );
+
+    // Multi-day reseed must be idempotent and verify_seed_local must pass.
+    input.reference_date = Some("2026-04-05");
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut src, &input).unwrap();
+    let recon2 = reconstruct_document_from_storage(&mut db, "documents", &cal_local, 1).unwrap();
+    assert_eq!(list_document_rows(&recon2.doc).len(), 3);
+    let _ = verify_seed_local(
+        &mut db,
+        &mut blobs,
+        &mut src,
+        &VerifySeedLocalInput {
+            root_id: "root-1",
+            writer_user_id: "user-maya",
+            signing_private_key: &key,
+            epoch1_user_encryption_secret_key: None,
+            verify_folders_reference_date: Some("2026-04-05"),
+            expect_member_additions: true,
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
+        },
+    )
+    .unwrap();
+
+    // User edits member addition 0's title; reseeding must NOT revert the edit.
+    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
+    let edited_id = rows1[1].id.clone();
+    let mut edited_fields = rows1[1].fields.clone();
+    edited_fields.insert("title".to_owned(), "Team Standup".to_owned());
+    apply_owner_session_edit(
+        &mut db,
+        &cal_local,
+        &family_id,
+        96,
+        &DocumentSessionEdit::UpsertRow {
+            row_id: edited_id.clone(),
+            fields: edited_fields,
+            replace_all_fields: true,
+            attribution: DocumentRowAttribution {
+                user_id: "user-maya".to_owned(),
+                at: "2026-04-02T00:00:01.000Z".to_owned(),
+            },
+        },
+    );
+    let _ = seed_continuity_local(&mut db, &mut blobs, &clock, &mut src, &input).unwrap();
+    let recon3 = reconstruct_document_from_storage(&mut db, "documents", &cal_local, 1).unwrap();
+    let rows3 = list_document_rows(&recon3.doc);
+    assert_eq!(rows3.len(), 3);
+    assert_eq!(
+        rows3
+            .iter()
+            .find(|r| r.id == edited_id)
+            .and_then(|r| r.fields.get("title"))
+            .map(String::as_str),
+        Some("Team Standup"),
+        "user edit to member-added calendar row must survive reseed"
+    );
+}

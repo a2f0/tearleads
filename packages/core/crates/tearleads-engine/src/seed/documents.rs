@@ -8,8 +8,8 @@ use super::SeedError;
 use super::calendar_resolve::seed_tracker_row;
 pub use super::documents_prepare::{
     append_note_addition, continuity_folders, continuity_groups, continuity_seed_tag,
-    pending_file_addition, pending_file_addition_with_relative_keys,
-    prepare_continuity_attachments, with_continuity_avatar,
+    pending_file_addition, pending_file_addition_with_row_ids, prepare_continuity_attachments,
+    with_continuity_avatar,
 };
 pub use super::documents_v9::{
     owner_seed_document, resolve_file_addition_for_account, resolve_seed_document_for_account,

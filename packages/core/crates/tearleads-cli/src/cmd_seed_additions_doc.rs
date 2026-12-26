@@ -22,9 +22,10 @@ use tearleads_engine::crdt::{
 use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_local_id};
 use tearleads_engine::seed::document_builder::{
     apply_file_addition_to_doc_with_options, apply_note_addition_to_doc,
+    deterministic_addition_row_id,
 };
 use tearleads_engine::seed::documents::{
-    ContinuityFolderCalendar, ContinuityFolderFile, pending_file_addition_with_relative_keys,
+    ContinuityFolderCalendar, ContinuityFolderFile, pending_file_addition_with_row_ids,
     resolve_file_addition_for_account,
 };
 use tearleads_engine::seed::spec::SeedFileAddition;
@@ -288,10 +289,11 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
                 _ => None,
             })
             .collect();
-        let rows: Vec<tearleads_core::canonical::StringMap<String>> = list_document_rows(&doc)
-            .into_iter()
-            .map(|r| r.fields)
-            .collect();
+        let doc_rows = list_document_rows(&doc);
+        let existing_row_ids: tearleads_core::canonical::StringSet =
+            doc_rows.iter().map(|r| r.id.clone()).collect();
+        let rows: Vec<tearleads_core::canonical::StringMap<String>> =
+            doc_rows.into_iter().map(|r| r.fields).collect();
         let mut resolved = Vec::with_capacity(file.additions.len());
         for add in &file.additions {
             resolved.push(resolve_file_addition_for_account(
@@ -311,9 +313,28 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
         };
         for (idx, (add, row_ids)) in resolved.iter().enumerate() {
             let later = resolved_adds.get(idx + 1..).unwrap_or(&[]);
-            if pending_file_addition_with_relative_keys(
+            let expected_row_ids: Vec<String> = add
+                .rows
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .enumerate()
+                .map(|(r_idx, _)| {
+                    deterministic_addition_row_id(
+                        &local_id,
+                        idx,
+                        r_idx,
+                        row_ids.get(r_idx).and_then(Option::as_deref),
+                        &relative_row_keys,
+                        owner_signing_sk,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if pending_file_addition_with_row_ids(
                 &fields,
                 &rows,
+                &existing_row_ids,
+                &expected_row_ids,
                 add,
                 later,
                 &relative_row_keys,
@@ -372,10 +393,11 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
             continue;
         };
         let fields = tearleads_core::canonical::StringMap::new();
-        let rows: Vec<tearleads_core::canonical::StringMap<String>> = list_document_rows(&doc)
-            .into_iter()
-            .map(|r| r.fields)
-            .collect();
+        let doc_rows = list_document_rows(&doc);
+        let existing_row_ids: tearleads_core::canonical::StringSet =
+            doc_rows.iter().map(|r| r.id.clone()).collect();
+        let rows: Vec<tearleads_core::canonical::StringMap<String>> =
+            doc_rows.into_iter().map(|r| r.fields).collect();
         let relative_row_keys = cal
             .document
             .relative_dates
@@ -383,9 +405,28 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
             .map_or_else(Vec::new, |r| r.row_keys.clone());
         for (idx, add) in cal.additions.iter().enumerate() {
             let later = cal.additions.get(idx + 1..).unwrap_or(&[]);
-            if pending_file_addition_with_relative_keys(
+            let expected_row_ids: Vec<String> = add
+                .rows
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .enumerate()
+                .map(|(r_idx, _)| {
+                    deterministic_addition_row_id(
+                        &local_id,
+                        idx,
+                        r_idx,
+                        None,
+                        &relative_row_keys,
+                        owner_signing_sk,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if pending_file_addition_with_row_ids(
                 &fields,
                 &rows,
+                &existing_row_ids,
+                &expected_row_ids,
                 add,
                 later,
                 &relative_row_keys,

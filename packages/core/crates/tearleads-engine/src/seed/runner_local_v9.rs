@@ -9,7 +9,7 @@ use tearleads_client::repos::containers::{
 };
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, find_document_by_server_id, get_document, get_document_projection,
-    upsert_document,
+    list_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
@@ -358,7 +358,9 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
                 Some(r) => Some(r),
                 None => get_document(storage, "documents", doc_id)?,
             };
-            let Some(row) = row else {
+            // Unsynced device-first documents (`document_id: None`, e.g. an
+            // unsynced "You" contact) cannot join multiple containers yet.
+            let Some(row) = row.filter(|r| r.document_id.is_some()) else {
                 continue;
             };
             let mut rng = SeedDeterministicRng::new(
@@ -389,6 +391,9 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
         }
         if let Some(ref primary_sym) = folder.primary_document
             && let Some(doc_id) = doc_ids_by_symbolic_id.get(primary_sym)
+            && list_document_container_links(storage, doc_id)?
+                .iter()
+                .any(|cid| cid == folder_id)
         {
             ensure_local_primary_document_metadata(
                 storage,

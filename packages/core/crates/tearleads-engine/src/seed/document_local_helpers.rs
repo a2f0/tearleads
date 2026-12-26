@@ -1,6 +1,6 @@
 //! Local seeded folder tree builder and collaborative member CRDT edit helpers.
 
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::LoroDoc;
 use tearleads_client::ports::StoragePort;
@@ -18,10 +18,11 @@ use crate::sync::resolve_record_writer;
 
 use super::SeedError;
 use super::deterministic::{
-    CONTINUITY_NAMESPACE, derive_seed_uuid, seed_folder_id, unique_folder_name,
+    CONTINUITY_NAMESPACE, derive_seed_uuid, derive_stable_document_id, seed_folder_id,
+    unique_folder_name,
 };
 use super::documents::{
-    ContinuityFolder, append_note_addition, pending_file_addition_with_relative_keys,
+    ContinuityFolder, append_note_addition, pending_file_addition_with_row_ids,
 };
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 use super::spec::SeedFileAddition;
@@ -220,6 +221,38 @@ pub fn apply_file_addition_to_doc(
     )
 }
 
+/// Computes the deterministic row UUID for row `source_row_index` of collaborative
+/// addition `addition_index` on `owner_local_id`.
+///
+/// Relative-date kinds (`calendar`, `todo_list`) derive key-independent IDs from
+/// `(owner_local_id, addition_index, source_row_index)` so both the owner's
+/// pre-check and the collaborator's write session compute identical row IDs.
+///
+/// # Errors
+/// Returns [`SeedError`] if deterministic UUID derivation fails.
+pub fn deterministic_addition_row_id(
+    owner_local_id: &str,
+    addition_index: usize,
+    source_row_index: usize,
+    explicit_row_id: Option<&str>,
+    relative_row_keys: &[String],
+    signing_private_key: &[u8],
+) -> Result<String, SeedError> {
+    if let Some(id) = explicit_row_id {
+        return Ok(id.to_owned());
+    }
+    if !relative_row_keys.is_empty() {
+        return Ok(derive_stable_document_id(&format!(
+            "seed-addition-row:{owner_local_id}:{addition_index}:{source_row_index}"
+        )));
+    }
+    derive_seed_uuid(
+        signing_private_key,
+        CONTINUITY_NAMESPACE,
+        &format!("{owner_local_id}/addition/{addition_index}/row/{source_row_index}"),
+    )
+}
+
 /// Extended variant of [`apply_file_addition_to_doc`] supporting explicit
 /// symbolic row IDs (`row_ids`) and relative-date row keys (`relative_row_keys`).
 ///
@@ -245,13 +278,31 @@ pub fn apply_file_addition_to_doc_with_options(
                 _ => None,
             },
         ));
-    let current_rows: Vec<StringMap<String>> = list_document_rows(doc)
-        .into_iter()
-        .map(|r| r.fields)
-        .collect();
-    let Some(pending) = pending_file_addition_with_relative_keys(
+    let doc_rows = list_document_rows(doc);
+    let existing_row_ids: StringSet = doc_rows.iter().map(|r| r.id.clone()).collect();
+    let current_rows: Vec<StringMap<String>> = doc_rows.into_iter().map(|r| r.fields).collect();
+    let expected_row_ids: Vec<String> = addition
+        .rows
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .enumerate()
+        .map(|(source_idx, _)| {
+            deterministic_addition_row_id(
+                local_id,
+                addition_index,
+                source_idx,
+                row_ids.get(source_idx).and_then(Option::as_deref),
+                relative_row_keys,
+                signing_private_key,
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(pending) = pending_file_addition_with_row_ids(
         &current_fields,
         &current_rows,
+        &existing_row_ids,
+        &expected_row_ids,
         addition,
         later,
         relative_row_keys,
@@ -269,15 +320,20 @@ pub fn apply_file_addition_to_doc_with_options(
     }
     for (row_idx, row) in pending.rows.iter().enumerate() {
         let source_idx = pending.row_indices.get(row_idx).copied().unwrap_or(row_idx);
-        let explicit_id = row_ids.get(source_idx).and_then(Option::as_deref);
-        let row_id = match explicit_id {
-            Some(id) => id.to_owned(),
-            None => derive_seed_uuid(
+        let row_id = match expected_row_ids.get(source_idx) {
+            Some(id) => id.clone(),
+            None => deterministic_addition_row_id(
+                local_id,
+                addition_index,
+                source_idx,
+                row_ids.get(source_idx).and_then(Option::as_deref),
+                relative_row_keys,
                 signing_private_key,
-                CONTINUITY_NAMESPACE,
-                &format!("{local_id}/addition/{addition_index}/row/{source_idx}"),
             )?,
         };
+        if existing_row_ids.contains(row_id.as_str()) {
+            continue;
+        }
         upsert_document_row(doc, &row_id, &row.to_string_map(), attribution)?;
     }
     Ok(true)

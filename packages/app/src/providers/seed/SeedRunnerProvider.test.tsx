@@ -14,6 +14,11 @@ import {
 import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
 import { DualPaneProvider, PaneSideProvider } from "../../shell/pane/dual-pane";
 import { PaneProvider } from "../../shell/pane/runtime/PaneProvider";
+import {
+  getFavoritesStorageKey,
+  getSeededFavoritesMarkerKey,
+  loadLocalFavorites,
+} from "../../stores/favorites/localFavoritesStorage";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useLogEntries } from "../logging/LogProvider";
@@ -274,6 +279,83 @@ test(
       expect(probe.runner?.state).toMatchObject({ status: "completed" });
     } finally {
       releaseVerify();
+      view.unmount();
+    }
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "SeedRunnerProvider aborts an active seed run on logout with the same fingerprint",
+  async () => {
+    useTestApiAppHandlers();
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+      profile: APP_HOST_PROFILES.demo,
+    });
+
+    const probe: {
+      runner: SeedRunnerContextValue | null;
+      sdk: Tearleads | null;
+    } = {
+      runner: null,
+      sdk: null,
+    };
+
+    function Probe() {
+      probe.runner = useSeedRunner();
+      probe.sdk = useTearleads();
+      return null;
+    }
+
+    const view = render(
+      <AppLayoutTestProviders>
+        <DualPaneProvider>
+          <PaneSideProvider side="left">
+            <PaneProvider hostConfig={hostConfig}>
+              <Probe />
+            </PaneProvider>
+          </PaneSideProvider>
+        </DualPaneProvider>
+      </AppLayoutTestProviders>,
+    );
+
+    try {
+      await waitFor(
+        () => {
+          expect(probe.sdk?.session.isAuthenticated).toBe(true);
+          expect(probe.runner?.canRunSyncRefusalsLocalOnly).toBe(true);
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+
+      const fingerprint = probe.sdk?.identity.signingFingerprint ?? "";
+      expect(fingerprint.length).toBeGreaterThan(0);
+
+      act(() => {
+        probe.runner?.startSyncRefusalsSeed({ includeRemote: false });
+      });
+      expect(probe.runner?.state.status).toBe("running");
+
+      await act(async () => {
+        await probe.sdk?.session.logout();
+      });
+
+      expect(probe.sdk?.identity.signingFingerprint).toBe(fingerprint);
+      expect(probe.sdk?.session.isAuthenticated).toBe(false);
+      await waitFor(
+        () => {
+          expect(probe.runner?.state).toEqual({ status: "idle" });
+        },
+        { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+      );
+      expect(loadLocalFavorites(getFavoritesStorageKey(fingerprint))).toEqual(
+        [],
+      );
+      expect(
+        localStorage.getItem(getSeededFavoritesMarkerKey(fingerprint)),
+      ).toBeNull();
+    } finally {
       view.unmount();
     }
   },

@@ -1,7 +1,7 @@
 //! Continuity folder/group projections, prepared attachment intents,
 //! deterministic `continuitySeedTag`, and collaborative addition diffs.
 
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use loro::LoroDoc;
 use tearleads_client::projectors::RawFieldValue;
@@ -341,16 +341,25 @@ pub fn pending_file_addition(
     addition: &SeedFileAddition,
     later: &[SeedFileAddition],
 ) -> Option<PendingFileAddition> {
-    pending_file_addition_with_relative_keys(current_fields, current_rows, addition, later, &[])
+    pending_file_addition_with_row_ids(
+        current_fields,
+        current_rows,
+        &StringSet::new(),
+        &[],
+        addition,
+        later,
+        &[],
+    )
 }
 
-/// Variant of [`pending_file_addition`] that treats `relative_row_keys` (such as
-/// `dueDate`, `startDate`, `endDate`, `exdates`, `repeatUntil`) as satisfied by
-/// any valid ISO calendar date representation so multi-day reruns remain idempotent.
+/// Variant of [`pending_file_addition`] matching rows by deterministic
+/// `expected_row_ids` against `existing_row_ids`.
 #[must_use]
-pub fn pending_file_addition_with_relative_keys(
+pub fn pending_file_addition_with_row_ids(
     current_fields: &StringMap<String>,
     current_rows: &[StringMap<String>],
+    existing_row_ids: &StringSet,
+    expected_row_ids: &[String],
     addition: &SeedFileAddition,
     later: &[SeedFileAddition],
     relative_row_keys: &[String],
@@ -375,18 +384,16 @@ pub fn pending_file_addition_with_relative_keys(
     let mut row_indices = Vec::new();
     if let Some(ref add_rows) = addition.rows {
         for (idx, row) in add_rows.iter().enumerate() {
-            let already_stored = current_rows.iter().any(|stored| {
-                row.iter().all(|(cell, value)| {
-                    let Some(actual) = stored.get(cell).map(String::as_str) else {
-                        return false;
-                    };
-                    if relative_row_keys.iter().any(|rk| rk == cell) {
-                        is_valid_relative_row_value(cell, actual)
-                    } else {
-                        actual == value
-                    }
-                })
-            });
+            let id_exists = expected_row_ids
+                .get(idx)
+                .is_some_and(|id| existing_row_ids.contains(id.as_str()));
+            // Relative-date rows deduplicate strictly by deterministic row ID.
+            let already_stored = id_exists
+                || (relative_row_keys.is_empty()
+                    && current_rows.iter().any(|stored| {
+                        row.iter()
+                            .all(|(c, v)| stored.get(c).map(String::as_str) == Some(v))
+                    }));
             if !already_stored {
                 rows.push(row.clone());
                 row_indices.push(idx);
