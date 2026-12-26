@@ -7,6 +7,7 @@
 
 pub(crate) mod current_enrollment;
 mod device_chain_pins;
+pub use device_chain_pins::pinned_root_keys;
 mod device_chain_read;
 mod device_chain_read_step;
 #[cfg(test)]

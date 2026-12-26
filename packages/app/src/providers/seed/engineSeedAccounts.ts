@@ -10,21 +10,18 @@ import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provis
 import {
   createDocumentSignerDeviceId,
   type EngineClient,
+  type EngineIdentityKeys,
   type UserDeviceDescriptor,
 } from "@tearleads/client-sdk";
 import {
   EngineRemoteWorkflowError,
+  ensureEngineRootIdentity,
   generateEngineClaimToken,
   readNonEmptyString,
   readRecordField,
   resolveCanonicalApiOrigin,
   runEngineRemoteAuthWorkflow,
 } from "@tearleads/client-sdk/engine-workflows";
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { encodeSecretBytesZeroizingCopy } from "./engineSeedRunner";
 
 const SEED_LOGOUT_REVOCATION_ERROR =
   "Could not revoke a seed account's session on the API; it stays valid until it expires.";
@@ -33,6 +30,7 @@ export interface EngineBrowserSeedAccountsOptions {
   readonly acceptedLegalTermsVersion: string;
   readonly apiBaseUrl: string;
   readonly createEngineClient: () => Promise<EngineClient>;
+  readonly deriveIdentityKeys: EngineIdentityKeys["derive"];
   readonly detectDeviceDescriptor: () => Promise<UserDeviceDescriptor>;
   readonly identityLinkUrl: string;
   readonly log?: ((message: string) => void) | undefined;
@@ -52,54 +50,41 @@ function isExpectedUnregisteredLoginRefusal(error: unknown): boolean {
 async function openEphemeralSeedEngine(
   options: EngineBrowserSeedAccountsOptions,
   recoveryKey: string,
-) {
-  const { encapsulationKeyPair, signingKeyPair } =
-    generateIdentityKeyPairsFromSeedPhrase(recoveryKey);
-  const signingFingerprint = await toFingerprint(
-    signingKeyPair.signingPublicKey,
-  );
-  const client = await options.createEngineClient();
+): Promise<{
+  readonly client: EngineClient;
+  readonly signingFingerprint: string;
+}> {
+  const { encapsulationKeyPair, signingFingerprint, signingKeyPair } =
+    await options.deriveIdentityKeys(recoveryKey);
   try {
-    await client.dispatch({ method: "migrateSchema" });
-    const apiOrigin =
-      resolveCanonicalApiOrigin(options.apiBaseUrl) ?? options.apiBaseUrl;
-    await client.dispatch({
-      config: {
-        apiOrigin,
-        deviceId: createDocumentSignerDeviceId(signingFingerprint),
-        userId: `seed-${signingFingerprint.slice(0, 12)}`,
-      },
-      initialCrawl: false,
-      method: "syncStart",
-    });
-    return { client, encapsulationKeyPair, signingFingerprint, signingKeyPair };
-  } catch (error) {
-    await client.close().catch(() => undefined);
-    throw error;
+    const client = await options.createEngineClient();
+    try {
+      await client.dispatch({ method: "migrateSchema" });
+      await ensureEngineRootIdentity(client, {
+        encapsulationKeyPair,
+        signingFingerprint,
+        signingKeyPair,
+      });
+      const apiOrigin =
+        resolveCanonicalApiOrigin(options.apiBaseUrl) ?? options.apiBaseUrl;
+      await client.dispatch({
+        config: {
+          apiOrigin,
+          deviceId: createDocumentSignerDeviceId(signingFingerprint),
+          userId: `seed-${signingFingerprint.slice(0, 12)}`,
+        },
+        initialCrawl: false,
+        method: "syncStart",
+      });
+      return { client, signingFingerprint };
+    } catch (error) {
+      await client.close().catch(() => undefined);
+      throw error;
+    }
+  } finally {
+    signingKeyPair.signingPrivateKey.fill(0);
+    encapsulationKeyPair.secretKey.fill(0);
   }
-}
-
-type SeedIdentityKeys = ReturnType<
-  typeof generateIdentityKeyPairsFromSeedPhrase
->;
-
-function encodeSeedRootKeys(
-  keys: Pick<SeedIdentityKeys, "encapsulationKeyPair" | "signingKeyPair">,
-) {
-  return {
-    recoveryPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-      keys.encapsulationKeyPair.publicKey,
-    ),
-    recoverySecretKeyBase64: encodeSecretBytesZeroizingCopy(
-      keys.encapsulationKeyPair.secretKey,
-    ),
-    signingPublicKeyBase64: encodeSecretBytesZeroizingCopy(
-      keys.signingKeyPair.signingPublicKey,
-    ),
-    signingSecretKeyBase64: encodeSecretBytesZeroizingCopy(
-      keys.signingKeyPair.signingPrivateKey,
-    ),
-  };
 }
 
 async function loginSeedAccountWithEngine(
@@ -108,9 +93,7 @@ async function loginSeedAccountWithEngine(
 ): Promise<{
   readonly authToken: string;
   readonly client: EngineClient;
-  readonly encapsulationKeyPair: SeedIdentityKeys["encapsulationKeyPair"];
   readonly organizationId: string | null;
-  readonly signingKeyPair: SeedIdentityKeys["signingKeyPair"];
   readonly userId: string;
 } | null> {
   const opened = await openEphemeralSeedEngine(options, recoveryKey);
@@ -122,9 +105,10 @@ async function loginSeedAccountWithEngine(
         claimToken,
         installSession: true,
         operation: "login",
-        rootKeys: encodeSeedRootKeys(opened),
+        rootSigningKeyFingerprint: opened.signingFingerprint,
         // This engine lives in memory only, and is gone right after.
         signInOnly: true,
+        useOpenRootIdentity: true,
       },
       { signal: options.signal },
     );
@@ -139,11 +123,9 @@ async function loginSeedAccountWithEngine(
     return {
       authToken,
       client: opened.client,
-      encapsulationKeyPair: opened.encapsulationKeyPair,
       organizationId: readNonEmptyString(
         readRecordField(loginData, "defaultOrganizationId"),
       ),
-      signingKeyPair: opened.signingKeyPair,
       userId,
     };
   } catch (error) {
@@ -176,7 +158,7 @@ async function registerSeedAccountWithEngine(
           platform: descriptor.platform,
         },
         operation: "register",
-        rootKeys: encodeSeedRootKeys(opened),
+        rootSigningKeyFingerprint: opened.signingFingerprint,
         systemContainers: PROVISIONED_SYSTEM_CONTAINER_SPECS.map((spec) => ({
           ...(spec.icon ? { icon: spec.icon } : {}),
           name: spec.name,

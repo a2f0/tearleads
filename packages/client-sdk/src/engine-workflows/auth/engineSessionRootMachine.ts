@@ -3,6 +3,12 @@ export interface SessionRootQuestion {
   readonly organizationId: string | null;
   /** Set when the organization has to be the user's own. */
   readonly ownerUserId: string | null;
+  /**
+   * Base64 ML-DSA-87 root signing public key of the unlocked local identity
+   * when querying without an active organization, enabling offline verification
+   * of a restored backup's signed personal-root creation proof.
+   */
+  readonly rootSigningPublicKey: string | null;
   readonly signingFingerprint: string;
   readonly userId: string | null;
 }

@@ -108,8 +108,8 @@ enum RemoteAuthWorkflowOperation {
 }
 
 message RemoteAuthWorkflowRequest {
-  reserved 1, 7, 32, 33;
-  reserved "params_json", "use_enrolled_device_key", "self_pin_root", "use_cached_enrollment";
+  reserved 1, 7, 11, 19, 32, 33;
+  reserved "params_json", "use_enrolled_device_key", "unwrap_secret_key", "root_keys", "self_pin_root", "use_cached_enrollment";
   RemoteAuthWorkflowOperation operation = 2;
   optional string now_iso = 3 [(tearleads.core.v1.require_well_formed) = true];
   optional string claim_token = 4 [
@@ -121,7 +121,6 @@ message RemoteAuthWorkflowRequest {
   optional bytes signing_public_key = 8;
   optional bytes signing_secret_key = 9 [(tearleads.core.v1.zeroize) = true];
   optional bytes recovery_public_key = 10;
-  optional bytes unwrap_secret_key = 11 [(tearleads.core.v1.zeroize) = true];
   optional string challenge_hex = 12 [(tearleads.core.v1.require_well_formed) = true];
   optional RemoteTwoFactorInput two_factor = 13;
   optional string two_factor_device_token = 14 [
@@ -140,7 +139,6 @@ message RemoteAuthWorkflowRequest {
     (tearleads.core.v1.require_well_formed) = true,
     (tearleads.core.v1.zeroize) = true
   ];
-  optional RemoteRootKeys root_keys = 19;
   optional RemoteDeviceDescriptor descriptor = 20;
   bool clear_descriptor = 21;
   optional RemoteDeviceActor actor = 22;
@@ -170,6 +168,12 @@ message RemoteAuthWorkflowRequest {
   bool add_device = 41;
   // A login with the root key opens a session and does not add this install to the devices.
   bool sign_in_only = 42;
+  // Personal organization to rotate after removing another device.
+  optional string organization_id = 43 [(tearleads.core.v1.require_well_formed) = true];
+  // When true on login or listDevices, requires `root_signing_key_fingerprint`
+  // matching the open root identity held via `OpenIdentity` (and matching root
+  // public keys on listDevices), failing closed if none is open.
+  bool use_open_root_identity = 44;
 }
 
 message RemoteAuthWorkflowResponse {

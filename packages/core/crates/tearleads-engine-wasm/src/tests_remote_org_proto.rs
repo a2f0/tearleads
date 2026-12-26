@@ -28,7 +28,8 @@ pub(crate) fn org_req(
 }
 
 pub(crate) fn decode_spec(req: &RemoteOrgWorkflowRequest) -> OrgWorkflowSpec {
-    let DecodedRemoteOrgWorkflow::Spec(spec) = decode_remote_org_workflow_request(req).unwrap()
+    let DecodedRemoteOrgWorkflow::Spec(spec) =
+        decode_remote_org_workflow_request(req, None).unwrap()
     else {
         panic!("expected OrgWorkflowSpec");
     };
@@ -57,13 +58,13 @@ pub(crate) fn sample_signer() -> RemotePrincipalSigner {
 #[test]
 fn org_decoder_preserves_sync_usage_deletions_journal_and_membership_fields() {
     assert!(matches!(
-        decode_remote_org_workflow_request(&org_req(
-            RemoteOrgWorkflowOperation::SyncReadModel,
-            |r| {
+        decode_remote_org_workflow_request(
+            &org_req(RemoteOrgWorkflowOperation::SyncReadModel, |r| {
                 r.organization_id = Some("org-1".to_owned());
                 r.requester_user_id = Some("u-1".to_owned());
-            }
-        ))
+            }),
+            None,
+        )
         .unwrap(),
         DecodedRemoteOrgWorkflow::SyncReadModel {
             ref organization_id,
@@ -345,7 +346,7 @@ fn create_organization_creates_nothing() {
     proto.set_operation(RemoteOrgWorkflowOperation::CreateOrganization);
     proto.user_id = Some("u-1".to_owned());
     proto.replaces_organization_id = Some("org-purged".to_owned());
-    let proto_err = decode_remote_org_workflow_request(&proto)
+    let proto_err = decode_remote_org_workflow_request(&proto, None)
         .err()
         .expect("only a replacement or a store restore can be finished");
     assert!(
@@ -354,7 +355,7 @@ fn create_organization_creates_nothing() {
         proto_err.message
     );
     proto.finalize_replacement = true;
-    assert!(decode_remote_org_workflow_request(&proto).is_ok());
+    assert!(decode_remote_org_workflow_request(&proto, None).is_ok());
 
     let json_err = parse_extended_org_workflow_spec(
         "createOrganization",

@@ -15,6 +15,10 @@ import {
   TestWebSocket,
 } from "../../../test/helpers/identityManagerTestRuntime";
 import {
+  MOCK_SERVER_RESET_TIMEOUT_MS,
+  resetMockServer,
+} from "../../../test/helpers/msw/server";
+import {
   DualPaneProvider,
   PaneSideProvider,
   useDualPane,
@@ -23,7 +27,7 @@ import {
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useIdentityLinks } from "./useIdentityLinks";
 
-const API_BASE_URL = "https://api.example.test/api";
+const API_BASE_URL = "http://localhost:3001/api";
 const APP_URL = "https://app.example.test";
 const USER_ID = "33333333-3333-4333-8333-333333333333";
 
@@ -35,8 +39,9 @@ beforeEach(() => {
 
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();
+  await resetMockServer();
   Reflect.set(globalThis, "WebSocket", originalWebSocket);
-});
+}, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 function createPathApiHostConfig() {
   return createIdentityManagerHostConfig().withOverrides({

@@ -26,19 +26,14 @@ import type {
 } from "./engineDeviceTypes";
 import { DeviceTransport } from "./transport";
 
-// Shorten idle key-rotation timers in opt-in key-rotation scenarios while
-// keeping personal `repeatMs` disabled (`null`) and shared `repeatMs` long
-// (10 min) so periodic polling cannot mask event-driven triggers.
-const TEST_KEY_ROTATION_TIMING = {
-  afterConnectMs: 0,
+// Shorten idle shared-org key-rotation timers in opt-in key-rotation scenarios
+// while keeping `repeatMs` long (10 min) so periodic polling cannot mask
+// event-driven triggers.
+export const TEST_SHARED_KEY_ROTATION_TIMING = {
+  afterConnectMs: 50,
   maxQuietWaitMs: 500,
   maxRetryMs: 2_000,
   minIntervalMs: 250,
-  repeatMs: null,
-};
-export const TEST_SHARED_KEY_ROTATION_TIMING = {
-  ...TEST_KEY_ROTATION_TIMING,
-  afterConnectMs: 50,
   repeatMs: 10 * 60_000,
 };
 
@@ -137,15 +132,13 @@ export function assembleEngineSdk(input: {
   const unbindRoot = bindEngineSessionRoot(engine, shell, {
     apiBaseUrl: origin,
   });
-  const unbindKeyRotation = bindEngineKeyRotation(engine, shell, {
-    apiBaseUrl: origin,
-    ...(fastKeyRotation
-      ? {
-          sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING,
-          timing: TEST_KEY_ROTATION_TIMING,
-        }
-      : {}),
-  });
+  const unbindKeyRotation = bindEngineKeyRotation(
+    engine,
+    shell,
+    fastKeyRotation
+      ? { sharedTiming: TEST_SHARED_KEY_ROTATION_TIMING }
+      : undefined,
+  );
 
   const unsubBilling = engine.onPaymentRequired?.((organizationId) =>
     shell.syncBillingGate.notifyPaymentRequired(organizationId),
@@ -180,6 +173,7 @@ export function assembleEngineSdk(input: {
 export async function openDeviceRuntime(input: {
   readonly existing?: EngineDeviceStorage | undefined;
   readonly fastKeyRotation?: boolean | undefined;
+  readonly fastLaneBackoff?: boolean | undefined;
   readonly keys: Parameters<Tearleads["identity"]["setKeyPairs"]>[0] | null;
   readonly label: string;
   readonly online?: boolean | undefined;
@@ -192,6 +186,7 @@ export async function openDeviceRuntime(input: {
   const {
     existing,
     fastKeyRotation = false,
+    fastLaneBackoff = false,
     keys,
     label,
     online = true,
@@ -203,6 +198,8 @@ export async function openDeviceRuntime(input: {
       origin,
       label,
       (upstream) => new DeviceTransport(upstream, label),
+      undefined,
+      fastLaneBackoff,
     );
   let engine!: EngineClient;
   let shell!: Tearleads;

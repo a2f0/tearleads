@@ -1,10 +1,8 @@
 import { decodeCanonicalBase64Bytes } from "./engineProtoOrgJournalMappers";
 import {
-  decodeSecretBytes,
   decodeSigningKeyPair,
   encodeRemoteDeviceActor,
   encodeRemoteDeviceDescriptor,
-  encodeRemoteRootKeys,
   encodeRemoteSystemContainers,
   encodeRemoteTwoFactorInput,
   TWO_FACTOR_METHOD_MAP,
@@ -110,11 +108,7 @@ function applyRootSigningKeypair(
   );
 }
 
-function applyLoginFields(
-  req: AuthReqInit,
-  input: AuthOp<"login">,
-  secrets: Uint8Array[],
-): void {
+function applyLoginFields(req: AuthReqInit, input: AuthOp<"login">): void {
   req.operation = RemoteAuthWorkflowOperation.LOGIN;
   applyCommonTwoFactorFields(req, input);
   copyOptStringFields(req, input, [
@@ -124,9 +118,7 @@ function applyLoginFields(
   ]);
   req.addDevice = input.addDevice === true;
   req.signInOnly = input.signInOnly === true;
-  if (input.rootKeys !== undefined) {
-    req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
-  }
+  req.useOpenRootIdentity = input.useOpenRootIdentity === true;
   if (input.deviceDescriptor !== undefined) {
     req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
   }
@@ -135,11 +127,10 @@ function applyLoginFields(
 function applyRegisterFields(
   req: AuthReqInit,
   input: AuthOp<"register">,
-  secrets: Uint8Array[],
 ): void {
   req.operation = RemoteAuthWorkflowOperation.REGISTER;
   req.acceptedLegalTermsVersion = input.acceptedLegalTermsVersion;
-  req.rootKeys = encodeRemoteRootKeys(input.rootKeys, secrets);
+  req.rootSigningKeyFingerprint = input.rootSigningKeyFingerprint;
   req.systemContainers = encodeRemoteSystemContainers(input.systemContainers);
   copyOptStringFields(req, input, [
     "userId",
@@ -164,16 +155,11 @@ function applyListDevicesFields(
     input,
     secrets,
   );
-  if (input.currentDeviceId !== undefined) {
-    req.currentDeviceId = input.currentDeviceId;
-  }
-  if (input.unwrapSecretKeyBase64 !== undefined) {
-    req.unwrapSecretKey = decodeSecretBytes(
-      input.unwrapSecretKeyBase64,
-      "unwrapSecretKeyBase64",
-      secrets,
-    );
-  }
+  copyOptStringFields(req, input, [
+    "currentDeviceId",
+    "rootSigningKeyFingerprint",
+  ]);
+  req.useOpenRootIdentity = input.useOpenRootIdentity === true;
 }
 
 function applyFinishPairingFields(
@@ -235,17 +221,16 @@ function setTwoFactorCodeOp(
 function applyAuthCoreAndPairing(
   req: AuthReqInit,
   payload: EngineRemoteAuthWorkflowInput,
-  secrets: Uint8Array[],
 ) {
   switch (payload.operation) {
     case "login":
-      applyLoginFields(req, payload, secrets);
+      applyLoginFields(req, payload);
       return null;
     case "logout":
       setSimpleAuthOp(req, RemoteAuthWorkflowOperation.LOGOUT);
       return null;
     case "register":
-      applyRegisterFields(req, payload, secrets);
+      applyRegisterFields(req, payload);
       return null;
     case "recoverWithSeedPhrase":
       applyRecoveryFields(req, payload);
@@ -337,6 +322,7 @@ function applyAuthDevices(
         secrets,
       );
       req.targetDeviceId = payload.targetDeviceId;
+      copyOptStringFields(req, payload, ["organizationId"]);
       return null;
     default:
       return payload;
@@ -404,7 +390,7 @@ export function buildRemoteAuthWorkflowRequest(
     input,
     {},
     (req, payload, secrets) => {
-      const afterCore = applyAuthCoreAndPairing(req, payload, secrets);
+      const afterCore = applyAuthCoreAndPairing(req, payload);
       if (afterCore === null) return;
       const afterDevices = applyAuthDevices(req, afterCore, secrets);
       if (afterDevices === null) return;

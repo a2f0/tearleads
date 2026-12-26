@@ -12,7 +12,14 @@
 /// `tearleads.core.v1.RpcResponse`, wiping `request_bytes` before returning.
 #[must_use]
 pub fn dispatch(request_bytes: Vec<u8>) -> Vec<u8> {
-    tearleads_ffi::dispatch_owned_bytes(request_bytes)
+    #[cfg(feature = "page-only")]
+    {
+        tearleads_ffi::dispatch_page_owned_bytes(request_bytes)
+    }
+    #[cfg(not(feature = "page-only"))]
+    {
+        tearleads_ffi::dispatch_owned_bytes(request_bytes)
+    }
 }
 
 /// Returns the semantic version of the compiled core module.
@@ -144,14 +151,19 @@ pub use wasm_abi::{
 #[cfg(test)]
 mod tests {
     use tearleads_proto::Message as _;
+    #[cfg(not(feature = "page-only"))]
     use tearleads_proto::client::v1::{GetEngineInfoRequest, GetEngineInfoResponse};
     use tearleads_proto::v1::{
         ErrorCode, PingRequest, PingResponse, RpcRequest, RpcResponse, rpc_response,
     };
     use tearleads_proto::viewmodels::v1::{
-        AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, CreateViewModelSessionRequest,
-        CreateViewModelSessionResponse, DisposeViewModelSessionRequest,
-        DisposeViewModelSessionResponse, TransitionAppRuntimeRequest, TransitionAppRuntimeResponse,
+        AppRuntimeEffect, AppRuntimeEventKind, AppRuntimeStatus, TransitionAppRuntimeRequest,
+        TransitionAppRuntimeResponse,
+    };
+    #[cfg(not(feature = "page-only"))]
+    use tearleads_proto::viewmodels::v1::{
+        CreateViewModelSessionRequest, CreateViewModelSessionResponse,
+        DisposeViewModelSessionRequest, DisposeViewModelSessionResponse,
     };
 
     use super::*;
@@ -183,26 +195,45 @@ mod tests {
         assert_eq!(ping.message, "wasm");
         assert_eq!(core_version(), tearleads_core::CORE_VERSION);
 
-        let info: GetEngineInfoResponse = call(
-            "tearleads.client.v1.ClientEngineService/GetEngineInfo",
-            &GetEngineInfoRequest {},
-        );
-        assert_eq!(info.supported_ports.len(), 9);
+        #[cfg(not(feature = "page-only"))]
+        {
+            let info: GetEngineInfoResponse = call(
+                "tearleads.client.v1.ClientEngineService/GetEngineInfo",
+                &GetEngineInfoRequest {},
+            );
+            assert_eq!(info.supported_ports.len(), 9);
 
-        let created: CreateViewModelSessionResponse = call(
-            "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
-            &CreateViewModelSessionRequest {
-                scope_key: "wasm-unit-scope".to_owned(),
-            },
-        );
-        let disposed: DisposeViewModelSessionResponse = call(
-            "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
-            &DisposeViewModelSessionRequest {
-                session_id: created.session_id,
-                scope_key: "wasm-unit-scope".to_owned(),
-            },
-        );
-        assert!(disposed.disposed);
+            let created: CreateViewModelSessionResponse = call(
+                "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
+                &CreateViewModelSessionRequest {
+                    scope_key: "wasm-unit-scope".to_owned(),
+                },
+            );
+            let disposed: DisposeViewModelSessionResponse = call(
+                "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
+                &DisposeViewModelSessionRequest {
+                    session_id: created.session_id,
+                    scope_key: "wasm-unit-scope".to_owned(),
+                },
+            );
+            assert!(disposed.disposed);
+        }
+
+        #[cfg(feature = "page-only")]
+        {
+            let envelope = RpcRequest {
+                method: "tearleads.core.v1.PqcService/MlDsa87Keygen".to_owned(),
+                payload: Vec::new(),
+            };
+            let encoded = dispatch(envelope.encode_to_vec());
+            let response = RpcResponse::decode(encoded.as_slice()).unwrap();
+            match &response.result {
+                Some(rpc_response::Result::Error(err)) => {
+                    assert_eq!(err.code, i32::from(ErrorCode::Unimplemented));
+                }
+                other => panic!("expected Unimplemented error, got {other:?}"),
+            }
+        }
 
         let runtime: TransitionAppRuntimeResponse = call(
             "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionAppRuntime",

@@ -32,6 +32,7 @@ import {
 } from "../../../../components/mini-app/MiniAppLayout";
 import { focusFirstResultRow } from "../../search/focusFirstResultRow";
 import { focusSearchQueryInput } from "../../search/focusSearchQueryInput";
+import { useViewSearchFocus } from "../../search/useOpenSearchFocus";
 import { BlobInfoGrid } from "./BlobInfoGrid";
 import { BlobInfoTable } from "./BlobInfoTable";
 import type { RenderBlobSyncCell } from "./blobInfoCells";
@@ -83,6 +84,8 @@ function handleBlobSearchKeyDown(params: {
 }
 
 interface BlobListScreenProps {
+  // Focus the search box as the list comes on screen, ready for ArrowDown.
+  autoFocusSearch: boolean;
   bleed?: boolean | undefined;
   blobInfo: BlobInfoListState;
   blobStore: BlobStore;
@@ -181,6 +184,7 @@ export function BlobListScreen(params: BlobListScreenProps) {
     () => focusSearchQueryInput(searchInputRef.current),
     [],
   );
+  useViewSearchFocus(searchInputRef, params.autoFocusSearch);
   // Registered here, by the list itself, so the switch is on the toolbar
   // exactly while a list is on screen: in browse mode, in a pick, and in any
   // mini-app that shows one.
@@ -282,6 +286,7 @@ export function BlobPickSurface(params: {
         slotLabel={params.slotLabel}
       />
       <BlobListScreen
+        autoFocusSearch
         bleed={params.bleed}
         blobInfo={data.blobInfo}
         blobStore={params.blobStore}

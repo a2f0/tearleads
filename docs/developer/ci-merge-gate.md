@@ -17,7 +17,7 @@ concurrency, and Windows CEF persistence to pass. It also waits for native
 purchase bridge compiles, Lean proofs, Rust/WASM core checks, the core's binding
 and live-API tests, and Terraform checks when their paths change.
 
-![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 10 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
+![Tearleads CI workflow structure: Build core WASM fans out via use-core-wasm into Lint, Build and test, 9 Test jobs, 4 Web E2E shards, Postgres concurrency, Windows CEF persistence, and conditional binding tests and native builds; Detect required checks gates conditional Rust and WASM core, core bindings and live API, Lean proofs, native, and Terraform jobs; Protocol models runs in parallel; all applicable jobs feed CI gate.](../diagrams/ci-workflow-graph.svg)
 
 The Rust/WASM core checks are six jobs from one matrix in
 [`core.yml`](../../.github/workflows/core.yml), because one job for all of them

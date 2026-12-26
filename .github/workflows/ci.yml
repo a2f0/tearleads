@@ -279,9 +279,8 @@ jobs:
           - { suite: api 1/3, filter: "@tearleads/api", args: --shard=1/3 }
           - { suite: api 2/3, filter: "@tearleads/api", args: --shard=2/3 }
           - { suite: api 3/3, filter: "@tearleads/api", args: --shard=3/3 }
-          - { suite: app 1/3, filter: app, args: --shard=1/3 }
-          - { suite: app 2/3, filter: app, args: --shard=2/3 }
-          - { suite: app 3/3, filter: app, args: --shard=3/3 }
+          - { suite: app 1/2, filter: app, args: --shard=1/2 }
+          - { suite: app 2/2, filter: app, args: --shard=2/2 }
           - { suite: client-sdk, filter: "@tearleads/client-sdk" }
           - suite: bob-and-alice 1/2
             filter: "@tearleads/bob-and-alice"

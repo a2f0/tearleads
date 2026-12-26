@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { DATABASE_BUSY_RUN_LIMIT } from "@tearleads/client-sdk/sqlite";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
@@ -217,8 +217,9 @@ test("attemptPeerRootShareSeed retries ordinary and busy failures, preserves int
   expect(logged).toEqual([transient]);
 
   let busyLoads = 0;
-  await expect(
-    attemptPeerRootShareSeed(
+  jest.useFakeTimers();
+  try {
+    const busyAttempt = attemptPeerRootShareSeed(
       {
         readDirectGrants: async () => {
           busyLoads += 1;
@@ -232,8 +233,12 @@ test("attemptPeerRootShareSeed retries ordinary and busy failures, preserves int
         log: (message) => busyLogs.push(message),
         logError: (_m, error) => logged.push(error),
       },
-    ),
-  ).resolves.toBe("busy");
+    );
+    await jest.advanceTimersByTimeAsync(DATABASE_BUSY_RUN_LIMIT * 100);
+    await expect(busyAttempt).resolves.toBe("busy");
+  } finally {
+    jest.useRealTimers();
+  }
   expect(busyLoads).toBe(DATABASE_BUSY_RUN_LIMIT);
   expect(busyLogs).toHaveLength(1);
 

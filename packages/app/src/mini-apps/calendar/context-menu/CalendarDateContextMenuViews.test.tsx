@@ -1,6 +1,12 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { CALENDAR_LABELS } from "../labels";
 import type { CalendarRenderedOccurrence } from "../model/calendarViewModel";
@@ -14,14 +20,13 @@ import {
   useCalendarContextMenu,
 } from "./CalendarContextMenu";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  jest.useRealTimers();
+});
 
 // LONG_PRESS_DELAY_MS in @tearleads/windowing's useLongPress is 450ms.
 const PAST_LONG_PRESS_MS = 550;
-
-function wait(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 const SAMPLE_SOURCE: CalendarSourceRow = {
   canWrite: true,
@@ -403,6 +408,7 @@ test("Agenda view and Mini-Month right-click open date menu without triggering s
 });
 
 test("touch long-press on a Mini-Month date opens the date menu and suppresses selection on release", async () => {
+  jest.useFakeTimers();
   const created: Array<{ dateIso: string; startTime: string | null }> = [];
   const selectedDates: string[] = [];
 
@@ -430,7 +436,9 @@ test("touch long-press on a Mini-Month date opens the date menu and suppresses s
     clientY: 85,
     pointerType: "touch",
   });
-  await wait(PAST_LONG_PRESS_MS);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(PAST_LONG_PRESS_MS);
+  });
 
   expect(view.baseElement.querySelector(".menu")).toBeTruthy();
 

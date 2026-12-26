@@ -21,13 +21,13 @@ import {
   runEngineRemoteAuthWorkflow,
 } from "../engineRemoteWorkflow";
 import {
-  applyAuthenticatedEngineSession,
   ensureUnauthenticatedEngineSyncActive,
   mapDeviceDescriptorInput,
   mapSessionTwoFactorInput,
   translateEngineAuthError,
 } from "./engineAuthSessionHelpers";
 import {
+  applySessionAndDropWorkerRootKeys,
   extractApprovedRootIdentity,
   offerDeviceActor,
   parseEngineDeviceDescriptor,
@@ -38,6 +38,7 @@ import {
   isDeviceStillRegistered,
 } from "./engineDevicePairingStart";
 import { updateEngineDeviceDescriptor } from "./engineDevicesAndTwoFactor";
+import { runWithOptionalEngineRootIdentity } from "./engineOpenIdentity";
 import {
   runRustEngineSeedPhraseRecoveryWith,
   type SeedPhraseAccount,
@@ -201,7 +202,7 @@ export async function finishEngineDevicePairing(
     }
     await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
   }
-  if (!applyAuthenticatedEngineSession(tearleads, data)) {
+  if (!(await applySessionAndDropWorkerRootKeys(client, tearleads, data))) {
     return {
       reason: "Could not complete device pairing.",
       status: "unavailable",
@@ -308,6 +309,7 @@ export async function approveEngineDevicePairing(
   options?: ApproveDevicePairingOptions | undefined,
 ): Promise<ApproveDevicePairingOutcome> {
   const userId = tearleads.session.userId;
+  const identitySnapshot = tearleads.identity.snapshot;
   const rootPub = resolveRootPublicKeys(tearleads.identity);
   if (!userId || !rootPub) {
     return {
@@ -328,15 +330,27 @@ export async function approveEngineDevicePairing(
     };
   }
   try {
-    const data = await runEngineRemoteAuthWorkflow(client, {
-      actor: offerDeviceActor(tearleads.identity),
-      ...(options?.label ? { label: options.label } : {}),
-      operation: "approveDevicePairing",
-      pairingId: candidate.pairingId,
-      rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
-      rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
-      userId,
-    });
+    const actor = await offerDeviceActor(identitySnapshot);
+    const data = await runWithOptionalEngineRootIdentity(
+      client,
+      identitySnapshot,
+      actor.kind === "root",
+      () => tearleads.identity.snapshot === identitySnapshot,
+      (hooks) =>
+        runEngineRemoteAuthWorkflow(
+          client,
+          {
+            actor,
+            ...(options?.label ? { label: options.label } : {}),
+            operation: "approveDevicePairing",
+            pairingId: candidate.pairingId,
+            rootRecoveryPublicKeyBase64: rootPub.rootRecoveryPublicKeyBase64,
+            rootSigningPublicKeyBase64: rootPub.rootSigningPublicKeyBase64,
+            userId,
+          },
+          hooks,
+        ),
+    );
     engineInspectedCandidates.delete(candidate);
     const descriptorError = await saveCorrectedDescriptor(
       client,
@@ -438,7 +452,7 @@ export async function recoverEngineWithSeedPhrase(
   ) {
     await tearleads.identity.setDeviceBackedIdentity(rootIdentity);
   }
-  if (!applyAuthenticatedEngineSession(tearleads, data)) {
+  if (!(await applySessionAndDropWorkerRootKeys(client, tearleads, data))) {
     return {
       reason: "Could not recover account with seed phrase.",
       status: "unavailable",

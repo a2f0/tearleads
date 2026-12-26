@@ -265,9 +265,7 @@ impl WasmSyncRuntime {
                 .record_lane_failure("local_intents:refused_root", &err);
         }
         self.failed_tries.forget(&op.work);
-        if let ReplayWorkItem::VerifyOrganizationRoot { ref root_id, .. } = op.work {
-            self.clear_adoption_retry_for(root_id);
-        }
+        self.note_completed_root_check(&op.work, payload);
         if matches!(
             op.work,
             ReplayWorkItem::ReconcileLocalRoot { .. }

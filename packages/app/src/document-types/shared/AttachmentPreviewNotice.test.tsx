@@ -75,6 +75,7 @@ test("an unresponsive read offers a reload, and a failed read a retry", async ()
 });
 
 test("reload waits for open documents to save their edits", async () => {
+  jest.useFakeTimers();
   const engineClient = {} as EngineClient;
   let pending = true;
   const checked: Array<EngineClient | null> = [];
@@ -89,9 +90,10 @@ test("reload waits for open documents to save their edits", async () => {
       return pending;
     },
   );
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await jest.advanceTimersByTimeAsync(150);
   expect(reloaded).toBe(false);
   pending = false;
+  await jest.advanceTimersByTimeAsync(100);
   await reloading;
   expect(reloaded).toBe(true);
   expect(checked.every((client) => client === engineClient)).toBe(true);

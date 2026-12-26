@@ -94,8 +94,11 @@ restate the table locally with `unsafe_code = "deny"`:
   `tearleads-core` clean for formal verification (such as Lean 4 extraction).
 - **WASM size budgets and binary hygiene**:
   - [buildWasm.sh](../../packages/core/scripts/buildWasm.sh) builds
-    `tearleads-wasm` (`wasm32-unknown-unknown`) and enforces a gzip ceiling
-    (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `540000` bytes) after
+    `tearleads-wasm` (`wasm32-unknown-unknown`) in two profiles: the full core
+    (`pkg/tearleads_wasm_bg.wasm`, gzip ceiling `TEARLEADS_WASM_MAX_GZIP_BYTES`,
+    default `540000` bytes) and the slim `page-only` browser/renderer helper
+    profile (`pkg/page/tearleads_page_wasm_bg.wasm`, gzip ceiling
+    `TEARLEADS_PAGE_WASM_MAX_GZIP_BYTES`, default `155000` bytes), each after
     `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
     inlining prevents a single mega-function from breaking gzip's 32 KB window
     and slowing cold compilation, as measured in PR #3756) and remaps local
@@ -170,18 +173,24 @@ restate the table locally with `unsafe_code = "deny"`:
   directly via `cargo build --release --target wasm32-unknown-unknown` plus
   `wasm-opt -Oz`, then bundle the type-checked
   [wasmRuntime.ts](../../packages/core/scripts/wasmRuntime.ts) into a URL-free
-  `pkg/syncGlue.js` and base64-inlined `pkg/inline.js` via
-  [emitInlineWasm.ts](../../packages/core/scripts/emitInlineWasm.ts) (with a
-  thin `pkg/tearleads_wasm.js` re-export shim for local loaders).
-  `@tearleads/core/wasm` initializes synchronously across Capacitor,
-  Electrobun, Node, Bun, and the published `@tearleads/client-sdk` package.
-  Cloudflare Workers alias `@tearleads/core/wasm` to
+  `pkg/syncGlue.js`; [emitInlineWasm.ts](../../packages/core/scripts/emitInlineWasm.ts)
+  writes base64-inlined `pkg/inline.js` (full core) and `pkg/page/inline.js`
+  (`page-only` slim build), along with a thin `pkg/tearleads_wasm.js` re-export
+  shim for local loaders.
+  `@tearleads/core/wasm` initializes synchronously across Node, Bun, and the
+  published `@tearleads/client-sdk` package; Capacitor
+  ([vite.config.ts](../../packages/app-capacitor/vite.config.ts)) and Electrobun
+  ([rendererEnvironment.ts](../../packages/app-electrobun/src/rendererEnvironment.ts))
+  alias `@tearleads/core/wasm` to `@tearleads/core/page-wasm`
+  (`pkg/page/inline.js`). Cloudflare Workers alias `@tearleads/core/wasm` to
   [worker/core/index.ts](../../packages/api/src/worker/core/index.ts) using a
-  static `.wasm` import, and the production web build to
+  static full `.wasm` import, and the production web build to
   [webCoreTransport.ts](../../packages/app-web/src/page-core/webCoreTransport.ts),
-  which downloads the `.wasm` before the app starts. All transports share
-  `createWasmTransport`, which zeroizes linear memory and re-instantiates the
-  module after a `WebAssembly.RuntimeError` trap. Local API Worker deploys
+  which downloads `pkg/page/tearleads_page_wasm_bg.wasm` before the app starts.
+  All transports use `wasmRuntime.ts` (`createWasmTransport` and
+  `createIsolatedWasmTransport`), which zeroizes linear memory and
+  re-instantiates the module after a `WebAssembly.RuntimeError` trap. Local API
+  Worker deploys
   ([sentryBuild.sh](../../packages/api/scripts/sentryBuild.sh)) build
   `@tearleads/core` via Turbo before `wrangler deploy --dry-run`, requiring the
   mise-pinned Rust and `binaryen` toolchain (or a prebuilt `packages/core/pkg`

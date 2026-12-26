@@ -139,6 +139,7 @@ pub(crate) fn parse_auth_workflow_spec(
             root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
             actor: parse_device_actor(params)?,
             target_device_id: req_str(params, "targetDeviceId")?.to_owned(),
+            organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
         }),
         op @ ("twoFactorStatus"
         | "twoFactorSetup"

@@ -73,7 +73,11 @@ pub fn self_pin_root_identity<S: StoragePort + ?Sized>(
 
 /// The root public keys that this install pinned for a user: the signing key, then
 /// the recovery key.
-pub(super) fn pinned_root_keys<S: StoragePort + ?Sized>(
+///
+/// # Errors
+/// Returns an error if storage fails, no trusted identity pin exists for the user, or
+/// a pinned public key is not canonical base64.
+pub fn pinned_root_keys<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     user_id: &str,

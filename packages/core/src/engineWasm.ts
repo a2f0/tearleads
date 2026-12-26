@@ -165,7 +165,6 @@ export type {
   EngineRemoteDeviceActorInput,
   EngineRemoteDeviceDescriptorInput,
   EngineRemoteRootAdminInput,
-  EngineRemoteRootKeysInput,
   EngineRemoteTwoFactorInput,
 } from "./engineRemoteWorkflowTypes";
 export { readRpcResponseSyncStatus } from "./engineRpcSyncStatus";
@@ -333,6 +332,8 @@ export type {
   EngineDiscardUnreadablePolicyJournalInput,
   EngineInspectDocumentBlameInput,
   EngineInspectDocumentBlameResult,
+  EngineOpenIdentityKeyPairsInput,
+  EngineOpenIdentityResult,
   EngineOrgDeviceDataUsageResult,
   EngineOrgDeviceDocumentUsageBreakdown,
   EnginePendingDownloadItem,

@@ -291,8 +291,9 @@ refuses a session whose device the chain no longer holds, so one that the sweep
 missed ends within one activity interval. Every session records the user's root
 signing fingerprint and may submit the same: see [signers](#device-signers).
 
-The page offers its root key, if it holds one, and the engine picks the key by
-the device that it has stored
+For sign-in and registration, a root-key install opens its root identity once
+via `EngineIdentityService/OpenIdentity` and names `rootSigningKeyFingerprint`;
+the engine picks the key by the device that it has stored
 ([`commands_remote_auth_key.rs`](../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_auth_key.rs)):
 the device key once the device is `enrolled`. The root key serves only an
 account's first sign-in here, to finish an enrollment, or if

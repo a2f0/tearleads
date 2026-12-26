@@ -13,15 +13,19 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use crate::commands_container_delete_purge::execute_container_delete_purge;
 use crate::commands_remote_auth::execute_auth_workflow;
 use crate::commands_remote_auth_login::AuthRuntimeScratch;
+use crate::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::commands_remote_containers::execute_container_mutation;
 use crate::commands_remote_containers::share::refuse_unknown_person;
 use crate::commands_remote_org::execute_org_workflow;
 #[cfg(feature = "billing")]
 use crate::commands_remote_org_billing::{execute_org_billing, execute_root_billing_admin};
+use crate::commands_remote_org_local::OrgWorkflowSpec;
 use crate::commands_remote_root::execute_root_admin;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::remote_tape::RemoteTapeSpec;
 use crate::sync_effects::StepHttpPort;
+use crate::sync_runtime::WasmSyncRuntime;
 
 pub(crate) struct TapeStepInput<'a> {
     pub(crate) spec: &'a RemoteTapeSpec,
@@ -33,6 +37,8 @@ pub(crate) struct TapeStepInput<'a> {
     pub(crate) refused: Cell<Option<SyncError>>,
     /// Whether an auth workflow step has already signed in before yielding.
     pub(crate) signed_in: Cell<bool>,
+    /// Whether `RemoveDevice` already committed `PUT /auth/device-state` and entered inline rotation.
+    pub(crate) removal_committed: Cell<bool>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -87,14 +93,18 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::AuthWorkflow(s) => {
             let scratch =
                 auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;
+            let mut admin = AdminHttpClient::from_sync_client(sync_client);
             let res = execute_auth_workflow(
                 tx,
-                &mut sync_client,
+                &mut admin,
                 rng,
+                held,
                 executor,
                 scratch,
                 s,
+                input.now_ms,
                 input.now_iso,
+                &input.removal_committed,
             );
             if scratch.has_signed_in {
                 input.signed_in.set(true);
@@ -135,5 +145,60 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
             execute_root_billing_admin(&mut admin, s, last_ok_body)
         }
+    }
+}
+
+/// Applies post-commit runtime side effects (local personal-org rotation checks,
+/// live executor enrollment key refreshes, and trust-commit notifications) for
+/// auth and organization tape workflows.
+pub(crate) fn note_committed_auth_or_org_effects<H: EngineHostCallbacks>(
+    rt: &mut WasmSyncRuntime,
+    host: &H,
+    spec: &RemoteTapeSpec,
+) {
+    if matches!(
+        spec,
+        RemoteTapeSpec::AuthWorkflow(auth)
+            if matches!(
+                **auth,
+                AuthWorkflowSpec::Login { .. }
+                    | AuthWorkflowSpec::FinishDevicePairing { .. }
+                    | AuthWorkflowSpec::EnrollDevice { .. }
+                    | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+            )
+    ) {
+        rt.personal_org_rotation
+            .apply(PersonalOrgRotationEvent::LocalCheckWanted);
+    }
+    if matches!(
+        spec,
+        RemoteTapeSpec::AuthWorkflow(auth)
+            if matches!(
+                **auth,
+                AuthWorkflowSpec::Login { .. }
+                    | AuthWorkflowSpec::RemoveDevice { .. }
+                    | AuthWorkflowSpec::ApproveDevicePairing { .. }
+                    | AuthWorkflowSpec::FinishDevicePairing { .. }
+                    | AuthWorkflowSpec::EnrollDevice { .. }
+                    | AuthWorkflowSpec::RecoverWithSeedPhrase { .. }
+            )
+    ) || matches!(
+        spec,
+        RemoteTapeSpec::OrgWorkflow(org)
+            if matches!(**org, OrgWorkflowSpec::ProvisionOrganization { .. })
+                || matches!(
+                    **org,
+                    OrgWorkflowSpec::FlushPersonalOrgRotation(ref flush)
+                        if !flush.include_all_members
+                )
+    ) {
+        crate::commands_sync_creds::refresh_live_executor_enrollment_keys(host, rt);
+        rt.note_trust_commit();
+    } else if matches!(
+        spec,
+        RemoteTapeSpec::OrgWorkflow(org)
+            if matches!(**org, OrgWorkflowSpec::FlushPersonalOrgRotation(_))
+    ) {
+        rt.note_trust_commit();
     }
 }

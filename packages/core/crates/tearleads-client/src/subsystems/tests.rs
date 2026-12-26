@@ -1,17 +1,15 @@
 use tearleads_proto::Message as _;
 use tearleads_proto::client::v1::{
     ConnectAttemptReleaseSource, ConnectAttemptWaitEventKind, ConnectAttemptWaitStatus,
-    DeferredEnrollmentRetryEventKind, DeferredEnrollmentRetryStatus, EncryptionKeyScopeMessage,
-    HeldCopyCheckEventKind, HeldCopyCheckStatus, HeldCopyFinishResult, HeldHeadEventKind,
-    HeldHeadStatus, JudgeLoroOrphanWindowRequest, JudgeLoroOrphanWindowResponse,
+    EncryptionKeyScopeMessage, HeldCopyCheckEventKind, HeldCopyCheckStatus, HeldCopyFinishResult,
+    HeldHeadEventKind, HeldHeadStatus, JudgeLoroOrphanWindowRequest, JudgeLoroOrphanWindowResponse,
     LoroIsolationEventKind, LoroIsolationStatus, LoroOrphanVerdictKind, LoroRuntimeHealthEventKind,
     LoroRuntimeHealthStatus, LoroWindowDrainEventKind, LoroWindowDrainStatus, LoroWindowKind,
     OrganizationCreationStatus, OwedListingReadEventKind, OwedListingReadStatus,
     PairingSessionEventKind, PairingSessionStatus, ReconnectRefreshEventKind,
     ReconnectRefreshOutcome, ReconnectRefreshStatus, RemovedSlotDetachEventKind,
     RemovedSlotDetachStatus, RemovedSlotSightingWrite, TransitionConnectAttemptWaitRequest,
-    TransitionConnectAttemptWaitResponse, TransitionDeferredEnrollmentRetryRequest,
-    TransitionDeferredEnrollmentRetryResponse, TransitionHeldCopyCheckRequest,
+    TransitionConnectAttemptWaitResponse, TransitionHeldCopyCheckRequest,
     TransitionHeldCopyCheckResponse, TransitionHeldHeadRequest, TransitionHeldHeadResponse,
     TransitionLoroIsolationRequest, TransitionLoroIsolationResponse,
     TransitionLoroRuntimeHealthRequest, TransitionLoroRuntimeHealthResponse,
@@ -239,27 +237,6 @@ fn identity_org_pairing_and_keyring_machines_round_trip_and_reject_unspecified()
         org.status,
         i32::from(OrganizationCreationStatus::StaleUserKeyEpoch)
     );
-
-    let retry: TransitionDeferredEnrollmentRetryResponse = call_rpc(
-        "tearleads.client.v1.ClientSubsystemsService/TransitionDeferredEnrollmentRetry",
-        &TransitionDeferredEnrollmentRetryRequest {
-            status: DeferredEnrollmentRetryStatus::Idle.into(),
-            current_attempt: 0,
-            current_request_id: 0.0,
-            current_scope_key: String::new(),
-            event_kind: DeferredEnrollmentRetryEventKind::Schedule.into(),
-            max_attempts: 3,
-            next_request_id: 10.0,
-            event_request_id: 0.0,
-            event_scope_key: "scope-a".to_owned(),
-            retry_again: false,
-        },
-    );
-    assert_eq!(
-        retry.status,
-        i32::from(DeferredEnrollmentRetryStatus::Waiting)
-    );
-    assert_eq!(retry.attempt, 1);
 
     let pair: TransitionPairingSessionResponse = call_rpc(
         "tearleads.client.v1.ClientSubsystemsService/TransitionPairingSession",

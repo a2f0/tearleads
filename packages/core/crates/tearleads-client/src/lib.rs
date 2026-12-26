@@ -43,7 +43,7 @@ pub mod subsystems;
 pub mod sync;
 
 use tearleads_proto::Message;
-use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse};
 use thiserror::Error;
 
 /// Semantic version of `tearleads-client`.
@@ -82,12 +82,20 @@ impl ClientError {
 /// Dispatches a decoded `tearleads.client.v1.*` [`RpcRequest`].
 #[must_use]
 pub fn dispatch_request(request: &RpcRequest) -> RpcResponse {
-    match handlers::route_rpc(&request.method, &request.payload) {
-        Ok(payload) => RpcResponse {
-            result: Some(rpc_response::Result::Payload(payload)),
-        },
-        Err(err) => error_response(&err),
-    }
+    tearleads_proto::encode_rpc_result(
+        handlers::route_rpc(&request.method, &request.payload),
+        ClientError::code,
+    )
+}
+
+/// Dispatches only the browser/renderer page-helper subset of
+/// `tearleads.client.v1.*`.
+#[must_use]
+pub fn dispatch_page_request(request: &RpcRequest) -> RpcResponse {
+    tearleads_proto::encode_rpc_result(
+        handlers::route_page_rpc(&request.method, &request.payload),
+        ClientError::code,
+    )
 }
 
 /// Decodes and dispatches an encoded `tearleads.client.v1.*` [`RpcRequest`].
@@ -95,18 +103,12 @@ pub fn dispatch_request(request: &RpcRequest) -> RpcResponse {
 pub fn dispatch_bytes(request_bytes: &[u8]) -> Vec<u8> {
     let response = match RpcRequest::decode(request_bytes) {
         Ok(request) => dispatch_request(&request),
-        Err(err) => error_response(&ClientError::Decode(err.to_string())),
+        Err(err) => tearleads_proto::encode_rpc_result(
+            Err(ClientError::Decode(err.to_string())),
+            ClientError::code,
+        ),
     };
     response.encode_to_vec()
-}
-
-fn error_response(err: &ClientError) -> RpcResponse {
-    RpcResponse {
-        result: Some(rpc_response::Result::Error(ErrorResponse {
-            code: err.code().into(),
-            message: err.to_string(),
-        })),
-    }
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ use crate::materializer::{DocumentMaterializationInput, materialize_document_pro
 use crate::sync::SyncError;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::local_root_reconcile::organization_root;
+use crate::sync::session_root::proof::record_personal_root_proof_from_event_and_body;
 
 pub(super) struct SeededContainerPersistence<'a> {
     pub(super) plan: &'a BuiltContainerPlan,
@@ -63,6 +64,9 @@ pub(super) struct OrgBootstrapPersistInput<'a> {
     /// The user who signed the organization into being on this install.
     pub(super) founder_user_id: &'a str,
     pub(super) organization_id: &'a str,
+    /// Root signing public key when the personal root was signed directly by
+    /// the user's root key (at registration), persisted into `personal_root_proofs`.
+    pub(super) root_signing_public_key: Option<&'a [u8]>,
     pub(super) policies: &'a [&'a BuiltPrincipalPolicy],
     pub(super) containers: &'a [SeededContainerPersistence<'a>],
     pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
@@ -137,6 +141,7 @@ fn persist_inner<S: StoragePort + ?Sized>(
         &OrgBootstrapPersistInput {
             founder_user_id: input.user_id,
             organization_id: input.organization_id,
+            root_signing_public_key: Some(&input.root_keys.signing_public_key),
             policies: input.policies,
             containers: input.containers,
             profile_docs: input.profile_docs,
@@ -274,6 +279,22 @@ fn persist_containers<S: StoragePort + ?Sized>(
                 input.founder_user_id,
             ),
         )?;
+        if let Some(root_pk) = input.root_signing_public_key
+            && let (Some(event), Some(body)) = (
+                root.plan.request_json.get("event"),
+                root.plan.request_json.get("body"),
+            )
+        {
+            record_personal_root_proof_from_event_and_body(
+                tx,
+                input.organization_id,
+                &root.plan.container_id,
+                root_pk,
+                event,
+                body,
+                input.now_iso,
+            )?;
+        }
     }
     if input.adopt_local_tree
         && let Some(root) = root

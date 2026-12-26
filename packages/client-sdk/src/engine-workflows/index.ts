@@ -12,7 +12,6 @@ export {
 export {
   applyAuthenticatedEngineSession,
   bootstrapEngineLocalRootContainer,
-  buildRootKeysFromIdentity,
   clearEngineSessionAuth,
   ensureAuthenticatedEngineSyncSession,
   ensureUnauthenticatedEngineSyncActive,
@@ -44,7 +43,6 @@ export {
   disableEngineTwoFactor,
   type EngineTwoFactorSetupResult,
   enableEngineTwoFactor,
-  flushEnginePersonalOrgRotation,
   getCachedEngineTwoFactorStatus,
   getEngineTwoFactorStatus,
   listEngineDevices,
@@ -65,6 +63,7 @@ export {
   verifyEngineIdentityLink,
 } from "./auth/engineIdentityLinks";
 export { bindEngineKeyRotation } from "./auth/engineKeyRotation";
+export { ensureEngineRootIdentity } from "./auth/engineOpenIdentity";
 export {
   approveEngineDevicePairing,
   cancelEngineDevicePairing,

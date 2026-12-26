@@ -3,17 +3,16 @@ import { bindEngineKeyRotation } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect } from "react";
 import { useTearleads } from "../sdk/TearleadsProvider";
 
-/** Rotates the keys of groups that a removed device could still open. */
+/** Asks the engine to look at shared organizations after a device is removed. */
 export function useEngineKeyRotation(
   activeEngineClient: EngineClient | null,
-  apiBaseUrl: string,
 ): void {
   const tearleads = useTearleads();
   useEffect(
     () =>
       activeEngineClient
-        ? bindEngineKeyRotation(activeEngineClient, tearleads, { apiBaseUrl })
+        ? bindEngineKeyRotation(activeEngineClient, tearleads)
         : undefined,
-    [activeEngineClient, apiBaseUrl, tearleads],
+    [activeEngineClient, tearleads],
   );
 }

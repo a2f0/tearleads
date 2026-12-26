@@ -281,12 +281,16 @@ impl WasmSyncRuntime {
         self.follow_announcements();
         let kind = spec.workflow_kind();
         let operation = spec.operation_name();
-        let initial_held_citations = matches!(
+        let initial_held_citations = (matches!(
             &spec,
             RemoteTapeSpec::ContainerMutation(_)
                 | RemoteTapeSpec::ContainerDeletePurge(_)
                 | RemoteTapeSpec::OrgWorkflow(_)
-        )
+        ) || matches!(
+            &spec,
+            RemoteTapeSpec::AuthWorkflow(auth)
+                if matches!(**auth, crate::commands_remote_auth_parse::AuthWorkflowSpec::RemoveDevice { .. })
+        ))
         .then(|| Box::new(self.engine.held_citations_mut().clone()));
         // ContainerDeletePurge runs in an exclusive slot with no concurrent
         // workflow, so pinning the cache at start preserves replay stability
@@ -308,6 +312,7 @@ impl WasmSyncRuntime {
             ),
             has_recorded_refusal: false,
             enrollment_deadline_ms: None,
+            removal_rotation_deadline_ms: None,
         };
         match self.run_workflow_step(host, &mut run) {
             RemoteStepOutcome::Yield(request) => {

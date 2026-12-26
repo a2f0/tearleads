@@ -4,7 +4,6 @@ import { encodeRequiredEnum } from "./engineProtoRemoteMappers";
 import type {
   EngineRemoteDeviceActorInput,
   EngineRemoteDeviceDescriptorInput,
-  EngineRemoteRootKeysInput,
   EngineRemoteTwoFactorInput,
 } from "./engineRemoteWorkflowTypes";
 import {
@@ -13,7 +12,6 @@ import {
   type RemoteDeviceDescriptorSchema,
   RemoteDevicePlatform,
   type RemoteProvisionedSystemContainerSchema,
-  type RemoteRootKeysSchema,
   type RemoteTwoFactorInputSchema,
   RemoteTwoFactorMethod,
 } from "./generated/tearleads/engine/v1/remote_types_pb";
@@ -32,7 +30,7 @@ const DEVICE_PLATFORM_MAP: ReadonlyMap<string, RemoteDevicePlatform> = new Map([
   ["web", RemoteDevicePlatform.WEB],
 ]);
 
-export function decodeSecretBytes(
+function decodeSecretBytes(
   b64: string,
   field: string,
   secrets: Uint8Array[],
@@ -68,29 +66,6 @@ export function decodeSigningKeyPair(
   };
 }
 
-export function encodeRemoteRootKeys(
-  keys: EngineRemoteRootKeysInput,
-  secrets: Uint8Array[],
-): MessageInitShape<typeof RemoteRootKeysSchema> {
-  return {
-    recoveryPublicKey: decodeCanonicalBase64Bytes(
-      keys.recoveryPublicKeyBase64,
-      "recoveryPublicKeyBase64",
-    ),
-    recoverySecretKey: decodeSecretBytes(
-      keys.recoverySecretKeyBase64,
-      "recoverySecretKeyBase64",
-      secrets,
-    ),
-    ...decodeSigningKeyPair(
-      keys.signingPublicKeyBase64,
-      keys.signingSecretKeyBase64,
-      "",
-      secrets,
-    ),
-  };
-}
-
 export function encodeRemoteDeviceDescriptor(
   descriptor: EngineRemoteDeviceDescriptorInput,
 ): MessageInitShape<typeof RemoteDeviceDescriptorSchema> {
@@ -112,7 +87,7 @@ export function encodeRemoteDeviceActor(
     case "root":
       return {
         kind: RemoteDeviceActorKind.ROOT,
-        rootKeys: encodeRemoteRootKeys(actor, secrets),
+        rootSigningKeyFingerprint: actor.rootSigningKeyFingerprint,
       };
     case "device":
       return {

@@ -1,10 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import type { BlobInfo, BlobInfoInput, BlobStore } from "@tearleads/client-sdk";
+import type { BlobInfo, BlobInfoInput } from "@tearleads/client-sdk";
 import {
   useWindowTitleBarActions,
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  createBlobRows,
+  EMPTY_BLOB_STORE,
+} from "../../../../../test/helpers/explorer/blobBrowserFixtures";
 import { FileTextIcon } from "../../../../components/icons/themedIcons";
 import { BLOB_LIST_LABELS } from "../../../shared/blob-pick/blob-list/blobListLabels";
 import { ExplorerBlobBrowserPanel } from "./ExplorerBlobBrowserPanel";
@@ -36,35 +40,6 @@ function mockFrameWidth(width: number) {
   });
 }
 
-// rowNumber % 2 === 0 → image/png, so blob-2 is an image and blob-1 is text.
-function createBlobRows(count: number): BlobInfo[] {
-  return Array.from({ length: count }, (_, index) => {
-    const rowNumber = index + 1;
-    return {
-      blobId: `blob-${rowNumber}`,
-      byteLength: rowNumber,
-      createdAt: null,
-      documentCount: 1,
-      key: `blob:blob-${rowNumber}`,
-      mimeType: rowNumber % 2 === 0 ? "image/png" : "text/plain",
-      name: `file-${rowNumber}`,
-      organizationId: null,
-      referenceCount: 0,
-      references: [],
-      storageKey: `storage-${rowNumber}`,
-      updatedAt: "2026-05-17T00:00:00.000Z",
-    };
-  });
-}
-
-const BLOB_STORE: BlobStore = {
-  deleteBytes: async () => undefined,
-  openByteSource: async () => null,
-  readBytes: async () => null,
-  writeByteSource: async () => undefined,
-  writeBytes: async () => undefined,
-};
-
 // Stands in for the window chrome, which renders the registered actions.
 function ToolbarProbe() {
   const actions = useWindowTitleBarActions();
@@ -91,7 +66,7 @@ async function renderBlobBrowser(
   const view = render(
     <WindowMenuProvider>
       <ExplorerBlobBrowserPanel
-        blobStore={BLOB_STORE}
+        blobStore={EMPTY_BLOB_STORE}
         loadBlobInfo={async (query: BlobInfoInput = {}) => {
           requests.push({ limit: query.limit ?? 0, offset: query.offset ?? 0 });
           return { rows, totalCount: rows.length };

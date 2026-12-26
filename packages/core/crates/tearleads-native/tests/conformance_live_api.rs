@@ -28,6 +28,7 @@ use conformance_abi::{NativeEngineHandle, STATUS_OK, TempDir};
 use driver::BlackBoxSyncDriver;
 use serde_json::Value;
 use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1 as pb_core;
 use zeroize::Zeroizing;
 
 struct ProvisionedAlice {
@@ -39,7 +40,6 @@ struct ProvisionedAlice {
     root_recovery_pk: Vec<u8>,
     root_recovery_sk: Zeroizing<Vec<u8>>,
     device_id: String,
-    enc_sk: Zeroizing<Vec<u8>>,
 }
 
 /// Minimal RFC 4648 base64 decoder so this test imports zero internal core crates.
@@ -116,11 +116,6 @@ fn load_alice_provision() -> ProvisionedAlice {
                 .expect("rootRecoverySecretKeyB64"),
         )),
         device_id: device["deviceId"].as_str().expect("deviceId").to_owned(),
-        enc_sk: Zeroizing::new(decode_base64(
-            device["encapsulationSecretKeyB64"]
-                .as_str()
-                .expect("encapsulationSecretKeyB64"),
-        )),
     }
 }
 
@@ -143,7 +138,19 @@ fn extract_remote_workflow_json(
     }
 }
 
-fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice) {
+fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice) -> String {
+    let opened: pb::OpenIdentityResponse = driver.engine.call(
+        "tearleads.engine.v1.EngineIdentityService/OpenIdentity",
+        &pb::OpenIdentityRequest {
+            key_pairs: Some(pb_core::IdentityKeyPairs {
+                signing_public_key: alice.root_signing_pk.clone(),
+                signing_secret_key: alice.root_signing_sk.to_vec(),
+                encapsulation_public_key: alice.root_recovery_pk.clone(),
+                encapsulation_secret_key: alice.root_recovery_sk.to_vec(),
+            }),
+        },
+    );
+    let root_signing_fp = opened.signing_fingerprint;
     let claim_token = "conformance-login-claim-nonce-0123456789";
     let mut login_req = pb::RemoteAuthWorkflowRequest::default();
     login_req.operation = i32::from(pb::RemoteAuthWorkflowOperation::Login);
@@ -151,12 +158,8 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
     login_req.user_id = Some(alice.user_id.clone());
     login_req.add_device = true;
     login_req.sign_in_only = true;
-    login_req.root_keys = Some(pb::RemoteRootKeys {
-        signing_public_key: alice.root_signing_pk.clone(),
-        signing_secret_key: alice.root_signing_sk.to_vec(),
-        recovery_public_key: alice.root_recovery_pk.clone(),
-        recovery_secret_key: alice.root_recovery_sk.to_vec(),
-    });
+    login_req.root_signing_key_fingerprint = Some(root_signing_fp.clone());
+    login_req.use_open_root_identity = true;
     login_req.install_session = Some(true);
     let mut login_start: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
@@ -210,9 +213,14 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
         "second TakeRemoteWorkflowResult must be empty"
     );
     assert!(replayed.data_json.is_none());
+    root_signing_fp
 }
 
-fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice) {
+fn verify_devices_and_org_workflows(
+    driver: &mut BlackBoxSyncDriver,
+    alice: &ProvisionedAlice,
+    root_signing_fp: &str,
+) {
     // A device list is only read for a root identity that is pinned.
     let _: pb::SetIdentityAccountBindingResponse = driver.engine.call(
         "tearleads.engine.v1.EngineOrgService/SetIdentityAccountBinding",
@@ -231,7 +239,8 @@ fn verify_devices_and_org_workflows(driver: &mut BlackBoxSyncDriver, alice: &Pro
     dev_req.user_id = Some(alice.user_id.clone());
     dev_req.signing_public_key = Some(alice.root_signing_pk.clone());
     dev_req.recovery_public_key = Some(alice.root_recovery_pk.clone());
-    dev_req.unwrap_secret_key = Some(alice.enc_sk.to_vec());
+    dev_req.root_signing_key_fingerprint = Some(root_signing_fp.to_owned());
+    dev_req.use_open_root_identity = true;
     let mut list_dev: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",
         &dev_req,
@@ -309,7 +318,7 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
     let init_status = driver.apply_status(init.status.take().expect("SyncInit status"));
     assert_eq!(init_status.lifecycle, i32::from(pb::SyncLifecycle::Active));
 
-    run_login_and_claim(&mut driver, &alice);
+    let root_signing_fp = run_login_and_claim(&mut driver, &alice);
 
     let mut crawl: pb::SyncRequestCrawlResponse = driver.engine.call(
         "tearleads.engine.v1.EngineSyncService/SyncRequestCrawl",
@@ -326,7 +335,7 @@ fn live_api_black_box_c_abi_auth_ws_org_and_sync() {
     assert!(rt_status.authenticated);
     assert!(rt_status.tree_ready);
 
-    verify_devices_and_org_workflows(&mut driver, &alice);
+    verify_devices_and_org_workflows(&mut driver, &alice, &root_signing_fp);
 
     let mut logout: pb::SyncLogoutResponse = driver.engine.call(
         "tearleads.engine.v1.EngineSyncService/SyncLogout",

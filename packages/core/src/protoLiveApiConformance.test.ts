@@ -20,7 +20,6 @@ interface AliceProvision {
   readonly apiOrigin: string;
   readonly deviceId: string;
   readonly keys: {
-    readonly encSk: Uint8Array;
     readonly rootRecoveryPk: Uint8Array;
     readonly rootRecoverySk: Uint8Array;
     readonly rootSigningPk: Uint8Array;
@@ -68,7 +67,6 @@ function loadAliceProvision(): AliceProvision {
     apiOrigin: LIVE_ORIGIN,
     deviceId: readStringField(dev, "deviceId"),
     keys: {
-      encSk: decodeBase64(readStringField(dev, "encapsulationSecretKeyB64")),
       rootRecoveryPk: decodeBase64(
         readStringField(aliceRaw, "rootRecoveryPublicKeyB64"),
       ),
@@ -152,6 +150,14 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
         );
         expect(init.lifecycle).toBe(SyncLifecycle.ACTIVE);
 
+        const opened = clients.identity.openIdentity({
+          keyPairs: {
+            encapsulationPublicKey: alice.keys.rootRecoveryPk,
+            encapsulationSecretKey: alice.keys.rootRecoverySk,
+            signingPublicKey: alice.keys.rootSigningPk,
+            signingSecretKey: alice.keys.rootSigningSk,
+          },
+        });
         const claimToken = "ts-conformance-login-claim-nonce-9876543210";
         const loginOut = parseRemoteWorkflowPayload(
           await driver.runWorkflow(
@@ -160,13 +166,9 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               claimToken,
               installSession: true,
               operation: RemoteAuthWorkflowOperation.LOGIN,
-              rootKeys: {
-                recoveryPublicKey: alice.keys.rootRecoveryPk,
-                recoverySecretKey: alice.keys.rootRecoverySk,
-                signingPublicKey: alice.keys.rootSigningPk,
-                signingSecretKey: alice.keys.rootSigningSk,
-              },
+              rootSigningKeyFingerprint: opened.signingFingerprint,
               signInOnly: true,
+              useOpenRootIdentity: true,
               userId: alice.userId,
             }).status,
           ),
@@ -218,8 +220,9 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
             clients.remote.remoteAuthWorkflow({
               operation: RemoteAuthWorkflowOperation.LIST_DEVICES,
               recoveryPublicKey: alice.keys.rootRecoveryPk,
+              rootSigningKeyFingerprint: opened.signingFingerprint,
               signingPublicKey: alice.keys.rootSigningPk,
-              unwrapSecretKey: alice.keys.encSk,
+              useOpenRootIdentity: true,
               userId: alice.userId,
             }).status,
           ),

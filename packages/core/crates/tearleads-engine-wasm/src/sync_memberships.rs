@@ -293,6 +293,16 @@ impl WasmSyncRuntime {
             }
         }
         self.memberships.applied = list.memberships;
+        if self
+            .memberships
+            .applied
+            .iter()
+            .any(|m| m.is_personal_organization_owner)
+        {
+            self.personal_org_rotation.apply(
+                crate::personal_org_rotation_retry::PersonalOrgRotationEvent::LocalCheckWanted,
+            );
+        }
         self.engine
             .realtime_mut()
             .set_applied_memberships_revision(list.revision);

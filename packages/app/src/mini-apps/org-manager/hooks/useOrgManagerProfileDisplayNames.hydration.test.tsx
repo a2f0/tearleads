@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, jest, mock, test } from "bun:test";
 import {
   type ContainerNode,
   getRosterProfileDocumentLocalId,
@@ -274,6 +274,7 @@ test("a profile that keeps failing goes last, then waits for a new session", asy
 // profile's failure. It spends none of the profile's budget and stops the pass,
 // which resumes at that profile once a pause ends, without another load.
 test("a profile refused as busy is pulled again in the same load, then the rest", async () => {
+  jest.useFakeTimers();
   const harness = createTearleadsHarness();
   let refusals = 2 * DATABASE_BUSY_RUN_LIMIT;
   const busyPull = mock((_signal?: AbortSignal) => {
@@ -289,22 +290,39 @@ test("a profile refused as busy is pulled again in the same load, then the rest"
         : harness.requestRemoteSyncAndWait,
     requestSync: harness.requestSync,
   }));
-  renderDisplayNames({ activeDirectory: directory(rosterUsers(2)), harness });
+  let view: ReturnType<typeof renderDisplayNames>["view"] | null = null;
+  try {
+    ({ view } = renderDisplayNames({
+      activeDirectory: directory(rosterUsers(2)),
+      harness,
+    }));
 
-  await waitFor(() =>
-    expect(busyPull).toHaveBeenCalledTimes(DATABASE_BUSY_RUN_LIMIT),
-  );
-  // The refusal holds the whole database, so the pass stops at that profile.
-  expect(harness.requestRemoteSyncAndWait).not.toHaveBeenCalled();
-  await waitFor(
-    () => expect(harness.requestRemoteSyncAndWait).toHaveBeenCalledTimes(1),
-    { timeout: 6_000 },
-  );
-  expect(busyPull).toHaveBeenCalledTimes(2 * DATABASE_BUSY_RUN_LIMIT + 1);
-  // Refusals stay in the local log and out of diagnostics.
-  expect(harness.log).toHaveBeenCalledTimes(2);
-  expect(harness.logError).not.toHaveBeenCalled();
-}, 10_000);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(DATABASE_BUSY_RUN_LIMIT * 100);
+    });
+    expect(busyPull).toHaveBeenCalledTimes(DATABASE_BUSY_RUN_LIMIT);
+    // The refusal holds the whole database, so the pass stops at that profile.
+    expect(harness.requestRemoteSyncAndWait).not.toHaveBeenCalled();
+
+    for (
+      let step = 0;
+      step < 40 && harness.requestRemoteSyncAndWait.mock.calls.length === 0;
+      step++
+    ) {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(100);
+      });
+    }
+    expect(harness.requestRemoteSyncAndWait).toHaveBeenCalledTimes(1);
+    expect(busyPull).toHaveBeenCalledTimes(2 * DATABASE_BUSY_RUN_LIMIT + 1);
+    // Refusals stay in the local log and out of diagnostics.
+    expect(harness.log).toHaveBeenCalledTimes(2);
+    expect(harness.logError).not.toHaveBeenCalled();
+  } finally {
+    view?.unmount();
+    jest.useRealTimers();
+  }
+});
 
 test("a member who is not an admin pulls no roster profiles", async () => {
   const harness = createTearleadsHarness();

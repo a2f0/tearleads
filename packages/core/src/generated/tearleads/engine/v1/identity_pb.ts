@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/engine/v1/identity.proto.
  */
 export const file_tearleads_engine_v1_identity: GenFile = /*@__PURE__*/
-  fileDesc("CiJ0ZWFybGVhZHMvZW5naW5lL3YxL2lkZW50aXR5LnByb3RvEhN0ZWFybGVhZHMuZW5naW5lLnYxIhcKFUNyZWF0ZUlkZW50aXR5UmVxdWVzdCKIAQoWQ3JlYXRlSWRlbnRpdHlSZXNwb25zZRIZCgtzZWVkX3BocmFzZRgBIAEoCUIEkLUYARI2CglrZXlfcGFpcnMYAiABKAsyIy50ZWFybGVhZHMuY29yZS52MS5JZGVudGl0eUtleVBhaXJzEhsKE3NpZ25pbmdfZmluZ2VycHJpbnQYAyABKAkiRwoVRGVyaXZlSWRlbnRpdHlSZXF1ZXN0EhkKC3NlZWRfcGhyYXNlGAEgASgJQgSQtRgBEhMKC3B1YmxpY19vbmx5GAIgASgIIr0BChZEZXJpdmVJZGVudGl0eVJlc3BvbnNlEjMKBnN0YXR1cxgBIAEoDjIjLnRlYXJsZWFkcy5jb3JlLnYxLlNlZWRQaHJhc2VTdGF0dXMSGQoLc2VlZF9waHJhc2UYAiABKAlCBJC1GAESNgoJa2V5X3BhaXJzGAMgASgLMiMudGVhcmxlYWRzLmNvcmUudjEuSWRlbnRpdHlLZXlQYWlycxIbChNzaWduaW5nX2ZpbmdlcnByaW50GAQgASgJIn4KFENoZWNrSWRlbnRpdHlSZXF1ZXN0EjYKCWtleV9wYWlycxgBIAEoCzIjLnRlYXJsZWFkcy5jb3JlLnYxLklkZW50aXR5S2V5UGFpcnMSHgoLc2VlZF9waHJhc2UYAiABKAlCBJC1GAFIAIgBAUIOCgxfc2VlZF9waHJhc2UingEKFUNoZWNrSWRlbnRpdHlSZXNwb25zZRI4CgZzdGF0dXMYASABKA4yKC50ZWFybGVhZHMuZW5naW5lLnYxLklkZW50aXR5Q2hlY2tTdGF0dXMSGwoTc2lnbmluZ19maW5nZXJwcmludBgCIAEoCRIeCgtzZWVkX3BocmFzZRgDIAEoCUIEkLUYAUgAiAEBQg4KDF9zZWVkX3BocmFzZSrPAgoTSWRlbnRpdHlDaGVja1N0YXR1cxIlCiFJREVOVElUWV9DSEVDS19TVEFUVVNfVU5TUEVDSUZJRUQQABIfChtJREVOVElUWV9DSEVDS19TVEFUVVNfVkFMSUQQARIuCipJREVOVElUWV9DSEVDS19TVEFUVVNfU0lHTklOR19LRVlfVU5VU0FCTEUQAhItCilJREVOVElUWV9DSEVDS19TVEFUVVNfU0lHTklOR19LRVlTX0RJRkZFUhADEjMKL0lERU5USVRZX0NIRUNLX1NUQVRVU19FTkNBUFNVTEFUSU9OX0tFWVNfRElGRkVSEAQSLQopSURFTlRJVFlfQ0hFQ0tfU1RBVFVTX1NFRURfUEhSQVNFX0lOVkFMSUQQBRItCilJREVOVElUWV9DSEVDS19TVEFUVVNfU0VFRF9QSFJBU0VfRElGRkVSUxAGMtUCChVFbmdpbmVJZGVudGl0eVNlcnZpY2USaQoOQ3JlYXRlSWRlbnRpdHkSKi50ZWFybGVhZHMuZW5naW5lLnYxLkNyZWF0ZUlkZW50aXR5UmVxdWVzdBorLnRlYXJsZWFkcy5lbmdpbmUudjEuQ3JlYXRlSWRlbnRpdHlSZXNwb25zZRJpCg5EZXJpdmVJZGVudGl0eRIqLnRlYXJsZWFkcy5lbmdpbmUudjEuRGVyaXZlSWRlbnRpdHlSZXF1ZXN0GisudGVhcmxlYWRzLmVuZ2luZS52MS5EZXJpdmVJZGVudGl0eVJlc3BvbnNlEmYKDUNoZWNrSWRlbnRpdHkSKS50ZWFybGVhZHMuZW5naW5lLnYxLkNoZWNrSWRlbnRpdHlSZXF1ZXN0GioudGVhcmxlYWRzLmVuZ2luZS52MS5DaGVja0lkZW50aXR5UmVzcG9uc2ViBnByb3RvMw", [file_tearleads_core_v1_identity, file_tearleads_core_v1_rpc]);
+  fileDesc("CiJ0ZWFybGVhZHMvZW5naW5lL3YxL2lkZW50aXR5LnByb3RvEhN0ZWFybGVhZHMuZW5naW5lLnYxIhcKFUNyZWF0ZUlkZW50aXR5UmVxdWVzdCKIAQoWQ3JlYXRlSWRlbnRpdHlSZXNwb25zZRIZCgtzZWVkX3BocmFzZRgBIAEoCUIEkLUYARI2CglrZXlfcGFpcnMYAiABKAsyIy50ZWFybGVhZHMuY29yZS52MS5JZGVudGl0eUtleVBhaXJzEhsKE3NpZ25pbmdfZmluZ2VycHJpbnQYAyABKAkiRwoVRGVyaXZlSWRlbnRpdHlSZXF1ZXN0EhkKC3NlZWRfcGhyYXNlGAEgASgJQgSQtRgBEhMKC3B1YmxpY19vbmx5GAIgASgIIr0BChZEZXJpdmVJZGVudGl0eVJlc3BvbnNlEjMKBnN0YXR1cxgBIAEoDjIjLnRlYXJsZWFkcy5jb3JlLnYxLlNlZWRQaHJhc2VTdGF0dXMSGQoLc2VlZF9waHJhc2UYAiABKAlCBJC1GAESNgoJa2V5X3BhaXJzGAMgASgLMiMudGVhcmxlYWRzLmNvcmUudjEuSWRlbnRpdHlLZXlQYWlycxIbChNzaWduaW5nX2ZpbmdlcnByaW50GAQgASgJIn4KFENoZWNrSWRlbnRpdHlSZXF1ZXN0EjYKCWtleV9wYWlycxgBIAEoCzIjLnRlYXJsZWFkcy5jb3JlLnYxLklkZW50aXR5S2V5UGFpcnMSHgoLc2VlZF9waHJhc2UYAiABKAlCBJC1GAFIAIgBAUIOCgxfc2VlZF9waHJhc2UingEKFUNoZWNrSWRlbnRpdHlSZXNwb25zZRI4CgZzdGF0dXMYASABKA4yKC50ZWFybGVhZHMuZW5naW5lLnYxLklkZW50aXR5Q2hlY2tTdGF0dXMSGwoTc2lnbmluZ19maW5nZXJwcmludBgCIAEoCRIeCgtzZWVkX3BocmFzZRgDIAEoCUIEkLUYAUgAiAEBQg4KDF9zZWVkX3BocmFzZSJNChNPcGVuSWRlbnRpdHlSZXF1ZXN0EjYKCWtleV9wYWlycxgBIAEoCzIjLnRlYXJsZWFkcy5jb3JlLnYxLklkZW50aXR5S2V5UGFpcnMiVgoUT3BlbklkZW50aXR5UmVzcG9uc2USGwoTc2lnbmluZ19maW5nZXJwcmludBgBIAEoCRIhChllbmNhcHN1bGF0aW9uX2ZpbmdlcnByaW50GAIgASgJIhYKFENsb3NlSWRlbnRpdHlSZXF1ZXN0IhcKFUNsb3NlSWRlbnRpdHlSZXNwb25zZSrPAgoTSWRlbnRpdHlDaGVja1N0YXR1cxIlCiFJREVOVElUWV9DSEVDS19TVEFUVVNfVU5TUEVDSUZJRUQQABIfChtJREVOVElUWV9DSEVDS19TVEFUVVNfVkFMSUQQARIuCipJREVOVElUWV9DSEVDS19TVEFUVVNfU0lHTklOR19LRVlfVU5VU0FCTEUQAhItCilJREVOVElUWV9DSEVDS19TVEFUVVNfU0lHTklOR19LRVlTX0RJRkZFUhADEjMKL0lERU5USVRZX0NIRUNLX1NUQVRVU19FTkNBUFNVTEFUSU9OX0tFWVNfRElGRkVSEAQSLQopSURFTlRJVFlfQ0hFQ0tfU1RBVFVTX1NFRURfUEhSQVNFX0lOVkFMSUQQBRItCilJREVOVElUWV9DSEVDS19TVEFUVVNfU0VFRF9QSFJBU0VfRElGRkVSUxAGMqIEChVFbmdpbmVJZGVudGl0eVNlcnZpY2USaQoOQ3JlYXRlSWRlbnRpdHkSKi50ZWFybGVhZHMuZW5naW5lLnYxLkNyZWF0ZUlkZW50aXR5UmVxdWVzdBorLnRlYXJsZWFkcy5lbmdpbmUudjEuQ3JlYXRlSWRlbnRpdHlSZXNwb25zZRJpCg5EZXJpdmVJZGVudGl0eRIqLnRlYXJsZWFkcy5lbmdpbmUudjEuRGVyaXZlSWRlbnRpdHlSZXF1ZXN0GisudGVhcmxlYWRzLmVuZ2luZS52MS5EZXJpdmVJZGVudGl0eVJlc3BvbnNlEmYKDUNoZWNrSWRlbnRpdHkSKS50ZWFybGVhZHMuZW5naW5lLnYxLkNoZWNrSWRlbnRpdHlSZXF1ZXN0GioudGVhcmxlYWRzLmVuZ2luZS52MS5DaGVja0lkZW50aXR5UmVzcG9uc2USYwoMT3BlbklkZW50aXR5EigudGVhcmxlYWRzLmVuZ2luZS52MS5PcGVuSWRlbnRpdHlSZXF1ZXN0GikudGVhcmxlYWRzLmVuZ2luZS52MS5PcGVuSWRlbnRpdHlSZXNwb25zZRJmCg1DbG9zZUlkZW50aXR5EikudGVhcmxlYWRzLmVuZ2luZS52MS5DbG9zZUlkZW50aXR5UmVxdWVzdBoqLnRlYXJsZWFkcy5lbmdpbmUudjEuQ2xvc2VJZGVudGl0eVJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_identity, file_tearleads_core_v1_rpc]);
 
 /**
  * Draws a new seed phrase from the host's random source and derives its keys.
@@ -176,6 +176,80 @@ export const CheckIdentityResponseSchema: GenMessage<CheckIdentityResponse> = /*
   messageDesc(file_tearleads_engine_v1_identity, 5);
 
 /**
+ * Installs the open identity's root key pairs into the active engine instance
+ * (zeroized on `CloseIdentity`, `ClearSession`, or engine disposal).
+ *
+ * @generated from message tearleads.engine.v1.OpenIdentityRequest
+ */
+export type OpenIdentityRequest = Message<"tearleads.engine.v1.OpenIdentityRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.IdentityKeyPairs key_pairs = 1;
+   */
+  keyPairs?: IdentityKeyPairs | undefined;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.OpenIdentityRequest.
+ * Use `create(OpenIdentityRequestSchema)` to create a new message.
+ */
+export const OpenIdentityRequestSchema: GenMessage<OpenIdentityRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_identity, 6);
+
+/**
+ * @generated from message tearleads.engine.v1.OpenIdentityResponse
+ */
+export type OpenIdentityResponse = Message<"tearleads.engine.v1.OpenIdentityResponse"> & {
+  /**
+   * Lowercase hex SHA-256 of the signing public key.
+   *
+   * @generated from field: string signing_fingerprint = 1;
+   */
+  signingFingerprint: string;
+
+  /**
+   * Lowercase hex SHA-256 of the encapsulation public key.
+   *
+   * @generated from field: string encapsulation_fingerprint = 2;
+   */
+  encapsulationFingerprint: string;
+};
+
+/**
+ * Describes the message tearleads.engine.v1.OpenIdentityResponse.
+ * Use `create(OpenIdentityResponseSchema)` to create a new message.
+ */
+export const OpenIdentityResponseSchema: GenMessage<OpenIdentityResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_identity, 7);
+
+/**
+ * Zeroizes and drops any root key pairs held by the active engine instance.
+ *
+ * @generated from message tearleads.engine.v1.CloseIdentityRequest
+ */
+export type CloseIdentityRequest = Message<"tearleads.engine.v1.CloseIdentityRequest"> & {
+};
+
+/**
+ * Describes the message tearleads.engine.v1.CloseIdentityRequest.
+ * Use `create(CloseIdentityRequestSchema)` to create a new message.
+ */
+export const CloseIdentityRequestSchema: GenMessage<CloseIdentityRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_identity, 8);
+
+/**
+ * @generated from message tearleads.engine.v1.CloseIdentityResponse
+ */
+export type CloseIdentityResponse = Message<"tearleads.engine.v1.CloseIdentityResponse"> & {
+};
+
+/**
+ * Describes the message tearleads.engine.v1.CloseIdentityResponse.
+ * Use `create(CloseIdentityResponseSchema)` to create a new message.
+ */
+export const CloseIdentityResponseSchema: GenMessage<CloseIdentityResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_engine_v1_identity, 9);
+
+/**
  * What a check of saved keys found. It reports the first failure in this order.
  *
  * @generated from enum tearleads.engine.v1.IdentityCheckStatus
@@ -232,8 +306,13 @@ export const IdentityCheckStatusSchema: GenEnum<IdentityCheckStatus> = /*@__PURE
   enumDesc(file_tearleads_engine_v1_identity, 0);
 
 /**
- * The keys of an identity, before any database is open. No call reads or writes
- * local data, needs a session, or sends a request.
+ * Identity key work in the engine. The first three calls run without an open
+ * database, session, or network request; `OpenIdentity` and `CloseIdentity`
+ * manage the root key pairs held in memory by an open engine instance so
+ * `login`, `register`, device management (`listDevices`, `renameDevice`,
+ * `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing`), and
+ * `flushPersonalOrgRotation` name the open identity by fingerprint instead of
+ * carrying root secret keys across the worker boundary.
  *
  * @generated from service tearleads.engine.v1.EngineIdentityService
  */
@@ -261,6 +340,22 @@ export const EngineIdentityService: GenService<{
     methodKind: "unary";
     input: typeof CheckIdentityRequestSchema;
     output: typeof CheckIdentityResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.engine.v1.EngineIdentityService.OpenIdentity
+   */
+  openIdentity: {
+    methodKind: "unary";
+    input: typeof OpenIdentityRequestSchema;
+    output: typeof OpenIdentityResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.engine.v1.EngineIdentityService.CloseIdentity
+   */
+  closeIdentity: {
+    methodKind: "unary";
+    input: typeof CloseIdentityRequestSchema;
+    output: typeof CloseIdentityResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_engine_v1_identity, 0);

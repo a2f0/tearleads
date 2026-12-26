@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, expect, jest, mock, spyOn, test } from "bun:test";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   createMockEngineClient,
@@ -17,6 +17,7 @@ const spies: Array<{ mockRestore: () => void }> = [];
 
 afterEach(() => {
   cleanup();
+  jest.useRealTimers();
   for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
@@ -192,6 +193,7 @@ test("hasPendingEngineSyncWork ignores foreground-only requests like syncDataUsa
 });
 
 test("completing a foreground data-usage request does not self-trigger another refresh", async () => {
+  jest.useFakeTimers();
   const mockEngine = createMockEngineClient({
     initialSyncStatus: createReadyEngineSyncStatus(),
   });
@@ -223,7 +225,7 @@ test("completing a foreground data-usage request does not self-trigger another r
 
   // Wait past the 100ms settle quiet window to verify no recursive refresh fires.
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 160));
+    await jest.advanceTimersByTimeAsync(160);
   });
   // Entry paints local data once and reconciles remotely once — no self-loop.
   expect(refreshDataUsage).toHaveBeenCalledTimes(2);
@@ -238,7 +240,7 @@ test("completing a foreground data-usage request does not self-trigger another r
       }),
     );
     mockEngine.emitSyncStatus(createReadyEngineSyncStatus());
-    await new Promise((resolve) => setTimeout(resolve, 160));
+    await jest.advanceTimersByTimeAsync(160);
   });
   expect(refreshDataUsage).toHaveBeenCalledTimes(3);
 });

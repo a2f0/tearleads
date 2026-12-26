@@ -13,6 +13,7 @@ import {
 } from "@tearleads/client-sdk";
 import { readRecordField } from "@tearleads/client-sdk/engine-workflows";
 import type {
+  EngineOpenIdentityKeyPairsInput,
   EngineOrgReadModelResult,
   EngineWasmRemoteWorkflowKind,
 } from "@tearleads/core/engine-wasm";
@@ -20,6 +21,7 @@ import { openNativeMemoryEngine } from "@tearleads/core/native";
 import {
   createIdentitySeedPhrase,
   generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
 } from "@tearleads/crypto";
 import {
   APP_HOST_PROFILES,
@@ -254,6 +256,20 @@ export async function createTestTearleads(options?: {
   return tearleads;
 }
 
+export async function createMockIdentityOpenedResult(
+  keyPairs: EngineOpenIdentityKeyPairsInput,
+): Promise<Extract<EngineClientCommandResult, { kind: "identityOpened" }>> {
+  return {
+    kind: "identityOpened",
+    result: {
+      encapsulationFingerprint: await toFingerprint(
+        keyPairs.encapsulationPublicKey,
+      ),
+      signingFingerprint: await toFingerprint(keyPairs.signingPublicKey),
+    },
+  };
+}
+
 export function createWorkflowTransportHarness(options: {
   readonly busyCount?: number | undefined;
   readonly onClose?: (() => void) | undefined;
@@ -361,6 +377,12 @@ export function createWorkflowTransportHarness(options: {
     },
     async execute(command) {
       commands.push(command);
+      if (command.method === "openIdentity") {
+        return createMockIdentityOpenedResult(command.keyPairs);
+      }
+      if (command.method === "closeIdentity") {
+        return { kind: "identityClosed" };
+      }
       if (command.method === "takeRemoteWorkflowResult") {
         const stashed = stashedSecrets.get(command.workflowId);
         if (!stashed || stashed.claimToken !== command.claimToken) {

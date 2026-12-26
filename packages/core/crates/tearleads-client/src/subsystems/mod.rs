@@ -11,8 +11,8 @@ mod document_index_coordinator;
 /// Document attachment held-copy, owed listing read, and removed-slot detach
 /// state machines.
 pub mod documents;
-/// Principal held-head, organization creation, deferred enrollment retry, and
-/// device pairing initiator state machines.
+/// Principal held-head, organization creation, and device pairing initiator
+/// state machines.
 pub mod identity;
 /// Active install user-encryption-keys scope tracking state machine.
 pub mod keyring;

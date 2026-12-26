@@ -75,7 +75,13 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    alias: [{ find: "@", replacement: resolve(import.meta.dirname, "src") }],
+    alias: [
+      { find: "@", replacement: resolve(import.meta.dirname, "src") },
+      {
+        find: /^@tearleads\/core\/wasm$/u,
+        replacement: resolve(import.meta.dirname, "../core/pkg/page/inline.js"),
+      },
+    ],
   },
   server: {
     host: "127.0.0.1",

@@ -4,7 +4,6 @@ import {
 } from "@tearleads/api-client";
 import type {
   EngineRemoteDeviceDescriptorInput,
-  EngineRemoteRootKeysInput,
   EngineRemoteTwoFactorInput,
 } from "@tearleads/core/engine-wasm";
 import type { UserDeviceDescriptor } from "@tearleads/crypto";
@@ -95,21 +94,6 @@ export function rethrowKnownEngineLoginError(error: unknown): void {
 export function translateEngineAuthError(error: unknown): never {
   rethrowKnownEngineLoginError(error);
   throw error;
-}
-
-export function buildRootKeysFromIdentity(
-  identity: Tearleads["identity"],
-): EngineRemoteRootKeysInput | null {
-  const { encapsulationKeyPair, signingKeyPair } = identity;
-  if (!signingKeyPair || !encapsulationKeyPair) {
-    return null;
-  }
-  return {
-    recoveryPublicKeyBase64: bytesToBase64(encapsulationKeyPair.publicKey),
-    recoverySecretKeyBase64: bytesToBase64(encapsulationKeyPair.secretKey),
-    signingPublicKeyBase64: bytesToBase64(signingKeyPair.signingPublicKey),
-    signingSecretKeyBase64: bytesToBase64(signingKeyPair.signingPrivateKey),
-  };
 }
 
 async function isEngineSyncActive(client: EngineClient): Promise<boolean> {

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createIdentitySeedPhrase } from "@tearleads/crypto";
+import {
+  createIdentitySeedPhrase,
+  generateIdentityKeyPairsFromSeedPhrase,
+  toFingerprint,
+} from "@tearleads/crypto";
 import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
@@ -41,7 +45,12 @@ function createSeedTestHarness(
 ) {
   const clients: Array<{
     readonly isClosed: () => boolean;
+    readonly openedIdentities: () => number;
     readonly ops: string[];
+  }> = [];
+  const derivedSecrets: Array<{
+    readonly encapsulationSecretKey: Uint8Array;
+    readonly signingPrivateKey: Uint8Array;
   }> = [];
   const controller = new AbortController();
   const host = createEngineBrowserSeedAccounts({
@@ -71,7 +80,14 @@ function createSeedTestHarness(
         onWorkflow(_kind, op, input) {
           ops.push(`auth:${op}`);
           // Each run would leave a device on the account otherwise.
-          if (op === "login") expect(input).toMatchObject({ signInOnly: true });
+          if (op === "login") {
+            expect(input).toMatchObject({ signInOnly: true });
+            expect(input).not.toHaveProperty("rootKeys");
+          }
+          if (op === "register") {
+            expect(input).toHaveProperty("rootSigningKeyFingerprint");
+            expect(input).not.toHaveProperty("rootKeys");
+          }
           const res = onAuthOp(op);
           return res.ok
             ? {
@@ -89,19 +105,41 @@ function createSeedTestHarness(
               };
         },
       });
-      clients.push({ isClosed: () => closed, ops });
+      clients.push({
+        isClosed: () => closed,
+        ops,
+        openedIdentities: () =>
+          harness.commands.filter((c) => c.method === "openIdentity").length,
+      });
       return harness.client;
+    },
+    deriveIdentityKeys: async (seedPhrase) => {
+      const pairs = generateIdentityKeyPairsFromSeedPhrase(seedPhrase);
+      derivedSecrets.push({
+        encapsulationSecretKey: pairs.encapsulationKeyPair.secretKey,
+        signingPrivateKey: pairs.signingKeyPair.signingPrivateKey,
+      });
+      return {
+        ...pairs,
+        signingFingerprint: await toFingerprint(
+          pairs.signingKeyPair.signingPublicKey,
+        ),
+      };
     },
     detectDeviceDescriptor: async () => ({ os: "macOS", platform: "web" }),
     identityLinkUrl: "https://app.example.test/identity",
     signal: options?.signal ?? controller.signal,
   });
-  return { clients, host };
+  return { clients, derivedSecrets, host };
+}
+
+function expectAllZero(bytes: Uint8Array): void {
+  expect(bytes.every((byte) => byte === 0)).toBe(true);
 }
 
 describe("createEngineBrowserSeedAccounts", () => {
   test("registerAccount returns created=false for an existing account and logs out + closes engine", async () => {
-    const { clients, host } = createSeedTestHarness((op) =>
+    const { clients, derivedSecrets, host } = createSeedTestHarness((op) =>
       op === "login"
         ? makeLoginOk("user-existing", "org-existing", "root-existing", "tok-1")
         : { data: {}, ok: true },
@@ -113,6 +151,12 @@ describe("createEngineBrowserSeedAccounts", () => {
       userId: "user-existing",
     });
     expect(clients).toHaveLength(1);
+    expect(clients[0]?.openedIdentities()).toBe(1);
+    expect(derivedSecrets).toHaveLength(1);
+    const [firstSecrets] = derivedSecrets;
+    if (!firstSecrets) throw new Error("expected derived seed secrets");
+    expectAllZero(firstSecrets.signingPrivateKey);
+    expectAllZero(firstSecrets.encapsulationSecretKey);
     expect(clients[0]?.ops).toEqual([
       "migrateSchema",
       "syncStart",
@@ -224,7 +268,7 @@ describe("createEngineBrowserSeedAccounts", () => {
 
   test("registerAccount logs out and closes the ephemeral engine if signal aborts right after login", async () => {
     const controller = new AbortController();
-    const { clients, host } = createSeedTestHarness(
+    const { clients, derivedSecrets, host } = createSeedTestHarness(
       (op) => {
         if (op === "login") {
           controller.abort();
@@ -241,5 +285,10 @@ describe("createEngineBrowserSeedAccounts", () => {
     expect(clients).toHaveLength(1);
     expect(clients[0]?.ops).toContain("auth:logout");
     expect(clients[0]?.isClosed()).toBe(true);
+    expect(derivedSecrets).toHaveLength(1);
+    const [abortedSecrets] = derivedSecrets;
+    if (!abortedSecrets) throw new Error("expected derived seed secrets");
+    expectAllZero(abortedSecrets.signingPrivateKey);
+    expectAllZero(abortedSecrets.encapsulationSecretKey);
   });
 });

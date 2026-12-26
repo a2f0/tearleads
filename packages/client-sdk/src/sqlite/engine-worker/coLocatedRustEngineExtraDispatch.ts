@@ -325,6 +325,8 @@ export function dispatchExtraEngineCommand(
     case "getPolicyJournalStatus":
     case "abandonPolicyJournal":
     case "discardUnreadablePolicyJournal":
+    case "openIdentity":
+    case "closeIdentity":
     case "remoteContainerMutation":
     case "remoteAuthWorkflow":
     case "remoteOrgWorkflow":

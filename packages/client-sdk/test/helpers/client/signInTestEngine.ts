@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   generateKemSeedAndKeyPair,
   generateSigningKeyPair,
@@ -91,7 +92,11 @@ export function createSignInTestEngine(
     lifecycle,
   });
   const finish = (
-    operation: "login" | "logout" | "recoverWithSeedPhrase",
+    operation:
+      | "finishDevicePairing"
+      | "login"
+      | "logout"
+      | "recoverWithSeedPhrase",
     result:
       | (WorkflowError & { readonly ok: false })
       | { readonly data: Readonly<Record<string, unknown>>; readonly ok: true },
@@ -162,10 +167,35 @@ export function createSignInTestEngine(
             ok: true,
           });
         }
+        if (input.operation === "finishDevicePairing") {
+          lifecycle = "active";
+          return finish("finishDevicePairing", {
+            data: {
+              deviceId: "device-paired",
+              token: "tok-paired",
+              userId: SIGN_IN_USER_ID,
+            },
+            ok: true,
+          });
+        }
         throw new Error(`unexpected operation: ${input.operation}`);
       }
       await options.onCommand?.(command.method);
       switch (command.method) {
+        case "openIdentity":
+          return {
+            kind: "identityOpened" as const,
+            result: {
+              encapsulationFingerprint: createHash("sha256")
+                .update(command.keyPairs.encapsulationPublicKey)
+                .digest("hex"),
+              signingFingerprint: createHash("sha256")
+                .update(command.keyPairs.signingPublicKey)
+                .digest("hex"),
+            },
+          };
+        case "closeIdentity":
+          return { kind: "identityClosed" as const };
         case "getBoundUserId":
           return { kind: "boundUserId" as const, userId: null };
         case "syncLogout":

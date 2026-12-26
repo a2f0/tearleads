@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import {
   type ContainerContentsStore,
   createDomainScope,
@@ -315,38 +315,46 @@ test.each(["unmount", "disable"] as const)(
 );
 
 test("busy SQLite refusals retry without entering error or logging diagnostics", async () => {
+  jest.useFakeTimers();
   const errors: unknown[] = [];
   const observedStatuses: string[] = [];
   let attempts = 0;
   // Exceed one in-place retryWhileDatabaseBusy burst so the controller's own
   // timer-driven busy pause is exercised too.
   const failuresBeforeSuccess = DATABASE_BUSY_RUN_LIMIT + 1;
-  const view = renderController(
-    async () => {
-      attempts += 1;
-      if (attempts <= failuresBeforeSuccess) {
-        throw new Error("Failed query", {
-          cause: new Error(DATABASE_TRANSACTION_BUSY_MESSAGE),
-        });
-      }
-      return "complete" as const;
-    },
-    { bootstrapInput: bootstrapInput("busy-target"), enabled: true },
-    { errors },
-  );
+  let view: ReturnType<typeof renderController> | null = null;
   try {
-    await waitFor(
-      () => {
-        observedStatuses.push(view.result.current.status);
-        expect(view.result.current.status).toBe("ready");
+    view = renderController(
+      async () => {
+        attempts += 1;
+        if (attempts <= failuresBeforeSuccess) {
+          throw new Error("Failed query", {
+            cause: new Error(DATABASE_TRANSACTION_BUSY_MESSAGE),
+          });
+        }
+        return "complete" as const;
       },
-      { timeout: 4_000 },
+      { bootstrapInput: bootstrapInput("busy-target"), enabled: true },
+      { errors },
     );
+    observedStatuses.push(view.result.current.status);
+    for (
+      let step = 0;
+      step < 30 && view.result.current.status !== "ready";
+      step++
+    ) {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(100);
+      });
+      observedStatuses.push(view.result.current.status);
+    }
+    expect(view.result.current.status).toBe("ready");
     expect(attempts).toBe(failuresBeforeSuccess + 1);
     expect(observedStatuses).not.toContain("error");
     expect(view.result.current.error).toBeNull();
     expect(errors).toEqual([]);
   } finally {
-    view.unmount();
+    view?.unmount();
+    jest.useRealTimers();
   }
 });

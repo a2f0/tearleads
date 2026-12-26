@@ -1,10 +1,12 @@
 # Page WASM callers
 
-The browser page loads `tearleads_wasm_bg.wasm` although the engine worker runs
-its own engine. This page lists every function that production page code still
-uses to reach that file, with the main callers of each, and proposes an order
-for removing them. It is the audit for step 5.1 of
-[#4060](https://github.com/a2f0/tearleads/issues/4060) and slice B3 of
+The browser page originally loaded full `tearleads_wasm_bg.wasm` although the
+engine worker runs its own engine; slice B6c switched the shipped web,
+Capacitor, and Electrobun renderers to the slim `page-only` WASM
+(`pkg/page/tearleads_page_wasm_bg.wasm`). This page lists every function that
+production page code still uses to reach the page WASM, with the main callers
+of each, and proposes an order for removing them. It is the audit for step 5.1
+of [#4060](https://github.com/a2f0/tearleads/issues/4060) and slice B3 of
 [#4105](https://github.com/a2f0/tearleads/issues/4105).
 
 Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
@@ -18,35 +20,46 @@ Line numbers are from `cdba601a7`. Re-check them before acting on any of it.
   [`rustViewModels.ts`](../../../packages/app-domain/src/utils/rustViewModels.ts).
 - The page compiles the file while its modules load, before the first render.
   The host profile asks for it.
-- Most callers are small UI helpers that need a synchronous answer, so they
-  cannot become worker calls as they are. The main exception is code for
-  identities that hold root keys. It mostly runs before a database is open, and
-  the worker cannot answer it today.
-- Removing the file depends on Phase 4 and on an engine change that B6 may not
-  make. See [what must go first](#before-the-page-can-drop-the-file).
+- Most remaining callers are small UI helpers that need a synchronous answer,
+  so they cannot become worker calls as they are. Root-key unlock and
+  derivation now run in `EngineIdentityService` on the engine side, leaving
+  only the synchronous seed-phrase syntax check on the page.
+- Dropping the page WASM altogether still depends on Phase 4 and on replacing
+  or moving the remaining UI helpers. See
+  [what must go first](#before-the-page-can-drop-the-file).
 
 ## How the page loads the file
 
 - In the production web app, `@tearleads/core/wasm` resolves to a module that
-  downloads the WASM as a [file of its
-  own](../../../packages/app-web/README.md#the-page-core) and compiles it before
-  any of the app's modules run. Slice B8 of #4105 added this after the audit.
-- Everywhere else it resolves to `pkg/inline.js`, which
-  [`emitInlineWasm.ts`](../../../packages/core/scripts/emitInlineWasm.ts) writes
-  with the WASM inside it as base64. Nothing is fetched. The module is compiled
-  synchronously on the first call, not on import.
-- At the audited commit the WASM was 1,526,178 B, or 559,552 B with gzip, and
-  `inline.js` was 2,036,836 B, or 746,644 B with gzip.
+  downloads the slim `page-only` WASM (`pkg/page/tearleads_page_wasm_bg.wasm`)
+  as a [file of its own](../../../packages/app-web/README.md#the-page-core) and
+  compiles it before any of the app's modules run. Slice B8 of #4105 split out
+  the asset and slice B6c switched it to the `page-only` build.
+- Capacitor ([`vite.config.ts`](../../../packages/app-capacitor/vite.config.ts))
+  and Electrobun
+  ([`rendererEnvironment.ts`](../../../packages/app-electrobun/src/rendererEnvironment.ts))
+  alias `@tearleads/core/wasm` to `@tearleads/core/page-wasm`
+  (`pkg/page/inline.js`), which
+  [`emitInlineWasm.ts`](../../../packages/core/scripts/emitInlineWasm.ts)
+  writes with the slim `page-only` WASM inside it as base64. Everywhere else
+  (Node, Bun, tests, and the published `@tearleads/client-sdk` npm package) it
+  resolves to full `pkg/inline.js`, and [`packages/api`](../../../packages/api/)
+  imports full `pkg/tearleads_wasm_bg.wasm` statically. Nothing is fetched for
+  `inline.js`; the module is compiled synchronously on the first call, not on
+  import.
+- At the audited commit the full WASM was 1,526,178 B (559,552 B gzip) and
+  `inline.js` was 2,036,836 B (746,644 B gzip). After slice B6c, the shipped
+  `page-only` WASM is 361,847 B (141,542 B gzip, ≤ 155,000 B budget) compared
+  with 1,375,098 B (464,601 B gzip) for the full core WASM (-69.5% gzip).
 - The worker does not load it. Nor do `website`, `ui` or `windowing`. The
-  Capacitor and Electrobun renderers do, although their engine is native.
-- `import type` adds nothing to the page. Any other import from
-  `@tearleads/crypto` can keep the whole file: the package has one entry, which
-  creates all ten clients with calls at module level, and neither it nor
-  `@tearleads/core` sets `sideEffects: false`. Of the 60 page files that import
-  it at run time (in `app`, `client-sdk`, `app-domain` and `api-client`), 22 use
-  only exports that never reach the WASM, such as `toFingerprint`, `bytesToHex`
-  and `KeyingVerificationError`. Whether the bundler would drop the clients for
-  those alone was not measured.
+  Capacitor and Electrobun renderers load only the slim `page-only` build while
+  their engine is native.
+- `import type` adds nothing to the page. Slice B6c split pure constants and
+  helpers out of WASM-importing modules in `@tearleads/crypto` and marked
+  `@tearleads/crypto`, `@tearleads/core`, `@tearleads/api-client`,
+  `@tearleads/app-domain`, and `@tearleads/client-sdk` with `sideEffects` so
+  bundlers drop unused WASM clients when a module uses only plain helpers such
+  as `toFingerprint`, `bytesToHex`, and `KeyingVerificationError`.
 
 ## Callers
 
@@ -55,10 +68,10 @@ engine RPC that already does the job.
 
 ### Unlock only
 
-These handle identity keys before the database opens, while no database exists
-yet, or while one identity replaces another. Between them they use
-`identityClient`, `pqcClient` and `envelopeClient`; the seed phrase functions
-use only `identityClient`.
+Before B7 moved identity generation, seed-phrase derivation, and key-package
+checks into `EngineIdentityService`, these unlock paths used `identityClient`,
+`pqcClient`, and `envelopeClient` on the page. Only the synchronous seed-phrase
+syntax check (`identityClient`) remains on the page.
 
 Key packages no longer need the WASM. The engine checks one that comes from
 outside, and every package before it is saved to the local identity registry
@@ -71,11 +84,12 @@ would take 38 ms or more in place of 7 ms.
 | Caller | Reached from | Sync | RPC |
 | --- | --- | --- | --- |
 | Seed phrase check | `useDevicePairingAndRecoveryActions.ts:354`, [`recoveryKeyScanPhrase.ts:7`](../../../packages/app/src/identity/recoveryKeyScanPhrase.ts) | scan only | partly: `RemoteAuthWorkflow`, recover with a seed phrase |
-| Seed account key pairs (manual seeding) | [`engineSeedAccounts.ts:57`](../../../packages/app/src/providers/seed/engineSeedAccounts.ts) | no | none |
 
-`EngineIdentityService` now answers identity creation, phrase derivation, and
-key-package checks without an open database, leaving only the synchronous phrase
-syntax check during QR/form input and manual dev/demo seeding on the page.
+`EngineIdentityService` now answers identity creation, phrase derivation
+(including manual dev/demo seeding in
+[`engineSeedAccounts.ts`](../../../packages/app/src/providers/seed/engineSeedAccounts.ts)),
+and key-package checks without an open database, leaving only the synchronous
+phrase syntax check during QR/form input on the page.
 
 ### Can move to the worker
 
@@ -83,13 +97,17 @@ These run after the database opens and can wait for an answer.
 
 | Caller | Reached from | RPC |
 | --- | --- | --- |
-| Two-factor setup and enable signatures | [`useTwoFactorPanel.ts:93` and `:119`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts), only when there is no engine client | `RemoteAuthWorkflow`, two-factor setup and enable; the panel already prefers it |
-| Security incident id | [`securityIncidents/index.ts:118`](../../../packages/client-sdk/src/client/securityIncidents/index.ts), from a failed check while document info loads | `RecordSecurityIncident` |
 | Backup file header | [`BackupRestoreController.ts:261`](../../../packages/app/src/mini-apps/backup-restore/BackupRestoreController.ts) | `InspectBackup`, but it takes the whole archive; the page wants one flag from the header |
 | Seeding digests and ids (demo and development) | [`engineSeedRunner.ts:116` and `:319`](../../../packages/app/src/providers/seed/engineSeedRunner.ts) | none; SHA-256 and HMAC only |
 
-The last three need only a hash or a few header bytes. WebCrypto, which the page
-already uses for `toFingerprint`, covers the hashes without an RPC.
+Two-factor setup and enable in
+[`useTwoFactorPanel.ts`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts)
+now require `EngineClient` (failing closed when the local engine is offline
+instead of falling back to page-WASM `PqcService/MlDsa87Sign`), and security
+incident ids in
+[`securityIncidents/index.ts`](../../../packages/client-sdk/src/client/securityIncidents/index.ts)
+now use WebCrypto (`toFingerprint`). The two rows above need only a hash or a
+few header bytes. WebCrypto covers the hashes without an RPC.
 
 ### Small UI helpers
 
@@ -129,23 +147,16 @@ sync refusal class, but never with a refusal code or an error. Only
 
 A symbol-level search of every `packages/*/src`, then a text search of
 `packages` and `scripts`, found page code with no production caller. Slice B6b
-removed most of it: sign-in, the principal policy readers and manifest citations
-in the API client, the sync refusal helpers in the SDK, and the contact
-projection and seed helpers in the app domain. These are left:
+removed sign-in, the principal policy readers and manifest citations in the API
+client, the sync refusal helpers in the SDK, and the contact projection and seed
+helpers in the app domain. Slice B6c (`#4441`, `#4443`) then removed
+`getProjectionPolicyHistoryPages`, `buildInitialGroupPolicyRequest`,
+`projectStoredDocumentState`, `extractStoredDocumentSearchProjection`,
+`extractStoredDocumentCalendarProjection`, and the per-definition `project`,
+`extractSearchText`, and `extractCalendarItems` callbacks. Only this remains:
 
-- Document projectors: `extractStoredDocumentSearchProjection`,
-  `extractStoredDocumentCalendarProjection` and `projectStoredDocumentState` in
-  [`documentKindRegistry.ts`](../../../packages/client-sdk/src/data/documents/documentKindRegistry.ts),
-  and with them every definition's `project`, `extractSearchText` and
-  `extractCalendarItems`. The page reads only labels, titles and whether a kind
-  has a calendar. The definition type is public.
-- API client: `getProjectionPolicyHistoryPages`, which only the API's tests call.
 - SDK: `IdentityService.generate` and `importSeedPhrase`, which the
-  [initialization guide](../client-sdk/sdk-initialization.md) documents, and
-  `buildInitialGroupPolicyRequest`.
-
-`projectStoredDocumentState` and `buildInitialGroupPolicyRequest` are public SDK
-exports, so removing them changes the [public API](../client-sdk/public-api.md).
+  [initialization guide](../client-sdk/sdk-initialization.md) documents.
 
 ## Not page callers
 
@@ -191,56 +202,56 @@ engine also uses. Deleting the Rust copies would be Team A's work.
    byte for byte what Rust accepts.
 6. **Slots and hashes.** Compute each organization's slots once with WebCrypto
    and keep them in a provider, since renders need them at once. Use WebCrypto
-   for seeding, incident ids and the identity link too. Signed policy members
-   use the link's fingerprint as well, so its framing must match the vector in
+   for seeding and the identity link too (security incident ids already use
+   WebCrypto). Signed policy members use the link's fingerprint as well, so its
+   framing must match the vector in
    [`identity.rs`](../../../packages/core/crates/tearleads-core/src/handlers/identity.rs).
    Blocked only by the callers becoming asynchronous where they are not.
-7. **Two-factor fallback.** Let the panel use only the engine client, and delete
-   the signing in the SDK's
-   [`twoFactor/index.ts`](../../../packages/client-sdk/src/client/twoFactor/index.ts),
-   which no other production code calls. That changes the exported `TwoFactor`
-   type, so it changes the [public API](../client-sdk/public-api.md). Scenarios
-   in `bob-and-alice` and `chaos-monkey` call `beginSetup` and `enable` too and
-   have to keep working. Safe once the step has shown that the panel never needs
-   to work without an engine client.
-8. **Unlock paths for root-key identities.** Blocked. They need an engine RPC
-   that derives and checks identity keys and, for all but the exports, a worker
-   that answers it before a database is open. The RPC changes the engine's WASM
-   file, so they wait for B7 or for Team A. They should not be ported to
-   TypeScript: they handle private keys.
+7. **Two-factor fallback.** [`useTwoFactorPanel.ts`](../../../packages/app/src/mini-apps/identity-manager/two-factor/useTwoFactorPanel.ts)
+   is now engine-only (failing explicitly when no `EngineClient` is open), so
+   no production page code calls `PqcService/MlDsa87Sign`. Deleting the legacy
+   signing in the SDK's
+   [`twoFactor/index.ts`](../../../packages/client-sdk/src/client/twoFactor/index.ts)
+   remains follow-up work once `bob-and-alice` and `chaos-monkey` scenarios
+   stop calling `beginSetup` and `enable` directly (which changes the exported
+   `TwoFactor` type in the [public API](../client-sdk/public-api.md)).
+8. **Unlock paths for root-key identities.** Done in B7 (`EngineIdentityService`)
+   and slice B6c (`engineSeedAccounts.ts`). Identity creation, seed-phrase
+   derivation, and key-package checks run on the engine before a database opens;
+   only the synchronous seed-phrase word check remains on the page.
 
 ## Before the page can drop the file
 
-Steps 1 to 7 make the page start faster but save no download: the file stays
-whole until its last importer is gone. All of these must be true first:
+Steps 1 to 6 make the page start faster and reduce helper surface, while the
+slim `page-only` WASM stays until its last importer is gone. All of these must
+be true first:
 
-- Steps 1 to 8 are done, including the unlock paths. This depends on an engine
-  change, so on B7.
+- Steps 1 to 6 are done, plus removing the remaining seed-phrase syntax check.
 - Phase 4 has moved the `engine-workflows` callers above.
-- The unused paths above are deleted, because they still import the clients.
-- The 22 files that need only plain helpers stop pulling in the clients, through
-  a separate entry in `@tearleads/crypto` or `sideEffects: false`.
-- The Capacitor and Electrobun renderers have the same unlock RPC from their
-  native engine.
+- The remaining unused paths (`IdentityService.generate` / `importSeedPhrase`)
+  stay tree-shaken out of page bundles (done via `sideEffects` in slice B6c).
 
 The WASM itself stays for [`packages/api`](../../../packages/api/), Node and Bun.
 
 ## A file with only the helpers
 
-The UI helpers stay in Rust, so after Phase 4 the page can load a smaller build
-that answers only their calls. A scratch build measured it. It changed
-[`tearleads-proto/build.rs`](../../../packages/core/crates/tearleads-proto/build.rs)
-to leave every stateless RPC that is not on a list out of the generated
-dispatcher, and the linker then dropped the code behind those RPCs.
+The UI helpers stay in Rust, and slice B6c shipped a slim `page-only` build of
+`tearleads-wasm` (`pkg/page/tearleads_page_wasm_bg.wasm` and
+`pkg/page/inline.js`) alongside the full `pkg/tearleads_wasm_bg.wasm` build.
+Rather than altering `tearleads-proto/build.rs`, `tearleads-core`,
+`tearleads-client`, `tearleads-viewmodels`, and `tearleads-ffi` expose static
+`dispatch_page_request` routers that reference only the browser/renderer helper
+handlers, so LTO and `wasm-opt -Oz` drop PQC, envelope, keying verification,
+transparency, and stateful ViewModel sessions.
 
-| Build | WASM with gzip |
-| --- | --- |
-| All RPCs | 525,517 B |
-| Helpers and unlock | 194,712 B |
-| Helpers only | 148,391 B |
+| Build | Raw bytes | WASM with gzip | Budget |
+| --- | --- | --- | --- |
+| Full core (`tearleads_wasm_bg.wasm`) | 1,375,098 B | 464,601 B | 540,000 B |
+| Slim page helpers (`page/tearleads_page_wasm_bg.wasm`) | 361,847 B | 141,542 B | 155,000 B |
 
-These RPCs are on the list for the helpers:
+These RPCs are routed by `page-only`:
 
+- `CoreService`: `Ping`.
 - `SliceViewModelService` and `DocumentProjectorService`: all.
 - `RuntimeViewModelService`: `ResolveAppHostProfile`,
   `TransitionDeviceResetGate`, `TransitionRootBootstrap`,
@@ -248,17 +259,19 @@ These RPCs are on the list for the helpers:
   `TransitionSystemBootstrap`, `TransitionAppRuntime`.
 - `ClientPersistenceService`: `ClassifyDatabaseErrorChain`.
 - `ClientBackupService`: `ParseBackupFileHeader`.
-- `HashService`: `Sha256`, `HmacSha256`.
-- `CanonicalService`: `KeyingDomainFrame`, `KeyingDomainHash`,
-  `CanonicalizeJson`.
+- `ClientSyncService`: `ClassifySyncRefusal`.
+- `HashService`: `Sha256`, `Sha256StreamUpdate`, `Sha256StreamFinalize`,
+  `HmacSha256`.
+- `CanonicalService`: `CanonicalizeJson`, `KeyingDomainFrame`,
+  `KeyingDomainHash`, `ParseArtifactSigner`, `DeviceSignerName`.
+- `IdentityService`: `NormalizeSeedPhrase`, `ValidateSeedPhrase`,
+  `UserIdentityBundleFingerprint`.
 - `UserDeviceStateService`: `ParseDevicePairingToken`,
-  `FormatDevicePairingToken`, `NormalizeUserDeviceState`.
+  `FormatDevicePairingToken`.
 
-The [unlock paths](#unlock-only) need these as well, until a worker can answer
-them:
-
-- `IdentityService`: all.
-- `PqcService`: `MlDsa87Keygen`, `MlDsa87Sign`, `MlDsa87Verify`,
-  `MlKem1024Keygen`, `MlKem1024ValidatePublicKey`.
-- `EnvelopeService`: `WrapDek`, `UnwrapDek`, `WrapContentKey`,
-  `UnwrapContentKey`.
+`PqcService`, `EnvelopeService`, `ContainerKeyingService`,
+`DocumentKeyingService`, `PrincipalKeyingService`, `TransparencyService`,
+`IdentityService/DeriveIdentityKeyPairs`, `IdentityService/CreateSeedPhrase`,
+`ClientEngineService`, `ClientStorageSessionService`,
+`ClientSubsystemsService`, and `ViewModelService` are excluded and return
+`UNIMPLEMENTED` in the slim page build.

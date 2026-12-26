@@ -5,6 +5,10 @@ import { expectNoSecurityIncidents } from "../harness/expectations";
 import type { ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
 import { type Folder, type SharedDocument, World } from "../harness/world";
+import {
+  createFoldersBatch,
+  linkDocumentToFoldersBatch,
+} from "../harness/worldHelpers";
 import { committedLinks } from "./createRetryAfterPeerChange.testUtils";
 import {
   createTrashWorld,
@@ -52,10 +56,12 @@ async function setUpLinked(count: number, survives: boolean) {
   world = await World.create();
   const setup = await createTrashWorld(world);
   const { alice, home, trash } = setup;
-  const folders: Folder[] = [];
-  for (let n = 0; n < count; n += 1) {
-    folders.push(await world.createFolder(alice, trash, `Folder ${n}`));
-  }
+  const folders = await createFoldersBatch(
+    world,
+    alice,
+    trash,
+    Array.from({ length: count }, (_, n) => `Folder ${n}`),
+  );
   folders.sort((a, b) => (a.id < b.id ? -1 : 1));
   const first = folders[survives ? 0 : 1];
   if (!first) throw new Error("Expected a first folder");
@@ -64,9 +70,7 @@ async function setUpLinked(count: number, survives: boolean) {
   const release = withholdMoves(phone);
   const others = folders.filter((folder) => folder !== first);
   const added = survives ? [...others, home] : others;
-  for (const folder of added) {
-    await world.linkDocument(alice, document, folder);
-  }
+  await linkDocumentToFoldersBatch(world, alice, document, added);
   // The API takes at most 64, and linking alone does not tell.
   expect(await committedLinks(setup.laptop, document)).toEqual(
     [first, ...added].map(({ id }) => id).sort(),
@@ -116,26 +120,9 @@ async function expectLeftIn(
   expectNoSecurityIncidents(world);
 }
 
-const REFUSALS = {
-  "a changed document": [409, { error: "Changed" }],
-  "a folder that is gone": [
-    404,
-    { code: "container_not_found", error: "Not found" },
-  ],
-  "a forbidden one": [403, { error: "Forbidden" }],
-} as const;
-
-for (const [name, [status, answer]] of Object.entries(REFUSALS)) {
-  test(`a folder that a document was taken out of goes although the next unlink meets ${name}`, async () => {
-    const setup = await setUpLinked(2, true);
-    let unlinks = 0;
-    setup.phone.transport.overrideResponses(isUnlink, () =>
-      unlinks++ === 0 ? null : Response.json(answer, { status }),
-    );
-    await expectLeftIn(setup.others[0], setup);
-  }, 240_000);
-}
-
+// Synthetic second-unlink refusals (409, 404 container_not_found, 403) and
+// purge 409 are covered in Rust (`tests_remote_purge_unlinks.rs`); keep one
+// real-API partial-deletion smoke check here.
 test("a folder that a document was taken out of goes although its purge is refused", async () => {
   const setup = await setUpLinked(2, false);
   setup.phone.transport.overrideResponses(isPurge, () =>
