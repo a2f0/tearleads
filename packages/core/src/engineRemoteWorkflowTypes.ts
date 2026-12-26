@@ -117,11 +117,17 @@ export type EngineRemoteAuthWorkflowInput = {
       /** Without it, the engine looks the account up by the root key. */
       readonly userId?: string;
       /**
-       * Names the open identity's root signing key. When the active engine
-       * holds root keys via `openIdentity`, the engine verifies this matches
-       * and decides by the stored device whether the root key may be used.
+       * Names the open identity's root signing key. When `useOpenRootIdentity`
+       * is true, the engine verifies this matches the open root identity held
+       * via `openIdentity` and decides by the stored device whether the root
+       * key may be used.
        */
       readonly rootSigningKeyFingerprint?: string;
+      /**
+       * When true, requires an open root identity matching
+       * `rootSigningKeyFingerprint` (failing closed if none is installed).
+       */
+      readonly useOpenRootIdentity?: boolean;
       /** A person asked to use this install with the account. */
       readonly addDevice?: boolean;
       /** The root key opens a session, and this install does not join the devices. */

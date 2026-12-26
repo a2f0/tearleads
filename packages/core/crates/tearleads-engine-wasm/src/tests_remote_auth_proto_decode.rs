@@ -120,6 +120,7 @@ fn typed_decoder_preserves_security_bearing_login_fields() {
         &req_with(RemoteAuthWorkflowOperation::Login, |r| {
             r.user_id = Some("u-explicit".to_owned());
             r.root_signing_key_fingerprint = Some(open.signing_fingerprint().to_owned());
+            r.use_open_root_identity = true;
             r.descriptor = Some(RemoteDeviceDescriptor {
                 platform: RemoteDevicePlatform::Desktop.into(),
                 os: Some("macOS 15".to_owned()),
@@ -456,6 +457,12 @@ fn typed_decoder_rejects_missing_actors_root_keys_login_keys_and_unspecified_enu
             r.root_signing_key_fingerprint =
                 Some(sample_open_root_identity().signing_fingerprint().to_owned());
             r.accepted_legal_terms_version = Some("2026-01".to_owned());
+        }),
+        // Missing open root identity when login requests it
+        req_with(RemoteAuthWorkflowOperation::Login, |r| {
+            r.root_signing_key_fingerprint =
+                Some(sample_open_root_identity().signing_fingerprint().to_owned());
+            r.use_open_root_identity = true;
         }),
         // two_factor_method = 0 on disable and regenerate
         req_with(RemoteAuthWorkflowOperation::TwoFactorDisable, |r| {

@@ -119,6 +119,7 @@ function applyLoginFields(req: AuthReqInit, input: AuthOp<"login">): void {
   ]);
   req.addDevice = input.addDevice === true;
   req.signInOnly = input.signInOnly === true;
+  req.useOpenRootIdentity = input.useOpenRootIdentity === true;
   if (input.deviceDescriptor !== undefined) {
     req.descriptor = encodeRemoteDeviceDescriptor(input.deviceDescriptor);
   }

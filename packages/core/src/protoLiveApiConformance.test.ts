@@ -170,6 +170,7 @@ describe("TypeScript Protobuf client live-API conformance (NativeEngineHost)", (
               operation: RemoteAuthWorkflowOperation.LOGIN,
               rootSigningKeyFingerprint: opened.signingFingerprint,
               signInOnly: true,
+              useOpenRootIdentity: true,
               userId: alice.userId,
             }).status,
           ),

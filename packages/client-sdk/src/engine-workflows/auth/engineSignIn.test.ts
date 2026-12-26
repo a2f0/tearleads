@@ -60,6 +60,7 @@ describe("what the engine gets for a sign-in", () => {
         installSession: true,
         operation: "login",
         rootSigningKeyFingerprint: tearleads.identity.signingFingerprint ?? "",
+        useOpenRootIdentity: true,
       },
     ]);
   });
@@ -78,6 +79,7 @@ describe("what the engine gets for a sign-in", () => {
         addDevice: false,
         rootSigningKeyFingerprint: tearleads.identity.signingFingerprint ?? "",
         twoFactorDeviceToken: "trusted",
+        useOpenRootIdentity: true,
         userId: SIGN_IN_USER_ID,
       },
     ]);

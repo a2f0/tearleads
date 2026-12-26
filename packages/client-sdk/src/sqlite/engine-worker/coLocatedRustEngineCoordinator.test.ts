@@ -303,10 +303,14 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       openOptions,
       tabId: "sec-leader",
     });
+    let followerRestarts = 0;
     const tabB = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (n) => hub.create(n),
       createWorker: makeWorker,
       locks,
+      onEngineRestart: () => {
+        followerRestarts += 1;
+      },
       onInvalidateSlices: (s) => followerSlices.push([...s]),
       onPaymentRequired: (id) => blocked.push(`follower:${id}`),
       onSyncStatus: (st) => followerStatuses.push(st.lifecycle),
@@ -393,6 +397,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       await tabA.deleteDatabase();
       expect(tabA.getState().status).toBe("closed");
       await waitUntil(() => tabB.getState().status === "leader");
+      expect(followerRestarts).toBeGreaterThanOrEqual(1);
       const afterDel = await tabB.execute({
         method: "readBlob",
         storageKey: "ephemeral-blob",

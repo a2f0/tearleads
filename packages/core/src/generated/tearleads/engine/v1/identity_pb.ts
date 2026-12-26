@@ -308,9 +308,9 @@ export const IdentityCheckStatusSchema: GenEnum<IdentityCheckStatus> = /*@__PURE
 /**
  * Identity key work in the engine. The first three calls run without an open
  * database, session, or network request; `OpenIdentity` and `CloseIdentity`
- * manage the root key pairs held in memory by an open engine instance so auth,
- * device, two-factor, sync, and organization calls name the open identity by
- * fingerprint instead of carrying root secret keys across the worker boundary.
+ * manage the root key pairs held in memory by an open engine instance so
+ * `login` and `register` name the open identity by fingerprint instead of
+ * carrying root secret keys across the worker boundary.
  *
  * @generated from service tearleads.engine.v1.EngineIdentityService
  */

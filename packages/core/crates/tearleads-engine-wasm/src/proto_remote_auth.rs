@@ -85,16 +85,21 @@ fn decode_login(
         req.root_signing_key_fingerprint.as_deref(),
         "rootSigningKeyFingerprint",
     )?;
-    let (root_keys, root_fingerprint) = match (open_root_identity, requested_fp) {
-        (Some(open), Some(fp)) => {
-            if open.signing_fingerprint() != fp {
-                return Err(EngineProtoError::invalid_argument(
-                    "open root identity does not match 'rootSigningKeyFingerprint'",
-                ));
-            }
-            (Some(open.keys().clone()), Some(fp))
+    let (root_keys, root_fingerprint) = if req.use_open_root_identity {
+        let fp = requested_fp.ok_or_else(|| {
+            EngineProtoError::invalid_argument("missing non-empty 'rootSigningKeyFingerprint'")
+        })?;
+        let open = open_root_identity.ok_or_else(|| {
+            EngineProtoError::invalid_argument("open root identity is required for 'login'")
+        })?;
+        if open.signing_fingerprint() != fp {
+            return Err(EngineProtoError::invalid_argument(
+                "open root identity does not match 'rootSigningKeyFingerprint'",
+            ));
         }
-        (_, fp) => (None, fp),
+        (Some(open.keys().clone()), Some(fp))
+    } else {
+        (None, requested_fp)
     };
     let (two_factor, two_factor_device_token, install_session) = decode_two_factor_tail(req)?;
     Ok(AuthWorkflowSpec::Login {

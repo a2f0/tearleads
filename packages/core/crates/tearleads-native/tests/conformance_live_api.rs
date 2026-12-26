@@ -164,6 +164,7 @@ fn run_login_and_claim(driver: &mut BlackBoxSyncDriver, alice: &ProvisionedAlice
     login_req.add_device = true;
     login_req.sign_in_only = true;
     login_req.root_signing_key_fingerprint = Some(opened.signing_fingerprint);
+    login_req.use_open_root_identity = true;
     login_req.install_session = Some(true);
     let mut login_start: pb::RemoteAuthWorkflowResponse = driver.engine.call(
         "tearleads.engine.v1.EngineRemoteWorkflowService/RemoteAuthWorkflow",

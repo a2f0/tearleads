@@ -4,7 +4,25 @@ import {
   generateSigningKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
-import type { EngineClient, EngineClientCommand } from "../../engine";
+import {
+  createEngineClient,
+  createWorkerEngineTransport,
+  type EngineClient,
+  type EngineClientCommand,
+} from "../../engine";
+import {
+  LocalBroadcastHub,
+  TestLockManager,
+  waitUntil,
+} from "../../sqlite/engine-worker/coLocatedEngine.testUtils";
+import { createCoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
+import { createInMemoryEngineBlobStore } from "../../sqlite/engine-worker/coLocatedRustEngineWorker";
+import {
+  compileEngineWasm,
+  createSharedDatabaseBackend,
+  InProcessRustEngineWorker,
+} from "../../sqlite/engine-worker/inProcessRustEngineWorker.testUtils";
+import type { CoLocatedEngineOpenOptions } from "../../sqlite/engine-worker/protocol";
 import {
   closeEngineRootIdentity,
   ensureEngineRootIdentity,
@@ -291,6 +309,80 @@ describe("engineOpenIdentity", () => {
       "openIdentity",
       "closeIdentity",
     ]);
+  });
+
+  test("re-opens root identity after leader database deletion promotes a follower", async () => {
+    const id = await makeRootIdentity(16);
+    const wasmModule = await compileEngineWasm();
+    const backend = createSharedDatabaseBackend();
+    const blobs = createInMemoryEngineBlobStore();
+    const hub = new LocalBroadcastHub();
+    const locks = new TestLockManager();
+    const openOptions: CoLocatedEngineOpenOptions = {
+      cipher: "chacha20",
+      dbName: "open-identity-delete-promote",
+      key: "c".repeat(64),
+      persistence: "memory",
+      runtimePeerSeed: "open-id-seed",
+      scopeKey: "scope-open-id-delete-promote",
+    };
+    const makeCoord = (tabId: string) =>
+      createCoLocatedRustEngineCoordinator({
+        createBroadcastChannel: (name) => hub.create(name),
+        createWorker: () =>
+          new InProcessRustEngineWorker(wasmModule, backend, blobs),
+        locks,
+        openOptions,
+        tabId,
+      });
+
+    const coordA = makeCoord("tab-a");
+    const coordB = makeCoord("tab-b");
+    const clientB = createEngineClient(
+      createWorkerEngineTransport(coordB, { closeCoordinatorOnClose: true }),
+    );
+    try {
+      coordA.start();
+      await waitUntil(() => coordA.getState().status === "leader");
+      coordB.start();
+      await waitUntil(() => {
+        const st = coordB.getState();
+        return st.status === "follower" && st.leaderId === "tab-a";
+      });
+
+      expect(await ensureEngineRootIdentity(clientB, id)).toBe(
+        id.signingFingerprint,
+      );
+      await coordA.deleteDatabase();
+      await waitUntil(() => coordB.getState().status === "leader");
+
+      await clientB.dispatch({ method: "migrateSchema" });
+      await clientB.dispatch({
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-promoted",
+          userId: "u-promoted",
+        },
+        initialCrawl: false,
+        method: "syncStart",
+      });
+      expect(await ensureEngineRootIdentity(clientB, id)).toBe(
+        id.signingFingerprint,
+      );
+      const loginRes = await clientB.dispatch({
+        input: {
+          claimToken: "a".repeat(32),
+          operation: "login",
+          rootSigningKeyFingerprint: id.signingFingerprint,
+          useOpenRootIdentity: true,
+        },
+        method: "remoteAuthWorkflow",
+      });
+      expect(loginRes.kind).toBe("syncStatus");
+    } finally {
+      await clientB.close();
+      await coordA.close();
+    }
   });
 
   test("fails closed and drops mismatched keys when fingerprint differs", async () => {

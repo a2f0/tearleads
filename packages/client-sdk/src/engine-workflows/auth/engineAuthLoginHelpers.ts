@@ -109,6 +109,7 @@ export async function signInWithEngine(
         ...(signingFingerprint
           ? { rootSigningKeyFingerprint: signingFingerprint }
           : {}),
+        ...(hasRootKeys ? { useOpenRootIdentity: true } : {}),
         ...(input.twoFactor ? { twoFactor: input.twoFactor } : {}),
         ...(twoFactorDeviceToken ? { twoFactorDeviceToken } : {}),
         ...(input.userId ? { userId: input.userId } : {}),

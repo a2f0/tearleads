@@ -131,7 +131,9 @@ class CoLocatedRustEngineCoordinatorImpl
       this.commandTimeoutMs,
       this.options.createBroadcastChannel ?? resolveDefaultRustChannel,
       {
-        onDatabaseDeleted: (_leaderId, epoch) => this.onDatabaseDeleted(epoch),
+        onDatabaseDeleted: (_leaderId, epoch) => {
+          if (!this.ignoresLeader(epoch)) this.handleDatabaseDeleted(epoch);
+        },
         onDeleteDatabaseRequest: (requestId, senderId, scopeKey, epoch) =>
           this.leaderDelete.handleForwardedRequest({
             epoch,
@@ -183,10 +185,7 @@ class CoLocatedRustEngineCoordinatorImpl
       getLeaderEpoch: () =>
         this.state.status === "leader" ? this.state.epoch : null,
       hasWorker: () => this.workerClient.hasWorker(),
-      onDatabaseDeletedLocal: (epoch) => {
-        this.lastKnownLeader = null;
-        this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
-      },
+      onDatabaseDeletedLocal: (epoch) => this.handleDatabaseDeleted(epoch),
       postDatabaseDeleted: (epoch) =>
         this.crossTab.post({
           epoch,
@@ -382,10 +381,11 @@ class CoLocatedRustEngineCoordinatorImpl
     );
   }
 
-  private onDatabaseDeleted(epoch: number): void {
-    if (this.ignoresLeader(epoch)) return;
+  private handleDatabaseDeleted(epoch: number): void {
+    const hadEngine = this.lastKnownLeader !== null;
     this.lastKnownLeader = null;
     this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
+    if (hadEngine) this.resetForReplacedEngine();
   }
 
   private runEffect(effect: EngineWorkerLeaderEffect): void {
@@ -458,6 +458,11 @@ class CoLocatedRustEngineCoordinatorImpl
     );
   }
 
+  private resetForReplacedEngine(): void {
+    this.queue.failSessionCommands();
+    this.pushHub.emitEngineRestart();
+  }
+
   private emitLeaderChange(
     role: "leader" | "follower",
     epoch: number,
@@ -467,10 +472,7 @@ class CoLocatedRustEngineCoordinatorImpl
       this.lastKnownLeader,
       { epoch, leaderId, role },
       this.options.onLeaderChange,
-      () => {
-        this.queue.failSessionCommands();
-        this.pushHub.emitEngineRestart();
-      },
+      () => this.resetForReplacedEngine(),
     );
   }
 
@@ -489,10 +491,7 @@ class CoLocatedRustEngineCoordinatorImpl
   }
 }
 
-/**
- * Multi-tab Web Locks + `BroadcastChannel` coordinator for `/engine-worker.js`,
- * ensuring one leader tab holds OPFS SQLite + blob pack handles per `dbName`.
- */
+/** Multi-tab Web Locks + `BroadcastChannel` coordinator for `/engine-worker.js`. */
 export function createCoLocatedRustEngineCoordinator(
   options: CreateCoLocatedRustEngineCoordinatorOptions,
 ): CoLocatedRustEngineCoordinator {

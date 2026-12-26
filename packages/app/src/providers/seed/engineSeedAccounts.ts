@@ -108,6 +108,7 @@ async function loginSeedAccountWithEngine(
         rootSigningKeyFingerprint: opened.signingFingerprint,
         // This engine lives in memory only, and is gone right after.
         signInOnly: true,
+        useOpenRootIdentity: true,
       },
       { signal: options.signal },
     );

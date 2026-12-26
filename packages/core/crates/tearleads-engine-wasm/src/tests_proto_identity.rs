@@ -298,6 +298,7 @@ fn register_and_login_reject_mismatched_open_identity_fingerprint() -> TestResul
         let mut req = tearleads_proto::engine::v1::RemoteAuthWorkflowRequest::default();
         req.operation = op.into();
         req.root_signing_key_fingerprint = Some("ff".repeat(32));
+        req.use_open_root_identity = true;
         req.accepted_legal_terms_version = Some("2026-01".to_owned());
         let err = crate::proto_remote_auth::decode_remote_auth_workflow_request(&req, open)
             .expect_err("mismatched fingerprint must fail closed");

@@ -171,6 +171,9 @@ message RemoteAuthWorkflowRequest {
   bool sign_in_only = 42;
   // Personal organization to rotate after removing another device.
   optional string organization_id = 43 [(tearleads.core.v1.require_well_formed) = true];
+  // When true on login, requires `root_signing_key_fingerprint` matching the
+  // open root identity held via `OpenIdentity`, failing closed if none is open.
+  bool use_open_root_identity = 44;
 }
 
 message RemoteAuthWorkflowResponse {

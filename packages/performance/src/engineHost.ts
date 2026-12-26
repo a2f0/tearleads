@@ -340,6 +340,7 @@ async function loginPerfAccount(
     installSession: true,
     operation: "login",
     rootSigningKeyFingerprint: loginInput.identity.signingFingerprint,
+    useOpenRootIdentity: true,
     userId: loginInput.userId,
   });
   const token = readStringField(data, "token");

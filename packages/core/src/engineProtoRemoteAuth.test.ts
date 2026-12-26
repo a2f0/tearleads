@@ -177,6 +177,7 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
             deviceDescriptor: { platform: "web" },
             operation: "login",
             rootSigningKeyFingerprint: signingFingerprint,
+            useOpenRootIdentity: true,
           },
           "POST",
           "/auth/challenge",

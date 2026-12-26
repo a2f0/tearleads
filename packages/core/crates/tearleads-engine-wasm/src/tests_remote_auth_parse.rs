@@ -445,18 +445,29 @@ fn typed_remote_auth_decoder_covers_all_22_operations_and_rejects_malformed_inpu
 }
 
 #[test]
-fn login_without_root_fingerprint_omits_open_root_keys() {
+fn login_without_open_root_flag_omits_open_root_keys() {
     let open = sample_open_root_identity();
-    let login_unnamed = decode_remote_auth_workflow_request(
+    for fp in [None, Some(open.signing_fingerprint().to_owned())] {
+        let login = decode_remote_auth_workflow_request(
+            &req_with(RemoteAuthWorkflowOperation::Login, |r| {
+                r.user_id = Some("u-device-only".to_owned());
+                r.root_signing_key_fingerprint = fp.clone();
+            }),
+            Some(&open),
+        )
+        .unwrap();
+        let AuthWorkflowSpec::Login { offer, .. } = login else {
+            panic!("expected Login");
+        };
+        assert!(offer.root_keys.is_none());
+        assert_eq!(offer.root_fingerprint, fp);
+    }
+    let missing_fp = decode_remote_auth_workflow_request(
         &req_with(RemoteAuthWorkflowOperation::Login, |r| {
-            r.user_id = Some("u-unnamed".to_owned());
+            r.use_open_root_identity = true;
         }),
         Some(&open),
     )
-    .unwrap();
-    let AuthWorkflowSpec::Login { offer, .. } = login_unnamed else {
-        panic!("expected Login");
-    };
-    assert!(offer.root_keys.is_none());
-    assert!(offer.root_fingerprint.is_none());
+    .expect_err("use_open_root_identity requires fingerprint");
+    assert_eq!(missing_fp.code, ErrorCode::InvalidArgument);
 }
