@@ -3,10 +3,12 @@ import { db } from "@tearleads/api-shared/postgres";
 import { users } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import {
+  readWebhookEventOutcome,
+  registerPersonalOrganization,
+} from "../../../test/helpers/billing/revenuecatTransferFixtures";
+import {
   buildNativeWebhookEvent,
   expectRevenueCatErrorAlert,
-  readRevenueCatEventOutcome,
-  registerBuyerWithPersonalOrg,
   seedNativeSubscriptionBinding,
 } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { withMutedConsoleWarn } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
@@ -20,11 +22,6 @@ import {
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
 /** Covers the native-store sandbox lane used by mobile billing tests. */
-
-async function registerOrganizationAdmin() {
-  const { personalOrganizationId, user } = await registerBuyerWithPersonalOrg();
-  return { organizationId: personalOrganizationId, user };
-}
 
 function appStorePurchase(input: {
   readonly appUserId: string;
@@ -46,7 +43,7 @@ function appStorePurchase(input: {
 }
 
 test("a sandbox store purchase does not activate sync on a production tier", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
 
   const outcome = await runRevenueCatWebhookWorkflow(
@@ -71,7 +68,7 @@ test("a sandbox store purchase does not activate sync on a production tier", asy
 });
 
 test("a sandbox event is still claimed so RevenueCat stops redelivering it", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
   const event = appStorePurchase({
     appUserId: user.userId,
@@ -85,7 +82,7 @@ test("a sandbox event is still claimed so RevenueCat stops redelivering it", asy
   // Recorded and acknowledged rather than dropped: an unclaimed event would be
   // retried by RevenueCat forever, and an unrecorded one leaves no audit trail
   // of a tester's purchase reaching production.
-  expect(await readRevenueCatEventOutcome(eventId)).toBe("ignored");
+  expect(await readWebhookEventOutcome(eventId)).toBe("ignored");
 
   const redelivered = await runRevenueCatWebhookWorkflow(
     db,
@@ -97,7 +94,7 @@ test("a sandbox event is still claimed so RevenueCat stops redelivering it", asy
 });
 
 test("a sandbox store purchase activates sync on a tier that opts in", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
@@ -123,9 +120,9 @@ test("a sandbox store purchase activates sync on a tier that opts in", async () 
 });
 
 test("a verified native binding accepts a delayed initial event outside the default organization", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
-  const replacement = await registerOrganizationAdmin();
+  const replacement = await registerPersonalOrganization();
   await db
     .update(users)
     .set({ defaultOrganizationId: replacement.organizationId })
@@ -159,7 +156,7 @@ test("a verified native binding accepts a delayed initial event outside the defa
 });
 
 test("an unknown paid native product is retried with an operator alert", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
   await expectRevenueCatErrorAlert(
     {
@@ -180,7 +177,7 @@ test("an unknown paid native product is retried with an operator alert", async (
 });
 
 test("a production store purchase still activates sync", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
@@ -202,7 +199,7 @@ test("a production store purchase still activates sync", async () => {
 });
 
 test("a bound native renewal survives a buyer default-organization change", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const initial = appStorePurchase({
     appUserId: user.userId,
     environment: "PRODUCTION",
@@ -210,7 +207,7 @@ test("a bound native renewal survives a buyer default-organization change", asyn
     organizationId,
   });
   await expectRevenueCatApplied(initial, organizationId);
-  const replacement = await registerOrganizationAdmin();
+  const replacement = await registerPersonalOrganization();
   await db
     .update(users)
     .set({ defaultOrganizationId: replacement.organizationId })
@@ -230,7 +227,7 @@ test("a bound native renewal survives a buyer default-organization change", asyn
 });
 
 test("a native product change stays pending until its effective event", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const initial = appStorePurchase({
     appUserId: user.userId,
     environment: "PRODUCTION",
@@ -254,7 +251,7 @@ test("a native product change stays pending until its effective event", async ()
 });
 
 test("bound lifecycle grants reuse the immutable native tier", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   const initial = appStorePurchase({
     appUserId: user.userId,
     environment: "PRODUCTION",
@@ -289,8 +286,8 @@ test("bound lifecycle grants reuse the immutable native tier", async () => {
 });
 
 test("unknown and missing stores require the personal-organization policy", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
-  const replacement = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
+  const replacement = await registerPersonalOrganization();
   await db
     .update(users)
     .set({ defaultOrganizationId: replacement.organizationId })
@@ -316,7 +313,7 @@ test("unknown and missing stores require the personal-organization policy", asyn
 });
 
 test("an anonymous native buyer id is claimed without reaching the UUID query", async () => {
-  const { organizationId } = await registerOrganizationAdmin();
+  const { organizationId } = await registerPersonalOrganization();
   const eventId = crypto.randomUUID();
 
   const outcome = await runRevenueCatWebhookWorkflow(
@@ -335,11 +332,11 @@ test("an anonymous native buyer id is claimed without reaching the UUID query", 
     reason: "Native purchase buyer is not a Tearleads user",
     status: "ignored",
   });
-  expect(await readRevenueCatEventOutcome(eventId)).toBe("ignored");
+  expect(await readWebhookEventOutcome(eventId)).toBe("ignored");
 });
 
 test("a store purchase with no environment is treated as production", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
@@ -362,7 +359,7 @@ test("a store purchase with no environment is treated as production", async () =
 });
 
 test("an ordinary production ignore does not warn as a sandbox drop", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   await withMutedConsoleWarn(async (warningSpy) => {
     // CANCELLATION only turns off auto-renew, so it is ignored — routine live
     // traffic that happens to carry an environment. Warning on every such event
@@ -387,7 +384,7 @@ test("an ordinary production ignore does not warn as a sandbox drop", async () =
 });
 
 test("an ignored sandbox event is logged so the drop is visible", async () => {
-  const { organizationId, user } = await registerOrganizationAdmin();
+  const { organizationId, user } = await registerPersonalOrganization();
   await withMutedConsoleWarn(async (warningSpy) => {
     await runRevenueCatWebhookWorkflow(
       db,

@@ -6,9 +6,9 @@ import {
 } from "../../../test/helpers/billing/billingRouteFixtures";
 import {
   applyNativePlayPurchase,
-  readStripeSeatBinding,
   seedMinimalStripeSeatRow,
 } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
 import {
   expectRevenueCatApplied,
@@ -244,7 +244,7 @@ test("a Play replacement-token renewal follows an accepted product change", asyn
     providerProductId: "sync_team_5_monthly",
     providerSubscriptionId: replacementToken,
   });
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     priceId: null,
     subscriptionId: "sub_replacement_retained",
   });

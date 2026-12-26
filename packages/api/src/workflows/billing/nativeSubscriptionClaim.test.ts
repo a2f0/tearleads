@@ -10,9 +10,9 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
 import { updateOrganizationBillingRow } from "../../../test/helpers/billing/billingRouteFixtures";
+import { registerPersonalOrganization } from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import {
   readOrganizationBillingColumns,
-  registerBuyerWithPersonalOrg,
   seedNativeSubscriptionBinding,
 } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import {
@@ -23,14 +23,9 @@ import { readOpenSeatAssignmentUserIds } from "../../../test/helpers/billingWork
 import { runNativePurchaseEligibilityWorkflow } from "./nativePurchaseEligibility";
 import { runGetOrganizationBillingHistoryWorkflow } from "./organizationBillingHistoryAccess";
 
-async function registerPersonalOrg() {
-  const { personalOrganizationId, user } = await registerBuyerWithPersonalOrg();
-  return { organizationId: personalOrganizationId, user };
-}
-
 test("atomically moves a native subscription between organizations", async () => {
-  const previous = await registerPersonalOrg();
-  const destination = await registerPersonalOrg();
+  const previous = await registerPersonalOrganization();
+  const destination = await registerPersonalOrganization();
   const nativeSubscription = buildNativeClaimSubscription(
     `GPA.${crypto.randomUUID()}`,
   );
@@ -146,8 +141,8 @@ test("atomically moves a native subscription between organizations", async () =>
 });
 
 test("moving a native subscription preserves a purged source generation", async () => {
-  const previous = await registerPersonalOrg();
-  const destination = await registerPersonalOrg();
+  const previous = await registerPersonalOrganization();
+  const destination = await registerPersonalOrganization();
   const nativeSubscription = buildNativeClaimSubscription(
     `GPA.${crypto.randomUUID()}`,
   );
@@ -188,7 +183,7 @@ test("moving a native subscription preserves a purged source generation", async 
 });
 
 test("allows a custom destination and rejects Stripe-bound destinations", async () => {
-  const destination = await registerPersonalOrg();
+  const destination = await registerPersonalOrganization();
   const customOrganizationId = crypto.randomUUID();
   await db.insert(organizations).values({
     adminGroupId: crypto.randomUUID(),
@@ -229,7 +224,7 @@ test("allows a custom destination and rejects Stripe-bound destinations", async 
 });
 
 test("rejects unknown products and a different destination subscription", async () => {
-  const destination = await registerPersonalOrg();
+  const destination = await registerPersonalOrganization();
   await expect(
     claimNativeSubscription({
       appUserId: destination.user.userId,
@@ -261,7 +256,7 @@ test("rejects unknown products and a different destination subscription", async 
 });
 
 test("revalidates terminal state after a successful purchase preflight", async () => {
-  const destination = await registerPersonalOrg();
+  const destination = await registerPersonalOrganization();
   expect(
     await runNativePurchaseEligibilityWorkflow(
       db,
@@ -285,7 +280,7 @@ test("revalidates terminal state after a successful purchase preflight", async (
 });
 
 test("revalidates an active Stripe checkout after native preflight", async () => {
-  const destination = await registerPersonalOrg();
+  const destination = await registerPersonalOrganization();
   expect(
     await runNativePurchaseEligibilityWorkflow(
       db,
@@ -329,7 +324,7 @@ for (const conflict of [
   },
 ]) {
   test(`claim revalidation rejects ${conflict.name}`, async () => {
-    const destination = await registerPersonalOrg();
+    const destination = await registerPersonalOrganization();
     await updateOrganizationBillingRow(
       destination.organizationId,
       conflict.values,
@@ -345,8 +340,8 @@ for (const conflict of [
 }
 
 test("concurrent claims leave one owner", async () => {
-  const first = await registerPersonalOrg();
-  const second = await registerPersonalOrg();
+  const first = await registerPersonalOrganization();
+  const second = await registerPersonalOrganization();
   const nativeSubscription = buildNativeClaimSubscription(
     `GPA.${crypto.randomUUID()}`,
   );

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { registerPersonalOrganization } from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import {
   buildNativeWebhookEvent,
   createSecondaryOrganization,
   readBillingProductId,
   readBillingSubscriptionId,
-  registerBuyerWithPersonalOrg,
   seedNativeSubscriptionBinding,
 } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { playReplacementApiDeps } from "../../../test/helpers/revenuecatPlayReplacement";
@@ -23,7 +23,7 @@ function bindOrg(input: {
 }
 
 test("a new native purchase cannot overwrite a restored organization binding", async () => {
-  const { user } = await registerBuyerWithPersonalOrg();
+  const { user } = await registerPersonalOrganization();
   const restoredOrganizationId = await createSecondaryOrganization(user);
   await bindOrg({
     buyerId: user.userId,
@@ -52,7 +52,8 @@ test("a new native purchase cannot overwrite a restored organization binding", a
 });
 
 test("native lifecycle events route by subscription across two store bindings", async () => {
-  const { personalOrganizationId, user } = await registerBuyerWithPersonalOrg();
+  const { organizationId: personalOrganizationId, user } =
+    await registerPersonalOrganization();
   const restoredOrganizationId = await createSecondaryOrganization(user);
   await bindOrg({
     buyerId: user.userId,
@@ -120,7 +121,8 @@ test("native lifecycle events route by subscription across two store bindings", 
 });
 
 test("a missing receipt id routes to the unique restored binding", async () => {
-  const { personalOrganizationId, user } = await registerBuyerWithPersonalOrg();
+  const { organizationId: personalOrganizationId, user } =
+    await registerPersonalOrganization();
   const restoredOrganizationId = await createSecondaryOrganization(user);
   await bindOrg({
     buyerId: user.userId,
@@ -148,7 +150,8 @@ test("a missing receipt id routes to the unique restored binding", async () => {
 });
 
 test("a receipt-less lifecycle event fails closed across retained bindings", async () => {
-  const { personalOrganizationId, user } = await registerBuyerWithPersonalOrg();
+  const { organizationId: personalOrganizationId, user } =
+    await registerPersonalOrganization();
   const disabledOrganizationId = await createSecondaryOrganization(user);
   await bindOrg({
     buyerId: user.userId,
@@ -185,7 +188,7 @@ test("a receipt-less lifecycle event fails closed across retained bindings", asy
 });
 
 test("a receipt-less initial purchase cannot overwrite a restored binding", async () => {
-  const { user } = await registerBuyerWithPersonalOrg();
+  const { user } = await registerPersonalOrganization();
   const restoredOrganizationId = await createSecondaryOrganization(user);
   await bindOrg({
     buyerId: user.userId,
@@ -213,7 +216,8 @@ test("a receipt-less initial purchase cannot overwrite a restored binding", asyn
 });
 
 test("unmatched native lifecycle receipts cannot use the mutable orgId", async () => {
-  const { personalOrganizationId, user } = await registerBuyerWithPersonalOrg();
+  const { organizationId: personalOrganizationId, user } =
+    await registerPersonalOrganization();
   await bindOrg({
     buyerId: user.userId,
     organizationId: personalOrganizationId,
@@ -242,7 +246,8 @@ test("unmatched native lifecycle receipts cannot use the mutable orgId", async (
 });
 
 test("a replacement Play token fails closed across same-tier bindings", async () => {
-  const { personalOrganizationId, user } = await registerBuyerWithPersonalOrg();
+  const { organizationId: personalOrganizationId, user } =
+    await registerPersonalOrganization();
   const restoredOrganizationId = await createSecondaryOrganization(user);
   await bindOrg({
     buyerId: user.userId,
@@ -296,8 +301,8 @@ for (const [sourceStore, sourceSubscriptionId] of [
   ["PLAY_STORE", "bound-play-subscription"],
 ] as const) {
   test(`an unrelated Play change cannot select the buyer's sole ${sourceStore} binding`, async () => {
-    const { personalOrganizationId, user } =
-      await registerBuyerWithPersonalOrg();
+    const { organizationId: personalOrganizationId, user } =
+      await registerPersonalOrganization();
     await bindOrg({
       buyerId: user.userId,
       organizationId: personalOrganizationId,
@@ -328,8 +333,8 @@ for (const [sourceStore, sourceSubscriptionId] of [
 
 for (const eventType of ["INITIAL_PURCHASE", "RENEWAL"] as const) {
   test(`an applied Play change routes its ${eventType} despite a wrong orgId`, async () => {
-    const { personalOrganizationId, user } =
-      await registerBuyerWithPersonalOrg();
+    const { organizationId: personalOrganizationId, user } =
+      await registerPersonalOrganization();
     const restoredId = await createSecondaryOrganization(user);
     const caseId = crypto.randomUUID();
     const unrelatedSubscriptionId = `unrelated-team-subscription-${caseId}`;

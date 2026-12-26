@@ -5,7 +5,7 @@ import {
   organizationBillingStripeSeats,
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import type { TestUser } from "@tearleads/test-utils";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
 import {
@@ -14,8 +14,6 @@ import {
 } from "../../../src/workflows/billing/revenuecatWebhook";
 import { runCreateOrganizationWorkflow } from "../../../src/workflows/organizations/createOrganization";
 import { createOrganizationRequestBody } from "../api";
-import { getDefaultOrganizationId } from "../principalPolicy";
-import { registerUser } from "../registerUser";
 import {
   laterRevenueCatEvent,
   nativePlayEvent,
@@ -24,16 +22,6 @@ import {
   withMutedConsoleError,
 } from "../revenuecatWebhook";
 import { updateOrganizationBillingRow } from "./billingRouteFixtures";
-
-export async function registerBuyerWithPersonalOrg(): Promise<{
-  readonly personalOrganizationId: string;
-  readonly user: TestUser;
-}> {
-  const user = createTestUser();
-  await registerUser(user);
-  const personalOrganizationId = await getDefaultOrganizationId(user.userId);
-  return { personalOrganizationId, user };
-}
 
 export async function createSecondaryOrganization(
   user: TestUser,
@@ -148,24 +136,6 @@ export function laterBareRevenueCatEvent(
     subscriber_attributes: undefined,
     ...overrides,
   });
-}
-
-export async function readRevenueCatEventOutcome(
-  eventId: string,
-): Promise<string | undefined> {
-  const [claimed] = await db
-    .select({ outcome: revenuecatWebhookEvents.outcome })
-    .from(revenuecatWebhookEvents)
-    .where(eq(revenuecatWebhookEvents.eventId, eventId));
-  return claimed?.outcome;
-}
-
-export async function readStripeSeatBinding(organizationId: string) {
-  const [row] = await db
-    .select()
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  return row;
 }
 
 export async function readBillingSubscriptionId(organizationId: string) {

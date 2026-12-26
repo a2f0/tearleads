@@ -10,8 +10,8 @@ import {
   buildNativeWebhookEvent,
   expectRevenueCatErrorAlert,
   readOrganizationBillingColumns,
-  readStripeSeatBinding,
 } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import {
   expectWebhookEventUnclaimed,
   replaceStripeSeatBinding,
@@ -72,7 +72,7 @@ for (const conflict of [
       providerProductId: "price_team_5",
       status: conflict.status,
     });
-    expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+    expect(await readStripeSeatRow(organizationId)).toMatchObject({
       priceId: "price_team_5",
       subscriptionId: conflict.subscriptionId,
       subscriptionItemId,
@@ -146,7 +146,7 @@ test("an applied Stripe expiration releases native purchase and webhook guards",
     organizationId,
     status: "applied",
   });
-  expect(await readStripeSeatBinding(organizationId)).toBeUndefined();
+  expect(await readStripeSeatRow(organizationId)).toBeUndefined();
 });
 
 for (const eventType of ["INITIAL_PURCHASE", "RENEWAL"] as const) {
@@ -208,7 +208,7 @@ test("an existing native renewal is not mistaken for a new purchase", async () =
       `RevenueCat paid grant ${renewal.id} requires attention: ${STRIPE_CONFLICT_REASON}`,
     );
   });
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     priceId: null,
     subscriptionId: "sub_renewal_retained",
   });

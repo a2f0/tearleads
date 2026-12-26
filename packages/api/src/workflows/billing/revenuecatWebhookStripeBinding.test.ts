@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { registerBillingOrg } from "../../../test/helpers/billing/billingRouteFixtures";
+import { readWebhookEventOutcome } from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import {
   expectRevenueCatErrorAlert,
   readOrganizationBillingColumns,
-  readRevenueCatEventOutcome,
-  readStripeSeatBinding,
   seedMinimalStripeSeatRow,
 } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import {
   createActiveBillingRow,
   expectWebhookEventUnclaimed,
@@ -220,7 +220,7 @@ test("a promotional grant preserves a live Stripe seat binding", async () => {
   );
 
   expect(outcome).toMatchObject({ organizationId, status: "applied" });
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     subscriptionId: "sub_still_live",
     subscriptionItemId: "si_still_live",
   });
@@ -397,7 +397,7 @@ test("an oversized Stripe grant renews while bounding assignments", async () => 
     });
     expect(errorSpy).not.toHaveBeenCalled();
   });
-  expect(await readRevenueCatEventOutcome(eventId)).toBeDefined();
+  expect(await readWebhookEventOutcome(eventId)).toBeDefined();
   expect(await readBillingStatusValue(organizationId)).toBe("active");
   expect(
     await loadOrganizationBillingSeatUsage({

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { readStripeSeatBinding } from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import {
   buildStripeSeatBinding,
   seedStripeSeatScenario,
@@ -72,7 +72,7 @@ test("initial paid binding does not inherit a removed trial seat", async () => {
     NOW,
   );
 
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     appliedPaidCapacity: 1,
     appliedSeatPeriodKey: paidPeriodKey(OLD_START, OLD_END),
     desiredPaidCapacity: 1,
@@ -123,7 +123,7 @@ test("renewal replaces the old-period high-water with renewed capacity", async (
     NOW,
   );
 
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     appliedPaidCapacity: 1,
     appliedSeatPeriodKey: paidPeriodKey(NEW_START, NEW_END),
     desiredPaidCapacity: 1,
@@ -174,7 +174,7 @@ test("a same-period invoice cannot erase paid capacity", async () => {
     NOW,
   );
 
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     appliedPaidCapacity: 5,
     desiredPaidCapacity: 5,
     lastInvoiceId: "in_delayed_same_period",
@@ -231,7 +231,7 @@ test("a newer replacement rejects a delayed predecessor invoice", async () => {
     ),
   ).toEqual({ status: "stale" });
 
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     appliedSeatPeriodKey: paidPeriodKey(NEW_START, NEW_END),
     lastInvoiceId: "in_b",
     subscriptionId: bindingB.subscriptionId,
@@ -290,7 +290,7 @@ test("a concurrent renewal cannot stamp a successor binding", async () => {
 
   expect(replacementOutcome).toEqual({ status: "accepted" });
   expect(["accepted", "stale"]).toContain(renewalOutcome.status);
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     lastInvoiceId: null,
     subscriptionId: bindingB.subscriptionId,
     subscriptionItemId: bindingB.subscriptionItemId,
@@ -348,7 +348,7 @@ test("provider item identity tie-breaks an equal-period replacement", async () =
   expect(
     await runBindOrganizationStripeSeatsWorkflow(db, bindingA, NOW),
   ).toEqual({ status: "stale" });
-  expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+  expect(await readStripeSeatRow(organizationId)).toMatchObject({
     subscriptionId: bindingB.subscriptionId,
     subscriptionItemId: bindingB.subscriptionItemId,
   });
@@ -408,7 +408,7 @@ test.each([
       organizationId,
     });
 
-    expect(await readStripeSeatBinding(organizationId)).toMatchObject({
+    expect(await readStripeSeatRow(organizationId)).toMatchObject({
       desiredPaidCapacity: expectedCapacity,
       desiredRenewalQuantity: expectedCapacity,
       desiredSeatPeriodKey: providerKey,
@@ -431,5 +431,5 @@ test("binding fails closed when Stripe omits its billing period", async () => {
       billingPeriodStartsAt: null,
     }),
   ).rejects.toThrow("Stripe subscription has an invalid billing period");
-  expect(await readStripeSeatBinding(organizationId)).toBeUndefined();
+  expect(await readStripeSeatRow(organizationId)).toBeUndefined();
 });
