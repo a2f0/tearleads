@@ -19,7 +19,7 @@ internal interface TearleadsEngineBackend {
  * Android native libraries compile and pass JVM unit tests cleanly.
  */
 internal object TearleadsNativeEngineBridge : TearleadsEngineBackend {
-    private const val EXPECTED_ABI_VERSION = 6
+    private const val EXPECTED_ABI_VERSION = 7
 
     val isAvailable: Boolean = loadLibraries()
 

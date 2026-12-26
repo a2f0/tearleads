@@ -15,21 +15,22 @@ exclusively inside Rust.
 
 | Surface | Artifact | ABI manifest / exports | Storage & crypto I/O |
 | --- | --- | --- | --- |
-| Native C ABI v6 (`tearleads-native`) | `libtearleads_native.{dylib,so}` / `tearleads_native.dll` / `TearleadsNative.xcframework` | [`native-abi.json`](../../packages/core/native-abi.json) → [`tearleads_native.h`](../../packages/core/include/tearleads_native.h) (`TEARLEADS_NATIVE_ABI_VERSION = 6`) | Direct POSIX ChaCha20 SQLite (`tearleads-sqlite`), disk blobs, OS keychain, hardware AEAD |
+| Native C ABI v7 (`tearleads-native`) | `libtearleads_native.{dylib,so}` / `tearleads_native.dll` / `TearleadsNative.xcframework` | [`native-abi.json`](../../packages/core/native-abi.json) → [`tearleads_native.h`](../../packages/core/include/tearleads_native.h) (`TEARLEADS_NATIVE_ABI_VERSION = 7`) | Direct POSIX ChaCha20 SQLite (`tearleads-sqlite`), disk blobs, OS keychain, hardware AEAD, in-process native sync driver |
 | Co-located Engine WASM (`tearleads-engine-wasm`) | `tearleads_engine_wasm.wasm` (`wasm32-wasip1`, ≤ `2,408,000 B` gzip) | 6 `extern "C"` exports + 5 `tearleads_host` imports ([`wasm_abi.rs`](../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs)), zero `wasm-bindgen` | Synchronous in-worker `sqlite3.wasm` (`opfs-sahpool`) and dual-pack OPFS blob store |
 | Stateless Core WASM (`tearleads-wasm`) | `tearleads_wasm_bg.wasm` (`wasm32-unknown-unknown`, ≤ `540,000 B` gzip) and `page/tearleads_page_wasm_bg.wasm` (`page-only`, ≤ `155,000 B` gzip) | 6 `extern "C"` exports (`tearleads_wasm_*`), 0 host imports, zero `wasm-bindgen` | Full build serves all `tearleads.core.v1`, `tearleads.client.v1`, and `tearleads.viewmodels.v1` RPCs ([`packages/api`](../../packages/api/), Node, Bun); `page-only` build serves only browser/renderer UI helpers (`app-web`, `app-capacitor`, `app-electrobun`) |
 
-### Native C ABI v6 lifecycle and memory ownership
+### Native C ABI v7 lifecycle and memory ownership
 
 Every `tearleads_native_*` symbol in
 [`tearleads_native.h`](../../packages/core/include/tearleads_native.h) obeys
 these rules (status and JSON error envelopes apply to calls returning `int32_t`
 with output-buffer parameters; `tearleads_native_abi_version`,
-`tearleads_native_free`, and `*_close` do not write JSON envelopes):
+`tearleads_native_free`, `tearleads_native_engine_cancel_background_sync`, and
+`*_close` do not write JSON envelopes):
 
 1. **ABI version check**: Call `tearleads_native_abi_version()` on load and
    refuse libraries whose version differs from `TEARLEADS_NATIVE_ABI_VERSION`
-   (`6`).
+   (`7`).
 2. **Return status codes**
    ([`buffer.rs`](../../packages/core/crates/tearleads-native/src/buffer.rs)):
    - `0` (`STATUS_OK`): success; `(out_ptr, out_len)` holds the response bytes
@@ -59,15 +60,51 @@ with output-buffer parameters; `tearleads_native_abi_version`,
    - `guard_fn_addr` is either `0` (unguarded) or an `extern "C" fn() -> int32_t`
      trampoline returning `0` while writes are permitted and non-zero once a
      cross-process store lock is lost; the callback MUST stay valid until
-     `tearleads_native_engine_close(handle)` returns.
+     `tearleads_native_engine_close(handle)` returns. When native sync is
+     enabled (`tearleads_native_engine_enable_native_sync`) or headless
+     background sync runs (`tearleads_native_engine_run_background_sync`),
+     `guard_fn_addr` MUST also be thread-safe (safe to invoke from arbitrary OS
+     threads).
    - Invoke any `tearleads.engine.v1.*` (and commercial
      `tearleads.engine.billing.v1.*`) unary RPC through
      `tearleads_native_engine_proto_call` (taking `handle`, request slice, and
      `(out_ptr, out_len)`).
    - Invoke stateless core/client/ViewModel RPCs through
      `tearleads_native_dispatch_rpc`.
+   - **In-process native sync & bounded background sync**
+     ([`sync/abi.rs`](../../packages/core/crates/tearleads-native/src/sync/abi.rs)):
+     - `tearleads_native_engine_enable_native_sync` (taking `handle`, config
+       slice, and `(out_ptr, out_len)`) enables or disables the in-process Rust
+       `NativeSyncDriver` (driving HTTP, WebSocket, and timer effects directly
+       via `tearleads-host` while stripping `SyncStatus.effects` from
+       `proto_call` responses) and writes `{"ok": true, "epoch": N}` (`N >= 1`
+       when enabled, `0` when disabled). Disabling or reconfiguring is rejected
+       while a sync session or transport operation is active (call `SyncLogout`
+       or `ClearSession` first).
+     - `tearleads_native_engine_poll_events` (taking `handle`,
+       `expected_epoch`, `timeout_ms`, and `(out_ptr, out_len)`) blocks up to
+       `timeout_ms` (clamped to `30,000` ms) and returns UTF-8 JSON
+       `{"closed": bool, "epoch": N, "events": [...]}` containing `syncStatus`,
+       `invalidateSlices`, `httpMetric`, `paymentRequired`, `syncError`, and
+       `syncTrace` push events. Disabling, reconfiguring, or closing the handle
+       advances or closes the queue epoch so callers polling an older
+       `expected_epoch` immediately receive `closed: true` without draining
+       events belonging to a newer epoch.
+     - `tearleads_native_engine_run_background_sync` (taking `handle`, request
+       slice, and `(out_ptr, out_len)`) runs one bounded, cancellable headless
+       sync pass (`mode: "cold_start"` on an idle handle or `mode: "drain"` on
+       an active handle) and returns a UTF-8 JSON summary (including any
+       renewed auth token). External `proto_call` invocations on `handle` are
+       rejected while `cold_start` owns the handle, and `cold_start` drops only
+       the in-memory sync runtime on exit without running logout-only
+       persistent storage cleanup.
+     - `tearleads_native_engine_cancel_background_sync(handle)` wakes and
+       cancels an in-progress `run_background_sync` call promptly.
    - Always close handles with `tearleads_native_engine_close(handle)` (returns
-     `STATUS_OK` on first close, `STATUS_ERROR` on invalid/double close).
+     `STATUS_OK` on first close, `STATUS_ERROR` on invalid/double close). Close
+     cancels any active background sync, drains active `proto_call`s, joins the
+     sync worker thread, and synchronously drops the SQLite handle and blob
+     write guard even if a caller is still exiting `poll_events`.
 
 ### Browser WASM ABI (`tearleads-engine-wasm` and `tearleads-wasm`)
 
@@ -366,7 +403,7 @@ fields as opaque JSON without mutating key names or schema structure:
 
 ## 7. Native C ABI vs. WASM runtime trade-offs
 
-| Dimension | Native C ABI v6 (`tearleads-native`) | Co-located Engine WASM (`tearleads-engine-wasm`) |
+| Dimension | Native C ABI v7 (`tearleads-native`) | Co-located Engine WASM (`tearleads-engine-wasm`) |
 | --- | --- | --- |
 | Primary hosts | Bun CLI, Electrobun desktop, Capacitor iOS/Android, future native SDKs | Web browsers (`app-web`), Capacitor browser dev shell |
 | SQLite & blobs | Native `SQLite3MultipleCiphers` (ChaCha20, POSIX `0600` + symlink/temp-file refusal) and disk blobs inside Rust | In-worker `sqlite3.wasm` (`opfs-sahpool`) + OPFS `TLB2` dual-pack blobs via 5 `tearleads_host` imports |
@@ -382,7 +419,7 @@ fields as opaque JSON without mutating key names or schema structure:
    `client/v1`, `viewmodels/v1`, `engine/v1`, plus optional `engine/billing/v1`
    only in commercial builds). Enforce field options `50001`
    (`require_well_formed`) and `50002` (`zeroize`).
-2. **Bind `tearleads_native.h`** (checking `tearleads_native_abi_version() == 6`
+2. **Bind `tearleads_native.h`** (checking `tearleads_native_abi_version() == 7`
    and releasing every output buffer via `tearleads_native_free`).
 3. **Implement the unary `RpcRequest` / `RpcResponse` transport** with isolated
    response buffers, `ErrorCode` mapping, and zeroization of wire buffers on
@@ -392,7 +429,7 @@ fields as opaque JSON without mutating key names or schema structure:
    `invalidate_slices`) respecting `workflow-policies.json` and `sync_http_busy`
    retries.
 5. **Pass offline, OSS, and live-API black-box conformance suites**:
-   - Rust C ABI v6 offline conformance (default + `--no-default-features` OSS
+   - Rust C ABI v7 offline conformance (default + `--no-default-features` OSS
      builds):
      [`conformance_offline.rs`](../../packages/core/crates/tearleads-native/tests/conformance_offline.rs)
      and

@@ -13,6 +13,8 @@ mod core_abi;
 mod engine_abi;
 #[cfg(not(target_arch = "wasm32"))]
 mod engine_blobs;
+#[cfg(not(target_arch = "wasm32"))]
+mod engine_entry;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod engine_tests;
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,6 +23,8 @@ mod keychain_abi;
 mod keychain_windows;
 #[cfg(not(target_arch = "wasm32"))]
 mod sqlite_abi;
+#[cfg(not(target_arch = "wasm32"))]
+mod sync;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -47,6 +51,11 @@ pub use keychain_abi::{
 pub use sqlite_abi::{
     tearleads_native_sqlite_close, tearleads_native_sqlite_exec,
     tearleads_native_sqlite_open_memory, tearleads_native_sqlite_open_persistent,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use sync::abi::{
+    tearleads_native_engine_cancel_background_sync, tearleads_native_engine_enable_native_sync,
+    tearleads_native_engine_poll_events, tearleads_native_engine_run_background_sync,
 };
 
 include!(concat!(env!("OUT_DIR"), "/native_abi_contract.rs"));

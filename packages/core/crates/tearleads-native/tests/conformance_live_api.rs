@@ -1,4 +1,4 @@
-//! Live-API black-box C ABI v6 + Protobuf conformance suite.
+//! Live-API black-box C ABI v7 + Protobuf conformance suite.
 //!
 //! Runs a minimal 7-effect host driver (`conformance-helpers/driver.rs`) talking
 //! ONLY through `tearleads_native_engine_proto_call` and `tearleads_proto`

@@ -2,7 +2,7 @@
 // Do not edit by hand; run: bun run --cwd packages/core generate:native-abi
 import { FFIType } from "bun:ffi";
 
-export const EXPECTED_NATIVE_ABI_VERSION = 6;
+export const EXPECTED_NATIVE_ABI_VERSION = 7;
 
 export const NATIVE_SYMBOLS = {
   tearleads_native_abi_version: {
@@ -173,6 +173,22 @@ export const NATIVE_SYMBOLS = {
     returns: FFIType.i32,
   },
   tearleads_native_engine_close: {
+    args: [FFIType.u64],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_enable_native_sync: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_poll_events: {
+    args: [FFIType.u64, FFIType.u64, FFIType.u32, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_run_background_sync: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_cancel_background_sync: {
     args: [FFIType.u64],
     returns: FFIType.i32,
   },
