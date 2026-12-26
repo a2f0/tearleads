@@ -12,22 +12,96 @@ const STORAGE_DOMAINS = [
   "database",
   "sharedpref",
   "external",
+  "device_root",
+  "device_file",
+  "device_database",
+  "device_sharedpref",
 ] as const;
 
-test("iOS bundles PrivacyInfo.xcprivacy with verified Required Reason API declarations", async () => {
-  const [manifest, project] = await Promise.all([
+const APP_FUNCTIONALITY = "NSPrivacyCollectedDataTypePurposeAppFunctionality";
+
+test("iOS bundles PrivacyInfo.xcprivacy with collected data types and Required Reason APIs", async () => {
+  const [manifestRaw, project, fileIoSwift] = await Promise.all([
     read("ios/App/App/PrivacyInfo.xcprivacy"),
     read("ios/App/App.xcodeproj/project.pbxproj"),
+    read(
+      "ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsPrivateFileIO.swift",
+    ),
   ]);
+  const manifest = stripXmlComments(manifestRaw);
 
   expect(manifest).toMatch(/<key>NSPrivacyTracking<\/key>\s*<false\/>/);
   expect(manifest).toMatch(/<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/);
-  expect(manifest).toMatch(
-    /<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\/>/,
-  );
 
-  // Extract each declared Required Reason API entry in order.
-  const entries = [
+  const collectedBlock = manifest.match(
+    /<key>NSPrivacyCollectedDataTypes<\/key>\s*<array>([\s\S]*?)<\/array>\s*<key>NSPrivacyAccessedAPITypes<\/key>/,
+  )?.[1];
+  expect(collectedBlock).toBeDefined();
+
+  const collectedTypes = [
+    ...(collectedBlock ?? "").matchAll(
+      /<dict>\s*<key>NSPrivacyCollectedDataType<\/key>\s*<string>([^<]+)<\/string>\s*<key>NSPrivacyCollectedDataTypeLinked<\/key>\s*<(true|false)\/>\s*<key>NSPrivacyCollectedDataTypeTracking<\/key>\s*<(true|false)\/>\s*<key>NSPrivacyCollectedDataTypePurposes<\/key>\s*<array>([\s\S]*?)<\/array>\s*<\/dict>/g,
+    ),
+  ].map(([, dataType, linked, tracking, purposesBlock = ""]) => ({
+    dataType,
+    linked: linked === "true",
+    tracking: tracking === "true",
+    purposes: [...purposesBlock.matchAll(/<string>([^<]+)<\/string>/g)].map(
+      (match) => match[1],
+    ),
+  }));
+
+  expect(collectedTypes).toEqual([
+    {
+      dataType: "NSPrivacyCollectedDataTypeUserID",
+      linked: true,
+      tracking: false,
+      purposes: [APP_FUNCTIONALITY],
+    },
+    {
+      dataType: "NSPrivacyCollectedDataTypeDeviceID",
+      linked: true,
+      tracking: false,
+      purposes: [APP_FUNCTIONALITY],
+    },
+    {
+      dataType: "NSPrivacyCollectedDataTypePurchaseHistory",
+      linked: true,
+      tracking: false,
+      purposes: [APP_FUNCTIONALITY],
+    },
+    {
+      dataType: "NSPrivacyCollectedDataTypeOtherUserContent",
+      linked: true,
+      tracking: false,
+      purposes: [APP_FUNCTIONALITY],
+    },
+    {
+      dataType: "NSPrivacyCollectedDataTypeCrashData",
+      linked: false,
+      tracking: false,
+      purposes: [APP_FUNCTIONALITY],
+    },
+    {
+      dataType: "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+      linked: false,
+      tracking: false,
+      purposes: [APP_FUNCTIONALITY],
+    },
+    {
+      dataType: "NSPrivacyCollectedDataTypeOtherDataTypes",
+      linked: true,
+      tracking: false,
+      purposes: [APP_FUNCTIONALITY],
+    },
+  ]);
+
+  // First-party Swift calls Darwin.lstat/fstat on container files (C617.1);
+  // statically linked libtearleads_native.a (sqlite3mc) calls fstatfs/statfs (E174.1).
+  expect(fileIoSwift).toContain("Darwin.lstat(");
+  expect(fileIoSwift).toContain("Darwin.fstat(");
+
+  const apiEntries = [
     ...manifest.matchAll(
       /<dict>\s*<key>NSPrivacyAccessedAPIType<\/key>\s*<string>([^<]+)<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>([\s\S]*?)<\/array>\s*<\/dict>/g,
     ),
@@ -38,7 +112,7 @@ test("iOS bundles PrivacyInfo.xcprivacy with verified Required Reason API declar
     ),
   }));
 
-  expect(entries).toEqual([
+  expect(apiEntries).toEqual([
     {
       apiType: "NSPrivacyAccessedAPICategoryFileTimestamp",
       reasons: ["C617.1"],
