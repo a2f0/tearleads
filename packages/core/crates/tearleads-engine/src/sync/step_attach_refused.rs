@@ -77,7 +77,7 @@ enum AttachEvidenceRead {
     },
 }
 
-enum AttachWriteAccess {
+pub(super) enum AttachWriteAccess {
     Held,
     Lost,
     Unproven(SyncError),
@@ -244,10 +244,9 @@ impl AttachmentSyncStepMachine {
         from_cache: bool,
     ) -> Result<(), SyncError> {
         if !self.pending_repairs.is_empty() {
-            if !may_write_with_complete_links(deps.exec, &doc_projection)?
-                || !self.enter_repair_upload(deps, doc_projection, folders)?
-            {
-                self.pending_repairs.clear();
+            if !may_write_with_complete_links(deps.exec, &doc_projection)? {
+                self.finish_repair_access_lost(deps);
+            } else if !self.enter_repair_upload(deps, doc_projection, folders)? {
                 deps.exec.stats_mut().incr_attachment_sync();
                 self.phase = AttachPhase::Done;
             }
@@ -441,14 +440,7 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
     ) -> Result<(), SyncError> {
         if is_repair {
-            if !matches!(access, AttachWriteAccess::Held)
-                || !self.enter_repair_upload(deps, doc_projection, folders)?
-            {
-                self.pending_repairs.clear();
-                deps.exec.stats_mut().incr_attachment_sync();
-                self.phase = AttachPhase::Done;
-            }
-            return Ok(());
+            return self.settle_repair_write_access(deps, access, doc_projection, folders);
         }
         let app_kind = deps.exec.default_app_kind().to_owned();
         let has_uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();

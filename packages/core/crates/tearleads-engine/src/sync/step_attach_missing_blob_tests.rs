@@ -394,9 +394,9 @@ fn removing_missing_attachment_slot_clears_blob_bytes_missing() {
 }
 
 #[test]
-fn concurrent_repair_conflict_only_matches_uncoded_409() {
+fn possible_repair_slot_conflict_only_matches_uncoded_409() {
     use crate::sync::SyncError;
-    use crate::sync::step_attach_repair::is_concurrent_repair_conflict;
+    use crate::sync::step_attach_repair::is_possible_repair_slot_conflict;
 
     let slot_race =
         SyncError::http_status(409, None, "previousBindingId mismatch".into(), None, None);
@@ -414,11 +414,19 @@ fn concurrent_repair_conflict_only_matches_uncoded_409() {
         None,
         None,
     );
+    let container_unavailable = SyncError::http_status(
+        409,
+        Some("container_unavailable".into()),
+        "container unavailable".into(),
+        None,
+        None,
+    );
     let forbidden = SyncError::http_status(403, None, "forbidden".into(), None, None);
-    assert!(is_concurrent_repair_conflict(&slot_race));
-    assert!(!is_concurrent_repair_conflict(&stale));
-    assert!(!is_concurrent_repair_conflict(&doc_changed));
-    assert!(!is_concurrent_repair_conflict(&forbidden));
+    assert!(is_possible_repair_slot_conflict(&slot_race));
+    assert!(!is_possible_repair_slot_conflict(&stale));
+    assert!(!is_possible_repair_slot_conflict(&doc_changed));
+    assert!(!is_possible_repair_slot_conflict(&container_unavailable));
+    assert!(!is_possible_repair_slot_conflict(&forbidden));
 }
 
 #[test]

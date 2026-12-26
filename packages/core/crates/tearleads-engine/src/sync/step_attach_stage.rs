@@ -31,8 +31,7 @@ use super::{SyncError, hex_lower, validate_path_segment};
 
 pub(super) struct ActiveAttachmentUpload {
     pub(super) pending: PendingAttachmentRecord,
-    pub(super) expected_binding_id: Option<String>,
-    pub(super) is_repair: bool,
+    pub(super) kind: UploadKind,
     pub(super) raw_plain: Zeroizing<Vec<u8>>,
     pub(super) plaintext_sha256: String,
     pub(super) content_key: Zeroizing<[u8; 32]>,
@@ -166,15 +165,10 @@ pub(super) fn build_active_upload(
     access: &AttachmentAccessMaterial,
 ) -> Box<ActiveAttachmentUpload> {
     let plaintext_sha256 = pending.content_sha256.clone();
-    let (is_repair, expected_binding_id) = match kind {
-        UploadKind::Pending(expected) => (false, expected),
-        UploadKind::Repair(broken) => (true, Some(broken)),
-    };
     let staged_org_id = access.organization_id.clone();
     Box::new(ActiveAttachmentUpload {
         pending,
-        expected_binding_id,
-        is_repair,
+        kind,
         raw_plain,
         plaintext_sha256,
         content_key,
@@ -472,7 +466,7 @@ pub(super) fn build_signed_bind_http_request<P: StepPorts>(
         &event_id,
         document_id,
         &active.pending.slot_id,
-        active.expected_binding_id.as_deref(),
+        active.kind.expected_binding_id(),
         &stage_id,
         deps.env.now_iso,
     )?;

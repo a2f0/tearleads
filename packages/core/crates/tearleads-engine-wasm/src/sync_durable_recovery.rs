@@ -305,7 +305,7 @@ impl WasmSyncRuntime {
                           WHERE a.local_id = s.local_id
                             AND a.slot_id = s.slot_id
                         )
-                      UNION
+                      UNION ALL
                       SELECT d.local_id, d.document_id, 1 AS priority
                       FROM "documents" d
                       WHERE d.app_kind = ?1
@@ -313,7 +313,8 @@ impl WasmSyncRuntime {
                         AND d.document_id <> ''
                         AND d.sync_failure_code = 'blob_bytes_missing'
                     )
-                    ORDER BY priority ASC, local_id ASC
+                    GROUP BY local_id, document_id
+                    ORDER BY MIN(priority) ASC, local_id ASC
                     LIMIT ?2"#
                 .to_owned(),
             bindings: vec![

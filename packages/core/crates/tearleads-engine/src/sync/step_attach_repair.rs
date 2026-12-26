@@ -20,22 +20,47 @@ use crate::blobs::SliceBlobSource;
 
 use super::attachments::{
     AttachmentAccessMaterial, BlobAttachmentSummaryWire, DocumentAttachmentSlotIntent, HeldSlots,
-    intact_file_length, is_attachment_access_state_stale, is_attachment_document_changed,
-    prepare_blob_encryption, repair_attempted_binding_key,
+    intact_file_length, parse_document_attachments_list, prepare_blob_encryption,
+    repair_attempted_binding_key,
 };
 use super::document_write::random_uuid_v4;
 use super::executor_keys::build_attachment_access_material;
 use super::step_attach::{AttachPhase, AttachmentSyncStepMachine, FolderKeys};
 use super::step_attach_hydrate_download::HydratedAttachmentDownload;
+use super::step_attach_refused::AttachWriteAccess;
 use super::step_attach_stage::{
     ActiveAttachmentUpload, PreparedStageStart, SlotBindVersionCheck, UploadKind,
     build_active_upload, build_initiate_stage_request, resolve_slot_bind_version,
 };
 use super::step_attach_upload::{UploadPendingAttachmentsStep, outgoing_attachments};
-use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use super::step_http::{
+    StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
+    require_incoming_response,
+};
 use super::step_repair::RepairDocumentAncestorsStep;
 use super::step_repair_targets::needs_repair;
 use super::{SyncError, hex_lower, validate_path_segment};
+use tearleads_client::ports::{HttpResponse, PortError};
+
+impl UploadKind {
+    pub(super) const fn is_repair(&self) -> bool {
+        matches!(self, Self::Repair(_))
+    }
+
+    pub(super) fn expected_binding_id(&self) -> Option<&str> {
+        match self {
+            Self::Pending(expected) => expected.as_deref(),
+            Self::Repair(broken) => Some(broken.as_str()),
+        }
+    }
+
+    pub(super) fn broken_binding_id(&self) -> Option<&str> {
+        match self {
+            Self::Pending(_) => None,
+            Self::Repair(broken) => Some(broken.as_str()),
+        }
+    }
+}
 
 /// One verified locally-held attachment slot whose server binding's R2 bytes
 /// were verified absent (`bytesMissing: true`) and can be self-healed by a
@@ -111,19 +136,31 @@ pub(super) fn collect_repairable_missing_blobs<P: StepPorts>(
     Ok(tasks)
 }
 
-/// Marks each `(slot_id, broken_binding_id, content_sha256)` tuple as attempted
-/// in this session so a buggy or dishonest API cannot trigger a repair loop.
+/// Marks one `(slot_id, broken_binding_id, content_sha256)` tuple as settled
+/// in this session so terminal outcomes cannot trigger a repair loop.
+pub(super) fn mark_repair_key_attempted<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    slot_id: &str,
+    broken_binding_id: &str,
+    content_sha256: &str,
+) {
+    let key = repair_attempted_binding_key(slot_id, broken_binding_id, content_sha256);
+    let _ = deps.exec.rejected_served_bindings_mut().insert(key);
+}
+
+/// Marks each `(slot_id, broken_binding_id, content_sha256)` tuple as settled
+/// in this session on terminal repair outcomes (e.g. proven access loss).
 pub(super) fn mark_repair_tasks_attempted<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     tasks: &[RepairAttachmentTask],
 ) {
     for task in tasks {
-        let key = repair_attempted_binding_key(
+        mark_repair_key_attempted(
+            deps,
             &task.slot_id,
             &task.broken_binding_id,
             &task.content_sha256,
         );
-        let _ = deps.exec.rejected_served_bindings_mut().insert(key);
     }
 }
 
@@ -147,6 +184,12 @@ pub(super) fn prepare_repair_upload_start<P: StepPorts>(
             .copied()
             .unwrap_or(false);
     if !still_broken {
+        mark_repair_key_attempted(
+            deps,
+            &task.slot_id,
+            &task.broken_binding_id,
+            &task.content_sha256,
+        );
         return Ok(PreparedStageStart::SkipSlot);
     }
     let SlotBindVersionCheck::Ready(initial_ver) = resolve_slot_bind_version(
@@ -157,6 +200,12 @@ pub(super) fn prepare_repair_upload_start<P: StepPorts>(
         &task.content_sha256,
     )?
     else {
+        mark_repair_key_attempted(
+            deps,
+            &task.slot_id,
+            &task.broken_binding_id,
+            &task.content_sha256,
+        );
         return Ok(PreparedStageStart::SkipSlot);
     };
     let blob_store = deps
@@ -167,10 +216,22 @@ pub(super) fn prepare_repair_upload_start<P: StepPorts>(
         .read_blob(&task.storage_key)
         .map_err(|e| SyncError::Crypto(format!("failed to read local attachment blob: {e}")))?
     else {
+        mark_repair_key_attempted(
+            deps,
+            &task.slot_id,
+            &task.broken_binding_id,
+            &task.content_sha256,
+        );
         return Ok(PreparedStageStart::SkipSlot);
     };
     let raw_plain = Zeroizing::new(raw_plain);
     if hex_lower(&sha256_bytes(&raw_plain)) != task.content_sha256 {
+        mark_repair_key_attempted(
+            deps,
+            &task.slot_id,
+            &task.broken_binding_id,
+            &task.content_sha256,
+        );
         return Ok(PreparedStageStart::SkipSlot);
     }
     let blob_id = random_uuid_v4(deps.rng)?;
@@ -234,16 +295,17 @@ pub(super) fn persist_repaired_attachment_projection<P: StepPorts>(
 }
 
 impl AttachmentSyncStepMachine {
-    pub(super) fn finish_hydrate_missing<P: StepPorts>(
+    pub(super) fn settle_hydrate_missing_failure<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        downloads: Vec<HydratedAttachmentDownload>,
         missing_blob_message: Option<String>,
-    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
-        self.completed_downloads.extend(downloads);
+    ) -> Result<(), SyncError> {
         let app_kind = deps.exec.default_app_kind().to_owned();
-        if self.outgoing == OutgoingWrites::Send
-            && list_pending_attachments(deps.storage, &self.local_id)?.is_empty()
+        if self.outgoing != OutgoingWrites::Send {
+            self.pending_missing_blob_message = missing_blob_message;
+            return Ok(());
+        }
+        if list_pending_attachments(deps.storage, &self.local_id)?.is_empty()
             && !has_queued_history_updates(deps.storage, &app_kind, &self.local_id)?
             && get_document(deps.storage, &app_kind, &self.local_id)?
                 .is_some_and(|note| note.sync_failure.is_write_access_denied())
@@ -263,6 +325,17 @@ impl AttachmentSyncStepMachine {
                 deps.env.now_iso,
             )?;
         }
+        Ok(())
+    }
+
+    pub(super) fn finish_hydrate_missing<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        downloads: Vec<HydratedAttachmentDownload>,
+        missing_blob_message: Option<String>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        self.completed_downloads.extend(downloads);
+        self.settle_hydrate_missing_failure(deps, missing_blob_message)?;
         deps.exec.stats_mut().incr_attachment_sync();
         Ok(Some(SyncStepProgress::Done(())))
     }
@@ -277,7 +350,12 @@ impl AttachmentSyncStepMachine {
             != OutgoingWrites::Send
         {
             self.pending_repairs.clear();
+            self.check_repair = false;
             return Ok(false);
+        }
+        self.outgoing = OutgoingWrites::Send;
+        if let Some(msg) = self.pending_missing_blob_message.take() {
+            self.settle_hydrate_missing_failure(deps, Some(msg))?;
         }
         if folders == FolderKeys::AsServed && needs_repair(deps, &doc_projection)? {
             self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
@@ -298,14 +376,95 @@ impl AttachmentSyncStepMachine {
             )));
         Ok(true)
     }
+
+    pub(super) fn finish_repair_access_lost<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) {
+        mark_repair_tasks_attempted(deps, &self.pending_repairs);
+        self.pending_repairs.clear();
+        self.check_repair = false;
+        deps.exec.stats_mut().incr_attachment_sync();
+        self.phase = AttachPhase::Done;
+    }
+
+    pub(super) fn settle_repair_write_access<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        access: AttachWriteAccess,
+        doc_projection: Value,
+        folders: FolderKeys,
+    ) -> Result<(), SyncError> {
+        match access {
+            AttachWriteAccess::Held => {
+                if !self.enter_repair_upload(deps, doc_projection, folders)? {
+                    deps.exec.stats_mut().incr_attachment_sync();
+                    self.phase = AttachPhase::Done;
+                }
+            }
+            AttachWriteAccess::Lost => self.finish_repair_access_lost(deps),
+            AttachWriteAccess::Unproven(err) => {
+                self.pending_repairs.clear();
+                if err.is_transient_failure() {
+                    return Err(err);
+                }
+                self.check_repair = false;
+                deps.exec.stats_mut().incr_attachment_sync();
+                self.phase = AttachPhase::Done;
+            }
+        }
+        Ok(())
+    }
 }
 
-/// True when a repair `POST /blobs/{id}/attachment-bindings` hit a 409 slot
-/// race (e.g. another holder already replaced the broken `previousBindingId`).
-pub(super) fn is_concurrent_repair_conflict(err: &SyncError) -> bool {
-    matches!(err, SyncError::HttpStatus(http) if http.status == 409)
-        && !is_attachment_access_state_stale(err)
-        && !is_attachment_document_changed(err)
+/// True when a repair `POST /blobs/{id}/attachment-bindings` hit an uncoded
+/// HTTP `409` that may be a concurrent slot race and should be verified by
+/// re-listing `GET /documents/{id}/attachments`.
+pub(super) fn is_possible_repair_slot_conflict(err: &SyncError) -> bool {
+    matches!(err, SyncError::HttpStatus(http) if http.status == 409 && http.code.is_none())
+}
+
+/// Verifies after an uncoded `409` on repair bind whether the broken binding
+/// was already replaced or healed. Returns `Ok(true)` if resolved (race lost),
+/// or `Ok(false)` if the same broken binding is still active and missing bytes.
+pub(super) fn settle_verify_repair_conflict<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    active: &ActiveAttachmentUpload,
+    existing_bindings: &mut StringMap<String>,
+    existing_binding_missing: &mut StringMap<bool>,
+    raw: Option<Result<HttpResponse, PortError>>,
+) -> Result<bool, SyncError> {
+    let raw = require_incoming_response(raw, "verify_repair_conflict")?;
+    let resp = decode_step_json_response(raw)?;
+    let listed = parse_document_attachments_list(&resp)?;
+    *existing_bindings = StringMap::from_pairs(
+        listed
+            .iter()
+            .map(|b| (b.slot_id.clone(), b.binding_id.clone())),
+    );
+    *existing_binding_missing =
+        StringMap::from_pairs(listed.into_iter().map(|b| (b.slot_id, b.bytes_missing)));
+    let still_broken = active.kind.broken_binding_id().is_some_and(|broken| {
+        existing_bindings
+            .get(&active.pending.slot_id)
+            .is_some_and(|id| id == broken)
+            && existing_binding_missing
+                .get(&active.pending.slot_id)
+                .copied()
+                .unwrap_or(false)
+    });
+    if !still_broken {
+        if let Some(broken) = active.kind.broken_binding_id() {
+            mark_repair_key_attempted(
+                deps,
+                &active.pending.slot_id,
+                broken,
+                &active.plaintext_sha256,
+            );
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Builds a best-effort `POST /blobs/{blobId}/report-missing` request after an

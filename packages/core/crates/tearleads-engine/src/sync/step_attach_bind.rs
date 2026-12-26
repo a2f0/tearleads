@@ -15,7 +15,8 @@ use super::attachments::{
 };
 use super::error::find_header;
 use super::step_attach_repair::{
-    is_concurrent_repair_conflict, persist_repaired_attachment_projection,
+    is_possible_repair_slot_conflict, mark_repair_key_attempted,
+    persist_repaired_attachment_projection,
 };
 use super::step_attach_stage::{ActiveAttachmentUpload, build_part_put_request};
 use super::step_http::{
@@ -30,6 +31,7 @@ pub(super) enum StageActivation {
 
 pub(super) enum BindPostOutcome {
     Bound,
+    VerifyRepairConflict(Box<SyncError>),
     RefreshAccess,
     DocumentChanged,
 }
@@ -39,7 +41,7 @@ pub(super) fn activate_stage_for_upload<P: StepPorts>(
     active: &mut ActiveAttachmentUpload,
     stage: MultipartStageStatusWire,
 ) -> Result<StageActivation, SyncError> {
-    if !active.is_repair
+    if !active.kind.is_repair()
         && !persist_stage_id(
             deps.storage,
             &mut active.pending,
@@ -114,8 +116,14 @@ pub(super) fn settle_bind_post_response<P: StepPorts>(
         Ok(resp) => {
             let ack = parse_blob_attachment_bind_ack(&resp)?;
             assert_bind_ack_matches(&ack, prepared)?;
-            if active.is_repair {
+            if let Some(broken) = active.kind.broken_binding_id() {
                 persist_repaired_attachment_projection(deps, active)?;
+                mark_repair_key_attempted(
+                    deps,
+                    &active.pending.slot_id,
+                    broken,
+                    &active.plaintext_sha256,
+                );
             } else {
                 let _ = persist_bound_attachment(
                     deps.storage,
@@ -128,8 +136,8 @@ pub(super) fn settle_bind_post_response<P: StepPorts>(
             }
             Ok(BindPostOutcome::Bound)
         }
-        Err(ref err) if active.is_repair && is_concurrent_repair_conflict(err) => {
-            Ok(BindPostOutcome::Bound)
+        Err(err) if active.kind.is_repair() && is_possible_repair_slot_conflict(&err) => {
+            Ok(BindPostOutcome::VerifyRepairConflict(Box::new(err)))
         }
         Err(ref err) if is_attachment_access_state_stale(err) => {
             if active.access_refreshes >= MAX_ACCESS_STATE_REFRESHES {

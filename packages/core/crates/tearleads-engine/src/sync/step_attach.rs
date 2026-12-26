@@ -20,7 +20,7 @@ use super::step_attach_hydrate::HydrateAttachmentsStep;
 use super::step_attach_hydrate_download::HydrateDownloadLimits;
 pub use super::step_attach_hydrate_download::{HydratedAttachmentDownload, MAX_HYDRATE_BLOB_BYTES};
 use super::step_attach_refused::{AttachWriteCheck, DetachAfterPrune};
-use super::step_attach_repair::{RepairAttachmentTask, mark_repair_tasks_attempted};
+use super::step_attach_repair::RepairAttachmentTask;
 use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome};
 use super::step_doc_refused::has_refused_pending_attachments;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -87,6 +87,7 @@ pub struct AttachmentSyncStepMachine {
     pub(super) hydrate_only: bool,
     pub(super) check_repair: bool,
     pub(super) pending_repairs: Vec<RepairAttachmentTask>,
+    pub(super) pending_missing_blob_message: Option<String>,
     pub(super) completed_downloads: Vec<HydratedAttachmentDownload>,
     pub(super) phase: AttachPhase,
 }
@@ -113,6 +114,7 @@ impl AttachmentSyncStepMachine {
             hydrate_only: false,
             check_repair: false,
             pending_repairs: Vec::new(),
+            pending_missing_blob_message: None,
             completed_downloads: Vec::new(),
             phase: AttachPhase::Init,
         }
@@ -298,8 +300,7 @@ impl AttachmentSyncStepMachine {
                 }
                 if !self.hydrate_only && !repair_tasks.is_empty() {
                     self.completed_downloads.extend(downloads);
-                    mark_repair_tasks_attempted(deps, &repair_tasks);
-                    self.check_repair = false;
+                    self.settle_hydrate_missing_failure(deps, missing_blob_message)?;
                     self.pending_repairs = repair_tasks;
                     self.phase = AttachPhase::CheckWriteAccess(Box::new(
                         AttachWriteCheck::for_repair(self.document_id.clone()),
@@ -402,55 +403,7 @@ impl AttachmentSyncStepMachine {
                 self.step_check_write_access(deps, check, incoming)
             }
             AttachPhase::RepairAncestors(sub) => self.step_repair_ancestors(deps, sub, incoming),
-            AttachPhase::UploadPending(mut sub) => {
-                let is_repair = sub.is_repair_mode();
-                match sub.step(deps, incoming, &mut self.warmed_users) {
-                    Ok(SyncStepProgress::NeedHttp(req)) => {
-                        self.phase = AttachPhase::UploadPending(sub);
-                        Ok(Some(SyncStepProgress::NeedHttp(req)))
-                    }
-                    Ok(SyncStepProgress::Done(_)) if is_repair => {
-                        deps.exec.stats_mut().incr_attachment_sync();
-                        Ok(Some(SyncStepProgress::Done(())))
-                    }
-                    Err(err) if is_repair && is_forbidden_error(&err) => {
-                        deps.exec.stats_mut().incr_attachment_sync();
-                        Ok(Some(SyncStepProgress::Done(())))
-                    }
-                    Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(proj))) => {
-                        self.check_refreshed_projection(proj);
-                        Ok(None)
-                    }
-                    Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready {
-                        doc_projection,
-                        outgoing,
-                        ..
-                    })) if outgoing != OutgoingWrites::Send => {
-                        self.outgoing = outgoing;
-                        self.phase = self.hydrate_missing(doc_projection, None);
-                        Ok(None)
-                    }
-                    Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready {
-                        doc_projection,
-                        access,
-                        ..
-                    })) => {
-                        let next = DetachRemovedSlotsStep::new(
-                            self.local_id.clone(),
-                            self.document_id.clone(),
-                            doc_projection,
-                            *access,
-                        );
-                        self.phase = AttachPhase::DetachRemoved {
-                            sub: Box::new(next),
-                            after_prune: DetachAfterPrune::Hydrate,
-                        };
-                        Ok(None)
-                    }
-                    Err(err) if is_forbidden_error(&err) => Ok(self.begin_refusal_check(err)),
-                    Err(err) => Err(err),
-                }
-            }
+            AttachPhase::UploadPending(sub) => self.step_upload_pending(deps, sub, incoming),
             AttachPhase::DetachRemoved { sub, after_prune } => {
                 self.step_detach_removed(deps, sub, after_prune, incoming)
             }
@@ -458,6 +411,76 @@ impl AttachmentSyncStepMachine {
                 self.step_hydrate_missing(deps, sub, after_error, incoming)
             }
             AttachPhase::Done => Ok(Some(SyncStepProgress::Done(()))),
+        }
+    }
+
+    fn step_upload_pending<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        mut sub: Box<UploadPendingAttachmentsStep>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+    ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
+        let is_repair = sub.is_repair_mode();
+        match sub.step(deps, incoming, &mut self.warmed_users) {
+            Ok(SyncStepProgress::NeedHttp(req)) => {
+                self.phase = AttachPhase::UploadPending(sub);
+                Ok(Some(SyncStepProgress::NeedHttp(req)))
+            }
+            Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(_))) if is_repair => {
+                sub.mark_remaining_repairs_attempted(deps);
+                self.check_repair = false;
+                deps.exec.stats_mut().incr_attachment_sync();
+                Ok(Some(SyncStepProgress::Done(())))
+            }
+            Ok(SyncStepProgress::Done(_)) if is_repair => {
+                self.check_repair = false;
+                deps.exec.stats_mut().incr_attachment_sync();
+                Ok(Some(SyncStepProgress::Done(())))
+            }
+            Err(err) if is_repair && is_forbidden_error(&err) => {
+                sub.mark_remaining_repairs_attempted(deps);
+                self.check_repair = false;
+                deps.exec.stats_mut().incr_attachment_sync();
+                Ok(Some(SyncStepProgress::Done(())))
+            }
+            Err(err) if is_repair => {
+                if !err.is_transient_failure() {
+                    self.check_repair = false;
+                }
+                Err(err)
+            }
+            Ok(SyncStepProgress::Done(UploadPendingOutcome::AccessLost(proj))) => {
+                self.check_refreshed_projection(proj);
+                Ok(None)
+            }
+            Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready {
+                doc_projection,
+                outgoing,
+                ..
+            })) if outgoing != OutgoingWrites::Send => {
+                self.outgoing = outgoing;
+                self.phase = self.hydrate_missing(doc_projection, None);
+                Ok(None)
+            }
+            Ok(SyncStepProgress::Done(UploadPendingOutcome::Ready {
+                doc_projection,
+                access,
+                ..
+            })) => {
+                let next = DetachRemovedSlotsStep::new(
+                    self.local_id.clone(),
+                    self.document_id.clone(),
+                    doc_projection,
+                    *access,
+                );
+                self.phase = AttachPhase::DetachRemoved {
+                    sub: Box::new(next),
+                    after_prune: DetachAfterPrune::Hydrate,
+                };
+                Ok(None)
+            }
+            Err(err) if is_forbidden_error(&err) => Ok(self.begin_refusal_check(err)),
+            Err(err) => Err(err),
         }
     }
 }
