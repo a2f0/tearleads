@@ -11,62 +11,57 @@ import {
 } from "./labels";
 import type { ExplorerModalState } from "./types";
 
-const modalFixtures: ReadonlyArray<{
-  error: string;
-  log: string;
-  state: ExplorerModalState;
-  submitLabel: string;
-  submittingLabel: string;
-  title: string;
-}> = [
-  {
-    error: "Failed to create child container.",
-    log: "Failed to create child container:",
-    state: { mode: "create-child", nodeId: "container-1" },
-    submitLabel: "Create",
-    submittingLabel: "Creating...",
-    title: "Create Child Folder",
-  },
-  {
-    error: "Failed to rename container.",
-    log: "Failed to rename container:",
-    state: { mode: "rename", nodeId: "container-1" },
-    submitLabel: "Rename",
-    submittingLabel: "Renaming...",
-    title: "Rename Container",
-  },
-  {
-    error: "Failed to link document.",
-    log: "Failed to link document:",
-    state: { mode: "link-document", documentLocalId: "note-1" },
-    submitLabel: "Link",
-    submittingLabel: "Linking...",
-    title: "Link Document",
-  },
-  {
-    error: "Failed to move container.",
-    log: "Failed to move container:",
-    state: { mode: "move", nodeId: "container-1" },
-    submitLabel: "Move",
-    submittingLabel: "Moving...",
-    title: "Move Container",
-  },
-  {
-    error: "Failed to move document.",
-    log: "Failed to move document:",
-    state: { mode: "move-document", documentLocalId: "note-1" },
-    submitLabel: "Move",
-    submittingLabel: "Moving...",
-    title: "Move Document",
-  },
-  {
-    error: "Failed to share container with peer.",
-    log: "Failed to share container with peer:",
-    state: { mode: "share-peer", nodeId: "container-1" },
-    submitLabel: "Share",
-    submittingLabel: "Sharing...",
-    title: "Share Container",
-  },
+const modalFixtures: ReadonlyArray<
+  readonly [ExplorerModalState, string, string, string, string, string]
+> = [
+  [
+    { mode: "create-child", nodeId: "container-1" },
+    "Create",
+    "Creating...",
+    "Create Child Folder",
+    "Failed to create child container.",
+    "Failed to create child container:",
+  ],
+  [
+    { mode: "rename", nodeId: "container-1" },
+    "Rename",
+    "Renaming...",
+    "Rename Container",
+    "Failed to rename container.",
+    "Failed to rename container:",
+  ],
+  [
+    { mode: "link-document", documentLocalId: "note-1" },
+    "Link",
+    "Linking...",
+    "Link Document",
+    "Failed to link document.",
+    "Failed to link document:",
+  ],
+  [
+    { mode: "move", nodeId: "container-1" },
+    "Move",
+    "Moving...",
+    "Move Container",
+    "Failed to move container.",
+    "Failed to move container:",
+  ],
+  [
+    { mode: "move-document", documentLocalId: "note-1" },
+    "Move",
+    "Moving...",
+    "Move Document",
+    "Failed to move document.",
+    "Failed to move document:",
+  ],
+  [
+    { mode: "share-peer", nodeId: "container-1" },
+    "Share",
+    "Sharing...",
+    "Share Container",
+    "Failed to share container with peer.",
+    "Failed to share container with peer:",
+  ],
 ];
 
 test("a share that fails says why, if there is something to do about it", () => {
@@ -91,99 +86,73 @@ test("a share that fails says why, if there is something to do about it", () => 
 });
 
 test("modal labels cover every explorer modal mode", () => {
-  for (const fixture of modalFixtures) {
-    expect(getExplorerModalError(fixture.state.mode)).toBe(fixture.error);
-    expect(getExplorerModalLog(fixture.state.mode)).toBe(fixture.log);
-    expect(getExplorerModalTitle(fixture.state)).toBe(fixture.title);
-    expect(getExplorerModalSubmitLabel(fixture.state, false)).toBe(
-      fixture.submitLabel,
-    );
-    expect(getExplorerModalSubmitLabel(fixture.state, true)).toBe(
-      fixture.submittingLabel,
-    );
+  for (const [
+    state,
+    submitLabel,
+    submittingLabel,
+    title,
+    error,
+    log,
+  ] of modalFixtures) {
+    expect(getExplorerModalError(state.mode)).toBe(error);
+    expect(getExplorerModalLog(state.mode)).toBe(log);
+    expect(getExplorerModalTitle(state)).toBe(title);
+    expect(getExplorerModalSubmitLabel(state, false)).toBe(submitLabel);
+    expect(getExplorerModalSubmitLabel(state, true)).toBe(submittingLabel);
   }
 });
 
 test("submit disabled state enforces mode-specific requirements", () => {
-  expect(
+  const submitDisabled = (
+    overrides: Partial<Parameters<typeof isExplorerModalSubmitDisabled>[0]>,
+  ) =>
     isExplorerModalSubmitDisabled({
-      draftName: "Child",
-      draftTargetContainerId: "",
-      isSubmittingModal: true,
-      modalState: { mode: "create-child", nodeId: "container-1" },
-      peerUserId: null,
-    }),
-  ).toBe(true);
-
-  expect(
-    isExplorerModalSubmitDisabled({
-      draftName: "   ",
+      draftName: "",
       draftTargetContainerId: "",
       isSubmittingModal: false,
       modalState: { mode: "rename", nodeId: "container-1" },
       peerUserId: null,
-    }),
-  ).toBe(true);
+      ...overrides,
+    });
 
-  expect(
-    isExplorerModalSubmitDisabled({
-      draftName: "Renamed",
-      draftTargetContainerId: "",
-      isSubmittingModal: false,
-      modalState: { mode: "rename", nodeId: "container-1" },
-      peerUserId: null,
-    }),
-  ).toBe(false);
+  const cases: ReadonlyArray<
+    readonly [
+      Partial<Parameters<typeof isExplorerModalSubmitDisabled>[0]>,
+      boolean,
+    ]
+  > = [
+    [
+      {
+        draftName: "Child",
+        isSubmittingModal: true,
+        modalState: { mode: "create-child", nodeId: "container-1" },
+      },
+      true,
+    ],
+    [{ draftName: "   " }, true],
+    [{ draftName: "Renamed" }, false],
+    [{ modalState: { mode: "purge", nodeId: "container-1" } }, false],
+    [{ modalState: { mode: "move", nodeId: "container-1" } }, true],
+    [
+      {
+        draftTargetContainerId: "target-container",
+        modalState: { mode: "move-document", documentLocalId: "note-1" },
+      },
+      false,
+    ],
+    [{ modalState: { mode: "share-peer", nodeId: "container-1" } }, true],
+    [
+      {
+        modalState: { mode: "share-peer", nodeId: "container-1" },
+        peerUserId: "peer-user",
+      },
+      false,
+    ],
+  ];
 
-  expect(
-    isExplorerModalSubmitDisabled({
-      draftName: "",
-      draftTargetContainerId: "",
-      isSubmittingModal: false,
-      modalState: { mode: "purge", nodeId: "container-1" },
-      peerUserId: null,
-    }),
-  ).toBe(false);
-
-  expect(
-    isExplorerModalSubmitDisabled({
-      draftName: "",
-      draftTargetContainerId: "",
-      isSubmittingModal: false,
-      modalState: { mode: "move", nodeId: "container-1" },
-      peerUserId: null,
-    }),
-  ).toBe(true);
-
-  expect(
-    isExplorerModalSubmitDisabled({
-      draftName: "",
-      draftTargetContainerId: "target-container",
-      isSubmittingModal: false,
-      modalState: { mode: "move-document", documentLocalId: "note-1" },
-      peerUserId: null,
-    }),
-  ).toBe(false);
-
-  expect(
-    isExplorerModalSubmitDisabled({
-      draftName: "",
-      draftTargetContainerId: "",
-      isSubmittingModal: false,
-      modalState: { mode: "share-peer", nodeId: "container-1" },
-      peerUserId: null,
-    }),
-  ).toBe(true);
-
-  expect(
-    isExplorerModalSubmitDisabled({
-      draftName: "",
-      draftTargetContainerId: "",
-      isSubmittingModal: false,
-      modalState: { mode: "share-peer", nodeId: "container-1" },
-      peerUserId: "peer-user",
-    }),
-  ).toBe(false);
+  for (const [input, expected] of cases) {
+    expect(submitDisabled(input)).toBe(expected);
+  }
 });
 
 test("a path-length refusal names the reason instead of the generic failure", () => {

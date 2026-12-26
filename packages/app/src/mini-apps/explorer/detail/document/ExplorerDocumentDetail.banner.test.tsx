@@ -148,26 +148,38 @@ function renderDetail(params: Parameters<typeof detailElement>[0]) {
   return render(detailElement(params));
 }
 
-test("remotely_purged document renders read-only with Save a copy and Discard local copy actions", async () => {
+async function renderReadOnlyErrorBanner(params: {
+  bannerTitle: string;
+  selectedDocument?: ReturnType<typeof makeSummary>;
+  syncOverrides: Partial<typeof syncedContainerDocumentObjectSyncState>;
+}) {
   stubDocumentViewer();
   const { calls, controls } = makeControls();
   const view = renderDetail({
     controls,
-    selectedDocument: makeSummary({ containerId: null }),
+    selectedDocument: params.selectedDocument ?? makeSummary(),
     syncState: {
       ...syncedContainerDocumentObjectSyncState,
+      status: "error",
+      ...params.syncOverrides,
+    },
+  });
+  await waitFor(() => expect(view.getByText(params.bannerTitle)).toBeTruthy());
+  const viewer = view.getByTestId("stub-doc-app");
+  expect(viewer.getAttribute("data-readonly")).toBe("true");
+  return { calls, view, viewer };
+}
+
+test("remotely_purged document renders read-only with Save a copy and Discard local copy actions", async () => {
+  const { calls, view, viewer } = await renderReadOnlyErrorBanner({
+    bannerTitle: "Permanently deleted remotely",
+    selectedDocument: makeSummary({ containerId: null }),
+    syncOverrides: {
       category: "lifecycle",
       pendingUpdateCount: 2,
       refusalCode: "remotely_purged",
-      status: "error",
     },
   });
-
-  await waitFor(() =>
-    expect(view.getByText("Permanently deleted remotely")).toBeTruthy(),
-  );
-  const viewer = view.getByTestId("stub-doc-app");
-  expect(viewer.getAttribute("data-readonly")).toBe("true");
   expect(viewer.getAttribute("data-initial-editing")).toBe("false");
 
   fireEvent.click(
@@ -182,26 +194,14 @@ test("remotely_purged document renders read-only with Save a copy and Discard lo
 });
 
 test("write_access_denied locks editing and exposes Save a copy, Discard local edits, and Inspect Outgoing", async () => {
-  stubDocumentViewer();
-  const { calls, controls } = makeControls();
-  const view = renderDetail({
-    controls,
-    selectedDocument: makeSummary(),
-    syncState: {
-      ...syncedContainerDocumentObjectSyncState,
+  const { calls, view } = await renderReadOnlyErrorBanner({
+    bannerTitle: "Write access revoked",
+    syncOverrides: {
       category: "access-lost",
       pendingUpdateCount: 1,
       refusalCode: "write_access_denied",
-      status: "error",
     },
   });
-
-  await waitFor(() =>
-    expect(view.getByText("Write access revoked")).toBeTruthy(),
-  );
-  expect(view.getByTestId("stub-doc-app").getAttribute("data-readonly")).toBe(
-    "true",
-  );
 
   fireEvent.click(
     view.getByRole("button", {

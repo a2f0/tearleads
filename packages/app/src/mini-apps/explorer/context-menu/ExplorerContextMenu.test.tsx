@@ -198,124 +198,87 @@ function ContainerContextMenuVariantHarness(params: {
   );
 }
 
+function openContainerContextMenu(
+  params: Parameters<typeof ContainerContextMenuVariantHarness>[0],
+) {
+  const view = render(<ContainerContextMenuVariantHarness {...params} />);
+  try {
+    fireEvent.contextMenu(view.getByRole("button", { name: "open" }));
+    return {
+      canMoveToTrash: view.getByLabelText("Can move to trash context menu node")
+        .textContent,
+      canPurge: view.getByLabelText("Can purge context menu node").textContent,
+      variant: view.getByLabelText("Container context menu variant")
+        .textContent,
+    };
+  } finally {
+    cleanup();
+  }
+}
+
 test("container context menu variant distinguishes contacts from other system containers", () => {
-  const contactsView = render(
-    <ContainerContextMenuVariantHarness nodeId={contactsNode.id} />,
+  expect(openContainerContextMenu({ nodeId: contactsNode.id }).variant).toBe(
+    "contacts",
   );
-  fireEvent.contextMenu(contactsView.getByRole("button", { name: "open" }));
-  expect(
-    contactsView.getByLabelText("Container context menu variant").textContent,
-  ).toBe("contacts");
-  cleanup();
-
-  const trashView = render(
-    <ContainerContextMenuVariantHarness nodeId={trashNode.id} />,
+  expect(openContainerContextMenu({ nodeId: trashNode.id }).variant).toBe(
+    "system",
   );
-  fireEvent.contextMenu(trashView.getByRole("button", { name: "open" }));
-  expect(
-    trashView.getByLabelText("Container context menu variant").textContent,
-  ).toBe("system");
-  cleanup();
-
-  const rootView = render(
-    <ContainerContextMenuVariantHarness nodeId={rootNode.id} />,
+  expect(openContainerContextMenu({ nodeId: rootNode.id }).variant).toBe(
+    "default",
   );
-  fireEvent.contextMenu(rootView.getByRole("button", { name: "open" }));
-  expect(
-    rootView.getByLabelText("Container context menu variant").textContent,
-  ).toBe("default");
 });
 
 test("container purge gate offers Delete Forever only for a user folder under trash", () => {
-  // A user folder nested in Trash is purgeable...
-  const trashedView = render(
-    <ContainerContextMenuVariantHarness nodeId={trashChildNode.id} />,
+  // A user folder nested in Trash is purgeable, but Trash itself, normal
+  // folders, and write-only collaborators are not.
+  expect(openContainerContextMenu({ nodeId: trashChildNode.id }).canPurge).toBe(
+    "true",
   );
-  fireEvent.contextMenu(trashedView.getByRole("button", { name: "open" }));
-  expect(
-    trashedView.getByLabelText("Can purge context menu node").textContent,
-  ).toBe("true");
-  cleanup();
-
-  // ...but the Trash bin itself (a system container) is not.
-  const trashView = render(
-    <ContainerContextMenuVariantHarness nodeId={trashNode.id} />,
+  expect(openContainerContextMenu({ nodeId: trashNode.id }).canPurge).toBe(
+    "false",
   );
-  fireEvent.contextMenu(trashView.getByRole("button", { name: "open" }));
-  expect(
-    trashView.getByLabelText("Can purge context menu node").textContent,
-  ).toBe("false");
-  cleanup();
-
-  // ...and a normal folder outside trash is not.
-  const contactsView = render(
-    <ContainerContextMenuVariantHarness nodeId={contactsNode.id} />,
+  expect(openContainerContextMenu({ nodeId: contactsNode.id }).canPurge).toBe(
+    "false",
   );
-  fireEvent.contextMenu(contactsView.getByRole("button", { name: "open" }));
   expect(
-    contactsView.getByLabelText("Can purge context menu node").textContent,
-  ).toBe("false");
-  cleanup();
-
-  // ...and a write-only collaborator cannot purge a trashed folder.
-  const writeOnlyTrashed = render(
-    <ContainerContextMenuVariantHarness
-      nodeId={trashChildNode.id}
-      nodes={[
+    openContainerContextMenu({
+      nodeId: trashChildNode.id,
+      nodes: [
         rootNode,
         contactsNode,
         trashNode,
         { ...trashChildNode, effectiveAccessLevel: "write" },
         userFolderNode,
-      ]}
-    />,
-  );
-  fireEvent.contextMenu(writeOnlyTrashed.getByRole("button", { name: "open" }));
-  expect(
-    writeOnlyTrashed.getByLabelText("Can purge context menu node").textContent,
+      ],
+    }).canPurge,
   ).toBe("false");
 });
 
 test("container move-to-trash gate offers Move to Trash only for a normal folder outside trash", () => {
-  const expectations: Array<{ label: string; nodeId: string; can: string }> = [
-    // A writable, non-system folder under root is the one trashable case.
-    { label: "user folder", nodeId: userFolderNode.id, can: "true" },
-    // Already under Trash — it is purged, not re-trashed.
-    { label: "trashed folder", nodeId: trashChildNode.id, can: "false" },
-    // The Trash bin itself is a protected system container.
-    { label: "trash bin", nodeId: trashNode.id, can: "false" },
-    // Contacts is a protected system container.
-    { label: "contacts", nodeId: contactsNode.id, can: "false" },
-    // Root cannot be trashed.
-    { label: "root", nodeId: rootNode.id, can: "false" },
-    // Moving a folder takes admin access.
-    { label: "folder to write in", nodeId: sharedForWriting.id, can: "false" },
+  const expectations: ReadonlyArray<[string, string]> = [
+    [userFolderNode.id, "true"],
+    [trashChildNode.id, "false"],
+    [trashNode.id, "false"],
+    [contactsNode.id, "false"],
+    [rootNode.id, "false"],
+    [sharedForWriting.id, "false"],
   ];
 
-  for (const { nodeId, can } of expectations) {
-    const view = render(<ContainerContextMenuVariantHarness nodeId={nodeId} />);
-    fireEvent.contextMenu(view.getByRole("button", { name: "open" }));
-    expect(
-      view.getByLabelText("Can move to trash context menu node").textContent,
-    ).toBe(can);
-    cleanup();
+  for (const [nodeId, can] of expectations) {
+    expect(openContainerContextMenu({ nodeId }).canMoveToTrash).toBe(can);
   }
 });
 
 test("folder move to Trash requires a writable destination", () => {
-  const view = render(
-    <ContainerContextMenuVariantHarness
-      nodeId={userFolderNode.id}
-      nodes={[
+  expect(
+    openContainerContextMenu({
+      nodeId: userFolderNode.id,
+      nodes: [
         rootNode,
         userFolderNode,
         { ...trashNode, effectiveAccessLevel: "read" },
-      ]}
-    />,
-  );
-  fireEvent.contextMenu(view.getByRole("button", { name: "open" }));
-  expect(
-    view.getByLabelText("Can move to trash context menu node").textContent,
+      ],
+    }).canMoveToTrash,
   ).toBe("false");
 });
 
@@ -341,20 +304,13 @@ test("move-to-trash gate hides for a folder under a DUPLICATE Trash node the res
     parentId: trashB.id,
   };
 
-  const view = render(
-    <ContainerContextMenuVariantHarness
-      nodeId={trashedFolder.id}
-      nodes={[rootNode, trashA, trashB, trashedFolder]}
-      trashContainerId={trashA.id}
-    />,
-  );
-  fireEvent.contextMenu(view.getByRole("button", { name: "open" }));
   expect(
-    view.getByLabelText("Can move to trash context menu node").textContent,
-  ).toBe("false");
-  expect(view.getByLabelText("Can purge context menu node").textContent).toBe(
-    "true",
-  );
+    openContainerContextMenu({
+      nodeId: trashedFolder.id,
+      nodes: [rootNode, trashA, trashB, trashedFolder],
+      trashContainerId: trashA.id,
+    }),
+  ).toMatchObject({ canMoveToTrash: "false", canPurge: "true" });
 });
 
 test("move-to-trash gate hides for a folder under a foreign org's shared Trash", () => {
@@ -386,73 +342,58 @@ test("move-to-trash gate hides for a folder under a foreign org's shared Trash",
     parentId: foreignTrash.id,
   };
 
-  const view = render(
-    <ContainerContextMenuVariantHarness
-      nodeId={foreignFolder.id}
-      nodes={[rootNode, trashNode, foreignRoot, foreignTrash, foreignFolder]}
-      rulesContext={foreignRulesContext}
-      trashContainerId={trashNode.id}
-    />,
-  );
-  fireEvent.contextMenu(view.getByRole("button", { name: "open" }));
   expect(
-    view.getByLabelText("Can move to trash context menu node").textContent,
-  ).toBe("false");
-  expect(view.getByLabelText("Can purge context menu node").textContent).toBe(
-    "true",
-  );
+    openContainerContextMenu({
+      nodeId: foreignFolder.id,
+      nodes: [rootNode, trashNode, foreignRoot, foreignTrash, foreignFolder],
+      rulesContext: foreignRulesContext,
+      trashContainerId: trashNode.id,
+    }),
+  ).toMatchObject({ canMoveToTrash: "false", canPurge: "true" });
 });
 
-test("right-clicking a detail-pane row opens its menu without navigating", () => {
-  for (const row of [folderRow, documentRow]) {
-    const navigations: Array<string | null> = [];
-    const openedTargets: Array<ExplorerContextMenuState["id"]> = [];
-    const view = render(
-      <ItemContextMenuHarness
-        navigations={navigations}
-        openedTargets={openedTargets}
-        row={row}
-      />,
-    );
-
-    fireEvent.click(view.getByRole("button", { name: "open" }));
-
-    // The menu opens for the right-clicked row, but no selection/navigation
-    // side effect fires (a left-click is what navigates, not a right-click).
-    expect(navigations).toEqual([]);
-    expect(openedTargets).toHaveLength(1);
-    if (row.itemKind === "container") {
-      expect(openedTargets[0]).toEqual({
-        kind: "container",
-        containerId: row.id,
-      });
-    } else {
-      if (row.containerId === null) {
-        throw new Error("Expected the fixture document to have a container.");
-      }
-      expect(openedTargets[0]).toEqual({
-        kind: "document",
-        containerId: row.containerId,
-        localId: row.localId,
-      });
-    }
-
-    cleanup();
-  }
-});
-
-test("an orphan recovery row opens the Recovery document context menu", () => {
+function openItemContextMenu(row: ContainerItemRow) {
   const navigations: Array<string | null> = [];
   const openedTargets: Array<ExplorerContextMenuState["id"]> = [];
   const view = render(
     <ItemContextMenuHarness
       navigations={navigations}
       openedTargets={openedTargets}
-      row={{ ...documentRow, containerId: null }}
+      row={row}
     />,
   );
+  try {
+    fireEvent.click(view.getByRole("button", { name: "open" }));
+    return { navigations, openedTargets };
+  } finally {
+    cleanup();
+  }
+}
 
-  fireEvent.click(view.getByRole("button", { name: "open" }));
+test("right-clicking a detail-pane row opens its menu without navigating", () => {
+  for (const row of [folderRow, documentRow]) {
+    const { navigations, openedTargets } = openItemContextMenu(row);
+
+    // The menu opens for the right-clicked row, but no selection/navigation
+    // side effect fires (a left-click is what navigates, not a right-click).
+    expect(navigations).toEqual([]);
+    expect(openedTargets).toEqual([
+      row.itemKind === "container"
+        ? { kind: "container", containerId: row.id }
+        : {
+            kind: "document",
+            containerId: row.containerId ?? "",
+            localId: row.localId,
+          },
+    ]);
+  }
+});
+
+test("an orphan recovery row opens the Recovery document context menu", () => {
+  const { navigations, openedTargets } = openItemContextMenu({
+    ...documentRow,
+    containerId: null,
+  });
 
   expect(navigations).toEqual([]);
   expect(openedTargets).toEqual([

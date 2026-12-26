@@ -13,16 +13,14 @@ import {
 } from "@testing-library/react";
 import { createElement } from "react";
 import { ExplorerDocumentInfoEditRangesSection } from "./ExplorerDocumentInfoEditRangesSection";
-import { compactAttributionSegment } from "./ExplorerDocumentInfoSections.testFixtures";
+import {
+  compactAttributionSegment,
+  createAttributionRangesPage,
+  createDocumentInfo as createBaseDocumentInfo,
+  createRemoteInfoWith,
+} from "./ExplorerDocumentInfoSections.testFixtures";
 
 afterEach(() => cleanup());
-
-/** The fields of a last page this device left nothing out of. */
-const LAST_PAGE = {
-  hasMore: false,
-  nextCursor: null,
-  voidUpdateIds: [],
-} satisfies Partial<DocumentAttributionRangesPage>;
 
 function createDocumentInfo(input?: {
   attributionRevision?: number | undefined;
@@ -30,65 +28,62 @@ function createDocumentInfo(input?: {
   includeAttribution?: boolean | undefined;
   localOnly?: boolean | undefined;
 }): DocumentInfo {
-  const local = {
-    accessEpoch: 1,
-    accessStateHash: "access-state-hash",
-    containerId: "container-1",
-    documentId: "document-1",
-    documentKind: "note" as const,
-    lastCommitLsn: "commit-1",
-    localId: "local-document-1",
-    peerPreemptionCount: 0,
-    pendingAttachmentByteLength: 0,
-    pendingAttachmentCount: 0,
-    pendingUpdateCount: 0,
-    syncFailureAttemptedAt: null,
-    syncFailureCode: null,
-    syncFailureMessage: null,
-    syncStatus: "synced" as const,
-    title: "Note",
-    updatedAt: "2026-06-20T10:00:00.000Z",
-    voidUpdateCount: 0,
-  };
   if (input?.localOnly) {
-    return { attachments: [], local, remoteInfo: null };
+    return createBaseDocumentInfo({ remoteInfo: null });
   }
-  return {
-    attachments: [],
-    local,
-    remoteInfo: {
-      activeAttachmentBindings: [],
+  return createBaseDocumentInfo({
+    remoteInfo: createRemoteInfoWith({
       attributionRevision: input?.attributionRevision ?? 7,
       attributionSegments:
         input?.includeAttribution === false ? [] : [compactAttributionSegment],
-      attributionStatus: "available",
-      authorizingContainerPaths: [],
-      blameRanges: [],
-      characterBlame: {
-        writers: [],
-        totalCharacterCount: 0,
-        unattributedCharacterCount: 0,
-      },
-      fieldBlame: [],
-      contentKeyEpoch: 1,
-      contentKeyTargetCount: 1,
-      contentKeyTargetHash: "content-key-target-hash",
-      contributors: [],
       currentManifestHash:
         input?.currentManifestHash ?? "document-manifest-hash",
-      documentContainerManifestHistoryCount: 0,
-      documentKekTargetCount: 1,
-      documentKeyTargetHash: "document-key-target-hash",
-      documentManifestContainerPathCount: 0,
-      documentManifestHistoryCount: 0,
-      linkedContainerKeyEpochCount: 0,
-      linkedContainerManifestCount: 0,
-      linkSetManifestHash: "link-set-manifest-hash",
-      manifestEpoch: 1,
-      previousManifestHash: null,
-      referencedPrincipalCount: 1,
-    },
-  };
+    }),
+  });
+}
+
+function renderEditRanges(
+  props: Parameters<typeof ExplorerDocumentInfoEditRangesSection>[0],
+) {
+  return render(createElement(ExplorerDocumentInfoEditRangesSection, props));
+}
+
+function expandEditRanges(view: ReturnType<typeof renderEditRanges>) {
+  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+}
+
+async function expectClosedAndClearedOnRerender(
+  updateId: string,
+  nextInfo: DocumentInfo,
+) {
+  let requestCount = 0;
+  const loadDocumentAttributionRanges =
+    async (): Promise<DocumentAttributionRangesPage> => {
+      requestCount += 1;
+      return createAttributionRangesPage([
+        { ...compactAttributionSegment, updateId },
+      ]);
+    };
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo(),
+    loadDocumentAttributionRanges,
+  });
+
+  expandEditRanges(view);
+  expect(await view.findByText(updateId)).toBeTruthy();
+
+  view.rerender(
+    createElement(ExplorerDocumentInfoEditRangesSection, {
+      documentInfo: nextInfo,
+      loadDocumentAttributionRanges,
+    }),
+  );
+
+  await waitFor(() =>
+    expect(view.getByRole("button", { name: "Show edit ranges" })).toBeTruthy(),
+  );
+  expect(view.container.querySelector("table")).toBeNull();
+  expect(requestCount).toBe(1);
 }
 
 test("loads only after expansion and lists detailed uploads", async () => {
@@ -97,39 +92,32 @@ test("loads only after expansion and lists detailed uploads", async () => {
     input: unknown,
   ): Promise<DocumentAttributionRangesPage> => {
     requests.push(input);
-    return {
-      attributionRevision: 7,
-      documentId: "document-1",
-      ...LAST_PAGE,
-      items: [
-        {
-          ...compactAttributionSegment,
-          endCounter: 5,
-          updateId: "update-aaaa",
-        },
-        {
-          ...compactAttributionSegment,
-          endCounter: 3,
-          peerId: "peer-2",
-          updateId: "update-bbbb",
-          writerKeyFingerprint: "fingerprint-2",
-          writerUserId: "writer-2",
-        },
-      ],
-    };
+    return createAttributionRangesPage([
+      {
+        ...compactAttributionSegment,
+        endCounter: 5,
+        updateId: "update-aaaa",
+      },
+      {
+        ...compactAttributionSegment,
+        endCounter: 3,
+        peerId: "peer-2",
+        updateId: "update-bbbb",
+        writerKeyFingerprint: "fingerprint-2",
+        writerUserId: "writer-2",
+      },
+    ]);
   };
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      attributionUserLabelResolver: (userId) =>
-        userId === "writer-1" ? "Countess" : null,
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges,
-    }),
-  );
+  const view = renderEditRanges({
+    attributionUserLabelResolver: (userId) =>
+      userId === "writer-1" ? "Countess" : null,
+    documentInfo: createDocumentInfo(),
+    loadDocumentAttributionRanges,
+  });
 
   expect(requests).toHaveLength(0);
   expect(view.container.querySelector("table")).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+  expandEditRanges(view);
 
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(requests).toEqual([
@@ -154,35 +142,29 @@ test("loads only after expansion and lists detailed uploads", async () => {
 });
 test("appends a revision-bound next page", async () => {
   const cursors: Array<string | null | undefined> = [];
-  const loadDocumentAttributionRanges = async (input: {
-    cursor?: string | null | undefined;
-  }): Promise<DocumentAttributionRangesPage> => {
-    cursors.push(input.cursor);
-    const isSecondPage = input.cursor === "next-page";
-    return {
-      attributionRevision: 7,
-      documentId: "document-1",
-      hasMore: !isSecondPage,
-      items: [
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo(),
+    loadDocumentAttributionRanges: async (input) => {
+      cursors.push(input.cursor);
+      const isSecondPage = input.cursor === "next-page";
+      return createAttributionRangesPage(
+        [
+          {
+            ...compactAttributionSegment,
+            endCounter: isSecondPage ? 4 : 2,
+            startCounter: isSecondPage ? 2 : 0,
+            updateId: isSecondPage ? "update-second" : "update-first",
+          },
+        ],
         {
-          ...compactAttributionSegment,
-          endCounter: isSecondPage ? 4 : 2,
-          startCounter: isSecondPage ? 2 : 0,
-          updateId: isSecondPage ? "update-second" : "update-first",
+          hasMore: !isSecondPage,
+          nextCursor: isSecondPage ? null : "next-page",
         },
-      ],
-      nextCursor: isSecondPage ? null : "next-page",
-      voidUpdateIds: [],
-    };
-  };
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges,
-    }),
-  );
+      );
+    },
+  });
 
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+  expandEditRanges(view);
   await view.findByText("update-first");
   expect(cursors).toEqual([null]);
 
@@ -194,32 +176,20 @@ test("appends a revision-bound next page", async () => {
 });
 test("shows an error and retries the failed page", async () => {
   let attempt = 0;
-  const loadDocumentAttributionRanges =
-    async (): Promise<DocumentAttributionRangesPage> => {
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo(),
+    loadDocumentAttributionRanges: async () => {
       attempt += 1;
       if (attempt === 1) {
         throw new Error("Range service unavailable");
       }
-      return {
-        attributionRevision: 7,
-        documentId: "document-1",
-        ...LAST_PAGE,
-        items: [
-          {
-            ...compactAttributionSegment,
-            updateId: "update-retried",
-          },
-        ],
-      };
-    };
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges,
-    }),
-  );
+      return createAttributionRangesPage([
+        { ...compactAttributionSegment, updateId: "update-retried" },
+      ]);
+    },
+  });
 
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+  expandEditRanges(view);
   expect(await view.findByText("Range service unavailable")).toBeTruthy();
   fireEvent.click(view.getByRole("button", { name: "Retry" }));
 
@@ -227,86 +197,18 @@ test("shows an error and retries the failed page", async () => {
   expect(attempt).toBe(2);
 });
 test("closes and clears when the compact revision changes", async () => {
-  let requestCount = 0;
-  const loadDocumentAttributionRanges =
-    async (): Promise<DocumentAttributionRangesPage> => {
-      requestCount += 1;
-      return {
-        attributionRevision: 7,
-        documentId: "document-1",
-        ...LAST_PAGE,
-        items: [
-          {
-            ...compactAttributionSegment,
-            updateId: "update-1",
-          },
-        ],
-      };
-    };
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges,
-    }),
+  await expectClosedAndClearedOnRerender(
+    "update-1",
+    createDocumentInfo({ attributionRevision: 8 }),
   );
-
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
-  expect(await view.findByText("update-1")).toBeTruthy();
-
-  view.rerender(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo({ attributionRevision: 8 }),
-      loadDocumentAttributionRanges,
-    }),
-  );
-
-  await waitFor(() =>
-    expect(view.getByRole("button", { name: "Show edit ranges" })).toBeTruthy(),
-  );
-  expect(view.container.querySelector("table")).toBeNull();
-  expect(requestCount).toBe(1);
 });
 test("closes and clears when the attribution manifest scope changes", async () => {
-  let requestCount = 0;
-  const loadDocumentAttributionRanges =
-    async (): Promise<DocumentAttributionRangesPage> => {
-      requestCount += 1;
-      return {
-        attributionRevision: 7,
-        documentId: "document-1",
-        ...LAST_PAGE,
-        items: [
-          {
-            ...compactAttributionSegment,
-            updateId: "old-scope-update",
-          },
-        ],
-      };
-    };
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges,
+  await expectClosedAndClearedOnRerender(
+    "old-scope-update",
+    createDocumentInfo({
+      currentManifestHash: "replacement-document-manifest-hash",
     }),
   );
-
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
-  expect(await view.findByText("old-scope-update")).toBeTruthy();
-
-  view.rerender(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo({
-        currentManifestHash: "replacement-document-manifest-hash",
-      }),
-      loadDocumentAttributionRanges,
-    }),
-  );
-
-  await waitFor(() =>
-    expect(view.getByRole("button", { name: "Show edit ranges" })).toBeTruthy(),
-  );
-  expect(view.container.querySelector("table")).toBeNull();
-  expect(requestCount).toBe(1);
 });
 test("ignores a stale page that resolves after the revision changes", async () => {
   let resolvePage: ((page: DocumentAttributionRangesPage) => void) | null =
@@ -314,14 +216,12 @@ test("ignores a stale page that resolves after the revision changes", async () =
   const pendingPage = new Promise<DocumentAttributionRangesPage>((resolve) => {
     resolvePage = resolve;
   });
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges: async () => pendingPage,
-    }),
-  );
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo(),
+    loadDocumentAttributionRanges: async () => pendingPage,
+  });
 
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+  expandEditRanges(view);
   expect(await view.findByText("Loading edit ranges...")).toBeTruthy();
   view.rerender(
     createElement(ExplorerDocumentInfoEditRangesSection, {
@@ -331,17 +231,11 @@ test("ignores a stale page that resolves after the revision changes", async () =
   );
 
   await act(async () => {
-    resolvePage?.({
-      attributionRevision: 7,
-      documentId: "document-1",
-      ...LAST_PAGE,
-      items: [
-        {
-          ...compactAttributionSegment,
-          updateId: "stale-update",
-        },
-      ],
-    });
+    resolvePage?.(
+      createAttributionRangesPage([
+        { ...compactAttributionSegment, updateId: "stale-update" },
+      ]),
+    );
     await pendingPage;
   });
 
@@ -351,40 +245,35 @@ test("ignores a stale page that resolves after the revision changes", async () =
 });
 test("surfaces a page revision mismatch without mixing its rows", async () => {
   const requests: DocumentAttributionRangesInput[] = [];
-  const loadDocumentAttributionRanges = async (
-    input: DocumentAttributionRangesInput,
-  ): Promise<DocumentAttributionRangesPage> => {
-    requests.push(input);
-    const isSecondPage = input.cursor === "next-page";
-    const isRestart = requests.length === 3;
-    return {
-      attributionRevision: isSecondPage || isRestart ? 8 : 7,
-      documentId: "document-1",
-      hasMore: !isSecondPage && !isRestart,
-      items: [
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo(),
+    loadDocumentAttributionRanges: async (input) => {
+      requests.push(input);
+      const isSecondPage = input.cursor === "next-page";
+      const isRestart = requests.length === 3;
+      return createAttributionRangesPage(
+        [
+          {
+            ...compactAttributionSegment,
+            endCounter: isSecondPage || isRestart ? 2 : 1,
+            startCounter: isSecondPage ? 1 : 0,
+            updateId: isRestart
+              ? "restarted-update"
+              : isSecondPage
+                ? "mismatched-update"
+                : "first-update",
+          },
+        ],
         {
-          ...compactAttributionSegment,
-          endCounter: isSecondPage || isRestart ? 2 : 1,
-          startCounter: isSecondPage ? 1 : 0,
-          updateId: isRestart
-            ? "restarted-update"
-            : isSecondPage
-              ? "mismatched-update"
-              : "first-update",
+          attributionRevision: isSecondPage || isRestart ? 8 : 7,
+          hasMore: !isSecondPage && !isRestart,
+          nextCursor: isSecondPage || isRestart ? null : "next-page",
         },
-      ],
-      nextCursor: isSecondPage || isRestart ? null : "next-page",
-      voidUpdateIds: [],
-    };
-  };
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo(),
-      loadDocumentAttributionRanges,
-    }),
-  );
+      );
+    },
+  });
 
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+  expandEditRanges(view);
   await view.findByText("first-update");
   fireEvent.click(view.getByRole("button", { name: "Load more" }));
 
@@ -405,24 +294,16 @@ test("surfaces a page revision mismatch without mixing its rows", async () => {
   });
 });
 test("rejects an initial page from a newer compact attribution revision", async () => {
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo({ attributionRevision: 7 }),
-      loadDocumentAttributionRanges: async () => ({
-        attributionRevision: 8,
-        documentId: "document-1",
-        ...LAST_PAGE,
-        items: [
-          {
-            ...compactAttributionSegment,
-            updateId: "newer-update",
-          },
-        ],
-      }),
-    }),
-  );
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo({ attributionRevision: 7 }),
+    loadDocumentAttributionRanges: async () =>
+      createAttributionRangesPage(
+        [{ ...compactAttributionSegment, updateId: "newer-update" }],
+        { attributionRevision: 8 },
+      ),
+  });
 
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+  expandEditRanges(view);
 
   expect(
     await view.findByText("Edit attribution changed while loading. Try again."),
@@ -431,13 +312,11 @@ test("rejects an initial page from a newer compact attribution revision", async 
   expect(view.container.querySelector("table")).toBeNull();
 });
 test("is hidden without compact attribution", () => {
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo({ includeAttribution: false }),
-      loadDocumentAttributionRanges: async () =>
-        Promise.reject(new Error("Unexpected edit-ranges request.")),
-    }),
-  );
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo({ includeAttribution: false }),
+    loadDocumentAttributionRanges: async () =>
+      Promise.reject(new Error("Unexpected edit-ranges request.")),
+  });
 
   expect(view.queryByRole("button", { name: "Show edit ranges" })).toBeNull();
 });
@@ -451,21 +330,17 @@ test("truncated attribution hydrates paginated range writers", async () => {
   const requestHydration = mock(() => undefined);
   const props = {
     documentInfo,
-    loadDocumentAttributionRanges: async () => ({
-      attributionRevision: 7,
-      documentId: "document-1",
-      ...LAST_PAGE,
-      items: [{ ...compactAttributionSegment, updateId: "page-update" }],
-    }),
+    loadDocumentAttributionRanges: async () =>
+      createAttributionRangesPage([
+        { ...compactAttributionSegment, updateId: "page-update" },
+      ]),
   };
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      ...props,
-      requestAttributionProfileHydration: requestHydration,
-    }),
-  );
+  const view = renderEditRanges({
+    ...props,
+    requestAttributionProfileHydration: requestHydration,
+  });
 
-  fireEvent.click(view.getByRole("button", { name: "Show edit ranges" }));
+  expandEditRanges(view);
   await waitFor(() =>
     expect(requestHydration).toHaveBeenCalledWith({
       contributorUserIds: ["writer-1"],
@@ -482,13 +357,11 @@ test("truncated attribution hydrates paginated range writers", async () => {
   await waitFor(() => expect(replayHydration).toHaveBeenCalledTimes(1));
 });
 test("is hidden for local-only documents", () => {
-  const view = render(
-    createElement(ExplorerDocumentInfoEditRangesSection, {
-      documentInfo: createDocumentInfo({ localOnly: true }),
-      loadDocumentAttributionRanges: async () =>
-        Promise.reject(new Error("Unexpected edit-ranges request.")),
-    }),
-  );
+  const view = renderEditRanges({
+    documentInfo: createDocumentInfo({ localOnly: true }),
+    loadDocumentAttributionRanges: async () =>
+      Promise.reject(new Error("Unexpected edit-ranges request.")),
+  });
 
   expect(view.queryByRole("button", { name: "Show edit ranges" })).toBeNull();
 });

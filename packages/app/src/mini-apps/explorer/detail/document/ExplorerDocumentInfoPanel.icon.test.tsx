@@ -147,50 +147,37 @@ test("picking the catalog glyph a kind draws by default stores it as an explicit
 });
 
 test("read-only and trashed documents show a read-only icon tab", async () => {
-  const readOnlyView = renderDocumentInfoPanel({
-    fallbackDocumentSummary: {
-      ...documentSummary,
-      effectiveAccessLevel: "read",
-      icon: "phosphor:star",
+  for (const input of [
+    {
+      fallbackDocumentSummary: {
+        ...documentSummary,
+        effectiveAccessLevel: "read" as const,
+        icon: "phosphor:star",
+      },
     },
-    setDocumentIcon: async () => ({
-      icon: null,
-      saved: true,
-      summary: documentSummary,
-    }),
-  });
+    {
+      fallbackDocumentSummary: { ...documentSummary, icon: "phosphor:star" },
+      isContainerReadOnly: () => true,
+    },
+  ]) {
+    const view = renderDocumentInfoPanel({
+      ...input,
+      setDocumentIcon: async () => ({
+        icon: null,
+        saved: true,
+        summary: documentSummary,
+      }),
+    });
 
-  await readOnlyView.findByText("General Details");
-  openIconTab(readOnlyView);
-  expect(
-    readOnlyView.getByText("This document's icon cannot be changed."),
-  ).toBeTruthy();
-  expect(
-    readOnlyView.queryByRole("searchbox", { name: "Search icons" }),
-  ).toBeNull();
-  expect(
-    readOnlyView.queryByRole("button", { name: "Use Default" }),
-  ).toBeNull();
-  readOnlyView.unmount();
-
-  const trashedView = renderDocumentInfoPanel({
-    fallbackDocumentSummary: { ...documentSummary, icon: "phosphor:star" },
-    isContainerReadOnly: () => true,
-    setDocumentIcon: async () => ({
-      icon: null,
-      saved: true,
-      summary: documentSummary,
-    }),
-  });
-
-  await trashedView.findByText("General Details");
-  openIconTab(trashedView);
-  expect(
-    trashedView.getByText("This document's icon cannot be changed."),
-  ).toBeTruthy();
-  expect(
-    trashedView.queryByRole("searchbox", { name: "Search icons" }),
-  ).toBeNull();
+    await view.findByText("General Details");
+    openIconTab(view);
+    expect(
+      view.getByText("This document's icon cannot be changed."),
+    ).toBeTruthy();
+    expect(view.queryByRole("searchbox", { name: "Search icons" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Use Default" })).toBeNull();
+    view.unmount();
+  }
 });
 
 test("document avatar takes precedence over custom icon in info header and displays notice on icon tab", async () => {
