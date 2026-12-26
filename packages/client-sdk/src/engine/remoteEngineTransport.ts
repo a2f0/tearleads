@@ -8,6 +8,7 @@ import {
 } from "@tearleads/core/engine-wasm";
 import { base64ToBytes } from "@tearleads/encoding";
 import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
+import type { NativeSyncDispatchHooks } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
@@ -155,6 +156,7 @@ async function executeRemoteCommand(
   batcher: EngineInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
   isClosed: () => boolean,
+  nativeSync?: NativeSyncDispatchHooks,
 ): Promise<EngineClientCommandResult> {
   const before = ENGINE_READ_ONLY_METHODS.has(command.method)
     ? null
@@ -168,6 +170,7 @@ async function executeRemoteCommand(
       command,
       syncRunner,
       isClosed,
+      nativeSync,
     );
   } finally {
     batcher.pendingSlices = null;
@@ -182,7 +185,11 @@ async function executeRemoteCommand(
   const syncStatus =
     isClosed() || syncRunner ? null : extractCommandSyncStatus(result);
   if (syncStatus) {
-    pushHub.emitSyncStatus(syncStatus);
+    if (nativeSync) {
+      nativeSync.onSyncStatus(syncStatus);
+    } else {
+      pushHub.emitSyncStatus(syncStatus);
+    }
   }
   return result;
 }
@@ -206,6 +213,7 @@ function createRemoteAsyncEngineHost(
 function dispatchNativeSyncPushEvent(
   event: NativeSyncPushEvent,
   pushHub: CoLocatedRustPushEventHub,
+  onLifecycleActiveChange: (active: boolean) => void,
 ): void {
   switch (event.type) {
     case "invalidateSlices":
@@ -216,7 +224,9 @@ function dispatchNativeSyncPushEvent(
     case "syncStatus":
       try {
         const bytes = base64ToBytes(event.statusProtoBase64);
-        pushHub.emitSyncStatus(decodeEngineSyncStatusProto(bytes));
+        const decoded = decodeEngineSyncStatusProto(bytes);
+        onLifecycleActiveChange(decoded.lifecycle === "active");
+        pushHub.emitSyncStatus(decoded);
       } catch (error: unknown) {
         const message =
           error instanceof Error ? error.message : "Invalid syncStatus proto.";
@@ -244,10 +254,11 @@ function subscribeNativeSyncPush(
   source: NativeSyncTransportSource | undefined,
   isClosed: () => boolean,
   pushHub: CoLocatedRustPushEventHub,
+  onLifecycleActiveChange: (active: boolean) => void,
 ): (() => void) | undefined {
   return source?.subscribe((event) => {
     if (!isClosed()) {
-      dispatchNativeSyncPushEvent(event, pushHub);
+      dispatchNativeSyncPushEvent(event, pushHub, onLifecycleActiveChange);
     }
   });
 }
@@ -301,6 +312,71 @@ function createRemoteDeleteHandler(
   };
 }
 
+function createNativeSyncState(
+  source: NativeSyncTransportSource | undefined,
+  isClosed: () => boolean,
+  pushHub: CoLocatedRustPushEventHub,
+): {
+  readonly hooks: NativeSyncDispatchHooks | undefined;
+  readonly markInactive: () => void;
+  readonly unsubscribe: (() => void) | undefined;
+} {
+  if (!source) {
+    return {
+      hooks: undefined,
+      markInactive: () => undefined,
+      unsubscribe: undefined,
+    };
+  }
+  let active = false;
+  const unsubscribe = subscribeNativeSyncPush(
+    source,
+    isClosed,
+    pushHub,
+    (next) => {
+      active = next;
+    },
+  );
+  return {
+    hooks: {
+      isSyncActive: () => active,
+      onSyncError: (message) => {
+        pushHub.emitSyncError(message);
+      },
+      onSyncStatus: (status) => {
+        active = status.lifecycle === "active";
+        pushHub.emitSyncStatus(status);
+      },
+    },
+    markInactive: () => {
+      active = false;
+    },
+    unsubscribe,
+  };
+}
+
+function createSerializedCommandRunner(
+  getQueue: () => Promise<void>,
+  setQueue: (next: Promise<void>) => void,
+  isClosed: () => boolean,
+): <T>(fn: () => Promise<T>) => Promise<T> {
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = getQueue().then(() => {
+      if (isClosed()) {
+        throw new Error("Remote Rust engine transport is closed.");
+      }
+      return fn();
+    });
+    setQueue(
+      run.then(
+        () => undefined,
+        () => undefined,
+      ),
+    );
+    return run;
+  };
+}
+
 /**
  * Wraps an async remote native engine channel (Electrobun loopback bridge or
  * Capacitor Android/iOS plugin bridge) as an {@link EngineTransport} for
@@ -324,25 +400,18 @@ export function createRemoteEngineTransport(
   let queue: Promise<void> = Promise.resolve();
 
   const engine = createRemoteAsyncEngineHost(channel, options.runtimePeerSeed);
-  const unsubscribeNativePush = subscribeNativeSyncPush(
+  const nativeSync = createNativeSyncState(
     options.nativeSyncTransport,
     () => closed,
     pushHub,
   );
-
-  const runSerialized = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = queue.then(() => {
-      if (closed) {
-        throw new Error("Remote Rust engine transport is closed.");
-      }
-      return fn();
-    });
-    queue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
+  const runSerialized = createSerializedCommandRunner(
+    () => queue,
+    (next) => {
+      queue = next;
+    },
+    () => closed,
+  );
 
   const runSerializedSync = createSerializedSyncQueueRunner(
     () => queue,
@@ -371,10 +440,11 @@ export function createRemoteEngineTransport(
     getQueue: () => queue,
     markClosed: () => {
       closed = true;
+      nativeSync.markInactive();
     },
     pushHub,
     syncRunner,
-    unsubscribeNativePush,
+    unsubscribeNativePush: nativeSync.unsubscribe,
   });
 
   return {
@@ -397,6 +467,7 @@ export function createRemoteEngineTransport(
           batcher,
           syncRunner,
           () => closed,
+          nativeSync.hooks,
         );
       });
     },

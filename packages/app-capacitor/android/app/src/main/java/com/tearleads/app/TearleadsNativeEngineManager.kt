@@ -6,96 +6,7 @@ import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.Base64
 
-internal interface TearleadsEngineBackend {
-    fun openMemory(): Long
-    fun openPersistent(databaseFile: String, key: ByteArray, blobDirectory: String): Long
-    fun callProto(handle: Long, requestBytes: ByteArray): ByteArray
-    fun close(handle: Long)
-}
-
-/**
- * JNI bridge for the full native Rust Tearleads engine (`libtearleads_native`).
- * Loads gracefully inside `try/catch (UnsatisfiedLinkError)` so builds without bundled
- * Android native libraries compile and pass JVM unit tests cleanly.
- */
-internal object TearleadsNativeEngineBridge : TearleadsEngineBackend {
-    private const val EXPECTED_ABI_VERSION = 7
-
-    val isAvailable: Boolean = loadLibraries()
-
-    private fun loadLibraries(): Boolean {
-        return try {
-            runCatching { System.loadLibrary("tearleads_native") }
-            System.loadLibrary("tearleads_native_jni")
-            nativeAbiVersion() == EXPECTED_ABI_VERSION
-        } catch (_: UnsatisfiedLinkError) {
-            false
-        }
-    }
-
-    @JvmStatic
-    external fun nativeAbiVersion(): Int
-
-    @JvmStatic
-    external fun nativeEngineOpenMemory(): Long
-
-    @JvmStatic
-    external fun nativeEngineOpenPersistent(
-        path: ByteArray,
-        key: ByteArray,
-        blobDir: ByteArray,
-    ): Long
-
-    @JvmStatic
-    external fun nativeEngineProtoCall(handle: Long, requestBytes: ByteArray): ByteArray
-
-    @JvmStatic
-    external fun nativeEngineClose(handle: Long)
-
-    override fun openMemory(): Long =
-        wrapNativeCall("Failed to open native memory engine.") { nativeEngineOpenMemory() }
-
-    override fun openPersistent(
-        databaseFile: String,
-        key: ByteArray,
-        blobDirectory: String,
-    ): Long =
-        wrapNativeCall("Failed to open native persistent engine.") {
-            nativeEngineOpenPersistent(
-                databaseFile.toByteArray(Charsets.UTF_8),
-                key,
-                blobDirectory.toByteArray(Charsets.UTF_8),
-            )
-        }
-
-    override fun callProto(handle: Long, requestBytes: ByteArray): ByteArray =
-        wrapNativeCall("Native engine command failed.") {
-            nativeEngineProtoCall(handle, requestBytes)
-        }
-
-    override fun close(handle: Long) {
-        if (isAvailable) {
-            nativeEngineClose(handle)
-        }
-    }
-
-    private fun <T> wrapNativeCall(fallback: String, block: () -> T): T {
-        return try {
-            block()
-        } catch (error: IllegalStateException) {
-            throw TearleadsEngineStorageException(
-                false,
-                extractNativeErrorMessage(error.message, fallback),
-                error,
-            )
-        }
-    }
-}
-
 private const val MAX_MEMORY_ENGINES = 16
-// Mobile Capacitor bridge cap (16 MiB). Intentionally tighter than desktop/web's
-// 360 MiB in-process limit to bound WebView-to-JNI JSON heap copies on
-// constrained mobile devices.
 private const val MAX_ENGINE_REQUEST_BYTES = 16 * 1024 * 1024
 private const val ENGINE_NOT_OPEN_MESSAGE = "Native engine has not been opened."
 
@@ -125,36 +36,51 @@ private fun unlinkEngineFileIfPresent(path: String) {
 }
 
 /**
- * Manages full native Rust Tearleads engine handles (encrypted SQLite + HMAC-named
- * encrypted disk blobs + Loro CRDTs + FTS5 + ViewModel slices) on Android.
- * Must be called from a single serialized executor thread.
+ * Manages full native Rust Tearleads engine handles on Android.
+ * Request methods must be called from a single serialized executor thread;
+ * persistent-handle snapshots use an internal lock for background sync coordination.
  */
 internal class TearleadsNativeEngineManager(
     private val engineDir: File,
     private val backend: TearleadsEngineBackend,
     private val onWipeSiblingStorage: (() -> Unit)? = null,
+    private val onPushEvents: ((connectionId: String, payloadJson: String) -> Unit)? = null,
+    private val beginExclusiveVaultAccess: (() -> Long)? = null,
+    private val endExclusiveVaultAccess: ((Long) -> Unit)? = null,
 ) {
     private val connections = LinkedHashMap<String, ActiveEngineConnection>()
     private val lastPersistentTargetByConnection = HashMap<String, PersistentEngineTarget>()
+    private val persistentHandlesLock = Any()
+    private val persistentHandles = LinkedHashMap<String, Long>()
     private val secureRandom = SecureRandom()
 
-    fun hasOpenPersistentConnection(): Boolean = connections.values.any { it.target != null }
+    fun hasOpenPersistentConnection(): Boolean =
+        synchronized(persistentHandlesLock) { persistentHandles.isNotEmpty() }
+
+    fun activePersistentHandles(): List<Long> =
+        synchronized(persistentHandlesLock) { persistentHandles.values.toList() }
 
     fun closeAll() {
         for (connectionId in connections.keys.toList()) {
             closeConnection(connectionId)
         }
         lastPersistentTargetByConnection.clear()
+        synchronized(persistentHandlesLock) { persistentHandles.clear() }
     }
 
     fun wipeOwnStorage() {
-        closeAll()
-        tearleadsDeleteDirectoryRecursively(engineDir)
+        withExclusiveVaultAccess {
+            closeAll()
+            tearleadsDeleteDirectoryRecursively(engineDir)
+        }
     }
 
     fun wipeAllStorage() {
-        wipeOwnStorage()
-        onWipeSiblingStorage?.invoke()
+        withExclusiveVaultAccess {
+            closeAll()
+            onWipeSiblingStorage?.invoke()
+            tearleadsDeleteDirectoryRecursively(engineDir)
+        }
     }
 
     fun handleRequest(connectionId: String, method: String, paramsJson: String?): String {
@@ -166,6 +92,8 @@ internal class TearleadsNativeEngineManager(
                 "ping" -> "{\"ok\":true,\"message\":\"pong\"}"
                 "open" -> handleOpen(connectionId, paramsJson)
                 "callProto" -> handleCallProto(connectionId, paramsJson)
+                "enableNativeSync" -> handleEnableNativeSync(connectionId, paramsJson)
+                "cancelBackgroundSync" -> handleCancelBackgroundSync(connectionId)
                 "close" -> {
                     closeConnection(connectionId)
                     "{\"ok\":true}"
@@ -179,8 +107,23 @@ internal class TearleadsNativeEngineManager(
         }
     }
 
+    private inline fun <T> withExclusiveVaultAccess(block: () -> T): T {
+        val token = beginExclusiveVaultAccess?.invoke()
+        try {
+            return block()
+        } finally {
+            if (token != null) {
+                endExclusiveVaultAccess?.invoke(token)
+            }
+        }
+    }
+
     private fun closeConnection(connectionId: String): ActiveEngineConnection? {
         val active = connections.remove(connectionId) ?: return null
+        if (active.target != null) {
+            synchronized(persistentHandlesLock) { persistentHandles.remove(connectionId) }
+        }
+        backend.cancelBackgroundSync(active.handle)
         backend.close(active.handle)
         return active
     }
@@ -199,10 +142,7 @@ internal class TearleadsNativeEngineManager(
             it.key != excludingConnectionId && it.value.target == null
         }
         if (memoryCount >= MAX_MEMORY_ENGINES) {
-            throw TearleadsEngineStorageException(
-                true,
-                "Too many open in-memory native engine handles.",
-            )
+            throw TearleadsEngineStorageException(true, "Too many open in-memory native engine handles.")
         }
     }
 
@@ -214,16 +154,6 @@ internal class TearleadsNativeEngineManager(
             JSONObject(json)
         } catch (error: Exception) {
             throw TearleadsEngineStorageException(true, "$label must be a JSON object.", error)
-        }
-    }
-
-    private fun installBlobKey(handle: Long, blobKeyBytes: ByteArray, blobNamespace: String) {
-        val reqBytes = encodeInstallBlobKeyRpcRequest(blobKeyBytes, blobNamespace)
-        try {
-            val respBytes = backend.callProto(handle, reqBytes)
-            assertInstallBlobKeyRpcResponse(respBytes)
-        } finally {
-            reqBytes.fill(0)
         }
     }
 
@@ -260,7 +190,7 @@ internal class TearleadsNativeEngineManager(
                 lastPersistentTargetByConnection.remove(connectionId)
                 val handle = backend.openMemory()
                 try {
-                    installBlobKey(handle, memBlobKey, blobNamespace)
+                    tearleadsInstallEngineBlobKey(backend, handle, memBlobKey, blobNamespace)
                 } catch (error: Throwable) {
                     backend.close(handle)
                     throw error
@@ -291,28 +221,31 @@ internal class TearleadsNativeEngineManager(
             throw error
         }
         try {
-            tearleadsEnsurePrivateDirectory(engineDir)
-            val hash = tearleadsSha256Hex(dbName)
-            val dbFile = File(engineDir, "$hash.sqlite3").absolutePath
-            val blobDirFile = File(engineDir, "$hash.blobs")
-            tearleadsEnsurePrivateDirectory(blobDirFile)
-            val blobDir = blobDirFile.absolutePath
+            return withExclusiveVaultAccess {
+                tearleadsEnsurePrivateDirectory(engineDir)
+                val hash = tearleadsSha256Hex(dbName)
+                val dbFile = File(engineDir, "$hash.sqlite3").absolutePath
+                val blobDirFile = File(engineDir, "$hash.blobs")
+                tearleadsEnsurePrivateDirectory(blobDirFile)
+                val blobDir = blobDirFile.absolutePath
 
-            closeConnection(connectionId)
-            lastPersistentTargetByConnection.remove(connectionId)
-            closeConnectionsForFile(dbFile)
+                closeConnection(connectionId)
+                lastPersistentTargetByConnection.remove(connectionId)
+                closeConnectionsForFile(dbFile)
 
-            val handle = backend.openPersistent(dbFile, keyBytes, blobDir)
-            try {
-                installBlobKey(handle, blobKeyBytes, blobNamespace)
-            } catch (error: Throwable) {
-                backend.close(handle)
-                throw error
+                val handle = backend.openPersistent(dbFile, keyBytes, blobDir)
+                try {
+                    tearleadsInstallEngineBlobKey(backend, handle, blobKeyBytes, blobNamespace)
+                } catch (error: Throwable) {
+                    backend.close(handle)
+                    throw error
+                }
+                val target = PersistentEngineTarget(dbFile, blobDir)
+                connections[connectionId] = ActiveEngineConnection(handle, target)
+                lastPersistentTargetByConnection[connectionId] = target
+                synchronized(persistentHandlesLock) { persistentHandles[connectionId] = handle }
+                "{\"ok\":true}"
             }
-            val target = PersistentEngineTarget(dbFile, blobDir)
-            connections[connectionId] = ActiveEngineConnection(handle, target)
-            lastPersistentTargetByConnection[connectionId] = target
-            return "{\"ok\":true}"
         } finally {
             keyBytes.fill(0)
             blobKeyBytes.fill(0)
@@ -355,30 +288,53 @@ internal class TearleadsNativeEngineManager(
             }
             responseBytes = backend.callProto(active.handle, requestBytes)
             val responseBase64 = Base64.getEncoder().encodeToString(responseBytes)
-            return JSONObject()
-                .put("ok", true)
-                .put("responseBase64", responseBase64)
-                .toString()
+            return JSONObject().put("ok", true).put("responseBase64", responseBase64).toString()
         } finally {
             requestBytes.fill(0)
             responseBytes?.fill(0)
         }
     }
 
+    private fun handleEnableNativeSync(connectionId: String, paramsJson: String?): String {
+        val active = connections[connectionId]
+            ?: return encodeEngineJsonError(ENGINE_NOT_OPEN_MESSAGE)
+        parseJsonObject(paramsJson, "Engine enableNativeSync params")
+        val responseBytes = backend.enableNativeSync(
+            active.handle,
+            (paramsJson ?: "{}").toByteArray(Charsets.UTF_8),
+        )
+        val responseText = String(responseBytes, Charsets.UTF_8)
+        val parsed = try {
+            JSONObject(responseText)
+        } catch (error: Exception) {
+            throw TearleadsEngineStorageException(
+                false,
+                "Native sync configuration returned invalid JSON.",
+                error,
+            )
+        }
+        val epoch = parsed.optLong("epoch", 0L)
+        val listener = onPushEvents
+        if (epoch > 0L && listener != null) {
+            startNativeSyncEventPoller(backend, connectionId, active.handle, epoch, listener)
+        }
+        return responseText
+    }
+
+    private fun handleCancelBackgroundSync(connectionId: String): String {
+        val active = connections[connectionId]
+            ?: return encodeEngineJsonError(ENGINE_NOT_OPEN_MESSAGE)
+        val cancelled = backend.cancelBackgroundSync(active.handle)
+        return JSONObject().put("ok", true).put("cancelled", cancelled).toString()
+    }
+
     private fun parseDeleteDbName(paramsJson: String?): String? {
-        if (paramsJson.isNullOrBlank()) {
-            return null
-        }
+        if (paramsJson.isNullOrBlank()) return null
         val obj = parseJsonObject(paramsJson, "Engine delete params")
-        if (!obj.has("dbName") || obj.isNull("dbName")) {
-            return null
-        }
+        if (!obj.has("dbName") || obj.isNull("dbName")) return null
         val dbName = obj.opt("dbName") as? String
         if (dbName.isNullOrBlank()) {
-            throw TearleadsEngineStorageException(
-                true,
-                "Engine delete dbName must be a non-empty string.",
-            )
+            throw TearleadsEngineStorageException(true, "Engine delete dbName must be a non-empty string.")
         }
         return dbName
     }
@@ -392,21 +348,30 @@ internal class TearleadsNativeEngineManager(
 
     private fun handleDelete(connectionId: String, paramsJson: String?): String {
         val explicitDbName = parseDeleteDbName(paramsJson)
-        val target: PersistentEngineTarget?
-        if (explicitDbName != null) {
+        val target: PersistentEngineTarget? = if (explicitDbName != null) {
             val candidate = resolvePersistentTarget(explicitDbName)
             if (connections.values.any { it.target?.dbFile == candidate.dbFile }) {
                 return encodeEngineJsonError(
                     "Cannot delete native Rust engine database \"$explicitDbName\" while it is currently open.",
                 )
             }
-            target = candidate
+            candidate
         } else {
-            val closed = closeConnection(connectionId)
-            target = closed?.target ?: lastPersistentTargetByConnection[connectionId]
-            lastPersistentTargetByConnection.remove(connectionId)
+            // Peek before closing so a reservation timeout preserves target for retry.
+            connections[connectionId]?.target ?: lastPersistentTargetByConnection[connectionId]
         }
-        if (target != null) {
+        if (target == null) {
+            if (explicitDbName == null) {
+                closeConnection(connectionId)
+                lastPersistentTargetByConnection.remove(connectionId)
+            }
+            return "{\"ok\":true}"
+        }
+        withExclusiveVaultAccess {
+            if (explicitDbName == null) {
+                closeConnection(connectionId)
+                lastPersistentTargetByConnection.remove(connectionId)
+            }
             closeConnectionsForFile(target.dbFile)
             val staleIds = lastPersistentTargetByConnection.entries
                 .filter { it.value.dbFile == target.dbFile }

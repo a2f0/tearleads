@@ -102,4 +102,93 @@ describe("createRemoteEngineTransport nativeSyncTransport mode", () => {
     emit({ message: "post-close error", type: "syncError" });
     expect(errors).toHaveLength(2);
   });
+
+  test("kicks SyncStep after local writes only while native sync lifecycle is active", async () => {
+    const rpcMethods: string[] = [];
+    const decodeMethod = (bytes: Uint8Array): string => {
+      if (bytes[0] !== 0x0a) return "";
+      const len = bytes[1] ?? 0;
+      return new TextDecoder().decode(bytes.subarray(2, 2 + len));
+    };
+    const statusField = (lifecycle: number): number[] => {
+      const inner = [
+        ...pbVarintField(1, lifecycle),
+        ...pbVarintField(2, lifecycle === 1 ? 1 : 0),
+        ...pbVarintField(4, 1),
+        ...pbVarintField(21, 1),
+      ];
+      return [0x0a, inner.length, ...inner];
+    };
+
+    const transport = createRemoteEngineTransport(
+      {
+        callRawProto: async (req) => {
+          const method = decodeMethod(req);
+          rpcMethods.push(method);
+          if (method.endsWith("/SyncInit") || method.endsWith("/SyncStep")) {
+            return rpcOk(statusField(1));
+          }
+          if (method.endsWith("/SyncLogout")) {
+            return rpcOk(statusField(2));
+          }
+          return rpcOk([]);
+        },
+      },
+      {
+        nativeSyncTransport: { subscribe: () => () => undefined },
+      },
+    );
+
+    const emittedLifecycles: string[] = [];
+    transport.subscribePushEvents?.({
+      onSyncStatus: (status) => emittedLifecycles.push(status.lifecycle),
+    });
+
+    const saveDoc = () =>
+      transport.execute({
+        method: "saveDocument",
+        params: {
+          containerId: "c-1",
+          documentKind: "note",
+          localId: "doc-1",
+          text: "hello",
+        },
+      });
+
+    // Before syncStart, native sync is inactive so saveDocument must not kick SyncStep.
+    await saveDoc();
+    expect(rpcMethods.filter((m) => m.endsWith("/SyncStep"))).toHaveLength(0);
+
+    // After syncStart transitions lifecycle -> active, saveDocument kicks SyncStep.
+    await transport.execute({
+      config: {
+        apiOrigin: "https://api.example.test",
+        appKind: "documents",
+        deviceId: "dev-1",
+        userId: "user-1",
+      },
+      method: "syncStart",
+    });
+    const stepsAfterStart = rpcMethods.filter((m) =>
+      m.endsWith("/SyncStep"),
+    ).length;
+    await saveDoc();
+    expect(rpcMethods.filter((m) => m.endsWith("/SyncStep")).length).toBe(
+      stepsAfterStart + 1,
+    );
+    expect(emittedLifecycles).toEqual(["active", "active"]);
+
+    // After syncLogout transitions lifecycle -> logged-out, saveDocument stops kicking SyncStep.
+    await transport.execute({ method: "syncLogout" });
+    const stepsAfterLogout = rpcMethods.filter((m) =>
+      m.endsWith("/SyncStep"),
+    ).length;
+    await saveDoc();
+    expect(rpcMethods.filter((m) => m.endsWith("/SyncStep")).length).toBe(
+      stepsAfterLogout,
+    );
+    expect(emittedLifecycles).toEqual(["active", "active", "logged_out"]);
+
+    await transport.close?.();
+  });
 });

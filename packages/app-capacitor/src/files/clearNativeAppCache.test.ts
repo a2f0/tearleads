@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
 import { clearNativeAppCache } from "./clearNativeAppCache";
 
-test("clearNativeAppCache stops background audio, wipes native storage, deletes files, and finishes promptly when purchases reset hangs", async () => {
+test("clearNativeAppCache stops background audio, clears background sync, wipes native storage, deletes files, and finishes promptly when purchases reset hangs", async () => {
   const events: string[] = [];
   await clearNativeAppCache({
+    clearBackgroundSync: async () => {
+      events.push("cleared-bg-sync");
+    },
     deleteStagedFiles: async () => {
       events.push("deleted");
     },
@@ -22,6 +25,7 @@ test("clearNativeAppCache stops background audio, wipes native storage, deletes 
 
   expect(events).toEqual([
     "stopped-audio",
+    "cleared-bg-sync",
     "wiped-native",
     "deleted",
     "reset-started",
@@ -95,4 +99,33 @@ test("clearNativeAppCache reports both failures via AggregateError when wipe and
 
   expect(events).toEqual(["wipe-failed", "delete-failed", "reset"]);
   expect(caught).toBeInstanceOf(AggregateError);
+});
+
+test("clearNativeAppCache continues wiping storage and staged files when clearBackgroundSync rejects", async () => {
+  const events: string[] = [];
+  await expect(
+    clearNativeAppCache({
+      clearBackgroundSync: async () => {
+        events.push("bg-sync-failed");
+        throw new Error("bg clear fail");
+      },
+      deleteStagedFiles: async () => {
+        events.push("deleted");
+      },
+      resetPurchases: async () => {
+        events.push("reset");
+      },
+      resetTimeoutMs: 50,
+      wipeNativeStorage: async () => {
+        events.push("wiped-native");
+      },
+    }),
+  ).rejects.toThrow("bg clear fail");
+
+  expect(events).toEqual([
+    "bg-sync-failed",
+    "wiped-native",
+    "deleted",
+    "reset",
+  ]);
 });

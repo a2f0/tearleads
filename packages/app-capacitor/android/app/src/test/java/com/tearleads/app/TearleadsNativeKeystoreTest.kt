@@ -13,7 +13,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-private class InMemoryAndroidKeyBackend : TearleadsAndroidKeyBackend {
+internal class InMemoryAndroidKeyBackend : TearleadsAndroidKeyBackend {
     val keys = linkedMapOf<String, SecretKey>()
     var generateCount = 0
     private val rng = SecureRandom()

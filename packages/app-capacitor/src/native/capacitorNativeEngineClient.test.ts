@@ -9,6 +9,7 @@ import {
 import {
   resolveCapacitorNativeEngineCapabilities,
   type TearleadsEnginePlugin,
+  type TearleadsEnginePushEvent,
 } from "./tearleadsEnginePlugin";
 
 function assert32ByteBlobKeyBase64(paramsJson: string | undefined): void {
@@ -32,11 +33,25 @@ interface RecordedEngineRpcCall {
 function createRecordingPlugin(
   onCall: (call: RecordedEngineRpcCall) => Promise<{ responseJson: string }>,
 ): {
-  readonly plugin: Pick<TearleadsEnginePlugin, "engineRpc">;
+  readonly emitPush: (event: TearleadsEnginePushEvent) => void;
+  readonly getRemovedListenerCount: () => number;
+  readonly plugin: Pick<TearleadsEnginePlugin, "addListener" | "engineRpc">;
   readonly rpcCalls: RecordedEngineRpcCall[];
 } {
   const rpcCalls: RecordedEngineRpcCall[] = [];
-  const plugin: Pick<TearleadsEnginePlugin, "engineRpc"> = {
+  const listeners = new Set<(event: TearleadsEnginePushEvent) => void>();
+  let removedListenerCount = 0;
+  const plugin: Pick<TearleadsEnginePlugin, "addListener" | "engineRpc"> = {
+    async addListener(_eventName, listenerFunc) {
+      listeners.add(listenerFunc);
+      return {
+        async remove() {
+          if (listeners.delete(listenerFunc)) {
+            removedListenerCount += 1;
+          }
+        },
+      };
+    },
     engineRpc({ connectionId, method, paramsJson }) {
       const entry: RecordedEngineRpcCall = {
         connectionId,
@@ -47,7 +62,16 @@ function createRecordingPlugin(
       return onCall(entry);
     },
   };
-  return { plugin, rpcCalls };
+  return {
+    emitPush(event) {
+      for (const listener of [...listeners]) {
+        listener(event);
+      }
+    },
+    getRemovedListenerCount: () => removedListenerCount,
+    plugin,
+    rpcCalls,
+  };
 }
 
 test("createCapacitorNativeEngineClient opens persistent native engine, dispatches commands, and closes cleanly", async () => {
@@ -63,10 +87,13 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
   const wrapRpcPayload = (payload: number[]): Uint8Array =>
     new Uint8Array([0x0a, payload.length, ...payload]);
 
-  const { plugin, rpcCalls } = createRecordingPlugin(
-    async ({ method, paramsJson }) => {
+  const { emitPush, getRemovedListenerCount, plugin, rpcCalls } =
+    createRecordingPlugin(async ({ method, paramsJson }) => {
       if (method === "open") {
         return { responseJson: JSON.stringify({ ok: true }) };
+      }
+      if (method === "enableNativeSync") {
+        return { responseJson: JSON.stringify({ epoch: 1, ok: true }) };
       }
       if (method === "callProto") {
         const parsed: unknown = paramsJson ? JSON.parse(paramsJson) : {};
@@ -107,8 +134,7 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
       return {
         responseJson: JSON.stringify({ message: "unknown", ok: false }),
       };
-    },
-  );
+    });
 
   const client = await createCapacitorNativeEngineClient(plugin, {
     dbName: "mobile-vault",
@@ -120,7 +146,47 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
 
   try {
     expect(rpcCalls[0]?.method).toBe("open");
+    expect(rpcCalls[1]?.method).toBe("enableNativeSync");
+    expect(JSON.parse(rpcCalls[1]?.paramsJson ?? "{}")).toEqual({
+      enabled: true,
+    });
     assert32ByteBlobKeyBase64(rpcCalls[0]?.paramsJson);
+
+    const connId = rpcCalls[0]?.connectionId ?? "";
+    const pushedSlices: Array<ReadonlyArray<string>> = [];
+    const pushedErrors: string[] = [];
+    const unsubs = [
+      client.onSlicesInvalidated?.((slices) => pushedSlices.push(slices)),
+      client.onSyncError((msg) => pushedErrors.push(msg)),
+    ];
+
+    // Events for a different connectionId or malformed JSON must be ignored.
+    emitPush({
+      connectionId: "other-conn",
+      payloadJson: JSON.stringify({
+        closed: false,
+        epoch: 1,
+        events: [{ sliceKeys: ["runtime"], type: "invalidateSlices" }],
+      }),
+    });
+    emitPush({ connectionId: connId, payloadJson: "not-json" });
+    emitPush({
+      connectionId: connId,
+      payloadJson: JSON.stringify({
+        closed: false,
+        epoch: 1,
+        events: [
+          { sliceKeys: ["explorer", "sync-queues"], type: "invalidateSlices" },
+          { message: "err-1", type: "syncError" },
+        ],
+      }),
+    });
+    for (const unsub of unsubs) {
+      unsub?.();
+    }
+
+    expect(pushedSlices).toEqual([["explorer", "sync-queues"]]);
+    expect(pushedErrors).toEqual(["err-1"]);
 
     const versionRes = await client.dispatch({ method: "version" });
     expect(versionRes).toEqual({
@@ -137,14 +203,49 @@ test("createCapacitorNativeEngineClient opens persistent native engine, dispatch
     await client.close();
   }
 
+  expect(getRemovedListenerCount()).toBe(1);
   expect(rpcCalls.at(-1)?.method).toBe("close");
   expect(rpcCalls.at(-1)?.connectionId).toBe(rpcCalls[0]?.connectionId);
 });
 
+test("createCapacitorNativeEngineClient closes handle and removes listener when enableNativeSync fails", async () => {
+  const { getRemovedListenerCount, plugin, rpcCalls } = createRecordingPlugin(
+    async ({ method }) => {
+      if (method === "enableNativeSync") {
+        return {
+          responseJson: JSON.stringify({
+            message: "sync driver init failed",
+            ok: false,
+          }),
+        };
+      }
+      return { responseJson: JSON.stringify({ ok: true }) };
+    },
+  );
+
+  await expect(
+    createCapacitorNativeEngineClient(plugin, {
+      dbName: "mobile-vault",
+      key: "secret-key",
+      persistence: "opfs-sahpool",
+      scopeKey: "mobile-scope",
+    }),
+  ).rejects.toThrow("sync driver init failed");
+
+  expect(rpcCalls.map((c) => c.method)).toEqual([
+    "open",
+    "enableNativeSync",
+    "close",
+  ]);
+  expect(getRemovedListenerCount()).toBe(1);
+});
+
 test("createCapacitorNativeEngineClient surfaces open failure and malformed RPC responses", async () => {
+  const noopAddListener = async () => ({ remove: async () => undefined });
   await expect(
     createCapacitorNativeEngineClient(
       {
+        addListener: noopAddListener,
         async engineRpc() {
           return {
             responseJson: JSON.stringify({
@@ -166,6 +267,7 @@ test("createCapacitorNativeEngineClient surfaces open failure and malformed RPC 
   await expect(
     createCapacitorNativeEngineClient(
       {
+        addListener: noopAddListener,
         async engineRpc() {
           return { responseJson: "not-json" };
         },
@@ -182,6 +284,7 @@ test("createCapacitorNativeEngineClient surfaces open failure and malformed RPC 
 
 test("resolveCapacitorNativeEngineCapabilities rejects malformed or missing capability flags", async () => {
   const basePlugin = {
+    addListener: async () => ({ remove: async () => undefined }),
     engineRpc: async () => ({ responseJson: '{"ok":true}' }),
     keystoreDelete: async () => undefined,
     keystoreEnsure: async () => ({ keyId: "k", provider: "ios-keychain" }),
@@ -258,8 +361,13 @@ test("createCapacitorNativeEngineClient wires deleteDatabase and deleteCapacitor
   });
   expect(client.deleteDatabase).toBeFunction();
   await client.deleteDatabase?.();
-  expect(rpcCalls.map((c) => c.method)).toEqual(["open", "close", "delete"]);
-  expect(rpcCalls[2]?.connectionId).toBe(rpcCalls[0]?.connectionId);
+  expect(rpcCalls.map((c) => c.method)).toEqual([
+    "open",
+    "enableNativeSync",
+    "close",
+    "delete",
+  ]);
+  expect(rpcCalls[3]?.connectionId).toBe(rpcCalls[0]?.connectionId);
 
   // Unopened persistent delete sends method: "delete" with params.dbName directly (no open/key required).
   rpcCalls.length = 0;

@@ -12,6 +12,9 @@ function createStubPlugin(): {
 } {
   const engineMethods: string[] = [];
   const plugin: TearleadsEnginePlugin = {
+    async addListener() {
+      return { remove: async () => undefined };
+    },
     async engineRpc({ method }) {
       engineMethods.push(method);
       return { responseJson: JSON.stringify({ ok: true }) };
@@ -82,7 +85,7 @@ describe("resolveCapacitorStorageHostOptions", () => {
     });
     expect(client).toBeDefined();
     await client?.close();
-    expect(engineMethods).toEqual(["open", "close"]);
+    expect(engineMethods).toEqual(["open", "enableNativeSync", "close"]);
   });
 
   test("uses browser /engine-worker.js and standard CryptoKey IndexedDB in the browser dev shell", () => {

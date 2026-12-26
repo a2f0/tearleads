@@ -10,8 +10,13 @@ import { createTelemetryConsent } from "app/host/telemetryConsent";
 import { createRoot } from "react-dom/client";
 import { createCapacitorPurchases } from "./billing/capacitorPurchases";
 import { openCapacitorSubscriptionManagement } from "./billing/capacitorSubscriptionManagement";
+import { BackgroundSync } from "./device/backgroundSyncPlugin";
 import { createNativeBackgroundAudioPlayer } from "./device/capacitorBackgroundAudio";
-import { subscribeCapacitorHostConnection } from "./device/capacitorHostConnection";
+import {
+  type CapacitorBackgroundSyncController,
+  createCapacitorBackgroundSyncController,
+} from "./device/capacitorBackgroundSync";
+import { createCapacitorHostConnectionSubscriber } from "./device/capacitorHostConnection";
 import { subscribeCapacitorKeyboardVisibility } from "./device/capacitorKeyboardVisibility";
 import { createCapacitorNetworkStatus } from "./device/capacitorNetworkStatus";
 import { createNativePasswordKeychain } from "./device/capacitorPasswordKeychain";
@@ -55,8 +60,15 @@ const diagnostics = await configureNativeSentry(telemetryConsent);
 const backgroundAudioPlayer = Capacitor.isNativePlatform()
   ? createNativeBackgroundAudioPlayer()
   : undefined;
+let backgroundSyncController: CapacitorBackgroundSyncController | undefined;
 const clearCapacitorNativeCache = () =>
   clearNativeAppCache({
+    clearBackgroundSync: Capacitor.isNativePlatform()
+      ? () =>
+          backgroundSyncController
+            ? backgroundSyncController.clearProfile()
+            : BackgroundSync.clearProfile()
+      : undefined,
     deleteStagedFiles: deleteStagedNativeFiles,
     // `createCapacitorPurchases()` returns the process-wide cached
     // singleton shared with `createPurchases` below.
@@ -85,9 +97,20 @@ if (!storageBoot.ok) {
   });
 } else {
   const { useNativeEngine, useNativeKeystore } = storageBoot;
+  backgroundSyncController =
+    Capacitor.isNativePlatform() && useNativeEngine
+      ? createCapacitorBackgroundSyncController()
+      : undefined;
+  const subscribeHostConnection = Capacitor.isNativePlatform()
+    ? createCapacitorHostConnectionSubscriber({
+        shouldDeferSuspend: () =>
+          backgroundSyncController?.hasActiveProfile() ?? false,
+      })
+    : undefined;
   const hostConfig = createAppHostConfig({
     apiBaseUrl,
     backgroundAudioPlayer,
+    backgroundSyncController,
     diagnostics,
     telemetryConsent,
     // Resolved and inlined by vite.config.ts.
@@ -140,9 +163,7 @@ if (!storageBoot.ok) {
     readNativeBuildNumber: Capacitor.isNativePlatform()
       ? readNativeBuildNumber
       : undefined,
-    subscribeHostConnection: Capacitor.isNativePlatform()
-      ? subscribeCapacitorHostConnection
-      : undefined,
+    subscribeHostConnection,
     subscribeKeyboardVisibility: Capacitor.isNativePlatform()
       ? subscribeCapacitorKeyboardVisibility
       : undefined,

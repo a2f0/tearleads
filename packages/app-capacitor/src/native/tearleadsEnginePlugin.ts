@@ -1,4 +1,9 @@
-import { registerPlugin } from "@capacitor/core";
+import { type PluginListenerHandle, registerPlugin } from "@capacitor/core";
+
+export interface TearleadsEnginePushEvent {
+  readonly connectionId: string;
+  readonly payloadJson: string;
+}
 
 export interface TearleadsEngineCapabilities {
   readonly hasNativeData: boolean;
@@ -37,6 +42,10 @@ export interface TearleadsEngineManifestCreateIfAbsentResponse {
 }
 
 export interface TearleadsEnginePlugin {
+  addListener(
+    eventName: "enginePush",
+    listenerFunc: (event: TearleadsEnginePushEvent) => void,
+  ): Promise<PluginListenerHandle>;
   engineRpc(options: {
     readonly connectionId: string;
     readonly method: string;

@@ -20,6 +20,8 @@ ext {
     androidxCredentialsVersion = '1.6.0'
     // Media3 ExoPlayer + MediaSessionService for background audio playback.
     androidxMedia3Version = '1.11.2'
+    // WorkManager for opt-in native background sync (periodic + exit grace).
+    androidxWorkVersion = '2.12.0'
     junitVersion = '4.13.2'
     androidxJunitVersion = '1.3.0'
     androidxEspressoCoreVersion = '3.7.0'
