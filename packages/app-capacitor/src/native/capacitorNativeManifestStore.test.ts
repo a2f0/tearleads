@@ -6,6 +6,7 @@ import {
   createPinCodeWrappingKeyKeystore,
   LOCAL_KEYRING_MANIFEST_FORMAT,
   type LocalKeyringManifest,
+  type LocalKeyringManifestStore,
   WRAPPED_LOCAL_SECRET_FORMAT,
 } from "@tearleads/client-sdk";
 import {
@@ -13,6 +14,10 @@ import {
   capacitorManifestScopeHash,
   createCapacitorNativeLocalKeyringManifestStore,
 } from "./capacitorNativeManifestStore";
+import {
+  INITIAL_LEGACY_MANIFEST_BACKING_STATE,
+  transitionLegacyManifestBackingState,
+} from "./capacitorNativeManifestStoreState";
 
 function createInMemoryManifestPlugin(): {
   readonly files: Map<string, string>;
@@ -78,6 +83,17 @@ function makeManifest(
 }
 
 describe("createCapacitorNativeLocalKeyringManifestStore", () => {
+  test("pins the canonical scope-hash digest vector", async () => {
+    const hash = await capacitorManifestScopeHash({
+      accountId: "user-42",
+      namespace: "tearleads.local-identity:default",
+      signingFingerprint: "abc123fingerprint",
+    });
+    expect(hash).toBe(
+      "e85fadf9196b73e44195fc893e506ad5b5f741a9dc9e65416eb58f03b931f662",
+    );
+  });
+
   test("roundtrips CRUD, atomic createManifestIfAbsent races, and full LocalKeyring + PIN sessions", async () => {
     const { files, plugin } = createInMemoryManifestPlugin();
     const scope = {
@@ -85,13 +101,9 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
       namespace: "tearleads.local-identity:default",
       signingFingerprint: "fp-1",
     };
-    let legacyFactoryCalls = 0;
     const legacy = createMemoryLocalKeyringManifestStore();
     const store = createCapacitorNativeLocalKeyringManifestStore(plugin, {
-      createLegacyManifestStore: () => {
-        legacyFactoryCalls += 1;
-        return legacy;
-      },
+      createLegacyManifestStore: () => legacy,
     });
 
     const first = makeManifest(scope, "FIRSTAAAAAAAAAAAAAAAAA==");
@@ -101,8 +113,6 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     expect(created).toEqual({ created: true, manifest: first });
     expect(files.size).toBe(1);
     expect(await store.loadManifest(scope)).toEqual(first);
-    // Native load hit must not instantiate the legacy store.
-    expect(legacyFactoryCalls).toBe(1); // Only checked during initial create when native was absent.
 
     const raced = await store.createManifestIfAbsent?.(second);
     expect(raced).toEqual({ created: false, manifest: first });
@@ -146,7 +156,6 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     const legacyManifest = makeManifest(scope, "LEGACYAAAAAAAAAAAAAAAA==");
     const freshManifest = makeManifest(scope, "FRESHAAAAAAAAAAAAAAAAA==");
 
-    // Case 1: loadManifest migrates from legacy to native and clears legacy.
     const legacyStore1 = createMemoryLocalKeyringManifestStore();
     await legacyStore1.saveManifest(legacyManifest);
     const { files: files1, plugin: plugin1 } = createInMemoryManifestPlugin();
@@ -158,7 +167,6 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     expect(files1.size).toBe(1);
     expect(await legacyStore1.loadManifest(scope)).toBeNull();
 
-    // Case 2: createManifestIfAbsent migrates existing legacy manifest instead of regenerating.
     const legacyStore2 = createMemoryLocalKeyringManifestStore();
     await legacyStore2.saveManifest(legacyManifest);
     const { files: files2, plugin: plugin2 } = createInMemoryManifestPlugin();
@@ -174,7 +182,6 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     expect(files2.size).toBe(1);
     expect(await legacyStore2.loadManifest(scope)).toBeNull();
 
-    // Case 3: deleteManifest clears both native and legacy so legacy never resurrects.
     const legacyStore3 = createMemoryLocalKeyringManifestStore();
     await legacyStore3.saveManifest(legacyManifest);
     const { plugin: plugin3 } = createInMemoryManifestPlugin();
@@ -184,6 +191,144 @@ describe("createCapacitorNativeLocalKeyringManifestStore", () => {
     await store3.deleteManifest(scope);
     expect(await store3.loadManifest(scope)).toBeNull();
     expect(await legacyStore3.loadManifest(scope)).toBeNull();
+  });
+
+  test("propagates failing legacy deletes on deleteManifest, keeps save/migration resilient, retries cleanup once on native hit, and bounds hung cleanup", async () => {
+    const scope = { namespace: "tearleads.legacy-delete-failures" };
+    const legacyManifest = makeManifest(scope, "LEGACYFAILAAAAAAAAAAAA==");
+    const updatedManifest = makeManifest(scope, "UPDATEDAAAAAAAAAAAAAAA==");
+
+    // 1. deleteManifest must propagate a legacy delete error before touching native.
+    const backing1 = createMemoryLocalKeyringManifestStore();
+    await backing1.saveManifest(legacyManifest);
+    const { files: files1, plugin: plugin1 } = createInMemoryManifestPlugin();
+    const hash = await capacitorManifestScopeHash(scope);
+    files1.set(hash, JSON.stringify(legacyManifest));
+    const failingDeleteLegacy: LocalKeyringManifestStore = {
+      deleteManifest: async () => {
+        throw new Error("IndexedDB delete blocked");
+      },
+      loadManifest: (s) => backing1.loadManifest(s),
+      saveManifest: (m) => backing1.saveManifest(m),
+    };
+    const store1 = createCapacitorNativeLocalKeyringManifestStore(plugin1, {
+      createLegacyManifestStore: () => failingDeleteLegacy,
+    });
+    await expect(store1.deleteManifest(scope)).rejects.toThrow(
+      "IndexedDB delete blocked",
+    );
+    expect(files1.has(hash)).toBe(true);
+
+    // 2. Failing legacy cleanup during migration/save still succeeds, and the next
+    //    native hit retries cleanup once and stops once cleaned.
+    const backing2 = createMemoryLocalKeyringManifestStore();
+    await backing2.saveManifest(legacyManifest);
+    let legacyDeleteAttempts = 0;
+    let failFirstTwoDeletes = 2;
+    const flakyLegacy: LocalKeyringManifestStore = {
+      deleteManifest: async (s) => {
+        legacyDeleteAttempts += 1;
+        if (failFirstTwoDeletes > 0) {
+          failFirstTwoDeletes -= 1;
+          throw new Error("transient idb failure");
+        }
+        await backing2.deleteManifest(s);
+      },
+      loadManifest: (s) => backing2.loadManifest(s),
+      saveManifest: (m) => backing2.saveManifest(m),
+    };
+    const { plugin: plugin2 } = createInMemoryManifestPlugin();
+    const store2 = createCapacitorNativeLocalKeyringManifestStore(plugin2, {
+      createLegacyManifestStore: () => flakyLegacy,
+    });
+    // Migration succeeds despite legacy delete failure #1.
+    expect(await store2.loadManifest(scope)).toEqual(legacyManifest);
+    expect(legacyDeleteAttempts).toBe(1);
+    expect(await backing2.loadManifest(scope)).toEqual(legacyManifest);
+    // saveManifest succeeds despite legacy delete failure #2.
+    await store2.saveManifest(updatedManifest);
+    expect(legacyDeleteAttempts).toBe(2);
+    // Native hit retries cleanup (#3), which succeeds and clears legacy.
+    expect(await store2.loadManifest(scope)).toEqual(updatedManifest);
+    expect(legacyDeleteAttempts).toBe(3);
+    expect(await backing2.loadManifest(scope)).toBeNull();
+    // Subsequent native hit does not retry cleanup again for this scope.
+    expect(await store2.loadManifest(scope)).toEqual(updatedManifest);
+    expect(legacyDeleteAttempts).toBe(3);
+
+    // 3. Hung legacy cleanup is bounded by legacyCleanupTimeoutMs.
+    const hungLegacy: LocalKeyringManifestStore = {
+      deleteManifest: () => new Promise<void>(() => {}),
+      loadManifest: async () => null,
+      saveManifest: async () => undefined,
+    };
+    const { plugin: plugin3 } = createInMemoryManifestPlugin();
+    const store3 = createCapacitorNativeLocalKeyringManifestStore(plugin3, {
+      createLegacyManifestStore: () => hungLegacy,
+      legacyCleanupTimeoutMs: 25,
+    });
+    const startedAt = Date.now();
+    await store3.saveManifest(updatedManifest);
+    expect(Date.now() - startedAt).toBeLessThan(500);
+  });
+
+  test("never opens a legacy store after close() even while manifestLoad is pending", async () => {
+    const scope = { namespace: "tearleads.close-race" };
+    let resolveLoad!: (value: { readonly manifestJson: string | null }) => void;
+    let notifyLoadStarted!: () => void;
+    const loadStarted = new Promise<void>((resolve) => {
+      notifyLoadStarted = resolve;
+    });
+    const pendingPlugin: CapacitorNativeManifestPlugin = {
+      manifestCreateIfAbsent: async ({ manifestJson }) => ({
+        created: true,
+        manifestJson,
+      }),
+      manifestDelete: async () => undefined,
+      manifestLoad: () => {
+        notifyLoadStarted();
+        return new Promise((resolve) => {
+          resolveLoad = resolve;
+        });
+      },
+      manifestSave: async () => undefined,
+    };
+    let legacyFactoryCalls = 0;
+    const store = createCapacitorNativeLocalKeyringManifestStore(
+      pendingPlugin,
+      {
+        createLegacyManifestStore: () => {
+          legacyFactoryCalls += 1;
+          return createMemoryLocalKeyringManifestStore();
+        },
+      },
+    );
+
+    const loadPromise = store.loadManifest(scope);
+    await loadStarted;
+    store.close?.();
+    resolveLoad({ manifestJson: null });
+
+    await expect(loadPromise).rejects.toThrow("store is closed");
+    expect(legacyFactoryCalls).toBe(0);
+    await expect(store.loadManifest(scope)).rejects.toThrow("store is closed");
+    await expect(store.deleteManifest(scope)).rejects.toThrow(
+      "store is closed",
+    );
+
+    // State machine rejects late open after close and returns the late store for cleanup.
+    const lateStore = createMemoryLocalKeyringManifestStore();
+    const closedState = transitionLegacyManifestBackingState(
+      INITIAL_LEGACY_MANIFEST_BACKING_STATE,
+      { type: "close" },
+    );
+    expect(closedState.state.status).toBe("closed");
+    const lateOpen = transitionLegacyManifestBackingState(closedState.state, {
+      store: lateStore,
+      type: "open",
+    });
+    expect(lateOpen.state.status).toBe("closed");
+    expect(lateOpen.closeStore).toBe(lateStore);
   });
 
   test("rejects scope-mismatched native payloads and malformed plugin responses", async () => {

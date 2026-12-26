@@ -101,6 +101,7 @@ internal class TearleadsNativeManifestStore(
                     error,
                 )
             }
+            fsyncDirectoryBestEffort(keyringDir.toPath())
         }
     }
 
@@ -296,6 +297,7 @@ internal class TearleadsNativeManifestStore(
             }
             moved = true
             applyFilePermissionsBestEffort(finalPath)
+            fsyncDirectoryBestEffort(keyringDir.toPath())
         } catch (error: TearleadsEngineStorageException) {
             throw error
         } catch (error: Throwable) {
@@ -316,6 +318,18 @@ internal class TearleadsNativeManifestStore(
             Files.setPosixFilePermissions(path, FILE_PERMISSIONS)
         } catch (_: UnsupportedOperationException) {
             // Non-POSIX filesystem fallback.
+        }
+    }
+
+    private fun fsyncDirectoryBestEffort(dirPath: Path) {
+        runCatching {
+            FileChannel.open(
+                dirPath,
+                StandardOpenOption.READ,
+                LinkOption.NOFOLLOW_LINKS,
+            ).use { channel ->
+                channel.force(true)
+            }
         }
     }
 

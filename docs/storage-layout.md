@@ -251,17 +251,20 @@ identity's signing private key.
 
 | Storage | Name | What it holds |
 | --- | --- | --- |
-| IndexedDB | `tearleads-local-keyring`, store `wrappingKeys` | Non-extractable wrapping keys on web; raw AES-256 key bytes on desktop/mobile WebViews ([soft limits](./limits-soft.md#keyring-and-indexeddb)) |
-| IndexedDB | `tearleads-local-keyring-manifests`, store `manifests` | Keyring manifests, by scope: each scope's root key wrapped by a wrapping key; in localStorage where IndexedDB is unavailable |
+| IndexedDB | `tearleads-local-keyring`, store `wrappingKeys` | Non-extractable wrapping keys on web; legacy fallback during migration on native shells ([soft limits](./limits-soft.md#keyring-and-indexeddb)) |
+| IndexedDB | `tearleads-local-keyring-manifests`, store `manifests` | Keyring manifests on web and desktop (`localStorage` fallback where IndexedDB is unavailable); lazily migrated to native files on Capacitor mobile |
+| Native app storage (Capacitor iOS/Android) | `tearleads/keyring/<scopeHash>.json` | Encrypted local keyring manifests stored with `0700`/`0600` permissions and excluded from backups (`Application Support/tearleads/keyring/` on iOS, `noBackupFilesDir/tearleads/keyring/` on Android) |
 | localStorage and sessionStorage | Many keys | Preferences, UI state, encrypted identity registry, and Capacitor's storage-backend pin — no user content |
-| Native OS keychain (CLI only) | `com.tearleads.cli.recovery-key`, `com.tearleads.cli.identities` | CLI saved recovery credentials and identity index |
+| Native OS keychain (CLI / native shells) | `com.tearleads.cli.*`, `<bundleId>.local-keyring`, Android Keystore aliases | CLI recovery credentials/identity index and native shell AES-256-GCM wrapping keys |
 
 The [local keyring](./developer/client-sdk/local-keyring.md) describes the
 key hierarchy, and [soft limits](./limits-soft.md#browser-storage) gives each
 platform's quota and eviction rules. In browser OPFS mode, the keyring and OPFS
-files share an origin so browser eviction removes both together; on native
-desktop and mobile shells, SQLite and blobs live outside WebView origin storage
-while the IndexedDB keyring remains bound to the WebView origin.
+files share an origin so browser eviction removes both together; on Capacitor
+mobile shells, SQLite, blobs, wrapping keys, and keyring manifests all live in
+native app storage outside WebView origin storage, whereas Electrobun desktop
+currently keeps manifests in WebView IndexedDB alongside OS keychain wrapping
+keys.
 
 ### When it is removed
 

@@ -7,9 +7,17 @@ import {
   parseLocalKeyringManifest,
   serializeLocalKeyringManifest,
 } from "@tearleads/client-sdk";
+import {
+  INITIAL_LEGACY_MANIFEST_BACKING_STATE,
+  type LegacyManifestBackingState,
+  transitionLegacyManifestBackingState,
+} from "./capacitorNativeManifestStoreState";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
 const MANIFEST_SCOPE_HASH_PREFIX = "tearleads.local-keyring-manifest.v1.";
+const DEFAULT_LEGACY_CLEANUP_TIMEOUT_MS = 1_500;
+const CLOSED_STORE_MESSAGE =
+  "Capacitor native local keyring manifest store is closed.";
 const TEXT_ENCODER = new TextEncoder();
 
 export type CapacitorNativeManifestPlugin = Pick<
@@ -21,11 +29,16 @@ export interface CapacitorNativeManifestStoreOptions {
   /**
    * Optional override for lazy legacy WebView manifest migration (used in tests
    * or custom shells). When omitted, lazily instantiates the browser IndexedDB /
-   * localStorage manifest store only if a native manifest is not yet present.
+   * localStorage manifest store only when needed.
    */
   readonly createLegacyManifestStore?:
     | (() => LocalKeyringManifestStore)
     | undefined;
+  /**
+   * Maximum milliseconds best-effort legacy WebView cleanup (after save,
+   * migration, or native-hit retry) waits before continuing (default 1500ms).
+   */
+  readonly legacyCleanupTimeoutMs?: number | undefined;
 }
 
 export async function capacitorManifestScopeHash(
@@ -96,11 +109,35 @@ function hasDefaultBrowserManifestBacking(): boolean {
   );
 }
 
+async function runWithTimeout(
+  work: () => Promise<void>,
+  timeoutMs: number,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work().then(
+        () => true,
+        () => false,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 class CapacitorNativeLocalKeyringManifestStore
   implements LocalKeyringManifestStore
 {
-  private legacyStore: LocalKeyringManifestStore | null = null;
-  private legacyCheckedUnavailable = false;
+  private legacyState: LegacyManifestBackingState =
+    INITIAL_LEGACY_MANIFEST_BACKING_STATE;
+  private readonly cleanedLegacyScopes = new Set<string>();
+  private readonly legacyCleanupTimeoutMs: number;
   private readonly plugin: CapacitorNativeManifestPlugin;
   private readonly createLegacyManifestStore:
     | (() => LocalKeyringManifestStore)
@@ -112,18 +149,26 @@ class CapacitorNativeLocalKeyringManifestStore
   ) {
     this.plugin = plugin;
     this.createLegacyManifestStore = options?.createLegacyManifestStore;
+    const timeout = options?.legacyCleanupTimeoutMs;
+    this.legacyCleanupTimeoutMs =
+      typeof timeout === "number" && Number.isFinite(timeout) && timeout >= 0
+        ? timeout
+        : DEFAULT_LEGACY_CLEANUP_TIMEOUT_MS;
   }
 
   close(): void {
-    const store = this.legacyStore;
-    this.legacyStore = null;
-    store?.close?.();
+    const transition = transitionLegacyManifestBackingState(this.legacyState, {
+      type: "close",
+    });
+    this.legacyState = transition.state;
+    transition.closeStore?.close?.();
   }
 
   async createManifestIfAbsent(manifest: LocalKeyringManifest): Promise<{
     readonly created: boolean;
     readonly manifest: LocalKeyringManifest;
   }> {
+    this.assertNotClosed();
     const manifestJson = serializeLocalKeyringManifest(manifest);
     const scopeHash = await capacitorManifestScopeHash(manifest.scope);
 
@@ -131,12 +176,12 @@ class CapacitorNativeLocalKeyringManifestStore
       await this.plugin.manifestLoad({ scopeHash }),
     );
     if (existingNative !== null) {
-      return {
-        created: false,
-        manifest: parseScopedManifest(existingNative, manifest.scope),
-      };
+      const parsed = parseScopedManifest(existingNative, manifest.scope);
+      await this.retryLegacyCleanupOnce(manifest.scope, scopeHash);
+      return { created: false, manifest: parsed };
     }
 
+    this.assertNotClosed();
     const migrated = await this.migrateLegacyIfPresent(
       manifest.scope,
       scopeHash,
@@ -145,6 +190,7 @@ class CapacitorNativeLocalKeyringManifestStore
       return { created: false, manifest: migrated };
     }
 
+    this.assertNotClosed();
     const response = readManifestCreateIfAbsentResponse(
       await this.plugin.manifestCreateIfAbsent({ manifestJson, scopeHash }),
     );
@@ -155,61 +201,119 @@ class CapacitorNativeLocalKeyringManifestStore
   }
 
   async deleteManifest(scope: LocalKeyringScope): Promise<void> {
+    this.assertNotClosed();
     const scopeHash = await capacitorManifestScopeHash(scope);
+    // Delete the legacy WebView copy first and propagate errors so a failed
+    // legacy delete cannot silently resurrect a stale manifest after the
+    // wrapping key has already been removed.
+    const legacy = this.getLegacyStore();
+    if (legacy) {
+      await legacy.deleteManifest(scope);
+      this.cleanedLegacyScopes.add(scopeHash);
+    }
+    this.assertNotClosed();
     await this.plugin.manifestDelete({ scopeHash });
-    await this.deleteLegacyBestEffort(scope);
   }
 
   async loadManifest(
     scope: LocalKeyringScope,
   ): Promise<LocalKeyringManifest | null> {
+    this.assertNotClosed();
     const scopeHash = await capacitorManifestScopeHash(scope);
     const existingNative = readManifestLoadJson(
       await this.plugin.manifestLoad({ scopeHash }),
     );
     if (existingNative !== null) {
-      return parseScopedManifest(existingNative, scope);
+      const parsed = parseScopedManifest(existingNative, scope);
+      await this.retryLegacyCleanupOnce(scope, scopeHash);
+      return parsed;
     }
+    this.assertNotClosed();
     return this.migrateLegacyIfPresent(scope, scopeHash);
   }
 
   async saveManifest(manifest: LocalKeyringManifest): Promise<void> {
+    this.assertNotClosed();
     const manifestJson = serializeLocalKeyringManifest(manifest);
     const scopeHash = await capacitorManifestScopeHash(manifest.scope);
     await this.plugin.manifestSave({ manifestJson, scopeHash });
-    await this.deleteLegacyBestEffort(manifest.scope);
+    await this.deleteLegacyBestEffort(manifest.scope, scopeHash);
+  }
+
+  private assertNotClosed(): void {
+    if (this.legacyState.status === "closed") {
+      throw new Error(CLOSED_STORE_MESSAGE);
+    }
   }
 
   private getLegacyStore(): LocalKeyringManifestStore | null {
-    if (this.legacyStore) {
-      return this.legacyStore;
+    if (this.legacyState.status === "open") {
+      return this.legacyState.store;
     }
-    if (this.legacyCheckedUnavailable) {
+    if (
+      this.legacyState.status === "closed" ||
+      this.legacyState.status === "unavailable"
+    ) {
       return null;
     }
-    if (this.createLegacyManifestStore) {
-      this.legacyStore = this.createLegacyManifestStore();
-      return this.legacyStore;
-    }
-    if (!hasDefaultBrowserManifestBacking()) {
-      this.legacyCheckedUnavailable = true;
+    if (
+      !this.createLegacyManifestStore &&
+      !hasDefaultBrowserManifestBacking()
+    ) {
+      this.legacyState = transitionLegacyManifestBackingState(
+        this.legacyState,
+        { type: "mark-unavailable" },
+      ).state;
       return null;
     }
-    this.legacyStore = createBrowserLocalKeyringManifestStore();
-    return this.legacyStore;
+    const created = this.createLegacyManifestStore
+      ? this.createLegacyManifestStore()
+      : createBrowserLocalKeyringManifestStore();
+    const transition = transitionLegacyManifestBackingState(this.legacyState, {
+      store: created,
+      type: "open",
+    });
+    this.legacyState = transition.state;
+    transition.closeStore?.close?.();
+    return this.legacyState.status === "open" ? this.legacyState.store : null;
+  }
+
+  private async retryLegacyCleanupOnce(
+    scope: LocalKeyringScope,
+    scopeHash: string,
+  ): Promise<void> {
+    if (
+      this.legacyState.status === "closed" ||
+      this.legacyState.status === "unavailable" ||
+      this.cleanedLegacyScopes.has(scopeHash)
+    ) {
+      return;
+    }
+    await this.deleteLegacyBestEffort(scope, scopeHash);
   }
 
   private async deleteLegacyBestEffort(
     scope: LocalKeyringScope,
+    scopeHash: string,
   ): Promise<void> {
+    if (this.legacyState.status === "closed") {
+      return;
+    }
+    let legacy: LocalKeyringManifestStore | null;
     try {
-      const legacy = this.getLegacyStore();
-      if (!legacy) {
-        return;
-      }
-      await legacy.deleteManifest(scope);
+      legacy = this.getLegacyStore();
     } catch {
-      // Best-effort legacy cleanup must never block native persistence.
+      return;
+    }
+    if (!legacy) {
+      return;
+    }
+    const succeeded = await runWithTimeout(
+      () => legacy.deleteManifest(scope),
+      this.legacyCleanupTimeoutMs,
+    );
+    if (succeeded) {
+      this.cleanedLegacyScopes.add(scopeHash);
     }
   }
 
@@ -223,8 +327,10 @@ class CapacitorNativeLocalKeyringManifestStore
     }
     const legacyManifest = await legacy.loadManifest(scope);
     if (!legacyManifest) {
+      this.cleanedLegacyScopes.add(scopeHash);
       return null;
     }
+    this.assertNotClosed();
     const serialized = serializeLocalKeyringManifest(legacyManifest);
     const created = readManifestCreateIfAbsentResponse(
       await this.plugin.manifestCreateIfAbsent({
@@ -233,7 +339,7 @@ class CapacitorNativeLocalKeyringManifestStore
       }),
     );
     const winningManifest = parseScopedManifest(created.manifestJson, scope);
-    await this.deleteLegacyBestEffort(scope);
+    await this.deleteLegacyBestEffort(scope, scopeHash);
     return winningManifest;
   }
 }
@@ -245,8 +351,8 @@ class CapacitorNativeLocalKeyringManifestStore
  *
  * Pre-existing WebView IndexedDB / localStorage manifests are migrated lazily
  * on first read or creation via atomic `manifestCreateIfAbsent` and then
- * cleaned up best-effort from the legacy store so WebView origin eviction can
- * no longer lose local keyring manifests.
+ * cleaned up from the legacy store so WebView origin eviction can no longer
+ * lose local keyring manifests.
  */
 export function createCapacitorNativeLocalKeyringManifestStore(
   plugin: CapacitorNativeManifestPlugin,
