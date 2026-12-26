@@ -1,55 +1,30 @@
 import { expect, test } from "bun:test";
-import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope.testFixtures";
 import { createContainerMutation } from "../operation/openApiTestFixtures";
 import {
   DocumentSyncResponseSchema,
   isDocumentSyncResponse,
 } from "../response";
 import { DocumentSyncRequestSchema, isDocumentSyncRequest } from "./index";
+import {
+  createDocumentContentKeyBundle,
+  createDocumentContentKeyTarget,
+  createDocumentSyncOutgoingUpdate,
+  createDocumentSyncRequest,
+  DEFAULT_UPDATE_ID,
+} from "./requestTestFixtures";
 
-const UPDATE_ID = "550e8400-e29b-41d4-a716-446655440111";
 function createSyncRequest() {
   return {
-    authorizingContainerPathRefs: [
-      [{ containerId: "container-1", manifestHash: "container-manifest-hash" }],
-    ],
-    contentKeyBundle: {
-      contentKeyCommitment: "c".repeat(64),
-      contentKeyEpoch: 1,
-      linkSetManifestHash: "document-link-set-hash",
-      targetHash: "target-hash",
-      targets: [
-        {
-          containerId: "container-1",
-          containerKeyEpoch: 1,
-          containerKeyEpochId: "container-key-epoch-id",
-          containerManifestHash: "container-manifest-hash",
-          ...contentKeyEnvelopeFixture("document"),
-        },
-      ],
-    },
-    contentKeyEpoch: 1,
-    expectedLinkSetManifestHash: "document-link-set-hash",
-    expectedTargetHash: "target-hash",
-    localVersionVector: null,
-    minLsn: "0/16B6C50",
-    outgoingUpdates: [
-      {
-        encryptedData: "ciphertext",
-        id: UPDATE_ID,
-        dependencyVersionVector: "{}",
-        partialEndVersionVector: '{"actor":1}',
-        partialStartVersionVector: "{}",
-        plaintextHash: "plaintext-hash",
-        writeHeader: { updateId: UPDATE_ID },
-      },
-    ],
-    supportsPullPagination: true,
+    ...createDocumentSyncRequest({ minLsn: "0/16B6C50" }),
+    contentKeyBundle: createDocumentContentKeyBundle({
+      targets: [createDocumentContentKeyTarget({ containerId: "container-1" })],
+    }),
   };
 }
+
 function createSyncResponse() {
   return {
-    acceptedOutgoingUpdateIds: [UPDATE_ID],
+    acceptedOutgoingUpdateIds: [DEFAULT_UPDATE_ID],
     commitLsn: null,
     commitLsnMode: "tracked",
     contentKeyBundles: [],
@@ -62,6 +37,7 @@ function createSyncResponse() {
     },
     updates: [
       {
+        ...createDocumentSyncOutgoingUpdate(),
         accessEpoch: 1,
         authorizationTargets: [
           {
@@ -74,13 +50,6 @@ function createSyncResponse() {
         authorFingerprint: "author-fingerprint",
         createdAt: "2026-07-17T00:00:00.000Z",
         documentId: "document-1",
-        encryptedData: "ciphertext",
-        id: UPDATE_ID,
-        dependencyVersionVector: "{}",
-        partialEndVersionVector: '{"actor":1}',
-        partialStartVersionVector: "{}",
-        plaintextHash: "plaintext-hash",
-        writeHeader: { updateId: UPDATE_ID },
       },
     ],
   };
@@ -88,6 +57,59 @@ function createSyncResponse() {
 
 function withNullPrototype(value: Record<string, unknown>) {
   return Object.assign(Object.create(null) as Record<string, unknown>, value);
+}
+
+function expectPreservesSignedAndExtensionFields(
+  schema: {
+    safeParse(
+      value: unknown,
+    ):
+      | { readonly success: true; readonly data: object }
+      | { readonly success: false; readonly error: unknown };
+  },
+  valid: Readonly<Record<string, unknown>>,
+  updatesField: "outgoingUpdates" | "updates",
+): void {
+  const originalUpdates = valid[updatesField];
+  if (!Array.isArray(originalUpdates) || originalUpdates.length === 0) {
+    throw new Error(`Expected non-empty ${updatesField} fixture`);
+  }
+  const firstUpdate: unknown = originalUpdates[0];
+  if (typeof firstUpdate !== "object" || firstUpdate === null) {
+    throw new Error(`Expected object entry in ${updatesField} fixture`);
+  }
+  const writeHeader: unknown = Reflect.get(firstUpdate, "writeHeader");
+  const input: Record<string, unknown> = {
+    ...valid,
+    futureField: true,
+    [updatesField]: [{ ...firstUpdate, futureUpdateField: "preserved" }],
+  };
+  Object.defineProperty(input, "__proto__", {
+    configurable: true,
+    enumerable: true,
+    value: { extensionField: "preserved" },
+    writable: true,
+  });
+  const result = schema.safeParse(input);
+
+  expect(result.success).toBe(true);
+  if (!result.success) {
+    throw result.error;
+  }
+
+  expect(Object.is(result.data, input)).toBe(true);
+  expect(Reflect.get(result.data, "futureField")).toBe(true);
+  expect(Object.hasOwn(result.data, "__proto__")).toBe(true);
+  expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
+  const parsedUpdates: unknown = Reflect.get(result.data, updatesField);
+  const parsedFirst: unknown = Array.isArray(parsedUpdates)
+    ? parsedUpdates[0]
+    : undefined;
+  expect(typeof parsedFirst === "object" && parsedFirst !== null).toBe(true);
+  if (typeof parsedFirst === "object" && parsedFirst !== null) {
+    expect(Reflect.get(parsedFirst, "futureUpdateField")).toBe("preserved");
+    expect(Reflect.get(parsedFirst, "writeHeader")).toBe(writeHeader);
+  }
 }
 
 test("document sync request guard preserves permissive envelope behavior", () => {
@@ -160,7 +182,7 @@ test("document sync request guard preserves cross-field rules", () => {
   expect(
     isDocumentSyncRequest({
       ...valid,
-      outgoingUpdates: [{ ...update, id: UPDATE_ID.toUpperCase() }],
+      outgoingUpdates: [{ ...update, id: DEFAULT_UPDATE_ID.toUpperCase() }],
     }),
   ).toBe(false);
   expect(isDocumentSyncRequest({ ...valid, minLsn: "100000000/0" })).toBe(
@@ -290,36 +312,11 @@ test("document sync request mode preserves issue mapping", () => {
 });
 
 test("document sync request schema preserves signed and extension fields", () => {
-  const valid = createSyncRequest();
-  const writeHeader = valid.outgoingUpdates[0]?.writeHeader;
-  const input = {
-    ...valid,
-    futureField: true,
-    outgoingUpdates: [
-      { ...valid.outgoingUpdates[0], futureUpdateField: "preserved" },
-    ],
-  };
-  Object.defineProperty(input, "__proto__", {
-    configurable: true,
-    enumerable: true,
-    value: { extensionField: "preserved" },
-    writable: true,
-  });
-  const result = DocumentSyncRequestSchema.safeParse(input);
-
-  expect(result.success).toBe(true);
-  if (!result.success) {
-    throw result.error;
-  }
-
-  expect(Object.is(result.data, input)).toBe(true);
-  expect(Reflect.get(result.data, "futureField")).toBe(true);
-  expect(Object.hasOwn(result.data, "__proto__")).toBe(true);
-  expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
-  expect(
-    Reflect.get(result.data.outgoingUpdates[0] ?? {}, "futureUpdateField"),
-  ).toBe("preserved");
-  expect(result.data.outgoingUpdates[0]?.writeHeader).toBe(writeHeader);
+  expectPreservesSignedAndExtensionFields(
+    DocumentSyncRequestSchema,
+    createSyncRequest(),
+    "outgoingUpdates",
+  );
 });
 
 test("document sync response guard preserves permissive envelope behavior", () => {
@@ -375,32 +372,9 @@ test("document sync response guard preserves permissive envelope behavior", () =
 });
 
 test("document sync response schema preserves signed and extension fields", () => {
-  const valid = createSyncResponse();
-  const writeHeader = valid.updates[0]?.writeHeader;
-  const input = {
-    ...valid,
-    futureField: true,
-    updates: [{ ...valid.updates[0], futureUpdateField: "preserved" }],
-  };
-  Object.defineProperty(input, "__proto__", {
-    configurable: true,
-    enumerable: true,
-    value: { extensionField: "preserved" },
-    writable: true,
-  });
-  const result = DocumentSyncResponseSchema.safeParse(input);
-
-  expect(result.success).toBe(true);
-  if (!result.success) {
-    throw result.error;
-  }
-
-  expect(Object.is(result.data, input)).toBe(true);
-  expect(Reflect.get(result.data, "futureField")).toBe(true);
-  expect(Object.hasOwn(result.data, "__proto__")).toBe(true);
-  expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
-  expect(Reflect.get(result.data.updates[0] ?? {}, "futureUpdateField")).toBe(
-    "preserved",
+  expectPreservesSignedAndExtensionFields(
+    DocumentSyncResponseSchema,
+    createSyncResponse(),
+    "updates",
   );
-  expect(result.data.updates[0]?.writeHeader).toBe(writeHeader);
 });

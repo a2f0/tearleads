@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope.testFixtures";
 import { MAX_CONTAINER_PATH_LENGTH } from "../util/containerLimits";
 import {
   MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
@@ -11,44 +10,22 @@ import {
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
 } from "../util/documentSyncLimits";
 import { isDocumentSyncRequest } from "./index";
+import {
+  createDocumentContentKeyBundle,
+  createDocumentContentKeyTarget,
+  createDocumentSyncOutgoingUpdate,
+  createDocumentSyncRequest,
+  DEFAULT_CONTAINER_MANIFEST_REF,
+} from "./requestTestFixtures";
 
-const MANIFEST_REF = {
-  containerId: "container-1",
-  manifestHash: "container-manifest-hash",
-};
-const TARGET = {
-  containerId: "container-1",
-  containerKeyEpoch: 1,
-  containerKeyEpochId: "container-key-epoch-id",
-  containerManifestHash: "container-manifest-hash",
-  ...contentKeyEnvelopeFixture("document"),
-};
-const UPDATE = {
-  encryptedData: "ciphertext",
-  id: "550e8400-e29b-41d4-a716-446655440111",
-  dependencyVersionVector: "{}",
-  partialEndVersionVector: '{"actor":1}',
-  partialStartVersionVector: "{}",
-  plaintextHash: "plaintext-hash",
-  writeHeader: {},
-};
+const MANIFEST_REF = DEFAULT_CONTAINER_MANIFEST_REF;
+const TARGET = createDocumentContentKeyTarget({ containerId: "container-1" });
+const UPDATE = createDocumentSyncOutgoingUpdate({ writeHeader: {} });
 
 function createSyncRequest() {
   return {
-    authorizingContainerPathRefs: [[MANIFEST_REF]],
-    contentKeyBundle: {
-      contentKeyCommitment: "c".repeat(64),
-      contentKeyEpoch: 1,
-      linkSetManifestHash: "document-link-set-hash",
-      targetHash: "target-hash",
-      targets: [TARGET],
-    },
-    contentKeyEpoch: 1,
-    expectedLinkSetManifestHash: "document-link-set-hash",
-    expectedTargetHash: "target-hash",
-    localVersionVector: null,
-    outgoingUpdates: [UPDATE],
-    supportsPullPagination: true,
+    ...createDocumentSyncRequest({ outgoingUpdates: [UPDATE] }),
+    contentKeyBundle: createDocumentContentKeyBundle({ targets: [TARGET] }),
   };
 }
 

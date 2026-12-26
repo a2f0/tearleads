@@ -12,7 +12,12 @@ import {
   isRegistrationRequest,
   RegistrationRequestSchema,
 } from "./index";
-import { createDocumentContentKeyBundle } from "./requestTestFixtures";
+import {
+  createDocumentContentKeyBundle,
+  createDocumentSyncOutgoingUpdate,
+  createPrincipalPolicyRequest,
+  DEFAULT_CONTAINER_MANIFEST_REF,
+} from "./requestTestFixtures";
 
 const base64Bytes = (length: number) =>
   Buffer.from(Array.from({ length }, (_, index) => index % 256)).toString(
@@ -26,94 +31,28 @@ test("isRegistrationRequest", () => {
   const organizationId = "550e8400-e29b-41d4-a716-446655440002";
   const adminGroupId = "550e8400-e29b-41d4-a716-446655440003";
   const memberGroupId = "550e8400-e29b-41d4-a716-446655440004";
-  const validInitialOrganizationPolicy = {
-    state: {
-      principalType: "organization" as const,
-      principalId: organizationId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: "public-key",
-      keyFingerprint: "key-fingerprint",
-      membershipMode: "projection" as const,
-      membershipRoot: "membership-root",
-      memberEnvelopesRoot: "member-envelopes-root",
-      projectionRoot: "projection-root",
-      grantRoot: "grant-root",
-      payloadCiphertextHash: "ciphertext-hash",
-      memberCount: 1,
-      grantCount: 0,
-      externalAuthority: null,
-      signedAt: new Date().toISOString(),
-      signerDeviceId: "root",
+  const validInitialOrganizationPolicy = createPrincipalPolicyRequest({
+    principalId: organizationId,
+    principalType: "organization",
+    role: "admin",
+    signerUserId: userId,
+  });
+  const createInitialGroup = (groupId: string) => ({
+    groupId,
+    initialGroupPolicy: createPrincipalPolicyRequest({
+      principalId: groupId,
+      principalType: "group",
+      role: "admin",
       signerUserId: userId,
-      signerUserKeyFingerprint: "signing-fingerprint",
-      signature: "signature",
-    },
-    encryptedPayload: {
-      ciphertext: "ciphertext",
-    },
-    projection: [
-      {
-        identityBundleFingerprint: "a".repeat(64),
-        userId: userId,
-        role: "admin" as const,
-      },
-    ],
-    grants: [],
-    memberEnvelopes: [
-      {
-        userId: userId,
-        userDeviceStateHash: "b".repeat(64),
-        userKeyEpoch: 1,
-        memberKeyFingerprint: "member-key-fingerprint",
-        kemCipherText: "kem-ciphertext",
-        wrappedKey: "wrapped-key",
-      },
-    ],
-  };
-  const validInitialAdminGroup = {
-    groupId: adminGroupId,
-
-    initialGroupPolicy: {
-      state: {
-        ...validInitialOrganizationPolicy.state,
-        principalType: "group" as const,
-        principalId: adminGroupId,
-      },
-      encryptedPayload: validInitialOrganizationPolicy.encryptedPayload,
-      projection: validInitialOrganizationPolicy.projection,
-      grants: validInitialOrganizationPolicy.grants,
-      memberEnvelopes: validInitialOrganizationPolicy.memberEnvelopes,
-    },
-  };
-  const validInitialMemberGroup = {
-    groupId: memberGroupId,
-
-    initialGroupPolicy: {
-      state: {
-        ...validInitialOrganizationPolicy.state,
-        principalType: "group" as const,
-        principalId: memberGroupId,
-      },
-      encryptedPayload: validInitialOrganizationPolicy.encryptedPayload,
-      projection: validInitialOrganizationPolicy.projection,
-      grants: validInitialOrganizationPolicy.grants,
-      memberEnvelopes: validInitialOrganizationPolicy.memberEnvelopes,
-    },
-  };
-  const initialUpdate = {
-    id: "550e8400-e29b-41d4-a716-446655440111",
-    dependencyVersionVector: "{}",
-    encryptedData: "ciphertext",
-    partialStartVersionVector: "{}",
-    partialEndVersionVector: '{"actor":1}',
-    plaintextHash: "plaintext-hash",
-    writeHeader: { updateId: "550e8400-e29b-41d4-a716-446655440111" },
-  };
+    }),
+  });
+  const validInitialAdminGroup = createInitialGroup(adminGroupId);
+  const validInitialMemberGroup = createInitialGroup(memberGroupId);
   // A seed carries its update alone; the API rebuilds the sync from the
   // document it seeds.
-  const createInitialSync = () => ({ outgoingUpdates: [initialUpdate] });
+  const createInitialSync = () => ({
+    outgoingUpdates: [createDocumentSyncOutgoingUpdate()],
+  });
   const validInitialUserDeviceState = {
     link: {
       state: {
@@ -192,12 +131,7 @@ test("isRegistrationRequest", () => {
         event: { eventType: "document.link" },
         body: { eventType: "document.link" },
         expectedManifestHash: "document-manifest-hash",
-        targetContainerPathRefs: [
-          {
-            containerId: "container-1",
-            manifestHash: "container-manifest-hash",
-          },
-        ],
+        targetContainerPathRefs: [DEFAULT_CONTAINER_MANIFEST_REF],
         contentKeyBundle: createDocumentContentKeyBundle(),
         initialSync: createInitialSync(),
       },
@@ -252,14 +186,6 @@ test("isRegistrationRequest", () => {
   expect(
     isRegistrationRequest(
       createValidRequest({
-        initialOrganizationProfileDocument: baseDocument,
-        initialRosterProfileDocument: baseDocument,
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
         initialOrganizationProfileDocument: initialProfileDocument,
         initialRosterProfileDocument: initialProfileDocument,
       }),
@@ -268,147 +194,97 @@ test("isRegistrationRequest", () => {
   expect(
     isRegistrationRequest(
       createValidRequest({
-        initialOrganizationProfileDocument: {
-          ...initialProfileDocument,
-          initialSync: {
-            ...initialProfileDocument.initialSync,
-            outgoingUpdates: [],
-          },
-        },
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        initialRootMetadataDocument: baseDocument,
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        initialRootMetadataDocument: {
-          ...initialProfileDocument,
-          initialSync: {
-            ...initialProfileDocument.initialSync,
-            outgoingUpdates: [],
-          },
-        },
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
         initialOrganizationMetadataContainer: initialMetadataContainer,
         initialRosterProfileContainer: initialMetadataContainer,
       }),
     ),
   ).toBe(true);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        initialOrganizationMetadataContainer: {
-          container: initialMetadataContainer.container,
-          metadataDocument: initialMetadataContainer.metadataDocument,
-        },
-        initialRosterProfileContainer: {
-          container: initialMetadataContainer.container,
-          metadataDocument: initialMetadataContainer.metadataDocument,
-        },
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        initialOrganizationMetadataContainer: {
-          ...initialMetadataContainer,
-          initialMetadataSync: {
-            ...initialMetadataContainer.initialMetadataSync,
-            containerRekeys: [createValidRequest().initialRootContainer],
-          },
-        },
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        initialRosterProfileDocument: {
-          ...initialProfileDocument,
-          initialSync: {
-            ...initialProfileDocument.initialSync,
-            containerRekeys: [createValidRequest().initialRootContainer],
-          },
-        },
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({ rootContainerId: "not-a-uuid" }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({ organizationId: organizationId.toUpperCase() }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        initialAdminGroup: {
-          ...validInitialAdminGroup,
-          groupId: adminGroupId.toUpperCase(),
-        },
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({ signingPublicKey: [], encapsulationPublicKey: [] }),
-    ),
-  ).toBe(false);
-  // The retired number-array encoding is refused, as is a key one byte short.
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        signingPublicKey: Array.from(
-          { length: ML_DSA87_PUBLIC_KEY_BYTES },
-          () => 1,
-        ),
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest(
-      createValidRequest({
-        encapsulationPublicKey: base64Bytes(ML_KEM1024_PUBLIC_KEY_BYTES - 1),
-      }),
-    ),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest({
+
+  const emptySync = {
+    ...initialProfileDocument.initialSync,
+    outgoingUpdates: [],
+  };
+  const syncWithRekeys = {
+    ...initialProfileDocument.initialSync,
+    containerRekeys: [validRequest.initialRootContainer],
+  };
+  const invalidRegistrationOverrides: readonly Readonly<
+    Record<string, unknown>
+  >[] = [
+    {
+      initialOrganizationProfileDocument: baseDocument,
+      initialRosterProfileDocument: baseDocument,
+    },
+    {
+      initialOrganizationProfileDocument: {
+        ...initialProfileDocument,
+        initialSync: emptySync,
+      },
+    },
+    { initialRootMetadataDocument: baseDocument },
+    {
+      initialRootMetadataDocument: {
+        ...initialProfileDocument,
+        initialSync: emptySync,
+      },
+    },
+    {
+      initialOrganizationMetadataContainer: {
+        container: initialMetadataContainer.container,
+        metadataDocument: initialMetadataContainer.metadataDocument,
+      },
+      initialRosterProfileContainer: {
+        container: initialMetadataContainer.container,
+        metadataDocument: initialMetadataContainer.metadataDocument,
+      },
+    },
+    {
+      initialOrganizationMetadataContainer: {
+        ...initialMetadataContainer,
+        initialMetadataSync: syncWithRekeys,
+      },
+    },
+    {
+      initialRosterProfileDocument: {
+        ...initialProfileDocument,
+        initialSync: syncWithRekeys,
+      },
+    },
+    { rootContainerId: "not-a-uuid" },
+    { organizationId: organizationId.toUpperCase() },
+    {
+      initialAdminGroup: {
+        ...validInitialAdminGroup,
+        groupId: adminGroupId.toUpperCase(),
+      },
+    },
+    { signingPublicKey: [], encapsulationPublicKey: [] },
+    // The retired number-array encoding is refused, as is a key one byte short.
+    {
+      signingPublicKey: Array.from(
+        { length: ML_DSA87_PUBLIC_KEY_BYTES },
+        () => 1,
+      ),
+    },
+    {
+      encapsulationPublicKey: base64Bytes(ML_KEM1024_PUBLIC_KEY_BYTES - 1),
+    },
+  ];
+  for (const override of invalidRegistrationOverrides) {
+    expect(isRegistrationRequest(createValidRequest(override))).toBe(false);
+  }
+  for (const malformed of [
+    {
       signingPublicKey: VALID_SIGNING_PUBLIC_KEY,
       encapsulationPublicKey: VALID_ENCAPSULATION_PUBLIC_KEY,
-    }),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest({
-      signingPublicKey: "not-array",
-      encapsulationPublicKey: [1],
-    }),
-  ).toBe(false);
-  expect(
-    isRegistrationRequest({
-      signingPublicKey: [1],
-      encapsulationPublicKey: ["a"],
-    }),
-  ).toBe(false);
-  expect(isRegistrationRequest({ signingPublicKey: [1] })).toBe(false);
-  expect(isRegistrationRequest({ encapsulationPublicKey: [1] })).toBe(false);
-  expect(isRegistrationRequest({})).toBe(false);
-  expect(isRegistrationRequest(null)).toBe(false);
+    },
+    { signingPublicKey: "not-array", encapsulationPublicKey: [1] },
+    { signingPublicKey: [1], encapsulationPublicKey: ["a"] },
+    { signingPublicKey: [1] },
+    { encapsulationPublicKey: [1] },
+    {},
+    null,
+  ]) {
+    expect(isRegistrationRequest(malformed)).toBe(false);
+  }
 });
