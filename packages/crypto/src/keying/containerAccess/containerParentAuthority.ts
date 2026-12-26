@@ -9,7 +9,36 @@ import type { VerifiedContainerAccessManifest } from "./containerAccessTypes";
  * holds this file to them for any path, policies, and user.
  */
 
-/** Validate topology before combining grants from individually verified heads. */
+/**
+ * Validates container path topology fail-closed before combining grants from
+ * individually verified container heads.
+ *
+ * Empty paths return without throwing (an empty path carries no authority;
+ * callers requiring a path, such as `requireContainerPathUserAccess`, refuse
+ * empty paths first).
+ *
+ * Non-empty paths are checked synchronously in exact precedence order:
+ * 1. **Root check** (`path[0]`): throws `KeyingVerificationError("missing_dependency",
+ *    "${label} path must start at a root")` if `parentContainerId !== null` or
+ *    `parentManifestHash !== null`.
+ * 2. **Per-entry walk** (index `0` to `path.length - 1`, checking each entry
+ *    before advancing):
+ *    a. **Organization boundary**: throws `KeyingVerificationError("object_mismatch",
+ *       "${label} path crosses organizations")` if `organizationId` differs from
+ *       `path[0].state.organizationId`. Checked before duplicate/contiguity on
+ *       the same entry.
+ *    b. **Acyclicity & contiguity**: throws `KeyingVerificationError("missing_dependency",
+ *       "${label} path is not contiguous")` if `containerId` was already seen
+ *       (duplicate root/child or ancestor cycle) or `parentContainerId` does not
+ *       equal the immediately preceding entry's `containerId` (skipped
+ *       intermediate or swapped interior nodes).
+ *
+ * Creation-time `parentManifestHash` citations are intentionally not compared
+ * to served ancestor heads so honest ancestor advancement (F1) remains accepted.
+ *
+ * @throws {KeyingVerificationError} Synchronous fail-closed refusal (`missing_dependency`
+ *   or `object_mismatch`) when path topology is invalid.
+ */
 export function assertContainerPathIntegrity(
   path: readonly VerifiedContainerAccessManifest[],
   label: string,
