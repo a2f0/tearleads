@@ -15,15 +15,18 @@ import { requestAfterPrincipalPreparation } from "../principalPreparationRequest
 
 type RequestClient = Pick<typeof routeApp, "request">;
 
-export function postOrganizationGroup(input: {
-  readonly actor?: Pick<TestUser, "token">;
-  readonly app?: RequestClient;
-  readonly body: unknown;
-  readonly organizationId: string;
-  readonly query?: string;
-  readonly raw?: boolean;
-}): Promise<Response> | Response {
-  const path = `/organizations/${input.organizationId}/groups${input.query ? `?${input.query}` : ""}`;
+type GroupRouteTransport =
+  | { readonly app: RequestClient; readonly raw?: never }
+  | { readonly app?: never; readonly raw?: boolean };
+
+export function postOrganizationGroup(
+  input: GroupRouteTransport & {
+    readonly actor?: Pick<TestUser, "token">;
+    readonly body: unknown;
+    readonly organizationId: string;
+  },
+): Promise<Response> | Response {
+  const path = `/organizations/${input.organizationId}/groups`;
   const init: RequestInit = {
     method: "POST",
     headers: {
@@ -41,16 +44,15 @@ export function postOrganizationGroup(input: {
   return requestAfterPrincipalPreparation(path, init);
 }
 
-export async function createOrganizationGroupAndAssert(input: {
-  readonly actor: TestUser;
-  readonly app?: RequestClient;
-  readonly groupId?: string;
-  readonly includeActorAsAdmin?: boolean;
-  readonly name: string;
-  readonly organizationId: string;
-  readonly query?: string;
-  readonly raw?: boolean;
-}) {
+export async function createOrganizationGroupAndAssert(
+  input: GroupRouteTransport & {
+    readonly actor: TestUser;
+    readonly groupId?: string;
+    readonly includeActorAsAdmin?: boolean;
+    readonly name: string;
+    readonly organizationId: string;
+  },
+) {
   const groupId = input.groupId ?? crypto.randomUUID();
   const request = await createGroupRequest({
     actor: input.actor,
@@ -60,11 +62,9 @@ export async function createOrganizationGroupAndAssert(input: {
   });
   const response = await postOrganizationGroup({
     actor: input.actor,
-    ...(input.app ? { app: input.app } : {}),
     body: request,
     organizationId: input.organizationId,
-    ...(input.query ? { query: input.query } : {}),
-    ...(input.raw ? { raw: input.raw } : {}),
+    ...(input.app ? { app: input.app } : input.raw ? { raw: input.raw } : {}),
   });
   expect(response.status, await response.clone().text()).toBe(200);
   const created: unknown = await response.json();

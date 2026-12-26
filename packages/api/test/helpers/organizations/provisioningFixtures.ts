@@ -92,8 +92,8 @@ export async function expectProvisionedDocumentSyncReadable(input: {
   readonly initialUpdate: {
     readonly encryptedData: string;
     readonly id: string;
-    readonly partialEndVersionVector: string | null | undefined;
-    readonly partialStartVersionVector: string | null | undefined;
+    readonly partialEndVersionVector: string;
+    readonly partialStartVersionVector: string;
   };
   readonly user: Pick<TestUser, "token">;
   readonly verifyCaughtUp?: boolean;
@@ -130,14 +130,14 @@ export async function expectProvisionedDocumentSyncReadable(input: {
     return;
   }
   expect(sync.updates[0]?.partialStartVersionVector).toBe(
-    input.initialUpdate.partialStartVersionVector ?? undefined,
+    input.initialUpdate.partialStartVersionVector,
   );
   expect(sync.updates[0]?.partialEndVersionVector).toBe(
-    input.initialUpdate.partialEndVersionVector ?? undefined,
+    input.initialUpdate.partialEndVersionVector,
   );
   const caughtUpResponse = await syncPost({
     ...readRequest,
-    localVersionVector: input.initialUpdate.partialEndVersionVector ?? null,
+    localVersionVector: input.initialUpdate.partialEndVersionVector,
   });
   expect(caughtUpResponse.status).toBe(200);
   const caughtUpSync: unknown = await caughtUpResponse.json();

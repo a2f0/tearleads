@@ -27,6 +27,7 @@ import {
   loadOrganizationGroups,
   signPrincipalPolicyBundle,
 } from "../principalPolicyFixture";
+import { submitPolicyCommitRequest } from "./compoundPolicyFixtures";
 
 function requireValue<T>(value: T | null | undefined, message: string): T {
   if (value === null || value === undefined) {
@@ -65,8 +66,6 @@ export function signGroupPolicyForActor(
 
 export async function seedGroupPolicy(input: {
   readonly actor: TestUser;
-  readonly organizationId?: string;
-  readonly principalId?: string;
   readonly principalKem?: ReturnType<typeof generateKemSeedAndKeyPair>;
   readonly projection?: Array<{
     userId: string;
@@ -74,11 +73,9 @@ export async function seedGroupPolicy(input: {
     identityBundleFingerprint?: string;
   }>;
 }) {
-  const principalId = input.principalId ?? crypto.randomUUID();
+  const principalId = crypto.randomUUID();
   await createPolicyTestGroup(input.actor.userId, principalId);
-  const organizationId =
-    input.organizationId ??
-    (await getDefaultOrganizationId(input.actor.userId));
+  const organizationId = await getDefaultOrganizationId(input.actor.userId);
   const signedState = await signGroupPolicyForActor({
     actor: input.actor,
     principalId,
@@ -100,7 +97,6 @@ export async function seedGroupPolicy(input: {
     organizationId,
     principalId,
     signedState,
-    storedPolicy,
   };
 }
 
@@ -211,24 +207,19 @@ export async function putOrganizationPolicyCommit(input: {
     db,
     adminState,
   );
-  return routeApp.request(
-    `/organizations/${input.organizationId}/groups/${adminGroupId}/policy-commit`,
-    {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${input.actor.token}`,
+  return submitPolicyCommitRequest({
+    body: {
+      groupPolicy: {
+        state: adminPolicy.currentState,
+        encryptedPayload: adminPolicy.currentPayload,
+        projection: adminPolicy.currentProjection,
+        grants: adminPolicy.currentGrants,
+        memberEnvelopes: adminPolicy.currentMemberEnvelopes.envelopes,
       },
-      body: JSON.stringify({
-        groupPolicy: {
-          state: adminPolicy.currentState,
-          encryptedPayload: adminPolicy.currentPayload,
-          projection: adminPolicy.currentProjection,
-          grants: adminPolicy.currentGrants,
-          memberEnvelopes: adminPolicy.currentMemberEnvelopes.envelopes,
-        },
-        organizationPolicy: input.organizationPolicy,
-      }),
+      organizationPolicy: input.organizationPolicy,
     },
-  );
+    groupId: adminGroupId,
+    organizationId: input.organizationId,
+    token: input.actor.token,
+  });
 }
