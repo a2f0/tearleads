@@ -42,6 +42,7 @@ export interface UseExplorerRecoveryFoldersParams {
 
 function useRecoveryDiscard(input: {
   documentQueries: ContainerDocumentQueries;
+  onCommitted: () => void;
   onResult: (removed: boolean, folder: RecoveryFolder) => void;
   setError: (message: string | null) => void;
 }) {
@@ -105,6 +106,12 @@ function useRecoveryDiscard(input: {
     const { prev } = send({ requestId, type: "succeed" });
     if (isCurrentDiscardRequest(prev, requestId)) {
       input.onResult(removed, prev.folder);
+      return;
+    }
+    if (removed) {
+      // A committed discard mutated shared storage even if the view switched
+      // scopes or unmounted mid-flight; still notify recovery listeners.
+      input.onCommitted();
     }
   };
 
@@ -310,6 +317,7 @@ export function useExplorerRecoveryFolders(
   const { busy, confirm, discard, resetDiscard, setConfirm } =
     useRecoveryDiscard({
       documentQueries,
+      onCommitted: params.onRecoveryChanged,
       onResult: (removed, folder) => {
         if (!removed) {
           setRevision((value) => value + 1);

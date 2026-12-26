@@ -91,13 +91,12 @@ test.each([
   { mode: "resolve-false" as const },
   { mode: "reject" as const },
 ])(
-  "changing organization scope ignores an in-flight discard settlement ($mode)",
+  "changing organization scope guards discard UI while keeping recovery notifications ($mode)",
   async ({ mode }) => {
     const deferred = Promise.withResolvers<boolean>();
     let changed = 0;
     const orgTwoFolder = {
       ...retained,
-      containerId: "retained-org-2",
       name: "Org two folder",
       organizationId: "org-2",
     };
@@ -136,7 +135,8 @@ test.each([
     await view.findByText("Org two folder");
     expect(view.queryByRole("dialog")).toBeNull();
 
-    // Late settlement from the previous org must not surface on org-2.
+    // Late settlement from the previous org must not mutate org-2's list or error,
+    // while a committed discard still notifies recovery summary listeners.
     await act(async () => {
       if (mode === "reject") {
         deferred.reject(new Error("Stale org-1 discard error"));
@@ -152,10 +152,47 @@ test.each([
         "This folder changed. Review the updated copy before discarding it.",
       ),
     ).toBeNull();
-    expect(changed).toBe(0);
+    expect(changed).toBe(mode === "resolve-true" ? 1 : 0);
     expect(view.getByText("Org two folder")).toBeTruthy();
   },
 );
+
+test("unmounting while a discard is in flight still notifies on commit without state updates", async () => {
+  const deferred = Promise.withResolvers<boolean>();
+  let changed = 0;
+  const view = render(
+    <ExplorerRecoveryFolders
+      containerNodes={[local]}
+      currentOrganizationId="org"
+      documentListRevision={0}
+      documentQueries={
+        {
+          discardRecoveryFolder: async () => deferred.promise,
+          listRecoveryFolderMoveIds: async () => [],
+          listRecoveryFolders: async () => [retained],
+        } as unknown as ContainerDocumentQueries
+      }
+      onContainerContextMenu={() => {}}
+      onRecoveryChanged={() => {
+        changed += 1;
+      }}
+      setSelectedId={() => {}}
+    />,
+  );
+
+  await view.findByText("Queued rename");
+  fireEvent.click(view.getByRole("button", { name: "Discard local copy" }));
+  const form = view.getByRole("dialog").querySelector("form");
+  if (!form) throw new Error("Missing confirmation form");
+  fireEvent.submit(form);
+
+  view.unmount();
+  await act(async () => {
+    deferred.resolve(true);
+    await deferred.promise;
+  });
+  expect(changed).toBe(1);
+});
 
 test("a failed discard preserves the confirmation dialog and recovers cleanly under StrictMode", async () => {
   let attempt = 0;
