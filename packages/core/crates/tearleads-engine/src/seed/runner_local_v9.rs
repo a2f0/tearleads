@@ -141,6 +141,42 @@ pub(super) fn ensure_trash_container_local<S: StoragePort + ?Sized>(
     Ok(container_id)
 }
 
+/// Applies `desired_name` to an `organization_profile` Loro document when its
+/// current `name` field is blank or still `"Personal Org"`, returning the
+/// exported CRDT delta bytes or `None` when the profile is already renamed.
+///
+/// # Errors
+/// Returns [`SeedError`] if writing fields or exporting Loro updates fails.
+pub fn prepare_org_profile_rename_delta(
+    doc: &loro::LoroDoc,
+    desired_name: &str,
+) -> Result<Option<Vec<u8>>, SeedError> {
+    let trimmed = desired_name.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let current_name = read_raw_structured_fields(doc)
+        .into_iter()
+        .find_map(|(k, v)| match (k.as_str(), v) {
+            ("name", tearleads_client::projectors::RawFieldValue::String(s)) => Some(s),
+            _ => None,
+        })
+        .unwrap_or_default();
+    if !current_name.trim().is_empty() && current_name.trim() != "Personal Org" {
+        return Ok(None);
+    }
+    let before_vv = encode_version_vector(doc);
+    let mut patch = StringMap::new();
+    patch.insert("name".to_owned(), Some(trimmed.to_owned()));
+    write_structured_fields(doc, &patch)?;
+    doc.commit();
+    let delta_bytes = export_updates_since(doc, Some(&before_vv))?;
+    if delta_bytes.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(delta_bytes))
+}
+
 /// Renames an already-present local `organization_profile` document
 /// (`org-profile:{org_id}`) to `organization_name` if its reconstructed state
 /// (checkpoint + tail updates) is blank or still `"Personal Org"`, queueing a
@@ -188,26 +224,9 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     if recon.checkpoint.is_none() && recon.tail_rows.is_empty() {
         return Ok(());
     }
-    let current_name = read_raw_structured_fields(&recon.doc)
-        .into_iter()
-        .find_map(|(k, v)| match (k.as_str(), v) {
-            ("name", tearleads_client::projectors::RawFieldValue::String(s)) => Some(s),
-            _ => None,
-        })
-        .unwrap_or_default();
-    if !current_name.trim().is_empty() && current_name.trim() != "Personal Org" {
+    let Some(delta_bytes) = prepare_org_profile_rename_delta(&recon.doc, trimmed)? else {
         return Ok(());
-    }
-
-    let before_vv = encode_version_vector(&recon.doc);
-    let mut patch = StringMap::new();
-    patch.insert("name".to_owned(), Some(trimmed.to_owned()));
-    write_structured_fields(&recon.doc, &patch)?;
-    recon.doc.commit();
-    let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))?;
-    if delta_bytes.is_empty() {
-        return Ok(());
-    }
+    };
     let delta_meta = get_import_blob_metadata(&delta_bytes)?;
     let snapshot = export_full_history_snapshot(&recon.doc)?;
     let end_vv = encode_version_vector(&recon.doc);

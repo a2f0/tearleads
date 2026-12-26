@@ -12,6 +12,8 @@ use crate::crdt::document_shape::{
     DocumentRowAttribution, list_document_rows, read_document_text, read_raw_structured_fields,
     set_document_text, upsert_document_row, write_structured_fields,
 };
+use crate::editing::{CONTAINER_METADATA_APP_KIND, set_container_icon};
+use crate::sync::resolve_record_writer;
 
 use super::SeedError;
 use super::deterministic::{
@@ -20,6 +22,7 @@ use super::deterministic::{
 use super::documents::{
     ContinuityFolder, append_note_addition, pending_file_addition_with_relative_keys,
 };
+use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 use super::spec::SeedFileAddition;
 
 /// Summary of idempotent local folder tree creation.
@@ -43,11 +46,14 @@ pub struct LocalSeedContainersReport {
 ///
 /// # Errors
 /// Returns [`SeedError`] on key derivation or SQLite error.
+#[allow(clippy::too_many_arguments)]
 pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     root_id: &str,
     signing_private_key: &[u8],
+    writer_user_id: &str,
+    runtime_peer_seed: Option<&str>,
     folders: &[ContinuityFolder],
     timestamp_iso: &str,
 ) -> Result<LocalSeedContainersReport, SeedError> {
@@ -57,6 +63,8 @@ pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
         organization_id,
         root_id,
         signing_private_key,
+        writer_user_id,
+        runtime_peer_seed,
         folders,
         "",
         timestamp_iso,
@@ -71,11 +79,14 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
     organization_id: &str,
     parent_id: &str,
     signing_private_key: &[u8],
+    writer_user_id: &str,
+    runtime_peer_seed: Option<&str>,
     folders: &[ContinuityFolder],
     prefix: &str,
     timestamp_iso: &str,
     report: &mut LocalSeedContainersReport,
 ) -> Result<(), SeedError> {
+    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
     for (idx, folder) in folders.iter().enumerate() {
         let path_key = format!("{prefix}folder/{idx}");
         let folder_id = seed_folder_id(signing_private_key, parent_id, &folder.name)?;
@@ -85,10 +96,40 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
                 continue;
             }
             if existing.icon.is_none() && folder.icon.is_some() {
-                let mut updated = existing.clone();
-                updated.icon.clone_from(&folder.icon);
-                timestamp_iso.clone_into(&mut updated.local_updated_at);
-                upsert_container(storage, &updated)?;
+                if existing.metadata_document_id.is_some() {
+                    let mut rng = SeedDeterministicRng::new(
+                        signing_private_key,
+                        "folder-icon",
+                        &folder_id,
+                        timestamp_iso,
+                    );
+                    let writer = resolve_record_writer(
+                        storage,
+                        &mut rng,
+                        CONTAINER_METADATA_APP_KIND,
+                        &folder_id,
+                        &rt_seed,
+                        Some(writer_user_id),
+                    )?;
+                    let _ = set_container_icon(
+                        storage,
+                        &mut rng,
+                        &folder_id,
+                        folder.icon.as_deref(),
+                        &writer,
+                        timestamp_iso,
+                    )
+                    .map_err(|err| {
+                        SeedError::InvalidSpec(format!(
+                            "failed to backfill synced folder icon for {folder_id}: {err}"
+                        ))
+                    })?;
+                } else {
+                    let mut updated = existing.clone();
+                    updated.icon.clone_from(&folder.icon);
+                    timestamp_iso.clone_into(&mut updated.local_updated_at);
+                    upsert_container(storage, &updated)?;
+                }
             }
             report.existing += 1;
         } else {
@@ -125,6 +166,8 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
             organization_id,
             &folder_id,
             signing_private_key,
+            writer_user_id,
+            runtime_peer_seed,
             &folder.folders,
             &format!("{path_key}/"),
             timestamp_iso,

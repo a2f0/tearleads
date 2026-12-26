@@ -107,6 +107,8 @@ mod tests_v9;
 #[cfg(test)]
 mod tests_v9_external_shares;
 #[cfg(test)]
+mod tests_v9_folder_icons;
+#[cfg(test)]
 mod tests_v9_repairs;
 #[cfg(test)]
 mod tests_v9_round2;
@@ -114,6 +116,7 @@ mod tests_v9_round2;
 mod tests_verify_local;
 
 pub use self::container_metadata::validate_online_epoch1_contacts_key;
+pub use self::runner_local_v9::prepare_org_profile_rename_delta;
 
 use tearleads_client::repos::RepoError;
 use thiserror::Error;

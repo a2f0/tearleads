@@ -466,6 +466,7 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
         document_id,
         &stored_local_id,
         &placement_head,
+        &projection,
         &doc_auth,
         fixture,
     )

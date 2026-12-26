@@ -147,6 +147,29 @@ test("schema v9 accepts contact rows, file text, new row kinds, and nested folde
     },
     {
       ...valid,
+      externalShares: [
+        {
+          owner: "rosa",
+          organizationName: "Org",
+          folders: [
+            {
+              name: "Shared",
+              access: "read",
+              files: [
+                {
+                  kind: "todo_list",
+                  fields: { listName: "Shared tasks" },
+                  attachments: [],
+                  rows: [{ text: "Item", assigneeContact: "rosa" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      ...valid,
       contacts: [{ id: "rosa", fields: { firstName: "Rosa" }, rows: [1] }],
     },
     {

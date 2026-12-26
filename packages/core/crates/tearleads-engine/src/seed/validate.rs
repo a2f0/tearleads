@@ -129,11 +129,7 @@ pub fn validate_seed_spec_json(value: &OrderedJson) -> Result<(), SeedError> {
         }
     }
     if !valid_trash(value.get("trash"), &known_assignee_ids)
-        || !valid_external_shares(
-            value.get("externalShares"),
-            &grouped_contact_ids,
-            &known_assignee_ids,
-        )
+        || !valid_external_shares(value.get("externalShares"), &grouped_contact_ids)
     {
         return Err(SeedError::InvalidSpec(
             "Invalid seed trash or external shares".to_owned(),
@@ -328,11 +324,7 @@ fn valid_trash(trash: Option<&OrderedJson>, known_assignee_ids: &StringSet) -> b
         })
 }
 
-fn valid_external_shares(
-    shares: Option<&OrderedJson>,
-    grouped_contact_ids: &StringSet,
-    known_assignee_ids: &StringSet,
-) -> bool {
+fn valid_external_shares(shares: Option<&OrderedJson>, grouped_contact_ids: &StringSet) -> bool {
     let Some(val) = shares else {
         return true;
     };
@@ -340,6 +332,7 @@ fn valid_external_shares(
         return false;
     };
     let empty_authors = StringSet::new();
+    let empty_assignees = StringSet::new();
     let mut seen_owners = StringSet::new();
     let mut seen_orgs = StringSet::new();
     for share in arr {
@@ -384,7 +377,7 @@ fn valid_external_shares(
                 || !valid_folder_icon(folder.get("icon"))
                 || !optional_array(folder.get("notes"), valid_note)
                 || !optional_array(folder.get("files"), |file| {
-                    valid_seed_file_with_assignees(file, known_assignee_ids)
+                    valid_seed_file_with_assignees(file, &empty_assignees)
                 })
                 || !valid_seed_calendars(folder.get("calendars"), &empty_authors)
             {

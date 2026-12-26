@@ -173,14 +173,9 @@ export function seedFileDocument(
   };
 }
 
-function seedContactDocument(
-  contact: SeedContact,
-  key: string,
-  extraFields?: Readonly<Record<string, string>>,
-): SeedDocument {
+function seedContactDocument(contact: SeedContact, key: string): SeedDocument {
   const fields: Record<string, string> = {
     ...contact.fields,
-    ...extraFields,
     ...(contact.avatar ? { avatarPhotoSlotId: seedPortraitSlotId } : {}),
   };
   const attachments: (SeedAttachment & { multiple?: boolean | undefined })[] = [

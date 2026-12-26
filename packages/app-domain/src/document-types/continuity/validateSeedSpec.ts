@@ -188,10 +188,11 @@ function validTrash(
 
 const SHARE_ACCESS = new Set(["read", "write"]);
 
+const EMPTY_ASSIGNEES: ReadonlySet<unknown> = new Set();
+
 function validExternalShares(
   shares: unknown,
   groupedContactIds: ReadonlySet<unknown>,
-  knownAssigneeIds: ReadonlySet<unknown>,
 ): boolean {
   return (
     optionalArray(shares, (share) => {
@@ -221,7 +222,7 @@ function validExternalShares(
             SHARE_ACCESS.has(String(access)) &&
             optionalArray(notes, validNote) &&
             optionalArray(files, (file) =>
-              validSeedFile(file, knownAssigneeIds),
+              validSeedFile(file, EMPTY_ASSIGNEES),
             ) &&
             validSeedCalendars(calendars)
           );
@@ -416,7 +417,7 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
   const groupedContactIds = collectGroupedContactIds(groupList);
   if (
     !validTrash(trash, knownAssigneeIds) ||
-    !validExternalShares(externalShares, groupedContactIds, knownAssigneeIds)
+    !validExternalShares(externalShares, groupedContactIds)
   )
     throw new Error("Invalid seed trash or external shares");
 }

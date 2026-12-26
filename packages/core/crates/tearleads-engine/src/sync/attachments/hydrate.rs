@@ -112,6 +112,41 @@ where
     B: BlobStorePort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
+    let doc_auth = input.document_authorization.clone();
+    hydrate_document_attachments_with_authorizations(
+        storage,
+        client,
+        blob_store,
+        crypto,
+        input,
+        |_manifest_hash| Ok(doc_auth.clone()),
+    )
+}
+
+/// Variant of [`hydrate_document_attachments`] that resolves a per-binding
+/// [`DocumentWriteAuthorizationEvidence`] from each binding's cited
+/// `document_manifest_hash` (supporting attachments bound before subsequent
+/// document link-set epochs).
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, authorization lookup failure,
+/// verification refusal, AEAD failure, or I/O error.
+pub fn hydrate_document_attachments_with_authorizations<S, H, K, B, C, F>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    blob_store: &mut B,
+    crypto: &C,
+    input: HydrateAttachmentsInput<'_>,
+    mut resolve_authorization: F,
+) -> Result<Vec<HydratedAttachmentResult>, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    F: FnMut(&str) -> Result<DocumentWriteAuthorizationEvidence, SyncError>,
+{
     let mut input = input;
     let bindings = list_document_attachments(client, input.document_id)?;
     let mut results = Vec::new();
@@ -127,8 +162,16 @@ where
         ) {
             continue;
         }
+        let binding_auth = resolve_authorization(&binding.document_manifest_hash)?;
         if let Some(hydrated) = hydrate_one_slot(
-            storage, client, blob_store, crypto, slot, binding, &mut input,
+            storage,
+            client,
+            blob_store,
+            crypto,
+            slot,
+            binding,
+            &binding_auth,
+            &mut input,
         )? {
             results.push(hydrated);
         }
@@ -144,6 +187,7 @@ fn hydrate_one_slot<S, H, K, B, C>(
     crypto: &C,
     slot: &DocumentAttachmentSlotIntent,
     binding: &BlobAttachmentSummaryWire,
+    document_authorization: &DocumentWriteAuthorizationEvidence,
     input: &mut HydrateAttachmentsInput<'_>,
 ) -> Result<Option<HydratedAttachmentResult>, SyncError>
 where
@@ -167,7 +211,7 @@ where
             content_key_epoch: binding.content_key_epoch,
             blob_kek_targets: &binding.blob_kek_targets,
             write_authorization: &binding.write_authorization,
-            document_authorization: input.document_authorization,
+            document_authorization,
             signer_public_keys: input.signer_public_keys,
         })?;
     let (_desc, encrypted_bytes) =

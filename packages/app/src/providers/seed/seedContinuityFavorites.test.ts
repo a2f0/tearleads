@@ -3,12 +3,12 @@ import type { SeedSpec } from "@tearleads/app-domain/document-types/continuity/c
 import {
   clearLocalFavoritesForScope,
   getFavoritesStorageKey,
+  getSeededFavoritesMarkerKey,
   loadLocalFavorites,
   saveLocalFavorites,
 } from "../../stores/favorites/localFavoritesStorage";
 import {
   collectContinuityFavoriteTargets,
-  getSeededFavoritesMarkerKey,
   seedLocalContinuityFavorites,
 } from "./seedContinuityFavorites";
 
@@ -62,7 +62,6 @@ const SPEC: SeedSpec = {
 describe("seedContinuityFavorites", () => {
   beforeEach(() => {
     clearLocalFavoritesForScope(SIGNING_FP);
-    localStorage.removeItem(getSeededFavoritesMarkerKey(SIGNING_FP));
   });
 
   test("collects favorite root docs, folders, and nested folder items deterministically", async () => {
@@ -122,5 +121,26 @@ describe("seedContinuityFavorites", () => {
     );
     expect(await runSeed("2026-10-03T00:00:00.000Z")).toBe(0);
     expect(loadLocalFavorites(storageKey)).toHaveLength(6);
+
+    // Clearing the scope (logout / key destruction) removes the seeded marker
+    // so reseeding the same dataset restores favorites cleanly.
+    clearLocalFavoritesForScope(SIGNING_FP);
+    expect(
+      localStorage.getItem(getSeededFavoritesMarkerKey(SIGNING_FP)),
+    ).toBeNull();
+    expect(await runSeed("2026-10-04T00:00:00.000Z")).toBe(6);
+    expect(loadLocalFavorites(storageKey)).toHaveLength(6);
+
+    // Seeding a different rootId for the same identity adds that root's favorites.
+    expect(
+      await seedLocalContinuityFavorites({
+        datasetSha256: DATASET_SHA,
+        nowIso: "2026-10-05T00:00:00.000Z",
+        rootId: "00000000-0000-4000-8000-000000000099",
+        signingFingerprint: SIGNING_FP,
+        signingPrivateKey: SIGNING_KEY,
+        spec: SPEC,
+      }),
+    ).toBe(6);
   });
 });

@@ -11,7 +11,7 @@ use tearleads_engine::seed::documents::{
 };
 use tearleads_engine::seed::verify::{
     check_document_content_with_seed_tag, check_synced_placement, has_seed_placement,
-    verify_document_attachments_online,
+    verify_document_attachments_online_with_resolver,
 };
 use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -20,12 +20,14 @@ use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::cmd_verify_seed::{DOCUMENTS_APP_KIND, ExpectedFixture, VerifyRun};
 use crate::error::CliError;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     run: &mut VerifyRun<'_>,
     client: &mut SyncHttpClient<'_, H, K>,
     document_id: &str,
     stored_local_id: &str,
     placement_head: &str,
+    projection: &Value,
     doc_auth: &DocumentWriteAuthorizationEvidence,
     fixture: &ExpectedFixture,
 ) -> Result<u64, CliError> {
@@ -92,7 +94,8 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         .executor
         .signers_for_org(Some(&run.account.author.organization_id));
     let (db, blobs) = run.store.split_mut();
-    let verified_bytes = verify_document_attachments_online(
+    let executor = &run.account.sync.executor;
+    let verified_bytes = verify_document_attachments_online_with_resolver(
         db,
         blobs,
         client,
@@ -103,6 +106,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         &fixture.document.key,
         &prepared,
         doc_auth,
+        |manifest_hash| executor.attachment_document_authorization(projection, manifest_hash),
         signers.as_ref(),
         &keks_flat,
         run.now_iso,

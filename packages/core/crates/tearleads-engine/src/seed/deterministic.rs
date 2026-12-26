@@ -33,12 +33,6 @@ pub const STABLE_DOCUMENT_ID_NAMESPACE_BYTES: [u8; 16] = [
     0x7a, 0x1c, 0x94, 0xe0, 0x5b, 0x63, 0x4e, 0x11, 0x9f, 0x2d, 0xa8, 0x74, 0x36, 0xc1, 0x0e, 0x52,
 ];
 
-/// Organization Metadata system container namespace.
-pub const ORGANIZATION_METADATA_SLOT_NAMESPACE: &str = "tearleads.organization-metadata";
-
-/// Organization Metadata system container display name.
-pub const ORGANIZATION_METADATA_CONTAINER_NAME: &str = "Organization Metadata";
-
 /// Organization Trash system container namespace (`ORGANIZATION_TRASH_SLOT_NAMESPACE`).
 pub const ORGANIZATION_TRASH_SLOT_NAMESPACE: &str = "tearleads.organization-trash";
 
@@ -277,12 +271,6 @@ pub fn derive_organization_system_slot(namespace: &str, organization_id: &str) -
     let org_json = serde_json::to_string(organization_id).unwrap_or_else(|_| "\"\"".to_owned());
     let label = format!("{{\"namespace\":{ns_json},\"organizationId\":{org_json},\"version\":1}}");
     format_container_system_slot(&sha256_bytes(label.as_bytes()))
-}
-
-/// Derives the organization Metadata system container slot.
-#[must_use]
-pub fn derive_organization_metadata_system_slot(organization_id: &str) -> String {
-    derive_organization_system_slot(ORGANIZATION_METADATA_SLOT_NAMESPACE, organization_id)
 }
 
 /// Derives the organization Trash system container slot (`deriveOrganizationTrashSystemSlot`).

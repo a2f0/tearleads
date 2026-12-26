@@ -3,22 +3,29 @@
 //! 2. Linking multi-folder documents (`folder.linked_documents`) via `mutate_document_link_set`,
 //! 3. Setting `primaryDocumentId` (`folder.primary_document`) via `set_container_primary_document`,
 //! 4. Provisioning inbound external peer-organization shares (`spec.external_shares`) when `--roster` is enabled.
+//!
+//! Server-synced enhancements (`linkedDocuments` and `primaryDocument`) follow
+//! state convergence on re-runs — adding missing links and filling only blank
+//! `primaryDocumentId` slots (preserving any user-customised non-empty value) —
+//! whereas device-local browser favorites track a one-time per-scope marker.
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
 use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, list_document_container_links, replace_document_container_links,
+};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
     list_queued_history_updates,
 };
+use tearleads_client::repos::typed_places::choose_folders;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::crdt::document_shape::{read_raw_structured_fields, write_structured_fields};
-use tearleads_engine::crdt::{
-    encode_base64, encode_version_vector, export_updates_since, get_import_blob_metadata,
-};
+use tearleads_engine::crdt::{encode_base64, get_import_blob_metadata};
 use tearleads_engine::editing::{CONTAINER_METADATA_APP_KIND, set_container_primary_document};
 use tearleads_engine::seed::deterministic::derive_stable_document_id;
 use tearleads_engine::seed::documents::ContinuityFolder;
+use tearleads_engine::seed::prepare_org_profile_rename_delta;
 use tearleads_engine::seed::runner::SeedContinuityOnlineReport;
 use tearleads_engine::seed::spec::LoadedContinuityAssets;
 use tearleads_engine::sync::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
@@ -170,25 +177,11 @@ where
         reconstruct_document_from_storage(store.db_mut(), DOCUMENTS_APP_KIND, &local_id, peer_id)?;
     let had_queued =
         !list_queued_history_updates(store.db_mut(), DOCUMENTS_APP_KIND, &local_id)?.is_empty();
-    let current_name = read_raw_structured_fields(&recon.doc)
-        .into_iter()
-        .find_map(|(k, v)| match (k.as_str(), v) {
-            ("name", tearleads_client::projectors::RawFieldValue::String(s)) => Some(s),
-            _ => None,
-        })
-        .unwrap_or_default();
-    let already_named = !current_name.trim().is_empty() && current_name.trim() != "Personal Org";
-    if already_named && !had_queued {
+    let delta_bytes = prepare_org_profile_rename_delta(&recon.doc, trimmed)?;
+    if delta_bytes.is_none() && !had_queued {
         return Ok(false);
     }
-    if !already_named {
-        let before_vv = encode_version_vector(&recon.doc);
-        let mut patch = StringMap::new();
-        patch.insert("name".to_owned(), Some(trimmed.to_owned()));
-        write_structured_fields(&recon.doc, &patch)
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
-        let delta_bytes = export_updates_since(&recon.doc, Some(&before_vv))
-            .map_err(|e| CliError::Runtime(e.to_string()))?;
+    if let Some(delta_bytes) = delta_bytes {
         let meta =
             get_import_blob_metadata(&delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
         let update_id = random_uuid_v4(rng)?;
@@ -257,6 +250,19 @@ where
             let Some(doc_id) = doc_ids_by_sym_id.get(sym_id) else {
                 continue;
             };
+            // Record the explicit Continuity seed placement in `document_typed_places`
+            // so linking a private document (e.g. a contact in Contacts) into a shared
+            // folder is authorized by the signed-place guard before wrapping its DEK.
+            if let Some(row) =
+                find_document_by_server_id(store.db_mut(), DOCUMENTS_APP_KIND, doc_id)?
+            {
+                let mut chosen = list_document_container_links(store.db_mut(), doc_id)?;
+                if !chosen.iter().any(|id| id == folder_id) {
+                    chosen.push(folder_id.clone());
+                }
+                let chosen_refs: Vec<&str> = chosen.iter().map(String::as_str).collect();
+                choose_folders(store.db_mut(), &row.local_id, &chosen_refs)?;
+            }
             let outcome = mutate_document_link_set(
                 &mut account.sync.executor,
                 store.db_mut(),
@@ -271,6 +277,13 @@ where
             )?;
             if outcome.mutated {
                 report.links_created += 1;
+            } else {
+                let link_refs: Vec<&str> = outcome
+                    .linked_container_ids
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                replace_document_container_links(store.db_mut(), doc_id, &link_refs, now_iso)?;
             }
         }
         if let Some(ref primary_sym) = folder.primary_document

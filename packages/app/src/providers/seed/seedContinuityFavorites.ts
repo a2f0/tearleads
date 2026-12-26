@@ -10,19 +10,13 @@ import {
 } from "../../stores/favorites/favoritesModel";
 import {
   getFavoritesStorageKey,
+  getSeededFavoritesMarkerKey,
   loadLocalFavorites,
   saveLocalFavorites,
 } from "../../stores/favorites/localFavoritesStorage";
 
 const CONTINUITY_NAMESPACE = "tearleads.continuity";
-const FAVORITES_SEEDED_KEY_PREFIX = "tearleads.favorites:seeded:v1";
 const utf8Encoder = new TextEncoder();
-
-export function getSeededFavoritesMarkerKey(
-  signingFingerprint: string,
-): string {
-  return `${FAVORITES_SEEDED_KEY_PREFIX}:${signingFingerprint}`;
-}
 
 function readSeededFavoritesMarker(markerKey: string): string | null {
   try {
@@ -187,12 +181,13 @@ export async function seedLocalContinuityFavorites(input: {
   readonly spec: SeedSpec;
 }): Promise<number> {
   const markerKey = getSeededFavoritesMarkerKey(input.signingFingerprint);
-  if (readSeededFavoritesMarker(markerKey) === input.datasetSha256) {
+  const markerValue = `${input.rootId}:${input.datasetSha256}`;
+  if (readSeededFavoritesMarker(markerKey) === markerValue) {
     return 0;
   }
   const targets = await collectContinuityFavoriteTargets(input);
   if (targets.length === 0) {
-    writeSeededFavoritesMarker(markerKey, input.datasetSha256);
+    writeSeededFavoritesMarker(markerKey, markerValue);
     return 0;
   }
   const storageKey = getFavoritesStorageKey(input.signingFingerprint);
@@ -205,6 +200,6 @@ export async function seedLocalContinuityFavorites(input: {
   if (next.length !== existing.length) {
     saveLocalFavorites(storageKey, next);
   }
-  writeSeededFavoritesMarker(markerKey, input.datasetSha256);
+  writeSeededFavoritesMarker(markerKey, markerValue);
   return next.length - existing.length;
 }

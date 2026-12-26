@@ -13,7 +13,9 @@ use super::executor::{
     CreatedDocumentResult, DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome,
     VerifiedContainerProjection,
 };
-use super::executor_authz::build_current_document_authorization;
+use super::executor_authz::{
+    build_attachment_document_authorization, build_current_document_authorization,
+};
 use super::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
 use super::executor_doc_ops::create_document_in_container;
 use super::executor_doc_promote::promote_local_document_in_container;
@@ -303,6 +305,26 @@ impl DefaultSyncLaneExecutor {
         doc_projection: &Value,
     ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
         build_current_document_authorization(doc_projection, &self.group_policies)
+    }
+
+    /// Builds verified [`DocumentWriteAuthorizationEvidence`] anchored to a
+    /// specific current or historical `document_manifest_hash` from a verified
+    /// `DocumentWriterProjection` (for attachment bindings created before
+    /// subsequent document link/unlink epochs).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if `doc_projection` is malformed or does not carry
+    /// `document_manifest_hash`.
+    pub fn attachment_document_authorization(
+        &self,
+        doc_projection: &Value,
+        document_manifest_hash: &str,
+    ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
+        build_attachment_document_authorization(
+            doc_projection,
+            document_manifest_hash,
+            &self.group_policies,
+        )
     }
 
     /// Runs one complete `DocumentSync` lane pass synchronously over `client`,

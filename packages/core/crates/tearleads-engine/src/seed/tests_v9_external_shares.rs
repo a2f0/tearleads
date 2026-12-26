@@ -265,3 +265,45 @@ fn online_external_shares_seed_rerun_and_upgrade_access_level() {
         vec!["read".to_owned(), "write".to_owned()]
     );
 }
+
+#[test]
+fn validate_rejects_todo_assignee_inside_external_shares() {
+    use super::spec::parse_seed_spec_json;
+
+    let invalid = json!({
+        "schemaVersion": 9,
+        "identitySeedPhrase": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "contacts": [
+            { "id": "rosa-reyes", "fields": { "firstName": "Rosa", "lastName": "Reyes" } }
+        ],
+        "groups": [
+            { "name": "Family", "members": ["rosa-reyes"] }
+        ],
+        "externalShares": [
+            {
+                "owner": "rosa-reyes",
+                "organizationName": "88 Juniper Lane",
+                "folders": [
+                    {
+                        "name": "Estate",
+                        "access": "read",
+                        "files": [
+                            {
+                                "kind": "todo_list",
+                                "fields": { "listName": "Shared tasks" },
+                                "attachments": [],
+                                "rows": [
+                                    { "text": "Unresolvable assignee", "assigneeContact": "rosa-reyes" }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    });
+    assert!(
+        parse_seed_spec_json(&invalid.to_string()).is_err(),
+        "externalShares todo_list rows must not accept assigneeContact"
+    );
+}

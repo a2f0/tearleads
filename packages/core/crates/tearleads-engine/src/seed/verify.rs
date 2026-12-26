@@ -33,7 +33,10 @@ pub use super::verify_content::{
 use super::verify_local_folders::{
     verify_folder_links_and_primary_docs_local, verify_folders_local,
 };
-pub use super::verify_online::{verified_seed_storage_keys, verify_document_attachments_online};
+pub use super::verify_online::{
+    verified_seed_storage_keys, verify_document_attachments_online,
+    verify_document_attachments_online_with_resolver,
+};
 
 const VERIFY_CHUNK_BYTES: usize = 256 * 1024;
 

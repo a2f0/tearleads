@@ -232,6 +232,8 @@ where
         input.organization_id,
         input.root_id,
         input.signing_private_key,
+        input.writer_user_id,
+        input.runtime_peer_seed,
         &folders,
         &timestamp_iso,
     )?;
