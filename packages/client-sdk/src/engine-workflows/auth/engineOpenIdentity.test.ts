@@ -105,6 +105,23 @@ describe("engineOpenIdentityMachine", () => {
         requestId: 2,
         type: "openFailed",
       }),
+    ).toEqual({ status: "unknown" });
+
+    const closing = transitionEngineOpenIdentityState(opened, {
+      requestId: 3,
+      type: "startClose",
+    });
+    expect(
+      transitionEngineOpenIdentityState(closing, {
+        requestId: 3,
+        type: "closeFailed",
+      }),
+    ).toEqual({ status: "unknown" });
+    expect(
+      transitionEngineOpenIdentityState(closing, {
+        requestId: 3,
+        type: "closeSucceeded",
+      }),
     ).toEqual({ status: "closed" });
   });
 });
@@ -220,6 +237,60 @@ describe("engineOpenIdentity", () => {
       }),
     ).toBeNull();
     expect(fake.methods).toEqual(["openIdentity", "closeIdentity"]);
+  });
+
+  test("retries closeIdentity for a device-backed identity after a failed close or open", async () => {
+    const id = await makeRootIdentity(15);
+    let failCloseOnce = true;
+    let failOpenOnce = false;
+    const fake = createFakeClient({
+      onDispatch(command) {
+        if (command.method === "closeIdentity" && failCloseOnce) {
+          failCloseOnce = false;
+          throw new Error("close timed out");
+        }
+        if (command.method === "openIdentity" && failOpenOnce) {
+          failOpenOnce = false;
+          throw new Error("open timed out");
+        }
+      },
+    });
+
+    await ensureEngineRootIdentity(fake.client, id);
+    await expect(closeEngineRootIdentity(fake.client)).rejects.toThrow(
+      /close timed out/i,
+    );
+    expect(
+      await ensureEngineRootIdentity(fake.client, {
+        encapsulationKeyPair: null,
+        signingFingerprint: id.signingFingerprint,
+        signingKeyPair: null,
+      }),
+    ).toBeNull();
+    expect(fake.methods).toEqual([
+      "openIdentity",
+      "closeIdentity",
+      "closeIdentity",
+    ]);
+
+    failOpenOnce = true;
+    await expect(ensureEngineRootIdentity(fake.client, id)).rejects.toThrow(
+      /open timed out/i,
+    );
+    expect(
+      await ensureEngineRootIdentity(fake.client, {
+        encapsulationKeyPair: null,
+        signingFingerprint: id.signingFingerprint,
+        signingKeyPair: null,
+      }),
+    ).toBeNull();
+    expect(fake.methods).toEqual([
+      "openIdentity",
+      "closeIdentity",
+      "closeIdentity",
+      "openIdentity",
+      "closeIdentity",
+    ]);
   });
 
   test("fails closed and drops mismatched keys when fingerprint differs", async () => {

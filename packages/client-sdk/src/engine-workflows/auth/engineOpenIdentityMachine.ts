@@ -1,5 +1,6 @@
 export type EngineOpenIdentityState =
   | { readonly status: "closed" }
+  | { readonly status: "unknown" }
   | {
       readonly fingerprint: string;
       readonly requestId: number;
@@ -35,12 +36,20 @@ export type EngineOpenIdentityEvent =
     }
   | {
       readonly requestId: number;
-      readonly type: "closeFinished";
+      readonly type: "closeSucceeded";
+    }
+  | {
+      readonly requestId: number;
+      readonly type: "closeFailed";
     }
   | { readonly type: "engineRestarted" };
 
 export const INITIAL_ENGINE_OPEN_IDENTITY_STATE: EngineOpenIdentityState = {
   status: "closed",
+};
+
+const UNKNOWN_ENGINE_OPEN_IDENTITY_STATE: EngineOpenIdentityState = {
+  status: "unknown",
 };
 
 export function transitionEngineOpenIdentityState(
@@ -70,7 +79,7 @@ export function transitionEngineOpenIdentityState(
       return state;
     case "openFailed":
       if (state.status === "opening" && state.requestId === event.requestId) {
-        return INITIAL_ENGINE_OPEN_IDENTITY_STATE;
+        return UNKNOWN_ENGINE_OPEN_IDENTITY_STATE;
       }
       return state;
     case "startClose":
@@ -78,9 +87,14 @@ export function transitionEngineOpenIdentityState(
         requestId: event.requestId,
         status: "closing",
       };
-    case "closeFinished":
+    case "closeSucceeded":
       if (state.status === "closing" && state.requestId === event.requestId) {
         return INITIAL_ENGINE_OPEN_IDENTITY_STATE;
+      }
+      return state;
+    case "closeFailed":
+      if (state.status === "closing" && state.requestId === event.requestId) {
+        return UNKNOWN_ENGINE_OPEN_IDENTITY_STATE;
       }
       return state;
   }

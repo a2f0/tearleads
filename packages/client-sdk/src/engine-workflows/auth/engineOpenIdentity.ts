@@ -188,8 +188,10 @@ export async function closeEngineRootIdentity(
     dispatchEvent(tracker, { requestId, type: "startClose" });
     try {
       await client.dispatch({ method: "closeIdentity" });
-    } finally {
-      dispatchEvent(tracker, { requestId, type: "closeFinished" });
+      dispatchEvent(tracker, { requestId, type: "closeSucceeded" });
+    } catch (error) {
+      dispatchEvent(tracker, { requestId, type: "closeFailed" });
+      throw error;
     }
   });
 }

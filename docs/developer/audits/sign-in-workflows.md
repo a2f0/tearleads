@@ -43,11 +43,14 @@ Line numbers are from `3bc45ccf7`. Re-check them before acting on any of it.
 
 ### Secrets the page sends to the engine
 
-None of these come back. They go in as base64 strings, which JavaScript cannot
-zero afterwards.
+None of these come back. `openIdentity` sends raw `Uint8Array` bytes (copied
+and zeroed on the page side) once per open engine; the remaining rows below
+still go in as base64 strings, which JavaScript cannot zero afterwards, until
+the rest of step 9 removes them.
 
 | Secret | Sent with | Built in |
 | --- | --- | --- |
+| Both root key pairs (bytes) | `openIdentity`, once per open engine before `register` or `login`, which then name `rootSigningKeyFingerprint` | `ensureEngineRootIdentity` ([`engineOpenIdentity.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineOpenIdentity.ts)) |
 | Both root key pairs | `renameDevice`, `updateDeviceDescriptor`, `removeDevice`, `approveDevicePairing` and the group rotations, whenever the identity holds them, even on an enrolled install. The engine uses them only where no device was ever enrolled, or past the limits of the device list ([who signs](../user-device-pairing.md#changing-the-users-devices)) | `offerDeviceActor` ([`engineDeviceIdentityHelpers.ts`](../../../packages/client-sdk/src/engine-workflows/auth/engineDeviceIdentityHelpers.ts)) |
 | Root signing key | `twoFactorSetup`, `twoFactorEnable`, always | [`engineTwoFactorWorkflow.ts:170` and `:214`](../../../packages/client-sdk/src/engine-workflows/auth/engineTwoFactorWorkflow.ts) |
 | Root recovery key | `listDevices`, whenever the identity holds it, even on an enrolled install | [`engineDevicesAndTwoFactor.ts:70`](../../../packages/client-sdk/src/engine-workflows/auth/engineDevicesAndTwoFactor.ts) |
