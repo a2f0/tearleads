@@ -28,6 +28,7 @@ pub(in crate::sync) struct ScopedUserTrust {
 }
 
 /// Effective trust maps for one organization.
+#[derive(Debug)]
 pub struct OrgTrustScope<'a> {
     /// Effective writer/policy signing keys for the organization.
     pub signer_public_keys: Cow<'a, WriterKeyMap>,
@@ -35,16 +36,6 @@ pub struct OrgTrustScope<'a> {
     pub trusted_chain_histories: Cow<'a, StringMap<TrustedUserChainHistory>>,
     /// Effective user encryption targets for the organization.
     pub user_targets: Cow<'a, StringMap<UserEncryptionTarget>>,
-}
-
-impl std::fmt::Debug for OrgTrustScope<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OrgTrustScope")
-            .field("signers", &self.signer_public_keys.len())
-            .field("histories", &self.trusted_chain_histories.len())
-            .field("targets", &self.user_targets.len())
-            .finish()
-    }
 }
 
 /// Inserts a verified [`SyncedUserDeviceChain`] and its latest encryption target.
@@ -156,19 +147,27 @@ fn evict_user_from_maps(
         | targets.remove(user_id).is_some()
 }
 
+type KekCache = StringMap<Zeroizing<[u8; 32]>>;
+
+impl ScopedUserTrust {
+    fn evict_user(&mut self, user_id: &str) -> bool {
+        evict_user_from_maps(
+            &mut self.signer_public_keys,
+            &mut self.trusted_chain_histories,
+            &mut self.trusted_user_chains,
+            &mut self.user_targets,
+            user_id,
+        )
+    }
+}
+
 impl DefaultSyncLaneExecutor {
     /// Removes org-scoped observed trust and refusal memory for `user_id` across all orgs.
     #[inline(never)]
     pub fn clear_org_observed_user(&mut self, user_id: &str) {
         let mut evicted_any = false;
         for s in self.org_user_trust.values_mut_unordered() {
-            evicted_any |= evict_user_from_maps(
-                &mut s.signer_public_keys,
-                &mut s.trusted_chain_histories,
-                &mut s.trusted_user_chains,
-                &mut s.user_targets,
-                user_id,
-            );
+            evicted_any |= s.evict_user(user_id);
         }
         if evicted_any || self.asked_people.has_any_refusal(user_id) {
             self.change_asked_people(AskedPeopleEvent::ClearUser(user_id.to_owned()));
@@ -184,29 +183,28 @@ impl DefaultSyncLaneExecutor {
         verified_root_signing_fp: &str,
     ) {
         self.clear_org_observed_user(user_id);
-        let aliased: Vec<String> = self
-            .org_user_trust
-            .values_mut_unordered()
-            .flat_map(|s| s.signer_public_keys.iter())
-            .filter(|(id, _)| {
-                id.writer_user_id != user_id
+        let mut aliased = Vec::new();
+        for s in self.org_user_trust.values_mut_unordered() {
+            for (id, _) in &s.signer_public_keys {
+                if id.writer_user_id != user_id
                     && id.writer_key_fingerprint == verified_root_signing_fp
-            })
-            .map(|(id, _)| id.writer_user_id.clone())
-            .collect();
+                {
+                    aliased.push(id.writer_user_id.clone());
+                }
+            }
+        }
         for other in aliased {
             self.clear_org_observed_user(&other);
         }
-        let global_evict: Vec<String> = self
-            .signer_public_keys
-            .iter()
-            .filter(|(id, _)| {
-                id.writer_device_id == "root"
-                    && (id.writer_user_id == user_id)
-                        != (id.writer_key_fingerprint == verified_root_signing_fp)
-            })
-            .map(|(id, _)| id.writer_user_id.clone())
-            .collect();
+        let mut global_evict = Vec::new();
+        for (id, _) in &self.signer_public_keys {
+            if id.writer_device_id == "root"
+                && (id.writer_user_id == user_id)
+                    != (id.writer_key_fingerprint == verified_root_signing_fp)
+            {
+                global_evict.push(id.writer_user_id.clone());
+            }
+        }
         for uid in global_evict {
             if evict_user_from_maps(
                 &mut self.signer_public_keys,
@@ -322,19 +320,6 @@ impl DefaultSyncLaneExecutor {
         Cow::Owned(merged)
     }
 
-    fn lookup_org_map<'a, V>(
-        &'a self,
-        organization_id: Option<&str>,
-        global: &'a StringMap<V>,
-        org_field: fn(&ScopedUserTrust) -> &StringMap<V>,
-        user_id: &str,
-    ) -> Option<&'a V> {
-        global.get(user_id).or_else(|| {
-            self.org_scope(organization_id)
-                .and_then(|s| org_field(s).get(user_id))
-        })
-    }
-
     /// Effective verified device-chain histories for `organization_id` (global wins).
     #[must_use]
     pub fn chain_histories_for_org(
@@ -354,12 +339,10 @@ impl DefaultSyncLaneExecutor {
         organization_id: Option<&str>,
         user_id: &str,
     ) -> Option<&UserDeviceChain> {
-        self.lookup_org_map(
-            organization_id,
-            &self.trusted_user_chains,
-            |s| &s.trusted_user_chains,
-            user_id,
-        )
+        self.trusted_user_chains.get(user_id).or_else(|| {
+            self.org_scope(organization_id)
+                .and_then(|s| s.trusted_user_chains.get(user_id))
+        })
     }
 
     /// Effective verified device-chain snapshots for `organization_id`.
@@ -368,11 +351,10 @@ impl DefaultSyncLaneExecutor {
         &self,
         organization_id: Option<&str>,
     ) -> Cow<'_, StringMap<UserDeviceChain>> {
-        Self::merge_org_map(
-            &self.trusted_user_chains,
-            self.org_scope(organization_id)
-                .map(|s| &s.trusted_user_chains),
-        )
+        let org = self
+            .org_scope(organization_id)
+            .map(|s| &s.trusted_user_chains);
+        Self::merge_org_map(&self.trusted_user_chains, org)
     }
 
     /// Effective user encryption target for `user_id` inside `organization_id`.
@@ -382,12 +364,10 @@ impl DefaultSyncLaneExecutor {
         organization_id: Option<&str>,
         user_id: &str,
     ) -> Option<&UserEncryptionTarget> {
-        self.lookup_org_map(
-            organization_id,
-            &self.user_targets,
-            |s| &s.user_targets,
-            user_id,
-        )
+        self.user_targets.get(user_id).or_else(|| {
+            self.org_scope(organization_id)
+                .and_then(|s| s.user_targets.get(user_id))
+        })
     }
 
     /// Effective user encryption targets for `organization_id`.
@@ -396,10 +376,8 @@ impl DefaultSyncLaneExecutor {
         &self,
         organization_id: Option<&str>,
     ) -> Cow<'_, StringMap<UserEncryptionTarget>> {
-        Self::merge_org_map(
-            &self.user_targets,
-            self.org_scope(organization_id).map(|s| &s.user_targets),
-        )
+        let org = self.org_scope(organization_id).map(|s| &s.user_targets);
+        Self::merge_org_map(&self.user_targets, org)
     }
 
     /// Snapshots all effective user trust maps for `organization_id`.
@@ -413,30 +391,45 @@ impl DefaultSyncLaneExecutor {
         }
     }
 
+    #[inline(never)]
+    fn run_org_mutation_context(
+        &mut self,
+        author: &ContainerMutationAuthor,
+        now_iso: &str,
+        run: &mut dyn FnMut(&ContainerMutationContext<'_>, &mut KekCache),
+    ) {
+        let mut known_keks = std::mem::take(&mut self.known_container_keks);
+        let scope = self.trust_scope_for_org(Some(&author.organization_id));
+        let ctx = ContainerMutationContext {
+            author,
+            caller_keys: &self.caller_keys,
+            user_targets: scope.user_targets.as_ref(),
+            user_chain_histories: Some(scope.trusted_chain_histories.as_ref()),
+            group_policies: &self.group_policies,
+            unread_groups: None,
+            signer_public_keys: scope.signer_public_keys.as_ref(),
+            now_iso,
+        };
+        run(&ctx, &mut known_keks);
+        drop(scope);
+        self.known_container_keks = known_keks;
+    }
+
     /// Runs `f` with an org-scoped [`ContainerMutationContext`] and mutable cached KEKs.
     pub(in crate::sync) fn with_org_mutation_context<T>(
         &mut self,
         author: &ContainerMutationAuthor,
         now_iso: &str,
-        f: impl FnOnce(&ContainerMutationContext<'_>, &mut StringMap<Zeroizing<[u8; 32]>>) -> T,
-    ) -> T {
-        let mut known_keks = std::mem::take(&mut self.known_container_keks);
-        let result = {
-            let scope = self.trust_scope_for_org(Some(&author.organization_id));
-            let ctx = ContainerMutationContext {
-                author,
-                caller_keys: &self.caller_keys,
-                user_targets: scope.user_targets.as_ref(),
-                user_chain_histories: Some(scope.trusted_chain_histories.as_ref()),
-                group_policies: &self.group_policies,
-                unread_groups: None,
-                signer_public_keys: scope.signer_public_keys.as_ref(),
-                now_iso,
-            };
-            f(&ctx, &mut known_keks)
-        };
-        self.known_container_keks = known_keks;
-        result
+        f: impl FnOnce(&ContainerMutationContext<'_>, &mut KekCache) -> Result<T, SyncError>,
+    ) -> Result<T, SyncError> {
+        let mut f = Some(f);
+        let mut out = Err(SyncError::protocol("org mutation context did not run"));
+        self.run_org_mutation_context(author, now_iso, &mut |ctx, keks| {
+            if let Some(run) = f.take() {
+                out = run(ctx, keks);
+            }
+        });
+        out
     }
 
     /// Drops kept key-look chains behind `reasons` or `organization_id`'s effective chains.
@@ -446,9 +439,11 @@ impl DefaultSyncLaneExecutor {
         organization_id: &str,
         reasons: &StringSet,
     ) {
-        let chains = self
-            .trusted_user_chains_for_org(Some(organization_id))
-            .into_owned();
+        let org = self
+            .org_user_trust
+            .get(organization_id)
+            .map(|s| &s.trusted_user_chains);
+        let chains = Self::merge_org_map(&self.trusted_user_chains, org);
         self.unfinished_key_look.drop_older_chains(reasons, &chains);
     }
 

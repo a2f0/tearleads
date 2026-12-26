@@ -376,27 +376,39 @@ pub(crate) fn fold_local_container<S: StoragePort + ?Sized>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn reconcile_verified_target<S, H, K, F>(
+#[inline(never)]
+fn reconcile_verified_target<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     local_id: &str,
     remote_id: &str,
+    remote_root_id: &str,
+    remote_org_id: &str,
+    system_slot: Option<&str>,
     now_iso: &str,
-    verify: F,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    F: FnOnce(&serde_json::Value, &str) -> Result<VerifiedSessionRoot, SyncError>,
-{
+) -> Result<(), SyncError> {
     let user_id = exec.author().signer_user_id.clone();
     require_own_identity_pin(storage, client.api_origin(), &user_id)?;
     let proj =
         fetch_and_verify_container_projection(exec, storage, client, held, remote_id, now_iso)?;
-    let verified = verify(&proj, &user_id)?;
+    require_personal_root(remote_org_id, remote_root_id)?;
+    let verified = match system_slot {
+        None => verify_root_reconciliation_target(&proj, remote_id, remote_org_id, &user_id)?,
+        Some(slot) => verify_system_reconciliation_target(
+            &proj,
+            remote_id,
+            remote_root_id,
+            remote_org_id,
+            slot,
+            &user_id,
+        )?,
+    };
     let place = place_that_only_the_user_reads(&proj, &user_id, exec.group_policies());
     let root_proof = extract_personal_root_proof_if_root(
         storage,
@@ -423,7 +435,11 @@ where
 /// # Errors
 /// Returns [`SyncError::Crypto`] on verification refusal, or [`SyncError`] on I/O failure.
 #[allow(clippy::too_many_arguments)]
-pub fn reconcile_local_root_container<S, H, K>(
+pub fn reconcile_local_root_container<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -432,12 +448,7 @@ pub fn reconcile_local_root_container<S, H, K>(
     remote_root_id: &str,
     remote_org_id: &str,
     now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     reconcile_verified_target(
         exec,
         storage,
@@ -445,11 +456,10 @@ where
         held,
         local_root_id,
         remote_root_id,
+        remote_root_id,
+        remote_org_id,
+        None,
         now_iso,
-        |proj, user_id| {
-            require_personal_root(remote_org_id, remote_root_id)?;
-            verify_root_reconciliation_target(proj, remote_root_id, remote_org_id, user_id)
-        },
     )
 }
 
@@ -459,7 +469,11 @@ where
 /// # Errors
 /// Returns [`SyncError::Crypto`] on verification refusal, or [`SyncError`] on I/O failure.
 #[allow(clippy::too_many_arguments)]
-pub fn reconcile_local_system_container<S, H, K>(
+pub fn reconcile_local_system_container<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -470,12 +484,7 @@ pub fn reconcile_local_system_container<S, H, K>(
     remote_org_id: &str,
     system_slot: &str,
     now_iso: &str,
-) -> Result<(), SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
+) -> Result<(), SyncError> {
     reconcile_verified_target(
         exec,
         storage,
@@ -483,17 +492,9 @@ where
         held,
         local_container_id,
         remote_container_id,
+        remote_root_id,
+        remote_org_id,
+        Some(system_slot),
         now_iso,
-        |proj, user_id| {
-            require_personal_root(remote_org_id, remote_root_id)?;
-            verify_system_reconciliation_target(
-                proj,
-                remote_container_id,
-                remote_root_id,
-                remote_org_id,
-                system_slot,
-                user_id,
-            )
-        },
     )
 }

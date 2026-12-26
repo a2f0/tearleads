@@ -120,6 +120,31 @@ fn validate_org_identity_pin_row(row: &BackupRow) -> Result<(), BackupError> {
 }
 
 #[inline(never)]
+fn finish_backup_table(template: &BackupTable, rows: Vec<BackupRow>) -> BackupTable {
+    BackupTable {
+        name: template.name.clone(),
+        sql: template.sql.clone(),
+        columns: template.columns.clone(),
+        rows,
+    }
+}
+
+fn validate_founder_row(row: &BackupRow) -> Result<(), BackupError> {
+    for &col in FOUNDER_COLUMNS {
+        let _ = require_string(row, col, FOUNDER_LABEL)?;
+    }
+    Ok(())
+}
+
+fn validate_retirement_row(row: &BackupRow) -> Result<(), BackupError> {
+    for &col in &["organization_id", "container_id", "principal_id"] {
+        let _ = require_string(row, col, RETIREMENT_LABEL)?;
+    }
+    let _ = require_hash(row, "policy_state_hash", RETIREMENT_LABEL)?;
+    Ok(())
+}
+
+#[inline(never)]
 fn read_scoped_pin_rows(
     table: Option<&BackupTable>,
     table_name: &str,
@@ -245,12 +270,10 @@ pub fn merge_trusted_identity_pins(
         )?;
     }
 
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: current_rows.into_rows(),
-    }))
+    Ok(Some(finish_backup_table(
+        template,
+        current_rows.into_rows(),
+    )))
 }
 
 fn col_str<'a>(row: &'a BackupRow, col: &str) -> &'a str {
@@ -378,12 +401,7 @@ pub fn merge_organization_observed_identity_pins(
         final_rows.push(row);
     }
 
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: final_rows,
-    }))
+    Ok(Some(finish_backup_table(template, final_rows)))
 }
 
 /// Monotonically merges `organization_founders`: restores may add new founder
@@ -398,26 +416,27 @@ pub fn merge_organization_founders(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
-        let Some(table) = table else {
-            return Ok(ScopeRowMap::default());
-        };
-        validate_backup_table_columns(table, FOUNDER_TABLE, FOUNDER_LABEL, FOUNDER_COLUMNS)?;
-        map_backup_rows_by_scope(table, FOUNDER_LABEL, &["organization_id"], |row| {
-            for &col in FOUNDER_COLUMNS {
-                let _ = require_string(row, col, FOUNDER_LABEL)?;
-            }
-            Ok(())
-        })
-    };
-
-    let mut rows = read_rows(current)?;
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    let mut rows = read_scoped_pin_rows(
+        current,
+        FOUNDER_TABLE,
+        FOUNDER_LABEL,
+        FOUNDER_COLUMNS,
+        &["organization_id"],
+        validate_founder_row,
+    )?;
+    for (key, restored_row) in read_scoped_pin_rows(
+        restored,
+        FOUNDER_TABLE,
+        FOUNDER_LABEL,
+        FOUNDER_COLUMNS,
+        &["organization_id"],
+        validate_founder_row,
+    )?
+    .into_entries()
+    {
         if let Some(current_row) = rows.get(&key) {
             for &col in FOUNDER_COLUMNS {
-                if require_string(current_row, col, FOUNDER_LABEL)?
-                    != require_string(&restored_row, col, FOUNDER_LABEL)?
-                {
+                if col_str(current_row, col) != col_str(&restored_row, col) {
                     return Err(BackupError::invalid(
                         "Backup conflicts with an organization's pinned founder",
                     ));
@@ -431,12 +450,7 @@ pub fn merge_organization_founders(
         }
     }
 
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: rows.into_rows(),
-    }))
+    Ok(Some(finish_backup_table(template, rows.into_rows())))
 }
 
 /// Monotonically unions `principal_grant_retirements`, preserving the first local
@@ -451,32 +465,24 @@ pub fn merge_principal_grant_retirements(
     let Some(template) = current.or(restored) else {
         return Ok(None);
     };
-    let read_rows = |table: Option<&BackupTable>| -> Result<ScopeRowMap, BackupError> {
-        let Some(table) = table else {
-            return Ok(ScopeRowMap::default());
-        };
-        validate_backup_table_columns(
-            table,
-            RETIREMENT_TABLE,
-            RETIREMENT_LABEL,
-            RETIREMENT_COLUMNS,
-        )?;
-        map_backup_rows_by_scope(
-            table,
-            RETIREMENT_LABEL,
-            &["organization_id", "container_id"],
-            |row| {
-                for &col in &["organization_id", "container_id", "principal_id"] {
-                    let _ = require_string(row, col, RETIREMENT_LABEL)?;
-                }
-                let _ = require_hash(row, "policy_state_hash", RETIREMENT_LABEL)?;
-                Ok(())
-            },
-        )
-    };
-
-    let mut rows = read_rows(current)?;
-    for (key, restored_row) in read_rows(restored)?.into_entries() {
+    let mut rows = read_scoped_pin_rows(
+        current,
+        RETIREMENT_TABLE,
+        RETIREMENT_LABEL,
+        RETIREMENT_COLUMNS,
+        &["organization_id", "container_id"],
+        validate_retirement_row,
+    )?;
+    for (key, restored_row) in read_scoped_pin_rows(
+        restored,
+        RETIREMENT_TABLE,
+        RETIREMENT_LABEL,
+        RETIREMENT_COLUMNS,
+        &["organization_id", "container_id"],
+        validate_retirement_row,
+    )?
+    .into_entries()
+    {
         if !rows.contains_key(&key) {
             rows.insert(
                 key,
@@ -485,10 +491,5 @@ pub fn merge_principal_grant_retirements(
         }
     }
 
-    Ok(Some(BackupTable {
-        name: template.name.clone(),
-        sql: template.sql.clone(),
-        columns: template.columns.clone(),
-        rows: rows.into_rows(),
-    }))
+    Ok(Some(finish_backup_table(template, rows.into_rows())))
 }
