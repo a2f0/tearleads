@@ -42,7 +42,12 @@ fn make_group_ref(id: &str) -> GroupPrincipalPolicyRef {
     }
 }
 
-fn exec_sql(engine: &ProtoHarness, sql: &str) {
+pub(crate) fn authed_harness() -> ProtoHarness {
+    let (host, state, _actor) = setup_authed_engine(true);
+    ProtoHarness { host, state }
+}
+
+pub(crate) fn exec_sql(engine: &ProtoHarness, sql: &str) {
     let mut storage = HostStoragePort::new(&engine.host);
     let _ = storage
         .exec(&SqlQuery {
@@ -50,6 +55,19 @@ fn exec_sql(engine: &ProtoHarness, sql: &str) {
             bindings: Vec::new(),
         })
         .unwrap();
+}
+
+fn seed_bundle_row(engine: &ProtoHarness, kind: &str, id: &str) {
+    exec_sql(
+        engine,
+        &format!(
+            r#"INSERT INTO "principal_policy_bundles"
+                 (principal_type, principal_id, state_hash, is_current, identity_bundle_format,
+                  current_state_json, current_payload_json, current_projection_json,
+                  current_grants_json, current_member_envelopes_json, previous_states_json, updated_at)
+               VALUES ('{kind}', '{id}', 'sh-{id}', 1, 1, '{{}}', '{{}}', '[]', '[]', '[]', '[]', '2026-04-01T00:00:00.000Z')"#
+        ),
+    );
 }
 
 pub(crate) fn count_rows(engine: &ProtoHarness, table: &str) -> i64 {
@@ -78,16 +96,7 @@ fn seed_org_policy_caches(engine: &ProtoHarness, org: &str, grp: &str) {
         ),
     );
     for (kind, id) in [("organization", org), ("group", grp)] {
-        exec_sql(
-            engine,
-            &format!(
-                r#"INSERT INTO "principal_policy_bundles"
-                     (principal_type, principal_id, state_hash, is_current, identity_bundle_format,
-                      current_state_json, current_payload_json, current_projection_json,
-                      current_grants_json, current_member_envelopes_json, previous_states_json, updated_at)
-                   VALUES ('{kind}', '{id}', 'sh-{id}', 1, 1, '{{}}', '{{}}', '[]', '[]', '[]', '[]', '2026-04-01T00:00:00.000Z')"#
-            ),
-        );
+        seed_bundle_row(engine, kind, id);
         exec_sql(
             engine,
             &format!(
@@ -129,13 +138,8 @@ fn seed_org_policy_caches(engine: &ProtoHarness, org: &str, grp: &str) {
 }
 
 fn seed_orphan_and_anchors(engine: &ProtoHarness) {
+    seed_bundle_row(engine, "group", "orphan-grp");
     for sql in [
-        r#"INSERT INTO "principal_policy_bundles"
-             (principal_type, principal_id, state_hash, is_current, identity_bundle_format,
-              current_state_json, current_payload_json, current_projection_json,
-              current_grants_json, current_member_envelopes_json, previous_states_json, updated_at)
-           VALUES ('group', 'orphan-grp', 'sh-orphan', 1, 1, '{}', '{}', '[]', '[]', '[]', '[]', '2026-04-01T00:00:00.000Z')"#
-            .to_owned(),
         format!(
             r#"INSERT INTO "principal_grant_retirements" (organization_id, container_id, principal_id, policy_state_hash)
                VALUES ('{ORG_ID}', 'ctr-ret', '{GROUP_A}', 'sh-ret')"#
@@ -175,8 +179,7 @@ fn call_proto_refresh(engine: &mut ProtoHarness, org: Option<&str>, clear: bool)
 
 #[test]
 fn sync_refresh_root_lane_clears_policy_caches_and_preserves_checkpoints() {
-    let (host, state, _actor) = setup_authed_engine(true);
-    let mut engine = ProtoHarness { host, state };
+    let mut engine = authed_harness();
     seed_org_policy_caches(&engine, ORG_ID, GROUP_A);
     seed_org_policy_caches(&engine, ORG_B, GROUP_B);
     seed_orphan_and_anchors(&engine);
@@ -265,8 +268,7 @@ fn sync_refresh_root_lane_clears_policy_caches_and_preserves_checkpoints() {
 
 #[test]
 fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
-    let (host, state, _actor) = setup_authed_engine(true);
-    let mut engine = ProtoHarness { host, state };
+    let mut engine = authed_harness();
     {
         let sync = engine.state.sync.as_mut().unwrap();
         sync.executor
@@ -359,8 +361,7 @@ fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
 
 #[test]
 fn sync_refresh_root_lane_refuses_policy_clear_when_offline_or_logged_out() {
-    let (host, state, _actor) = setup_authed_engine(true);
-    let mut engine = ProtoHarness { host, state };
+    let mut engine = authed_harness();
     seed_org_policy_caches(&engine, ORG_ID, GROUP_A);
     engine
         .state

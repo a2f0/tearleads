@@ -6,7 +6,9 @@
 
 use serde_json::{Value, json};
 
-use crate::tests_intent_replay_and_seed::rebuild_policy_caches::{count_rows, try_proto_refresh};
+use crate::tests_intent_replay_and_seed::rebuild_policy_caches::{
+    authed_harness, count_rows, exec_sql, try_proto_refresh,
+};
 use crate::tests_live_sync_fixtures::call_ok;
 use crate::tests_proto_dispatch::ProtoHarness;
 
@@ -150,8 +152,7 @@ fn finish_concurrent_read(harness: &mut ProtoHarness, req_id: u64) -> Value {
 
 #[test]
 fn deferred_clear_during_concurrent_read_does_not_arm_zero_delay_timer() {
-    let (host, state, _actor) = crate::tests_live_sync::setup_authed_engine(true);
-    let mut harness = ProtoHarness { host, state };
+    let mut harness = authed_harness();
     let crawl = call_ok(
         &harness.host,
         &mut harness.state,
@@ -208,23 +209,11 @@ fn deferred_clear_during_concurrent_read_does_not_arm_zero_delay_timer() {
 
 #[test]
 fn failed_deferred_clear_records_lane_error_and_direct_clear_clears_it() {
-    use crate::host_bridge::HostStoragePort;
-    use tearleads_client::ports::{SqlQuery, StoragePort};
-
-    let (host, state, _actor) = crate::tests_live_sync::setup_authed_engine(true);
-    let mut harness = ProtoHarness { host, state };
+    let mut harness = authed_harness();
     let read_req_id = start_concurrent_read(&mut harness);
     let _ = try_proto_refresh(&mut harness, None, true).unwrap();
 
-    {
-        let mut storage = HostStoragePort::new(&harness.host);
-        let _ = storage
-            .exec(&SqlQuery {
-                sql: r#"DROP TABLE "principal_history_stages""#.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
-    }
+    exec_sql(&harness, r#"DROP TABLE "principal_history_stages""#);
     let after = finish_concurrent_read(&mut harness, read_req_id);
     assert!(
         after["lastLaneErrors"]["policy_cache_clear"]
