@@ -1,7 +1,6 @@
 import { expect, spyOn } from "bun:test";
 import { getVisibleExplorerNodes } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import {
   useMiniAppRouteSegments,
   WindowStateProvider,
@@ -22,6 +21,7 @@ import type {
 } from "../../../src/mini-apps/types";
 import type { ExplorerRouteDocumentSummaryResult } from "../../../src/stores/explorer/useExplorerDocumentSummaryState";
 import { AppNavigationTestProvider } from "../appNavigationTestProvider";
+import { createExplorerContainerNode } from "./documentActionTestFixtures";
 
 type RouteDocumentSummaryLoader = (
   localId: string,
@@ -112,22 +112,11 @@ export function spyWindowHistory() {
 }
 
 const DEFAULT_ROUTE_NODES: ReadonlyArray<ContainerNode> = [
-  {
-    id: "root-container",
-    kind: "container",
+  createExplorerContainerNode("root-container", {
     name: "Root",
-    organizationId: "org-1",
     parentId: null,
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
-  {
-    id: "contacts-container",
-    kind: "container",
-    name: "Contacts",
-    organizationId: "org-1",
-    parentId: "root-container",
-    syncState: syncedContainerDocumentObjectSyncState,
-  },
+  }),
+  createExplorerContainerNode("contacts-container", { name: "Contacts" }),
 ];
 
 // Stable reference so the route-restoration effect's dependency is constant
@@ -260,14 +249,14 @@ export function renderExplorerRouteSelectionHarness(
 }
 
 export function clickRouteHarnessButton(
-  view: ReturnType<typeof render>,
+  view: RenderResult,
   name: string,
 ): void {
   fireEvent.click(view.getByRole("button", { name }));
 }
 
 export async function expectRouteHarnessState(
-  view: ReturnType<typeof render>,
+  view: RenderResult,
   expected: {
     activeContainer?: string | undefined;
     pathname?: string | undefined;
@@ -304,7 +293,7 @@ export async function expectRouteHarnessState(
 }
 
 export async function clickAndExpectRouteState(
-  view: ReturnType<typeof render>,
+  view: RenderResult,
   buttonName: string,
   expected: Parameters<typeof expectRouteHarnessState>[1],
 ): Promise<void> {

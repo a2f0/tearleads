@@ -52,7 +52,6 @@ export function createAttributionRosterUser(input: {
 
 export function createAttributionProjection(input: {
   cursor?: string | undefined;
-  groups?: OrganizationDirectoryAndGroups["groups"] | undefined;
   isOrgAdmin?: boolean | undefined;
   memberGroupId?: string | undefined;
   organizationId?: string | undefined;
@@ -65,7 +64,7 @@ export function createAttributionProjection(input: {
       profileDocumentId: null,
       users: [...input.users],
     },
-    groups: input.groups ? [...input.groups] : [],
+    groups: [],
     memberGroupId: input.memberGroupId ?? "members-group-id",
     readModelCursor: input.cursor ?? "cursor-1",
   };
@@ -75,14 +74,13 @@ export function createAttributionRuntimeSnapshot(input?: {
   dbStatus?: string | undefined;
   domainScope?: object | undefined;
   isAuthenticated?: boolean | undefined;
-  organizationId?: string | undefined;
   userId?: string | undefined;
 }): RuntimeSnapshot {
   return {
     auth: {
       authToken: "token",
       isAuthenticated: input?.isAuthenticated ?? true,
-      organizationId: input?.organizationId ?? ATTRIBUTION_ORG_ID,
+      organizationId: ATTRIBUTION_ORG_ID,
       userId: input?.userId ?? "viewer-user-id",
     },
     infra: { dbStatus: input?.dbStatus ?? "ready" },
@@ -93,19 +91,20 @@ export function createAttributionRuntimeSnapshot(input?: {
 export function createAttributionProfileDocument(input: {
   containerId?: string | undefined;
   id?: string | undefined;
-  organizationId?: string | undefined;
   profileDocumentId: string;
   title: string;
   updatedAt?: string | undefined;
-  userId?: string | undefined;
 }): DocumentSummary {
-  const organizationId = input.organizationId ?? ATTRIBUTION_ORG_ID;
-  const userId = input.userId ?? ATTRIBUTION_USER_ID;
   return {
     containerId: input.containerId ?? "local-profile-container",
     documentId: input.profileDocumentId,
     documentKind: "contact",
-    id: input.id ?? getRosterProfileDocumentLocalId({ organizationId, userId }),
+    id:
+      input.id ??
+      getRosterProfileDocumentLocalId({
+        organizationId: ATTRIBUTION_ORG_ID,
+        userId: ATTRIBUTION_USER_ID,
+      }),
     title: input.title,
     updatedAt: input.updatedAt ?? DEFAULT_TIMESTAMP,
   };

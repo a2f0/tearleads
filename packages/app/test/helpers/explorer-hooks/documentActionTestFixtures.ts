@@ -51,20 +51,17 @@ export async function createExplorerRulesContextFixture(
       Parameters<typeof createExplorerContainerRulesContext>[0],
       "selfContactIdentity"
     >
-  > & {
-    fingerprint?: string | undefined;
-  } = {},
+  > = {},
 ) {
-  const { fingerprint = "fingerprint", ...rest } = overrides;
   const selfContactIdentity =
-    await createCanonicalSelfContactIdentity(fingerprint);
+    await createCanonicalSelfContactIdentity("fingerprint");
   const rulesContext = createExplorerContainerRulesContext({
     contactsContainerId: "contacts-container",
     contactsSystemSlot: "contacts-slot",
     currentOrganizationId: "org-1",
     selfContactIdentity,
     trashSystemSlot: "trash-slot",
-    ...rest,
+    ...overrides,
   });
   return { rulesContext, selfContactIdentity };
 }

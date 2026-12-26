@@ -178,14 +178,7 @@ test("profile binding changes reject stale local rows and roster removal clears"
 });
 
 test("auth, database, identity, and domain transitions never render stale names", async () => {
-  const harness = createAttributionTearleadsHarness({
-    rows: [
-      createAttributionProfileDocument({
-        profileDocumentId: ATTRIBUTION_PROFILE_ID,
-        title: "Scoped Profile",
-      }),
-    ],
-  });
+  const harness = createSingleProfileHarness("Scoped Profile");
   const firstScope = {};
 
   await withMockedTearleads(harness.tearleads, async () => {
