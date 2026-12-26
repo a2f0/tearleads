@@ -20,6 +20,7 @@ export const DEFAULT_INVOICE_PERIOD_END = 1_785_715_200;
 
 export async function seedStripeInvoiceAuditOrg(
   options: {
+    readonly organizationId?: string;
     readonly periodEnd?: number;
     readonly periodStart?: number;
     readonly price?: Parameters<typeof stripeSubscriptionBody>[6];
@@ -27,7 +28,7 @@ export async function seedStripeInvoiceAuditOrg(
     readonly subscriptionItemId?: string;
   } = {},
 ) {
-  const organizationId = crypto.randomUUID();
+  const organizationId = options.organizationId ?? crypto.randomUUID();
   const subscriptionId = `sub_${organizationId}`;
   const subscriptionItemId =
     options.subscriptionItemId ?? `si_${organizationId}`;

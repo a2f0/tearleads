@@ -88,19 +88,17 @@ export function playStoreTransferFetch(
 }
 
 export function createTransferEvent(input: {
-  readonly environment?: string;
+  readonly environment?: string | null;
   readonly id?: string;
   readonly store?: string;
   readonly timestampMs?: number;
   readonly transferredFrom?: readonly string[];
   readonly transferredTo: readonly string[];
 }) {
+  const environment =
+    input.environment === undefined ? "SANDBOX" : input.environment;
   return {
-    ...(input.environment === undefined
-      ? { environment: "SANDBOX" }
-      : input.environment
-        ? { environment: input.environment }
-        : {}),
+    ...(environment !== null ? { environment } : {}),
     event_timestamp_ms: input.timestampMs ?? Date.now(),
     id: input.id ?? crypto.randomUUID(),
     ...(input.store ? { store: input.store } : {}),

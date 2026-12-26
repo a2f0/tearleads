@@ -52,6 +52,7 @@ test("webhook route accepts nullable entitlement_ids/subscriber_attributes and r
       revenuecatPurchaseEvent(
         { appUserId: user.userId, at: now, organizationId },
         {
+          entitlement_ids: ["sync"],
           original_transaction_id: subId,
           product_id: "sync_solo_monthly",
           store: "APP_STORE",
@@ -187,6 +188,7 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
     revenuecatPurchaseEvent(
       { appUserId: user.userId, at: now, organizationId },
       {
+        entitlement_ids: ["sync"],
         original_transaction_id: promoSubA,
         product_id: "sync_solo_monthly",
         store: "PROMOTIONAL",
@@ -268,6 +270,7 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
         organizationId: third.organizationId,
       },
       {
+        entitlement_ids: ["sync"],
         expiration_at_ms: now + 1_000,
         original_transaction_id: thirdSub,
         product_id: "sync_solo_monthly",
@@ -326,6 +329,7 @@ test("distinct promotional subscription ids cannot revoke another org, and new p
         organizationId: fourth.organizationId,
       },
       {
+        entitlement_ids: ["sync"],
         expiration_at_ms: skewEnd,
         original_transaction_id: fourthSub,
         product_id: "sync_solo_monthly",

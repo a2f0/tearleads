@@ -309,7 +309,7 @@ test("production ignores Test Store transfers even without a sandbox marker", as
     await processRevenueCatWebhook(
       getDefaultApiServiceRuntime(),
       createTransferEvent({
-        environment: "",
+        environment: null,
         store: "TEST_STORE",
         transferredTo: [destination.user.userId],
       }),

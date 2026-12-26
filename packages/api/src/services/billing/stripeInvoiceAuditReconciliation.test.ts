@@ -169,6 +169,7 @@ test("a compatible audit redelivery completes association after a partial failur
   const firstItemId = `si_${organizationId}_first`;
   const matchedItemId = `si_${organizationId}_matched`;
   const seeded = await seedStripeInvoiceAuditOrg({
+    organizationId,
     quantity: 3,
     subscriptionItemId: firstItemId,
   });
