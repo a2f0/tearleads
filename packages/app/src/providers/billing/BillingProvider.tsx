@@ -162,6 +162,8 @@ function useStartBillingTrial(
       }
       guard.billingMutationVersionRef.current++;
       if (next?.organizationId === organizationId) {
+        // Stamp at commit time (unlike refresh's start-time capture): a newly
+        // activated trial supersedes any 402 refetch started while it ran.
         setState({
           organizationId,
           billing: next,

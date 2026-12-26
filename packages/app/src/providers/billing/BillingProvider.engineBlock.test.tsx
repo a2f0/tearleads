@@ -6,6 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import * as EngineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { type ReactNode, useLayoutEffect } from "react";
 import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import * as CryptoSessionProvider from "../crypto/CryptoSessionProvider";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
@@ -41,21 +42,28 @@ const ACTIVE: OrganizationBilling = {
 const LAPSED: OrganizationBilling = { ...ACTIVE, status: "disabled" };
 
 function Standing() {
-  const { refresh, view } = useOrganizationBilling();
+  const { refresh, startTrial, view } = useOrganizationBilling();
   return (
-    <button onClick={() => void refresh()} type="button">
-      {view === null ? "unknown" : view.canSync ? "can sync" : "blocked"}
-    </button>
+    <>
+      <button onClick={() => void refresh()} type="button">
+        {view === null ? "unknown" : view.canSync ? "can sync" : "blocked"}
+      </button>
+      <button onClick={() => void startTrial()} type="button">
+        start trial
+      </button>
+    </>
   );
 }
 
 /** The provider over a real gate and an engine whose refusals the test sends. */
-function renderProvider(
-  overrideRead?: (
+function renderProvider(options?: {
+  readonly child?: ReactNode;
+  readonly overrideRead?: (
     readNumber: number,
     served: OrganizationBilling,
-  ) => Promise<OrganizationBilling> | null,
-) {
+  ) => Promise<OrganizationBilling> | null;
+  readonly overrideStartTrial?: () => Promise<OrganizationBilling | null>;
+}) {
   let served = ACTIVE;
   let reads = 0;
   const listeners = new Set<(organizationId: string) => void>();
@@ -74,9 +82,12 @@ function renderProvider(
     engineSpy,
     spyOn(EngineWorkflows, "loadEngineBilling").mockImplementation(async () => {
       reads += 1;
-      const custom = overrideRead?.(reads, served);
+      const custom = options?.overrideRead?.(reads, served);
       return custom ? await custom : { ...served };
     }),
+    spyOn(EngineWorkflows, "startEngineTrial").mockImplementation(async () =>
+      options?.overrideStartTrial ? await options.overrideStartTrial() : null,
+    ),
     spyOn(CryptoSessionProvider, "useCryptoSession").mockReturnValue({
       isAuthenticated: true,
       organizationId: "org-1",
@@ -89,10 +100,14 @@ function renderProvider(
   const tree = () => (
     <BillingProvider>
       <Standing />
+      {options?.child}
     </BillingProvider>
   );
   const view = render(tree(), { wrapper: LogProvider });
-  const standing = () => view.getByRole("button");
+  const standing = () =>
+    view.getByRole("button", { name: /^(unknown|can sync|blocked)$/ });
+  const startTrialButton = () =>
+    view.getByRole("button", { name: "start trial" });
   /** Acts, then waits for the billing read that this leads to. */
   const andRead = async (action: () => void) => {
     const before = reads;
@@ -127,6 +142,10 @@ function renderProvider(
       served = billing;
     },
     standing,
+    startTrial: () =>
+      act(async () => {
+        startTrialButton().click();
+      }),
     swapEngine: () =>
       act(async () => {
         swapEngine();
@@ -190,35 +209,33 @@ test("a server that keeps refusing a paid organization cannot reset the engine's
 
 test("a refusal arriving before the initial active effect flushes is not cleared by the stale snapshot", async () => {
   const firstRead = Promise.withResolvers<OrganizationBilling>();
-  const provider = renderProvider((readNumber) =>
-    readNumber === 1 ? firstRead.promise : null,
-  );
-  expect(provider.standing().textContent).toBe("unknown");
-
-  let observedActiveCommit = false;
-  const observer = new MutationObserver(() => {
-    if (provider.standing().textContent !== "can sync") return;
-    observedActiveCommit = true;
-    observer.disconnect();
+  let firedInLayout = false;
+  let triggerRefusal = () => {};
+  function RefuseBeforePassiveEffect() {
+    const { view } = useOrganizationBilling();
+    useLayoutEffect(() => {
+      if (view?.canSync && !firedInLayout) {
+        firedInLayout = true;
+        triggerRefusal();
+      }
+    }, [view?.canSync]);
+    return null;
+  }
+  const provider = renderProvider({
+    child: <RefuseBeforePassiveEffect />,
+    overrideRead: (readNumber) => (readNumber === 1 ? firstRead.promise : null),
+  });
+  triggerRefusal = () => {
     provider.serve(LAPSED);
     for (const listener of provider.listeners) listener("org-1");
-  });
-  observer.observe(provider.standing(), {
-    characterData: true,
-    childList: true,
-    subtree: true,
-  });
+  };
+  expect(provider.standing().textContent).toBe("unknown");
 
-  try {
+  await act(async () => {
     firstRead.resolve({ ...ACTIVE });
-    await waitFor(() => expect(observedActiveCommit).toBe(true));
-    await waitFor(() =>
-      expect(provider.standing().textContent).toBe("blocked"),
-    );
-    await act(async () => {});
-  } finally {
-    observer.disconnect();
-  }
+  });
+  await waitFor(() => expect(firedInLayout).toBe(true));
+  await waitFor(() => expect(provider.standing().textContent).toBe("blocked"));
 
   expect(provider.gate.isBlockedForOrganization("org-1")).toBe(true);
   expect(provider.resets()).toBe(0);
@@ -228,11 +245,13 @@ test("restarting the engine while a 402 refetch is in flight does not clear the 
   const pendingReads: Array<
     ReturnType<typeof Promise.withResolvers<OrganizationBilling>>
   > = [];
-  const provider = renderProvider((readNumber) => {
-    if (readNumber === 1) return null;
-    const deferred = Promise.withResolvers<OrganizationBilling>();
-    pendingReads.push(deferred);
-    return deferred.promise;
+  const provider = renderProvider({
+    overrideRead: (readNumber) => {
+      if (readNumber === 1) return null;
+      const deferred = Promise.withResolvers<OrganizationBilling>();
+      pendingReads.push(deferred);
+      return deferred.promise;
+    },
   });
   await waitFor(() => expect(provider.standing().textContent).toBe("can sync"));
   await act(async () => {});
@@ -251,4 +270,24 @@ test("restarting the engine while a 402 refetch is in flight does not clear the 
   await waitFor(() => expect(provider.standing().textContent).toBe("blocked"));
   expect(provider.gate.isBlockedForOrganization("org-1")).toBe(true);
   expect(provider.resets()).toBe(0);
+});
+
+test("activating a trial clears a 402 block that arrived while startTrial was pending", async () => {
+  const trialResult = Promise.withResolvers<OrganizationBilling | null>();
+  const provider = renderProvider({
+    overrideRead: () => Promise.resolve({ ...LAPSED }),
+    overrideStartTrial: () => trialResult.promise,
+  });
+  await waitFor(() => expect(provider.standing().textContent).toBe("blocked"));
+
+  await provider.startTrial();
+  await provider.refuseAndRead();
+  expect(provider.gate.isBlockedForOrganization("org-1")).toBe(true);
+
+  await act(async () => {
+    trialResult.resolve({ ...ACTIVE });
+  });
+  await waitFor(() => expect(provider.standing().textContent).toBe("can sync"));
+  await waitFor(() => expect(provider.resets()).toBe(1));
+  expect(provider.gate.isBlockedForOrganization("org-1")).toBe(false);
 });
