@@ -404,10 +404,14 @@ impl WasmSyncRuntime {
                 .map_err(crate::cmd_errors::repo_err)?;
             self.engine.held_citations_mut().directories.clear();
             if let Some(executor) = self.executor.as_mut() {
+                executor.clear_prefetched_doc_caches();
                 match cleared_groups {
                     None => executor.clear_group_policies(),
                     Some(group_ids) => executor.remove_group_policies(&group_ids),
                 }
+            }
+            while let Some(cancelled) = self.driver.cancel_inflight_live_sync() {
+                self.request_again(cancelled);
             }
         }
         self.engine.request_container_crawl(None);

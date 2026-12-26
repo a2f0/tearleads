@@ -202,7 +202,12 @@ async function runAwaitedEngineRefresh(
       ? { confirmRootChildListing: options.confirmRootChildListing }
       : {}),
     ...(options?.signal ? { signal: options.signal } : {}),
-  }).catch(() => false);
+  }).catch((error: unknown) => {
+    if (options?.clearPrincipalPolicyCaches) {
+      throw error;
+    }
+    return false;
+  });
   if (!confirmed && !options?.signal?.aborted) {
     await triggerEngineContainerSyncNow(client, containerStore);
   } else {

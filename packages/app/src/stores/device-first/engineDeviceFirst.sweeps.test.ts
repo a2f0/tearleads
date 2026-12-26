@@ -263,3 +263,17 @@ test("a cancelled Refresh asks for nothing more", async () => {
   await reconciler.catchUpNow({ signal: AbortSignal.abort() });
   expect(commands()).toEqual([]);
 });
+
+test("Rebuild surfaces a failed policy-cache clear instead of falling back to Sync now", async () => {
+  const { commands, reconciler } = await openSweeps(
+    true,
+    [heldNote(0)],
+    (command) => {
+      if (command.method === "syncRefreshRootLane") {
+        throw new Error("[repo_error] SQLITE_CORRUPT");
+      }
+    },
+  );
+  await expect(reconciler.reconcileNow()).rejects.toThrow("SQLITE_CORRUPT");
+  expect(commands()).toEqual([]);
+});

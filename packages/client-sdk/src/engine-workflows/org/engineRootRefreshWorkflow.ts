@@ -60,7 +60,10 @@ export async function runEngineRefreshRootLane(
     } finally {
       watch.stop();
     }
-  } catch {
+  } catch (error) {
+    if (refresh.clearPrincipalPolicyCaches) {
+      throw error;
+    }
     return false;
   }
 }

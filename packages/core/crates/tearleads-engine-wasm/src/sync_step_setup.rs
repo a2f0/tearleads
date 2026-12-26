@@ -28,7 +28,7 @@ pub(crate) struct DocSyncPrefetches {
 
 impl WasmSyncRuntime {
     /// Asks again for a pass that the driver gave up.
-    fn request_again(&mut self, cancelled: CancelledLiveSync) {
+    pub(crate) fn request_again(&mut self, cancelled: CancelledLiveSync) {
         match cancelled {
             CancelledLiveSync::Attachment {
                 local_id,

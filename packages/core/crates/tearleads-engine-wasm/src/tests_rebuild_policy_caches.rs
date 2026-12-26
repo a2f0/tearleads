@@ -11,6 +11,7 @@ use tearleads_proto::engine::v1::{SyncRefreshRootLaneRequest, SyncRefreshRootLan
 
 use crate::host_bridge::HostStoragePort;
 use crate::tests_live_sync::{ORG_ID, setup_authed_engine};
+use crate::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const ORG_B: &str = "88888888-8888-4888-8888-888888888888";
@@ -180,6 +181,11 @@ fn sync_refresh_root_lane_clears_policy_caches_and_preserves_checkpoints() {
         let exec = sync.executor.as_mut().unwrap();
         exec.merge_group_policy(make_group_ref(GROUP_A));
         exec.merge_group_policy(make_group_ref(GROUP_B));
+        exec.prime_verified_doc_projection("doc-cached".to_owned(), json!({ "cached": true }));
+        exec.prime_verified_container_projection(
+            "ctr-cached".to_owned(),
+            json!({ "cached": true }),
+        );
         sync.engine
             .held_citations_mut()
             .insert_directory_payload("d".repeat(64), json!({ "organizationId": ORG_ID }));
@@ -189,30 +195,47 @@ fn sync_refresh_root_lane_clears_policy_caches_and_preserves_checkpoints() {
     call_proto_refresh(&mut engine, None, false);
     assert_eq!(count_rows(&engine, "principal_policy_bundles"), 5);
     let sync = engine.state.sync.as_ref().unwrap();
-    assert_eq!(sync.executor.as_ref().unwrap().group_policies().len(), 2);
+    let exec = sync.executor.as_ref().unwrap();
+    assert_eq!(exec.group_policies().len(), 2);
+    assert!(exec.cached_verified_doc_projection("doc-cached").is_some());
+    assert!(exec.has_prefetched_doc_projection("doc-cached"));
+    assert!(
+        exec.cached_verified_container_projection("ctr-cached")
+            .is_some()
+    );
     assert_eq!(sync.engine.held_citations().directories.len(), 1);
 
-    // 2. Org-scoped clear drops ORG_ID SQLite rows, GROUP_A in memory, and cited directories.
+    // 2. Org-scoped clear drops ORG_ID SQLite rows, GROUP_A in memory, cited directories,
+    // and cached document/container projections so later syncs re-warm group policies.
     call_proto_refresh(&mut engine, Some(ORG_ID), true);
     assert_eq!(count_rows(&engine, "principal_policy_bundles"), 3);
     assert_eq!(count_rows(&engine, "principal_history_entries"), 1);
     let sync = engine.state.sync.as_ref().unwrap();
-    let policies = sync.executor.as_ref().unwrap().group_policies();
+    let exec = sync.executor.as_ref().unwrap();
+    let policies = exec.group_policies();
     assert!(!policies.contains_key(GROUP_A));
     assert!(policies.contains_key(GROUP_B));
+    assert!(exec.cached_verified_doc_projection("doc-cached").is_none());
+    assert!(!exec.has_prefetched_doc_projection("doc-cached"));
+    assert!(
+        exec.cached_verified_container_projection("ctr-cached")
+            .is_none()
+    );
     assert!(sync.engine.held_citations().directories.is_empty());
     assert_eq!(count_rows(&engine, "principal_policy_checkpoints"), 4);
 
-    // 3. Global Rebuild clear wipes all 7 derived tables (including orphan) + all group policies,
-    // while keeping checkpoints and security anchors untouched.
-    engine
-        .state
-        .sync
-        .as_mut()
-        .unwrap()
-        .engine
-        .held_citations_mut()
-        .insert_directory_payload("e".repeat(64), json!({ "organizationId": ORG_B }));
+    // 3. Global Rebuild clear wipes all 7 derived tables (including orphan), all group
+    // policies, and cached projections while keeping checkpoints and security anchors.
+    {
+        let sync = engine.state.sync.as_mut().unwrap();
+        sync.executor
+            .as_mut()
+            .unwrap()
+            .prime_verified_doc_projection("doc-cached-2".to_owned(), json!({ "cached": true }));
+        sync.engine
+            .held_citations_mut()
+            .insert_directory_payload("e".repeat(64), json!({ "organizationId": ORG_B }));
+    }
     call_proto_refresh(&mut engine, None, true);
     for table in DERIVED_TABLES {
         assert_eq!(
@@ -222,10 +245,109 @@ fn sync_refresh_root_lane_clears_policy_caches_and_preserves_checkpoints() {
         );
     }
     let sync = engine.state.sync.as_ref().unwrap();
-    assert!(sync.executor.as_ref().unwrap().group_policies().is_empty());
+    let exec = sync.executor.as_ref().unwrap();
+    assert!(exec.group_policies().is_empty());
+    assert!(
+        exec.cached_verified_doc_projection("doc-cached-2")
+            .is_none()
+    );
     assert!(sync.engine.held_citations().directories.is_empty());
     assert_eq!(count_rows(&engine, "principal_policy_checkpoints"), 4);
     assert_eq!(count_rows(&engine, "principal_grant_retirements"), 1);
     assert_eq!(count_rows(&engine, "principal_mutation_journal"), 1);
     assert_eq!(count_rows(&engine, "organization_founders"), 1);
+}
+
+#[test]
+fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
+    let (host, state, _actor) = setup_authed_engine(true);
+    let mut engine = ProtoHarness { host, state };
+    {
+        let sync = engine.state.sync.as_mut().unwrap();
+        sync.executor
+            .as_mut()
+            .unwrap()
+            .merge_group_policy(make_group_ref(GROUP_A));
+        sync.engine
+            .request_document_sync("local-inflight".to_owned(), "doc-inflight".to_owned());
+    }
+    let _ = call_ok(&engine.host, &mut engine.state, "syncStep", &json!({}));
+    let inflight_req_id = {
+        let sync = engine.state.sync.as_ref().unwrap();
+        let ops = sync.driver.in_flight_live_document_ops();
+        assert_eq!(ops.len(), 1, "expected one in-flight live DocumentSync");
+        assert_eq!(ops[0].1, "local-inflight");
+        assert_eq!(ops[0].2, "doc-inflight");
+        sync.driver
+            .active_http_request_ids()
+            .into_iter()
+            .last()
+            .unwrap()
+    };
+
+    call_proto_refresh(&mut engine, None, true);
+    {
+        let sync = engine.state.sync.as_mut().unwrap();
+        assert!(sync.executor.as_ref().unwrap().group_policies().is_empty());
+        assert!(sync.driver.cancel_inflight_live_sync().is_none());
+    }
+
+    // Settling the cancelled op drops its stale response without failing the lane,
+    // frees the background slot for Rebuild's root listing, and leaves the document queued.
+    let after_cancel = call_ok(
+        &engine.host,
+        &mut engine.state,
+        "syncDeliverHttpError",
+        &json!({ "requestId": inflight_req_id, "message": "stale" }),
+    );
+    assert!(
+        after_cancel["pendingDocumentSyncs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["documentId"] == "doc-inflight"),
+        "expected cancelled document sync to remain queued: {after_cancel}"
+    );
+    assert!(
+        after_cancel["lastLaneErrors"].is_null()
+            || after_cancel["lastLaneErrors"]
+                .as_object()
+                .is_none_or(serde_json::Map::is_empty)
+    );
+    let (root_req_id, _, root_url, _) =
+        find_http_effect(&after_cancel).expect("rebuild root parent-lane crawl after cancel");
+    assert!(
+        root_url.contains("/containers/parent-lanes/query"),
+        "unexpected url {root_url}"
+    );
+
+    // Once the root parent-lane listing finishes, the re-queued document sync restarts fresh.
+    let after_root = deliver_http_json(
+        &engine.host,
+        &mut engine.state,
+        root_req_id,
+        200,
+        &json!({
+            "results": [{
+                "laneId": "root",
+                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+            }]
+        }),
+    );
+    assert!(
+        find_http_effect(&after_root).is_some(),
+        "expected fresh projection fetch for restarted document sync"
+    );
+    let restarted = engine
+        .state
+        .sync
+        .as_ref()
+        .unwrap()
+        .driver
+        .in_flight_live_document_ops();
+    assert_eq!(restarted.len(), 1);
+    assert_eq!(
+        (restarted[0].1, restarted[0].2),
+        ("local-inflight", "doc-inflight")
+    );
 }

@@ -46,9 +46,11 @@ restarted pane with two folders of one note each.
 | **Total** | **3** | **5** | **8** |
 
 A quiet Refresh therefore lists document lanes too, each from its watermark.
-A Rebuild first reads the write projections that the engine does not hold, and
-after a launch it holds none. In the session that created the notes, the same
-Rebuild cost 4 requests when measured: a Refresh and one pull.
+A Rebuild clears cached write projections and derived principal policy/history
+caches (preserving checkpoints) before listing the root lane, so both a
+post-launch Rebuild and a warm-session Rebuild re-read write projections and
+group policies fresh (measured at 8 requests on a personal organization in
+`PaneRestartRequestVolume.test.tsx`).
 
 The retired legacy TypeScript refresh probe ran both actions through the
 pre-Rust SDK on accounts of 10, 100 and 1,000 notes, ten to a folder, with no
