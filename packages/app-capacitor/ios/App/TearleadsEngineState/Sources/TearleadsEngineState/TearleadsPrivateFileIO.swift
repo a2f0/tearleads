@@ -283,3 +283,23 @@ func tearleadsInstallEngineBlobKey(
     let respData = try backend.callProto(handle: handle, requestBytes: reqData)
     try assertInstallBlobKeyRpcResponse(respData)
 }
+
+func tearleadsEncodeEngineJson(_ payload: [String: Any]) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: payload),
+          let text = String(data: data, encoding: .utf8) else {
+        return "{\"ok\":false,\"message\":\"Native engine serialization error.\"}"
+    }
+    return text
+}
+
+func tearleadsEncodeEngineJsonError(_ message: String) -> String {
+    tearleadsEncodeEngineJson(["ok": false, "message": message])
+}
+
+func tearleadsParseEngineJsonObject(_ json: String?, label: String) throws -> [String: Any] {
+    guard let json, let data = json.data(using: .utf8),
+          let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw TearleadsEngineStorageError.validation("\(label) must be a JSON object.")
+    }
+    return obj
+}

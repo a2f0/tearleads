@@ -19,28 +19,6 @@ private let maxMemoryEngines = 16
 private let maxEngineRequestBytes = 16 * 1024 * 1024
 private let engineNotOpenMessage = "Native engine has not been opened."
 
-private func encodeEngineJson(_ payload: [String: Any]) -> String {
-    guard let data = try? JSONSerialization.data(withJSONObject: payload),
-          let text = String(data: data, encoding: .utf8) else {
-        return "{\"ok\":false,\"message\":\"Native engine serialization error.\"}"
-    }
-    return text
-}
-
-private func encodeEngineJsonError(_ message: String) -> String {
-    encodeEngineJson(["ok": false, "message": message])
-}
-
-private func parseEngineJsonObject(_ json: String?, label: String) throws -> [String: Any] {
-    guard let json, let data = json.data(using: .utf8) else {
-        throw TearleadsEngineStorageError.validation("\(label) must be a JSON object.")
-    }
-    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        throw TearleadsEngineStorageError.validation("\(label) must be a JSON object.")
-    }
-    return obj
-}
-
 private func randomBlobKeyBytes() throws -> [UInt8] {
     var bytes = [UInt8](repeating: 0, count: 32)
     let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -140,7 +118,7 @@ final class TearleadsNativeEngineManager {
 
     func handleRequest(connectionId: String, method: String, paramsJson: String?) -> String {
         guard !connectionId.isEmpty else {
-            return encodeEngineJsonError("Native engine request requires a non-empty connectionId.")
+            return tearleadsEncodeEngineJsonError("Native engine request requires a non-empty connectionId.")
         }
         do {
             switch method {
@@ -162,10 +140,10 @@ final class TearleadsNativeEngineManager {
             case "wipeStorage":
                 return try handleWipeStorage()
             default:
-                return encodeEngineJsonError("Unsupported native engine method: \(method)")
+                return tearleadsEncodeEngineJsonError("Unsupported native engine method: \(method)")
             }
         } catch {
-            return encodeEngineJsonError(error.localizedDescription)
+            return tearleadsEncodeEngineJsonError(error.localizedDescription)
         }
     }
 
@@ -207,7 +185,7 @@ final class TearleadsNativeEngineManager {
     }
 
     private func handleOpen(connectionId: String, paramsJson: String?) throws -> String {
-        let obj = try parseEngineJsonObject(paramsJson, label: "Engine open params")
+        let obj = try tearleadsParseEngineJsonObject(paramsJson, label: "Engine open params")
         guard let dbName = obj["dbName"] as? String,
               !dbName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TearleadsEngineStorageError.validation("Engine open requires a non-empty dbName.")
@@ -259,13 +237,13 @@ final class TearleadsNativeEngineManager {
         }
 
         guard cipher == "chacha20" else {
-            return encodeEngineJsonError("Unsupported native engine cipher: \(cipher)")
+            return tearleadsEncodeEngineJsonError("Unsupported native engine cipher: \(cipher)")
         }
         guard !key.isEmpty else {
-            return encodeEngineJsonError("Persistent native engine requires a non-empty cipher key.")
+            return tearleadsEncodeEngineJsonError("Persistent native engine requires a non-empty cipher key.")
         }
         guard let blobKeyBase64 = obj["blobKeyBase64"] as? String, !blobKeyBase64.isEmpty else {
-            return encodeEngineJsonError("Persistent native engine requires a 32-byte blobKeyBase64.")
+            return tearleadsEncodeEngineJsonError("Persistent native engine requires a 32-byte blobKeyBase64.")
         }
 
         var keyBytes = try deriveNativeSqliteKey(key)
@@ -321,9 +299,9 @@ final class TearleadsNativeEngineManager {
 
     private func handleCallProto(connectionId: String, paramsJson: String?) throws -> String {
         guard let active = connections[connectionId] else {
-            return encodeEngineJsonError(engineNotOpenMessage)
+            return tearleadsEncodeEngineJsonError(engineNotOpenMessage)
         }
-        let obj = try parseEngineJsonObject(paramsJson, label: "Engine callProto params")
+        let obj = try tearleadsParseEngineJsonObject(paramsJson, label: "Engine callProto params")
         guard let requestBase64 = obj["requestBase64"] as? String, !requestBase64.isEmpty else {
             throw TearleadsEngineStorageError.validation(
                 "Engine callProto requires a non-empty requestBase64 string."
@@ -355,14 +333,14 @@ final class TearleadsNativeEngineManager {
                 responseData.resetBytes(in: 0..<responseData.count)
             }
         }
-        return encodeEngineJson(["ok": true, "responseBase64": responseData.base64EncodedString()])
+        return tearleadsEncodeEngineJson(["ok": true, "responseBase64": responseData.base64EncodedString()])
     }
 
     private func handleEnableNativeSync(connectionId: String, paramsJson: String?) throws -> String {
         guard let active = connections[connectionId] else {
-            return encodeEngineJsonError(engineNotOpenMessage)
+            return tearleadsEncodeEngineJsonError(engineNotOpenMessage)
         }
-        _ = try parseEngineJsonObject(paramsJson, label: "Engine enableNativeSync params")
+        _ = try tearleadsParseEngineJsonObject(paramsJson, label: "Engine enableNativeSync params")
         let configData = Data((paramsJson ?? "{}").utf8)
         let responseData = try backend.enableNativeSync(handle: active.handle, configJson: configData)
         guard let responseText = String(data: responseData, encoding: .utf8),
@@ -385,17 +363,17 @@ final class TearleadsNativeEngineManager {
 
     private func handleCancelBackgroundSync(connectionId: String) -> String {
         guard let active = connections[connectionId] else {
-            return encodeEngineJsonError(engineNotOpenMessage)
+            return tearleadsEncodeEngineJsonError(engineNotOpenMessage)
         }
         let cancelled = backend.cancelBackgroundSync(handle: active.handle)
-        return encodeEngineJson(["ok": true, "cancelled": cancelled])
+        return tearleadsEncodeEngineJson(["ok": true, "cancelled": cancelled])
     }
 
     private func parseDeleteDbName(_ paramsJson: String?) throws -> String? {
         guard let paramsJson, !paramsJson.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
-        let obj = try parseEngineJsonObject(paramsJson, label: "Engine delete params")
+        let obj = try tearleadsParseEngineJsonObject(paramsJson, label: "Engine delete params")
         guard let rawDbName = obj["dbName"], !(rawDbName is NSNull) else {
             return nil
         }
@@ -419,44 +397,53 @@ final class TearleadsNativeEngineManager {
         if let explicitDbName {
             let candidate = resolvePersistentTarget(explicitDbName)
             if connections.values.contains(where: { $0.target?.dbFile == candidate.dbFile }) {
-                return encodeEngineJsonError(
+                return tearleadsEncodeEngineJsonError(
                     "Cannot delete native Rust engine database \"\(explicitDbName)\" while it is currently open."
                 )
             }
             target = candidate
         } else {
-            let closed = closeConnection(connectionId)
-            target = closed?.target ?? lastPersistentTargetByConnection[connectionId]
+            // Peek before closing or forgetting the target so a throwing
+            // reservation timeout leaves the connection/target intact for retry.
+            target = connections[connectionId]?.target ?? lastPersistentTargetByConnection[connectionId]
+        }
+        guard let target else {
+            if explicitDbName == nil {
+                _ = closeConnection(connectionId)
+                lastPersistentTargetByConnection.removeValue(forKey: connectionId)
+            }
+            return "{\"ok\":true}"
+        }
+        let reservationToken = try beginExclusiveVaultAccess?()
+        defer {
+            if let reservationToken {
+                endExclusiveVaultAccess?(reservationToken)
+            }
+        }
+        if explicitDbName == nil {
+            _ = closeConnection(connectionId)
             lastPersistentTargetByConnection.removeValue(forKey: connectionId)
         }
-        if let target {
-            let reservationToken = try beginExclusiveVaultAccess?()
-            defer {
-                if let reservationToken {
-                    endExclusiveVaultAccess?(reservationToken)
-                }
-            }
-            closeConnectionsForFile(target.dbFile)
-            let staleIds = lastPersistentTargetByConnection.compactMap { id, remembered in
-                remembered.dbFile == target.dbFile ? id : nil
-            }
-            for staleId in staleIds {
-                lastPersistentTargetByConnection.removeValue(forKey: staleId)
-            }
-            try tearleadsUnlinkFileIfPresent(target.dbFile)
-            try tearleadsUnlinkFileIfPresent("\(target.dbFile)-journal")
-            try tearleadsUnlinkFileIfPresent("\(target.dbFile)-wal")
-            try tearleadsUnlinkFileIfPresent("\(target.dbFile)-shm")
-            if FileManager.default.fileExists(atPath: target.blobDir) {
-                try FileManager.default.removeItem(atPath: target.blobDir)
-            }
+        closeConnectionsForFile(target.dbFile)
+        let staleIds = lastPersistentTargetByConnection.compactMap { id, remembered in
+            remembered.dbFile == target.dbFile ? id : nil
+        }
+        for staleId in staleIds {
+            lastPersistentTargetByConnection.removeValue(forKey: staleId)
+        }
+        try tearleadsUnlinkFileIfPresent(target.dbFile)
+        try tearleadsUnlinkFileIfPresent("\(target.dbFile)-journal")
+        try tearleadsUnlinkFileIfPresent("\(target.dbFile)-wal")
+        try tearleadsUnlinkFileIfPresent("\(target.dbFile)-shm")
+        if FileManager.default.fileExists(atPath: target.blobDir) {
+            try FileManager.default.removeItem(atPath: target.blobDir)
         }
         return "{\"ok\":true}"
     }
 
     private func handleWipeStorage() throws -> String {
         if hasOpenPersistentConnection() {
-            return encodeEngineJsonError(
+            return tearleadsEncodeEngineJsonError(
                 "Cannot wipe storage while any connection holds an open persistent database or engine."
             )
         }

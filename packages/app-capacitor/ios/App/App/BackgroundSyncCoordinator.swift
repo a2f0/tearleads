@@ -21,11 +21,19 @@ final class BackgroundSyncCoordinator {
 
     private let store: BackgroundSyncStore
     private let runner: BackgroundSyncHeadlessRunner?
+    // Non-blocking queue for BGTaskScheduler launch callbacks so expiration
+    // handlers are always installed immediately even while `workQueue` is busy.
+    private let callbackQueue = DispatchQueue(
+        label: "com.tearleads.app.background-sync-cb",
+        qos: .utility
+    )
     private let workQueue = DispatchQueue(
         label: "com.tearleads.app.background-sync",
         qos: .utility
     )
     private let stateLock = NSLock()
+    private let scheduleLock = NSLock()
+    private var scheduleGeneration: UInt64 = 0
     private var pendingWriteCount = 0
     private var registered = false
     private var lastScheduleError: String?
@@ -83,13 +91,13 @@ final class BackgroundSyncCoordinator {
 
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: refreshTaskIdentifier,
-            using: workQueue
+            using: callbackQueue
         ) { [weak self] task in
             self?.handleScheduledTask(task, kind: .refresh)
         }
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: processingTaskIdentifier,
-            using: workQueue
+            using: callbackQueue
         ) { [weak self] task in
             self?.handleScheduledTask(task, kind: .processing)
         }
@@ -151,18 +159,21 @@ final class BackgroundSyncCoordinator {
     }
 
     func clearProfile() throws {
-        runner?.cancelActiveRun()
-        cancelScheduledTasks()
+        cancelScheduledTasksAndBumpGeneration()
         stateLock.lock()
         pendingWriteCount = 0
         lastScheduleError = nil
         stateLock.unlock()
-        try store.clear()
+        if let runner {
+            try runner.clearProfileAndCancel()
+        } else {
+            try store.clear()
+        }
     }
 
     func clearForStorageWipe() throws {
+        cancelScheduledTasksAndBumpGeneration()
         try runner?.cancelAndWaitForHeadlessRun(timeoutSeconds: 3.0)
-        cancelScheduledTasks()
         stateLock.lock()
         pendingWriteCount = 0
         lastScheduleError = nil
@@ -255,10 +266,11 @@ final class BackgroundSyncCoordinator {
             }
         }
 
+        let cancelToken = BackgroundSyncCancellationToken()
         let started = UIApplication.shared.beginBackgroundTask(
             withName: "TearleadsBackgroundDrain"
         ) {
-            runner.cancelActiveRun()
+            cancelToken.cancel()
             finishTask()
         }
         guard started != .invalid else {
@@ -269,7 +281,7 @@ final class BackgroundSyncCoordinator {
         endLock.unlock()
 
         workQueue.async {
-            _ = runner.runExitGraceDrain(budgetMs: 20_000)
+            _ = runner.runExitGraceDrain(budgetMs: 20_000, token: cancelToken)
             finishTask()
         }
     }
@@ -288,6 +300,15 @@ final class BackgroundSyncCoordinator {
             task.setTaskCompleted(success: success)
         }
 
+        // Install expirationHandler immediately on the non-blocking callbackQueue
+        // with a per-task token so expiring tasks cancel only their own work,
+        // even if queued behind another run on workQueue.
+        let cancelToken = BackgroundSyncCancellationToken()
+        task.expirationHandler = {
+            cancelToken.cancel()
+            completeOnce(false)
+        }
+
         // Schedule the next wakeup up front so an expiration handler calling
         // setTaskCompleted never lets iOS suspend the app before rescheduling.
         ensureTasksScheduled(forceKind: kind)
@@ -297,30 +318,44 @@ final class BackgroundSyncCoordinator {
             return
         }
 
-        task.expirationHandler = {
-            runner.cancelActiveRun()
-            completeOnce(false)
+        workQueue.async { [weak self] in
+            guard let self else {
+                completeOnce(false)
+                return
+            }
+            let summary = runner.runScheduledSync(taskKind: kind, token: cancelToken)
+            if !self.store.hasProfile() {
+                self.cancelScheduledTasksAndBumpGeneration()
+            }
+            let succeeded = summary.outcome == .settled || summary.outcome == .skipped
+            completeOnce(succeeded)
         }
-
-        let summary = runner.runScheduledSync(taskKind: kind)
-        if !store.hasProfile() {
-            cancelScheduledTasks()
-        }
-        let succeeded = summary.outcome == .settled || summary.outcome == .skipped
-        completeOnce(succeeded)
     }
 
     /// Submits missing `BGTaskScheduler` requests without replacing already
-    /// pending requests for other task kinds (preventing frequent refreshes or
-    /// app backgrounding from perpetually postponing `BGProcessingTask`).
+    /// pending requests for other task kinds, guarded by `scheduleGeneration`
+    /// under `scheduleLock` so a stale callback can never resubmit after clear.
     private func ensureTasksScheduled(forceKind: BackgroundSyncTaskKind?) {
-        let plan = resolveBackgroundSyncSchedulePlan(hasSealedProfile: store.hasProfile())
-        if plan.cancelAllScheduledTasks {
-            cancelScheduledTasks()
+        let expectedGen: UInt64 = {
+            scheduleLock.lock()
+            defer { scheduleLock.unlock() }
+            scheduleGeneration &+= 1
+            return scheduleGeneration
+        }()
+        guard store.hasProfile() else {
+            cancelScheduledTasksAndBumpGeneration()
             return
         }
         BGTaskScheduler.shared.getPendingTaskRequests { [weak self] pending in
             guard let self else { return }
+            self.scheduleLock.lock()
+            defer { self.scheduleLock.unlock() }
+            guard self.scheduleGeneration == expectedGen else { return }
+            let plan = resolveBackgroundSyncSchedulePlan(hasSealedProfile: self.store.hasProfile())
+            if plan.cancelAllScheduledTasks {
+                self.cancelScheduledTasksUnlocked()
+                return
+            }
             let pendingIds = Set(pending.map(\.identifier))
             var errors: [String] = []
             if let refreshDelay = plan.scheduleRefreshAfterSeconds,
@@ -358,7 +393,14 @@ final class BackgroundSyncCoordinator {
         }
     }
 
-    private func cancelScheduledTasks() {
+    private func cancelScheduledTasksAndBumpGeneration() {
+        scheduleLock.lock()
+        scheduleGeneration &+= 1
+        cancelScheduledTasksUnlocked()
+        scheduleLock.unlock()
+    }
+
+    private func cancelScheduledTasksUnlocked() {
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: refreshTaskIdentifier)
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: processingTaskIdentifier)
     }

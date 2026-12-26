@@ -280,4 +280,112 @@ final class BackgroundSyncHeadlessRunnerTests: XCTestCase {
         XCTAssertEqual(syncBackend.cancelCount(for: 1), cancelsBeforeClose + 1)
         XCTAssertEqual(manager.activePersistentHandles(), [])
     }
+
+    func testClearProfileAndCancelStopsInFlightRunAndCancellationTokenScopesPerRun() throws {
+        let (engineDir, store, backend, runner) = makeRunner(label: "clear-race")
+        let profile = makeTestBackgroundSyncProfile()
+        try seedExistingVault(engineDir: engineDir, dbName: profile.dbName)
+        try store.save(profile)
+
+        // Pre-cancelled token aborts before opening the vault.
+        let preCancelled = BackgroundSyncCancellationToken()
+        preCancelled.cancel()
+        XCTAssertEqual(
+            runner.runHeadlessColdStart(taskKind: .refresh, token: preCancelled).outcome,
+            .cancelled
+        )
+        XCTAssertTrue(backend.openedPersistent.isEmpty)
+
+        // Interleaving: run enters installBlobKey with loaded profile; clearProfileAndCancel
+        // deletes the profile AND cancels the in-flight run so runBackgroundSync never runs.
+        var bgSyncExecuted = false
+        backend.installBlobKeyHook = { _ in
+            try? runner.clearProfileAndCancel()
+        }
+        backend.backgroundSyncHandler = { _, _ in
+            bgSyncExecuted = true
+            return Data("{\"ok\":true,\"outcome\":\"settled\"}".utf8)
+        }
+        let raced = runner.runHeadlessColdStart(taskKind: .refresh)
+        XCTAssertEqual(raced.outcome, .cancelled)
+        XCTAssertFalse(bgSyncExecuted)
+        XCTAssertFalse(store.hasProfile())
+
+        // Token bound to an earlier finished run MUST NOT cancel a later active run.
+        backend.installBlobKeyHook = nil
+        try store.save(profile)
+        let firstToken = BackgroundSyncCancellationToken()
+        backend.backgroundSyncHandler = { _, _ in
+            Data("{\"ok\":true,\"outcome\":\"settled\"}".utf8)
+        }
+        XCTAssertEqual(
+            runner.runHeadlessColdStart(taskKind: .refresh, token: firstToken).outcome,
+            .settled
+        )
+        let secondStarted = DispatchSemaphore(value: 0)
+        let secondRelease = DispatchSemaphore(value: 0)
+        backend.backgroundSyncHandler = { _, _ in
+            secondStarted.signal()
+            _ = secondRelease.wait(timeout: .now() + 2.0)
+            return Data("{\"ok\":true,\"outcome\":\"settled\"}".utf8)
+        }
+        let secondDone = expectation(description: "second run unaffected by stale token")
+        var secondSummary: BackgroundSyncRunSummary?
+        DispatchQueue.global().async {
+            secondSummary = runner.runHeadlessColdStart(taskKind: .refresh)
+            secondDone.fulfill()
+        }
+        XCTAssertEqual(secondStarted.wait(timeout: .now() + 2.0), .success)
+        let cancelsBeforeStale = backend.cancelCount(for: 3)
+        firstToken.cancel()
+        XCTAssertEqual(backend.cancelCount(for: 3), cancelsBeforeStale)
+        secondRelease.signal()
+        wait(for: [secondDone], timeout: 2.0)
+        XCTAssertEqual(secondSummary?.outcome, .settled)
+    }
+
+    func testKeylessDeletePreservesTargetWhenReservationTimesOutAndDeletesOnRetry() throws {
+        let engineDir = tempRoot.appendingPathComponent("engine-del-retry", isDirectory: true)
+        let backend = StubEngineBackend()
+        var shouldFailReservation = false
+        var reserveCount = 0
+        let manager = TearleadsNativeEngineManager(
+            engineDir: engineDir,
+            backend: backend,
+            beginExclusiveVaultAccess: {
+                reserveCount += 1
+                if shouldFailReservation {
+                    throw TearleadsEngineStorageError.io("headless sync busy")
+                }
+                return UInt64(reserveCount)
+            },
+            endExclusiveVaultAccess: { _ in }
+        )
+
+        func parse(_ json: String) throws -> [String: Any] {
+            let data = try XCTUnwrap(json.data(using: .utf8))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        let dbKey = Data([UInt8](repeating: 0x31, count: 32)).base64EncodedString()
+        let blobKey = Data([UInt8](repeating: 0x41, count: 32)).base64EncodedString()
+        let openParams = "{\"dbName\":\"retry-vault\",\"cipher\":\"chacha20\",\"key\":\"\(dbKey)\",\"persistence\":\"opfs-sahpool\",\"blobKeyBase64\":\"\(blobKey)\"}"
+        XCTAssertEqual(try parse(manager.handleRequest(connectionId: "c1", method: "open", paramsJson: openParams))["ok"] as? Bool, true)
+        let dbFile = backend.openedPersistent[0].dbFile
+        let blobDir = backend.openedPersistent[0].blobDir
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dbFile))
+
+        // First keyless delete fails due to reservation timeout: files and target remain intact.
+        shouldFailReservation = true
+        let failedDel = try parse(manager.handleRequest(connectionId: "c1", method: "delete", paramsJson: nil))
+        XCTAssertEqual(failedDel["ok"] as? Bool, false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dbFile))
+
+        // Retrying keyless delete succeeds and removes both DB file and blob directory.
+        shouldFailReservation = false
+        let retryDel = try parse(manager.handleRequest(connectionId: "c1", method: "delete", paramsJson: nil))
+        XCTAssertEqual(retryDel["ok"] as? Bool, true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dbFile))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: blobDir))
+    }
 }

@@ -110,6 +110,17 @@ enum BackgroundSyncRunnerState: Equatable {
         }
         return false
     }
+
+    func matches(runId: UInt64) -> Bool {
+        switch self {
+        case .idle:
+            return false
+        case let .draining(activeId, _),
+             let .runningHeadless(activeId, _, _),
+             let .cancelling(activeId, _, _):
+            return activeId == runId
+        }
+    }
 }
 
 enum BackgroundSyncRunnerEvent: Equatable {
@@ -264,5 +275,120 @@ func resolveBackgroundSyncSchedulePlan(hasSealedProfile: Bool) -> BackgroundSync
         scheduleRefreshAfterSeconds: 15 * 60,
         scheduleProcessingAfterSeconds: 60 * 60,
         cancelAllScheduledTasks: false
+    )
+}
+
+/// Per-request cancellation token so an expiring `BGTask` or exit-grace window
+/// cancels only the run it owns (including before the work starts on a queue).
+final class BackgroundSyncCancellationToken {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var onCancelHandler: (() -> Void)?
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        let handler: (() -> Void)? = {
+            lock.lock()
+            defer { lock.unlock() }
+            if cancelled { return nil }
+            cancelled = true
+            let current = onCancelHandler
+            onCancelHandler = nil
+            return current
+        }()
+        handler?()
+    }
+
+    /// Registers a cancel handler if not already cancelled; returns `false` if
+    /// already cancelled so the caller aborts immediately before starting work.
+    func bind(_ handler: @escaping () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if cancelled {
+            return false
+        }
+        onCancelHandler = handler
+        return true
+    }
+
+    func unbind() {
+        lock.lock()
+        onCancelHandler = nil
+        lock.unlock()
+    }
+}
+
+private struct ColdStartBackgroundSyncRequest: Encodable {
+    let mode: String
+    let apiOrigin: String
+    let appKind: String
+    let userId: String
+    let deviceId: String
+    let authToken: String
+    let issuedAtMs: UInt64
+    let credentialsProtoBase64: String
+    let budgetMs: UInt64
+    let initialCrawl: Bool
+    let waitForRealtimeAck: Bool
+}
+
+func encodeBackgroundSyncColdStartRequest(
+    profile: BackgroundSyncProfile,
+    taskKind: BackgroundSyncTaskKind,
+    budgetMs: UInt64
+) -> Data? {
+    let payload = ColdStartBackgroundSyncRequest(
+        mode: "cold_start",
+        apiOrigin: profile.apiOrigin,
+        appKind: profile.appKind,
+        userId: profile.userId,
+        deviceId: profile.deviceId,
+        authToken: profile.authToken,
+        issuedAtMs: profile.issuedAtMs,
+        credentialsProtoBase64: profile.credentialsProtoBase64,
+        budgetMs: budgetMs,
+        initialCrawl: taskKind.shouldCrawl,
+        waitForRealtimeAck: false
+    )
+    return try? JSONEncoder().encode(payload)
+}
+
+func parseBackgroundSyncRunSummary(
+    responseData: Data,
+    signingFingerprint: String?,
+    store: BackgroundSyncStore
+) -> BackgroundSyncRunSummary {
+    guard let obj = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
+        return .error
+    }
+    let rawOutcome = (obj["outcome"] as? String) ?? "offline_or_error"
+    let outcome = BackgroundSyncOutcome(rawValue: rawOutcome) ?? .offlineOrError
+    let httpCompleted = (obj["httpRequestsCompleted"] as? NSNumber)?.uint64Value ?? 0
+    let invalidated = (obj["invalidatedSlices"] as? [String]) ?? []
+
+    var renewedPersisted = false
+    if let fingerprint = signingFingerprint {
+        if outcome == .signInRequired {
+            _ = try? store.clearIfMatching(signingFingerprint: fingerprint)
+        } else {
+            let renewedAuth = obj["renewedAuthToken"] as? String
+            if let persisted = try? store.updateRenewedAuthToken(
+                signingFingerprint: fingerprint,
+                authToken: renewedAuth
+            ) {
+                renewedPersisted = persisted
+            }
+        }
+    }
+    return BackgroundSyncRunSummary(
+        outcome: outcome,
+        httpRequestsCompleted: httpCompleted,
+        invalidatedSlices: invalidated,
+        renewedTokenPersisted: renewedPersisted
     )
 }

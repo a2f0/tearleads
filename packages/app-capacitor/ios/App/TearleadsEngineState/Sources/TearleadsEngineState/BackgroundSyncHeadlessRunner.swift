@@ -77,15 +77,24 @@ final class BackgroundSyncHeadlessRunner {
 
     /// Drains queued sync work across all currently open foreground persistent
     /// engine handles inside a bounded exit-grace window.
-    func runExitGraceDrain(budgetMs: UInt64 = 20_000) -> BackgroundSyncRunSummary {
+    func runExitGraceDrain(
+        budgetMs: UInt64 = 20_000,
+        token: BackgroundSyncCancellationToken? = nil
+    ) -> BackgroundSyncRunSummary {
+        if token?.isCancelled == true {
+            return .cancelled
+        }
         let handles = activeForegroundHandles()
         guard let firstHandle = handles.first else {
             return .skipped
         }
-        guard let runId = beginDrainRun(handle: firstHandle) else {
-            return .skipped
+        guard let runId = beginDrainRun(handle: firstHandle, token: token) else {
+            return token?.isCancelled == true ? .cancelled : .skipped
         }
-        defer { finishRun(runId: runId) }
+        defer {
+            token?.unbind()
+            finishRun(runId: runId)
+        }
 
         let deadline = Date().addingTimeInterval(Double(budgetMs) / 1000.0)
         var totalHttp: UInt64 = 0
@@ -116,7 +125,11 @@ final class BackgroundSyncHeadlessRunner {
             do {
                 var responseData = try backend.runBackgroundSync(handle: handle, requestJson: reqData)
                 defer { tearleadsZeroizeData(&responseData) }
-                summary = parseRunSummary(responseData: responseData, signingFingerprint: nil)
+                summary = parseBackgroundSyncRunSummary(
+                    responseData: responseData,
+                    signingFingerprint: nil,
+                    store: store
+                )
             } catch {
                 summary = .error
             }
@@ -143,13 +156,17 @@ final class BackgroundSyncHeadlessRunner {
     /// otherwise opens the vault headlessly and runs `cold_start`.
     func runScheduledSync(
         taskKind: BackgroundSyncTaskKind,
-        budgetMs: UInt64? = nil
+        budgetMs: UInt64? = nil,
+        token: BackgroundSyncCancellationToken? = nil
     ) -> BackgroundSyncRunSummary {
+        if token?.isCancelled == true {
+            return .cancelled
+        }
         let budget = budgetMs ?? taskKind.defaultBudgetMs
         if !activeForegroundHandles().isEmpty {
-            return runExitGraceDrain(budgetMs: budget)
+            return runExitGraceDrain(budgetMs: budget, token: token)
         }
-        return runHeadlessColdStart(taskKind: taskKind, budgetMs: budget)
+        return runHeadlessColdStart(taskKind: taskKind, budgetMs: budget, token: token)
     }
 
     /// Executes one headless `cold_start` background sync pass without WKWebView.
@@ -157,12 +174,19 @@ final class BackgroundSyncHeadlessRunner {
     /// concurrent `clearProfile()` cancels the run rather than racing past it.
     func runHeadlessColdStart(
         taskKind: BackgroundSyncTaskKind,
-        budgetMs: UInt64? = nil
+        budgetMs: UInt64? = nil,
+        token: BackgroundSyncCancellationToken? = nil
     ) -> BackgroundSyncRunSummary {
-        guard let runId = beginHeadlessRun(taskKind: taskKind) else {
-            return .skipped
+        if token?.isCancelled == true {
+            return .cancelled
         }
-        defer { finishRun(runId: runId) }
+        guard let runId = beginHeadlessRun(taskKind: taskKind, token: token) else {
+            return token?.isCancelled == true ? .cancelled : .skipped
+        }
+        defer {
+            token?.unbind()
+            finishRun(runId: runId)
+        }
 
         guard let profile = try? store.load() else {
             return .skipped
@@ -221,20 +245,11 @@ final class BackgroundSyncHeadlessRunner {
             return .cancelled
         }
 
-        let reqObj: [String: Any] = [
-            "mode": "cold_start",
-            "apiOrigin": profile.apiOrigin,
-            "appKind": profile.appKind,
-            "userId": profile.userId,
-            "deviceId": profile.deviceId,
-            "authToken": profile.authToken,
-            "issuedAtMs": profile.issuedAtMs,
-            "credentialsProtoBase64": profile.credentialsProtoBase64,
-            "budgetMs": budgetMs ?? taskKind.defaultBudgetMs,
-            "initialCrawl": taskKind.shouldCrawl,
-            "waitForRealtimeAck": false
-        ]
-        guard var reqData = try? JSONSerialization.data(withJSONObject: reqObj) else {
+        guard var reqData = encodeBackgroundSyncColdStartRequest(
+            profile: profile,
+            taskKind: taskKind,
+            budgetMs: budgetMs ?? taskKind.defaultBudgetMs
+        ) else {
             return .error
         }
         defer { tearleadsZeroizeData(&reqData) }
@@ -243,9 +258,10 @@ final class BackgroundSyncHeadlessRunner {
         do {
             var responseData = try backend.runBackgroundSync(handle: handle, requestJson: reqData)
             defer { tearleadsZeroizeData(&responseData) }
-            summary = parseRunSummary(
+            summary = parseBackgroundSyncRunSummary(
                 responseData: responseData,
-                signingFingerprint: profile.signingFingerprint
+                signingFingerprint: profile.signingFingerprint,
+                store: store
             )
         } catch {
             summary = .error
@@ -255,9 +271,30 @@ final class BackgroundSyncHeadlessRunner {
     }
 
     func cancelActiveRun() {
+        cancelMatchingRun(expectedRunId: nil)
+    }
+
+    /// Cancels only the run matching `runId` (used by per-task cancellation tokens).
+    func cancelRun(runId: UInt64) {
+        cancelMatchingRun(expectedRunId: runId)
+    }
+
+    /// Clears the sealed profile and guarantees any run that started before or
+    /// during `store.clear()` is cancelled (preventing an idle->load->clear race
+    /// from continuing with cleared credentials).
+    func clearProfileAndCancel() throws {
+        cancelActiveRun()
+        defer { cancelActiveRun() }
+        try store.clear()
+    }
+
+    private func cancelMatchingRun(expectedRunId: UInt64?) {
         let cancelTarget: (runId: UInt64, handle: UInt64)? = {
             condition.lock()
             defer { condition.unlock() }
+            if let expectedRunId, !state.matches(runId: expectedRunId) {
+                return nil
+            }
             let transition = transitionBackgroundSyncRunner(state: state, event: .requestCancel)
             state = transition.state
             return state.cancelTarget
@@ -297,31 +334,45 @@ final class BackgroundSyncHeadlessRunner {
         return state.isCancelled(runId: runId)
     }
 
-    private func beginDrainRun(handle: UInt64) -> UInt64? {
+    private func beginRun(
+        token: BackgroundSyncCancellationToken?,
+        requireNoForeground: Bool,
+        makeEvent: (UInt64) -> BackgroundSyncRunnerEvent
+    ) -> UInt64? {
         condition.lock()
-        defer { condition.unlock() }
-        let runId = allocateRunIdUnlocked()
-        let transition = transitionBackgroundSyncRunner(
-            state: state,
-            event: .beginDrain(runId: runId, handle: handle)
-        )
-        state = transition.state
-        return transition.effects.contains(.accepted) ? runId : nil
-    }
-
-    private func beginHeadlessRun(taskKind: BackgroundSyncTaskKind) -> UInt64? {
-        condition.lock()
-        defer { condition.unlock() }
-        guard activeReservations.isEmpty, !hasActiveForegroundConnection() else {
+        guard token?.isCancelled != true else {
+            condition.unlock()
+            return nil
+        }
+        if requireNoForeground, (!activeReservations.isEmpty || hasActiveForegroundConnection()) {
+            condition.unlock()
             return nil
         }
         let runId = allocateRunIdUnlocked()
-        let transition = transitionBackgroundSyncRunner(
-            state: state,
-            event: .beginHeadless(runId: runId, taskKind: taskKind)
-        )
+        let transition = transitionBackgroundSyncRunner(state: state, event: makeEvent(runId))
         state = transition.state
-        return transition.effects.contains(.accepted) ? runId : nil
+        condition.unlock()
+        guard transition.effects.contains(.accepted) else {
+            return nil
+        }
+        if let token, !token.bind({ [weak self] in self?.cancelRun(runId: runId) }) {
+            finishRun(runId: runId)
+            return nil
+        }
+        return runId
+    }
+
+    private func beginDrainRun(handle: UInt64, token: BackgroundSyncCancellationToken?) -> UInt64? {
+        beginRun(token: token, requireNoForeground: false) { .beginDrain(runId: $0, handle: handle) }
+    }
+
+    private func beginHeadlessRun(
+        taskKind: BackgroundSyncTaskKind,
+        token: BackgroundSyncCancellationToken?
+    ) -> UInt64? {
+        beginRun(token: token, requireNoForeground: true) {
+            .beginHeadless(runId: $0, taskKind: taskKind)
+        }
     }
 
     private func allocateRunIdUnlocked() -> UInt64 {
@@ -431,39 +482,5 @@ final class BackgroundSyncHeadlessRunner {
                 self.backend.cancelBackgroundSync(handle: currentHandle)
             }
         }
-    }
-
-    private func parseRunSummary(
-        responseData: Data,
-        signingFingerprint: String?
-    ) -> BackgroundSyncRunSummary {
-        guard let obj = try? JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
-            return .error
-        }
-        let rawOutcome = (obj["outcome"] as? String) ?? "offline_or_error"
-        let outcome = BackgroundSyncOutcome(rawValue: rawOutcome) ?? .offlineOrError
-        let httpCompleted = (obj["httpRequestsCompleted"] as? NSNumber)?.uint64Value ?? 0
-        let invalidated = (obj["invalidatedSlices"] as? [String]) ?? []
-
-        var renewedPersisted = false
-        if let fingerprint = signingFingerprint {
-            if outcome == .signInRequired {
-                _ = try? store.clearIfMatching(signingFingerprint: fingerprint)
-            } else {
-                let renewedAuth = obj["renewedAuthToken"] as? String
-                if let persisted = try? store.updateRenewedAuthToken(
-                    signingFingerprint: fingerprint,
-                    authToken: renewedAuth
-                ) {
-                    renewedPersisted = persisted
-                }
-            }
-        }
-        return BackgroundSyncRunSummary(
-            outcome: outcome,
-            httpRequestsCompleted: httpCompleted,
-            invalidatedSlices: invalidated,
-            renewedTokenPersisted: renewedPersisted
-        )
     }
 }
