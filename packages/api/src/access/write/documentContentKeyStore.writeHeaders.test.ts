@@ -36,6 +36,7 @@ test("storeDocumentContentWriteHeader stores canonical headers by update id", as
     firstRecordId: "33333333-3333-4333-8333-333333333333",
     secondRecordId: "66666666-6666-4666-8666-666666666666",
     saltPrefix: "write-header",
+    shareSecondHeaderManifest: true,
     conflictError: WRITE_HEADER_CONFLICT,
     mismatchError: new DocumentContentKeyBundleError(
       "Document write header does not match document",

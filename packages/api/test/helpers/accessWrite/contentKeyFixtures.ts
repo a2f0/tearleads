@@ -122,6 +122,7 @@ export async function assertCanonicalWriteHeaderPersistence(input: {
   readonly firstRecordId: string;
   readonly secondRecordId: string;
   readonly saltPrefix: string;
+  readonly shareSecondHeaderManifest?: boolean;
   readonly conflictError: Error;
   readonly mismatchError: Error;
   readonly storeHeader: (args: {
@@ -190,22 +191,23 @@ export async function assertCanonicalWriteHeaderPersistence(input: {
   ).rejects.toMatchObject(input.mismatchError);
 
   const secondEntryId = crypto.randomUUID();
-  const secondHeader: WriteHeader = {
-    ...firstHeader,
+  const secondCanonical = await createCanonicalWriteHeader({
+    objectKind: input.objectKind,
+    objectId,
+    organizationId,
     contentRecordId: input.secondRecordId,
-    nonceDomainHash: await computeContentRecordNonceDomainHash({
-      version: 1,
-      organizationId,
-      objectKind: input.objectKind,
-      objectId,
-      contentKeyEpoch: 1,
-      encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
-      contentRecordId: input.secondRecordId,
-    }),
-    metadataHash: await hashOf(`${input.saltPrefix}-second:metadata`),
-    ciphertextHash: await hashOf(`${input.saltPrefix}-second:ciphertext`),
-    signature: `${input.saltPrefix}-second:signature`,
-  };
+    metadataSalt: `${input.saltPrefix}-second`,
+  });
+  const secondHeader: WriteHeader = input.shareSecondHeaderManifest
+    ? {
+        ...firstHeader,
+        contentRecordId: secondCanonical.contentRecordId,
+        nonceDomainHash: secondCanonical.nonceDomainHash,
+        metadataHash: secondCanonical.metadataHash,
+        ciphertextHash: secondCanonical.ciphertextHash,
+        signature: secondCanonical.signature,
+      }
+    : secondCanonical;
   const secondHeaderHash = await hashOf(`${input.saltPrefix}-second`);
   await input.storeHeader({
     objectId,

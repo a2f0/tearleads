@@ -59,7 +59,6 @@ test("storeVerifiedPrincipalState keeps external authority off direct and member
       externalAuthority,
       signedAt: "2026-04-07T12:08:00.000Z",
       signer,
-      signingPrivateKey: signer.signingPrivateKey,
     });
   let authorizerCalls = 0;
   const options = {
@@ -170,7 +169,6 @@ test("storeVerifiedPrincipalState refuses a same-epoch key swap", async () => {
       kemPublicKey: input.kemPublicKey,
       signedAt: new Date(Date.UTC(2026, 3, 7, 14, input.version)).toISOString(),
       signer,
-      signingPrivateKey: signer.signingPrivateKey,
     });
 
   const first = await storeVerifiedPrincipalState(

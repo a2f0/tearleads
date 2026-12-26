@@ -109,7 +109,6 @@ test("listPrincipalProjectionMembersForStates batches projection lookup by curre
       ],
       signedAt,
       signer,
-      signingPrivateKey: signer.signingPrivateKey,
     });
 
   const firstState = await storeGroupWithMember(
