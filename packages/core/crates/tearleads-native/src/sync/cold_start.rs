@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -18,9 +17,12 @@ use super::background::{
     BackgroundSyncOutcome, QUIET_SETTLE_MS, ZeroizingJsonValue, call_proto, encode_result_json,
     has_pending_local_intents, list_revisions, status_is_idle,
 };
-use super::cold_start_pump::{bootstrap_cold_start, deliver_simple_status, pump_cold_start_events};
+use super::cold_start_pump::{
+    bootstrap_cold_start, deliver_simple_status, pump_cold_start_events, spawn_bg_http_worker,
+    spawn_bg_ws_worker,
+};
 use super::handle_mode::BackgroundRunGuard;
-use super::http::{MAX_CONCURRENT_HTTP_WORKERS, WorkerCounterGuard};
+use super::http::MAX_CONCURRENT_HTTP_WORKERS;
 use super::proto::{build_http_request, diff_slice_revisions, validate_ws_url_for_origin};
 use super::runtime::build_http_port;
 use super::ws_state::WsTransportState;
@@ -245,38 +247,16 @@ impl ColdStartRunner {
             }
             return;
         }
-        let port = Arc::clone(&self.http_port);
-        let cancel = Arc::clone(&self.cancel);
-        let inbox = Arc::clone(&self.inbox);
-        let wake = Arc::clone(&self.wake);
-        let counter_guard = WorkerCounterGuard(active_counter);
-        let spawn_res = thread::Builder::new()
-            .name(format!("tearleads-bg-http-{req_id}"))
-            .spawn(move || {
-                let result = port.send_with_max_bytes(&request, max_bytes);
-                drop(counter_guard);
-                if cancel.load(Ordering::Acquire) {
-                    return;
-                }
-                if let Ok(mut guard) = inbox.lock() {
-                    guard.http_done.push_back(BgHttpDone {
-                        request_id: req_id,
-                        result,
-                    });
-                    wake.notify_all();
-                }
-            });
-        if let Err(err) = spawn_res
-            && let Ok(mut guard) = self.inbox.lock()
-        {
-            guard.http_done.push_back(BgHttpDone {
-                request_id: req_id,
-                result: Err(PortError::Network(format!(
-                    "Failed to spawn background HTTP thread: {err}"
-                ))),
-            });
-            self.wake.notify_all();
-        }
+        spawn_bg_http_worker(
+            Arc::clone(&self.http_port),
+            Arc::clone(&self.cancel),
+            Arc::clone(&self.inbox),
+            Arc::clone(&self.wake),
+            active_counter,
+            request,
+            max_bytes,
+            req_id,
+        );
     }
 
     fn spawn_ws(&mut self, url: String) {
@@ -293,49 +273,24 @@ impl ColdStartRunner {
             }
             return;
         }
-        let timeout = self.ws_timeout;
-        let cancel = Arc::clone(&self.cancel);
-        let inbox = Arc::clone(&self.inbox);
-        let wake = Arc::clone(&self.wake);
-        let spawn_res = thread::Builder::new()
-            .name("tearleads-bg-ws".to_owned())
-            .spawn(move || {
-                let mut port = NativeWebSocketPort::with_timeout(timeout);
-                let result = port.connect(&url).map(|()| port);
-                if cancel.load(Ordering::Acquire) {
-                    if let Ok(mut open_port) = result {
-                        open_port.close(Some(1000), Some("bg_cancelled"));
-                    }
-                    return;
-                }
-                if let Ok(mut guard) = inbox.lock() {
-                    guard.ws_done.push_back(BgWsDialDone { ws_gen, result });
-                    wake.notify_all();
-                }
-            });
-        if let Err(err) = spawn_res
-            && let Ok(mut guard) = self.inbox.lock()
-        {
-            guard.ws_done.push_back(BgWsDialDone {
-                ws_gen,
-                result: Err(PortError::Network(format!(
-                    "Failed to spawn background WebSocket thread: {err}"
-                ))),
-            });
-            self.wake.notify_all();
-        }
+        spawn_bg_ws_worker(
+            self.ws_timeout,
+            Arc::clone(&self.cancel),
+            Arc::clone(&self.inbox),
+            Arc::clone(&self.wake),
+            ws_gen,
+            url,
+        );
     }
 
     fn cleanup(&mut self) {
         self.cancel.store(true, Ordering::Release);
         self.close_ws_and_bump(Some(1000), Some("bg_sync_done"));
-        let _ = call_proto::<_, pb::SyncLogoutResponse>(
-            &self.entry,
-            "tearleads.engine.v1.EngineSyncService/SyncLogout",
-            &pb::SyncLogoutRequest {
-                revoke_session: Some(false),
-            },
-        );
+        if let Ok(mut guard) = self.entry.instance.lock()
+            && let Some(inst) = guard.as_mut()
+        {
+            inst.state.clear_sync_runtime();
+        }
     }
 }
 

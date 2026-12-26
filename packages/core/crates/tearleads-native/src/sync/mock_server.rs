@@ -8,7 +8,7 @@
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -32,11 +32,20 @@ pub(crate) enum MockServerMode {
 }
 
 pub(crate) fn spawn_mock_api_server(mode: MockServerMode) -> (String, Arc<AtomicBool>) {
+    let (origin, stop, _) = spawn_mock_api_server_with_logout_counter(mode);
+    (origin, stop)
+}
+
+pub(crate) fn spawn_mock_api_server_with_logout_counter(
+    mode: MockServerMode,
+) -> (String, Arc<AtomicBool>, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_flag = Arc::clone(&stop);
+    let logout_hits = Arc::new(AtomicUsize::new(0));
+    let logout_hits_server = Arc::clone(&logout_hits);
 
     thread::spawn(move || {
         while !stop_flag.load(Ordering::Acquire) {
@@ -47,11 +56,14 @@ pub(crate) fn spawn_mock_api_server(mode: MockServerMode) -> (String, Arc<Atomic
             let _ = stream.set_nonblocking(false);
             let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
             let stop_conn = Arc::clone(&stop_flag);
-            thread::spawn(move || handle_mock_connection(&mut stream, mode, &stop_conn));
+            let logout_conn = Arc::clone(&logout_hits_server);
+            thread::spawn(move || {
+                handle_mock_connection(&mut stream, mode, &stop_conn, &logout_conn);
+            });
         }
     });
 
-    (format!("http://{addr}"), stop)
+    (format!("http://{addr}"), stop, logout_hits)
 }
 
 fn read_http_request(stream: &mut TcpStream) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -157,7 +169,12 @@ fn handle_mock_websocket(stream: &mut TcpStream, head: Vec<u8>, stop: &AtomicBoo
     }
 }
 
-fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &AtomicBool) {
+fn handle_mock_connection(
+    stream: &mut TcpStream,
+    mode: MockServerMode,
+    stop: &AtomicBool,
+    logout_hits: &AtomicUsize,
+) {
     let Some((head, body)) = read_http_request(stream) else {
         return;
     };
@@ -206,6 +223,7 @@ fn handle_mock_connection(stream: &mut TcpStream, mode: MockServerMode, stop: &A
     }
 
     if path.starts_with("/auth/logout") {
+        logout_hits.fetch_add(1, Ordering::AcqRel);
         write_json_response(stream, "200 OK", r#"{"revoked":true}"#);
         return;
     }

@@ -24,7 +24,7 @@ options, and 7-effect host runtime specification, see
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 540,000 B gzip) |
 | Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports (`tearleads_engine_proto_call`) + 5 synchronous `tearleads_host` imports serving stateful Protobuf domain/sync RPCs and all 10 live SQLite-backed ViewModel slices (≤ 2,408,000 B gzip) |
-| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v6 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Electrobun and Capacitor iOS/Android builds |
+| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v7 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, unified Rust engine handles, and the in-process native sync / background sync driver for Electrobun and Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants, and the app's engine runtime on the same server, asserted on its slices and request budgets |
@@ -50,7 +50,7 @@ options, and 7-effect host runtime specification, see
    directory named by its content) and Capacitor's non-native browser dev shell
    via `AppHostConfig.createEngineClient`. See
    [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
-3. **Native C ABI v6 (`tearleads-native` — `@tearleads/core/native`)**: built
+3. **Native C ABI v7 (`tearleads-native` — `@tearleads/core/native`)**: built
    from one manifest ([`native-abi.json`](../../packages/core/native-abi.json))
    into both
    [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts)

@@ -1,16 +1,152 @@
 //! Event pumping helpers (`HTTP`, `WebSocket`, timers) for
 //! [`super::cold_start::ColdStartRunner`].
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::Duration;
 use std::time::Instant;
 
-use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort as _, WebSocketState};
-use tearleads_host::ws_port::WebSocketPoll;
+use tearleads_client::ports::{
+    HttpRequest, HttpResponse, PortError, WebSocketFrame, WebSocketPort as _, WebSocketState,
+};
+use tearleads_host::http_port::NativeHttpPort;
+use tearleads_host::ws_port::{NativeWebSocketPort, WebSocketPoll};
 use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
 
 use super::background::call_proto;
-use super::cold_start::{ColdStartParams, ColdStartRunner};
-use super::ws_state::{MAX_WS_FRAMES_PER_POLL, WsTransportState};
+use super::cold_start::{BgHttpDone, BgInbox, BgWsDialDone, ColdStartParams, ColdStartRunner};
+use super::http::WorkerCounterGuard;
+use super::ws_state::{MAX_WS_FRAMES_PER_POLL, PanicFallback, WsTransportState};
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_bg_http_worker(
+    port: Arc<NativeHttpPort>,
+    cancel: Arc<AtomicBool>,
+    inbox: Arc<Mutex<BgInbox>>,
+    wake: Arc<Condvar>,
+    active_counter: Arc<AtomicUsize>,
+    request: HttpRequest,
+    max_bytes: usize,
+    req_id: u64,
+) {
+    let counter_guard = WorkerCounterGuard(active_counter);
+    let err_inbox = Arc::clone(&inbox);
+    let err_wake = Arc::clone(&wake);
+    let spawn_res = thread::Builder::new()
+        .name(format!("tearleads-bg-http-{req_id}"))
+        .spawn(move || {
+            let (pc, pi, pw) = (Arc::clone(&cancel), Arc::clone(&inbox), Arc::clone(&wake));
+            let fallback = PanicFallback::new(move || {
+                deliver_bg_http(
+                    &pc,
+                    &pi,
+                    &pw,
+                    req_id,
+                    Err(PortError::Network(
+                        "Background sync HTTP worker thread panicked.".to_owned(),
+                    )),
+                );
+            });
+            let counter = counter_guard;
+            let result = port.send_with_max_bytes(&request, max_bytes);
+            drop(counter);
+            fallback.disarm();
+            deliver_bg_http(&cancel, &inbox, &wake, req_id, result);
+        });
+    if let Err(err) = spawn_res
+        && let Ok(mut guard) = err_inbox.lock()
+    {
+        guard.http_done.push_back(BgHttpDone {
+            request_id: req_id,
+            result: Err(PortError::Network(format!(
+                "Failed to spawn background HTTP thread: {err}"
+            ))),
+        });
+        err_wake.notify_all();
+    }
+}
+
+pub(crate) fn spawn_bg_ws_worker(
+    timeout: Duration,
+    cancel: Arc<AtomicBool>,
+    inbox: Arc<Mutex<BgInbox>>,
+    wake: Arc<Condvar>,
+    ws_gen: u64,
+    url: String,
+) {
+    let err_inbox = Arc::clone(&inbox);
+    let err_wake = Arc::clone(&wake);
+    let spawn_res = thread::Builder::new()
+        .name("tearleads-bg-ws".to_owned())
+        .spawn(move || {
+            let (pc, pi, pw) = (Arc::clone(&cancel), Arc::clone(&inbox), Arc::clone(&wake));
+            let fallback = PanicFallback::new(move || {
+                deliver_bg_ws_dial(
+                    &pc,
+                    &pi,
+                    &pw,
+                    ws_gen,
+                    Err(PortError::Network(
+                        "Background sync WebSocket dial thread panicked.".to_owned(),
+                    )),
+                );
+            });
+            let mut port = NativeWebSocketPort::with_timeout(timeout);
+            let result = port.connect(&url).map(|()| port);
+            fallback.disarm();
+            deliver_bg_ws_dial(&cancel, &inbox, &wake, ws_gen, result);
+        });
+    if let Err(err) = spawn_res
+        && let Ok(mut guard) = err_inbox.lock()
+    {
+        guard.ws_done.push_back(BgWsDialDone {
+            ws_gen,
+            result: Err(PortError::Network(format!(
+                "Failed to spawn background WebSocket thread: {err}"
+            ))),
+        });
+        err_wake.notify_all();
+    }
+}
+
+pub(crate) fn deliver_bg_http(
+    cancel: &AtomicBool,
+    inbox: &Mutex<BgInbox>,
+    wake: &Condvar,
+    request_id: u64,
+    result: Result<HttpResponse, PortError>,
+) {
+    if cancel.load(Ordering::Acquire) {
+        return;
+    }
+    if let Ok(mut guard) = inbox.lock() {
+        guard.http_done.push_back(BgHttpDone { request_id, result });
+        wake.notify_all();
+    }
+}
+
+pub(crate) fn deliver_bg_ws_dial(
+    cancel: &AtomicBool,
+    inbox: &Mutex<BgInbox>,
+    wake: &Condvar,
+    ws_gen: u64,
+    result: Result<NativeWebSocketPort, PortError>,
+) {
+    if cancel.load(Ordering::Acquire) {
+        if let Ok(mut open_port) = result {
+            open_port.close(Some(1000), Some("bg_cancelled"));
+        }
+        return;
+    }
+    if let Ok(mut guard) = inbox.lock() {
+        guard.ws_done.push_back(BgWsDialDone { ws_gen, result });
+        wake.notify_all();
+    } else if let Ok(mut open_port) = result {
+        open_port.close(Some(1000), Some("bg_inbox_poisoned"));
+    }
+}
 
 pub(crate) fn bootstrap_cold_start(
     runner: &mut ColdStartRunner,

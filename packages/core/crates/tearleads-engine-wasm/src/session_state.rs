@@ -268,6 +268,15 @@ impl WasmEngineState {
         // escalated to `true` via `clearSession` + `installBlobKey`.
     }
 
+    /// Drops only the in-memory sync runtime (zeroizing session tokens,
+    /// credentials, and ephemeral sync caches) without running logout-only
+    /// persistent SQLite cleanup such as `forget_names_on_logout`. Used when a
+    /// headless background sync pass exits while the user remains signed in.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn clear_sync_runtime(&mut self) {
+        self.sync = None;
+    }
+
     /// Returns the monotonic revision counter for `slice`.
     #[must_use]
     pub(crate) fn slice_revision(&self, slice: SliceId) -> SliceRevision {

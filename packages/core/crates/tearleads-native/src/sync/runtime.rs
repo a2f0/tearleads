@@ -17,7 +17,7 @@ use tearleads_host::ws_port::{DEFAULT_WS_CONNECT_TIMEOUT_SECS, NativeWebSocketPo
 use tearleads_proto::engine::v1 as pb;
 
 use super::events::{EpochEventSink, NativePushEvent, PushEventQueue};
-use super::http::emit_cancelled_metric;
+use super::http::{emit_cancelled_metric, spawn_logout_http_detached};
 use super::proto::{
     decode_rpc_request, extract_and_strip_sync_status, is_rpc_response_ok, parse_sync_init_origin,
     parse_sync_set_online,
@@ -173,6 +173,32 @@ pub(crate) fn build_http_port(
         .map_err(|err| err.to_string())
 }
 
+fn split_status_effects(
+    is_logout: bool,
+    effects: Vec<pb::HostEffect>,
+) -> (
+    Vec<pb::HostEffect>,
+    Vec<pb::SendHttpEffect>,
+    BTreeSet<String>,
+) {
+    let mut transport_effects = Vec::with_capacity(effects.len());
+    let mut logout_http_effects = Vec::new();
+    let mut invalidated = BTreeSet::new();
+    for effect in effects {
+        match effect.effect {
+            Some(pb::host_effect::Effect::InvalidateSlices(inv)) => {
+                invalidated.extend(inv.slice_keys);
+            }
+            Some(pb::host_effect::Effect::SendHttp(http_eff)) if is_logout => {
+                logout_http_effects.push(http_eff);
+            }
+            Some(_) => transport_effects.push(effect),
+            None => {}
+        }
+    }
+    (transport_effects, logout_http_effects, invalidated)
+}
+
 /// Active in-process native sync driver attached to a [`NativeEngineEntry`].
 pub(crate) struct NativeSyncDriver {
     shared: Arc<Mutex<DriverShared>>,
@@ -241,19 +267,12 @@ impl NativeSyncDriver {
             || !status.cancelled_workflow_results.is_empty())
         .then(|| NativePushEvent::from_sync_status(&status));
 
-        let mut transport_effects = Vec::with_capacity(status.effects.len());
-        let mut invalidated = BTreeSet::new();
-        for effect in status.effects {
-            match effect.effect {
-                Some(pb::host_effect::Effect::InvalidateSlices(inv)) => {
-                    invalidated.extend(inv.slice_keys);
-                }
-                Some(_) => transport_effects.push(effect),
-                None => {}
-            }
-        }
+        let is_logout = method == "tearleads.engine.v1.EngineSyncService/SyncLogout";
+        let (transport_effects, logout_http_effects, invalidated) =
+            split_status_effects(is_logout, status.effects);
 
         let mut should_wake = false;
+        let mut logout_launch: Option<(Option<Arc<NativeHttpPort>>, u64)> = None;
         {
             let Ok(mut guard) = self.shared.lock() else {
                 return None;
@@ -277,10 +296,15 @@ impl NativeSyncDriver {
                     }
                 }
                 "tearleads.engine.v1.EngineSyncService/SyncLogout"
-                    if !transport_effects.is_empty()
+                    if !logout_http_effects.is_empty()
+                        || !transport_effects.is_empty()
                         || status.active_http_request_ids.is_empty() =>
                 {
-                    let _ = guard.bump_generation_and_reset(&self.events);
+                    let logout_port = guard.http_port.clone();
+                    let next_gen = guard.bump_generation_and_reset(&self.events);
+                    if !logout_http_effects.is_empty() {
+                        logout_launch = Some((logout_port, next_gen));
+                    }
                     should_wake = true;
                 }
                 _ => {}
@@ -292,6 +316,18 @@ impl NativeSyncDriver {
                     effects: transport_effects,
                 });
                 should_wake = true;
+            }
+        }
+        if let Some((logout_port, logout_gen)) = logout_launch {
+            for http_eff in &logout_http_effects {
+                spawn_logout_http_detached(
+                    &self.shared,
+                    &self.wake,
+                    &self.events,
+                    logout_port.clone(),
+                    logout_gen,
+                    http_eff,
+                );
             }
         }
         if should_wake {

@@ -14,7 +14,7 @@ use tearleads_proto::engine::v1 as pb;
 use super::events::{EpochEventSink, NativePushEvent};
 use super::proto::validate_ws_url_for_origin;
 use super::runtime::{CompletedWsDial, DriverShared};
-use super::worker::{apply_callback_status, disconnect_ws_and_bump, dispatch_engine_callback};
+use super::worker::{disconnect_ws_and_bump, dispatch_engine_callback};
 use crate::engine_entry::NativeEngineEntry;
 
 pub(crate) const MAX_WS_FRAMES_PER_POLL: usize = 64;
@@ -87,6 +87,53 @@ impl DriverLoopState {
     }
 }
 
+/// Invokes `on_panic` if a worker thread unwinds before calling [`Self::disarm`].
+pub(crate) struct PanicFallback<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> PanicFallback<F> {
+    pub(crate) const fn new(on_panic: F) -> Self {
+        Self(Some(on_panic))
+    }
+
+    pub(crate) fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl<F: FnOnce()> Drop for PanicFallback<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
+    }
+}
+
+fn finish_ws_dial(
+    shared: &Arc<Mutex<DriverShared>>,
+    wake: &Arc<Condvar>,
+    generation: u64,
+    ws_gen: u64,
+    result: Result<NativeWebSocketPort, PortError>,
+) {
+    if let Ok(mut guard) = shared.lock() {
+        if guard.shutdown || guard.generation != generation || guard.ws_generation != ws_gen {
+            drop(guard);
+            if let Ok(mut open_port) = result {
+                open_port.close(Some(1000), Some("stale_dial"));
+            }
+            return;
+        }
+        guard.completed_ws_dial.push_back(CompletedWsDial {
+            generation,
+            ws_generation: ws_gen,
+            result,
+        });
+        wake.notify_all();
+    } else if let Ok(mut open_port) = result {
+        open_port.close(Some(1000), Some("driver_gone"));
+    }
+}
+
 pub(crate) fn spawn_ws_dial(
     state: &mut DriverLoopState,
     shared: &Arc<Mutex<DriverShared>>,
@@ -132,26 +179,23 @@ pub(crate) fn spawn_ws_dial(
     let spawn_res = thread::Builder::new()
         .name("tearleads-ws-dial".to_owned())
         .spawn(move || {
+            let panic_shared = Arc::clone(&worker_shared);
+            let panic_wake = Arc::clone(&worker_wake);
+            let fallback = PanicFallback::new(move || {
+                finish_ws_dial(
+                    &panic_shared,
+                    &panic_wake,
+                    generation,
+                    ws_gen,
+                    Err(PortError::Network(
+                        "Native sync WebSocket dial thread panicked.".to_owned(),
+                    )),
+                );
+            });
             let mut port = NativeWebSocketPort::with_timeout(timeout);
             let result = port.connect(&url).map(|()| port);
-            if let Ok(mut guard) = worker_shared.lock() {
-                if guard.shutdown || guard.generation != generation || guard.ws_generation != ws_gen
-                {
-                    drop(guard);
-                    if let Ok(mut open_port) = result {
-                        open_port.close(Some(1000), Some("stale_dial"));
-                    }
-                    return;
-                }
-                guard.completed_ws_dial.push_back(CompletedWsDial {
-                    generation,
-                    ws_generation: ws_gen,
-                    result,
-                });
-                worker_wake.notify_all();
-            } else if let Ok(mut open_port) = result {
-                open_port.close(Some(1000), Some("driver_gone"));
-            }
+            fallback.disarm();
+            finish_ws_dial(&worker_shared, &worker_wake, generation, ws_gen, result);
         });
     if let Err(err) = spawn_res {
         enqueue_ws_dial_error(
@@ -209,16 +253,17 @@ pub(crate) fn handle_ws_dial_result(
     match dial.result {
         Ok(port) => {
             state.ws = WsTransportState::Open(Box::new(port));
-            if let Some(status) = dispatch_engine_callback(
+            if dispatch_engine_callback(
                 entry,
                 shared,
+                wake,
                 events,
                 dial.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
                 &pb::SyncOnWsOpenRequest {},
-            ) {
-                apply_callback_status(entry, state, shared, wake, events, dial.generation, &status);
-            } else {
+            )
+            .is_none()
+            {
                 let _ = disconnect_ws_and_bump(state, shared, Some(1000), Some("ws_open_rejected"));
             }
         }
@@ -227,16 +272,15 @@ pub(crate) fn handle_ws_dial_result(
             events.push(NativePushEvent::SyncTrace {
                 message: format!("WebSocket open failed: {err}"),
             });
-            if let Some(status) = dispatch_engine_callback(
+            let _ = dispatch_engine_callback(
                 entry,
                 shared,
+                wake,
                 events,
                 dial.generation,
                 "tearleads.engine.v1.EngineSyncService/SyncOnWsClose",
                 &pb::SyncOnWsCloseRequest { code: Some(1006) },
-            ) {
-                apply_callback_status(entry, state, shared, wake, events, dial.generation, &status);
-            }
+            );
         }
     }
 }

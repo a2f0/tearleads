@@ -1,7 +1,5 @@
-//! Explicit closed handle sync-mode state machine unifying foreground native
-//! sync, bounded background sync (`cold_start` / `drain`), active `proto_call`
-//! draining, cancellation, and close synchronization under a single mutex and
-//! condition variable.
+//! Explicit handle sync-mode state machine unifying foreground native sync,
+//! background sync (`cold_start`/`drain`), `proto_call` draining, cancel, and close.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -64,8 +62,7 @@ struct HandleSyncInner {
     proto_calls_active: usize,
 }
 
-/// Synchronized state machine coordinating foreground native sync, background
-/// sync, cancellation, `proto_call` serialization, and close barriers.
+/// Synchronized state machine for native sync, background sync, and close barriers.
 pub(crate) struct HandleSyncState {
     inner: Mutex<HandleSyncInner>,
     wake: Condvar,
@@ -206,16 +203,19 @@ impl HandleSyncState {
         Ok(())
     }
 
-    fn abort_driver_reconfigure(&self) {
+    fn abort_driver_reconfigure(&self, previous: Option<Arc<NativeSyncDriver>>) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if let HandleSyncMode::Transitioning { close_requested } = guard.mode {
             guard.mode = if close_requested {
                 HandleSyncMode::Closing {
                     pending_bg: None,
-                    orphan_driver: None,
+                    orphan_driver: previous,
                 }
             } else {
-                HandleSyncMode::Idle
+                previous.map_or(HandleSyncMode::Idle, |driver| HandleSyncMode::Foreground {
+                    driver,
+                    drain_run: None,
+                })
             };
             self.wake.notify_all();
         }
@@ -251,7 +251,7 @@ impl HandleSyncState {
                 Ok(bg_guard)
             }
             HandleSyncMode::Foreground { .. } | HandleSyncMode::Transitioning { .. } => Err(
-                "Cannot run cold_start background sync while foreground native sync driver is active on this handle; use mode=\"drain\" or a dedicated handle."
+                "Cannot run cold_start while foreground native sync is active; use drain or a dedicated handle."
                     .to_owned(),
             ),
             HandleSyncMode::ColdStart { .. } | HandleSyncMode::Drain { .. } => {
@@ -263,8 +263,7 @@ impl HandleSyncState {
         }
     }
 
-    /// Claims the handle for a `drain` background sync (allowed from `Idle` or
-    /// `Foreground { drain_run: None }`).
+    /// Claims the handle for `drain` (`Idle` or `Foreground { drain_run: None }`).
     pub(crate) fn begin_drain(self: &Arc<Self>) -> Result<BackgroundRunGuard, String> {
         let mut guard = self
             .inner
@@ -337,7 +336,6 @@ impl HandleSyncState {
             self.wake.notify_all();
         }
     }
-
     pub(crate) fn wait_for_bg_cancel(&self, timeout: Duration, cancel: &AtomicBool) {
         if cancel.load(Ordering::Acquire) || timeout.is_zero() {
             return;
@@ -348,7 +346,6 @@ impl HandleSyncState {
             let _ = self.wake.wait_timeout(guard, timeout);
         }
     }
-
     fn finish_bg_run(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let next = match std::mem::replace(&mut guard.mode, HandleSyncMode::Idle) {
@@ -456,8 +453,7 @@ impl Drop for ProtoCallGuard {
     }
 }
 
-/// RAII guard owning a `Transitioning` reconfigure slot; rolls back cleanly on
-/// early return or panic if `finish` is never called.
+/// RAII guard owning a `Transitioning` slot; restores previous driver on abort/panic.
 pub(crate) struct ReconfigureGuard {
     state: Arc<HandleSyncState>,
     previous: Option<Arc<NativeSyncDriver>>,
@@ -465,6 +461,10 @@ pub(crate) struct ReconfigureGuard {
 }
 
 impl ReconfigureGuard {
+    pub(crate) const fn has_previous(&self) -> bool {
+        self.previous.is_some()
+    }
+
     pub(crate) fn take_previous(&mut self) -> Option<Arc<NativeSyncDriver>> {
         self.previous.take()
     }
@@ -481,7 +481,7 @@ impl ReconfigureGuard {
 impl Drop for ReconfigureGuard {
     fn drop(&mut self) {
         if !self.committed {
-            self.state.abort_driver_reconfigure();
+            self.state.abort_driver_reconfigure(self.previous.take());
         }
     }
 }

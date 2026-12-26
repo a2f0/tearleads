@@ -4,13 +4,54 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tearleads_proto::engine::v1 as pb;
+
 use super::background::run_background_sync;
 use super::events::{MAX_POLL_TIMEOUT_MS, encode_poll_response_json};
+use super::proto::{decode_rpc_payload, encode_rpc_request};
 use super::runtime::{DriverShared, NativeSyncDriver, NativeSyncDriverConfig};
 use crate::buffer::{
     STATUS_ERROR, STATUS_OK, ffi_guard, read_input_slice, write_error_json, write_output_buffer,
 };
-use crate::engine_entry::lookup_engine;
+use crate::engine_entry::{NativeEngineEntry, lookup_engine};
+
+fn assert_no_active_sync_session(
+    entry: &NativeEngineEntry,
+    has_previous_driver: bool,
+) -> Result<(), String> {
+    let req = encode_rpc_request(
+        "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
+        &pb::GetSyncStatusRequest {},
+    );
+    let resp_bytes = {
+        let Ok(mut guard) = entry.instance.lock() else {
+            return Err("Native engine instance lock poisoned.".to_owned());
+        };
+        let Some(inst) = guard.as_mut() else {
+            return Err("Native engine handle is closed.".to_owned());
+        };
+        inst.dispatch_raw(&req)
+    };
+    let Some(status) = decode_rpc_payload::<pb::GetSyncStatusResponse>(&resp_bytes)
+        .ok()
+        .and_then(|r| r.status)
+    else {
+        return Ok(());
+    };
+    let has_inflight_http = !status.active_http_request_ids.is_empty();
+    let has_socket = !matches!(
+        pb::RealtimeState::try_from(status.realtime_state),
+        Ok(pb::RealtimeState::Disconnected | pb::RealtimeState::Closed)
+    );
+    let session_active = status.lifecycle != i32::from(pb::SyncLifecycle::LoggedOut);
+    if has_inflight_http || has_socket || (has_previous_driver && session_active) {
+        return Err(
+            "Cannot disable or reconfigure native sync while a sync session or transport operation is active; call SyncLogout or ClearSession first."
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
 
 fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
     let config = NativeSyncDriverConfig::parse_json(raw)?;
@@ -21,6 +62,7 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
     };
     let entry = lookup_engine(handle)?;
     let mut reconfig = entry.sync_state.begin_driver_reconfigure()?;
+    assert_no_active_sync_session(&entry, reconfig.has_previous())?;
     if let Some(prev) = reconfig.take_previous() {
         prev.shutdown();
     }
@@ -50,7 +92,9 @@ fn enable_native_sync_inner(handle: u64, raw: &[u8]) -> Result<(), String> {
 /// `config_ptr`/`config_len` must be a UTF-8 JSON object:
 /// `{ "enabled": true|false, "apiOrigin"?: string, "httpTimeoutMs"?: number, "wsConnectTimeoutMs"?: number }`.
 ///
-/// Disabling or reconfiguring an active driver shuts down the prior driver and
+/// Disabling or reconfiguring is rejected while a sync session or transport
+/// operation is active (call `SyncLogout` or `ClearSession` first). When idle,
+/// replacing or disabling an active driver shuts down the prior driver and
 /// closes its push-event queue (`poll_events` returns `closed: true`); callers
 /// that re-enable the driver must restart their `poll_events` loop.
 ///

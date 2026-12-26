@@ -57,7 +57,11 @@ fn enroll_test_device(handle: u64, trust_domain: &str, user_id: &str, device_id:
 }
 
 #[allow(unsafe_code)]
-fn call_raw_rpc_err<Req: tearleads_proto::Message>(handle: u64, method: &str, req: &Req) -> bool {
+pub(super) fn call_raw_rpc_err<Req: tearleads_proto::Message>(
+    handle: u64,
+    method: &str,
+    req: &Req,
+) -> bool {
     let envelope = RpcRequest {
         method: method.to_owned(),
         payload: req.encode_to_vec(),
@@ -125,14 +129,20 @@ fn enable_native_sync_disable_and_reenable_restarts_cleanly() {
     stop.store(true, Ordering::Release);
 }
 
-fn start_sync_session(handle: u64, origin: &str, user_id: &str, device_id: &str, token: &str) {
+pub(super) fn start_sync_session(
+    handle: u64,
+    origin: &str,
+    user_id: &str,
+    device_id: &str,
+    token: &str,
+) {
     let _ = sync_init(handle, origin, user_id, device_id);
     let _ = sync_set_session(handle, user_id, token);
     let _ = sync_step(handle);
 }
 
 #[allow(unsafe_code)]
-fn close_and_stop(handle: u64, stop: &AtomicBool) {
+pub(super) fn close_and_stop(handle: u64, stop: &AtomicBool) {
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
 }
@@ -142,14 +152,9 @@ fn close_and_stop(handle: u64, stop: &AtomicBool) {
 fn sync_set_online_false_cancels_in_flight_http_and_emits_cancelled_metric() {
     let (origin, stop) = spawn_stalling_tcp_server();
     let handle = open_seeded_handle();
-    let cfg = json!({
-        "enabled": true,
-        "httpTimeoutMs": 1500,
-        "wsConnectTimeoutMs": 1500
-    })
-    .to_string();
+    let cfg =
+        json!({"enabled": true, "httpTimeoutMs": 1500, "wsConnectTimeoutMs": 1500}).to_string();
     assert_eq!(enable_native_sync(handle, &cfg), 0);
-
     start_sync_session(
         handle,
         &origin,
@@ -291,12 +296,7 @@ fn http_effect_fails_closed_when_origin_is_not_pinned() {
 fn clear_session_resets_driver_and_invalid_origin_preserves_active_driver() {
     let (origin, stop) = spawn_stalling_tcp_server();
     let handle = open_seeded_handle();
-    let cfg = json!({
-        "enabled": true,
-        "apiOrigin": origin,
-        "httpTimeoutMs": 1500
-    })
-    .to_string();
+    let cfg = json!({"enabled": true, "apiOrigin": origin, "httpTimeoutMs": 1500}).to_string();
     assert_eq!(enable_native_sync(handle, &cfg), 0);
 
     // Invalid apiOrigin must fail without tearing down the active driver or queue.

@@ -10,13 +10,9 @@ use tearleads_host::http_port::NativeHttpPort;
 use tearleads_proto::engine::v1 as pb;
 
 use super::events::{EpochEventSink, HttpMetricOutcome, NativePushEvent};
-use super::proto::{build_http_request, extract_server_timing, organizations_refused_for_payment};
+use super::proto::{build_http_request, extract_server_timing};
 use super::runtime::{CompletedHttp, DriverShared};
-use super::worker::{
-    apply_callback_status, dispatch_engine_callback_checked, is_generation_current,
-};
 use super::ws_state::DriverLoopState;
-use crate::engine_entry::NativeEngineEntry;
 
 pub(crate) const MAX_CONCURRENT_HTTP_WORKERS: usize = 16;
 
@@ -148,6 +144,193 @@ pub(crate) fn spawn_http_effect(
     );
 }
 
+struct HttpCompletionGuard {
+    shared: Arc<Mutex<DriverShared>>,
+    wake: Arc<Condvar>,
+    events: EpochEventSink,
+    generation: u64,
+    request_id: u64,
+    method: HttpMethod,
+    method_label: &'static str,
+    url: Option<String>,
+    cancel: Arc<AtomicBool>,
+    detached_revoke: bool,
+}
+
+impl HttpCompletionGuard {
+    fn complete(mut self, result: Result<HttpResponse, PortError>) {
+        self.deliver(result);
+    }
+
+    fn deliver(&mut self, result: Result<HttpResponse, PortError>) {
+        let Some(url) = self.url.take() else {
+            return;
+        };
+        if !self.detached_revoke && self.cancel.load(Ordering::Acquire) {
+            emit_cancelled_metric(&self.events, self.request_id, self.method_label, url);
+            return;
+        }
+        if let Ok(mut guard) = self.shared.lock() {
+            if guard.shutdown || guard.generation != self.generation {
+                drop(guard);
+                if self.detached_revoke {
+                    emit_detached_http_metric(
+                        &self.events,
+                        self.request_id,
+                        self.method_label,
+                        url,
+                        &result,
+                    );
+                } else {
+                    emit_cancelled_metric(&self.events, self.request_id, self.method_label, url);
+                }
+                return;
+            }
+            guard.completed_http.push_back(CompletedHttp {
+                generation: self.generation,
+                request_id: self.request_id,
+                method: self.method,
+                method_label: self.method_label,
+                url,
+                cancel: Arc::clone(&self.cancel),
+                result,
+            });
+            self.wake.notify_all();
+        }
+    }
+}
+
+impl Drop for HttpCompletionGuard {
+    fn drop(&mut self) {
+        if self.url.is_some() {
+            self.deliver(Err(PortError::Network(
+                "Native sync HTTP worker thread panicked.".to_owned(),
+            )));
+        }
+    }
+}
+
+fn emit_detached_http_metric(
+    events: &EpochEventSink,
+    request_id: u64,
+    method_label: &str,
+    url: String,
+    result: &Result<HttpResponse, PortError>,
+) {
+    let (outcome, status, server_timing) = match result {
+        Ok(resp) => (
+            if (200..400).contains(&resp.status) {
+                HttpMetricOutcome::Succeeded
+            } else {
+                HttpMetricOutcome::Failed
+            },
+            Some(resp.status),
+            extract_server_timing(&resp.headers),
+        ),
+        Err(_) => (HttpMetricOutcome::Failed, None, None),
+    };
+    events.push(NativePushEvent::HttpMetricFinish {
+        request_id,
+        method: method_label.to_owned(),
+        url,
+        outcome,
+        status,
+        server_timing,
+    });
+}
+
+/// Immediately spawns a `SyncLogout` session-revocation HTTP request before
+/// `on_proto_call_completed` returns so an immediate `ClearSession`,
+/// `SyncInit`, or handle close cannot cancel or drop `POST /auth/logout`.
+pub(crate) fn spawn_logout_http_detached(
+    shared: &Arc<Mutex<DriverShared>>,
+    wake: &Arc<Condvar>,
+    events: &EpochEventSink,
+    http_port: Option<Arc<NativeHttpPort>>,
+    generation: u64,
+    effect: &pb::SendHttpEffect,
+) {
+    let (request, max_bytes, method_label) = match build_http_request(effect) {
+        Ok(parts) => parts,
+        Err(msg) => {
+            events.push(NativePushEvent::HttpMetricStart {
+                request_id: effect.request_id,
+                method: "POST".to_owned(),
+                url: effect.url.clone(),
+            });
+            enqueue_immediate_http_error(
+                shared,
+                wake,
+                events,
+                generation,
+                effect.request_id,
+                HttpMethod::Post,
+                "POST",
+                effect.url.clone(),
+                PortError::InvalidInput(msg),
+            );
+            return;
+        }
+    };
+    events.push(NativePushEvent::HttpMetricStart {
+        request_id: effect.request_id,
+        method: method_label.to_owned(),
+        url: request.url.clone(),
+    });
+    let Some(port) = http_port else {
+        enqueue_immediate_http_error(
+            shared,
+            wake,
+            events,
+            generation,
+            effect.request_id,
+            request.method,
+            method_label,
+            request.url,
+            PortError::InvalidInput(
+                "Native sync HTTP origin is not configured; call SyncInit or pass apiOrigin."
+                    .to_owned(),
+            ),
+        );
+        return;
+    };
+    let req_id = effect.request_id;
+    let url_fallback = request.url.clone();
+    let method_fallback = request.method;
+    let completion = HttpCompletionGuard {
+        shared: Arc::clone(shared),
+        wake: Arc::clone(wake),
+        events: events.clone(),
+        generation,
+        request_id: req_id,
+        method: request.method,
+        method_label,
+        url: Some(request.url.clone()),
+        cancel: Arc::new(AtomicBool::new(false)),
+        detached_revoke: true,
+    };
+    if let Err(err) = thread::Builder::new()
+        .name(format!("tearleads-http-logout-{req_id}"))
+        .spawn(move || {
+            let guard = completion;
+            let result = port.send_with_max_bytes(&request, max_bytes);
+            guard.complete(result);
+        })
+    {
+        enqueue_immediate_http_error(
+            shared,
+            wake,
+            events,
+            generation,
+            req_id,
+            method_fallback,
+            method_label,
+            url_fallback,
+            PortError::Network(format!("Failed to spawn logout HTTP thread: {err}")),
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn launch_http_worker_thread(
     active_counter: &Arc<std::sync::atomic::AtomicUsize>,
@@ -164,35 +347,28 @@ fn launch_http_worker_thread(
 ) {
     let url_fallback = request.url.clone();
     let method_fallback = request.method;
-    let worker_shared = Arc::clone(shared);
-    let worker_wake = Arc::clone(wake);
-    let worker_events = events.clone();
     let counter_guard = WorkerCounterGuard(Arc::clone(active_counter));
+    let completion = HttpCompletionGuard {
+        shared: Arc::clone(shared),
+        wake: Arc::clone(wake),
+        events: events.clone(),
+        generation,
+        request_id: req_id,
+        method: request.method,
+        method_label,
+        url: Some(request.url.clone()),
+        cancel,
+        detached_revoke: false,
+    };
     let spawn_res = thread::Builder::new()
         .name(format!("tearleads-http-{req_id}"))
         .spawn(move || {
+            // Declared before `counter` so `counter` drops first on unwind.
+            let guard = completion;
+            let counter = counter_guard;
             let result = http_port.send_with_max_bytes(&request, max_bytes);
-            drop(counter_guard);
-            if cancel.load(Ordering::Acquire) {
-                emit_cancelled_metric(&worker_events, req_id, method_label, request.url);
-                return;
-            }
-            if let Ok(mut guard) = worker_shared.lock() {
-                if guard.shutdown || guard.generation != generation {
-                    emit_cancelled_metric(&worker_events, req_id, method_label, request.url);
-                    return;
-                }
-                guard.completed_http.push_back(CompletedHttp {
-                    generation,
-                    request_id: req_id,
-                    method: request.method,
-                    method_label,
-                    url: request.url,
-                    cancel,
-                    result,
-                });
-                worker_wake.notify_all();
-            }
+            drop(counter);
+            guard.complete(result);
         });
     if let Err(err) = spawn_res {
         if let Ok(mut guard) = shared.lock() {
@@ -260,186 +436,4 @@ fn enqueue_immediate_http_error(
         result: Err(err),
     });
     wake.notify_all();
-}
-
-fn release_in_flight_http(
-    shared: &Arc<Mutex<DriverShared>>,
-    request_id: u64,
-    cancel: &Arc<AtomicBool>,
-) {
-    if let Ok(mut g) = shared.lock()
-        && let Some(slot) = g.in_flight_http.get(&request_id)
-        && Arc::ptr_eq(slot, cancel)
-    {
-        g.in_flight_http.remove(&request_id);
-    }
-}
-
-pub(crate) fn handle_completed_http(
-    entry: &Arc<NativeEngineEntry>,
-    state: &mut DriverLoopState,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    completed: CompletedHttp,
-) {
-    let CompletedHttp {
-        generation,
-        request_id,
-        method,
-        method_label,
-        url,
-        cancel,
-        result,
-    } = completed;
-    let still_current = shared
-        .lock()
-        .is_ok_and(|g| !g.shutdown && g.generation == generation);
-    if cancel.load(Ordering::Acquire) || !still_current {
-        release_in_flight_http(shared, request_id, &cancel);
-        emit_cancelled_metric(events, request_id, method_label, url);
-        return;
-    }
-    match result {
-        Ok(resp) => deliver_http_ok(
-            entry,
-            state,
-            shared,
-            wake,
-            events,
-            generation,
-            request_id,
-            method,
-            method_label,
-            &url,
-            &cancel,
-            resp,
-        ),
-        Err(err) => deliver_http_err(
-            entry,
-            state,
-            shared,
-            wake,
-            events,
-            generation,
-            request_id,
-            method_label,
-            url,
-            &cancel,
-            &err,
-        ),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn deliver_http_ok(
-    entry: &Arc<NativeEngineEntry>,
-    state: &mut DriverLoopState,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    generation: u64,
-    request_id: u64,
-    method: HttpMethod,
-    method_label: &'static str,
-    url: &str,
-    cancel: &Arc<AtomicBool>,
-    resp: HttpResponse,
-) {
-    let status_code = resp.status;
-    let server_timing = extract_server_timing(&resp.headers);
-    let outcome = if (200..400).contains(&status_code) {
-        HttpMetricOutcome::Succeeded
-    } else {
-        HttpMetricOutcome::Failed
-    };
-    let payment_orgs = organizations_refused_for_payment(method, url, status_code, &resp.body);
-    let deliver_req = pb::SyncDeliverHttpResponseRequest {
-        request_id,
-        status: u32::from(status_code),
-        headers: resp
-            .headers
-            .into_iter()
-            .map(|h| pb::SyncHttpHeader {
-                name: h.name,
-                value: h.value,
-            })
-            .collect(),
-        body: resp.body,
-    };
-    let delivered = dispatch_engine_callback_checked(
-        entry,
-        shared,
-        events,
-        generation,
-        Some(cancel.as_ref()),
-        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
-        &deliver_req,
-    );
-    release_in_flight_http(shared, request_id, cancel);
-    let Some(status) = delivered else {
-        emit_cancelled_metric(events, request_id, method_label, url.to_owned());
-        return;
-    };
-    events.push(NativePushEvent::HttpMetricFinish {
-        request_id,
-        method: method_label.to_owned(),
-        url: url.to_owned(),
-        outcome,
-        status: Some(status_code),
-        server_timing,
-    });
-    if is_generation_current(shared, generation) {
-        for org_id in payment_orgs {
-            events.push(NativePushEvent::PaymentRequired {
-                organization_id: org_id,
-            });
-        }
-    }
-    apply_callback_status(entry, state, shared, wake, events, generation, &status);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn deliver_http_err(
-    entry: &Arc<NativeEngineEntry>,
-    state: &mut DriverLoopState,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    generation: u64,
-    request_id: u64,
-    method_label: &'static str,
-    url: String,
-    cancel: &Arc<AtomicBool>,
-    err: &PortError,
-) {
-    let response_rejected = matches!(err, PortError::Io(_) | PortError::InvalidInput(_));
-    let deliver_req = pb::SyncDeliverHttpErrorRequest {
-        request_id,
-        message: err.to_string(),
-        response_rejected,
-    };
-    let delivered = dispatch_engine_callback_checked(
-        entry,
-        shared,
-        events,
-        generation,
-        Some(cancel.as_ref()),
-        "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpError",
-        &deliver_req,
-    );
-    release_in_flight_http(shared, request_id, cancel);
-    let Some(status) = delivered else {
-        emit_cancelled_metric(events, request_id, method_label, url);
-        return;
-    };
-    events.push(NativePushEvent::HttpMetricFinish {
-        request_id,
-        method: method_label.to_owned(),
-        url,
-        outcome: HttpMetricOutcome::Failed,
-        status: None,
-        server_timing: None,
-    });
-    apply_callback_status(entry, state, shared, wake, events, generation, &status);
 }

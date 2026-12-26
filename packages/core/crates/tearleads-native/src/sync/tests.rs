@@ -316,14 +316,11 @@ fn cold_start_background_sync_settles_and_clears_session_on_exit() {
     assert_eq!(res["outcome"], "settled");
     assert!(res["httpRequestsCompleted"].as_u64().unwrap() >= 1);
 
-    let after: pb::GetSyncStatusResponse = call_proto(
+    assert!(super::lifecycle_tests::call_raw_rpc_err(
         handle,
         "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
         &pb::GetSyncStatusRequest {},
-    );
-    let st = after.status.unwrap();
-    assert_eq!(st.lifecycle, i32::from(pb::SyncLifecycle::LoggedOut));
-    assert!(!st.authenticated);
+    ));
 
     assert_eq!(unsafe { tearleads_native_engine_close(handle) }, 0);
     stop.store(true, Ordering::Release);
