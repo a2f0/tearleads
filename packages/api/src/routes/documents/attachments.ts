@@ -13,7 +13,6 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import {
-  GetBlobError,
   getRecoverableDocumentAttachmentBytes,
   getRecoverableDocumentAttachmentDownload,
 } from "../../services/blobs/getBlob";
@@ -25,7 +24,7 @@ import {
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
-import { buildBlobBytesHeaders } from "../blobs/getBlob";
+import { buildBlobBytesHeaders, respondToGetBlobError } from "../blobs/getBlob";
 import { respondToStatusError } from "../errorResponse";
 
 interface DocumentAttachmentsRouteDeps {
@@ -96,7 +95,7 @@ function registerRecoverableAttachmentRoutes(
           }),
         );
       } catch (error) {
-        return respondToStatusError(c, error, GetBlobError);
+        return respondToGetBlobError(c, error);
       }
     },
   );
@@ -118,7 +117,7 @@ function registerRecoverableAttachmentRoutes(
           headers: buildBlobBytesHeaders(blob),
         });
       } catch (error) {
-        return respondToStatusError(c, error, GetBlobError);
+        return respondToGetBlobError(c, error);
       }
     },
   );

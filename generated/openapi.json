@@ -443,6 +443,24 @@
         "additionalProperties": {},
         "description": "One active attachment binding with everything a reader needs to verify and decrypt its blob."
       },
+      "BlobBytesConflictErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "blob_bytes_missing",
+            "description": "`blob_bytes_missing` when the blob row exists in Postgres but its encrypted bytes are absent from object storage."
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": {},
+        "description": "A 409 conflict reading committed blob bytes."
+      },
       "BlobContentKeyBundleRequest": {
         "type": "object",
         "properties": {
@@ -19270,7 +19288,7 @@
       "get": {
         "operationId": "blobs.bytes.get",
         "summary": "Get committed blob bytes",
-        "description": "Streams a committed blob's encrypted bytes, with its byte length and SHA-256 digest in response headers so the client can verify them. Requires read access through at least one active attachment binding's document.",
+        "description": "Streams a committed blob's encrypted bytes, with its byte length and SHA-256 digest in response headers so the client can verify them. Requires read access through at least one active attachment binding's document; returns `409 blob_bytes_missing` when the committed blob row exists but its object bytes are missing from storage.",
         "tags": [
           "Blobs"
         ],
@@ -19373,7 +19391,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/BlobBytesConflictErrorResponse"
                 }
               }
             },
@@ -21281,7 +21299,7 @@
       "get": {
         "operationId": "documents.attachments.recoverable.bytes.get",
         "summary": "Get recoverable detached attachment bytes",
-        "description": "Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document.",
+        "description": "Streams a detached attachment blob's encrypted bytes for a document while the blob remains within the retention grace period, with its byte length and SHA-256 digest in response headers. Requires write access through a linked container path on the document; returns `409 blob_bytes_missing` when the blob row exists but its object bytes are missing from storage.",
         "tags": [
           "Documents"
         ],
@@ -21394,7 +21412,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/BlobBytesConflictErrorResponse"
                 }
               }
             },

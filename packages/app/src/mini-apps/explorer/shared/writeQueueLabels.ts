@@ -100,6 +100,8 @@ export const EXPLORER_WRITE_QUEUE_LABELS = {
     "An attachment upload was rejected by the server.",
   writeQueueRefusalBillingPaused:
     "Sync is paused until this organization's billing is active.",
+  writeQueueRefusalBlobBytesMissing:
+    "An attachment's encrypted bytes are missing from server storage.",
   writeQueueRefusalCarriedRekeyLimitReached:
     "This folder reached its limit for folders that contain shared folders. Cancel the move, or move this folder to the top level instead.",
   writeQueueRevertedCarriedRekeyLimitReached:

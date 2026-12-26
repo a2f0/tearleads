@@ -115,3 +115,29 @@ test("getBlobBytes reports not-found and forbidden cases", async () => {
   expect(forbidden.status).toBe(403);
   expect(forbidden.message).toBe("Forbidden");
 });
+
+test("getBlobBytes codes missing object-store bytes as 409 blob_bytes_missing", async () => {
+  const { blob, registration } = await createReadableCommittedBlobFixture({
+    encryptedBytes: "missing-service-blob-bytes",
+    slotId: "missing-service-slot",
+  });
+  const runtime = {
+    ...createServiceTestRuntime(),
+    blobObjectStore: {
+      ...createServiceTestRuntime().blobObjectStore,
+      getObjectStream: async () => null,
+    },
+  };
+
+  const missingBytes = await expectErrorInstance(
+    getBlobBytes(runtime, {
+      blobId: blob.id,
+      userId: registration.userId,
+    }),
+    GetBlobError,
+    "getBlobBytes",
+  );
+  expect(missingBytes.status).toBe(409);
+  expect(missingBytes.code).toBe("blob_bytes_missing");
+  expect(missingBytes.message).toBe("Blob bytes not found");
+});

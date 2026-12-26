@@ -115,6 +115,41 @@ test("GET /blobs/:blobId/bytes streams committed encrypted blob bytes", async ()
   expect(await blobResponse.text()).toBe(stagedBlobInput.encryptedBytes);
 });
 
+test("GET /blobs/:blobId/bytes returns 409 blob_bytes_missing when stored bytes are gone", async () => {
+  const createdDocument = await createAliceDocumentFixture();
+  const documentId = String(createdDocument.id ?? "");
+  const stagedBlobInput = await createStagedBlobInput("missing-object-bytes");
+  const storageKey = `organizations/${await getDefaultOrganizationId(alice.userId)}/blob-stages/${crypto.randomUUID()}`;
+
+  const [blob] = await db
+    .insert(blobs)
+    .values({
+      byteLength: stagedBlobInput.byteLength,
+      sha256: stagedBlobInput.sha256,
+      storageKey,
+    })
+    .returning({ id: blobs.id });
+  invariant(blob, "expected blob row");
+  await db.insert(attachmentBindings).values({
+    blobId: blob.id,
+    documentId,
+    slotId: "slot_missing_bytes",
+  });
+
+  const blobResponse = await routeApp.request(`/blobs/${blob.id}/bytes`, {
+    headers: {
+      Authorization: `Bearer ${alice.token}`,
+    },
+    method: "GET",
+  });
+
+  expect(blobResponse.status).toBe(409);
+  expect(await blobResponse.json()).toEqual({
+    code: "blob_bytes_missing",
+    error: "Blob bytes not found",
+  });
+});
+
 test("GET /blobs/:blobId/bytes rejects malformed blob ids", async () => {
   const blobResponse = await routeApp.request("/blobs/not-a-uuid/bytes", {
     headers: {

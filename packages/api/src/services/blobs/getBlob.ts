@@ -1,4 +1,8 @@
 import type { BlobDownloadResponse } from "@tearleads/validators/operation";
+import {
+  BLOB_BYTES_ERROR_CODES,
+  type BlobBytesErrorCode,
+} from "@tearleads/validators/response";
 import type { BlobObjectReadStream } from "../../adapters/blobObjectStore";
 import { resolveRecoverableDocumentBlobAccess } from "../../workflows/blobs/recoverableAttachmentAccess";
 import {
@@ -30,6 +34,7 @@ export class GetBlobError extends Error {
   constructor(
     message: string,
     readonly status: 403 | 404 | 409,
+    readonly code?: BlobBytesErrorCode | undefined,
   ) {
     super(message);
   }
@@ -88,7 +93,11 @@ async function loadBlobBytesForRow(
     row.storageKey,
   );
   if (encryptedBytes === null) {
-    throw new GetBlobError("Blob bytes not found", 409);
+    throw new GetBlobError(
+      "Blob bytes not found",
+      409,
+      BLOB_BYTES_ERROR_CODES.blobBytesMissing,
+    );
   }
 
   return {

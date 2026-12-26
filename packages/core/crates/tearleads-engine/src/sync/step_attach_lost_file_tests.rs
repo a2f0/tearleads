@@ -5,6 +5,10 @@
 
 use serde_json::json;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_client::repos::documents::{
+    BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE,
+    get_document, set_document_sync_failure,
+};
 
 use crate::blobs::BlobStorePort;
 
@@ -145,6 +149,148 @@ fn a_lost_file_is_asked_for_again_after_a_server_failure() {
     assert!(result.unwrap_err().is_transient_failure());
 
     assert_eq!(world.download_pass("a", &served).len(), 3);
+    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
+    assert_eq!(
+        world
+            .blobs
+            .read_blob(&rows[0].storage_key)
+            .unwrap()
+            .as_deref(),
+        Some(SHARED)
+    );
+}
+
+#[test]
+fn missing_blob_bytes_skips_broken_slot_hydrates_sibling_and_clears_on_replacement() {
+    let mut world = World::new(0x3b);
+    world.note_slots("a", &[("slot-lost", SHARED), ("slot-ok", NEWER)]);
+
+    let (lost_sum, lost_desc, _) =
+        world.served_slot("a", "slot-lost", "bind-lost-1", SHARED_BLOB, SHARED);
+    let (ok_sum, ok_desc, ok_bytes) =
+        world.served_slot("a", "slot-ok", "bind-ok-1", NEWER_BLOB, NEWER);
+    let listing = sec_json_resp(200, &json!([lost_sum, ok_sum]));
+    let missing_409 = sec_json_resp(
+        409,
+        &json!({ "code": "blob_bytes_missing", "error": "Blob bytes not found" }),
+    );
+    let asked = world.download_pass(
+        "a",
+        &[listing.clone(), lost_desc, missing_409, ok_desc, ok_bytes],
+    );
+    assert_eq!(asked.len(), 5, "{asked:?}");
+
+    // Healthy sibling hydrated despite the 409 blob_bytes_missing on slot-lost.
+    let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].slot_id, "slot-ok");
+    assert_eq!(
+        world
+            .blobs
+            .read_blob(&rows[0].storage_key)
+            .unwrap()
+            .as_deref(),
+        Some(NEWER)
+    );
+    let doc = get_document(&mut world.db, "note", "loc-a")
+        .unwrap()
+        .unwrap();
+    assert!(doc.sync_failure.is_blob_bytes_missing());
+
+    // A repeat pass skips the rejected binding without clearing the refusal.
+    assert_eq!(
+        world.download_pass("a", &[listing]),
+        ["/documents/doc-a/attachments"]
+    );
+    let still_missing = get_document(&mut world.db, "note", "loc-a")
+        .unwrap()
+        .unwrap();
+    assert!(still_missing.sync_failure.is_blob_bytes_missing());
+
+    // Once a holder re-binds slot-lost under a fresh binding_id, it hydrates and clears the failure.
+    let repaired_blob = "44444444-4444-4444-8444-4444444444cc";
+    let (rep_sum, rep_desc, rep_bytes) =
+        world.served_slot("a", "slot-lost", "bind-lost-2", repaired_blob, SHARED);
+    let repaired_listing = sec_json_resp(200, &json!([rep_sum, ok_sum]));
+    let asked_repaired = world.download_pass("a", &[repaired_listing, rep_desc, rep_bytes]);
+    assert_eq!(asked_repaired.len(), 3, "{asked_repaired:?}");
+    let cleared = get_document(&mut world.db, "note", "loc-a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(cleared.sync_failure, DocumentSyncFailure::None);
+}
+
+#[test]
+fn missing_blob_bytes_does_not_overwrite_write_access_denied() {
+    let mut world = World::new(0x3c);
+    world.note("a", SHARED);
+    let denied = DocumentSyncFailure::Failed {
+        code: Some(WRITE_ACCESS_DENIED_REFUSAL_CODE.to_owned()),
+        message: "revoked".to_owned(),
+        attempted_at: "2026-01-01T00:00:00Z".to_owned(),
+    };
+    let _ = set_document_sync_failure(
+        &mut world.db,
+        "note",
+        "loc-a",
+        &denied,
+        "2026-01-01T00:00:00Z",
+    )
+    .unwrap();
+    let mut served = world.served("a", SHARED_BLOB, SHARED);
+    served[2] = sec_json_resp(
+        409,
+        &json!({ "code": BLOB_BYTES_MISSING_REFUSAL_CODE, "error": "Blob bytes not found" }),
+    );
+    world.download_pass("a", &served);
+    let doc = get_document(&mut world.db, "note", "loc-a")
+        .unwrap()
+        .unwrap();
+    assert!(doc.sync_failure.is_write_access_denied());
+}
+
+#[test]
+fn missing_blob_bytes_is_not_retried_by_retry_lost_files_and_heals_on_new_session() {
+    let mut world = World::new(0x3d);
+    world.note("a", SHARED);
+    let served = world.served("a", SHARED_BLOB, SHARED);
+    let mut missing = served.clone();
+    missing[2] = sec_json_resp(
+        409,
+        &json!({ "code": BLOB_BYTES_MISSING_REFUSAL_CODE, "error": "Blob bytes not found" }),
+    );
+    assert_eq!(world.download_pass("a", &missing).len(), 3);
+    assert!(
+        get_document(&mut world.db, "note", "loc-a")
+            .unwrap()
+            .unwrap()
+            .sync_failure
+            .is_blob_bytes_missing()
+    );
+
+    // Page-triggered attachment sync calls `retry_lost_files`; it must not
+    // cause a 409 retry storm against the missing binding.
+    world.exec.retry_lost_files("loc-a");
+    assert_eq!(
+        world.download_pass("a", &served[..1]),
+        ["/documents/doc-a/attachments"]
+    );
+    assert!(
+        get_document(&mut world.db, "note", "loc-a")
+            .unwrap()
+            .unwrap()
+            .sync_failure
+            .is_blob_bytes_missing()
+    );
+
+    // A fresh session (e.g. after an operator restores the object store
+    // in-place) retries once and clears `blob_bytes_missing`.
+    world.exec.rejected_served_bindings_mut().clear();
+    assert_eq!(world.download_pass("a", &served).len(), 3);
+    let healed = get_document(&mut world.db, "note", "loc-a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(healed.sync_failure, DocumentSyncFailure::None);
     let rows = list_attachment_blob_projections(&mut world.db, "loc-a").unwrap();
     assert_eq!(
         world

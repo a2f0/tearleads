@@ -186,7 +186,7 @@ impl WasmSyncRuntime {
                       AND s.local_id = ?2
                       AND s.document_id = ?3
                       AND d.document_id = ?3
-                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied')
+                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied', 'blob_bytes_missing')
                       AND NOT EXISTS (
                         SELECT 1 FROM "document_attachment_blob_projection" p
                         WHERE p.local_id = s.local_id
@@ -230,7 +230,7 @@ impl WasmSyncRuntime {
                     WHERE s.app_kind = ?1
                       AND s.document_id <> ''
                       AND d.document_id = s.document_id
-                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied')
+                      AND COALESCE(d.sync_failure_code, '') IN ('', 'write_access_denied', 'blob_bytes_missing')
                       AND NOT EXISTS (
                         SELECT 1 FROM "document_attachment_blob_projection" p
                         WHERE p.local_id = s.local_id

@@ -34,6 +34,12 @@ export {
   UploadMultipartBlobPartResponseSchema,
 } from "../blob";
 export {
+  BLOB_BYTES_ERROR_CODES,
+  type BlobBytesConflictErrorResponse,
+  BlobBytesConflictErrorResponseSchema,
+  type BlobBytesErrorCode,
+} from "../blobBytesError";
+export {
   BLOB_MUTATION_ERROR_CODES,
   type BlobMutationErrorCode,
   type BlobMutationFailureResponse,

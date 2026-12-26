@@ -28,9 +28,9 @@ afterEach(async () => {
 // Gap (#3625): attachment bytes live in the blob store, apart from the rows
 // that bind them. When the store loses them, every device that downloaded an
 // attachment keeps its copy, but none sends it again: a fresh install is
-// refused with `409 Blob bytes not found` and never shows the attachment,
-// while the document's text keeps syncing.
-test("gap (#3625): lost attachment bytes stay lost though devices still hold them", async () => {
+// refused with `409 blob_bytes_missing` and records that refusal on the
+// document without starving healthy sibling attachments or text sync.
+test("gap (#3625): lost attachment bytes return 409 blob_bytes_missing while text and new attachments still sync", async () => {
   world = await World.create();
   const { alice, bob, document, aliceDevice, bobDevice } =
     await sharedFolder(world);
@@ -56,28 +56,56 @@ test("gap (#3625): lost attachment bytes stay lost though devices still hold the
   expect(await readText(bobDevice, world.documentRef(document))).toBe(
     "seed\nafter blob loss\n",
   );
+  // Upload a healthy sibling attachment after the outage to verify missing
+  // bytes on `notes.txt` do not starve hydration of healthy siblings.
+  await attachAndBind(
+    aliceDevice,
+    store,
+    document.documentId,
+    "healthy.txt",
+    "healthy sibling bytes",
+  );
   await aliceDevice.idle();
   await bobDevice.idle();
   expect(
     await readAttachmentText(bobDevice, world, document, "notes.txt"),
   ).toBe("attachment bytes");
+
   const fresh = await world.newDevice(bob);
+  expect(await readAttachmentText(fresh, world, document, "healthy.txt")).toBe(
+    "healthy sibling bytes",
+  );
   await expect(
     readAttachmentText(fresh, world, document, "notes.txt", 3_000),
   ).rejects.toThrow("attachment notes.txt to hydrate");
-  expect(
-    fresh.transport.history.some(
-      ({ path, status, responseBody }) =>
+  const missingBytesRequests = () =>
+    fresh.transport.history.filter(
+      ({ errorCode, path, status }) =>
         path.startsWith("/blobs/") &&
         path.endsWith("/bytes") &&
         status === 409 &&
-        JSON.stringify(responseBody ?? null).includes("Blob bytes not found"),
-    ),
-  ).toBe(true);
+        errorCode === "blob_bytes_missing",
+    );
+  expect(missingBytesRequests().length).toBe(1);
+
+  const freshLocalId = await fresh.sdk.documents.findLocalIdByDocumentId(
+    document.documentId,
+  );
+  expect(freshLocalId).not.toBeNull();
+  const freshQueries = fresh.sdk.containerContents.documentQueries();
+  const syncStateBeforeEdit = await freshQueries.loadDocumentSyncState(
+    freshLocalId ?? "",
+  );
+  expect(syncStateBeforeEdit?.refusalCode).toBe("blob_bytes_missing");
 
   await world.editDocument(alice, document, "seed\nafter blob loss\nmore\n");
   expect(await readText(fresh, world.documentRef(document))).toBe(
     "seed\nafter blob loss\nmore\n",
   );
+  const syncStateAfterEdit = await freshQueries.loadDocumentSyncState(
+    freshLocalId ?? "",
+  );
+  expect(syncStateAfterEdit?.refusalCode).toBe("blob_bytes_missing");
+  expect(missingBytesRequests().length).toBe(1);
   expectNoSecurityIncidents(world);
 }, 120_000);

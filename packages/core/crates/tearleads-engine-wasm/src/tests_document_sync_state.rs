@@ -389,3 +389,42 @@ fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestR
     assert!(null_local.refused_move.is_some());
     Ok(())
 }
+
+#[test]
+fn load_document_sync_state_surfaces_blob_bytes_missing_with_empty_write_queue() -> TestRes<()> {
+    let (mut h, _folder) = seed_folder_and_note("note-1")?;
+    clear_queued_updates(&h, "note-1")?;
+    let ts = Some("2026-04-08T01:02:03.000Z");
+    set_doc_sync_fields(
+        &h,
+        Some("blob_bytes_missing"),
+        Some("HTTP 409 (blob_bytes_missing): Blob bytes not found"),
+        ts,
+    )?;
+
+    let missing = doc_state(&mut h, "note-1")?;
+    assert_eq!(
+        summary(&missing),
+        (
+            DocumentSyncStatus::Blocked,
+            Some("blob_bytes_missing"),
+            Some("HTTP 409 (blob_bytes_missing): Blob bytes not found"),
+            ts,
+        )
+    );
+    assert_eq!(missing.category.as_deref(), Some("sync-problem"));
+
+    // A refused document move takes precedence over blob_bytes_missing.
+    insert_move_intent(&h, "mv-1", Some("note-1"), "move_access_denied", None, None)?;
+    let move_leads = doc_state(&mut h, "note-1")?;
+    assert_eq!(
+        summary(&move_leads),
+        (
+            DocumentSyncStatus::Blocked,
+            Some("move_access_denied"),
+            Some(MOVE_ERROR),
+            None,
+        )
+    );
+    Ok(())
+}

@@ -41,7 +41,7 @@ impl SyncAttentionCategory {
     }
 }
 
-/// Closed 29-code sync refusal taxonomy shared across SDK, persistence, and UI.
+/// Closed 30-code sync refusal taxonomy shared across SDK, persistence, and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncRefusalCode {
     /// Waiting for parent container listing.
@@ -100,6 +100,8 @@ pub enum SyncRefusalCode {
     FolderPlaceChanged,
     /// Attachment upload failed.
     AttachmentUploadFailed,
+    /// Committed attachment blob's encrypted bytes are missing from object storage.
+    BlobBytesMissing,
     /// Uncoded HTTP 404 from remote server.
     RemoteNotFoundUncoded,
     /// Generic server rejection fallback.
@@ -139,6 +141,7 @@ impl SyncRefusalCode {
             "folder_role_refuted" => Some(Self::FolderRoleRefuted),
             "folder_place_changed" => Some(Self::FolderPlaceChanged),
             "attachment_upload_failed" => Some(Self::AttachmentUploadFailed),
+            "blob_bytes_missing" => Some(Self::BlobBytesMissing),
             "remote_not_found_uncoded" => Some(Self::RemoteNotFoundUncoded),
             "server_rejected" => Some(Self::ServerRejected),
             _ => None,
@@ -177,6 +180,7 @@ impl SyncRefusalCode {
             Self::FolderRoleRefuted => "folder_role_refuted",
             Self::FolderPlaceChanged => "folder_place_changed",
             Self::AttachmentUploadFailed => "attachment_upload_failed",
+            Self::BlobBytesMissing => "blob_bytes_missing",
             Self::RemoteNotFoundUncoded => "remote_not_found_uncoded",
             Self::ServerRejected => "server_rejected",
         }
@@ -214,6 +218,7 @@ impl SyncRefusalCode {
             | Self::FolderRoleRefuted
             | Self::FolderPlaceChanged
             | Self::AttachmentUploadFailed
+            | Self::BlobBytesMissing
             | Self::RemoteNotFoundUncoded
             | Self::ServerRejected => SyncAttentionCategory::SyncProblem,
         }
@@ -282,6 +287,7 @@ pub fn classify_sync_submit_refusal(
         Some("document_missing_local_container") => {
             return SyncRefusalCode::MissingLocalContainer;
         }
+        Some("blob_bytes_missing") => return SyncRefusalCode::BlobBytesMissing,
         _ => {}
     }
     if status == Some(404) {
@@ -374,6 +380,20 @@ mod tests {
                 Some(SyncRefusalCode::FolderPlaceChanged),
                 "folder_place_changed",
                 SyncAttentionCategory::SyncProblem,
+            )
+        );
+        assert_eq!(
+            (
+                SyncRefusalCode::parse("blob_bytes_missing"),
+                SyncRefusalCode::BlobBytesMissing.as_str(),
+                SyncRefusalCode::BlobBytesMissing.category(),
+                classify_sync_submit_refusal(Some(409), Some("blob_bytes_missing"), ""),
+            ),
+            (
+                Some(SyncRefusalCode::BlobBytesMissing),
+                "blob_bytes_missing",
+                SyncAttentionCategory::SyncProblem,
+                SyncRefusalCode::BlobBytesMissing,
             )
         );
         assert_eq!(

@@ -7,12 +7,10 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::crdt::document_shape::list_document_attachments;
-
 use super::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, DocumentAttachmentSlotIntent, HeldSlots,
-    holds_every_attachment, list_held_slots, parse_document_attachments_list,
-    parse_download_descriptor, rejected_binding_key, slots_to_hydrate,
+    list_held_slots, parse_document_attachments_list, parse_download_descriptor,
+    rejected_binding_key, slots_to_hydrate,
 };
 use super::executor::projection_org_id;
 use super::executor_authz::build_attachment_document_authorization;
@@ -21,14 +19,17 @@ use super::executor_peer_warmup::{PeerChainWarmupStep, warm_pinned_root_signers_
 use super::step_attach_hydrate_download::{
     BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, HydrateSlotTarget,
     HydratedAttachmentDownload, advance_blob_download, persist_hydrated_attachment_slot,
-    start_blob_download,
+    start_blob_download, verify_attachment_binding_and_request_download,
+};
+use super::step_attach_hydrate_missing::{
+    MissingHydrateSlots, is_blob_bytes_missing_error, load_missing_hydrate_slots,
+    reconcile_missing_blob_failure, reject_missing_blob_binding,
 };
 use super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     decode_step_raw_response, require_incoming_response,
 };
 use super::step_key_logs::HydrateContainerKeksStep;
-use super::tail_settlement::reconstruct_document_from_storage;
 use super::{SyncError, validate_path_segment};
 
 struct HydrateWorkState {
@@ -79,6 +80,8 @@ pub(super) struct HydrateAttachmentsStep {
     completed_downloads: Vec<HydratedAttachmentDownload>,
     /// Set while a lost file is fetched again: the key that stops a repeat.
     fetching_lost: Option<String>,
+    /// Diagnostic message from a `409 blob_bytes_missing` refusal during this pass.
+    missing_blob_bytes_message: Option<String>,
     phase: HydratePhase,
 }
 
@@ -107,6 +110,7 @@ impl HydrateAttachmentsStep {
             slot_names: StringMap::new(),
             completed_downloads: Vec::new(),
             fetching_lost: None,
+            missing_blob_bytes_message: None,
             phase: HydratePhase::Init,
         }
     }
@@ -193,8 +197,7 @@ impl HydrateAttachmentsStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     SyncStepProgress::Done(()) => {
-                        let req =
-                            self.verify_and_request_download(deps, &state, &slot, &binding)?;
+                        let req = self.request_download(deps, &state, &slot, &binding)?;
                         self.phase = HydratePhase::AwaitDownloadDescriptor {
                             state,
                             slot,
@@ -272,6 +275,20 @@ impl HydrateAttachmentsStep {
                 };
                 return Ok(Some(req));
             }
+            Err(err) if is_blob_bytes_missing_error(&err) => {
+                // Skip missing-bytes slot so healthy sibling attachments still
+                // hydrate; a replacement binding carries a new `binding_id`.
+                reject_missing_blob_binding(
+                    deps,
+                    &slot,
+                    &binding,
+                    &mut self.missing_blob_bytes_message,
+                    &err,
+                );
+                self.remember_lost_file(deps);
+                self.phase = HydratePhase::DriveSlots(state);
+                return Ok(None);
+            }
             Err(err) => return Err(err),
         };
         match advance_blob_download(deps, self.limits, &slot, &binding, &desc, mode, resp)? {
@@ -332,6 +349,8 @@ impl HydrateAttachmentsStep {
         warmed_users: &StringSet,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let Some((slot, binding)) = state.pending_slots.pop_front() else {
+            let msg = self.missing_blob_bytes_message.as_deref();
+            reconcile_missing_blob_failure(deps, &self.local_id, msg, &state.slots)?;
             return Ok(Some(SyncStepProgress::Done(())));
         };
         self.fetching_lost = state.held.lost.get(&slot.slot_id).cloned();
@@ -353,7 +372,7 @@ impl HydrateAttachmentsStep {
             };
             return Ok(None);
         }
-        let req = self.verify_and_request_download(deps, &state, &slot, &binding)?;
+        let req = self.request_download(deps, &state, &slot, &binding)?;
         self.phase = HydratePhase::AwaitDownloadDescriptor {
             state,
             slot,
@@ -366,42 +385,12 @@ impl HydrateAttachmentsStep {
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<bool, SyncError> {
-        let app_kind = deps.exec.default_app_kind().to_owned();
-        let doc_peer_id =
-            deps.exec
-                .peer_id_for_document(deps.storage, &app_kind, &self.local_id)?;
-        let recon = reconstruct_document_from_storage(
-            deps.storage,
-            &app_kind,
-            &self.local_id,
-            doc_peer_id,
-        )?;
-        let doc_attachments = list_document_attachments(&recon.doc);
-        if doc_attachments.is_empty() {
+        let Some(MissingHydrateSlots { slot_names, slots }) =
+            load_missing_hydrate_slots(deps, &self.local_id)?
+        else {
             return Ok(false);
-        }
-        if holds_every_attachment(
-            deps.storage,
-            deps.blob_store.as_deref_mut(),
-            &self.local_id,
-            &doc_attachments,
-        )? {
-            return Ok(false);
-        }
-        self.slot_names = StringMap::from_pairs(
-            doc_attachments
-                .iter()
-                .map(|a| (a.slot_id.clone(), a.name.clone())),
-        );
-        let slots = doc_attachments
-            .into_iter()
-            .map(|a| DocumentAttachmentSlotIntent {
-                slot_id: a.slot_id,
-                mime_type: a.mime_type,
-                content_sha256: a.content_sha256,
-                max_encrypted_bytes: None,
-            })
-            .collect();
+        };
+        self.slot_names = slot_names;
         self.phase = HydratePhase::HydrateHistoryKeks {
             slots,
             sub: Box::new(HydrateContainerKeksStep::new(
@@ -478,15 +467,14 @@ impl HydrateAttachmentsStep {
         Ok(Some(req))
     }
 
-    fn verify_and_request_download<P: StepPorts>(
+    fn request_download<P: StepPorts>(
         &self,
         deps: &StepRuntimeDeps<'_, P>,
         state: &HydrateWorkState,
         slot: &DocumentAttachmentSlotIntent,
         binding: &BlobAttachmentSummaryWire,
     ) -> Result<HttpRequest, SyncError> {
-        use super::step_attach_hydrate_download::verify_attachment_binding_and_request_download as go;
-        go(
+        verify_attachment_binding_and_request_download(
             deps,
             &self.document_id,
             &self.doc_projection,
