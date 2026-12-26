@@ -14,7 +14,7 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::warm_missing_projection_device_signers;
+use tearleads_engine::sync::warm_missing_projection_device_signers_for_org;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 
 #[cfg(test)]
@@ -95,14 +95,18 @@ pub(crate) fn merge_group_policies(
     merged
 }
 
-/// Those of the people in `executor` whom this device has not followed further since.
+/// Those of the people in `executor` for `organization_id` whom this device has
+/// not followed further since.
 pub(crate) fn current_user_targets(
     storage: &mut impl StoragePort,
     executor: &DefaultSyncLaneExecutor,
+    organization_id: Option<&str>,
 ) -> Result<StringMap<UserEncryptionTarget>, SyncError> {
     let checkpoints = RecipientCheckpoints::load(storage)?;
-    let held = executor.user_targets().iter();
-    let current = held.filter(|(_, target)| checkpoints.check_target(target).is_ok());
+    let held = executor.user_targets_for_org(organization_id);
+    let current = held
+        .iter()
+        .filter(|(_, target)| checkpoints.check_target(target).is_ok());
     Ok(current.map(|(id, it)| (id.clone(), it.clone())).collect())
 }
 
@@ -174,30 +178,36 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
         ..
     } = ports;
     let author = spec.author.loaded()?;
+    let org_id = Some(author.organization_id.as_str());
     let mut keys = exec.caller_keys().clone();
     let stored = open_missing_group_keys(*storage, &author.organization_id, folder, &mut keys);
     let policies = merge_group_policies(exec.group_policies(), Some(&stored));
-    let mut signers = exec.signer_public_keys().clone();
+    let mut signers = exec.signers_for_org(org_id).into_owned();
     let mut warmed_chains = Vec::new();
-    warm_missing_projection_device_signers(
+    warm_missing_projection_device_signers_for_org(
         *storage,
         client,
+        org_id,
         &[folder],
         None,
         &mut signers,
-        &mut warmed_chains,
+        Some(&mut warmed_chains),
         now_iso,
     )?;
-    for (root_sig, synced) in &warmed_chains {
-        let _ = exec.register_synced_user_chain(root_sig, synced);
+    for (scope_org, root_sig, synced) in &warmed_chains {
+        let _ = match scope_org.as_deref() {
+            Some(org) => exec.register_org_synced_user_chain(org, root_sig, synced),
+            None => exec.register_synced_user_chain(root_sig, synced),
+        };
     }
-    let user_targets = current_user_targets(*storage, exec)?;
+    let user_targets = current_user_targets(*storage, exec, org_id)?;
+    let user_chain_histories = exec.chain_histories_for_org(org_id).into_owned();
     let mut known_keks = exec.known_container_keks().clone();
     let ctx = ContainerMutationContext {
         author,
         caller_keys: &keys,
         user_targets: &user_targets,
-        user_chain_histories: Some(exec.trusted_chain_histories()),
+        user_chain_histories: Some(&user_chain_histories),
         group_policies: &policies,
         unread_groups: None,
         signer_public_keys: &signers,

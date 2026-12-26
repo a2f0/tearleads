@@ -6,10 +6,11 @@
  *
  * Security & cross-tab invariant:
  * Only tables whose positive rows are cryptographically content-addressed or
- * immutable once committed (`trusted_user_identity_pins`,
- * `principal_history_entries`, `principal_history_nodes`,
- * `organization_founders`) are cached across statements. Mutable security
- * anchors (`principal_policy_checkpoints`, `access_manifest_checkpoints`,
+ * immutable once committed (`principal_history_entries`,
+ * `principal_history_nodes`, `organization_founders`) are cached across
+ * statements. Mutable security anchors (`trusted_user_identity_pins` whose
+ * `observed` rows can be superseded or evicted, `organization_observed_identity_pins`,
+ * `principal_policy_checkpoints`, `access_manifest_checkpoints`,
  * `document_discovery_sequence`) and mutable recovery tables are NOT cached so
  * multi-tab / multi-connection writers can never leave stale pins or fences.
  */
@@ -24,14 +25,12 @@ import {
 } from "./sqlStatementScan";
 
 export type CachedSqlTable =
-  | "trusted_user_identity_pins"
   | "principal_history_entries"
   | "principal_history_nodes"
   | "organization_founders"
   | "principal_history_prefixes";
 
 const TRACKED_TABLES: readonly CachedSqlTable[] = [
-  "trusted_user_identity_pins",
   "principal_history_entries",
   "principal_history_nodes",
   "organization_founders",

@@ -487,7 +487,7 @@ impl FetchVerifiedProjectionStep {
             projection,
             extras,
             &mut staged,
-            &held.signers(deps.exec.signer_public_keys()),
+            |org| held.effective_signers_for_org(deps.exec, org),
             &merged_groups,
         )?;
         let verified_extras =

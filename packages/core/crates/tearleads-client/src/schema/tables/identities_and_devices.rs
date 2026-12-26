@@ -249,7 +249,59 @@ const USER_DEVICE_ENROLLMENTS: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Organization-scoped pins for unverified (`observed`) user identity bundles.
+///
+/// When a device first observes a peer user through an organization's signed
+/// policy, folder share, or purge proof without holding an independently
+/// verified `link` or `self` pin in `trusted_user_identity_pins`, the observed
+/// keys are pinned strictly within `(identity_trust_domain, organization_id,
+/// user_id)`. A compromised administrator and server in one organization can
+/// therefore neither block collaboration with that user in other organizations
+/// nor prevent a later verified identity link from superseding the observed pin.
+///
+/// Indexes:
+/// - `(identityTrustDomain, organizationId, userId)` is the primary key.
+/// - `(identityTrustDomain, organizationId, signingKeyFingerprint)` prevents two
+///   users within the same organization from sharing one signing key.
+///
+/// Columns:
+/// - `identity_trust_domain`: API authority the pin belongs to: its canonical URL.
+/// - `organization_id`: Organization whose signed state vouched for this observed pin.
+/// - `user_id`: Id of the observed user.
+/// - `format_version`: Pin format version, always `1`.
+/// - `signing_suite`: Signing algorithm of the identity, always `ML-DSA-87`.
+/// - `signing_public_key`: The user's signing public key, base64.
+/// - `signing_key_fingerprint`: Hex SHA-256 of the signing public key's bytes.
+/// - `encapsulation_suite`: Key encapsulation algorithm of the identity, always `ML-KEM-1024`.
+/// - `encapsulation_public_key`: The user's encapsulation public key, base64.
+/// - `encapsulation_key_fingerprint`: Hex SHA-256 of the encapsulation public key's bytes.
+/// - `first_seen_at`: ISO-8601 time the identity was first accepted in this organization.
+const ORGANIZATION_OBSERVED_IDENTITY_PINS: TableDefinition = TableDefinition {
+    name: "organization_observed_identity_pins",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "organization_observed_identity_pins" (
+  "identity_trust_domain" TEXT NOT NULL,
+  "organization_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL,
+  "format_version" INTEGER NOT NULL,
+  "signing_suite" TEXT NOT NULL,
+  "signing_public_key" TEXT NOT NULL,
+  "signing_key_fingerprint" TEXT NOT NULL,
+  "encapsulation_suite" TEXT NOT NULL,
+  "encapsulation_public_key" TEXT NOT NULL,
+  "encapsulation_key_fingerprint" TEXT NOT NULL,
+  "first_seen_at" TEXT NOT NULL,
+  PRIMARY KEY ("identity_trust_domain", "organization_id", "user_id")
+)"#,
+    indexes: &[
+        r#"CREATE UNIQUE INDEX IF NOT EXISTS "organization_observed_identity_pins_domain_org_signing_fp_idx" ON "organization_observed_identity_pins" ("identity_trust_domain", "organization_id", "signing_key_fingerprint")"#,
+    ],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
+    ORGANIZATION_OBSERVED_IDENTITY_PINS,
     PENDING_PERSONAL_ORG_ROTATIONS,
     SECURITY_INCIDENTS,
     TRUSTED_USER_IDENTITY_PINS,

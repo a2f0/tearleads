@@ -3,7 +3,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
-use tearleads_core::canonical::StringSet;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
@@ -12,10 +11,11 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, get_effective_user_identity_pin as pin_of,
+    upsert_trusted_user_identity_pin,
 };
 use tearleads_client::schema::ensure_full_database_schema;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::admin_roster_vouching_fixtures::{
@@ -142,9 +142,9 @@ impl World {
     }
 
     pub(super) fn trusts(&mut self, person: &Person) -> bool {
-        let id = person.user.user_id;
-        let pin = get_trusted_user_identity_pin(&mut self.db, ORIGIN, id).unwrap();
-        pin.is_some()
+        pin_of(&mut self.db, ORIGIN, Some(ORG), person.user.user_id)
+            .unwrap()
+            .is_some()
     }
 
     pub(super) fn folder(&self, id: &str) -> Value {

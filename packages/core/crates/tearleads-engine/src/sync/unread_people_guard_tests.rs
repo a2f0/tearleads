@@ -371,9 +371,17 @@ fn batch_fetch_falls_back_when_stale_cached_extra_is_omitted() {
     assert_eq!(single_b_queries.get(), 1);
     assert!(
         here.lane
+            .signers_for_org(Some(&here.alice.author.organization_id))
+            .iter()
+            .any(|(k, _)| k.writer_user_id == dana.user_id),
+    );
+    assert!(
+        !here
+            .lane
             .signer_public_keys()
             .iter()
             .any(|(k, _)| k.writer_user_id == dana.user_id),
+        "org-observed signer must stay out of global signer_public_keys"
     );
 }
 

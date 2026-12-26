@@ -7,6 +7,7 @@ use tearleads_core::canonical::StringMap;
 
 use super::SyncError;
 use super::containers::container_roles::signed_metadata_document_id;
+use super::executor::{container_projection_org_id, projection_org_id};
 use super::executor_principals::StagedGroupPolicyWarmup;
 use super::executor_trust::{extract_container_projection_item, extract_document_projection_item};
 use super::group_owners::check_group_owners;
@@ -258,9 +259,7 @@ fn decode_container_metadata_result(
 ) -> Result<DecodedProjectionQuery, SyncError> {
     let mut ids = Vec::with_capacity(1 + extra_containers.len());
     ids.push(container_id.to_owned());
-    for (ecid, _) in extra_containers {
-        ids.push(ecid.clone());
-    }
+    ids.extend(extra_containers.iter().map(|(ecid, _)| ecid.clone()));
     let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
     let mut primary_meta = None;
     let mut extras = Vec::with_capacity(1 + extra_containers.len() * 2);
@@ -274,16 +273,11 @@ fn decode_container_metadata_result(
             DecodedContainerProjectionItem::Failure { .. } => {}
             DecodedContainerProjectionItem::Projection {
                 container_id: cid,
-                projection: mut container_proj,
+                projection: container_proj,
                 metadata_document,
                 metadata_document_failure,
             } => {
                 let is_primary = cid == container_id;
-                // Only a document has this field, and what reads the answer tells
-                // the two apart by it.
-                if let Some(fields) = container_proj.as_object_mut() {
-                    let _ = fields.remove("documentManifest");
-                }
                 let expected_did = if is_primary {
                     document_id
                 } else if let Some((_, edid)) =
@@ -398,8 +392,7 @@ fn with_own_groups<S: StoragePort + ?Sized>(
     Ok((kept, left_out))
 }
 
-/// Whether `projection`, which the server sent for `target` or along with it as an extra, is
-/// one of a document.
+/// Whether `projection` served for `target` (or as an extra) is a document.
 pub(super) fn is_served_document(
     target: &ProjectionTarget,
     is_extra: bool,
@@ -416,25 +409,21 @@ pub(super) fn is_served_document(
     }
 }
 
+pub(super) fn projection_org_id_for<'a>(
+    target: &ProjectionTarget,
+    is_extra: bool,
+    p: &'a Value,
+) -> Option<&'a str> {
+    if is_served_document(target, is_extra, p) {
+        projection_org_id(p)
+    } else {
+        container_projection_org_id(p)
+    }
+}
+
 pub(super) struct VerifiedServedBatch {
     pub(super) primary: Signatures,
     pub(super) extras: Vec<(String, Value, Signatures)>,
-}
-
-fn verify_served(
-    target: &ProjectionTarget,
-    is_extra: bool,
-    projection: &Value,
-    signers: &super::WriterKeyMap,
-    groups: &StringMap<GroupPrincipalPolicyRef>,
-) -> Result<Signatures, SyncError> {
-    if is_served_document(target, is_extra, projection) {
-        Signatures::of_document(projection, signers, groups)
-    } else if matches!(target, ProjectionTarget::DeletedContainer(_)) {
-        Signatures::of_deletion(projection, signers, groups)
-    } else {
-        Signatures::of_container(projection, signers, groups)
-    }
 }
 
 #[cfg(test)]
@@ -449,30 +438,40 @@ pub(super) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut merged = groups.clone();
     merged.extend(staged.policies.clone());
-    verify_and_filter_staged_batch_with_signatures(
-        storage, target, projection, extras, staged, signers, &merged,
-    )
-    .map(|batch| batch.extras.into_iter().map(|(id, p, _)| (id, p)).collect())
+    let f = |_: Option<&str>| std::borrow::Cow::Borrowed(signers);
+    let b = verify_and_filter_staged_batch_with_signatures(
+        storage, target, projection, extras, staged, f, &merged,
+    )?;
+    Ok(b.extras.into_iter().map(|(id, p, _)| (id, p)).collect())
 }
 
 #[inline(never)]
-pub(super) fn verify_and_filter_staged_batch_with_signatures<S: StoragePort + ?Sized>(
+pub(super) fn verify_and_filter_staged_batch_with_signatures<'a, S: StoragePort + ?Sized>(
     storage: &mut S,
     target: &ProjectionTarget,
     projection: &Value,
     extras: Vec<(String, Value)>,
     staged: &mut StagedGroupPolicyWarmup,
-    signers: &super::WriterKeyMap,
+    signers_for: impl Fn(Option<&str>) -> std::borrow::Cow<'a, super::WriterKeyMap>,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<VerifiedServedBatch, SyncError> {
     let mut verified_extras = Vec::new();
     check_group_owners(storage, staged, projection)?;
     let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
-    let mut hold = |projection: &Value| check_organization(storage, &staged.founders, projection);
-    let primary = verify_served(target, false, projection, signers, groups)?;
+    let verify = |extra, p: &Value| {
+        let signers = signers_for(projection_org_id_for(target, extra, p));
+        if is_served_document(target, extra, p) {
+            Signatures::of_document(p, &signers, groups)
+        } else if matches!(target, ProjectionTarget::DeletedContainer(_)) {
+            Signatures::of_deletion(p, &signers, groups)
+        } else {
+            Signatures::of_container(p, &signers, groups)
+        }
+    };
+    let mut hold = |p: &Value| check_organization(storage, &staged.founders, p);
+    let primary = verify(false, projection)?;
     for (eid, eproj) in extras {
-        let verified = verify_served(target, true, &eproj, signers, groups);
-        match verified.and_then(|sigs| hold(&eproj).map(|()| sigs)) {
+        match verify(true, &eproj).and_then(|sigs| hold(&eproj).map(|()| sigs)) {
             Ok(sigs) => verified_extras.push((eid, eproj, sigs)),
             Err(err @ (SyncError::Repo(_) | SyncError::Port(_))) => return Err(err),
             Err(_) => any_extra_rejected = true,
@@ -480,16 +479,18 @@ pub(super) fn verify_and_filter_staged_batch_with_signatures<S: StoragePort + ?S
     }
     hold(projection)?;
     if any_extra_rejected {
-        let accepted: Vec<&Value> = verified_extras.iter().map(|(_, p, _)| p).collect();
         let mut founder_orgs = Vec::new();
-        for kept in accepted.iter().copied().chain([projection]) {
+        for kept in verified_extras
+            .iter()
+            .map(|(_, p, _)| p)
+            .chain([projection])
+        {
             founder_orgs.extend(staged.founders.relied_on(storage, kept)?);
         }
-        let group_refs: Vec<(String, String)> = std::iter::once(&primary)
-            .chain(verified_extras.iter().map(|(_, _, sigs)| sigs))
-            .flat_map(Signatures::group_refs)
-            .map(|(org, pid)| (org.to_owned(), pid.to_owned()))
-            .collect();
+        let mut group_refs = Vec::new();
+        for sigs in std::iter::once(&primary).chain(verified_extras.iter().map(|(_, _, s)| s)) {
+            group_refs.extend(sigs.group_refs().map(|(o, p)| (o.to_owned(), p.to_owned())));
+        }
         retain_staged_for_group_refs(&group_refs, &founder_orgs, staged);
     }
     Ok(VerifiedServedBatch {

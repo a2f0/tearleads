@@ -11,6 +11,7 @@ use super::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
 use super::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, parse_document_sync_response,
 };
+use super::executor::projection_org_id;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_purge::build_current_frontier;
 use super::executor_peer_collect::collect_missing_update_signer_users;
@@ -116,20 +117,21 @@ impl DrainPullPagesStep {
                 self.document_id
             )));
         }
+        let org_id = projection_org_id(&self.doc_projection);
         let mut missing = collect_missing_update_signer_users(
             &page.response.updates,
             &page.response.content_key_bundles,
-            deps.exec.signer_public_keys(),
+            &deps.exec.signers_for_org(org_id),
         );
         if !missing.is_empty() {
-            warm_pinned_root_signers_from_storage(deps, &missing)?;
+            warm_pinned_root_signers_from_storage(deps, org_id, &missing)?;
             missing = collect_missing_update_signer_users(
                 &page.response.updates,
                 &page.response.content_key_bundles,
-                deps.exec.signer_public_keys(),
+                &deps.exec.signers_for_org(org_id),
             );
         }
-        let warmup = PeerChainWarmupStep::new(missing, warmed_users);
+        let warmup = PeerChainWarmupStep::new_in(org_id, missing, warmed_users);
         if !warmup.is_empty() {
             self.phase = PullPhase::WarmPagePeers { page, warmup };
             return Ok(None);

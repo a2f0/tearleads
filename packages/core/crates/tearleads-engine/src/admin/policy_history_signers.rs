@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -45,6 +45,7 @@ enum ActiveWarmup {
 /// Signer identities and device chains still to read before a page's signatures
 /// can be checked.
 pub(super) struct SignerWarmup {
+    organization_id: String,
     pub(super) page: VerifiedPageSlice,
     remaining: VecDeque<String>,
     needs_devices: StringSet,
@@ -56,6 +57,7 @@ impl SignerWarmup {
     pub(super) fn begin<S: StoragePort + ?Sized>(
         storage: &mut S,
         api_origin: &str,
+        organization_id: &str,
         prior_entries: &[(String, Value)],
         page: VerifiedPageSlice,
         signers: &mut Vec<PrincipalPolicySignerKey>,
@@ -63,10 +65,11 @@ impl SignerWarmup {
         warmed_users: &StringSet,
         external_authority: Option<&Value>,
     ) -> Self {
-        add_pinned_root_signers(storage, api_origin, &page.entries, signers);
+        add_pinned_root_signers(storage, api_origin, organization_id, &page.entries, signers);
         let remaining = collect_page_signer_candidates(
             storage,
             api_origin,
+            organization_id,
             prior_entries,
             &page.entries,
             signers,
@@ -76,6 +79,7 @@ impl SignerWarmup {
         );
         let needs_devices = device_signed_users(prior_entries, &page.entries);
         Self {
+            organization_id: organization_id.to_owned(),
             page,
             remaining,
             needs_devices,
@@ -94,7 +98,9 @@ impl SignerWarmup {
             let Some(user_id) = self.remaining.pop_front() else {
                 return Some(VerifiedReadProgress::Done(()));
             };
-            if let Some(target) = pinned_chain_target(storage, api_origin, &user_id) {
+            if let Some(target) =
+                pinned_chain_target(storage, api_origin, &self.organization_id, &user_id)
+            {
                 let _ = warmed_users.insert(user_id.clone());
                 self.active = Some(ActiveWarmup::PinnedChain {
                     user_id,
@@ -168,7 +174,13 @@ impl SignerWarmup {
                             continue;
                         }
                     };
-                    let person = UnstoredIdentity::served(api_origin, &user_id, &body, now_iso)?;
+                    let person = UnstoredIdentity::served_for_org(
+                        api_origin,
+                        Some(self.organization_id.clone()),
+                        &user_id,
+                        &body,
+                        now_iso,
+                    )?;
                     push_signer(signers, person.root_signer_key());
                     if self.needs_devices.contains(&user_id) {
                         let _ = warmed_users.insert(user_id.clone());
@@ -221,6 +233,7 @@ impl SignerWarmup {
 fn add_pinned_root_signers<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
+    organization_id: &str,
     entries: &[Value],
     signers: &mut Vec<PrincipalPolicySignerKey>,
 ) {
@@ -238,7 +251,7 @@ fn add_pinned_root_signers<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        if let Some(target) = pinned_chain_target(storage, api_origin, user_id)
+        if let Some(target) = pinned_chain_target(storage, api_origin, organization_id, user_id)
             && hex_lower(&sha256_bytes(&target.root_signing_public_key)) == fingerprint
         {
             signers.push(PrincipalPolicySignerKey {
@@ -277,6 +290,7 @@ fn device_signed_users(prior_entries: &[(String, Value)], entries: &[Value]) -> 
 fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
+    organization_id: &str,
     prior_entries: &[(String, Value)],
     entries: &[Value],
     signers: &[PrincipalPolicySignerKey],
@@ -289,7 +303,7 @@ fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
         if let Some(uid) = state.get("signerUserId").and_then(Value::as_str)
             && !anchored.contains(uid)
             && matches!(
-                get_trusted_user_identity_pin(storage, api_origin, uid),
+                get_effective_user_identity_pin(storage, api_origin, Some(organization_id), uid),
                 Ok(Some(_))
             )
         {
@@ -347,10 +361,13 @@ fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
 fn pinned_chain_target<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
+    organization_id: &str,
     user_id: &str,
 ) -> Option<DeviceChainTarget> {
-    let pin = get_trusted_user_identity_pin(storage, api_origin, user_id).ok()??;
+    let pin = get_effective_user_identity_pin(storage, api_origin, Some(organization_id), user_id)
+        .ok()??;
     Some(DeviceChainTarget {
+        organization_id: Some(organization_id.to_owned()),
         user_id: user_id.to_owned(),
         root_signing_public_key: decode_canonical_base64(&pin.signing_public_key)?,
         root_recovery_public_key: decode_canonical_base64(&pin.encapsulation_public_key)?,

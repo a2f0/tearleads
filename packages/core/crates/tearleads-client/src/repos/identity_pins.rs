@@ -4,7 +4,13 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 use tearleads_core::canonical::StringSet;
 
+use super::org_identity_pins::{clear_org_observed_pins_superseded_by, pin_keys_match};
 use super::{RepoError, exec_sql, req_text, run_in_savepoint};
+
+pub use super::org_identity_pins::{
+    VerifiedUserIdentity, get_bound_user_id_for_org_signing_key, get_effective_user_identity_pin,
+    get_org_observed_identity_pin, list_verified_user_identities, upsert_org_observed_identity_pin,
+};
 
 /// Monotonic provenance lattice for `trusted_user_identity_pins`
 /// (`Observed < Link < SelfPin`).
@@ -79,12 +85,7 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
 ) -> Result<Option<TrustedUserIdentityPin>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT identity_trust_domain, user_id, format_version,
-                  signing_suite, signing_public_key, signing_key_fingerprint,
-                  encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint,
-                  first_seen_at, provenance
-           FROM "trusted_user_identity_pins"
-           WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+        r#"SELECT identity_trust_domain, user_id, format_version, signing_suite, signing_public_key, signing_key_fingerprint, encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint, first_seen_at, provenance FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
         vec![
             SqlValue::Text(identity_trust_domain.to_owned()),
             SqlValue::Text(user_id.to_owned()),
@@ -93,8 +94,16 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    let table = "trusted_user_identity_pins";
     let provenance = req_provenance(row)?;
+    decode_identity_pin_row(row, "trusted_user_identity_pins", provenance).map(Some)
+}
+
+#[inline(never)]
+pub(super) fn decode_identity_pin_row(
+    row: &SqlRow,
+    table: &'static str,
+    provenance: IdentityPinProvenance,
+) -> Result<TrustedUserIdentityPin, RepoError> {
     let mut r = super::RowReader::new(row, table);
     let rec = TrustedUserIdentityPin {
         identity_trust_domain: r.req_text("identity_trust_domain"),
@@ -109,10 +118,10 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         first_seen_at: r.req_text("first_seen_at"),
         provenance,
     };
-    r.finish(rec).map(Some)
+    r.finish(rec)
 }
 
-fn req_provenance(row: &SqlRow) -> Result<IdentityPinProvenance, RepoError> {
+pub(super) fn req_provenance(row: &SqlRow) -> Result<IdentityPinProvenance, RepoError> {
     let (table, column) = ("trusted_user_identity_pins", "provenance");
     let raw = req_text(row, table, column)?;
     IdentityPinProvenance::parse(&raw).ok_or_else(|| RepoError::CorruptRow {
@@ -153,29 +162,100 @@ pub fn get_bound_user_id_for_signing_key<S: StoragePort + ?Sized>(
 ) -> Result<Option<String>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT user_id FROM "trusted_user_identity_pins"
-           WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2
-           ORDER BY first_seen_at ASC, user_id ASC
-           LIMIT 1"#,
+        r#"SELECT user_id FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2 ORDER BY first_seen_at ASC, user_id ASC LIMIT 1"#,
         vec![
             SqlValue::Text(identity_trust_domain.to_owned()),
             SqlValue::Text(signing_key_fingerprint.to_owned()),
         ],
     )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
+    res.rows
+        .first()
+        .map(|row| req_text(row, "trusted_user_identity_pins", "user_id"))
+        .transpose()
+}
+
+fn upgrade_matching_trusted_pin<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    existing: TrustedUserIdentityPin,
+    pin: &TrustedUserIdentityPin,
+) -> Result<TrustedUserIdentityPin, RepoError> {
+    let effective = if pin.provenance > existing.provenance {
+        let _ = exec_sql(
+            tx,
+            r#"UPDATE "trusted_user_identity_pins" SET provenance = ?3 WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+            vec![
+                SqlValue::Text(pin.identity_trust_domain.clone()),
+                SqlValue::Text(pin.user_id.clone()),
+                SqlValue::Text(pin.provenance.as_str().to_owned()),
+            ],
+        )?;
+        TrustedUserIdentityPin {
+            provenance: pin.provenance,
+            ..existing
+        }
+    } else {
+        existing
     };
-    Ok(Some(req_text(
-        row,
-        "trusted_user_identity_pins",
-        "user_id",
-    )?))
+    if effective.provenance >= IdentityPinProvenance::Link {
+        clear_org_observed_pins_superseded_by(
+            tx,
+            &pin.identity_trust_domain,
+            &pin.user_id,
+            &pin.signing_key_fingerprint,
+        )?;
+    }
+    Ok(effective)
+}
+
+fn ensure_or_evict_signing_key_holders<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    pin: &TrustedUserIdentityPin,
+) -> Result<(), RepoError> {
+    let holders = exec_sql(
+        tx,
+        r#"SELECT user_id, provenance FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2 AND user_id != ?3 ORDER BY first_seen_at ASC, user_id ASC"#,
+        vec![
+            SqlValue::Text(pin.identity_trust_domain.clone()),
+            SqlValue::Text(pin.signing_key_fingerprint.clone()),
+            SqlValue::Text(pin.user_id.clone()),
+        ],
+    )?;
+    let mut evict_observed = false;
+    for row in &holders.rows {
+        let bound_user_id = req_text(row, "trusted_user_identity_pins", "user_id")?;
+        if req_provenance(row)? == IdentityPinProvenance::Observed
+            && pin.provenance >= IdentityPinProvenance::Link
+        {
+            evict_observed = true;
+        } else {
+            return Err(RepoError::EquivocationDetected {
+                scope: format!(
+                    "trusted_identity:{}/{}",
+                    pin.identity_trust_domain, pin.user_id
+                ),
+                detail: format!("signing key fingerprint already bound to user {bound_user_id}"),
+            });
+        }
+    }
+    if evict_observed {
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2 AND user_id != ?3 AND provenance = 'observed'"#,
+            vec![
+                SqlValue::Text(pin.identity_trust_domain.clone()),
+                SqlValue::Text(pin.signing_key_fingerprint.clone()),
+                SqlValue::Text(pin.user_id.clone()),
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 /// Inserts a new `trusted_user_identity_pins` row or raises `provenance`
 /// monotonically (`observed -> link -> self`) while preserving `first_seen_at`
 /// and rejecting any change to suites, public keys, or fingerprints as
-/// [`RepoError::EquivocationDetected`].
+/// [`RepoError::EquivocationDetected`], except that a verified `link` or `self`
+/// pin may supersede an unverified global `observed` row.
 ///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`], [`RepoError::EquivocationDetected`], or
@@ -191,17 +271,18 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         )));
     }
     run_in_savepoint(storage, "upsert_identity_pin", |tx| {
+        let mut replaced_observed = false;
         if let Some(existing) =
             get_trusted_user_identity_pin(tx, &pin.identity_trust_domain, &pin.user_id)?
         {
-            if existing.format_version != pin.format_version
-                || existing.signing_suite != pin.signing_suite
-                || existing.signing_public_key != pin.signing_public_key
-                || existing.signing_key_fingerprint != pin.signing_key_fingerprint
-                || existing.encapsulation_suite != pin.encapsulation_suite
-                || existing.encapsulation_public_key != pin.encapsulation_public_key
-                || existing.encapsulation_key_fingerprint != pin.encapsulation_key_fingerprint
+            if pin_keys_match(&existing, pin) {
+                return upgrade_matching_trusted_pin(tx, existing, pin);
+            }
+            if existing.provenance == IdentityPinProvenance::Observed
+                && pin.provenance >= IdentityPinProvenance::Link
             {
+                replaced_observed = true;
+            } else {
                 return Err(RepoError::EquivocationDetected {
                     scope: format!(
                         "trusted_identity:{}/{}",
@@ -210,60 +291,31 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
                     detail: "identity pin keys or fingerprints conflict with stored pin".to_owned(),
                 });
             }
-            if pin.provenance > existing.provenance {
-                let _ = exec_sql(
-                    tx,
-                    r#"UPDATE "trusted_user_identity_pins"
-                       SET provenance = ?3
-                       WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-                    vec![
-                        SqlValue::Text(pin.identity_trust_domain.clone()),
-                        SqlValue::Text(pin.user_id.clone()),
-                        SqlValue::Text(pin.provenance.as_str().to_owned()),
-                    ],
-                )?;
-                let mut upgraded = existing;
-                upgraded.provenance = pin.provenance;
-                return Ok(upgraded);
-            }
-            return Ok(existing);
         }
-        if let Some(bound_user_id) = get_bound_user_id_for_signing_key(
-            tx,
-            &pin.identity_trust_domain,
-            &pin.signing_key_fingerprint,
-        )? && bound_user_id != pin.user_id
-        {
-            return Err(RepoError::EquivocationDetected {
-                scope: format!(
-                    "trusted_identity:{}/{}",
-                    pin.identity_trust_domain, pin.user_id
-                ),
-                detail: format!("signing key fingerprint already bound to user {bound_user_id}"),
-            });
+        ensure_or_evict_signing_key_holders(tx, pin)?;
+        if replaced_observed {
+            let _ = exec_sql(
+                tx,
+                r#"DELETE FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
+                vec![
+                    SqlValue::Text(pin.identity_trust_domain.clone()),
+                    SqlValue::Text(pin.user_id.clone()),
+                ],
+            )?;
         }
         let _ = exec_sql(
             tx,
-            r#"INSERT INTO "trusted_user_identity_pins"
-                 (identity_trust_domain, user_id, format_version,
-                  signing_suite, signing_public_key, signing_key_fingerprint,
-                  encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint,
-                  first_seen_at, provenance)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
-            vec![
-                SqlValue::Text(pin.identity_trust_domain.clone()),
-                SqlValue::Text(pin.user_id.clone()),
-                SqlValue::Integer(pin.format_version),
-                SqlValue::Text(pin.signing_suite.clone()),
-                SqlValue::Text(pin.signing_public_key.clone()),
-                SqlValue::Text(pin.signing_key_fingerprint.clone()),
-                SqlValue::Text(pin.encapsulation_suite.clone()),
-                SqlValue::Text(pin.encapsulation_public_key.clone()),
-                SqlValue::Text(pin.encapsulation_key_fingerprint.clone()),
-                SqlValue::Text(pin.first_seen_at.clone()),
-                SqlValue::Text(pin.provenance.as_str().to_owned()),
-            ],
+            r#"INSERT INTO "trusted_user_identity_pins" (identity_trust_domain, user_id, format_version, signing_suite, signing_public_key, signing_key_fingerprint, encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint, first_seen_at, provenance) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
+            super::org_identity_pins::pin_insert_params(pin, pin.provenance.as_str()),
         )?;
+        if pin.provenance >= IdentityPinProvenance::Link {
+            clear_org_observed_pins_superseded_by(
+                tx,
+                &pin.identity_trust_domain,
+                &pin.user_id,
+                &pin.signing_key_fingerprint,
+            )?;
+        }
         Ok(pin.clone())
     })
 }
@@ -301,11 +353,7 @@ pub fn get_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
 ) -> Result<Option<UserDeviceChainCheckpoint>, RepoError> {
     let res = exec_sql(
         storage,
-        r#"SELECT identity_trust_domain, user_id, root_signing_key_fingerprint,
-                  root_recovery_key_fingerprint, version, state_hash, updated_at
-           FROM "user_device_chain_checkpoints"
-           WHERE identity_trust_domain = ?1 AND user_id = ?2
-             AND root_signing_key_fingerprint = ?3 AND root_recovery_key_fingerprint = ?4"#,
+        r#"SELECT identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint, version, state_hash, updated_at FROM "user_device_chain_checkpoints" WHERE identity_trust_domain = ?1 AND user_id = ?2 AND root_signing_key_fingerprint = ?3 AND root_recovery_key_fingerprint = ?4"#,
         vec![
             SqlValue::Text(identity_trust_domain.to_owned()),
             SqlValue::Text(user_id.to_owned()),
@@ -346,54 +394,6 @@ pub fn list_user_device_chain_heads<S: StoragePort + ?Sized>(
         ))
     };
     res.rows.iter().map(head).collect()
-}
-
-/// A pinned identity, and the newest state of the device chain that it signed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedUserIdentity {
-    /// Canonical API authority URL.
-    pub identity_trust_domain: String,
-    /// Pinned user id.
-    pub user_id: String,
-    /// How this install came to trust the pinned keys.
-    pub provenance: IdentityPinProvenance,
-    /// Base64 signing public key.
-    pub signing_public_key: String,
-    /// Base64 encapsulation public key.
-    pub encapsulation_public_key: String,
-    /// Hex SHA-256 state hash of the chain's newest verified state.
-    pub device_state_hash: String,
-}
-
-/// Reads every pinned identity whose device chain has been verified.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_verified_user_identities<S: StoragePort + ?Sized>(
-    storage: &mut S,
-) -> Result<Vec<VerifiedUserIdentity>, RepoError> {
-    const PINS: &str = "trusted_user_identity_pins";
-    const CHAINS: &str = "user_device_chain_checkpoints";
-    let sql = r#"SELECT p.identity_trust_domain, p.user_id, p.signing_public_key,
-                        p.encapsulation_public_key, p.provenance, c.state_hash
-                 FROM "trusted_user_identity_pins" p
-                 JOIN "user_device_chain_checkpoints" c
-                   ON c.identity_trust_domain = p.identity_trust_domain
-                  AND c.user_id = p.user_id
-                  AND c.root_signing_key_fingerprint = p.signing_key_fingerprint
-                  AND c.root_recovery_key_fingerprint = p.encapsulation_key_fingerprint"#;
-    let res = exec_sql(storage, sql, Vec::new())?;
-    let identity = |row| {
-        Ok(VerifiedUserIdentity {
-            identity_trust_domain: req_text(row, PINS, "identity_trust_domain")?,
-            user_id: req_text(row, PINS, "user_id")?,
-            signing_public_key: req_text(row, PINS, "signing_public_key")?,
-            encapsulation_public_key: req_text(row, PINS, "encapsulation_public_key")?,
-            device_state_hash: req_text(row, CHAINS, "state_hash")?,
-            provenance: req_provenance(row)?,
-        })
-    };
-    res.rows.iter().map(identity).collect()
 }
 
 /// What starts the scope of every refusal about somebody's device chain.
@@ -458,17 +458,7 @@ pub fn advance_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
         }
         let _ = exec_sql(
             tx,
-            r#"INSERT INTO "user_device_chain_checkpoints"
-                 (identity_trust_domain, user_id, root_signing_key_fingerprint,
-                  root_recovery_key_fingerprint, version, state_hash, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-               ON CONFLICT (identity_trust_domain, user_id,
-                            root_signing_key_fingerprint, root_recovery_key_fingerprint)
-               DO UPDATE SET
-                 version = excluded.version,
-                 state_hash = excluded.state_hash,
-                 updated_at = excluded.updated_at,
-                 verified_progress = NULL"#,
+            r#"INSERT INTO "user_device_chain_checkpoints" (identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint, version, state_hash, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint) DO UPDATE SET version = excluded.version, state_hash = excluded.state_hash, updated_at = excluded.updated_at, verified_progress = NULL"#,
             vec![
                 SqlValue::Text(candidate.identity_trust_domain.clone()),
                 SqlValue::Text(candidate.user_id.clone()),

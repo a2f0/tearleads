@@ -37,6 +37,7 @@ pub(crate) const NOW_ISO: &str = "2026-04-07T00:05:00.000Z";
 pub(crate) const PEER_UID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 pub(crate) const D1_ID: &str = "11111111-1111-4111-8111-111111111111";
 pub(crate) const D2_ID: &str = "22222222-2222-4222-8222-222222222222";
+const TEST_ORG_ID: &str = "org-keys-test";
 
 pub(crate) struct ScriptedHttp {
     pub(crate) routes: BTreeMap<String, (u16, Value)>,
@@ -324,8 +325,16 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
         ),
     ] {
         assert_eq!(
-            keys.resolve_signer_key(store.db_mut(), &mut client, PEER_UID, &did, fp, NOW_ISO)
-                .unwrap(),
+            keys.resolve_signer_key(
+                store.db_mut(),
+                &mut client,
+                TEST_ORG_ID,
+                PEER_UID,
+                &did,
+                fp,
+                NOW_ISO,
+            )
+            .unwrap(),
             expected_pk
         );
     }
@@ -358,6 +367,7 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
             .resolve_signer_key(
                 store.db_mut(),
                 &mut client,
+                TEST_ORG_ID,
                 PEER_UID,
                 &device_id,
                 fp,
@@ -395,6 +405,7 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             keys.resolve_signer_key(
                 store.db_mut(),
                 &mut client,
+                TEST_ORG_ID,
                 PEER_UID,
                 &fx.signer(D1_ID, 0),
                 &fx.d1_fp,
@@ -417,6 +428,7 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             .resolve_signer_key(
                 store.db_mut(),
                 &mut client,
+                TEST_ORG_ID,
                 PEER_UID,
                 &fx.signer(D2_ID, 1),
                 &fx.d2_fp,
@@ -437,6 +449,7 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             keys.resolve_signer_key(
                 store.db_mut(),
                 &mut client,
+                TEST_ORG_ID,
                 PEER_UID,
                 &fx.signer(D2_ID, 1),
                 &fx.d2_fp,
@@ -460,6 +473,7 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             .resolve_signer_key(
                 store.db_mut(),
                 &mut client,
+                TEST_ORG_ID,
                 PEER_UID,
                 &forged,
                 &fx.d2_fp,

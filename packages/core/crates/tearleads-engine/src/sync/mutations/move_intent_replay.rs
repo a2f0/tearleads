@@ -246,21 +246,22 @@ where
             continue;
         }
         let author = ports.exec.author_for_organization(organization_id);
-        let res = ports.retry_with_current(now_iso, |ports| {
-            let (ctx, known_keks) = ports
+        let res = ports.retry_with_current_in(Some(organization_id), now_iso, |ports| {
+            ports
                 .exec
-                .split_mutation_context_with_author_mut(&author, now_iso);
-            move_container_for_replay(
-                ports.storage,
-                ports.client,
-                ports.crypto,
-                ports.rng,
-                ports.held,
-                &source_proj,
-                &dest_proj,
-                &ctx,
-                known_keks,
-            )
+                .with_org_mutation_context(&author, now_iso, |ctx, known_keks| {
+                    move_container_for_replay(
+                        ports.storage,
+                        ports.client,
+                        ports.crypto,
+                        ports.rng,
+                        ports.held,
+                        &source_proj,
+                        &dest_proj,
+                        ctx,
+                        known_keks,
+                    )
+                })
         });
         // Without a copy of its own, a lane has just read both folders, and
         // only a change since then is a reason to read them again. A primed

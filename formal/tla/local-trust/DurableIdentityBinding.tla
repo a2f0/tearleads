@@ -27,15 +27,35 @@ Init ==
 
 (* One atomic durable compare-or-insert of fingerprint f for user u with   *)
 (* candidate provenance p. Without the compare, a candidate presenting     *)
-(* another key replaces the pin. Matching keys keep the stored row and     *)
-(* only raise its provenance; they never lower it.                         *)
+(* another key replaces a verified pin. A verified pin ("link" or "self")  *)
+(* may supersede an unverified "observed" pin for the same user or evict   *)
+(* an unverified "observed" pin holding the same fingerprint for another   *)
+(* user. Matching keys keep the stored row and only raise its provenance;  *)
+(* verified pins never change and never lower provenance.                  *)
 PinCompare(d, u, f, p) ==
-  /\ CheckPinCompare => pins[d][u] \in {None, f}
-  /\ ~CheckReverseBinding \/ (\A other \in Users : pins[d][other] = f => other = u)
-  /\ pins' = [pins EXCEPT ![d][u] = f]
-  /\ provenance' = [provenance EXCEPT ![d][u] =
-       IF RaiseProvenanceOnly /\ pins[d][u] = f /\ Rank(p) <= Rank(provenance[d][u])
-         THEN provenance[d][u] ELSE p]
+  /\ CheckPinCompare =>
+       (pins[d][u] \in {None, f}
+        \/ (provenance[d][u] = "observed" /\ p \in AdmittingProvenances))
+  /\ ~CheckReverseBinding \/
+       (\A other \in Users :
+          (pins[d][other] = f /\ other # u) =>
+            (provenance[d][other] = "observed" /\ p \in AdmittingProvenances))
+  /\ LET evict(other) ==
+           CheckReverseBinding /\ other # u /\ pins[d][other] = f
+             /\ provenance[d][other] = "observed" /\ p \in AdmittingProvenances
+     IN
+     /\ pins' = [pins EXCEPT ![d] =
+          [x \in Users |->
+            IF x = u THEN f
+            ELSE IF evict(x) THEN None
+            ELSE pins[d][x]]]
+     /\ provenance' = [provenance EXCEPT ![d] =
+          [x \in Users |->
+            IF x = u THEN
+              IF RaiseProvenanceOnly /\ pins[d][u] = f /\ Rank(p) <= Rank(provenance[d][u])
+                THEN provenance[d][u] ELSE p
+            ELSE IF evict(x) THEN None
+            ELSE provenance[d][x]]]
 
 (* A login pins the user's own local keys, then publishes the session.    *)
 Login(d, u, f) ==
@@ -93,8 +113,13 @@ AdmittedUsersAreLinked ==
   \A d \in Domains : \A u \in admitted[d] : provenance[d][u] \in AdmittingProvenances
 
 PinsNeverChange ==
-  [][\A d \in Domains, u \in Users : pins[d][u] # None => pins'[d][u] = pins[d][u]]_vars
+  [][\A d \in Domains, u \in Users :
+       /\ (provenance[d][u] \in AdmittingProvenances => pins'[d][u] = pins[d][u])
+       /\ (provenance[d][u] = "observed" /\ provenance'[d][u] = "observed" =>
+             pins'[d][u] = pins[d][u])]_vars
 
 ProvenanceOnlyRises ==
-  [][\A d \in Domains, u \in Users : Rank(provenance'[d][u]) >= Rank(provenance[d][u])]_vars
+  [][\A d \in Domains, u \in Users :
+       (provenance[d][u] \in AdmittingProvenances \/ provenance'[d][u] # None) =>
+         Rank(provenance'[d][u]) >= Rank(provenance[d][u])]_vars
 ======================================================================

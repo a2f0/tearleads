@@ -1,5 +1,5 @@
-//! Merges the 7 security-anchor tables of a backup into this device: its own
-//! checkpoints stay, and the other five are united. Also post-restore document purge
+//! Merges the 8 security-anchor tables of a backup into this device: its own
+//! checkpoints stay, and the other six are united. Also post-restore document purge
 //! reconciliation, and external-content FTS5 rebuild helpers.
 
 use tearleads_core::canonical::StringMap;
@@ -9,7 +9,8 @@ use tearleads_client::backup::anchors::{
     merge_access_manifest_checkpoints, merge_principal_policy_checkpoints,
 };
 use tearleads_client::backup::anchors_pins::{
-    merge_organization_founders, merge_principal_grant_retirements, merge_trusted_identity_pins,
+    merge_organization_founders, merge_organization_observed_identity_pins,
+    merge_principal_grant_retirements, merge_trusted_identity_pins,
 };
 use tearleads_client::backup::anchors_terminal::{
     merge_document_purge_checkpoints, merge_security_incidents,
@@ -55,7 +56,7 @@ pub struct MergedTables {
     pub restored_checkpoints: Vec<RestoredCheckpoint>,
 }
 
-/// Merges the 7 security anchors of a file with those of this device.
+/// Merges the 8 security anchors of a file with those of this device.
 ///
 /// # Errors
 /// Returns [`BackupError::Invalid`] or [`BackupError::PurgeConflict`] when any
@@ -77,6 +78,13 @@ pub fn merge_all_security_anchors(
     let merged_policy = merge_principal_policy_checkpoints(cur_policy, res_policy)?;
     let (cur_identity, res_identity) = pair("trusted_user_identity_pins")?;
     let merged_identity = merge_trusted_identity_pins(cur_identity, res_identity)?;
+    let (cur_org_identity, res_org_identity) = pair("organization_observed_identity_pins")?;
+    let merged_org_identity = merge_organization_observed_identity_pins(
+        cur_org_identity,
+        res_org_identity,
+        merged_identity.as_ref(),
+        res_identity,
+    )?;
     let (cur_founder, res_founder) = pair("organization_founders")?;
     let merged_founder = merge_organization_founders(cur_founder, res_founder)?;
     let (cur_purge, res_purge) = pair("document_purge_checkpoints")?;
@@ -95,6 +103,7 @@ pub fn merge_all_security_anchors(
         merged_access.own,
         merged_policy.own,
         merged_identity,
+        merged_org_identity,
         merged_founder,
         merged_purge,
         merged_retire,

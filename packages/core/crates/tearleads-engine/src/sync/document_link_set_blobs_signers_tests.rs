@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
@@ -61,7 +61,7 @@ fn assert_refused_unpinned(
     assert_eq!(keys_for(case, target), [[0_u8; 32]; 0]);
     assert_eq!(case.sent.len(), 0);
     assert!(
-        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, user_id)
+        get_effective_user_identity_pin(&mut case.world.db, ORIGIN, Some(HOME), user_id)
             .unwrap()
             .is_none(),
         "{user_id} must not be pinned"
@@ -103,7 +103,7 @@ fn a_link_accepts_an_attachment_signed_by_a_vouched_collaborator() {
     assert!(result.as_ref().is_ok_and(|linked| *linked), "{result:?}");
     assert_eq!(keys_for(&case, &target), [KEY]);
     assert!(
-        get_trusted_user_identity_pin(&mut case.world.db, ORIGIN, &dana_id)
+        get_effective_user_identity_pin(&mut case.world.db, ORIGIN, Some(HOME), &dana_id)
             .unwrap()
             .is_some(),
         "vouched collaborator should be pinned after attachment verification"

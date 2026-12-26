@@ -118,6 +118,7 @@ pub(super) fn make_roster_ctx<'a>(
             // The owner only: the seed has to remember each member that it registers.
             checkpoints: RecipientCheckpoints::knowing(vec![VerifiedUserIdentity {
                 identity_trust_domain: "tearleads.test".to_owned(),
+                organization_id: None,
                 user_id: "alice".to_owned(),
                 signing_public_key: encode_canonical_base64(&alice.author.signer_public_key),
                 encapsulation_public_key: encode_canonical_base64(&alice.target.public_key),

@@ -1,4 +1,4 @@
-//! Canonical local SQLite migration registry (v2 through v30) and shared SQL
+//! Canonical local SQLite migration registry (v2 through v31) and shared SQL
 //! introspection helpers for migration steps and schema verification.
 
 use crate::ports::{SqlQuery, SqlValue, StoragePort};
@@ -15,7 +15,7 @@ pub struct LocalMigrationSpec {
     pub name: &'static str,
 }
 
-/// Canonical append-only migration registry (v2 through v30).
+/// Canonical append-only migration registry (v2 through v31).
 pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
     LocalMigrationSpec {
         version: 2,
@@ -133,10 +133,14 @@ pub const CANONICAL_LOCAL_SCHEMA_MIGRATIONS: &[LocalMigrationSpec] = &[
         version: 30,
         name: "add_blob_thumbnail_retry_budget",
     },
+    LocalMigrationSpec {
+        version: 31,
+        name: "add_leave_request_check_root_keys",
+    },
 ];
 
-/// Highest local SQLite schema version supported by this build (`30`).
-pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 30;
+/// Highest local SQLite schema version supported by this build (`31`).
+pub const LOCAL_SCHEMA_LATEST_VERSION: u32 = 31;
 
 pub(super) fn exec_plain<S: StoragePort + ?Sized>(
     storage: &mut S,

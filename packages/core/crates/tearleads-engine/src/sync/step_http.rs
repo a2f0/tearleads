@@ -8,19 +8,22 @@ use std::marker::PhantomData;
 
 use serde_json::Value;
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse,
-    PortError, RngPort, StoragePort,
+    BulkCryptoPort, HttpHeader, HttpMethod, HttpRequest, HttpResponse, PortError, RngPort,
+    StoragePort,
 };
 
-use crate::blobs::{BlobByteSource, BlobError, BlobStorePort};
+use crate::blobs::BlobStorePort;
 use crate::editing::DocumentSessionManager;
 
 use super::SyncError;
 use super::error::{classify_http_error, parse_json_response_body, parse_retry_after_ms};
 use super::executor::DefaultSyncLaneExecutor;
-use super::http::SyncHttpClient;
 use super::origin::canonical_auth_origin;
 use super::projections_citations::HeldProjectionCitations;
+
+#[path = "step_http_blocking.rs"]
+mod blocking;
+pub(super) use blocking::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
 
 const MAX_PREPARATION_RETRY_AFTER_MS: u64 = 60_000;
 
@@ -140,8 +143,7 @@ impl StepHttpEnv<'_> {
         self.build_get_raw_bytes_range(url_or_path, authenticated, None)
     }
 
-    /// Builds a raw binary `GET` request with an optional HTTP `Range` header
-    /// (for chunked `206 Partial Content` downloads from signed object-storage URLs),
+    /// Builds a raw binary `GET` request with an optional HTTP `Range` header,
     /// refusing cross-origin Bearer token attachment.
     ///
     /// # Errors
@@ -201,12 +203,10 @@ impl StepHttpEnv<'_> {
     }
 }
 
-/// Decodes a JSON HTTP response from a step-machine resumption, matching
-/// [`SyncHttpClient`] error classification and `202` preparation semantics.
+/// Decodes a JSON HTTP response from a step-machine resumption.
 ///
 /// # Errors
-/// Returns [`SyncError`] on transport error, `202` preparation pending, non-2xx
-/// HTTP error status, or invalid JSON body.
+/// Returns [`SyncError`] on transport, `202` pending, HTTP error, or JSON decode failure.
 #[inline(never)]
 pub fn decode_step_json_response(
     incoming: Result<HttpResponse, PortError>,
@@ -258,9 +258,7 @@ pub fn decode_step_raw_response(
     }
 }
 
-/// Marker trait bundling the concrete storage, crypto, and RNG ports passed
-/// into [`StepRuntimeDeps`] so `tearleads-engine-wasm` shares a single
-/// monomorphization with its command handlers (no duplicate `dyn` port copies).
+/// Marker trait bundling storage, crypto, and RNG ports for [`StepRuntimeDeps`].
 pub trait StepPorts {
     /// SQLite storage port type.
     type Storage: StoragePort + ?Sized;
@@ -319,161 +317,6 @@ impl<P: StepPorts> fmt::Debug for StepRuntimeDeps<'_, P> {
             .field("has_blob_store", &self.blob_store.is_some())
             .field("env", &self.env)
             .finish_non_exhaustive()
-    }
-}
-
-struct BlobStoreRef<'a, B: BlobStorePort + ?Sized>(&'a mut B);
-impl<B: BlobStorePort + ?Sized> BlobStorePort for BlobStoreRef<'_, B> {
-    fn read_blob(&mut self, key: &str) -> Result<Option<Vec<u8>>, BlobError> {
-        self.0.read_blob(key)
-    }
-    fn write_blob(&mut self, key: &str, bytes: &[u8]) -> Result<(), BlobError> {
-        self.0.write_blob(key, bytes)
-    }
-    fn delete_blob(&mut self, key: &str) -> Result<(), BlobError> {
-        self.0.delete_blob(key)
-    }
-    fn open_byte_source(
-        &mut self,
-        key: &str,
-    ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
-        self.0.open_byte_source(key)
-    }
-    fn write_byte_source(&mut self, key: &str, src: &dyn BlobByteSource) -> Result<(), BlobError> {
-        self.0.write_byte_source(key, src)
-    }
-}
-
-/// Drives any resumable sync step machine synchronously over a blocking
-/// [`SyncHttpClient`] without a local blob store.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn run_step_machine_blocking<T, S, H, C, K, R, F>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    now_iso: &str,
-    advance: F,
-) -> Result<T, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    F: FnMut(
-        &mut StepRuntimeDeps<'_, ConcreteStepPorts<S, C, R>>,
-        Option<Result<HttpResponse, PortError>>,
-    ) -> Result<SyncStepProgress<T>, SyncError>,
-{
-    run_step_machine_blocking_inner::<T, S, H, crate::blobs::MemoryBlobStore, C, K, R, F>(
-        exec,
-        storage,
-        None,
-        client,
-        crypto,
-        rng,
-        held_citations,
-        now_iso,
-        advance,
-    )
-}
-
-/// Drives any resumable sync step machine synchronously over a blocking
-/// [`SyncHttpClient`] with an attached [`BlobStorePort`].
-#[allow(clippy::too_many_arguments)]
-pub(super) fn run_step_machine_blocking_with_blobs<T, S, H, B, C, K, R, F>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    blob_store: &mut B,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    now_iso: &str,
-    advance: F,
-) -> Result<T, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    F: FnMut(
-        &mut StepRuntimeDeps<'_, ConcreteStepPorts<S, C, R>>,
-        Option<Result<HttpResponse, PortError>>,
-    ) -> Result<SyncStepProgress<T>, SyncError>,
-{
-    run_step_machine_blocking_inner(
-        exec,
-        storage,
-        Some(blob_store),
-        client,
-        crypto,
-        rng,
-        held_citations,
-        now_iso,
-        advance,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_step_machine_blocking_inner<T, S, H, B, C, K, R, F>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    mut blob_store: Option<&mut B>,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    now_iso: &str,
-    mut advance: F,
-) -> Result<T, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    B: BlobStorePort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-    F: FnMut(
-        &mut StepRuntimeDeps<'_, ConcreteStepPorts<S, C, R>>,
-        Option<Result<HttpResponse, PortError>>,
-    ) -> Result<SyncStepProgress<T>, SyncError>,
-{
-    let api_origin = client.api_origin().to_owned();
-    let bearer_token = client.session().map(|s| s.token.clone());
-    let mut incoming: Option<Result<HttpResponse, PortError>> = None;
-    loop {
-        let env = StepHttpEnv {
-            api_origin: &api_origin,
-            bearer_token: bearer_token.as_deref(),
-            now_ms: client.answered_at_ms(),
-            now_iso,
-        };
-        let progress = {
-            let mut blob_ref = blob_store.as_deref_mut().map(BlobStoreRef);
-            let mut deps = StepRuntimeDeps::<ConcreteStepPorts<S, C, R>> {
-                exec,
-                storage,
-                blob_store: blob_ref.as_mut().map(|b| b as &mut dyn BlobStorePort),
-                crypto,
-                rng,
-                held_citations,
-                editing_sessions: None,
-                env,
-            };
-            advance(&mut deps, incoming.take())?
-        };
-        match progress {
-            SyncStepProgress::NeedHttp(request) => {
-                incoming = Some(client.send_step_http_request(&request)?);
-            }
-            SyncStepProgress::Done(val) => return Ok(val),
-        }
     }
 }
 

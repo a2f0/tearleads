@@ -17,7 +17,8 @@ use super::executor_chains_merge::{
     decode_added_device, merge_snapshot_into_history, rebuild_user_signers_from_history,
     validate_history_matches_chain,
 };
-use super::{SyncError, f64_to_u64, hex_lower};
+use super::mutations::author::UserEncryptionTarget;
+use super::{SyncError, WriterKeyMap, f64_to_u64, hex_lower};
 
 pub(super) struct SnapshotDevice {
     pub(super) device_id: String,
@@ -428,4 +429,49 @@ fn extend_history_incrementally(
     }
     next.head_version = head_version;
     Ok(next)
+}
+
+/// Carries over verified chains, targets, and signer keys from `prev` into
+/// `cur`, optionally skipping users already present in `skip_users`.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(in crate::sync) fn carry_over_user_trust_maps(
+    cur_histories: &mut StringMap<TrustedUserChainHistory>,
+    cur_chains: &mut StringMap<UserDeviceChain>,
+    cur_targets: &mut StringMap<UserEncryptionTarget>,
+    cur_signers: &mut WriterKeyMap,
+    prev_histories: &StringMap<TrustedUserChainHistory>,
+    prev_chains: &StringMap<UserDeviceChain>,
+    prev_targets: &StringMap<UserEncryptionTarget>,
+    prev_signers: &WriterKeyMap,
+    skip_users: Option<&StringMap<TrustedUserChainHistory>>,
+) {
+    let skipped = |uid: &str| skip_users.is_some_and(|m| m.contains_key(uid));
+    for (uid, hist) in prev_histories {
+        if skipped(uid) {
+            continue;
+        }
+        let cur_h = cur_histories.get(uid);
+        if let Some(prev_chain) = prev_chains.get(uid) {
+            if cur_h.is_some_and(|c| c.head_version() > hist.head_version()) {
+                continue;
+            }
+            let _ = cur_histories.insert(uid.clone(), hist.clone());
+            let _ = cur_chains.insert(uid.clone(), prev_chain.clone());
+            if let Some(key) = prev_targets.get(uid)
+                && cur_targets
+                    .get(uid)
+                    .is_none_or(|o| o.user_key_epoch < key.user_key_epoch)
+            {
+                let _ = cur_targets.insert(uid.clone(), key.clone());
+            }
+        } else if cur_h.is_none() {
+            let _ = cur_histories.insert(uid.clone(), hist.clone());
+        }
+    }
+    for (id, pk) in prev_signers {
+        if !skipped(&id.writer_user_id) && !cur_signers.contains_key(id) {
+            let _ = cur_signers.insert(id.clone(), pk.clone());
+        }
+    }
 }

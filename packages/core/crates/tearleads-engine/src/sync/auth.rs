@@ -19,6 +19,7 @@ use super::crypto::sign_auth_challenge;
 use super::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use super::recipient_checkpoints::another_identity;
 use super::user_identity_step::UserIdentityReadStep;
+pub use super::user_identity_step::fetch_and_pin_user_identity_for_org;
 use super::verified_read::run_verified_read;
 use super::{hex_lower, is_sha256_hex};
 

@@ -404,6 +404,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
         icon: None,
         updated_at: deps.env.now_iso,
     };
+    let writer_public_keys = deps.exec.signers_for_org(Some(&organization_id));
     let applied = judge_and_apply_pulled_document_page(
         deps.storage,
         deps.crypto,
@@ -414,7 +415,7 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
             organization_id: &organization_id,
             own_peer_id: doc_peer_id,
             deks: recovered_deks,
-            writer_public_keys: deps.exec.signer_public_keys(),
+            writer_public_keys: &writer_public_keys,
             document_authorizations: &auths,
             is_first_page: page.is_first_page,
             sent_processed_cursor: if page.is_first_page {

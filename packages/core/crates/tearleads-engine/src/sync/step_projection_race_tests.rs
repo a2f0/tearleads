@@ -90,7 +90,8 @@ impl Fetch {
             "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
             "links": [fx.link1, fx.link2],
         });
-        let mut first = PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &StringSet::new());
+        let mut first =
+            PeerChainWarmupStep::new_in(None, vec![fx.user_id.to_owned()], &StringSet::new());
         for incoming in [None, Some(Ok(json_resp(200, &devices)))] {
             let _ = fetch
                 .run(|deps, _, _| first.step(deps, incoming, &mut StringSet::new()))
@@ -266,7 +267,8 @@ fn a_peer_chain_that_moved_meanwhile_is_read_again() {
         "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
         "links": [fx.link1, fx.link2],
     });
-    let warmup = || PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &StringSet::new());
+    let warmup =
+        || PeerChainWarmupStep::new_in(None, vec![fx.user_id.to_owned()], &StringSet::new());
     let mut step = |warmup: &mut PeerChainWarmupStep, answer: Option<&serde_json::Value>| {
         let incoming = answer.map(|body| Ok(json_resp(200, body)));
         let progress = fetch.run(|deps, _, _| warmup.step(deps, incoming, &mut StringSet::new()));
@@ -376,7 +378,8 @@ fn a_peer_without_a_chain_still_signs_with_the_root_key() {
     for (status, body) in [(404, json!({ "error": "none" })), (200, no_links)] {
         let mut fetch = Fetch::new();
         pin_fixture_root_identity(&mut fetch.storage, &fx);
-        let mut warmup = PeerChainWarmupStep::new(vec![fx.user_id.to_owned()], &StringSet::new());
+        let mut warmup =
+            PeerChainWarmupStep::new_in(None, vec![fx.user_id.to_owned()], &StringSet::new());
         for incoming in [None, Some(Ok(json_resp(status, &body)))] {
             let done = incoming.is_some();
             let progress = fetch
@@ -395,8 +398,14 @@ fn a_folder_with_many_signers_reads_all_of_them() {
     let people = Vec::from_iter((0..100).map(|number| format!("user-{number}")));
     let nobody = StringSet::new();
     let warmups = [
-        (PeerChainWarmupStep::new(people.clone(), &nobody), 64),
-        (PeerChainWarmupStep::of_all(people, &nobody).holding(), 100),
+        (
+            PeerChainWarmupStep::new_in(None, people.clone(), &nobody),
+            64,
+        ),
+        (
+            PeerChainWarmupStep::of_all_in(None, people, &nobody).holding(),
+            100,
+        ),
     ];
     for (mut warmup, expected) in warmups {
         let mut fetch = Fetch::new();

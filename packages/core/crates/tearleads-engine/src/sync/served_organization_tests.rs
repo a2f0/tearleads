@@ -7,8 +7,8 @@ use tearleads_client::ports::{HttpRequest, HttpResponse};
 use tearleads_client::repos::checkpoints::list_access_manifest_checkpoints_of_object;
 use tearleads_client::repos::documents::replace_document_container_links;
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
@@ -96,9 +96,12 @@ impl World {
 
     /// Whether the engine stored what the server said of the stranger.
     fn knows_the_stranger(&mut self) -> bool {
-        get_trusted_user_identity_pin(&mut self.db, ORIGIN, STRANGER)
+        get_effective_user_identity_pin(&mut self.db, ORIGIN, Some(FOREIGN), STRANGER)
             .unwrap()
             .is_some()
+            || get_effective_user_identity_pin(&mut self.db, ORIGIN, Some(HOME), STRANGER)
+                .unwrap()
+                .is_some()
     }
 
     fn refusals(&mut self) -> Vec<(String, String, Option<String>)> {

@@ -50,7 +50,8 @@ fn refuse_left_replacement<S: StoragePort + ?Sized>(
 /// queues all surviving local data for republish inside one SQLite `SAVEPOINT`.
 ///
 /// Trust checkpoints (`principal_policy_checkpoints`, `access_manifest_checkpoints`,
-/// `document_purge_checkpoints`, `trusted_user_identity_pins`) survive reset.
+/// `document_purge_checkpoints`, `trusted_user_identity_pins`,
+/// `organization_observed_identity_pins`) survive reset.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the replacement is the organization itself or one that this
@@ -453,6 +454,25 @@ fn remap_containers_batch<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+#[inline(never)]
+fn exec_sync_savepoint_sql<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    prefix: &str,
+    name: &str,
+) -> Result<(), SyncError> {
+    let _ = storage.exec(&SqlQuery {
+        sql: format!("{prefix} {name}"),
+        bindings: Vec::new(),
+    })?;
+    Ok(())
+}
+
+#[inline(never)]
+fn abort_sync_savepoint<S: StoragePort + ?Sized>(storage: &mut S, name: &str) {
+    let _ = exec_sync_savepoint_sql(storage, "ROLLBACK TO SAVEPOINT", name);
+    let _ = exec_sync_savepoint_sql(storage, "RELEASE SAVEPOINT", name);
+}
+
 /// Runs `work`, and undoes all its writes if it fails.
 pub(super) fn run_sync_savepoint<S, T, F>(
     storage: &mut S,
@@ -463,27 +483,14 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, SyncError>,
 {
-    storage.exec(&SqlQuery {
-        sql: format!("SAVEPOINT {name}"),
-        bindings: Vec::new(),
-    })?;
+    exec_sync_savepoint_sql(storage, "SAVEPOINT", name)?;
     match work(storage) {
         Ok(val) => {
-            storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            })?;
+            exec_sync_savepoint_sql(storage, "RELEASE SAVEPOINT", name)?;
             Ok(val)
         }
         Err(err) => {
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("ROLLBACK TO SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            });
-            let _ = storage.exec(&SqlQuery {
-                sql: format!("RELEASE SAVEPOINT {name}"),
-                bindings: Vec::new(),
-            });
+            abort_sync_savepoint(storage, name);
             Err(err)
         }
     }

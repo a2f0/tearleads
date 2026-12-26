@@ -1,10 +1,10 @@
 //! What each version on one page of a principal's policy history changed, and who
 //! signed it, for display.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_org::{
@@ -52,7 +52,7 @@ pub(super) struct PageGroups {
     /// Entries of the group versions the page compares.
     pub(super) states: EntriesByHash,
     /// Deleted groups whose history the server no longer gives out.
-    pub(super) unavailable: BTreeSet<String>,
+    pub(super) unavailable: StringSet,
 }
 
 impl PageGroups {

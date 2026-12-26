@@ -100,11 +100,8 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<TailCompactionOutcome, SyncError> {
     let checkpoint = get_history_checkpoint(storage, app_kind, local_id)?;
-    let tail_rows = list_history_tail_updates(storage, app_kind, local_id)?;
-    let settled_rows: Vec<&DocumentHistoryUpdate> = tail_rows
-        .iter()
-        .filter(|r| matches!(r.state, HistoryUpdateState::SettledTail { .. }))
-        .collect();
+    let mut settled_rows = list_history_tail_updates(storage, app_kind, local_id)?;
+    settled_rows.retain(|r| matches!(r.state, HistoryUpdateState::SettledTail { .. }));
     if settled_rows.is_empty() {
         return Ok(TailCompactionOutcome::NothingToCompact);
     }
@@ -176,15 +173,16 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
 /// incremental update rows are imported together via batch [`import_decoded_updates`] so
 /// clock-skewed `created_at` ordering between local and remote rows still
 /// resolves causal dependencies cleanly.
-pub(super) fn import_history_tail_updates<R: std::borrow::Borrow<DocumentHistoryUpdate>>(
+#[inline(never)]
+pub(super) fn import_history_tail_updates(
     doc: &LoroDoc,
-    rows: &[R],
+    rows: &[DocumentHistoryUpdate],
 ) -> Result<(), SyncError> {
     // Each incremental update with the metadata decoded for it here, which the
     // batch import needs too.
     let mut ordinary = Vec::with_capacity(rows.len());
     for row in rows {
-        let bytes = Zeroizing::new(decode_base64(&row.borrow().update_data)?);
+        let bytes = Zeroizing::new(decode_base64(&row.update_data)?);
         let meta = get_import_blob_metadata(&bytes)?;
         match meta.mode {
             ImportBlobMode::Snapshot | ImportBlobMode::ShallowSnapshot => {

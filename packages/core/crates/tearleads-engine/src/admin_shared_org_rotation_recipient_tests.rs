@@ -2,9 +2,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, get_trusted_user_identity_pin, upsert_trusted_user_identity_pin,
+    IdentityPinProvenance, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 
 use crate::admin::policy_types::PrincipalHeadRef;
 use crate::admin::roster_vouching::RosterRecipientAdmission;
@@ -78,9 +79,10 @@ fn a_verified_administrator_vouches_for_the_members_they_added() {
 
         assert_eq!(org.rotate_all(&mut rng), [MEMBER_GRP]);
         assert_eq!(org.http.wrapped_epoch(MEMBER_GRP, CAROL), 2);
-        let pin = get_trusted_user_identity_pin(&mut org.bob_device.db, ORIGIN, DAVE)
-            .unwrap()
-            .unwrap();
+        let pin =
+            get_effective_user_identity_pin(&mut org.bob_device.db, ORIGIN, Some(ORG_ID), DAVE)
+                .unwrap()
+                .unwrap();
         assert_eq!(pin.provenance, IdentityPinProvenance::Observed);
     }
 }
@@ -175,7 +177,9 @@ fn a_member_nobody_vouches_for_gets_no_key() {
             assert!(message.contains("vouches for"), "{message}");
         }
         assert_eq!(org.http.rotated, [""; 0]);
-        let pin = get_trusted_user_identity_pin(&mut org.bob_device.db, ORIGIN, DAVE).unwrap();
+        let pin =
+            get_effective_user_identity_pin(&mut org.bob_device.db, ORIGIN, Some(ORG_ID), DAVE)
+                .unwrap();
         assert_eq!(pin.map(|pin| pin.provenance), daves_pin);
         let incidents = list_security_incidents(&mut org.bob_device.db, 20).unwrap();
         assert!(incidents.is_empty(), "{incidents:?}");

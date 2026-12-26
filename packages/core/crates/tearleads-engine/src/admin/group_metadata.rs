@@ -406,6 +406,33 @@ where
     C: BulkCryptoPort + ?Sized,
     K: FnOnce(&str) -> Result<StringMap<Zeroizing<[u8; 32]>>, SyncError>,
 {
+    let mut open_once = Some(open_container);
+    open_group_name_dyn(
+        crypto,
+        summary,
+        organization_id,
+        expected_role,
+        &mut |container_id| {
+            open_once
+                .take()
+                .ok_or_else(|| SyncError::protocol("group container opener invoked twice"))?(
+                container_id,
+            )
+        },
+    )
+}
+
+type ContainerKeyOpener<'a> =
+    dyn FnMut(&str) -> Result<StringMap<Zeroizing<[u8; 32]>>, SyncError> + 'a;
+
+#[inline(never)]
+fn open_group_name_dyn<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    summary: &VerifiedPrincipalHistorySummary,
+    organization_id: &str,
+    expected_role: GroupRole,
+    open_container: &mut ContainerKeyOpener<'_>,
+) -> Result<String, GroupNameFailure> {
     use GroupNameFailure::{Missing, Unreadable};
     let snapshot = parse_snapshot_from_summary(summary).map_err(Unreadable)?;
     let payload = decode_payload(&snapshot.payload_ciphertext).map_err(Unreadable)?;

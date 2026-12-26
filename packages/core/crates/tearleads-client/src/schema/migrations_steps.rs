@@ -1,5 +1,5 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v30).
+//! through v31).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
@@ -14,6 +14,7 @@ use super::migrations_registry::{
 };
 use super::migrations_steps_late::{
     step_26_add_search_type_text, step_30_add_blob_thumbnail_retry_budget,
+    step_31_add_leave_request_check_root_keys,
 };
 
 const DIRECTORY_USERS_TABLE: &str = "organization_read_model_directory_users";
@@ -22,7 +23,7 @@ const CALENDAR_ITEMS_COLUMNS: &str = "local_id, item_key, category, title, all_d
     end_date, end_time, time_zone, location, notes, repeat, repeat_interval, \
     repeat_until, exdates, row_id";
 
-/// Runs one canonical migration step by version number (`2..=30`).
+/// Runs one canonical migration step by version number (`2..=31`).
 pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
     storage: &mut S,
     version: u32,
@@ -92,6 +93,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
         28 => add_column_if_missing(storage, "documents", "create_target_container_ids", "TEXT"),
         29 => add_column_if_missing(storage, DIRECTORY_USERS_TABLE, "user_key_epoch", "INTEGER"),
         30 => step_30_add_blob_thumbnail_retry_budget(storage),
+        31 => step_31_add_leave_request_check_root_keys(storage),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }

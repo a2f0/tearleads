@@ -66,6 +66,26 @@ fn sign_policy_bundle_with_payload(
     principal_kem_pub: &[u8],
     payload_override: Option<String>,
 ) -> (Value, Value, String) {
+    sign_policy_bundle_for_org(
+        ORG_ID,
+        version,
+        prev,
+        signer_device_id,
+        signer_keys,
+        principal_kem_pub,
+        payload_override,
+    )
+}
+
+pub(crate) fn sign_policy_bundle_for_org(
+    org_id: &str,
+    version: u64,
+    prev: Option<(&str, &Value)>,
+    signer_device_id: &str,
+    signer_keys: (&[u8], &[u8]),
+    principal_kem_pub: &[u8],
+    payload_override: Option<String>,
+) -> (Value, Value, String) {
     let signer_fp = hex_lower(&sha256_bytes(signer_keys.0));
     let key_fp = hex_lower(&sha256_bytes(principal_kem_pub));
     let projection = json!([{
@@ -80,7 +100,7 @@ fn sign_policy_bundle_with_payload(
     }]);
     let payload_ct = payload_override.unwrap_or_else(|| format!("org-policy-payload-v{version}"));
     let mut state = json!({
-        "principalType": "organization", "principalId": ORG_ID,
+        "principalType": "organization", "principalId": org_id,
         "version": version, "prevStateHash": prev.map(|(h, _)| h),
         "keyEpoch": version,
         "encapsulationPublicKey": encode_canonical_base64(principal_kem_pub),
@@ -114,7 +134,7 @@ fn sign_policy_bundle_with_payload(
         "currentState": state, "currentPayload": { "ciphertext": payload_ct },
         "currentProjection": projection, "currentGrants": grants,
         "currentMemberEnvelopes": {
-            "principalType": "organization", "principalId": ORG_ID,
+            "principalType": "organization", "principalId": org_id,
             "epoch": version, "stateHash": state_hash, "envelopes": envelopes,
         },
         "previousStates": previous_states,
@@ -312,7 +332,7 @@ fn sync_principal_and_unwrap_refreshes_prewarmed_peer_chain_for_newer_device_pol
     // Pre-warm the peer chain at v1 (`d1@h1` only), then advance the server to v2.
     {
         let mut client = make_authed_client(&mut http, &clock);
-        keys.ensure_user_chain_resolved(store.db_mut(), &mut client, PEER_UID, NOW_ISO)
+        keys.ensure_user_chain_resolved(store.db_mut(), &mut client, ORG_ID, PEER_UID, NOW_ISO)
             .unwrap();
     }
     let _ = http

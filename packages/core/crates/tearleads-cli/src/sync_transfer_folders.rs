@@ -181,7 +181,16 @@ where
 {
     let crypto = PureRustBulkCrypto;
     let created = {
-        let mutation_ctx = env.account.sync.executor.mutation_context(env.now_iso);
+        let trust_scope = env
+            .account
+            .sync
+            .executor
+            .trust_scope_for_org(Some(&env.account.author.organization_id));
+        let mutation_ctx = crate::online_sync_keys::mutation_context_for_scope(
+            &env.account.sync.executor,
+            &trust_scope,
+            env.now_iso,
+        );
         create_container(
             env.store.db_mut(),
             env.client,
