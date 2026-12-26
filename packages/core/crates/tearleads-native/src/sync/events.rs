@@ -157,13 +157,34 @@ impl NativePushEvent {
 #[derive(Debug, Default)]
 struct QueueInner {
     events: VecDeque<NativePushEvent>,
+    /// Dirty slice keys kept outside the capped `events` ring so slice
+    /// invalidations are never lost under backpressure.
+    dirty_slices: BTreeSet<String>,
     closed: bool,
     epoch: u64,
 }
 
 impl QueueInner {
+    fn is_empty(&self) -> bool {
+        self.events.is_empty() && self.dirty_slices.is_empty()
+    }
+
+    fn drain_events(&mut self) -> Vec<NativePushEvent> {
+        let mut drained: Vec<NativePushEvent> = self.events.drain(..).collect();
+        if !self.dirty_slices.is_empty() {
+            drained.push(NativePushEvent::InvalidateSlices {
+                slice_keys: std::mem::take(&mut self.dirty_slices).into_iter().collect(),
+            });
+        }
+        drained
+    }
+
     fn push_bounded(&mut self, event: NativePushEvent) {
         if self.closed {
+            return;
+        }
+        if let NativePushEvent::InvalidateSlices { slice_keys } = event {
+            self.dirty_slices.extend(slice_keys);
             return;
         }
         if let NativePushEvent::PaymentRequired { organization_id } = &event
@@ -176,20 +197,6 @@ impl QueueInner {
             })
         {
             return;
-        }
-        if let NativePushEvent::InvalidateSlices { slice_keys } = &event {
-            if slice_keys.is_empty() {
-                return;
-            }
-            if let Some(existing) = self.events.iter_mut().find_map(|ev| match ev {
-                NativePushEvent::InvalidateSlices { slice_keys: keys } => Some(keys),
-                _ => None,
-            }) {
-                let mut merged: BTreeSet<String> = existing.iter().cloned().collect();
-                merged.extend(slice_keys.iter().cloned());
-                *existing = merged.into_iter().collect();
-                return;
-            }
         }
         if self.events.len() >= MAX_QUEUED_EVENTS {
             self.evict_one_for_backpressure();
@@ -254,6 +261,7 @@ impl PushEventQueue {
         Self {
             inner: Mutex::new(QueueInner {
                 events: VecDeque::new(),
+                dirty_slices: BTreeSet::new(),
                 closed: false,
                 epoch: 1,
             }),
@@ -265,6 +273,7 @@ impl PushEventQueue {
         Self {
             inner: Mutex::new(QueueInner {
                 events: VecDeque::new(),
+                dirty_slices: BTreeSet::new(),
                 closed: true,
                 epoch: 0,
             }),
@@ -297,6 +306,7 @@ impl PushEventQueue {
             guard.closed = false;
             guard.epoch = guard.epoch.saturating_add(1);
             guard.events.clear();
+            guard.dirty_slices.clear();
             self.ready.notify_all();
             guard.epoch
         } else {
@@ -340,9 +350,9 @@ impl PushEventQueue {
         if guard.epoch != expected_epoch {
             return (Vec::new(), true);
         }
-        if guard.events.is_empty() && !guard.closed && !timeout.is_zero() {
+        if guard.is_empty() && !guard.closed && !timeout.is_zero() {
             let deadline = Instant::now() + timeout;
-            while guard.events.is_empty() && !guard.closed && guard.epoch == expected_epoch {
+            while guard.is_empty() && !guard.closed && guard.epoch == expected_epoch {
                 let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                     break;
                 };
@@ -358,7 +368,7 @@ impl PushEventQueue {
         if guard.epoch != expected_epoch {
             return (Vec::new(), true);
         }
-        let drained = guard.events.drain(..).collect();
+        let drained = guard.drain_events();
         let closed = guard.closed;
         (drained, closed)
     }

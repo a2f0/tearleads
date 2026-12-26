@@ -14,7 +14,7 @@ use tearleads_proto::engine::v1 as pb;
 use super::events::{EpochEventSink, NativePushEvent};
 use super::proto::validate_ws_url_for_origin;
 use super::runtime::{CompletedWsDial, DriverShared};
-use super::worker::{disconnect_ws_and_bump, dispatch_engine_callback};
+use super::worker::{CallbackDispatch, disconnect_ws_and_bump, dispatch_engine_callback};
 use crate::engine_entry::NativeEngineEntry;
 
 pub(crate) const MAX_WS_FRAMES_PER_POLL: usize = 64;
@@ -253,17 +253,18 @@ pub(crate) fn handle_ws_dial_result(
     match dial.result {
         Ok(port) => {
             state.ws = WsTransportState::Open(Box::new(port));
-            if dispatch_engine_callback(
-                entry,
-                shared,
-                wake,
-                events,
-                dial.generation,
-                "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
-                &pb::SyncOnWsOpenRequest {},
-            )
-            .is_none()
-            {
+            if !matches!(
+                dispatch_engine_callback(
+                    entry,
+                    shared,
+                    wake,
+                    events,
+                    dial.generation,
+                    "tearleads.engine.v1.EngineSyncService/SyncOnWsOpen",
+                    &pb::SyncOnWsOpenRequest {},
+                ),
+                CallbackDispatch::Delivered(_)
+            ) {
                 let _ = disconnect_ws_and_bump(state, shared, Some(1000), Some("ws_open_rejected"));
             }
         }

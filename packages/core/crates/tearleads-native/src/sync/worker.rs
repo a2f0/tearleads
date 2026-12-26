@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use tearleads_client::ports::{WebSocketFrame, WebSocketPort as _};
 use tearleads_host::ws_port::WebSocketPoll;
+use tearleads_proto::Message as _;
 use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::{RpcResponse, rpc_response};
 use zeroize::Zeroizing;
 
 use super::events::{EpochEventSink, NativePushEvent};
@@ -35,6 +37,15 @@ pub(crate) fn is_generation_current(shared: &Arc<Mutex<DriverShared>>, generatio
         .is_ok_and(|g| !g.shutdown && g.generation == generation)
 }
 
+pub(crate) enum CallbackDispatch {
+    /// Skipped because the request was cancelled or the driver generation/handle moved on.
+    Skipped,
+    /// Dispatched to the engine, which returned an RPC error (already emitted as `SyncError`).
+    RpcError,
+    /// Dispatched and returned a `SyncStatus`.
+    Delivered(Box<pb::SyncStatus>),
+}
+
 /// Dispatches one engine sync callback under `entry.instance.lock()`, atomically
 /// queuing follow-up transport commands onto `shared.commands` and publishing
 /// committed `InvalidateSlices` and `SyncStatus` push events before releasing
@@ -50,29 +61,30 @@ pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
     cancel: Option<&AtomicBool>,
     method: &str,
     req: &Req,
-) -> Option<pb::SyncStatus> {
+) -> CallbackDispatch {
     let list_req = encode_rpc_request(
         "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
         &pb::ListSliceRevisionsRequest {},
     );
     let call_req = Zeroizing::new(encode_rpc_request(method, req));
     let Ok(mut guard) = entry.instance.lock() else {
-        return None;
+        return CallbackDispatch::Skipped;
     };
-    let inst = guard.as_mut()?;
+    let Some(inst) = guard.as_mut() else {
+        return CallbackDispatch::Skipped;
+    };
     if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return None;
+        return CallbackDispatch::Skipped;
     }
     let still_valid = shared
         .lock()
         .is_ok_and(|g| !g.shutdown && g.generation == expected_generation);
     if !still_valid {
-        return None;
+        return CallbackDispatch::Skipped;
     }
     let before_bytes = inst.dispatch_raw(&list_req);
     let resp_bytes = Zeroizing::new(inst.dispatch_raw(&call_req));
     let after_bytes = inst.dispatch_raw(&list_req);
-    let (status, _) = extract_and_strip_sync_status(method, &resp_bytes)?;
     let before_map = decode_rpc_payload::<pb::ListSliceRevisionsResponse>(&before_bytes)
         .map(|r| index_slice_revisions(&r))
         .unwrap_or_default();
@@ -82,6 +94,22 @@ pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
     let mut dirty: BTreeSet<String> = diff_slice_revisions(&before_map, &after_map)
         .into_iter()
         .collect();
+    let Some((status, _)) = extract_and_strip_sync_status(method, &resp_bytes) else {
+        if !dirty.is_empty() {
+            events.push(NativePushEvent::InvalidateSlices {
+                slice_keys: dirty.into_iter().collect(),
+            });
+        }
+        let message = RpcResponse::decode(resp_bytes.as_slice())
+            .ok()
+            .and_then(|env| match &env.result {
+                Some(rpc_response::Result::Error(err)) => Some(err.message.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| format!("Engine callback {method} returned unexpected response"));
+        events.push(NativePushEvent::SyncError { message });
+        return CallbackDispatch::RpcError;
+    };
     let mut follow_up = Vec::new();
     for effect in &status.effects {
         match &effect.effect {
@@ -121,7 +149,7 @@ pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
     }
     events.push(NativePushEvent::from_sync_status(&status));
     drop(guard);
-    Some(status)
+    CallbackDispatch::Delivered(Box::new(status))
 }
 
 pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
@@ -132,7 +160,7 @@ pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
     expected_generation: u64,
     method: &str,
     req: &Req,
-) -> Option<pb::SyncStatus> {
+) -> CallbackDispatch {
     dispatch_engine_callback_checked(
         entry,
         shared,
@@ -297,7 +325,7 @@ fn poll_active_websocket(
         if !is_ws_gen_current(shared, generation, expected_ws_gen) {
             break;
         }
-        let Some(status) = dispatch_engine_callback(
+        let CallbackDispatch::Delivered(status) = dispatch_engine_callback(
             entry,
             shared,
             wake,

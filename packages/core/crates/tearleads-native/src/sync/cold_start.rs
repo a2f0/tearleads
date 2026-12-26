@@ -435,7 +435,7 @@ fn drive_cold_start_loop(
         let remaining = deadline.saturating_duration_since(Instant::now());
         if status_is_idle(&runner.latest_status)
             && realtime_satisfied
-            && !has_pending_local_intents(&runner.entry, remaining)
+            && !has_pending_local_intents(&runner.entry, remaining, true)
             && !has_imminent_timer(&runner.timers, Duration::from_millis(QUIET_SETTLE_MS))
         {
             let now = Instant::now();

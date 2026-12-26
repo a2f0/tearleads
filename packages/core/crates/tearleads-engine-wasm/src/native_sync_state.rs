@@ -28,19 +28,28 @@ impl WasmEngineState {
         self.sync.as_ref().is_none_or(|rt| rt.online)
     }
 
-    /// Returns `true` when the active sync runtime has any runnable local
-    /// outbox intent according to the engine's own eligibility selector
-    /// (skipping user-held `slot_taken`/`path_too_deep`, sync-paused org,
-    /// access-revoked intents, and retry cooldowns expiring after
-    /// `remaining_ms`).
+    /// Returns `true` when the active sync runtime still has runnable
+    /// background work: either deferred discovery recovery waiting on the
+    /// WebSocket ack/close (`pending_ack_discovery_recovery`), or a runnable
+    /// local outbox intent under the engine's eligibility selector (skipping
+    /// user-held `slot_taken`/`path_too_deep`, sync-paused org, access-revoked
+    /// intents, retry cooldowns expiring after `remaining_ms`, and — when
+    /// `require_credentials` is true — intents when no executor is installed).
     pub fn has_runnable_local_intents<H: EngineHostCallbacks>(
         &self,
         host: &H,
         remaining_ms: u64,
+        require_credentials: bool,
     ) -> bool {
         let Some(rt) = self.sync.as_ref() else {
             return false;
         };
+        if rt.pending_ack_discovery_recovery {
+            return true;
+        }
+        if require_credentials && rt.executor.is_none() {
+            return false;
+        }
         let deadline_ms = host.now_ms().saturating_add(remaining_ms);
         match select_next_eligible_intent(rt, host) {
             Ok(SelectedIntent::None) => false,
@@ -90,7 +99,8 @@ mod tests {
         ));
         state.sync = Some(rt);
 
-        assert!(!state.has_runnable_local_intents(&host, 500));
-        assert!(state.has_runnable_local_intents(&host, 10_000));
+        assert!(!state.has_runnable_local_intents(&host, 500, false));
+        assert!(state.has_runnable_local_intents(&host, 10_000, false));
+        assert!(!state.has_runnable_local_intents(&host, 10_000, true));
     }
 }

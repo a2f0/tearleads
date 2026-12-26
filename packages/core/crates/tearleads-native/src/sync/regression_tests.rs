@@ -12,12 +12,15 @@ use tearleads_client::repos::intents::{
 };
 use tearleads_proto::engine::v1 as pb;
 
-use super::lifecycle_tests::{call_raw_rpc_err, close_and_stop, start_sync_session};
+use super::lifecycle_tests::{
+    call_raw_rpc_err, close_and_stop, cold_start_request_with_credentials, enroll_test_device,
+    start_sync_session,
+};
 use super::tests::mock_server::{MockServerMode, spawn_mock_api_server_with_logout_counter};
 use super::tests::{
     cold_start_request, enable_native_sync, enable_native_sync_epoch, open_enabled_session,
     open_seeded_handle, poll_events, poll_events_for_epoch, poll_until, run_bg_sync,
-    spawn_stalling_tcp_server, sync_init, sync_set_session,
+    spawn_stalling_tcp_server, sync_init, sync_set_session, sync_step,
 };
 use crate::engine_entry::lookup_engine;
 use crate::engine_tests::call_proto;
@@ -227,7 +230,7 @@ fn held_slot_taken_intent_allows_drain_to_settle() {
     );
     let entry = lookup_engine(handle).unwrap();
     assert!(
-        !super::background::has_pending_local_intents(&entry, Duration::from_secs(5)),
+        !super::background::has_pending_local_intents(&entry, Duration::from_secs(5), false),
         "user-held slot_taken intent must not block background settle"
     );
     let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":3000}"#);
@@ -292,6 +295,7 @@ fn pending_local_intent_prevents_drain_from_settling() {
     assert!(super::background::has_pending_local_intents(
         &entry,
         Duration::from_secs(5),
+        false,
     ));
     let (rc, res) = run_bg_sync(handle, r#"{"mode":"drain","budgetMs":600}"#);
     assert_eq!(rc, 0);
@@ -338,4 +342,61 @@ fn stale_epoch_poller_between_polls_sees_closed_without_stealing_new_epoch_event
         "expected epoch2 syncError event to remain intact: {fresh_batch}"
     );
     assert_eq!(unsafe { crate::tearleads_native_engine_close(handle) }, 0);
+}
+
+#[test]
+fn cold_start_waits_for_deferred_discovery_recovery_before_settling() {
+    const DEVICE_UUID: &str = "00000000-0000-4000-8000-000000000002";
+    let (origin, stop, _) =
+        spawn_mock_api_server_with_logout_counter(MockServerMode::DelayedWsUpgrade {
+            ws_delay_ms: 450,
+        });
+    let handle = open_seeded_handle();
+    enroll_test_device(handle, &origin, "u-bg-ack", DEVICE_UUID);
+    let req = cold_start_request_with_credentials(&origin, "u-bg-ack", DEVICE_UUID, false);
+    let t0 = Instant::now();
+    let (rc, res) = run_bg_sync(handle, &req);
+    assert_eq!(rc, 0, "cold_start failed: {res}");
+    assert_eq!(res["outcome"], "settled");
+    assert!(
+        t0.elapsed() >= Duration::from_millis(400),
+        "cold_start must wait for deferred discovery recovery (WS ack) even with waitForRealtimeAck=false; elapsed={:?}",
+        t0.elapsed()
+    );
+    close_and_stop(handle, &stop);
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn close_racing_with_enable_native_sync_joins_cleanly() {
+    for _ in 0..8 {
+        let handle = open_seeded_handle();
+        let enabler = thread::spawn(move || enable_native_sync(handle, r#"{"enabled":true}"#));
+        let closer = thread::spawn(move || unsafe { crate::tearleads_native_engine_close(handle) });
+        let _ = enabler.join().unwrap();
+        assert_eq!(closer.join().unwrap(), 0);
+        // Handle must remain closed and wake any subsequent poll immediately.
+        assert_eq!(poll_events(handle, 100)["closed"], Value::Bool(true));
+    }
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn sync_set_online_false_drops_queued_pre_offline_effects() {
+    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "offline-q");
+    let _ = sync_step(handle);
+    set_online(handle, false);
+    thread::sleep(Duration::from_millis(120));
+    let status: pb::GetSyncStatusResponse = call_proto(
+        handle,
+        "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
+        &pb::GetSyncStatusRequest {},
+    );
+    let st = status.status.unwrap();
+    assert_eq!(
+        st.realtime_state,
+        i32::from(pb::RealtimeState::Disconnected)
+    );
+    assert!(!st.tree_ready);
+    close_and_stop(handle, &stop);
 }

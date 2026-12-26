@@ -18,6 +18,9 @@ use tungstenite::Message;
 #[derive(Clone, Copy)]
 pub(crate) enum MockServerMode {
     HealthyRealtime,
+    DelayedWsUpgrade {
+        ws_delay_ms: u64,
+    },
     SessionRefreshRequired,
     ServerError503,
     PaymentRequiredOnMemberships,
@@ -183,6 +186,9 @@ fn handle_mock_connection(
     let path = first_line.split_whitespace().nth(1).unwrap_or("/");
 
     if head_str.to_ascii_lowercase().contains("upgrade: websocket") {
+        if let MockServerMode::DelayedWsUpgrade { ws_delay_ms } = mode {
+            thread::sleep(Duration::from_millis(ws_delay_ms));
+        }
         handle_mock_websocket(stream, head, stop);
         return;
     }

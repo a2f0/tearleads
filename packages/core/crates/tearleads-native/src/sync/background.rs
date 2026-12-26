@@ -188,6 +188,7 @@ pub(crate) fn list_revisions(entry: &Arc<NativeEngineEntry>) -> BTreeMap<String,
 pub(crate) fn has_pending_local_intents(
     entry: &Arc<NativeEngineEntry>,
     remaining: Duration,
+    require_credentials: bool,
 ) -> bool {
     let Ok(guard) = entry.instance.lock() else {
         return false;
@@ -195,7 +196,7 @@ pub(crate) fn has_pending_local_intents(
     let remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
     guard.as_ref().is_some_and(|inst| {
         inst.state
-            .has_runnable_local_intents(&inst.host, remaining_ms)
+            .has_runnable_local_intents(&inst.host, remaining_ms, require_credentials)
     })
 }
 
@@ -311,7 +312,7 @@ fn run_drain_mode(
             break BackgroundSyncOutcome::OfflineOrError;
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if status_is_idle(&status) && !has_pending_local_intents(entry, remaining) {
+        if status_is_idle(&status) && !has_pending_local_intents(entry, remaining, false) {
             let now = Instant::now();
             let since = *quiet_since.get_or_insert(now);
             if now.duration_since(since) >= Duration::from_millis(QUIET_SETTLE_MS) {

@@ -32,7 +32,7 @@ use crate::{
     tearleads_native_engine_proto_call,
 };
 
-fn enroll_test_device(handle: u64, trust_domain: &str, user_id: &str, device_id: &str) {
+pub(super) fn enroll_test_device(handle: u64, trust_domain: &str, user_id: &str, device_id: &str) {
     let (dev_pub, dev_priv) = ml_dsa87_keygen(&[0x41_u8; 32]).unwrap();
     let (dev_kem_pub, dev_kem_priv) = ml_kem1024_keygen(&[0x42_u8; 64]).unwrap();
     let row = UserDeviceEnrollment {
@@ -368,18 +368,17 @@ fn drain_mode_cancels_promptly_under_active_stalled_work() {
     close_and_stop(handle, &stop);
 }
 
-#[test]
-#[allow(unsafe_code)]
-fn cold_start_installs_credentials_proto_before_stepping() {
-    const DEVICE_UUID: &str = "00000000-0000-4000-8000-000000000001";
-    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
-    let handle = open_seeded_handle();
-    enroll_test_device(handle, &origin, "u-bg-cred", DEVICE_UUID);
+pub(super) fn cold_start_request_with_credentials(
+    origin: &str,
+    user_id: &str,
+    device_uuid: &str,
+    wait_for_ack: bool,
+) -> String {
     let creds = pb::SyncInstallCredentialsRequest {
         author: Some(pb::SyncAuthorCredentials {
-            organization_id: "org-bg-cred".to_owned(),
-            signer_user_id: "u-bg-cred".to_owned(),
-            signer_device_id: Some(DEVICE_UUID.to_owned()),
+            organization_id: format!("org-{user_id}"),
+            signer_user_id: user_id.to_owned(),
+            signer_device_id: Some(device_uuid.to_owned()),
             use_enrolled_device_signer: true,
             signer_public_key: None,
             signer_secret_key: None,
@@ -389,66 +388,36 @@ fn cold_start_installs_credentials_proto_before_stepping() {
         group_policies: Vec::new(),
         signer_public_keys: Vec::new(),
         known_keks: std::collections::HashMap::new(),
-        runtime_peer_seed: "peer-seed-bg-cred".to_owned(),
+        runtime_peer_seed: format!("peer-seed-{user_id}"),
         only_if_missing: true,
     };
-    let req = json!({
+    json!({
         "mode": "cold_start",
         "apiOrigin": origin,
         "appKind": "documents",
-        "userId": "u-bg-cred",
-        "deviceId": DEVICE_UUID,
-        "authToken": "tok-bg-cred-0123456789",
+        "userId": user_id,
+        "deviceId": device_uuid,
+        "authToken": format!("tok-{user_id}-0123456789"),
         "issuedAtMs": 1_775_044_800_000_u64,
         "credentialsProtoBase64": encode_canonical_base64(&creds.encode_to_vec()),
         "budgetMs": 8000,
         "initialCrawl": true,
-        "waitForRealtimeAck": true
+        "waitForRealtimeAck": wait_for_ack
     })
-    .to_string();
+    .to_string()
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn cold_start_installs_credentials_proto_before_stepping() {
+    const DEVICE_UUID: &str = "00000000-0000-4000-8000-000000000001";
+    let (origin, stop) = spawn_mock_api_server(MockServerMode::HealthyRealtime);
+    let handle = open_seeded_handle();
+    enroll_test_device(handle, &origin, "u-bg-cred", DEVICE_UUID);
+    let req = cold_start_request_with_credentials(&origin, "u-bg-cred", DEVICE_UUID, true);
     let (rc, res) = run_bg_sync(handle, &req);
     assert_eq!(rc, 0, "cold_start with credentials failed: {res}");
     assert_eq!(res["outcome"], "settled");
-    close_and_stop(handle, &stop);
-}
-
-#[test]
-#[allow(unsafe_code)]
-fn close_racing_with_enable_native_sync_joins_cleanly() {
-    for _ in 0..8 {
-        let handle = open_seeded_handle();
-        let enabler = thread::spawn(move || enable_native_sync(handle, r#"{"enabled":true}"#));
-        let closer = thread::spawn(move || unsafe { tearleads_native_engine_close(handle) });
-        let _ = enabler.join().unwrap();
-        assert_eq!(closer.join().unwrap(), 0);
-        // Handle must remain closed and wake any subsequent poll immediately.
-        assert_eq!(poll_events(handle, 100)["closed"], Value::Bool(true));
-    }
-}
-
-#[test]
-#[allow(unsafe_code)]
-fn sync_set_online_false_drops_queued_pre_offline_effects() {
-    let (handle, _, stop) = open_enabled_session(MockServerMode::HealthyRealtime, "offline-q");
-    let _ = sync_step(handle);
-    // Immediately mark offline so any queued pre-offline ApplyEffects are dropped.
-    let _: pb::SyncSetOnlineResponse = call_proto(
-        handle,
-        "tearleads.engine.v1.EngineSyncService/SyncSetOnline",
-        &pb::SyncSetOnlineRequest { online: false },
-    );
-    thread::sleep(Duration::from_millis(120));
-    let status: pb::GetSyncStatusResponse = call_proto(
-        handle,
-        "tearleads.engine.v1.EngineSyncService/GetSyncStatus",
-        &pb::GetSyncStatusRequest {},
-    );
-    let st = status.status.unwrap();
-    assert_eq!(
-        st.realtime_state,
-        i32::from(pb::RealtimeState::Disconnected)
-    );
-    assert!(!st.tree_ready);
     close_and_stop(handle, &stop);
 }
 

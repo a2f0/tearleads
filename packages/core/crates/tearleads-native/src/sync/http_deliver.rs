@@ -11,7 +11,7 @@ use super::events::{EpochEventSink, HttpMetricOutcome, NativePushEvent};
 use super::http::emit_cancelled_metric;
 use super::proto::{extract_server_timing, organizations_refused_for_payment};
 use super::runtime::{CompletedHttp, DriverShared};
-use super::worker::{dispatch_engine_callback_checked, is_generation_current};
+use super::worker::{CallbackDispatch, dispatch_engine_callback_checked, is_generation_current};
 use crate::engine_entry::NativeEngineEntry;
 
 fn release_in_flight_http(
@@ -126,9 +126,23 @@ fn deliver_http_ok(
         &deliver_req,
     );
     release_in_flight_http(shared, request_id, cancel);
-    if delivered.is_none() {
-        emit_cancelled_metric(events, request_id, method_label, url.to_owned());
-        return;
+    match delivered {
+        CallbackDispatch::Skipped => {
+            emit_cancelled_metric(events, request_id, method_label, url.to_owned());
+            return;
+        }
+        CallbackDispatch::RpcError => {
+            events.push(NativePushEvent::HttpMetricFinish {
+                request_id,
+                method: method_label.to_owned(),
+                url: url.to_owned(),
+                outcome: HttpMetricOutcome::Failed,
+                status: Some(status_code),
+                server_timing,
+            });
+            return;
+        }
+        CallbackDispatch::Delivered(_) => {}
     }
     if (200..400).contains(&status_code) {
         entry.http_completed_count.fetch_add(1, Ordering::AcqRel);
@@ -163,7 +177,7 @@ fn deliver_http_err(
     cancel: &Arc<AtomicBool>,
     err: &PortError,
 ) {
-    let response_rejected = matches!(err, PortError::Io(_) | PortError::InvalidInput(_));
+    let response_rejected = matches!(err, PortError::Io(_));
     let deliver_req = pb::SyncDeliverHttpErrorRequest {
         request_id,
         message: err.to_string(),
@@ -180,7 +194,7 @@ fn deliver_http_err(
         &deliver_req,
     );
     release_in_flight_http(shared, request_id, cancel);
-    if delivered.is_none() {
+    if matches!(delivered, CallbackDispatch::Skipped) {
         emit_cancelled_metric(events, request_id, method_label, url);
         return;
     }

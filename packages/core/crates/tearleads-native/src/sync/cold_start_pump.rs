@@ -301,7 +301,7 @@ pub(crate) fn pump_cold_start_events(runner: &mut ColdStartRunner) -> bool {
                 let req = pb::SyncDeliverHttpErrorRequest {
                     request_id: done.request_id,
                     message: err.to_string(),
-                    response_rejected: matches!(err, PortError::Io(_) | PortError::InvalidInput(_)),
+                    response_rejected: matches!(err, PortError::Io(_)),
                 };
                 deliver_simple_status(
                     runner,
