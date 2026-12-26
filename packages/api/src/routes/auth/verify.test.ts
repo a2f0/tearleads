@@ -1,18 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
 import {
-  authChallengeSigningBytes,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   ML_DSA87_SIGNATURE_BYTES,
-  sign,
   toFingerprint,
 } from "@tearleads/crypto";
-import invariant from "invariant";
+import { submitRegistration, submitVerify } from "../../../test/helpers/api";
 import {
-  requestChallenge,
-  submitRegistration,
-  submitVerify,
-} from "../../../test/helpers/api";
+  requestAndVerifyChallenge,
+  requestChallengeString,
+  signAuthChallenge,
+} from "../../../test/helpers/auth/sessionAuthFixtures";
 import { del, get } from "../../adapters/keyValueStore";
 import { consumeWebSocketTicket } from "../../realtime/wsTicket";
 import { routeApp } from "../../routeApp";
@@ -36,20 +34,10 @@ test("authenticates with a valid signature", async () => {
   expect(registrationRes.status).toBe(200);
   const registrationBody = await registrationRes.json();
 
-  const challengeRes = await requestChallenge(fingerprint);
-  const { challenge } = await challengeRes.json();
-  invariant(typeof challenge === "string", "expected challenge string");
-
-  const signature = sign(
-    authChallengeSigningBytes({
-      apiOrigin: "http://localhost",
-      challengeHex: challenge,
-      fingerprint,
-    }),
-    signingKeys.signingPrivateKey,
-  );
-
-  const res = await submitVerify(fingerprint, signature);
+  const res = await requestAndVerifyChallenge({
+    fingerprint,
+    signingPrivateKey: signingKeys.signingPrivateKey,
+  });
   expect(res.status).toBe(200);
   const body = await res.json();
   expect(body.authenticated).toBe(true);
@@ -76,41 +64,24 @@ test("returns 401 when no challenge exists", async () => {
 });
 
 test("returns 401 with wrong secret key", async () => {
-  const challengeRes = await requestChallenge(fingerprint);
-  const { challenge } = await challengeRes.json();
-
   const wrongKeys = generateSigningSeedAndKeyPair();
-  const signature = sign(
-    authChallengeSigningBytes({
-      apiOrigin: "http://localhost",
-      challengeHex: challenge,
-      fingerprint,
-    }),
-    wrongKeys.signingPrivateKey,
-  );
-
-  const res = await submitVerify(fingerprint, signature);
+  const res = await requestAndVerifyChallenge({
+    fingerprint,
+    signingPrivateKey: wrongKeys.signingPrivateKey,
+  });
   expect(res.status).toBe(401);
   const body = await res.json();
   expect(body.authenticated).toBe(false);
 });
 
 test("a challenge relayed from another API was signed for its origin", async () => {
-  const challengeRes = await requestChallenge(fingerprint);
-  const { challenge } = await challengeRes.json();
-
   // A malicious API relays this API's challenge; the client signs for the API
   // it meant to reach, which is not this one.
-  const signature = sign(
-    authChallengeSigningBytes({
-      apiOrigin: "https://relaying-api.example",
-      challengeHex: challenge,
-      fingerprint,
-    }),
-    signingKeys.signingPrivateKey,
-  );
-
-  const res = await submitVerify(fingerprint, signature);
+  const res = await requestAndVerifyChallenge({
+    apiOrigin: "https://relaying-api.example",
+    fingerprint,
+    signingPrivateKey: signingKeys.signingPrivateKey,
+  });
   expect(res.status).toBe(401);
   expect(await res.json()).toEqual({
     authenticated: false,
@@ -119,17 +90,12 @@ test("a challenge relayed from another API was signed for its origin", async () 
 });
 
 test("challenge is consumed after use", async () => {
-  const challengeRes = await requestChallenge(fingerprint);
-  const { challenge } = await challengeRes.json();
-
-  const signature = sign(
-    authChallengeSigningBytes({
-      apiOrigin: "http://localhost",
-      challengeHex: challenge,
-      fingerprint,
-    }),
-    signingKeys.signingPrivateKey,
-  );
+  const challenge = await requestChallengeString(fingerprint);
+  const signature = signAuthChallenge({
+    challenge,
+    fingerprint,
+    signingPrivateKey: signingKeys.signingPrivateKey,
+  });
 
   const first = await submitVerify(fingerprint, signature);
   expect(first.status).toBe(200);

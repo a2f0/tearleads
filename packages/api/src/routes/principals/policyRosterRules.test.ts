@@ -3,36 +3,34 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   groups as groupsTable,
   organizationRosterEntries,
-  organizations,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
   bootstrapRoot,
   buildRootGrantRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
 import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import { putGroupPolicy } from "../../../test/helpers/principalPolicy";
 import {
-  createSignedPrincipalState,
-  getDefaultOrganizationId,
-  putGroupPolicy,
-} from "../../../test/helpers/principalPolicy";
-import { registerUser } from "../../../test/helpers/registerUser";
+  putReservedGroupSuccessor,
+  signGroupPolicyForActor,
+} from "../../../test/helpers/principals/policyFixtures";
+import {
+  registerAndAuthenticateWithOrganization,
+  registerUser,
+} from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 
 test("PUT /principals/:principalType/:principalId/policy syncs org roster from Members reachability", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const member = createTestUser();
   await registerUser(member);
 
-  const organizationId = await getDefaultOrganizationId(actor.userId);
   await addOrganizationMember({ actor, member, organizationId });
   const rosterEntries = await db
     .select({
@@ -49,48 +47,18 @@ test("PUT /principals/:principalType/:principalId/policy syncs org roster from M
 
 test("PUT /principals/:principalType/:principalId/policy rejects Admins users who are not organization members", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const outsider = createTestUser();
   await registerUser(outsider);
 
-  const [organization] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId));
-  invariant(organization, "expected organization row");
-  const currentAdmins = await getCurrentPrincipalState(
-    "group",
-    organization.adminGroupId,
-    db,
-  );
-  invariant(currentAdmins, "expected current Admins state");
-
-  const projection = [
-    { userId: actor.userId, role: "admin" as const },
-    { userId: outsider.userId, role: "admin" as const },
-  ];
-  const signedState = await createSignedPrincipalState({
-    principalType: "group",
-    principalId: organization.adminGroupId,
-    version: currentAdmins.version + 1,
-    prevStateHash: currentAdmins.stateHash,
-    keyEpoch: currentAdmins.keyEpoch + 1,
-    members: projection.map((projectionMember) => ({
-      userId: projectionMember.userId,
-    })),
-    projection,
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-  });
-
-  const response = await putGroupPolicy({
+  const { response } = await putReservedGroupSuccessor({
     actor,
+    groupKind: "admin",
     organizationId,
-    principalId: organization.adminGroupId,
-    signedState,
+    projection: [
+      { userId: actor.userId, role: "admin" },
+      { userId: outsider.userId, role: "admin" },
+    ],
   });
 
   expect(response.status).toBe(409);
@@ -104,46 +72,16 @@ test("PUT /principals/:principalType/:principalId/policy rejects a Members remov
   // untouched, which would leave an admin nobody can see and nobody bills.
   // Admins has to be unwound first — the order the disable flow already uses.
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const admin = createTestUser();
   await registerUser(admin);
   await addUserToAdminGroup({ actor, member: admin, organizationId });
 
-  const [organization] = await db
-    .select({ memberGroupId: organizations.memberGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId));
-  invariant(organization, "expected organization row");
-  const currentMembers = await getCurrentPrincipalState(
-    "group",
-    organization.memberGroupId,
-    db,
-  );
-  invariant(currentMembers, "expected current Members state");
-
-  const projection = [{ userId: actor.userId, role: "admin" as const }];
-  const signedState = await createSignedPrincipalState({
-    principalType: "group",
-    principalId: organization.memberGroupId,
-    version: currentMembers.version + 1,
-    prevStateHash: currentMembers.stateHash,
-    keyEpoch: currentMembers.keyEpoch + 1,
-    members: projection.map((projectionMember) => ({
-      userId: projectionMember.userId,
-    })),
-    projection,
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-  });
-
-  const response = await putGroupPolicy({
+  const { currentState, groupId, response } = await putReservedGroupSuccessor({
     actor,
+    groupKind: "member",
     organizationId,
-    principalId: organization.memberGroupId,
-    signedState,
+    projection: [{ userId: actor.userId, role: "admin" }],
   });
 
   // The roster and policy removal roll back rather than stranding an admin.
@@ -152,16 +90,14 @@ test("PUT /principals/:principalType/:principalId/policy rejects a Members remov
     error:
       "Remove users from other organization groups before removing them from Members",
   });
-  expect(
-    (await getCurrentPrincipalState("group", organization.memberGroupId, db))
-      ?.version,
-  ).toBe(currentMembers.version);
+  expect((await getCurrentPrincipalState("group", groupId, db))?.version).toBe(
+    currentState.version,
+  );
 });
 
 test("PUT Members policy rejects direct-grant removal and rolls back", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const member = createTestUser();
   await registerUser(member);
   const root = await bootstrapRoot(actor);
@@ -185,38 +121,15 @@ test("PUT Members policy rejects direct-grant removal and rolls back", async () 
   expect(grantResponse.status, await grantResponse.clone().text()).toBe(200);
   expect(isContainerMutationResponse(await grantResponse.json())).toBe(true);
 
-  const organizationId = await getDefaultOrganizationId(actor.userId);
-  const [organization] = await db
-    .select({ memberGroupId: organizations.memberGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, organizationId))
-    .limit(1);
-  invariant(organization, "expected organization row");
-  const currentMembers = await getCurrentPrincipalState(
-    "group",
-    organization.memberGroupId,
-    db,
-  );
-  invariant(currentMembers, "expected current Members state");
-  const projection = [{ userId: actor.userId, role: "admin" as const }];
-  const signedState = await createSignedPrincipalState({
-    principalType: "group",
-    principalId: organization.memberGroupId,
-    version: currentMembers.version + 1,
-    prevStateHash: currentMembers.stateHash,
-    keyEpoch: currentMembers.keyEpoch + 1,
-    members: projection.map(({ userId }) => ({ userId })),
-    projection,
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-  });
-
-  const removalResponse = await putGroupPolicy({
+  const {
+    currentState,
+    groupId,
+    response: removalResponse,
+  } = await putReservedGroupSuccessor({
     actor,
+    groupKind: "member",
     organizationId,
-    principalId: organization.memberGroupId,
-    signedState,
+    projection: [{ userId: actor.userId, role: "admin" }],
   });
 
   expect(removalResponse.status).toBe(409);
@@ -225,9 +138,8 @@ test("PUT Members policy rejects direct-grant removal and rolls back", async () 
       "Members with direct container grants must be unshared before removal",
   });
   expect(
-    (await getCurrentPrincipalState("group", organization.memberGroupId, db))
-      ?.stateHash,
-  ).toBe(currentMembers.stateHash);
+    (await getCurrentPrincipalState("group", groupId, db))?.stateHash,
+  ).toBe(currentState.stateHash);
   expect(
     await db
       .select({
@@ -241,9 +153,7 @@ test("PUT Members policy rejects direct-grant removal and rolls back", async () 
 
 test("PUT /principals/:principalType/:principalId/policy rejects disabled roster users in non-Members groups", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const disabledUser = createTestUser();
   await registerUser(disabledUser);
   await db.insert(organizationRosterEntries).values({
@@ -259,26 +169,13 @@ test("PUT /principals/:principalType/:principalId/policy rejects disabled roster
     id: groupId,
     organizationId,
   });
-  const projection = [
-    {
-      userId: actor.userId,
-      role: "admin" as const,
-    },
-    {
-      userId: disabledUser.userId,
-      role: "member" as const,
-    },
-  ];
-  const signedState = await createSignedPrincipalState({
-    principalType: "group",
+  const signedState = await signGroupPolicyForActor({
+    actor,
     principalId: groupId,
-    members: projection.map((projectionMember) => ({
-      userId: projectionMember.userId,
-    })),
-    projection,
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
+    projection: [
+      { userId: actor.userId, role: "admin" },
+      { userId: disabledUser.userId, role: "member" },
+    ],
   });
 
   const response = await putGroupPolicy({

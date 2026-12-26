@@ -1,13 +1,10 @@
-import { afterAll, expect, test } from "bun:test";
-import {
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  toFingerprint,
-} from "@tearleads/crypto";
+import { afterAll, test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createRegistrationRequestBody } from "../../../test/helpers/api";
+import {
+  buildRegistrationRequest,
+  expectRegistrationRejected,
+} from "../../../test/helpers/auth/registrationFixtures";
 import { del } from "../../adapters/keyValueStore";
-import { routeApp } from "../../routeApp";
 
 const fingerprints = new Set<string>();
 
@@ -16,20 +13,11 @@ afterAll(async () => {
 });
 
 test("POST /auth/register preserves principal policy authorization errors", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  fingerprints.add(await toFingerprint(signingPublicKey));
-  const body = await createRegistrationRequestBody(
-    signingPublicKey,
-    signingPrivateKey,
-    publicKey,
-  );
+  const { body, fingerprint } = await buildRegistrationRequest();
+  fingerprints.add(fingerprint);
 
-  const response = await routeApp.request("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  await expectRegistrationRejected(
+    {
       ...body,
       initialOrganizationPolicy: {
         ...body.initialOrganizationPolicy,
@@ -38,32 +26,20 @@ test("POST /auth/register preserves principal policy authorization errors", asyn
           signature: bytesToBase64(new Uint8Array(64)),
         },
       },
-    }),
-  });
-
-  expect(response.status).toBe(403);
-  expect(await response.json()).toEqual({
-    error: "Invalid principal state signature",
-  });
+    },
+    403,
+    { error: "Invalid principal state signature" },
+  );
 });
 
 test.each(["initialAdminGroup", "initialMemberGroup"] as const)(
   "POST /auth/register rejects legacy plaintext metadata for %s",
   async (groupField) => {
-    const { signingPrivateKey, signingPublicKey } =
-      generateSigningSeedAndKeyPair();
-    const { publicKey } = generateKemSeedAndKeyPair();
-    const body = await createRegistrationRequestBody(
-      signingPublicKey,
-      signingPrivateKey,
-      publicKey,
-    );
+    const { body, fingerprint } = await buildRegistrationRequest();
     const group = body[groupField];
-    fingerprints.add(await toFingerprint(signingPublicKey));
-    const response = await routeApp.request("/auth/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    fingerprints.add(fingerprint);
+    await expectRegistrationRejected(
+      {
         ...body,
         [groupField]: {
           ...group,
@@ -77,11 +53,9 @@ test.each(["initialAdminGroup", "initialMemberGroup"] as const)(
             },
           },
         },
-      }),
-    });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: "Group metadata format is invalid",
-    });
+      },
+      400,
+      { error: "Group metadata format is invalid" },
+    );
   },
 );

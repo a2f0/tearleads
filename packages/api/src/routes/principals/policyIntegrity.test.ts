@@ -1,71 +1,34 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
-  organizations,
   principalMembershipProjection,
   users,
 } from "@tearleads/api-shared/schema";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
+import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
+import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
 import {
-  createPolicyTestGroup,
-  createSignedPrincipalState,
-  getDefaultOrganizationId,
-  submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
+  requestGroupPolicy,
+  seedGroupPolicy,
+} from "../../../test/helpers/principals/policyFixtures";
+import {
+  registerAndAuthenticateWithOrganization,
+  registeredUser,
+} from "../../../test/helpers/registerUser";
 
 test("GET principal policy rejects a database-tampered projection", async () => {
-  const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-
-  const principalId = crypto.randomUUID();
-  await createPolicyTestGroup(actor.userId, principalId);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
-  const signedState = await createSignedPrincipalState({
-    principalType: "group",
-    principalId,
-    members: [{ userId: actor.userId }],
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-  });
-  const putResponse = await submitOrganizationGroupPolicyCommit({
-    actor,
-    groupId: principalId,
-    groupPolicy: signedState,
-    organizationId,
-  });
-  expect(putResponse.status).toBe(200);
-
-  const verifiedResponse = await routeApp.request(
-    `/principals/group/${principalId}/policy`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
-  );
-  expect(verifiedResponse.status).toBe(200);
+  const actor = await registeredUser();
+  const { principalId } = await seedGroupPolicy({ actor });
+  expect((await requestGroupPolicy(actor, principalId)).status).toBe(200);
 
   await db
     .update(principalMembershipProjection)
     .set({ role: "member" })
     .where(eq(principalMembershipProjection.principalId, principalId));
 
-  const getResponse = await routeApp.request(
-    `/principals/group/${principalId}/policy`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
-  );
-
+  const getResponse = await requestGroupPolicy(actor, principalId);
   expect(getResponse.status).toBe(409);
   expect(await getResponse.json()).toEqual({
     error:
@@ -74,37 +37,9 @@ test("GET principal policy rejects a database-tampered projection", async () => 
 });
 
 test("GET principal policy rejects a signer key edited after verification", async () => {
-  const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-
-  const principalId = crypto.randomUUID();
-  await createPolicyTestGroup(actor.userId, principalId);
-  const organizationId = await getDefaultOrganizationId(actor.userId);
-  const signedState = await createSignedPrincipalState({
-    principalType: "group",
-    principalId,
-    members: [{ userId: actor.userId }],
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-  });
-  const putResponse = await submitOrganizationGroupPolicyCommit({
-    actor,
-    groupId: principalId,
-    groupPolicy: signedState,
-    organizationId,
-  });
-  expect(putResponse.status).toBe(200);
-
-  const verifiedResponse = await routeApp.request(
-    `/principals/group/${principalId}/policy`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
-  );
-  expect(verifiedResponse.status).toBe(200);
+  const actor = await registeredUser();
+  const { principalId } = await seedGroupPolicy({ actor });
+  expect((await requestGroupPolicy(actor, principalId)).status).toBe(200);
 
   const replacementSigner = createTestUser();
   await db
@@ -116,14 +51,7 @@ test("GET principal policy rejects a signer key edited after verification", asyn
     })
     .where(eq(users.id, actor.userId));
 
-  const getResponse = await routeApp.request(
-    `/principals/group/${principalId}/policy`,
-    {
-      method: "GET",
-      headers: { Authorization: `Bearer ${actor.token}` },
-    },
-  );
-
+  const getResponse = await requestGroupPolicy(actor, principalId);
   expect(getResponse.status).toBe(409);
   expect(await getResponse.json()).toEqual({
     error:
@@ -133,64 +61,22 @@ test("GET principal policy rejects a signer key edited after verification", asyn
 
 test("GET externally administered policy rejects an edited cached authority", async () => {
   const actor = createTestUser();
-  await registerUser(actor);
-  await authenticate(actor);
-
-  const [user] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, actor.userId));
-  if (!user) {
-    throw new Error("expected registered user");
-  }
-  const [organization] = await db
-    .select({ adminGroupId: organizations.adminGroupId })
-    .from(organizations)
-    .where(eq(organizations.id, user.organizationId));
-  if (!organization) {
-    throw new Error("expected registered organization");
-  }
-
-  const groupId = crypto.randomUUID();
-  const createResponse = await requestAfterPrincipalPreparation(
-    `/organizations/${user.organizationId}/groups`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${actor.token}`,
-      },
-      body: JSON.stringify(
-        await createGroupRequest({
-          actor,
-          groupId,
-          includeActorAsAdmin: false,
-          name: "Externally administered",
-        }),
-      ),
-    },
-  );
-  expect(createResponse.status).toBe(200);
-
-  const policyPath = `/principals/group/${groupId}/policy`;
-  const verifiedResponse = await routeApp.request(policyPath, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${actor.token}` },
+  const organizationId = await registerAndAuthenticateWithOrganization(actor);
+  const { adminGroupId } = await loadOrganizationGroups(organizationId);
+  const { groupId } = await createOrganizationGroupAndAssert({
+    actor,
+    includeActorAsAdmin: false,
+    name: "Externally administered",
+    organizationId,
   });
-  expect(verifiedResponse.status).toBe(200);
+  expect((await requestGroupPolicy(actor, groupId)).status).toBe(200);
 
   await db
     .update(principalMembershipProjection)
     .set({ role: "member" })
-    .where(
-      eq(principalMembershipProjection.principalId, organization.adminGroupId),
-    );
+    .where(eq(principalMembershipProjection.principalId, adminGroupId));
 
-  const getResponse = await routeApp.request(policyPath, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${actor.token}` },
-  });
-
+  const getResponse = await requestGroupPolicy(actor, groupId);
   expect(getResponse.status).toBe(409);
   expect(await getResponse.json()).toEqual({
     error:

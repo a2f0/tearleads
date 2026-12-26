@@ -1,25 +1,19 @@
 import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
 import { openApiDocument } from "./openApi";
+import {
+  expectOpenApiOperationContract,
+  requireOpenApiOperation,
+} from "./operationContract.testUtils";
 
 const ajv = new Ajv2020({ allErrors: true, strict: true });
 
-const challengePost = openApiDocument.paths["/auth/challenge"]?.post;
-const verifyPost = openApiDocument.paths["/auth/verify"]?.post;
-if (challengePost === undefined || verifyPost === undefined) {
-  throw new Error("Auth OpenAPI operations are missing");
-}
-if (
-  challengePost.requestBody === undefined ||
-  verifyPost.requestBody === undefined
-) {
-  throw new Error("Auth OpenAPI request bodies are missing");
-}
-
+const challengePost = requireOpenApiOperation("/auth/challenge", "post");
+const verifyPost = requireOpenApiOperation("/auth/verify", "post");
 const challengeRequestSchema =
-  challengePost.requestBody.content["application/json"]?.schema;
+  challengePost.requestBody?.content["application/json"]?.schema;
 const verifyRequestSchema =
-  verifyPost.requestBody.content["application/json"]?.schema;
+  verifyPost.requestBody?.content["application/json"]?.schema;
 if (challengeRequestSchema === undefined || verifyRequestSchema === undefined) {
   throw new Error("Auth OpenAPI JSON request bodies are missing");
 }
@@ -27,28 +21,17 @@ const validateChallengeRequest = ajv.compile(challengeRequestSchema);
 const validateVerifyRequest = ajv.compile(verifyRequestSchema);
 
 test("auth operations emit their public request and response contracts", () => {
-  expect(challengePost.operationId).toBe("auth.challenge");
-  expect(challengePost.parameters).toEqual([]);
-  expect(challengePost.security).toEqual([]);
-  expect(Object.keys(challengePost.responses)).toEqual([
-    "200",
-    "400",
-    "404",
-    "500",
-    "503",
-  ]);
-  expect(verifyPost.operationId).toBe("auth.verify");
-  expect(verifyPost.parameters).toEqual([]);
-  expect(Object.keys(verifyPost.responses)).toEqual([
-    "200",
-    "400",
-    "401",
-    "403",
-    "404",
-    "429",
-    "500",
-    "503",
-  ]);
+  expectOpenApiOperationContract(challengePost, {
+    operationId: "auth.challenge",
+    parameters: [],
+    responses: ["200", "400", "404", "500", "503"],
+    security: [],
+  });
+  expectOpenApiOperationContract(verifyPost, {
+    operationId: "auth.verify",
+    parameters: [],
+    responses: ["200", "400", "401", "403", "404", "429", "500", "503"],
+  });
 
   expect(
     validateChallengeRequest({ fingerprint: "a".repeat(64), future: true }),

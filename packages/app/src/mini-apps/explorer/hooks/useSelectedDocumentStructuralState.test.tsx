@@ -1,23 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  createDestroyedWorkerLoader,
+  createExplorerDocumentSummary,
+  expectDestroyedWorkerTeardownStaysLocal,
+} from "../../../../test/helpers/explorer-hooks/documentActionTestFixtures";
 import { useSelectDocumentProjection } from "./useSelectedDocumentStructuralState";
 
 afterEach(() => {
   cleanup();
 });
 
-function createDocumentSummary(
+function sourceDocument(
   overrides: Partial<DocumentSummary> = {},
 ): DocumentSummary {
-  return {
+  return createExplorerDocumentSummary({
     containerId: "source-container",
-    documentId: "remote-document-1",
-    id: "document-1",
-    title: "Document 1",
-    updatedAt: "2026-05-17T00:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 test("document projection selection updates immediately before async lookup", async () => {
@@ -28,15 +29,15 @@ test("document projection selection updates immediately before async lookup", as
   let resolveDocument: ((value: DocumentSummary | null) => void) | undefined;
   const { result } = renderHook(() =>
     useSelectDocumentProjection({
-      logError: () => undefined,
       activateLinkedDocument: async (documentId, containerId) => {
         activationCalls.push({ containerId, documentId });
-        return createDocumentSummary({ containerId });
+        return sourceDocument({ containerId });
       },
       loadDocumentSummary: async () =>
         new Promise<DocumentSummary | null>((resolve) => {
           resolveDocument = resolve;
         }),
+      logError: () => undefined,
       selectDocument: (id, containerId) => {
         selectedDocuments.push({ containerId, id });
       },
@@ -56,7 +57,7 @@ test("document projection selection updates immediately before async lookup", as
   expect(selectedIds).toEqual([]);
   expect(activationCalls).toEqual([]);
 
-  resolveDocument?.(createDocumentSummary());
+  resolveDocument?.(sourceDocument());
 
   await waitFor(() => {
     expect(activationCalls).toEqual([
@@ -74,12 +75,12 @@ test("document projection selection ignores superseded async lookups", async () 
   >();
   const { result } = renderHook(() =>
     useSelectDocumentProjection({
-      logError: () => undefined,
       activateLinkedDocument: async () => null,
       loadDocumentSummary: async (localId) =>
         new Promise<DocumentSummary | null>((resolve) => {
           pendingLoads.set(localId, resolve);
         }),
+      logError: () => undefined,
       selectDocument: (id, containerId) => {
         selectedDocuments.push({ containerId, id });
       },
@@ -96,10 +97,7 @@ test("document projection selection ignores superseded async lookups", async () 
 
   await act(async () => {
     pendingLoads.get("document-2")?.(
-      createDocumentSummary({
-        containerId: "second-container",
-        id: "document-2",
-      }),
+      sourceDocument({ containerId: "second-container", id: "document-2" }),
     );
     await Promise.resolve();
   });
@@ -124,7 +122,7 @@ test("a failed linked-document activation reports the original error", async () 
         throw failure;
       },
       loadDocumentSummary: async () =>
-        createDocumentSummary({ containerId: "other-container" }),
+        sourceDocument({ containerId: "other-container" }),
       logError: (message, cause) => {
         logged.push([message, cause]);
       },
@@ -145,32 +143,20 @@ test("a failed linked-document activation reports the original error", async () 
 });
 
 test("a linked-document selection lost to database teardown stays local", async () => {
-  const logged: unknown[] = [];
-  let loads = 0;
+  const worker = createDestroyedWorkerLoader();
   const { result } = renderHook(() =>
     useSelectDocumentProjection({
       activateLinkedDocument: async () => null,
-      loadDocumentSummary: async () => {
-        loads += 1;
-        throw new Error("Database worker client has been destroyed.");
-      },
-      logError: (_message, cause) => {
-        logged.push(cause);
-      },
+      loadDocumentSummary: worker.load,
+      logError: worker.logError,
       selectDocument: () => undefined,
       setSelectedId: () => undefined,
     }),
   );
 
-  act(() => {
-    result.current("document-1", "linked-container");
+  await expectDestroyedWorkerTeardownStaysLocal({
+    getLoadCount: worker.getLoadCount,
+    logged: worker.logged,
+    trigger: () => result.current("document-1", "linked-container"),
   });
-
-  await waitFor(() => {
-    expect(loads).toBe(1);
-  });
-  await act(async () => {
-    await Promise.resolve();
-  });
-  expect(logged).toEqual([]);
 });

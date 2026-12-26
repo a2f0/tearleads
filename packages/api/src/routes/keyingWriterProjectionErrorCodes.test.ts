@@ -1,15 +1,10 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containerKeyEpochs } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { DOCUMENT_PROJECTION_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../test/helpers/authenticate";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../test/helpers/registerUser";
+import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
+import { registeredUser } from "../../test/helpers/registerUser";
 import { getWriterProjection } from "../../test/helpers/staleBundleHealKit";
 
 // The document writer-projection route deliberately remaps container-level
@@ -20,11 +15,7 @@ import { getWriterProjection } from "../../test/helpers/staleBundleHealKit";
 // stable codes.
 
 test("a container keying conflict surfaces as a coded 409", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
   // Corrupt the container KEK state: point the epoch row at a different
   // container so loadContainerKekState rejects it as stale.
@@ -51,15 +42,8 @@ test("a container keying conflict surfaces as a coded 409", async () => {
 });
 
 test("a denied projection stays a plain 403 without a projection code", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
-
-  const outsider = createTestUser();
-  await registerUser(outsider);
-  await authenticate(outsider);
+  const { created } = await registeredRootDocument();
+  const outsider = await registeredUser();
 
   const { response, projection } = await getWriterProjection(
     outsider,

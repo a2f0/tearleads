@@ -6,12 +6,7 @@ import {
   documents,
   documentUpdates,
 } from "@tearleads/api-shared/schema";
-import type { DocumentSyncRequest } from "@tearleads/validators/request";
-import {
-  type DocumentSyncResponse,
-  isDocumentLinkSetMutationResponse,
-  isDocumentSyncResponse,
-} from "@tearleads/validators/response";
+import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
@@ -22,6 +17,11 @@ import {
 } from "../../test/helpers/documentLinkMutation";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
+import {
+  commitSignedDocumentUpdate,
+  expectDocumentSyncResponse,
+  postReadOnlyDocumentSync,
+} from "../../test/helpers/routes/writerProjectionFixtures";
 import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
 
 async function loadDocumentWriteRows(documentId: string) {
@@ -58,16 +58,13 @@ test("POST /documents/:documentId/sync records an update once across a retried w
       .where(eq(containers.id, root.kekState.containerId)),
   ]);
 
-  const syncResponse = await postDocumentSync(owner, created.id, request);
-  expect(syncResponse.status).toBe(200);
-  const synced = await syncResponse.json();
-  expect(isDocumentSyncResponse(synced)).toBe(true);
+  const synced = await expectDocumentSyncResponse(
+    await postDocumentSync(owner, created.id, request),
+  );
   expect(synced.acceptedOutgoingUpdateIds).toEqual([updateId]);
   // The write commits to the target hash the request expected, the set the
   // client holds, so the response omits it; the stored header keeps it.
-  const echoed = synced.updates.find(
-    (update: { id: string }) => update.id === updateId,
-  );
+  const echoed = synced.updates.find((update) => update.id === updateId);
   expect(echoed).toBeDefined();
   expect(echoed).not.toHaveProperty("authorizationTargets");
   const [storedHeader] = await db
@@ -101,10 +98,9 @@ test("POST /documents/:documentId/sync records an update once across a retried w
     preSyncUpdatedAt.toISOString(),
   );
 
-  const retryResponse = await postDocumentSync(owner, created.id, request);
-  expect(retryResponse.status).toBe(200);
-  const retried = await retryResponse.json();
-  expect(isDocumentSyncResponse(retried)).toBe(true);
+  const retried = await expectDocumentSyncResponse(
+    await postDocumentSync(owner, created.id, request),
+  );
   expect(retried.acceptedOutgoingUpdateIds).toEqual([updateId]);
 
   const { updates, writeHeaders } = await loadDocumentWriteRows(created.id);
@@ -115,29 +111,19 @@ test("POST /documents/:documentId/sync records an update once across a retried w
 test("POST /documents/:documentId/sync serves historical authorizationTargets and prior-epoch bundles after link and unlink", async () => {
   const fixture = await rootDocumentWithChild();
   const { child, createdDocument: created, owner, root } = fixture;
-  const { request, updateId } = await createSignedDocumentSyncRequest({
+  const { updateId } = await commitSignedDocumentUpdate({
     created,
     owner,
     root,
   });
 
-  const writeResponse = await postDocumentSync(owner, created.id, request);
-  expect(writeResponse.status).toBe(200);
-
   const { linkedDocument } = await linkDocumentToChild(fixture);
 
   // Pulling at the linked target set carries the earlier update's own set:
   // its signed header commits to the pre-link target hash, not the one held.
-  const linkedPullResponse = await postDocumentSync(owner, created.id, {
-    contentKeyEpoch: linkedDocument.contentKeyEpoch,
-    expectedLinkSetManifestHash: linkedDocument.manifestHash,
-    expectedTargetHash: linkedDocument.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  } satisfies DocumentSyncRequest);
-  expect(linkedPullResponse.status).toBe(200);
-  const linkedPull = (await linkedPullResponse.json()) as DocumentSyncResponse;
+  const linkedPull = await expectDocumentSyncResponse(
+    await postReadOnlyDocumentSync(owner, created.id, linkedDocument),
+  );
   const historical = linkedPull.updates.find(
     (update) => update.id === updateId,
   );
@@ -163,18 +149,9 @@ test("POST /documents/:documentId/sync serves historical authorizationTargets an
 
   // Pulling after unlink serves the pre-rotation update together with epoch 1's
   // historical content-key bundle (and never echoes the current epoch's bundle).
-  const syncResponse = await postDocumentSync(owner, created.id, {
-    contentKeyEpoch: unlinkedDocument.contentKeyEpoch,
-    expectedLinkSetManifestHash: unlinkedDocument.manifestHash,
-    expectedTargetHash: unlinkedDocument.targetHash,
-    localVersionVector: null,
-    outgoingUpdates: [],
-    supportsPullPagination: true,
-  } satisfies DocumentSyncRequest);
-
-  expect(syncResponse.status).toBe(200);
-  const synced = (await syncResponse.json()) as DocumentSyncResponse;
-  expect(isDocumentSyncResponse(synced)).toBe(true);
+  const synced = await expectDocumentSyncResponse(
+    await postReadOnlyDocumentSync(owner, created.id, unlinkedDocument),
+  );
   expect(synced.updates.map((update) => update.id)).toEqual([updateId]);
   expect(
     synced.contentKeyBundles.map((bundle) => bundle.contentKeyEpoch),

@@ -3,73 +3,22 @@ import { db } from "@tearleads/api-shared/postgres";
 import type {
   ContainerKekKeyring,
   ContainerKekPredecessorBridge,
-  ContainerKeyEpoch,
-  ContainerKeyWrap,
-  ContainerUserRecipientKey,
-  VerifiedContainerAccessManifest,
   VerifiedContainerKekState,
 } from "@tearleads/crypto";
 import {
-  createContainerKekPredecessorBridge,
-  verifyContainerKekState,
-} from "@tearleads/crypto";
-import {
-  createTestContainerKekKeyring,
-  createTestContainerKekMaterial,
-} from "../../../test/helpers/containerKekMaterial";
+  createContainerRotationArtifacts,
+  verifyUserContainerKekState,
+} from "../../../test/helpers/accessWrite/containerKekFixtures";
+import { createTestContainerKekMaterial } from "../../../test/helpers/containerKekMaterial";
 import {
   createContainerKekStoreUserKey,
   createContainerKekStoreManifestFixture as createContainerManifestFixture,
-  containerKekStoreFixtureHash as fixtureHash,
 } from "../../../test/helpers/containerKekStoreFixtures";
 import {
   getContainerKeyEpochKeyring,
   getCurrentContainerKeyEpoch,
 } from "../read/containerKekStore";
 import { storeVerifiedContainerKekState } from "./containerKekStore";
-
-function createContainerKeyEpochFixture(
-  manifest: VerifiedContainerAccessManifest,
-  keyEpoch: number,
-): ContainerKeyEpoch {
-  const containerKeyEpochId = manifest.state.containerKeyEpochId;
-
-  if (!containerKeyEpochId) {
-    throw new Error("Container manifest fixture is missing a key epoch id");
-  }
-
-  return {
-    id: containerKeyEpochId,
-    containerId: manifest.state.containerId,
-    keyEpoch,
-    accessManifestHash: manifest.manifestHash,
-    parentContainerKeyEpochId: null,
-    createdByEventHash: manifest.event.eventHash,
-    createdByManifestHash: manifest.manifestHash,
-  };
-}
-
-async function createContainerKeyWrap(input: {
-  readonly containerKeyEpochId: string;
-  readonly recipientId: string;
-  readonly recipientKey: ContainerUserRecipientKey;
-  readonly wrapManifestHash: string;
-}): Promise<ContainerKeyWrap> {
-  return {
-    containerKeyEpochId: input.containerKeyEpochId,
-    recipientKind: "user",
-    recipientId: input.recipientId,
-    recipientKeyEpochId: input.recipientKey.recipientKeyEpochId,
-    recipientKeyFingerprint: input.recipientKey.recipientKeyFingerprint,
-    kemCipherText: `kem:${await fixtureHash(
-      `${input.recipientId}:${input.containerKeyEpochId}:kem`,
-    )}`,
-    wrappedKey: `wrapped:${await fixtureHash(
-      `${input.recipientId}:${input.containerKeyEpochId}:wrapped`,
-    )}`,
-    wrapManifestHash: input.wrapManifestHash,
-  };
-}
 
 interface RotationFixture {
   readonly containerId: string;
@@ -119,51 +68,25 @@ async function createRotationFixture(): Promise<RotationFixture> {
     directGrants,
     salt: "keyring-current",
   });
-  const verifyState = async (
-    manifest: VerifiedContainerAccessManifest,
-    keyEpoch: ContainerKeyEpoch,
-  ): Promise<VerifiedContainerKekState> => {
-    const state = await verifyContainerKekState({
-      containerManifest: manifest,
-      keyEpoch,
-      userRecipientKeys: [adminKey],
-      wraps: [
-        await createContainerKeyWrap({
-          containerKeyEpochId: keyEpoch.id,
-          recipientId: adminUserId,
-          recipientKey: adminKey,
-          wrapManifestHash: manifest.manifestHash,
-        }),
-      ],
-    });
-    if (!state.ok) {
-      throw state.error;
-    }
-    return state.value;
-  };
-  const oldState = await verifyState(
-    previousManifest,
-    createContainerKeyEpochFixture(previousManifest, 1),
-  );
-  const newState = await verifyState(
-    currentManifest,
-    createContainerKeyEpochFixture(currentManifest, 2),
-  );
-  const predecessorBridge = await createContainerKekPredecessorBridge({
-    containerId,
-    predecessorContainerKey: oldKey,
-    predecessorContainerKeyEpochId: oldKeyEpochId,
-    successorContainerKey: newKey,
-    successorContainerKeyEpochId: newKeyEpochId,
+  const oldState = await verifyUserContainerKekState({
+    manifest: previousManifest,
+    keyEpoch: 1,
+    userWraps: [{ userKey: adminKey }],
   });
-  const newKeyring = await createTestContainerKekKeyring({
-    containerId,
+  const newState = await verifyUserContainerKekState({
+    manifest: currentManifest,
     keyEpoch: 2,
-    retiringContainerKey: oldKey,
-    retiringContainerKeyEpochId: oldKeyEpochId,
-    successorContainerKey: newKey,
-    successorContainerKeyEpochId: newKeyEpochId,
+    userWraps: [{ userKey: adminKey }],
   });
+  const { predecessorBridge, keyring: newKeyring } =
+    await createContainerRotationArtifacts({
+      containerId,
+      keyEpoch: 2,
+      oldKey,
+      oldKeyEpochId,
+      newKey,
+      newKeyEpochId,
+    });
   const rotatedState = async (salt: string) => {
     const { containerKeyEpochId: forkKeyEpochId, plaintextKek: forkKey } =
       await createTestContainerKekMaterial({ containerId, keyEpoch: 2 });
@@ -176,25 +99,20 @@ async function createRotationFixture(): Promise<RotationFixture> {
       directGrants,
       salt,
     });
-    const forkState = await verifyState(
-      forkManifest,
-      createContainerKeyEpochFixture(forkManifest, 2),
-    );
-    const forkBridge = await createContainerKekPredecessorBridge({
-      containerId,
-      predecessorContainerKey: oldKey,
-      predecessorContainerKeyEpochId: oldKeyEpochId,
-      successorContainerKey: forkKey,
-      successorContainerKeyEpochId: forkKeyEpochId,
-    });
-    const forkKeyring = await createTestContainerKekKeyring({
-      containerId,
+    const forkState = await verifyUserContainerKekState({
+      manifest: forkManifest,
       keyEpoch: 2,
-      retiringContainerKey: oldKey,
-      retiringContainerKeyEpochId: oldKeyEpochId,
-      successorContainerKey: forkKey,
-      successorContainerKeyEpochId: forkKeyEpochId,
+      userWraps: [{ userKey: adminKey }],
     });
+    const { predecessorBridge: forkBridge, keyring: forkKeyring } =
+      await createContainerRotationArtifacts({
+        containerId,
+        keyEpoch: 2,
+        oldKey,
+        oldKeyEpochId,
+        newKey: forkKey,
+        newKeyEpochId: forkKeyEpochId,
+      });
     return { forkBridge, forkKeyring, forkState };
   };
 

@@ -15,226 +15,148 @@ import type {
   RootOrganizationIdentitiesResponse,
   RootOrganizationsResponse,
 } from "../response";
-import type { operations, paths } from "./generatedOpenApi";
 import {
   assertType,
+  assertTypes,
   type IsAssignable,
-  type IsEqual,
-  type NormalizeWireType,
+  type OperationPathParams,
+  type OperationQueryParams,
+  type PathOperationMatches,
+  type PathResponseWireEqual,
+  type ResponseWireAssignable,
+  type ResponseWireEqual,
 } from "./openApiTypeAssertions.testUtils";
 
-type ListIdentitiesOperation = operations["root.identities.list"];
-type ListIdentitiesQuery = NonNullable<
-  ListIdentitiesOperation["parameters"]["query"]
->;
-type ListIdentitiesResponse =
-  ListIdentitiesOperation["responses"][200]["content"]["application/json"];
-type GetIdentityOperation = operations["root.identities.get"];
-type GetIdentityPathParams = GetIdentityOperation["parameters"]["path"];
-type GetIdentityResponse =
-  GetIdentityOperation["responses"][200]["content"]["application/json"];
-type ListIdentityOrganizationsOperation =
-  operations["root.identities.organizations.list"];
-type ListIdentityOrganizationsResponse =
-  ListIdentityOrganizationsOperation["responses"][200]["content"]["application/json"];
-
 test("generated OpenAPI types match the root administration contracts", () => {
-  assertType<
-    IsEqual<paths["/root/identities"]["get"], ListIdentitiesOperation>
-  >();
-  assertType<
-    IsAssignable<
-      { cursor: string; fingerprint: string; limit: number },
-      ListIdentitiesQuery
-    >
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<ListIdentitiesResponse>,
-      NormalizeWireType<RootIdentitiesResponse>
-    >
-  >();
-
-  assertType<
-    IsEqual<paths["/root/identities/{userId}"]["get"], GetIdentityOperation>
-  >();
-  assertType<IsAssignable<GetIdentityPathParams, { userId: string }>>();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<GetIdentityResponse>,
-      NormalizeWireType<RootIdentityDetailResponse>
-    >
-  >();
-
-  assertType<
-    IsEqual<
-      paths["/root/identities/{userId}/organizations"]["get"],
-      ListIdentityOrganizationsOperation
-    >
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<ListIdentityOrganizationsResponse>,
-      NormalizeWireType<RootIdentityOrganizationsResponse>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<"/root/identities", "get", "root.identities.list">,
+      IsAssignable<
+        { cursor: string; fingerprint: string; limit: number },
+        OperationQueryParams<"root.identities.list">
+      >,
+      ResponseWireAssignable<"root.identities.list", RootIdentitiesResponse>,
+      PathOperationMatches<
+        "/root/identities/{userId}",
+        "get",
+        "root.identities.get"
+      >,
+      IsAssignable<
+        OperationPathParams<"root.identities.get">,
+        { userId: string }
+      >,
+      ResponseWireAssignable<"root.identities.get", RootIdentityDetailResponse>,
+      PathOperationMatches<
+        "/root/identities/{userId}/organizations",
+        "get",
+        "root.identities.organizations.list"
+      >,
+      ResponseWireAssignable<
+        "root.identities.organizations.list",
+        RootIdentityOrganizationsResponse
+      >,
+    ]
   >();
 });
 
 test("generated root organization responses match their wire contracts", () => {
-  assertType<
-    IsAssignable<
-      NormalizeWireType<
-        operations["root.organizations.list"]["responses"][200]["content"]["application/json"]
+  assertTypes<
+    [
+      ResponseWireAssignable<
+        "root.organizations.list",
+        RootOrganizationsResponse
       >,
-      NormalizeWireType<RootOrganizationsResponse>
-    >
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<
-        operations["root.organizations.get"]["responses"][200]["content"]["application/json"]
+      ResponseWireAssignable<
+        "root.organizations.get",
+        RootOrganizationDetailResponse
       >,
-      NormalizeWireType<RootOrganizationDetailResponse>
-    >
-  >();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<
-        operations["root.organizations.identities.list"]["responses"][200]["content"]["application/json"]
+      ResponseWireAssignable<
+        "root.organizations.identities.list",
+        RootOrganizationIdentitiesResponse
       >,
-      NormalizeWireType<RootOrganizationIdentitiesResponse>
-    >
+    ]
   >();
 });
 
 test("generated Root usage operations preserve the detailed usage contract", () => {
-  assertType<
-    IsEqual<
-      paths["/root/reports/data-usage"]["get"],
-      operations["root.reports.dataUsage.list"]
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.reports.dataUsage.list"]["responses"][200]["content"]["application/json"]
+  assertTypes<
+    [
+      PathResponseWireEqual<
+        "/root/reports/data-usage",
+        "get",
+        "root.reports.dataUsage.list",
+        RootDataUsageReportResponse
       >,
-      NormalizeWireType<RootDataUsageReportResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.organizations.dataUsage.get"]["responses"][200]["content"]["application/json"]
+      ResponseWireEqual<
+        "root.organizations.dataUsage.get",
+        OrganizationDataUsageResponse
       >,
-      NormalizeWireType<OrganizationDataUsageResponse>
-    >
+    ]
   >();
 });
 
 test("generated root audit operation matches its wire contract", () => {
   assertType<
-    IsEqual<
-      paths["/root/audit-events"]["get"],
-      operations["root.auditEvents.list"]
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.auditEvents.list"]["responses"][200]["content"]["application/json"]
-      >,
-      NormalizeWireType<RootAuditEventsResponse>
+    PathResponseWireEqual<
+      "/root/audit-events",
+      "get",
+      "root.auditEvents.list",
+      RootAuditEventsResponse
     >
   >();
 });
 
 test("generated root ops-health operation matches its wire contract", () => {
   assertType<
-    IsEqual<
-      paths["/root/reports/ops-health"]["get"],
-      operations["root.reports.opsHealth.get"]
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.reports.opsHealth.get"]["responses"][200]["content"]["application/json"]
-      >,
-      NormalizeWireType<RootOpsHealthReportResponse>
+    PathResponseWireEqual<
+      "/root/reports/ops-health",
+      "get",
+      "root.reports.opsHealth.get",
+      RootOpsHealthReportResponse
     >
   >();
 });
 
 test("generated root job operations match their wire contracts", () => {
-  assertType<
-    IsEqual<paths["/root/jobs"]["get"], operations["root.jobs.list"]>
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.jobs.list"]["responses"][200]["content"]["application/json"]
+  assertTypes<
+    [
+      PathResponseWireEqual<
+        "/root/jobs",
+        "get",
+        "root.jobs.list",
+        RootJobsResponse
       >,
-      NormalizeWireType<RootJobsResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/root/jobs/{jobId}/runs"]["get"],
-      operations["root.jobs.runs.list"]
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.jobs.runs.list"]["responses"][200]["content"]["application/json"]
+      PathResponseWireEqual<
+        "/root/jobs/{jobId}/runs",
+        "get",
+        "root.jobs.runs.list",
+        RootJobRunsResponse
       >,
-      NormalizeWireType<RootJobRunsResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/root/jobs/{jobId}/runs/{runId}"]["get"],
-      operations["root.jobs.runs.get"]
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.jobs.runs.get"]["responses"][200]["content"]["application/json"]
+      PathResponseWireEqual<
+        "/root/jobs/{jobId}/runs/{runId}",
+        "get",
+        "root.jobs.runs.get",
+        RootJobRunResponse
       >,
-      NormalizeWireType<RootJobRunResponse>
-    >
+    ]
   >();
 });
 
 test("generated root suspension operations match their wire contract", () => {
-  assertType<
-    IsEqual<
-      paths["/root/identities/{userId}/suspension"]["put"],
-      operations["root.identities.suspension.put"]
-    >
-  >();
-  assertType<
-    IsEqual<
-      paths["/root/identities/{userId}/suspension"]["delete"],
-      operations["root.identities.suspension.delete"]
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.identities.suspension.put"]["responses"][200]["content"]["application/json"]
+  assertTypes<
+    [
+      PathResponseWireEqual<
+        "/root/identities/{userId}/suspension",
+        "put",
+        "root.identities.suspension.put",
+        RootIdentitySuspensionResponse
       >,
-      NormalizeWireType<RootIdentitySuspensionResponse>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<
-        operations["root.identities.suspension.delete"]["responses"][200]["content"]["application/json"]
+      PathResponseWireEqual<
+        "/root/identities/{userId}/suspension",
+        "delete",
+        "root.identities.suspension.delete",
+        RootIdentitySuspensionResponse
       >,
-      NormalizeWireType<RootIdentitySuspensionResponse>
-    >
+    ]
   >();
 });

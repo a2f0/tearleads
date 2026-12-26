@@ -7,52 +7,52 @@ import type {
   DocumentAttributionRangesQuery,
   DocumentAttributionRequestHeaders,
 } from "./documentAttribution";
-import type { operations, paths } from "./generatedOpenApi";
+import type { operations } from "./generatedOpenApi";
 import {
-  assertType,
+  assertTypes,
   type IsAssignable,
   type IsEqual,
-  type NormalizeWireType,
+  type OperationHeaderParams,
+  type OperationQueryParams,
+  type PathOperationMatches,
+  type ResponseWireAssignable,
+  type ResponseWireEqual,
+  type WireEqual,
 } from "./openApiTypeAssertions.testUtils";
 
-type GetOperation = operations["documents.attribution.get"];
-type GetHeaders = NonNullable<GetOperation["parameters"]["header"]>;
-type GetResponse =
-  GetOperation["responses"][200]["content"]["application/json"];
-type NotModifiedContent = GetOperation["responses"][304]["content"];
-type RangesOperation = operations["documents.attribution.ranges.list"];
-type RangesQuery = NonNullable<RangesOperation["parameters"]["query"]>;
-type RangesResponse =
-  RangesOperation["responses"][200]["content"]["application/json"];
-
 test("generated OpenAPI types match document attribution contracts", () => {
-  assertType<
-    IsEqual<paths["/documents/{documentId}/attribution"]["get"], GetOperation>
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GetHeaders>,
-      NormalizeWireType<DocumentAttributionRequestHeaders>
-    >
-  >();
-  assertType<
-    IsEqual<
-      NormalizeWireType<GetResponse>,
-      NormalizeWireType<DocumentEditAttributionResponse>
-    >
-  >();
-  assertType<IsEqual<NotModifiedContent, undefined>>();
-  assertType<
-    IsEqual<
-      paths["/documents/{documentId}/attribution/ranges"]["get"],
-      RangesOperation
-    >
-  >();
-  assertType<IsAssignable<RangesQuery, DocumentAttributionRangesQuery>>();
-  assertType<
-    IsAssignable<
-      NormalizeWireType<RangesResponse>,
-      NormalizeWireType<ListDocumentEditAttributionRangesResponse>
-    >
+  assertTypes<
+    [
+      PathOperationMatches<
+        "/documents/{documentId}/attribution",
+        "get",
+        "documents.attribution.get"
+      >,
+      WireEqual<
+        OperationHeaderParams<"documents.attribution.get">,
+        DocumentAttributionRequestHeaders
+      >,
+      ResponseWireEqual<
+        "documents.attribution.get",
+        DocumentEditAttributionResponse
+      >,
+      IsEqual<
+        operations["documents.attribution.get"]["responses"][304]["content"],
+        undefined
+      >,
+      PathOperationMatches<
+        "/documents/{documentId}/attribution/ranges",
+        "get",
+        "documents.attribution.ranges.list"
+      >,
+      IsAssignable<
+        OperationQueryParams<"documents.attribution.ranges.list">,
+        DocumentAttributionRangesQuery
+      >,
+      ResponseWireAssignable<
+        "documents.attribution.ranges.list",
+        ListDocumentEditAttributionRangesResponse
+      >,
+    ]
   >();
 });

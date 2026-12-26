@@ -7,6 +7,7 @@ import { eq, inArray } from "drizzle-orm";
 import { withMetadataDocumentForCreate } from "../../test/helpers/containerCreateRequests";
 import { createContainerDepthFixture } from "../../test/helpers/containerDepthFixture";
 import { buildChildCreateRequest } from "../../test/helpers/containerMutationArtifactKit";
+import { postJson } from "../../test/helpers/containerMutationRoutes";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import { kekStateFromContainerResponse } from "../../test/helpers/keyingWriterProjectionKit";
 import { buildContainerMoveRequest } from "../../test/helpers/keyingWriterProjectionMove";
@@ -14,7 +15,6 @@ import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../../test/helpers/servedWriterProjection";
-import { routeApp } from "../routeApp";
 
 let fixture: Awaited<ReturnType<typeof createContainerDepthFixture>>;
 beforeAll(async () => {
@@ -22,14 +22,7 @@ beforeAll(async () => {
 }, 180_000);
 
 function submit(path: string, request: unknown) {
-  return routeApp.request(path, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${fixture.owner.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(request),
-  });
+  return postJson({ path, request, token: fixture.owner.token });
 }
 
 /** The structural row a refused mutation must leave untouched. */
@@ -58,6 +51,36 @@ async function assertReadable(containerId: string) {
   );
   expect(response.status, await response.clone().text()).toBe(200);
   decodeServedContainerProjection(await response.json());
+}
+
+/** Builds a parent->child subtree under root and prepares moving it under `fixture.chain.at(destinationOffset)`. */
+async function prepareTwoLevelSubtreeMove(destinationOffset: -2 | -3) {
+  const destination = fixture.chain.at(destinationOffset);
+  if (!destination) throw new Error("Missing destination");
+  const parent = await createChildContainer({
+    parent: fixture.root,
+    signer: fixture.owner,
+  });
+  const child = await createChildContainer({
+    parent: {
+      bundle: parent.accessManifest,
+      kekState: await kekStateFromContainerResponse(parent),
+    },
+    parentPath: [fixture.root.bundle],
+    signer: fixture.owner,
+  });
+  const request = await buildContainerMoveRequest({
+    destinationParent: destination.bundle,
+    destinationParentKekState: destination.kekState,
+    destinationParentPath: fixture.chain
+      .slice(0, destinationOffset + 1)
+      .map((entry) => entry.bundle),
+    previous: parent.accessManifest,
+    previousContainerPath: [fixture.root.bundle, parent.accessManifest],
+    previousKekState: await kekStateFromContainerResponse(parent),
+    signer: fixture.owner,
+  });
+  return { child, parent, request };
 }
 
 test("each create stores one more than its parent's depth, up to the limit", async () => {
@@ -122,31 +145,7 @@ test("move refuses a leaf beyond the readable path depth", async () => {
 }, 30_000);
 
 test("move accounts for the entire subtree before changing depths", async () => {
-  const destination = fixture.chain.at(-2);
-  if (!destination) throw new Error("Missing destination");
-  const parent = await createChildContainer({
-    parent: fixture.root,
-    signer: fixture.owner,
-  });
-  const child = await createChildContainer({
-    parent: {
-      bundle: parent.accessManifest,
-      kekState: await kekStateFromContainerResponse(parent),
-    },
-    parentPath: [fixture.root.bundle],
-    signer: fixture.owner,
-  });
-  const request = await buildContainerMoveRequest({
-    destinationParent: destination.bundle,
-    destinationParentKekState: destination.kekState,
-    destinationParentPath: fixture.chain
-      .slice(0, -1)
-      .map((entry) => entry.bundle),
-    previous: parent.accessManifest,
-    previousContainerPath: [fixture.root.bundle, parent.accessManifest],
-    previousKekState: await kekStateFromContainerResponse(parent),
-    signer: fixture.owner,
-  });
+  const { child, parent, request } = await prepareTwoLevelSubtreeMove(-2);
   const parentBefore = await loadStructure(parent.containerId);
   const childBefore = await loadStructure(child.containerId);
   const response = await submit(
@@ -162,31 +161,7 @@ test("move accounts for the entire subtree before changing depths", async () => 
 }, 30_000);
 
 test("move permits a subtree whose deepest child reaches the readable limit", async () => {
-  const destination = fixture.chain.at(-3);
-  if (!destination) throw new Error("Missing destination");
-  const parent = await createChildContainer({
-    parent: fixture.root,
-    signer: fixture.owner,
-  });
-  const child = await createChildContainer({
-    parent: {
-      bundle: parent.accessManifest,
-      kekState: await kekStateFromContainerResponse(parent),
-    },
-    parentPath: [fixture.root.bundle],
-    signer: fixture.owner,
-  });
-  const request = await buildContainerMoveRequest({
-    destinationParent: destination.bundle,
-    destinationParentKekState: destination.kekState,
-    destinationParentPath: fixture.chain
-      .slice(0, -2)
-      .map((entry) => entry.bundle),
-    previous: parent.accessManifest,
-    previousContainerPath: [fixture.root.bundle, parent.accessManifest],
-    previousKekState: await kekStateFromContainerResponse(parent),
-    signer: fixture.owner,
-  });
+  const { child, parent, request } = await prepareTwoLevelSubtreeMove(-3);
   const response = await submit(
     `/containers/${parent.containerId}/move`,
     request,

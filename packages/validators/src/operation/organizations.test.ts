@@ -14,7 +14,6 @@ import {
 import {
   CreateOrganizationGroupResponseSchema,
   DeleteOrganizationGroupResponseSchema,
-  ErrorResponseSchema,
   OrganizationDataUsageResponseSchema,
   OrganizationDirectoryUserResponseSchema,
   OrganizationGroupConflictResponseSchema,
@@ -23,8 +22,6 @@ import {
   OrganizationProvisioningResponseSchema,
   OrganizationReadModelFailureResponseSchema,
   OrganizationReadModelResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import {
   PrincipalHistoryPreparationFailureResponseSchema,
@@ -36,6 +33,10 @@ import {
   operationRequestPathWithQuery,
   operationRoutePath,
 } from "./definition";
+import {
+  expectSessionContract,
+  expectSessionContracts,
+} from "./operationContract.testUtils";
 import {
   createOrganizationGroupOperation,
   createOrganizationOperation,
@@ -52,27 +53,30 @@ import {
 const groupId = "22222222-2222-4222-8222-222222222222";
 const organizationId = "11111111-1111-4111-8111-111111111111";
 const userId = "33333333-3333-4333-8333-333333333333";
+const readFailureStatuses = [400, 401, 403, 404, 500, 503];
+const groupMutationFailureStatuses = [400, 401, 402, 403, 404, 409, 500, 503];
+const groupMutationFailureOverrides = {
+  409: OrganizationGroupConflictResponseSchema,
+  503: PrincipalHistoryPreparationFailureResponseSchema,
+};
+const profileMutationFailureStatuses = [400, 401, 402, 403, 404, 500, 503];
 
 test("create organization operation owns its HTTP contract metadata", () => {
-  expect(createOrganizationOperation).toMatchObject({
-    auth: "session",
-    body: OrganizationProvisioningRequestSchema,
-    failureStatuses: [400, 401, 403, 404, 409, 410, 500, 503],
-    id: "organizations.create",
-    method: "POST",
-    path: "/organizations",
-    responses: { 200: OrganizationProvisioningResponseSchema },
-  });
-  expect(createOrganizationOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: createOrganizationOperation.failureResponses[409],
-    410: createOrganizationOperation.failureResponses[410],
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContract(
+    createOrganizationOperation,
+    "organizations.create",
+    "POST",
+    [400, 401, 403, 404, 409, 410, 500, 503],
+    {
+      body: OrganizationProvisioningRequestSchema,
+      path: "/organizations",
+      responses: { 200: OrganizationProvisioningResponseSchema },
+    },
+    {
+      409: createOrganizationOperation.failureResponses[409],
+      410: createOrganizationOperation.failureResponses[410],
+    },
+  );
   const conflict = createOrganizationOperation.failureResponses[409];
   expect(
     conflict.safeParse({
@@ -112,24 +116,22 @@ test("create organization paths are shared without parameters", () => {
 });
 
 test("get organization data usage operation owns its HTTP contract metadata", () => {
-  expect(getOrganizationDataUsageOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 404, 500, 503],
-    id: "organizations.dataUsage.get",
-    method: "GET",
-    params: OrganizationPathParamsSchema,
-    path: "/organizations/{organizationId}/data-usage",
-    responses: { 200: OrganizationDataUsageResponseSchema },
-    runtimeRefinements: organizationDataUsageResponseRuntimeRefinements,
-  });
-  expect(getOrganizationDataUsageOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: OrganizationPresentationFailureResponseSchema,
-    404: OrganizationPresentationFailureResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContract(
+    getOrganizationDataUsageOperation,
+    "organizations.dataUsage.get",
+    "GET",
+    readFailureStatuses,
+    {
+      params: OrganizationPathParamsSchema,
+      path: "/organizations/{organizationId}/data-usage",
+      responses: { 200: OrganizationDataUsageResponseSchema },
+      runtimeRefinements: organizationDataUsageResponseRuntimeRefinements,
+    },
+    {
+      403: OrganizationPresentationFailureResponseSchema,
+      404: OrganizationPresentationFailureResponseSchema,
+    },
+  );
 });
 
 test("get organization data usage paths derive from the shared operation", () => {
@@ -149,53 +151,42 @@ test("get organization data usage paths derive from the shared operation", () =>
 });
 
 test("organization read-model operation owns its HTTP contract", () => {
-  expect(getOrganizationReadModelOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 404, 500, 503],
-    id: "organizations.readModel.get",
-    method: "GET",
-    params: OrganizationPathParamsSchema,
-    query: OrganizationReadModelQuerySchema,
-    responses: { 200: OrganizationReadModelResponseSchema },
-    runtimeRefinements: organizationReadModelResponseRuntimeRefinements,
-  });
-  expect(getOrganizationReadModelOperation.failureResponses).toEqual({
-    400: OrganizationReadModelFailureResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: OrganizationPresentationFailureResponseSchema,
-    404: OrganizationPresentationFailureResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContract(
+    getOrganizationReadModelOperation,
+    "organizations.readModel.get",
+    "GET",
+    readFailureStatuses,
+    {
+      params: OrganizationPathParamsSchema,
+      query: OrganizationReadModelQuerySchema,
+      responses: { 200: OrganizationReadModelResponseSchema },
+      runtimeRefinements: organizationReadModelResponseRuntimeRefinements,
+    },
+    {
+      400: OrganizationReadModelFailureResponseSchema,
+      403: OrganizationPresentationFailureResponseSchema,
+      404: OrganizationPresentationFailureResponseSchema,
+    },
+  );
 });
 
 test("organization read-model paths derive from shared path and query schemas", () => {
   expect(operationRoutePath(getOrganizationReadModelOperation)).toBe(
     "/organizations/:organizationId/read-model",
   );
-  expect(
-    operationRequestPathWithQuery(
-      getOrganizationReadModelOperation,
-      { organizationId },
-      { cursor: "opaque+/=cursor" },
-    ),
-  ).toBe(
-    `/organizations/${organizationId}/read-model?cursor=opaque%2B%2F%3Dcursor`,
-  );
-  expect(
-    operationRequestPathWithQuery(
-      getOrganizationReadModelOperation,
-      { organizationId },
-      {},
-    ),
-  ).toBe(`/organizations/${organizationId}/read-model`);
-  expect(
-    operationRequestPathWithQuery(
-      getOrganizationReadModelOperation,
-      { organizationId },
-      { cursor: "" },
-    ),
-  ).toBe(`/organizations/${organizationId}/read-model?cursor=`);
+  for (const [query, expected] of [
+    [{ cursor: "opaque+/=cursor" }, "?cursor=opaque%2B%2F%3Dcursor"],
+    [{}, ""],
+    [{ cursor: "" }, "?cursor="],
+  ] as const) {
+    expect(
+      operationRequestPathWithQuery(
+        getOrganizationReadModelOperation,
+        { organizationId },
+        query,
+      ),
+    ).toBe(`/organizations/${organizationId}/read-model${expected}`);
+  }
   expect(() =>
     operationRequestPathWithQuery(
       getOrganizationReadModelOperation,
@@ -213,78 +204,70 @@ test("organization read-model paths derive from shared path and query schemas", 
 });
 
 test("organization management operations own their HTTP contracts", () => {
-  expect(createOrganizationGroupOperation).toMatchObject({
-    auth: "session",
-    body: CreateOrganizationGroupWithPolicyRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "organizations.groups.create",
-    method: "POST",
-    params: OrganizationPathParamsSchema,
-    query: OrganizationReadModelHeldCursorQuerySchema,
-    responses: {
-      200: CreateOrganizationGroupResponseSchema,
-      202: PrincipalHistoryPreparationResponseSchema,
-    },
-    runtimeRefinements: [
-      organizationProvisioningContainerKeyringRefinement,
-      principalHistoryRollbackRefinement,
-      ...organizationReadModelResponseRuntimeRefinements,
+  expectSessionContracts([
+    [
+      createOrganizationGroupOperation,
+      "organizations.groups.create",
+      "POST",
+      groupMutationFailureStatuses,
+      {
+        body: CreateOrganizationGroupWithPolicyRequestSchema,
+        params: OrganizationPathParamsSchema,
+        query: OrganizationReadModelHeldCursorQuerySchema,
+        responses: {
+          200: CreateOrganizationGroupResponseSchema,
+          202: PrincipalHistoryPreparationResponseSchema,
+        },
+        runtimeRefinements: [
+          organizationProvisioningContainerKeyringRefinement,
+          principalHistoryRollbackRefinement,
+          ...organizationReadModelResponseRuntimeRefinements,
+        ],
+      },
+      groupMutationFailureOverrides,
     ],
-  });
-  expect(createOrganizationGroupOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: OrganizationGroupConflictResponseSchema,
-    500: ErrorResponseSchema,
-    503: PrincipalHistoryPreparationFailureResponseSchema,
-  });
-  expect(deleteOrganizationGroupOperation).toMatchObject({
-    auth: "session",
-    body: DeleteOrganizationGroupRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 409, 500, 503],
-    id: "organizations.groups.delete",
-    method: "DELETE",
-    params: OrganizationGroupPathParamsSchema,
-    responses: {
-      200: DeleteOrganizationGroupResponseSchema,
-      202: PrincipalHistoryPreparationResponseSchema,
-    },
-    runtimeRefinements: [
-      organizationProvisioningContainerKeyringRefinement,
-      principalHistoryRollbackRefinement,
+    [
+      deleteOrganizationGroupOperation,
+      "organizations.groups.delete",
+      "DELETE",
+      groupMutationFailureStatuses,
+      {
+        body: DeleteOrganizationGroupRequestSchema,
+        params: OrganizationGroupPathParamsSchema,
+        responses: {
+          200: DeleteOrganizationGroupResponseSchema,
+          202: PrincipalHistoryPreparationResponseSchema,
+        },
+        runtimeRefinements: [
+          organizationProvisioningContainerKeyringRefinement,
+          principalHistoryRollbackRefinement,
+        ],
+      },
+      groupMutationFailureOverrides,
     ],
-  });
-  expect(deleteOrganizationGroupOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    402: PaymentRequiredErrorResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: OrganizationGroupConflictResponseSchema,
-    500: ErrorResponseSchema,
-    503: PrincipalHistoryPreparationFailureResponseSchema,
-  });
-  expect(updateOrganizationProfileOperation).toMatchObject({
-    auth: "session",
-    body: UpdateOrganizationProfileRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 500, 503],
-    id: "organizations.profile.update",
-    method: "PUT",
-    params: OrganizationPathParamsSchema,
-    responses: { 200: OrganizationProfileResponseSchema },
-  });
-  expect(updateOrganizationRosterEntryOperation).toMatchObject({
-    auth: "session",
-    body: UpdateOrganizationRosterEntryRequestSchema,
-    failureStatuses: [400, 401, 402, 403, 404, 500, 503],
-    id: "organizations.roster.update",
-    method: "PUT",
-    params: OrganizationRosterPathParamsSchema,
-    responses: { 200: OrganizationDirectoryUserResponseSchema },
-  });
+    [
+      updateOrganizationProfileOperation,
+      "organizations.profile.update",
+      "PUT",
+      profileMutationFailureStatuses,
+      {
+        body: UpdateOrganizationProfileRequestSchema,
+        params: OrganizationPathParamsSchema,
+        responses: { 200: OrganizationProfileResponseSchema },
+      },
+    ],
+    [
+      updateOrganizationRosterEntryOperation,
+      "organizations.roster.update",
+      "PUT",
+      profileMutationFailureStatuses,
+      {
+        body: UpdateOrganizationRosterEntryRequestSchema,
+        params: OrganizationRosterPathParamsSchema,
+        responses: { 200: OrganizationDirectoryUserResponseSchema },
+      },
+    ],
+  ]);
 });
 
 test("organization management paths derive from shared operations", () => {

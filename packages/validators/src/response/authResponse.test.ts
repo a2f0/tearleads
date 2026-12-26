@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  createContainerWithMetadataDocumentResponse,
+  createDocumentCreateResponse,
+} from "../operation/openApiTestFixtures";
+import {
   isOrganizationProvisioningResponse,
   isRegistrationResponse,
   isVerifyResponse,
@@ -10,41 +14,17 @@ import {
 
 const VALID_CHALLENGE = "a".repeat(64);
 
-function createDocumentCreateResponse() {
-  return {
-    bundleDigest: "b".repeat(64),
-    contentKeyEpoch: 1,
-    createdAt: "2026-01-01T00:00:00.000Z",
-    eventHash: "event-hash",
-    id: "doc-root",
-    manifestHash: "manifest-hash",
-    targetHash: "target-hash",
-  };
-}
-
 function createMetadataContainerResponse() {
-  const metadataDocument = createDocumentCreateResponse();
-  return {
+  return createContainerWithMetadataDocumentResponse({
     container: {
-      bundleDigest: "b".repeat(64),
       containerId: "ctr-organization-metadata",
-      containerKek: {
-        containerKeyEpoch: 1,
-        containerKeyEpochId: "key-epoch-id",
-        keyEpochHash: "key-epoch-hash",
-        keyringHash: null,
-        keyTargetHash: "key-target-hash",
-        parentContainerKeyEpochId: null,
-      },
-      createdAt: new Date().toISOString(),
-      eventHash: "event-hash",
-      manifestHead: { epoch: 1, manifestHash: "manifest-hash" },
       organizationId: "org-456",
       parentId: null,
-      updatedAt: new Date().toISOString(),
     },
-    metadataDocument,
-  };
+    metadataDocument: {
+      id: "doc-root",
+    },
+  });
 }
 
 test("isRegistrationResponse", () => {
@@ -58,7 +38,7 @@ test("isRegistrationResponse", () => {
     rootMetadataDocumentId: "doc-root",
     rootMetadataAccessEpoch: 1,
     rootMetadataAccessStateHash: "root-access-state-hash",
-    rootMetadataDocument: createDocumentCreateResponse(),
+    rootMetadataDocument: createDocumentCreateResponse({ id: "doc-root" }),
     committedCoreMetadataUpdateIds: [],
     committedProfileUpdateIds: [],
     commitLsn: "0/16B3748",

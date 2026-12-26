@@ -33,6 +33,27 @@ afterEach(() => {
   mock.restore();
 });
 
+function worldAdminSigner() {
+  return {
+    userId: world.admin.userId,
+    signingKeyFingerprint: world.admin.signingKeyFingerprint,
+    signingPublicKey: publicKeyOf(world.admin),
+  };
+}
+
+async function appendSignedHistory(
+  entries: Awaited<ReturnType<typeof world.signed>>,
+) {
+  const verifier = createPrincipalPolicyHistoryVerifier(GROUP);
+  const { value } = await withPolicySignaturesSaidTo(true, () =>
+    verifier.append({
+      entries: entries.map(chainEntry),
+      signerPublicKeys: [worldAdminSigner()],
+    }),
+  );
+  return value;
+}
+
 test("oversized history page and snapshot enforce shrink, demotion, identity, and grant-removal transitions in Rust", async () => {
   const baseMembers = Array.from({ length: 4_500 }, (_, index) =>
     member(`member-${String(index).padStart(5, "0")}`),
@@ -42,13 +63,6 @@ test("oversized history page and snapshot enforce shrink, demotion, identity, an
     member("user-co-admin", "admin", "11"),
     ...baseMembers,
   ];
-  const signerPublicKeys = [
-    {
-      userId: world.admin.userId,
-      signingKeyFingerprint: world.admin.signingKeyFingerprint,
-      signingPublicKey: publicKeyOf(world.admin),
-    },
-  ];
   const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
 
   // 1. Additive change (4,502 -> 4,503 members) at same epoch succeeds in core.
@@ -56,10 +70,7 @@ test("oversized history page and snapshot enforce shrink, demotion, identity, an
     { projection: fullProjection },
     { projection: [...fullProjection, member("zzz-new-member")] },
   );
-  const addVerifier = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: addResult } = await withPolicySignaturesSaidTo(true, () =>
-    addVerifier.append({ entries: added.map(chainEntry), signerPublicKeys }),
-  );
+  const addResult = await appendSignedHistory(added);
   if (!addResult.ok) throw addResult.error;
   expect(addResult.value.throughVersion).toBe(2);
   expect(stepped.mock.calls.length).toBeGreaterThan(2);
@@ -69,14 +80,7 @@ test("oversized history page and snapshot enforce shrink, demotion, identity, an
     { projection: fullProjection },
     { projection: fullProjection.slice(0, -1) },
   );
-  const shrinkVerifier = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: shrinkResult } = await withPolicySignaturesSaidTo(true, () =>
-    shrinkVerifier.append({
-      entries: shrunk.map(chainEntry),
-      signerPublicKeys,
-    }),
-  );
-  expectVerificationError(shrinkResult, "key_epoch_reuse");
+  expectVerificationError(await appendSignedHistory(shrunk), "key_epoch_reuse");
 
   // 3. Role demotion (admin -> member) without key rotation -> key_epoch_reuse.
   const demoted = await world.signed(
@@ -89,14 +93,10 @@ test("oversized history page and snapshot enforce shrink, demotion, identity, an
       ],
     },
   );
-  const demoteVerifier = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: demoteResult } = await withPolicySignaturesSaidTo(true, () =>
-    demoteVerifier.append({
-      entries: demoted.map(chainEntry),
-      signerPublicKeys,
-    }),
+  expectVerificationError(
+    await appendSignedHistory(demoted),
+    "key_epoch_reuse",
   );
-  expectVerificationError(demoteResult, "key_epoch_reuse");
 
   // 4. Continuing member identity change even WITH key rotation -> hash_mismatch.
   const identityChanged = await world.signed(
@@ -111,14 +111,10 @@ test("oversized history page and snapshot enforce shrink, demotion, identity, an
       ],
     },
   );
-  const idVerifier = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: idResult } = await withPolicySignaturesSaidTo(true, () =>
-    idVerifier.append({
-      entries: identityChanged.map(chainEntry),
-      signerPublicKeys,
-    }),
+  expectVerificationError(
+    await appendSignedHistory(identityChanged),
+    "hash_mismatch",
   );
-  expectVerificationError(idResult, "hash_mismatch");
 
   // 5. Oversized snapshot enforces the exact same shrink refusal in Rust.
   const { previousStates, currentState, currentProjection, currentGrants } =
@@ -131,7 +127,7 @@ test("oversized history page and snapshot enforce shrink, demotion, identity, an
         currentProjection,
         currentGrants,
       },
-      signerPublicKeys,
+      signerPublicKeys: [worldAdminSigner()],
     }),
   );
   expectVerificationError(snapResult, "key_epoch_reuse");
@@ -143,31 +139,20 @@ test("oversized grant lists enforce grant removal without key rotation in Rust",
     accessLevel: "read" as const,
   }));
   expect(JSON.stringify(manyGrants).length).toBeGreaterThan(512 * 1024);
-  const signerPublicKeys = [
-    {
-      userId: world.admin.userId,
-      signingKeyFingerprint: world.admin.signingKeyFingerprint,
-      signingPublicKey: publicKeyOf(world.admin),
-    },
-  ];
   const droppedSameEpoch = await world.signed(
     { grants: manyGrants },
     { grants: manyGrants.slice(0, -1) },
   );
-  const v1 = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: r1 } = await withPolicySignaturesSaidTo(true, () =>
-    v1.append({ entries: droppedSameEpoch.map(chainEntry), signerPublicKeys }),
+  expectVerificationError(
+    await appendSignedHistory(droppedSameEpoch),
+    "key_epoch_reuse",
   );
-  expectVerificationError(r1, "key_epoch_reuse");
 
   const droppedRotated = await world.signed(
     { grants: manyGrants },
     { keyEpoch: 2, keyFill: 2, grants: manyGrants.slice(0, -1) },
   );
-  const v2 = createPrincipalPolicyHistoryVerifier(GROUP);
-  const { value: r2 } = await withPolicySignaturesSaidTo(true, () =>
-    v2.append({ entries: droppedRotated.map(chainEntry), signerPublicKeys }),
-  );
+  const r2 = await appendSignedHistory(droppedRotated);
   if (!r2.ok) throw r2.error;
   expect(r2.value.throughVersion).toBe(2);
 });
@@ -262,11 +247,7 @@ test("oversized multi-entry bundles enforce reference, checkpoint, missing-entry
 test("sparse bundle-history holes, oversize signed states, and signature-before-reference parity", async () => {
   const [entry] = await world.signed({});
   if (!entry) throw new Error("missing entry");
-  const signer = {
-    userId: world.admin.userId,
-    signingKeyFingerprint: world.admin.signingKeyFingerprint,
-    signingPublicKey: publicKeyOf(world.admin),
-  };
+  const signer = worldAdminSigner();
 
   // Sparse array hole in bundle history must be forwarded to core and refused,
   // never silently skipped.

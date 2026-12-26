@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
-import { ErrorResponseSchema, SessionFailureResponseSchema } from "../response";
 import {
   BinaryBodySchema,
   BlobBytesResponseHeadersSchema,
@@ -10,27 +9,33 @@ import {
 } from "./blobBytes";
 import { operationRequestPath, operationRoutePath } from "./definition";
 import { openApiDocument } from "./openApi";
+import {
+  expectSessionContract,
+  requireOpenApiOperation,
+} from "./operationContract.testUtils";
 
 const blobId = "11111111-1111-4111-8111-111111111111";
 const sha256 = "a".repeat(64);
+const blobFailureStatuses = [400, 401, 403, 404, 409, 500, 503];
+
+function blobResponseHeaders(
+  overrides: Readonly<Record<string, unknown>> = {},
+): Record<string, unknown> {
+  return {
+    [blobWireHeaderKeys.blobId]: blobId,
+    [blobWireHeaderKeys.blobSha256]: sha256,
+    ...overrides,
+  };
+}
 
 test("blob byte operation owns its HTTP contract", () => {
-  expect(getBlobBytesOperation).toMatchObject({
-    auth: "session",
-    failureStatuses: [400, 401, 403, 404, 409, 500, 503],
-    id: "blobs.bytes.get",
-    method: "GET",
-    responseMediaTypes: { 200: "application/octet-stream" },
-  });
-  expect(getBlobBytesOperation.failureResponses).toEqual({
-    400: ErrorResponseSchema,
-    401: SessionFailureResponseSchema,
-    403: ErrorResponseSchema,
-    404: ErrorResponseSchema,
-    409: ErrorResponseSchema,
-    500: ErrorResponseSchema,
-    503: ErrorResponseSchema,
-  });
+  expectSessionContract(
+    getBlobBytesOperation,
+    "blobs.bytes.get",
+    "GET",
+    blobFailureStatuses,
+    { responseMediaTypes: { 200: "application/octet-stream" } },
+  );
 });
 
 test("binary body validation accepts transport-native sources", () => {
@@ -51,39 +56,29 @@ test("blob byte paths derive from shared parameter schemas", () => {
 
 test("blob byte response header schemas preserve boundary validation", () => {
   expect(
-    BlobBytesResponseHeadersSchema.safeParse({
-      [blobWireHeaderKeys.blobId]: blobId,
-      [blobWireHeaderKeys.blobSha256]: sha256,
-      [blobWireHeaderKeys.contentLength]: "12",
-    }).success,
-  ).toBe(false);
-  expect(
-    BlobBytesResponseHeadersSchema.safeParse({
-      [blobWireHeaderKeys.blobByteLength]: "12",
-      [blobWireHeaderKeys.blobId]: blobId,
-      [blobWireHeaderKeys.blobSha256]: sha256,
-      [blobWireHeaderKeys.contentLength]: "unusable",
-    }).success,
+    BlobBytesResponseHeadersSchema.safeParse(
+      blobResponseHeaders({
+        [blobWireHeaderKeys.blobByteLength]: "12",
+        [blobWireHeaderKeys.contentLength]: "unusable",
+      }),
+    ).success,
   ).toBe(true);
-  expect(
-    BlobBytesResponseHeadersSchema.safeParse({
-      [blobWireHeaderKeys.blobId]: blobId,
-      [blobWireHeaderKeys.blobSha256]: sha256,
-      [blobWireHeaderKeys.contentLength]: "unusable",
-    }).success,
-  ).toBe(false);
-  expect(
-    BlobBytesResponseHeadersSchema.safeParse({
-      [blobWireHeaderKeys.blobId]: blobId,
-      [blobWireHeaderKeys.blobSha256]: sha256,
-    }).success,
-  ).toBe(false);
+  for (const overrides of [
+    { [blobWireHeaderKeys.contentLength]: "12" },
+    { [blobWireHeaderKeys.contentLength]: "unusable" },
+    {},
+  ]) {
+    expect(
+      BlobBytesResponseHeadersSchema.safeParse(blobResponseHeaders(overrides))
+        .success,
+    ).toBe(false);
+  }
 });
 
 test("OpenAPI requires the canonical blob byte-length header", () => {
-  const get = openApiDocument.paths["/blobs/{blobId}/bytes"]?.get;
+  const get = requireOpenApiOperation("/blobs/{blobId}/bytes", "get");
   const contentLength =
-    get?.responses["200"]?.headers?.[blobWireHeaderKeys.blobByteLength];
+    get.responses["200"]?.headers?.[blobWireHeaderKeys.blobByteLength];
   if (contentLength === undefined || !("schema" in contentLength)) {
     throw new Error("Canonical blob byte-length OpenAPI header is missing");
   }
@@ -95,19 +90,14 @@ test("OpenAPI requires the canonical blob byte-length header", () => {
   expect(validate("12")).toBe(true);
   expect(validate("unusable")).toBe(false);
   expect(
-    BlobBytesResponseHeadersSchema.safeParse({
-      [blobWireHeaderKeys.blobId]: blobId,
-      [blobWireHeaderKeys.blobSha256]: sha256,
-      [blobWireHeaderKeys.contentLength]: "unusable",
-    }).success,
+    BlobBytesResponseHeadersSchema.safeParse(
+      blobResponseHeaders({ [blobWireHeaderKeys.contentLength]: "unusable" }),
+    ).success,
   ).toBe(false);
 });
 
 test("blob byte OpenAPI documents binary media, headers, and errors", () => {
-  const get = openApiDocument.paths["/blobs/{blobId}/bytes"]?.get;
-  if (get === undefined) {
-    throw new Error("Blob byte OpenAPI operation is missing");
-  }
+  const get = requireOpenApiOperation("/blobs/{blobId}/bytes", "get");
   expect(
     openApiDocument.paths[
       "/blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes"

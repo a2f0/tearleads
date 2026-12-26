@@ -3,11 +3,21 @@ import type { Device } from "@tearleads/bob-and-alice/harness/device";
 import { readText } from "@tearleads/bob-and-alice/harness/documentReads";
 import { expectNoSecurityIncidents } from "@tearleads/bob-and-alice/harness/expectations";
 import { until } from "@tearleads/bob-and-alice/harness/until";
-import { World } from "@tearleads/bob-and-alice/harness/world";
 import {
+  type SharedDocument,
+  type User,
+  World,
+} from "@tearleads/bob-and-alice/harness/world";
+import {
+  authVerifyRequests,
   type ConnectedRealtimeSocket,
   connectRealtimeSocket,
+  currentRealtimeState,
+  documentSyncRequests,
+  ticketRequests,
   type WsFrame,
+  waitForRealtimeAcknowledged,
+  withObservedSyncTraces,
 } from "../harness/realtimeClient";
 import { dropRealtimeHub } from "../harness/serverFaults";
 import { refusalCodes, sharedFolder } from "../harness/sharedFolder";
@@ -22,6 +32,63 @@ afterEach(() => {
   world?.dispose();
   world = null;
 });
+
+async function localDocumentText(
+  device: Device,
+  documentId: string,
+): Promise<string | null> {
+  const localId =
+    await device.sdk.documents.findLocalIdByDocumentId(documentId);
+  if (!localId) return null;
+  const store = device.sdk.documents.open(
+    { documentId, localId },
+    { createIfMissing: false, remoteSyncMode: "on-demand" },
+  );
+  if (!(await store.ensureInitialized())) return null;
+  return store.getSnapshot().text;
+}
+
+async function waitForLocalText(
+  device: Device,
+  documentId: string,
+  expected: string,
+  label: string,
+): Promise<void> {
+  await until(
+    async () => (await localDocumentText(device, documentId)) === expected,
+    label,
+  );
+}
+
+async function dropHubAndWaitForClose(
+  traces: readonly string[],
+  label: string,
+): Promise<void> {
+  expect(dropRealtimeHub()).toBeGreaterThanOrEqual(1);
+  await until(
+    () => traces.some((message) => message.includes("code=1012")),
+    label,
+  );
+}
+
+async function editAndWaitForUpdateHint(
+  current: World,
+  author: User,
+  socket: ConnectedRealtimeSocket,
+  document: SharedDocument,
+  nextText: string,
+  label: string,
+): Promise<void> {
+  const from = socket.frames.length;
+  await current.editDocument(author, document, nextText);
+  await socket.waitForFrame(
+    from,
+    (frame) =>
+      frame.type === "document_update_created" &&
+      frame.documentId === document.documentId,
+    label,
+  );
+}
 
 function forwardHints(device: Device) {
   let nextEventId = 0;
@@ -75,13 +142,12 @@ test("devices reconnect, re-authorize interest, and resume live hints after a re
   bobDevice.sdk.events.setConnected(true);
   handle.view.updateRuntime(bobDevice.sdk.containerContents.workflowRuntime());
 
-  const beforeHint = initialSocket.frames.length;
-  await world.editDocument(alice, document, "seed\nlive before drop\n");
-  await initialSocket.waitForFrame(
-    beforeHint,
-    (frame) =>
-      frame.type === "document_update_created" &&
-      frame.documentId === document.documentId,
+  await editAndWaitForUpdateHint(
+    world,
+    alice,
+    initialSocket,
+    document,
+    "seed\nlive before drop\n",
     "live update hint before hub restart",
   );
   expect(await readText(bobDevice, world.documentRef(document))).toBe(
@@ -131,13 +197,12 @@ test("devices reconnect, re-authorize interest, and resume live hints after a re
   bobDevice.sdk.events.setConnected(true);
   handle.view.updateRuntime(bobDevice.sdk.containerContents.workflowRuntime());
 
-  const afterReconnect = reconnected.frames.length;
-  await world.editDocument(alice, childDoc, "child v1\nafter reconnect\n");
-  await reconnected.waitForFrame(
-    afterReconnect,
-    (frame) =>
-      frame.type === "document_update_created" &&
-      frame.documentId === childDoc.documentId,
+  await editAndWaitForUpdateHint(
+    world,
+    alice,
+    reconnected,
+    childDoc,
+    "child v1\nafter reconnect\n",
     "live update hint after hub reconnect",
   );
   const childRef = world.documentRef(childDoc);
@@ -182,21 +247,205 @@ test("after a key-value store wipe and realtime hub restart, devices renew sessi
   );
   sockets.push(reconnected);
   expect(await reconnected.declare([folder.id])).toEqual([folder.id]);
-  const from = reconnected.frames.length;
-  await world.editDocument(
+  await editAndWaitForUpdateHint(
+    world,
     alice,
+    reconnected,
     document,
     "seed\nafter kv and hub wipe\nlive again\n",
-  );
-  await reconnected.waitForFrame(
-    from,
-    (frame) =>
-      frame.type === "document_update_created" &&
-      frame.documentId === document.documentId,
     "live update hint after KV wipe and hub restart",
   );
   expect(await readText(bobDevice, world.documentRef(document))).toBe(
     "seed\nafter kv and hub wipe\nlive again\n",
   );
   expectNoSecurityIncidents(world);
+}, 180_000);
+
+// Automatic engine reconnect & backoff loop: without any manual socket
+// management, the live sync engine (`CoLocatedRustSyncEffectRunner` +
+// `WasmSyncRuntime`) observes the `1012` close on a `RealtimeHub` wipe, backs
+// off across transient `POST /auth/ws-ticket` `503` failures, mints a fresh
+// ticket, reconnects, re-declares interest (dropping folders revoked during
+// the outage), and resumes live-hint-driven pulls automatically.
+test("the live sync engine automatically reconnects with backoff and resumes hints after a realtime hub restart", async () => {
+  const current = await World.create();
+  world = current;
+  const { alice, bob, folder, document, bobDevice } =
+    await sharedFolder(current);
+  const revokedFolder = await current.createFolder(
+    alice,
+    current.root(alice),
+    "TempShare",
+  );
+  const revokedDoc = await current.createDocument(
+    alice,
+    revokedFolder,
+    "revoked v1\n",
+  );
+  await current.shareWithUser(alice, revokedFolder, bob);
+  await bobDevice.holdFolder(folder.id);
+  await bobDevice.holdFolder(revokedFolder.id);
+  expect(await readText(bobDevice, current.documentRef(revokedDoc))).toBe(
+    "revoked v1\n",
+  );
+
+  await withObservedSyncTraces(bobDevice, async (traces) => {
+    await waitForRealtimeAcknowledged(
+      bobDevice,
+      "Bob's engine WebSocket to reach acknowledged before hub wipe",
+    );
+
+    await current.editDocument(alice, document, "seed\nlive before hub wipe\n");
+    await waitForLocalText(
+      bobDevice,
+      document.documentId,
+      "seed\nlive before hub wipe\n",
+      "Bob's engine to pull pre-wipe live edit via automatic WebSocket hint",
+    );
+
+    // Keep rejecting `/auth/ws-ticket` with `503` until both the revocation
+    // completes and at least one backoff failure has been served, guaranteeing
+    // the revocation lands before interest re-declaration.
+    const ticketsBefore = ticketRequests(bobDevice).length;
+    let ticketOutageActive = true;
+    let outageResponses = 0;
+    bobDevice.transport.overrideResponses(
+      ({ method, path }) => method === "POST" && path === "/auth/ws-ticket",
+      () => {
+        if (ticketOutageActive) {
+          outageResponses += 1;
+          return Response.json(
+            { error: "Temporary ticket outage" },
+            { status: 503 },
+          );
+        }
+        return null;
+      },
+    );
+
+    await dropHubAndWaitForClose(
+      traces,
+      "Bob's engine to observe WebSocket close code 1012",
+    );
+
+    await current.revoke(alice, revokedFolder, bob);
+    await current.editDocument(alice, revokedDoc, "revoked v2\n");
+    await until(
+      () => outageResponses >= 1,
+      "Bob's engine to hit at least one 503 ticket failure during backoff",
+    );
+    ticketOutageActive = false;
+
+    // Backoff retries past the 503 ticket failure, mints a fresh 200 ticket,
+    // and returns to `acknowledged` automatically.
+    await until(
+      async () => {
+        const statuses = ticketRequests(bobDevice)
+          .slice(ticketsBefore)
+          .map(({ status }) => status);
+        const first503 = statuses.indexOf(503);
+        const recovered200 =
+          first503 >= 0 ? statuses.indexOf(200, first503 + 1) : -1;
+        return (
+          recovered200 > first503 &&
+          (await currentRealtimeState(bobDevice)) === "acknowledged"
+        );
+      },
+      "Bob's engine to back off past 503, mint a fresh ticket, and reconnect",
+      20_000,
+    );
+    // Let reconnect catch-up settle so the next edit is delivered only by hint.
+    await bobDevice.idle();
+
+    const sharedSyncsBefore = documentSyncRequests(
+      bobDevice,
+      document.documentId,
+    ).length;
+    const revokedSyncsBefore = documentSyncRequests(
+      bobDevice,
+      revokedDoc.documentId,
+    ).length;
+    await current.editDocument(alice, revokedDoc, "revoked v3\n");
+    await current.editDocument(
+      alice,
+      document,
+      "seed\nlive before hub wipe\nlive after engine reconnect\n",
+    );
+    await waitForLocalText(
+      bobDevice,
+      document.documentId,
+      "seed\nlive before hub wipe\nlive after engine reconnect\n",
+      "Bob's engine to pull post-reconnect edit via automatic live hint",
+    );
+    await bobDevice.idle();
+    expect(
+      documentSyncRequests(bobDevice, document.documentId).length,
+    ).toBeGreaterThan(sharedSyncsBefore);
+    // Fresh hub dropped interest for `revokedFolder` on reconnect, so Alice's
+    // post-reconnect edit triggers no hint-driven sync for `revokedDoc`.
+    expect(documentSyncRequests(bobDevice, revokedDoc.documentId).length).toBe(
+      revokedSyncsBefore,
+    );
+    expect(await localDocumentText(bobDevice, revokedDoc.documentId)).toBe(
+      "revoked v1\n",
+    );
+    expectNoSecurityIncidents(current);
+  });
+}, 180_000);
+
+// Automatic engine recovery across simultaneous `KeyValueStore` and
+// `RealtimeHub` wipes: the engine observes `1012`, hits
+// `session_refresh_required` on its reconnect ticket request, transparently
+// renews its session with device keys, reconnects its WebSocket, and pulls a
+// subsequent live edit via hint without any manual pull or socket setup.
+test("the live sync engine renews its session and automatically reconnects after a key-value store and realtime hub wipe", async () => {
+  const current = await World.create();
+  world = current;
+  const { alice, folder, document, bobDevice } = await sharedFolder(current);
+  await bobDevice.holdFolder(folder.id);
+
+  await withObservedSyncTraces(bobDevice, async (traces) => {
+    await waitForRealtimeAcknowledged(
+      bobDevice,
+      "Bob's engine WebSocket to reach acknowledged before combined wipe",
+    );
+
+    const ticketsBefore = ticketRequests(bobDevice).length;
+    const loginsBefore = authVerifyRequests(bobDevice).length;
+    wipeKeyValueStore();
+    await dropHubAndWaitForClose(
+      traces,
+      "Bob's engine to observe WebSocket close code 1012 after combined wipe",
+    );
+    await until(
+      async () => {
+        const recentTickets = ticketRequests(bobDevice).slice(ticketsBefore);
+        const recentLogins = authVerifyRequests(bobDevice).slice(loginsBefore);
+        return (
+          recentTickets.some(
+            ({ errorCode, status }) =>
+              status === 401 && errorCode === "session_refresh_required",
+          ) &&
+          recentLogins.some(({ status }) => status === 200) &&
+          (await currentRealtimeState(bobDevice)) === "acknowledged"
+        );
+      },
+      "Bob's engine to renew its session and reconnect",
+      20_000,
+    );
+    await bobDevice.idle();
+
+    await current.editDocument(
+      alice,
+      document,
+      "seed\nlive after automatic kv and hub recovery\n",
+    );
+    await waitForLocalText(
+      bobDevice,
+      document.documentId,
+      "seed\nlive after automatic kv and hub recovery\n",
+      "Bob's engine to pull live edit via hint after automatic session renewal",
+    );
+    expectNoSecurityIncidents(current);
+  });
 }, 180_000);

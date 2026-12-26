@@ -1,89 +1,23 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { users } from "@tearleads/api-shared/schema";
 import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
-  toFingerprint,
-  wrapDekForRecipients,
 } from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
+import {
+  insertUserWithRecipientKey,
+  storeGroupStateWithEnvelopes,
+  wrapGroupMemberEnvelopes,
+} from "../../../test/helpers/accessWrite/principalStateFixtures";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
-import {
-  signPrincipalStateBundle,
-  storePrincipalState as storeVerifiedPrincipalState,
-} from "../../../test/helpers/principalState";
 import { replacePrincipalMemberEnvelopesInTestTransaction as replaceCurrentPrincipalMemberEnvelopes } from "../../../test/helpers/principalStateTransactions";
-import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
-import {
-  listCurrentPrincipalMemberEnvelopes,
-  type listCurrentPrincipalMemberRecipients,
-} from "../read/principalMemberEnvelopes";
+import { listCurrentPrincipalMemberEnvelopes } from "../read/principalMemberEnvelopes";
 
-async function insertUserWithRecipientKey(
-  userId: string,
-  publicKey: Uint8Array,
-  signingKeys: ReturnType<
-    typeof generateSigningSeedAndKeyPair
-  > = generateSigningSeedAndKeyPair(),
-) {
-  const fingerprint = await toFingerprint(signingKeys.signingPublicKey);
-
-  await db.insert(users).values({
-    id: userId,
-    fingerprint,
-    signingPublicKey: bytesToBase64(signingKeys.signingPublicKey),
-    encapsulationPublicKey: bytesToBase64(publicKey),
-    encapsulationKeyFingerprint: await toFingerprint(publicKey),
-    defaultOrganizationId: crypto.randomUUID(),
-  });
-  const deviceState = await seedGenesisUserDeviceState({
-    userId,
-    signingPublicKey: signingKeys.signingPublicKey,
-    signingPrivateKey: signingKeys.signingPrivateKey,
-    encapsulationPublicKey: publicKey,
-  });
-
-  return {
-    ...signingKeys,
-    signerUserId: userId,
-    signerUserKeyFingerprint: fingerprint,
-    userDeviceStateHash: deviceState.stateHash,
-    userKeyEpoch: deviceState.keyEpoch,
-    userEncryptionKem: deviceState.userEncryptionKem,
-    userEncryptionKeyFingerprint: deviceState.userEncryptionKeyFingerprint,
-  };
-}
-
-function toMemberEnvelopeInputs(
-  recipients: Awaited<ReturnType<typeof listCurrentPrincipalMemberRecipients>>,
-  wrappedSecretEntries: Awaited<ReturnType<typeof wrapDekForRecipients>>,
-) {
-  return recipients.map((recipient, index) => {
-    const wrappedSecretEntry = wrappedSecretEntries[index];
-
-    if (!wrappedSecretEntry) {
-      throw new Error("Missing wrapped secret entry for principal member");
-    }
-
-    return {
-      userId: recipient.userId,
-      userDeviceStateHash: recipient.userDeviceStateHash,
-      userKeyEpoch: recipient.userKeyEpoch,
-      memberKeyFingerprint: recipient.memberKeyFingerprint,
-      kemCipherText: bytesToBase64(wrappedSecretEntry.kemCipherText),
-      wrappedKey: bytesToBase64(wrappedSecretEntry.wrappedKey),
-    };
-  });
-}
-
-test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wraps for a principal state", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
+async function setupAliceAndBobGroup() {
+  const signingKeys = generateSigningSeedAndKeyPair();
   const aliceUserId = crypto.randomUUID();
-  const groupPrincipalId = crypto.randomUUID();
   const bobUserId = crypto.randomUUID();
-
+  const groupPrincipalId = crypto.randomUUID();
   const aliceKem = generateKemSeedAndKeyPair();
   const bobKem = generateKemSeedAndKeyPair();
   const groupKem = generateKemSeedAndKeyPair();
@@ -91,7 +25,7 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
   const aliceSigner = await insertUserWithRecipientKey(
     aliceUserId,
     aliceKem.publicKey,
-    { signingPrivateKey, signingPublicKey },
+    signingKeys,
   );
   // Bob is an ordinary second user. This block used to stand up a nested group
   // principal and make it a member; principals contain only users now.
@@ -101,65 +35,47 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
     bobKem.publicKey,
     generateSigningSeedAndKeyPair(),
   );
+  return {
+    aliceSigner,
+    aliceUserId,
+    bobUser,
+    bobUserId,
+    groupKem,
+    groupPrincipalId,
+  };
+}
+
+test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wraps for a principal state", async () => {
+  const {
+    aliceSigner,
+    aliceUserId,
+    bobUser,
+    bobUserId,
+    groupKem,
+    groupPrincipalId,
+  } = await setupAliceAndBobGroup();
 
   const groupMembers = [{ userId: aliceUserId }, { userId: bobUserId }];
   const groupProjection = [
-    {
-      userId: bobUserId,
-      role: "member" as const,
-    },
-    {
-      userId: aliceUserId,
-      role: "admin" as const,
-    },
+    { userId: bobUserId, role: "member" as const },
+    { userId: aliceUserId, role: "admin" as const },
   ];
-  const wrappedSecretEntries = await wrapDekForRecipients(groupKem.secretKey, [
-    bobUser.userEncryptionKem.publicKey,
-    aliceSigner.userEncryptionKem.publicKey,
+  const memberEnvelopes = await wrapGroupMemberEnvelopes(groupKem.secretKey, [
+    bobUser,
+    aliceSigner,
   ]);
-  const memberEnvelopes = toMemberEnvelopeInputs(
-    [
-      {
-        userId: bobUserId,
-        userDeviceStateHash: bobUser.userDeviceStateHash,
-        userKeyEpoch: bobUser.userKeyEpoch,
-        memberKeyFingerprint: bobUser.userEncryptionKeyFingerprint,
-        encapsulationPublicKey: bytesToBase64(
-          bobUser.userEncryptionKem.publicKey,
-        ),
-      },
-      {
-        userId: aliceUserId,
-        userDeviceStateHash: aliceSigner.userDeviceStateHash,
-        userKeyEpoch: aliceSigner.userKeyEpoch,
-        memberKeyFingerprint: aliceSigner.userEncryptionKeyFingerprint,
-        encapsulationPublicKey: bytesToBase64(
-          aliceSigner.userEncryptionKem.publicKey,
-        ),
-      },
-    ],
-    wrappedSecretEntries,
-  );
-  const storedState = await storeVerifiedPrincipalState(
-    await signPrincipalStateBundle({
-      principalType: "group",
-      principalId: groupPrincipalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
-      keyFingerprint: await toFingerprint(groupKem.publicKey),
-      members: groupMembers,
-      memberEnvelopes,
-      projection: groupProjection,
-      payloadCiphertext: JSON.stringify({ members: groupProjection }),
-      signedAt: new Date("2026-04-07T12:05:00.000Z").toISOString(),
-      signerUserId: aliceSigner.signerUserId,
-      signerUserKeyFingerprint: aliceSigner.signerUserKeyFingerprint,
-      signingPrivateKey,
-    }),
-    db,
-  );
+  const storedState = await storeGroupStateWithEnvelopes({
+    principalId: groupPrincipalId,
+    version: 1,
+    prevStateHash: null,
+    keyEpoch: 1,
+    groupKem,
+    members: groupMembers,
+    projection: groupProjection,
+    memberEnvelopes,
+    signedAt: new Date("2026-04-07T12:05:00.000Z").toISOString(),
+    signer: aliceSigner,
+  });
 
   const { result: storedEnvelopes, queries } = await traceDocumentCreate(() =>
     replaceCurrentPrincipalMemberEnvelopes(
@@ -220,128 +136,51 @@ test("replaceCurrentPrincipalMemberEnvelopes stores the current direct member wr
 });
 
 test("replaceCurrentPrincipalMemberEnvelopes rejects stale state hashes even when the principal epoch is unchanged", async () => {
-  const { signingPrivateKey, signingPublicKey } =
-    generateSigningSeedAndKeyPair();
-  const groupPrincipalId = crypto.randomUUID();
-  const aliceUserId = crypto.randomUUID();
-  const bobUserId = crypto.randomUUID();
-  const groupKem = generateKemSeedAndKeyPair();
-  const aliceKem = generateKemSeedAndKeyPair();
-  const bobKem = generateKemSeedAndKeyPair();
-
-  const aliceSigner = await insertUserWithRecipientKey(
+  const {
+    aliceSigner,
     aliceUserId,
-    aliceKem.publicKey,
-    { signingPrivateKey, signingPublicKey },
-  );
-  const bobUser = await insertUserWithRecipientKey(bobUserId, bobKem.publicKey);
+    bobUser,
+    bobUserId,
+    groupKem,
+    groupPrincipalId,
+  } = await setupAliceAndBobGroup();
 
-  const initialMembers = [{ userId: aliceUserId }];
-  const initialProjection = [
-    {
-      userId: aliceUserId,
-      role: "admin" as const,
-    },
-  ];
-  const [initialWrappedSecretEntry] = await wrapDekForRecipients(
+  const initialMemberEnvelopes = await wrapGroupMemberEnvelopes(
     groupKem.secretKey,
-    [aliceSigner.userEncryptionKem.publicKey],
+    [aliceSigner],
   );
-  if (!initialWrappedSecretEntry) {
-    throw new Error("Missing initial wrapped group key");
-  }
-  const initialMemberEnvelopes = [
-    {
-      userId: aliceUserId,
-      userDeviceStateHash: aliceSigner.userDeviceStateHash,
-      userKeyEpoch: aliceSigner.userKeyEpoch,
-      memberKeyFingerprint: aliceSigner.userEncryptionKeyFingerprint,
-      kemCipherText: bytesToBase64(initialWrappedSecretEntry.kemCipherText),
-      wrappedKey: bytesToBase64(initialWrappedSecretEntry.wrappedKey),
-    },
-  ];
-  const initialState = await storeVerifiedPrincipalState(
-    await signPrincipalStateBundle({
-      principalType: "group",
-      principalId: groupPrincipalId,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
-      keyFingerprint: await toFingerprint(groupKem.publicKey),
-      members: initialMembers,
-      memberEnvelopes: initialMemberEnvelopes,
-      projection: initialProjection,
-      payloadCiphertext: JSON.stringify({ members: initialProjection }),
-      signedAt: new Date("2026-04-07T13:00:00.000Z").toISOString(),
-      signerUserId: aliceSigner.signerUserId,
-      signerUserKeyFingerprint: aliceSigner.signerUserKeyFingerprint,
-      signingPrivateKey,
-    }),
-    db,
-  );
+  const initialState = await storeGroupStateWithEnvelopes({
+    principalId: groupPrincipalId,
+    version: 1,
+    prevStateHash: null,
+    keyEpoch: 1,
+    groupKem,
+    members: [{ userId: aliceUserId }],
+    projection: [{ userId: aliceUserId, role: "admin" as const }],
+    memberEnvelopes: initialMemberEnvelopes,
+    signedAt: new Date("2026-04-07T13:00:00.000Z").toISOString(),
+    signer: aliceSigner,
+  });
 
-  const nextMembers = [{ userId: aliceUserId }, { userId: bobUserId }];
-  const nextProjection = [
-    {
-      userId: aliceUserId,
-      role: "admin" as const,
-    },
-    {
-      userId: bobUserId,
-      role: "member" as const,
-    },
-  ];
-  const nextWrappedSecretEntries = await wrapDekForRecipients(
+  const nextMemberEnvelopes = await wrapGroupMemberEnvelopes(
     groupKem.secretKey,
-    [
-      aliceSigner.userEncryptionKem.publicKey,
-      bobUser.userEncryptionKem.publicKey,
+    [aliceSigner, bobUser],
+  );
+  const nextState = await storeGroupStateWithEnvelopes({
+    principalId: groupPrincipalId,
+    version: 2,
+    prevStateHash: initialState.stateHash,
+    keyEpoch: 1,
+    groupKem,
+    members: [{ userId: aliceUserId }, { userId: bobUserId }],
+    projection: [
+      { userId: aliceUserId, role: "admin" as const },
+      { userId: bobUserId, role: "member" as const },
     ],
-  );
-  const nextMemberEnvelopes = toMemberEnvelopeInputs(
-    [
-      {
-        userId: aliceUserId,
-        userDeviceStateHash: aliceSigner.userDeviceStateHash,
-        userKeyEpoch: aliceSigner.userKeyEpoch,
-        memberKeyFingerprint: aliceSigner.userEncryptionKeyFingerprint,
-        encapsulationPublicKey: bytesToBase64(
-          aliceSigner.userEncryptionKem.publicKey,
-        ),
-      },
-      {
-        userId: bobUserId,
-        userDeviceStateHash: bobUser.userDeviceStateHash,
-        userKeyEpoch: bobUser.userKeyEpoch,
-        memberKeyFingerprint: bobUser.userEncryptionKeyFingerprint,
-        encapsulationPublicKey: bytesToBase64(
-          bobUser.userEncryptionKem.publicKey,
-        ),
-      },
-    ],
-    nextWrappedSecretEntries,
-  );
-  const nextState = await storeVerifiedPrincipalState(
-    await signPrincipalStateBundle({
-      principalType: "group",
-      principalId: groupPrincipalId,
-      version: 2,
-      prevStateHash: initialState.stateHash,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(groupKem.publicKey),
-      keyFingerprint: await toFingerprint(groupKem.publicKey),
-      members: nextMembers,
-      memberEnvelopes: nextMemberEnvelopes,
-      projection: nextProjection,
-      payloadCiphertext: JSON.stringify({ members: nextProjection }),
-      signedAt: new Date("2026-04-07T13:05:00.000Z").toISOString(),
-      signerUserId: aliceSigner.signerUserId,
-      signerUserKeyFingerprint: aliceSigner.signerUserKeyFingerprint,
-      signingPrivateKey,
-    }),
-    db,
-  );
+    memberEnvelopes: nextMemberEnvelopes,
+    signedAt: new Date("2026-04-07T13:05:00.000Z").toISOString(),
+    signer: aliceSigner,
+  });
 
   await expect(
     replaceCurrentPrincipalMemberEnvelopes(

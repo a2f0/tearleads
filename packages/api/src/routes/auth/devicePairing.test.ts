@@ -9,15 +9,20 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
-import { devicePairingWireHeaderNames } from "@tearleads/validators/operation";
 import { fetchUserDeviceChain } from "../../../test/helpers/api";
+import {
+  buildCompletePairingBody,
+  deletePairingSession,
+  getPairingSession,
+  postCompletePairing,
+  requestPairingStatus,
+} from "../../../test/helpers/auth/devicePairingFixtures";
 import {
   buildPairingRequest,
   createPairingRequest,
 } from "../../../test/helpers/devicePairing";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
-import { routeApp } from "../../routeApp";
 import { DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS } from "../../services/auth/devicePairing";
 
 const alice = createTestUser();
@@ -29,23 +34,6 @@ beforeAll(async () => {
   await registerAndAuthenticate(bob);
   await registerAndAuthenticate(carol);
 });
-
-function postCompletePairing(
-  pairingId: string,
-  token: string | null,
-  body: unknown,
-) {
-  return routeApp.fetch(
-    new Request(`http://localhost/auth/device-pairing/${pairingId}/complete`, {
-      method: "POST",
-      headers: {
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    }),
-  );
-}
 
 describe("auth device pairing rendezvous routes", () => {
   test("full mutually-authenticated pairing flow succeeds and is single-use", async () => {
@@ -68,15 +56,9 @@ describe("auth device pairing rendezvous routes", () => {
     expect(created.statusToken).toMatch(/^[0-9a-f]{64}$/);
 
     // New device polls while pending.
-    const pendingRes = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${created.pairingId}/status`,
-        {
-          headers: {
-            [devicePairingWireHeaderNames.statusToken]: created.statusToken,
-          },
-        },
-      ),
+    const pendingRes = await requestPairingStatus(
+      created.pairingId,
+      created.statusToken,
     );
     expect(pendingRes.status).toBe(200);
     expect(await pendingRes.json()).toEqual({
@@ -86,11 +68,7 @@ describe("auth device pairing rendezvous routes", () => {
     });
 
     // Existing authenticated device inspects the pending request.
-    const getRes = await routeApp.fetch(
-      new Request(`http://localhost/auth/device-pairing/${created.pairingId}`, {
-        headers: { authorization: `Bearer ${alice.token}` },
-      }),
-    );
+    const getRes = await getPairingSession(created.pairingId, alice.token);
     expect(getRes.status).toBe(200);
     const fetched = (await getRes.json()) as {
       deviceId: string;
@@ -138,13 +116,11 @@ describe("auth device pairing rendezvous routes", () => {
       userId: alice.userId,
     });
 
-    const completeBody = {
+    const completeBody = buildCompletePairingBody({
       approvalTag,
       headStateHash: stateHash,
-      rootRecoveryPublicKey,
-      rootSigningPublicKey,
-      userId: alice.userId,
-    };
+      rootKeysFrom: alice,
+    });
 
     const completeRes = await postCompletePairing(
       created.pairingId,
@@ -165,23 +141,16 @@ describe("auth device pairing rendezvous routes", () => {
     );
     expect(replayCompleteRes.status).toBe(404);
 
-    const afterCompleteGet = await routeApp.fetch(
-      new Request(`http://localhost/auth/device-pairing/${created.pairingId}`, {
-        headers: { authorization: `Bearer ${alice.token}` },
-      }),
+    const afterCompleteGet = await getPairingSession(
+      created.pairingId,
+      alice.token,
     );
     expect(afterCompleteGet.status).toBe(404);
 
     // New device polls status and verifies approvalTag with its local nonce.
-    const completedRes = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${created.pairingId}/status`,
-        {
-          headers: {
-            [devicePairingWireHeaderNames.statusToken]: created.statusToken,
-          },
-        },
-      ),
+    const completedRes = await requestPairingStatus(
+      created.pairingId,
+      created.statusToken,
     );
     expect(completedRes.status).toBe(200);
     const completed = (await completedRes.json()) as {
@@ -208,25 +177,15 @@ describe("auth device pairing rendezvous routes", () => {
     ).toBe(true);
 
     // Initiating device cleans up the session.
-    const cancelRes = await routeApp.fetch(
-      new Request(`http://localhost/auth/device-pairing/${created.pairingId}`, {
-        method: "DELETE",
-        headers: {
-          [devicePairingWireHeaderNames.statusToken]: created.statusToken,
-        },
-      }),
+    const cancelRes = await deletePairingSession(
+      created.pairingId,
+      created.statusToken,
     );
     expect(cancelRes.status).toBe(200);
 
-    const afterDeleteStatus = await routeApp.fetch(
-      new Request(
-        `http://localhost/auth/device-pairing/${created.pairingId}/status`,
-        {
-          headers: {
-            [devicePairingWireHeaderNames.statusToken]: created.statusToken,
-          },
-        },
-      ),
+    const afterDeleteStatus = await requestPairingStatus(
+      created.pairingId,
+      created.statusToken,
     );
     expect(afterDeleteStatus.status).toBe(404);
   });
@@ -260,93 +219,50 @@ describe("auth device pairing rendezvous routes", () => {
     };
 
     // 2. Unauthenticated GET and POST /complete are rejected with 401.
-    expect(
-      (
-        await routeApp.fetch(
-          new Request(`http://localhost/auth/device-pairing/${pairingId}`),
-        )
-      ).status,
-    ).toBe(401);
-    expect(
-      (
-        await routeApp.fetch(
-          new Request(
-            `http://localhost/auth/device-pairing/${pairingId}/complete`,
-            {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({}),
-            },
-          ),
-        )
-      ).status,
-    ).toBe(401);
+    expect((await getPairingSession(pairingId)).status).toBe(401);
+    expect((await postCompletePairing(pairingId, null, {})).status).toBe(401);
 
     // 3. Missing or wrong X-Pairing-Status-Token is rejected.
-    expect(
-      (
-        await routeApp.fetch(
-          new Request(
-            `http://localhost/auth/device-pairing/${pairingId}/status`,
-          ),
-        )
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await routeApp.fetch(
-          new Request(
-            `http://localhost/auth/device-pairing/${pairingId}/status`,
-            {
-              headers: {
-                [devicePairingWireHeaderNames.statusToken]: "f".repeat(64),
-              },
-            },
-          ),
-        )
-      ).status,
-    ).toBe(404);
-    expect(
-      (
-        await routeApp.fetch(
-          new Request(`http://localhost/auth/device-pairing/${pairingId}`, {
-            method: "DELETE",
-            headers: {
-              [devicePairingWireHeaderNames.statusToken]: "f".repeat(64),
-            },
-          }),
-        )
-      ).status,
-    ).toBe(404);
+    expect((await requestPairingStatus(pairingId)).status).toBe(400);
+    expect((await requestPairingStatus(pairingId, "f".repeat(64))).status).toBe(
+      404,
+    );
+    expect((await deletePairingSession(pairingId, "f".repeat(64))).status).toBe(
+      404,
+    );
 
     // 4. Completing for another user returns 403.
-    const wrongUserRes = await postCompletePairing(pairingId, bob.token, {
-      approvalTag: "a".repeat(64),
-      headStateHash: "b".repeat(64),
-      rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
-      rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
-      userId: alice.userId,
-    });
+    const wrongUserRes = await postCompletePairing(
+      pairingId,
+      bob.token,
+      buildCompletePairingBody({
+        headStateHash: "b".repeat(64),
+        rootKeysFrom: alice,
+      }),
+    );
     expect(wrongUserRes.status).toBe(403);
 
     // 5. Completing with mismatched root public keys returns 400.
-    const wrongRootRes = await postCompletePairing(pairingId, alice.token, {
-      approvalTag: "a".repeat(64),
-      headStateHash: "b".repeat(64),
-      rootRecoveryPublicKey: bytesToBase64(bob.kem.publicKey),
-      rootSigningPublicKey: bytesToBase64(bob.signing.signingPublicKey),
-      userId: alice.userId,
-    });
+    const wrongRootRes = await postCompletePairing(
+      pairingId,
+      alice.token,
+      buildCompletePairingBody({
+        headStateHash: "b".repeat(64),
+        rootKeysFrom: bob,
+        userId: alice.userId,
+      }),
+    );
     expect(wrongRootRes.status).toBe(400);
 
     // 6. Completing with an unknown head hash returns 409.
-    const unknownHeadRes = await postCompletePairing(pairingId, alice.token, {
-      approvalTag: "a".repeat(64),
-      headStateHash: "b".repeat(64),
-      rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
-      rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
-      userId: alice.userId,
-    });
+    const unknownHeadRes = await postCompletePairing(
+      pairingId,
+      alice.token,
+      buildCompletePairingBody({
+        headStateHash: "b".repeat(64),
+        rootKeysFrom: alice,
+      }),
+    );
     expect(unknownHeadRes.status).toBe(409);
 
     // 7. Completing with Alice's REAL current head before adding the paired device
@@ -359,13 +275,10 @@ describe("auth device pairing rendezvous routes", () => {
     const realHeadWithoutDeviceRes = await postCompletePairing(
       pairingId,
       alice.token,
-      {
-        approvalTag: "a".repeat(64),
+      buildCompletePairingBody({
         headStateHash: currentHead.stateHash,
-        rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
-        rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
-        userId: alice.userId,
-      },
+        rootKeysFrom: alice,
+      }),
     );
     expect(realHeadWithoutDeviceRes.status).toBe(409);
     expect(await realHeadWithoutDeviceRes.json()).toEqual({
@@ -384,13 +297,10 @@ describe("auth device pairing rendezvous routes", () => {
     const staleHistoricalHeadRes = await postCompletePairing(
       pairingId,
       carol.token,
-      {
-        approvalTag: "a".repeat(64),
+      buildCompletePairingBody({
         headStateHash: addedHead.stateHash,
-        rootRecoveryPublicKey: bytesToBase64(carol.kem.publicKey),
-        rootSigningPublicKey: bytesToBase64(carol.signing.signingPublicKey),
-        userId: carol.userId,
-      },
+        rootKeysFrom: carol,
+      }),
     );
     expect(staleHistoricalHeadRes.status).toBe(409);
     expect(await staleHistoricalHeadRes.json()).toEqual({
@@ -398,15 +308,9 @@ describe("auth device pairing rendezvous routes", () => {
     });
 
     // Session is still intact after rejected attempts and can be cancelled.
-    const cancelRes = await routeApp.fetch(
-      new Request(`http://localhost/auth/device-pairing/${pairingId}`, {
-        method: "DELETE",
-        headers: {
-          [devicePairingWireHeaderNames.statusToken]: statusToken,
-        },
-      }),
+    expect((await deletePairingSession(pairingId, statusToken)).status).toBe(
+      200,
     );
-    expect(cancelRes.status).toBe(200);
   });
 
   test("rate-limits unauthenticated pairing creation per trusted client IP", async () => {
@@ -432,27 +336,13 @@ describe("auth device pairing rendezvous routes", () => {
       add: device,
       signedAt: "2026-12-04T03:05:00.000Z",
     });
-    const completeBody = {
+    const completeBody = buildCompletePairingBody({
       approvalTag: "d".repeat(64),
       headStateHash: stateHash,
-      rootRecoveryPublicKey: bytesToBase64(alice.kem.publicKey),
-      rootSigningPublicKey: bytesToBase64(alice.signing.signingPublicKey),
-      userId: alice.userId,
-    };
+      rootKeysFrom: alice,
+    });
     const sendComplete = () =>
-      routeApp.fetch(
-        new Request(
-          `http://localhost/auth/device-pairing/${pairingId}/complete`,
-          {
-            method: "POST",
-            headers: {
-              authorization: `Bearer ${alice.token}`,
-              "content-type": "application/json",
-            },
-            body: JSON.stringify(completeBody),
-          },
-        ),
-      );
+      postCompletePairing(pairingId, alice.token, completeBody);
     const [first, second] = await Promise.all([sendComplete(), sendComplete()]);
     const statuses = [first.status, second.status].sort((a, b) => a - b);
     expect(statuses[0]).toBe(200);

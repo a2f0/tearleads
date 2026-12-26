@@ -7,114 +7,77 @@ import {
   organizationBillingStripeSeats,
   organizations,
   revenuecatWebhookEvents,
-  users,
 } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { and, eq, isNull } from "drizzle-orm";
-import invariant from "invariant";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { and, eq } from "drizzle-orm";
+import { updateOrganizationBillingRow } from "../../../test/helpers/billing/billingRouteFixtures";
+import { registerPersonalOrganization } from "../../../test/helpers/billing/revenuecatTransferFixtures";
+import {
+  readOrganizationBillingColumns,
+  seedNativeSubscriptionBinding,
+} from "../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import {
+  buildNativeClaimSubscription,
+  claimNativeSubscription,
+} from "../../../test/helpers/billing/stripeWorkflowFixtures";
+import { readOpenSeatAssignmentUserIds } from "../../../test/helpers/billingWorkflowFixtures";
 import { runNativePurchaseEligibilityWorkflow } from "./nativePurchaseEligibility";
-import { runClaimNativeSubscriptionWorkflow } from "./nativeSubscriptionClaim";
 import { runGetOrganizationBillingHistoryWorkflow } from "./organizationBillingHistoryAccess";
-
-async function registerPersonalOrganization(): Promise<{
-  readonly organizationId: string;
-  readonly user: TestUser;
-}> {
-  const user = createTestUser();
-  await registerUser(user);
-  const [registered] = await db
-    .select({ organizationId: users.defaultOrganizationId })
-    .from(users)
-    .where(eq(users.id, user.userId));
-  invariant(registered, "expected registered user");
-  return { organizationId: registered.organizationId, user };
-}
-
-function subscription(subscriptionId: string) {
-  return {
-    currentPeriodEndsAt: new Date("2030-02-01T00:00:00Z"),
-    currentPeriodStartsAt: new Date("2030-01-01T00:00:00Z"),
-    productId: "sync_team_5_monthly:monthly",
-    store: "play_store" as const,
-    subscriptionId,
-  };
-}
 
 test("atomically moves a native subscription between organizations", async () => {
   const previous = await registerPersonalOrganization();
   const destination = await registerPersonalOrganization();
-  const nativeSubscription = subscription(`GPA.${crypto.randomUUID()}`);
+  const nativeSubscription = buildNativeClaimSubscription(
+    `GPA.${crypto.randomUUID()}`,
+  );
+  await updateOrganizationBillingRow(destination.organizationId, {
+    trialExpiryAttemptCount: 3,
+    trialExpiryLastError: "transient trial expiry failure",
+    trialExpiryNextAttemptAt: new Date("2030-01-01T00:00:00Z"),
+  });
+  await updateOrganizationBillingRow(previous.organizationId, {
+    provider: "revenuecat",
+    providerCustomerId: previous.user.userId,
+    providerProductId: "sync_team_5_monthly:monthly",
+    providerSubscriptionId: nativeSubscription.subscriptionId,
+    seatCount: 5,
+    status: "active",
+  });
   await db
-    .update(organizationBilling)
-    .set({
-      trialExpiryAttemptCount: 3,
-      trialExpiryLastError: "transient trial expiry failure",
-      trialExpiryNextAttemptAt: new Date("2030-01-01T00:00:00Z"),
-    })
-    .where(eq(organizationBilling.organizationId, destination.organizationId));
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: previous.user.userId,
-      providerProductId: "sync_team_5_monthly:monthly",
-      providerSubscriptionId: nativeSubscription.subscriptionId,
-      seatCount: 5,
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, previous.organizationId));
-  const seats = organizationBillingSeatAssignments;
-  await db
-    .update(seats)
+    .update(organizationBillingSeatAssignments)
     .set({
       assignmentSourceId: "existing-native-subscription",
       assignmentSourceType: "provider_event",
     })
-    .where(eq(seats.organizationId, previous.organizationId));
+    .where(
+      eq(
+        organizationBillingSeatAssignments.organizationId,
+        previous.organizationId,
+      ),
+    );
 
   const eventId = crypto.randomUUID();
-  const result = await runClaimNativeSubscriptionWorkflow({
+  const claimInput = {
     appUserId: destination.user.userId,
     auditEvent: { eventId, eventTimestamp: new Date() },
-    db,
     organizationId: destination.organizationId,
-    requireSessionAccess: false,
     sourceId: eventId,
     subscription: nativeSubscription,
-  });
-  expect(result).toEqual({
+  };
+  expect(await claimNativeSubscription(claimInput)).toEqual({
     duplicate: false,
     sourceOrganizationId: previous.organizationId,
   });
 
-  const [oldBilling] = await db
-    .select({
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      seatCount: organizationBilling.seatCount,
-      status: organizationBilling.status,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, previous.organizationId));
-  expect(oldBilling).toEqual({
+  expect(
+    await readOrganizationBillingColumns(previous.organizationId),
+  ).toMatchObject({
     providerSubscriptionId: null,
     seatCount: 0,
     status: "disabled",
   });
-  const [newBilling] = await db
-    .select({
-      providerCustomerId: organizationBilling.providerCustomerId,
-      providerProductId: organizationBilling.providerProductId,
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      seatCount: organizationBilling.seatCount,
-      status: organizationBilling.status,
-      trialExpiryAttemptCount: organizationBilling.trialExpiryAttemptCount,
-      trialExpiryLastError: organizationBilling.trialExpiryLastError,
-      trialExpiryNextAttemptAt: organizationBilling.trialExpiryNextAttemptAt,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, destination.organizationId));
-  expect(newBilling).toEqual({
+  expect(
+    await readOrganizationBillingColumns(destination.organizationId),
+  ).toMatchObject({
     providerCustomerId: destination.user.userId,
     providerProductId: "sync_team_5_monthly:monthly",
     providerSubscriptionId: nativeSubscription.subscriptionId,
@@ -153,18 +116,9 @@ test("atomically moves a native subscription between organizations", async () =>
   expect(
     destinationHistory.some((entry) => entry.eventType === "TRANSFER_IN"),
   ).toBe(true);
-  const openPreviousSeats = await db
-    .select({ id: organizationBillingSeatAssignments.id })
-    .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(
-          organizationBillingSeatAssignments.organizationId,
-          previous.organizationId,
-        ),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    );
+  expect(
+    await readOpenSeatAssignmentUserIds(previous.organizationId),
+  ).toHaveLength(0);
   const releasedPreviousSeats = await db
     .select({ eventType: organizationBillingSeatEvents.eventType })
     .from(organizationBillingSeatEvents)
@@ -178,71 +132,49 @@ test("atomically moves a native subscription between organizations", async () =>
         eq(organizationBillingSeatEvents.sourceId, eventId),
       ),
     );
-  expect(openPreviousSeats).toHaveLength(0);
   expect(releasedPreviousSeats.length).toBeGreaterThanOrEqual(1);
 
-  expect(
-    await runClaimNativeSubscriptionWorkflow({
-      appUserId: destination.user.userId,
-      auditEvent: { eventId, eventTimestamp: new Date() },
-      db,
-      organizationId: destination.organizationId,
-      requireSessionAccess: false,
-      sourceId: eventId,
-      subscription: nativeSubscription,
-    }),
-  ).toEqual({ duplicate: true, sourceOrganizationId: null });
+  expect(await claimNativeSubscription(claimInput)).toEqual({
+    duplicate: true,
+    sourceOrganizationId: null,
+  });
 });
 
 test("moving a native subscription preserves a purged source generation", async () => {
   const previous = await registerPersonalOrganization();
   const destination = await registerPersonalOrganization();
-  const nativeSubscription = subscription(`GPA.${crypto.randomUUID()}`);
+  const nativeSubscription = buildNativeClaimSubscription(
+    `GPA.${crypto.randomUUID()}`,
+  );
   const purgedAt = new Date("2030-01-02T00:00:00Z");
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: previous.user.userId,
-      providerProductId: nativeSubscription.productId,
-      providerSubscriptionId: nativeSubscription.subscriptionId,
-      purgedAt,
-      seatCount: 5,
-      status: "purged",
-    })
-    .where(eq(organizationBilling.organizationId, previous.organizationId));
+  await updateOrganizationBillingRow(previous.organizationId, {
+    provider: "revenuecat",
+    providerCustomerId: previous.user.userId,
+    providerProductId: nativeSubscription.productId,
+    providerSubscriptionId: nativeSubscription.subscriptionId,
+    purgedAt,
+    seatCount: 5,
+    status: "purged",
+  });
 
-  await runClaimNativeSubscriptionWorkflow({
+  await claimNativeSubscription({
     appUserId: destination.user.userId,
-    db,
     organizationId: destination.organizationId,
-    requireSessionAccess: false,
-    sourceId: crypto.randomUUID(),
     subscription: nativeSubscription,
   });
 
-  const [source] = await db
-    .select({
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      purgedAt: organizationBilling.purgedAt,
-      seatCount: organizationBilling.seatCount,
-      status: organizationBilling.status,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, previous.organizationId));
-  expect(source).toEqual({
+  expect(
+    await readOrganizationBillingColumns(previous.organizationId),
+  ).toMatchObject({
     providerSubscriptionId: null,
     purgedAt,
     seatCount: 0,
     status: "purged",
   });
   await expect(
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: previous.user.userId,
-      db,
       organizationId: previous.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
       subscription: nativeSubscription,
     }),
   ).rejects.toThrow(
@@ -264,13 +196,10 @@ test("allows a custom destination and rejects Stripe-bound destinations", async 
   });
 
   await expect(
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: destination.user.userId,
-      db,
       organizationId: customOrganizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
-      subscription: subscription(crypto.randomUUID()),
+      subscription: buildNativeClaimSubscription(crypto.randomUUID()),
     }),
   ).resolves.toMatchObject({ duplicate: false });
 
@@ -284,13 +213,10 @@ test("allows a custom destination and rejects Stripe-bound destinations", async 
       ),
     );
   await expect(
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: destination.user.userId,
-      db,
       organizationId: destination.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
-      subscription: subscription(crypto.randomUUID()),
+      subscription: buildNativeClaimSubscription(crypto.randomUUID()),
     }),
   ).rejects.toThrow(
     "Cancel the organization's web subscription before moving a native subscription",
@@ -299,52 +225,32 @@ test("allows a custom destination and rejects Stripe-bound destinations", async 
 
 test("rejects unknown products and a different destination subscription", async () => {
   const destination = await registerPersonalOrganization();
-  const unknownProduct = {
-    ...subscription(crypto.randomUUID()),
-    productId: "unconfigured_native_product",
-  };
   await expect(
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: destination.user.userId,
-      db,
       organizationId: destination.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
-      subscription: unknownProduct,
+      subscription: {
+        ...buildNativeClaimSubscription(crypto.randomUUID()),
+        productId: "unconfigured_native_product",
+      },
     }),
   ).rejects.toThrow(
     "The native subscription product is not configured for sync billing",
   );
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: destination.user.userId,
-      providerProductId: "sync_solo_monthly:monthly",
-      providerSubscriptionId: "existing-native-subscription",
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, destination.organizationId));
-  await db.insert(revenuecatWebhookEvents).values({
-    appUserId: destination.user.userId,
-    eventId: crypto.randomUUID(),
+  await seedNativeSubscriptionBinding({
+    buyerId: destination.user.userId,
     eventTimestamp: new Date(),
-    eventType: "INITIAL_PURCHASE",
     organizationId: destination.organizationId,
-    originalTransactionId: "existing-native-subscription",
-    outcome: "applied",
     productId: "sync_solo_monthly:monthly",
     store: "PLAY_STORE",
+    subscriptionId: "existing-native-subscription",
     transactionId: "existing-native-subscription",
   });
   await expect(
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: destination.user.userId,
-      db,
       organizationId: destination.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
-      subscription: subscription(crypto.randomUUID()),
+      subscription: buildNativeClaimSubscription(crypto.randomUUID()),
     }),
   ).rejects.toThrow("The organization already has a different subscription");
 });
@@ -360,20 +266,12 @@ test("revalidates terminal state after a successful purchase preflight", async (
     ),
   ).toEqual({ eligible: true, reason: null });
   for (const status of ["deleting", "purged"] as const) {
-    await db
-      .update(organizationBilling)
-      .set({ status })
-      .where(
-        eq(organizationBilling.organizationId, destination.organizationId),
-      );
+    await updateOrganizationBillingRow(destination.organizationId, { status });
     await expect(
-      runClaimNativeSubscriptionWorkflow({
+      claimNativeSubscription({
         appUserId: destination.user.userId,
-        db,
         organizationId: destination.organizationId,
-        requireSessionAccess: false,
-        sourceId: crypto.randomUUID(),
-        subscription: subscription(crypto.randomUUID()),
+        subscription: buildNativeClaimSubscription(crypto.randomUUID()),
       }),
     ).rejects.toThrow(
       "Organization purge is terminal; provision a replacement organization",
@@ -392,13 +290,10 @@ test("revalidates an active Stripe checkout after native preflight", async () =>
     ),
   ).toEqual({ eligible: true, reason: null });
   const now = new Date();
-  await db
-    .update(organizationBilling)
-    .set({
-      checkoutAttemptExpiresAt: new Date(now.getTime() + 60_000),
-      checkoutAttemptId: crypto.randomUUID(),
-    })
-    .where(eq(organizationBilling.organizationId, destination.organizationId));
+  await updateOrganizationBillingRow(destination.organizationId, {
+    checkoutAttemptExpiresAt: new Date(now.getTime() + 60_000),
+    checkoutAttemptId: crypto.randomUUID(),
+  });
 
   expect(
     await runNativePurchaseEligibilityWorkflow(
@@ -409,14 +304,11 @@ test("revalidates an active Stripe checkout after native preflight", async () =>
     ),
   ).toEqual({ eligible: false, reason: "stripe_subscription_conflict" });
   await expect(
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: destination.user.userId,
-      db,
       now,
       organizationId: destination.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
-      subscription: subscription(crypto.randomUUID()),
+      subscription: buildNativeClaimSubscription(crypto.randomUUID()),
     }),
   ).rejects.toThrow("A web checkout is already in progress");
 });
@@ -433,21 +325,15 @@ for (const conflict of [
 ]) {
   test(`claim revalidation rejects ${conflict.name}`, async () => {
     const destination = await registerPersonalOrganization();
-    await db
-      .update(organizationBilling)
-      .set(conflict.values)
-      .where(
-        eq(organizationBilling.organizationId, destination.organizationId),
-      );
-
+    await updateOrganizationBillingRow(
+      destination.organizationId,
+      conflict.values,
+    );
     await expect(
-      runClaimNativeSubscriptionWorkflow({
+      claimNativeSubscription({
         appUserId: destination.user.userId,
-        db,
         organizationId: destination.organizationId,
-        requireSessionAccess: false,
-        sourceId: crypto.randomUUID(),
-        subscription: subscription(crypto.randomUUID()),
+        subscription: buildNativeClaimSubscription(crypto.randomUUID()),
       }),
     ).rejects.toThrow("Native subscription claim is ineligible");
   });
@@ -456,33 +342,26 @@ for (const conflict of [
 test("concurrent claims leave one owner", async () => {
   const first = await registerPersonalOrganization();
   const second = await registerPersonalOrganization();
-  const nativeSubscription = subscription(`GPA.${crypto.randomUUID()}`);
+  const nativeSubscription = buildNativeClaimSubscription(
+    `GPA.${crypto.randomUUID()}`,
+  );
   const claims = await Promise.allSettled([
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: first.user.userId,
-      db,
       organizationId: first.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
       subscription: nativeSubscription,
     }),
-    runClaimNativeSubscriptionWorkflow({
+    claimNativeSubscription({
       appUserId: second.user.userId,
-      db,
       organizationId: second.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
       subscription: nativeSubscription,
     }),
   ]);
 
   if (claims.every((claim) => claim.status === "rejected")) {
-    await runClaimNativeSubscriptionWorkflow({
+    await claimNativeSubscription({
       appUserId: first.user.userId,
-      db,
       organizationId: first.organizationId,
-      requireSessionAccess: false,
-      sourceId: crypto.randomUUID(),
       subscription: nativeSubscription,
     });
   }

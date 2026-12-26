@@ -1,21 +1,19 @@
 import { expect, test } from "bun:test";
-import { createDefaultManagedApiDatabase } from "@tearleads/api-shared/postgres";
 import { blobAuditObjects, blobs } from "@tearleads/api-shared/schema";
 import type { PendingBlobDeletion } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import {
+  blobStageStorageKey,
+  withMigratedMemoryDatabase,
+} from "../../../test/helpers/blobs/maintenanceFixtures";
 import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
-import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { encodeCursor } from "../../utils/cursor";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";
 import { runReclaimDereferencedBlobsWorkflow } from "../../workflows/blobs/gc/reclaimDereferencedBlobs";
 import { listRootPendingBlobDeletions } from "./pendingDeletions";
 
 test("pages with v5 blob IDs span phases, remain scoped and continue after the cursor row disappears", async () => {
-  const managed = createDefaultManagedApiDatabase({ API_DATABASE: "memory" });
-  try {
-    await managed.migrate();
-    const db = managed.db;
-    const runtime = createServiceTestRuntime(db);
+  await withMigratedMemoryDatabase(async ({ db, runtime }) => {
     const organizationId = crypto.randomUUID();
     const otherOrganizationId = crypto.randomUUID();
     const ids = Array.from(
@@ -101,17 +99,11 @@ test("pages with v5 blob IDs span phases, remain scoped and continue after the c
         organizationId: crypto.randomUUID(),
       }),
     ).toEqual({ blobs: [], nextAfterId: null });
-  } finally {
-    await managed.close();
-  }
+  });
 });
 
 test("default and maximum pages bound results and do not emit a cursor for an exact final page", async () => {
-  const managed = createDefaultManagedApiDatabase({ API_DATABASE: "memory" });
-  try {
-    await managed.migrate();
-    const db = managed.db;
-    const runtime = createServiceTestRuntime(db);
+  await withMigratedMemoryDatabase(async ({ db, runtime }) => {
     const organizationId = crypto.randomUUID();
     const ids = Array.from({ length: 101 }, () => crypto.randomUUID()).sort();
     // Pruned rows alone prove pagination does not depend on the live blob table.
@@ -123,7 +115,7 @@ test("default and maximum pages bound results and do not emit a cursor for an ex
         sha256: "a".repeat(64),
         retentionMode: "live_only" as const,
         historicalBytesRetained: false,
-        liveStorageKey: `organizations/${organizationId}/blob-stages/${blobId}`,
+        liveStorageKey: blobStageStorageKey(organizationId, blobId),
         prunedAt: new Date(),
       })),
     );
@@ -156,7 +148,5 @@ test("default and maximum pages bound results and do not emit a cursor for an ex
       }),
     });
     expect(empty).toEqual({ blobs: [], nextAfterId: null });
-  } finally {
-    await managed.close();
-  }
+  });
 });

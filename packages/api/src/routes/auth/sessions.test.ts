@@ -1,71 +1,9 @@
 import { expect, test } from "bun:test";
-import {
-  authChallengeSigningBytes,
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  sign,
-  toFingerprint,
-} from "@tearleads/crypto";
 import type { ListSessionsResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import {
-  requestChallenge,
-  submitRegistration,
-  submitVerify,
-} from "../../../test/helpers/api";
-import type { RouteRequestBindings } from "../../middleware/session";
+import { registerFreshKeys } from "../../../test/helpers/auth/registrationFixtures";
+import { authenticateKey } from "../../../test/helpers/auth/sessionAuthFixtures";
 import { routeApp } from "../../routeApp";
-
-interface RegisteredTestUser {
-  fingerprint: string;
-  signingPrivateKey: Uint8Array;
-}
-
-async function registerTestUser(): Promise<RegisteredTestUser> {
-  const signingKeys = generateSigningSeedAndKeyPair();
-  const kemKeys = generateKemSeedAndKeyPair();
-  const fingerprint = await toFingerprint(signingKeys.signingPublicKey);
-
-  const res = await submitRegistration(
-    signingKeys.signingPublicKey,
-    signingKeys.signingPrivateKey,
-    kemKeys.publicKey,
-  );
-  expect(res.status).toBe(200);
-
-  return {
-    fingerprint,
-    signingPrivateKey: signingKeys.signingPrivateKey,
-  };
-}
-
-async function authenticate(
-  user: RegisteredTestUser,
-  headers?: HeadersInit,
-  bindings?: RouteRequestBindings,
-): Promise<string> {
-  const challengeRes = await requestChallenge(user.fingerprint);
-  const { challenge } = await challengeRes.json();
-  invariant(typeof challenge === "string", "expected challenge string");
-
-  const signature = sign(
-    authChallengeSigningBytes({
-      apiOrigin: "http://localhost",
-      challengeHex: challenge,
-      fingerprint: user.fingerprint,
-    }),
-    user.signingPrivateKey,
-  );
-  const res = await submitVerify(
-    user.fingerprint,
-    signature,
-    headers,
-    bindings,
-  );
-  const body = await res.json();
-  invariant(typeof body.token === "string", "expected token string");
-  return body.token;
-}
 
 async function listSessions(
   token: string,
@@ -90,9 +28,9 @@ async function destroySession(
 }
 
 test("lists active sessions for the current user without exposing bearer tokens", async () => {
-  const user = await registerTestUser();
-  const firstToken = await authenticate(user);
-  const secondToken = await authenticate(user);
+  const user = await registerFreshKeys();
+  const firstToken = await authenticateKey(user);
+  const secondToken = await authenticateKey(user);
 
   const res = await listSessions(secondToken);
   expect(res.status).toBe(200);
@@ -132,9 +70,10 @@ test("rejects malformed bearer session tokens before lookup", async () => {
 });
 
 test("records IP activity for active sessions", async () => {
-  const user = await registerTestUser();
-  const token = await authenticate(user, {
-    "x-forwarded-for": "198.51.100.10",
+  const user = await registerFreshKeys();
+  const token = await authenticateKey({
+    ...user,
+    headers: { "x-forwarded-for": "198.51.100.10" },
   });
 
   const res = await listSessions(token, {
@@ -154,9 +93,10 @@ test("records IP activity for active sessions", async () => {
 });
 
 test("records direct client IP activity for new sessions", async () => {
-  const user = await registerTestUser();
-  const token = await authenticate(user, undefined, {
-    directClientIp: "127.0.0.1",
+  const user = await registerFreshKeys();
+  const token = await authenticateKey({
+    ...user,
+    bindings: { directClientIp: "127.0.0.1" },
   });
 
   const res = await listSessions(token);
@@ -171,9 +111,9 @@ test("records direct client IP activity for new sessions", async () => {
 });
 
 test("destroys another session owned by the current user", async () => {
-  const user = await registerTestUser();
-  const firstToken = await authenticate(user);
-  const secondToken = await authenticate(user);
+  const user = await registerFreshKeys();
+  const firstToken = await authenticateKey(user);
+  const secondToken = await authenticateKey(user);
 
   const before = (await (
     await listSessions(secondToken)
@@ -197,8 +137,8 @@ test("destroys another session owned by the current user", async () => {
 });
 
 test("destroys the current session", async () => {
-  const user = await registerTestUser();
-  const token = await authenticate(user);
+  const user = await registerFreshKeys();
+  const token = await authenticateKey(user);
 
   const before = (await (
     await listSessions(token)
@@ -214,10 +154,10 @@ test("destroys the current session", async () => {
 });
 
 test("does not allow destroying another user's session", async () => {
-  const firstUser = await registerTestUser();
-  const secondUser = await registerTestUser();
-  const firstToken = await authenticate(firstUser);
-  const secondToken = await authenticate(secondUser);
+  const firstUser = await registerFreshKeys();
+  const secondUser = await registerFreshKeys();
+  const firstToken = await authenticateKey(firstUser);
+  const secondToken = await authenticateKey(secondUser);
 
   const secondSessions = (await (
     await listSessions(secondToken)

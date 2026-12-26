@@ -1,57 +1,33 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
+import { documentWithRoot } from "../../../test/helpers/attachmentDocumentVersionKit";
 import {
   bindForTest,
   buildBind,
   buildDetach,
   detachForTest,
-  stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
-import {
-  bootstrapRoot,
-  createDocument,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { createStagedBindScenario } from "../../../test/helpers/blobs/bindTestFixtures";
 
 test("a cross-organization bind cannot revive a dereferenced blob", async () => {
-  const sourceOwner = createTestUser();
-  const targetOwner = createTestUser();
-  await registerUser(sourceOwner);
-  await registerUser(targetOwner);
-  await authenticate(sourceOwner);
-  await authenticate(targetOwner);
-
-  const sourceRoot = await bootstrapRoot(sourceOwner);
-  const sourceDocument = await createDocument({
-    owner: sourceOwner,
-    root: sourceRoot,
-  });
-  const blobId = crypto.randomUUID();
-  const sourceBind = await buildBind({
-    blobId,
-    document: sourceDocument,
-    owner: sourceOwner,
-    root: sourceRoot,
-    stagedBlob: await stageBlob(sourceOwner, blobId),
-  });
+  const source = await createStagedBindScenario();
+  const { blobId } = source;
   await bindForTest({
     blobId,
-    owner: sourceOwner,
-    request: sourceBind.request,
+    owner: source.owner,
+    request: source.request,
   });
   await detachForTest({
-    binding: sourceBind.binding,
+    binding: source.binding,
     blobId,
-    owner: sourceOwner,
+    owner: source.owner,
     request: await buildDetach({
-      binding: sourceBind.binding,
-      document: sourceDocument,
-      owner: sourceOwner,
-      root: sourceRoot,
+      binding: source.binding,
+      document: source.document,
+      owner: source.owner,
+      root: source.root,
     }),
   });
   const [before] = await db
@@ -60,22 +36,18 @@ test("a cross-organization bind cannot revive a dereferenced blob", async () => 
     .where(eq(blobs.id, blobId));
   expect(before?.dereferencedAt).toBeInstanceOf(Date);
 
-  const targetRoot = await bootstrapRoot(targetOwner);
-  const targetDocument = await createDocument({
-    owner: targetOwner,
-    root: targetRoot,
-  });
+  const target = await documentWithRoot();
   const targetBind = await buildBind({
     blobId,
-    document: targetDocument,
-    owner: targetOwner,
-    root: targetRoot,
+    document: target.document,
+    owner: target.owner,
+    root: target.root,
   });
   const unknownBind = await buildBind({
     blobId: crypto.randomUUID(),
-    document: targetDocument,
-    owner: targetOwner,
-    root: targetRoot,
+    document: target.document,
+    owner: target.owner,
+    root: target.root,
   });
   const withUnknownTarget = (
     request: typeof targetBind.request,
@@ -83,8 +55,8 @@ test("a cross-organization bind cannot revive a dereferenced blob", async () => 
     ...request,
     contentKeyBundle: {
       ...request.contentKeyBundle,
-      targets: request.contentKeyBundle.targets.map((target) => ({
-        ...target,
+      targets: request.contentKeyBundle.targets.map((entry) => ({
+        ...entry,
         containerId: crypto.randomUUID(),
       })),
     },
@@ -92,7 +64,7 @@ test("a cross-organization bind cannot revive a dereferenced blob", async () => 
   await expect(
     bindForTest({
       blobId,
-      owner: targetOwner,
+      owner: target.owner,
       request: withUnknownTarget(targetBind.request),
     }),
   ).rejects.toMatchObject({
@@ -102,7 +74,7 @@ test("a cross-organization bind cannot revive a dereferenced blob", async () => 
   await expect(
     bindForTest({
       blobId: unknownBind.binding.blobId,
-      owner: targetOwner,
+      owner: target.owner,
       request: withUnknownTarget(unknownBind.request),
     }),
   ).rejects.toMatchObject({
@@ -112,7 +84,7 @@ test("a cross-organization bind cannot revive a dereferenced blob", async () => 
   await expect(
     bindForTest({
       blobId,
-      owner: targetOwner,
+      owner: target.owner,
       request: targetBind.request,
     }),
   ).rejects.toMatchObject({ message: "Blob not found", status: 404 });
@@ -124,7 +96,7 @@ test("a cross-organization bind cannot revive a dereferenced blob", async () => 
   const targetBindings = await db
     .select({ id: attachmentBindings.id })
     .from(attachmentBindings)
-    .where(eq(attachmentBindings.documentId, targetDocument.id));
+    .where(eq(attachmentBindings.documentId, target.document.id));
   expect(after?.dereferencedAt?.getTime()).toBe(
     before?.dereferencedAt?.getTime(),
   );

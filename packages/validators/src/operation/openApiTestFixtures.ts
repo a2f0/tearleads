@@ -1,12 +1,53 @@
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope.testFixtures";
+
 export const SYNC_PATH = "/documents/{documentId}/sync";
 const UPDATE_ID = "550e8400-e29b-41d4-a716-446655440111";
+const DEFAULT_TIMESTAMP = "2026-08-06T00:00:00.000Z";
 
 export function jsonRoundTrip(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value));
 }
 
-export function createAccessManifestBundle() {
+function createEmptyPolicyEvidence() {
+  return {
+    groups: [],
+    organization: null,
+    organizationPayloads: [],
+  };
+}
+
+function createSyncUpdateBody() {
+  return {
+    dependencyVersionVector: "{}",
+    encryptedData: "ciphertext",
+    futureUpdateField: true,
+    id: UPDATE_ID,
+    partialEndVersionVector: '{"actor":1}',
+    partialStartVersionVector: "{}",
+    plaintextHash: "plaintext-hash",
+    writeHeader: { updateId: UPDATE_ID },
+  };
+}
+
+function createEmptyLanePageResponse(laneId: string) {
+  return {
+    results: [
+      {
+        laneId,
+        page: {
+          hasMore: false,
+          items: [],
+          nextWatermark: null,
+          tombstones: [],
+        },
+      },
+    ],
+  };
+}
+
+export function createAccessManifestBundle(
+  overrides: Readonly<Record<string, unknown>> = {},
+) {
   return {
     event: {
       body: { eventType: "container.create" },
@@ -16,6 +57,7 @@ export function createAccessManifestBundle() {
     manifest: { containerId: "container-1" },
     manifestHash: "manifest-hash",
     state: { epoch: 1 },
+    ...overrides,
   };
 }
 
@@ -33,7 +75,9 @@ export function createContainerMutation() {
   };
 }
 
-export function createContainerMutationResponse() {
+export function createContainerMutationResponse(
+  overrides: Readonly<Record<string, unknown>> = {},
+) {
   return {
     bundleDigest: "b".repeat(64),
     containerId: "container-1",
@@ -45,19 +89,20 @@ export function createContainerMutationResponse() {
       keyTargetHash: "key-target-hash",
       parentContainerKeyEpochId: null,
     },
-    createdAt: "2026-08-06T00:00:00.000Z",
+    createdAt: DEFAULT_TIMESTAMP,
     eventHash: "event-hash",
     manifestHead: { epoch: 1, manifestHash: "manifest-hash" },
     organizationId: "organization-1",
     parentId: "parent-1",
-    updatedAt: "2026-08-06T00:00:00.000Z",
+    updatedAt: DEFAULT_TIMESTAMP,
+    ...overrides,
   };
 }
 
 export function createContainerDeleteResponse() {
   return {
     containerId: "container-1",
-    deletedAt: "2026-08-06T00:00:00.000Z",
+    deletedAt: DEFAULT_TIMESTAMP,
   };
 }
 
@@ -80,17 +125,9 @@ export function createContainerWithMetadataDocumentRequest() {
   };
 }
 
-export function createContainerWithMetadataDocumentResponse() {
-  return {
-    container: createContainerMutationResponse(),
-    metadataDocument: {
-      ...createDocumentMutationAcknowledgement(),
-      createdAt: "2026-08-06T00:00:00.000Z",
-    },
-  };
-}
-
-function createDocumentMutationAcknowledgement() {
+export function createDocumentMutationAcknowledgement(
+  overrides: Readonly<Record<string, unknown>> = {},
+) {
   const contentKeyBundle = createContentKeyBundleResponse();
   return {
     bundleDigest: "b".repeat(64),
@@ -99,6 +136,38 @@ function createDocumentMutationAcknowledgement() {
     id: "document-1",
     manifestHash: contentKeyBundle.linkSetManifestHash,
     targetHash: contentKeyBundle.targetHash,
+    ...overrides,
+  };
+}
+
+export function createDocumentCreateResponse(
+  overrides: Readonly<Record<string, unknown>> = {},
+) {
+  return {
+    ...createDocumentMutationAcknowledgement(),
+    createdAt: DEFAULT_TIMESTAMP,
+    ...overrides,
+  };
+}
+
+export function createContainerWithMetadataDocumentResponse(
+  overrides: {
+    readonly container?: Readonly<Record<string, unknown>>;
+    readonly metadataDocument?: Readonly<Record<string, unknown>>;
+  } = {},
+) {
+  return {
+    container: createContainerMutationResponse(overrides.container),
+    metadataDocument: createDocumentCreateResponse(overrides.metadataDocument),
+  };
+}
+
+function createContainerAuthorizationTarget() {
+  return {
+    containerId: "container-1",
+    containerKeyEpoch: 1,
+    containerKeyEpochId: "container-key-epoch-id",
+    containerManifestHash: "manifest-hash",
   };
 }
 
@@ -110,10 +179,7 @@ function createDocumentContentKeyBundleRequest() {
     targetHash: "target-hash",
     targets: [
       {
-        containerId: "container-1",
-        containerKeyEpoch: 1,
-        containerKeyEpochId: "container-key-epoch-id",
-        containerManifestHash: "manifest-hash",
+        ...createContainerAuthorizationTarget(),
         ...contentKeyEnvelopeFixture("document"),
       },
     ],
@@ -129,10 +195,6 @@ export function createDocumentCreateRequest() {
     futureDocumentCreateField: true,
     manifest: { documentId: "document-1" },
   };
-}
-
-export function createDocumentCreateResponse() {
-  return createContainerWithMetadataDocumentResponse().metadataDocument;
 }
 
 export function createDocumentLinkSetMutationRequest() {
@@ -164,29 +226,22 @@ export function createDocumentPurgeResponse() {
 }
 
 export function createDocumentPurgeProofResponse() {
-  const authorizingContainer = createAccessManifestBundle();
-  const documentManifestBundle = createAccessManifestBundle();
   return {
-    authorizingContainerPath: [authorizingContainer],
+    authorizingContainerPath: [createAccessManifestBundle()],
     documentContainerManifestHistory: [],
     documentId: "document-1",
-    documentManifest: {
-      ...documentManifestBundle,
+    documentManifest: createAccessManifestBundle({
       manifestHash: "document-manifest-hash",
-    },
+    }),
     documentManifestContainerPaths: [],
     documentManifestPredecessors: [],
+    policyEvidence: createEmptyPolicyEvidence(),
     purgeEvent: {
       body: { eventType: "document.purge" },
       event: { signature: "signed-purge-event" },
       eventHash: "purge-event-hash",
     },
-    purgedAt: "2026-08-06T00:00:00.000Z",
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
+    purgedAt: DEFAULT_TIMESTAMP,
   };
 }
 
@@ -202,44 +257,19 @@ export function createDocumentPurgeRequest() {
 
 export function createSyncRequest() {
   return {
-    inlineRekeyCommitId: "a".repeat(64),
     authorizingContainerPathRefs: [
       [{ containerId: "container-1", manifestHash: "manifest-hash" }],
     ],
     containerRekeys: [createContainerMutation()],
-    contentKeyBundle: {
-      contentKeyCommitment: "c".repeat(64),
-      contentKeyEpoch: 1,
-      linkSetManifestHash: "link-set-hash",
-      targetHash: "target-hash",
-      targets: [
-        {
-          containerId: "container-1",
-          containerKeyEpoch: 1,
-          containerKeyEpochId: "container-key-epoch-id",
-          containerManifestHash: "manifest-hash",
-          ...contentKeyEnvelopeFixture("document"),
-        },
-      ],
-    },
+    contentKeyBundle: createDocumentContentKeyBundleRequest(),
     contentKeyEpoch: 1,
     expectedLinkSetManifestHash: "link-set-hash",
     expectedTargetHash: "target-hash",
     futureRequestField: true,
+    inlineRekeyCommitId: "a".repeat(64),
     localVersionVector: null,
     minLsn: "0/16B6C50",
-    outgoingUpdates: [
-      {
-        dependencyVersionVector: "{}",
-        encryptedData: "ciphertext",
-        futureUpdateField: true,
-        id: UPDATE_ID,
-        partialEndVersionVector: '{"actor":1}',
-        partialStartVersionVector: "{}",
-        plaintextHash: "plaintext-hash",
-        writeHeader: { updateId: UPDATE_ID },
-      },
-    ],
+    outgoingUpdates: [createSyncUpdateBody()],
     supportsPullPagination: true as const,
   };
 }
@@ -267,54 +297,46 @@ export function createSignedDocumentContentKeyBundleFixture(
   };
 }
 
-export function createContentKeyBundleResponse() {
+export function createContentKeyBundleResponse(
+  overrides: Readonly<Record<string, unknown>> = {},
+) {
   return {
-    contentKeyCommitment: "c".repeat(64),
-    contentKeyEpoch: 1,
+    ...createDocumentContentKeyBundleRequest(),
     documentId: "document-1",
-    linkSetManifestHash: "link-set-hash",
     predecessorBridge: null,
     sealedKeyring: null,
     signedBundle: createSignedDocumentContentKeyBundleFixture(),
-    targetHash: "target-hash",
-    targets: [
-      {
-        containerId: "container-1",
-        containerKeyEpoch: 1,
-        containerKeyEpochId: "container-key-epoch-id",
-        containerManifestHash: "manifest-hash",
-        ...contentKeyEnvelopeFixture("document"),
-      },
-    ],
+    ...overrides,
+  };
+}
+
+export function createContainerKekFixture(
+  overrides: Readonly<Record<string, unknown>> = {},
+) {
+  return {
+    accessManifestHash: "manifest-hash",
+    containerId: "container-1",
+    containerKeyEpoch: 1,
+    containerKeyEpochId: "container-key-epoch-id",
+    containerManifestHistory: [],
+    keyEpoch: { epoch: 1 },
+    keyEpochHash: "key-epoch-hash",
+    keyring: null,
+    keyTargetHash: "key-target-hash",
+    parentContainerKeyEpochId: null,
+    recipientTargets: [{ recipientKind: "user" }],
+    wraps: [{ wrappedKey: "wrapped-key" }],
+    ...overrides,
   };
 }
 
 export function createContainerWriterProjectionResponse() {
   return {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
     containerId: "container-1",
-    containerKeks: [
-      {
-        accessManifestHash: "manifest-hash",
-        containerId: "container-1",
-        containerKeyEpoch: 1,
-        containerKeyEpochId: "container-key-epoch-id",
-        containerManifestHistory: [],
-        keyEpoch: { epoch: 1 },
-        keyEpochHash: "key-epoch-hash",
-        keyring: null,
-        keyTargetHash: "key-target-hash",
-        parentContainerKeyEpochId: null,
-        recipientTargets: [{ recipientKind: "user" }],
-        wraps: [{ wrappedKey: "wrapped-key" }],
-      },
-    ],
+    containerKeks: [createContainerKekFixture()],
     organizationId: "organization-1",
     path: [createAccessManifestBundle()],
+    policyEvidence: createEmptyPolicyEvidence(),
   };
 }
 
@@ -360,19 +382,7 @@ export function createListContainerDocumentLanesRequest() {
 }
 
 export function createListContainerDocumentLanesResponse() {
-  return {
-    results: [
-      {
-        laneId: "container-documents-0",
-        page: {
-          hasMore: false,
-          items: [],
-          nextWatermark: null,
-          tombstones: [],
-        },
-      },
-    ],
-  };
+  return createEmptyLanePageResponse("container-documents-0");
 }
 
 export function createListContainerParentLanesRequest() {
@@ -388,28 +398,11 @@ export function createListContainerParentLanesRequest() {
 }
 
 export function createListContainerParentLanesResponse() {
-  return {
-    results: [
-      {
-        laneId: "root",
-        page: {
-          hasMore: false,
-          items: [],
-          nextWatermark: null,
-          tombstones: [],
-        },
-      },
-    ],
-  };
+  return createEmptyLanePageResponse("root");
 }
 
 export function createDocumentWriterProjectionResponse() {
   return {
-    policyEvidence: {
-      organization: null,
-      organizationPayloads: [],
-      groups: [],
-    },
     authorizingContainerPaths: [createContainerWriterProjectionResponse()],
     contentKeyBundle: createContentKeyBundleResponse(),
     documentContainerManifestHistory: [],
@@ -425,6 +418,7 @@ export function createDocumentWriterProjectionResponse() {
     documentManifest: createAccessManifestBundle(),
     documentManifestContainerPaths: [],
     documentManifestHistory: [],
+    policyEvidence: createEmptyPolicyEvidence(),
   };
 }
 
@@ -444,26 +438,12 @@ export function createSyncResponse() {
     },
     updates: [
       {
+        ...createSyncUpdateBody(),
         accessEpoch: 1,
-        authorizationTargets: [
-          {
-            containerId: "container-1",
-            containerKeyEpoch: 1,
-            containerKeyEpochId: "container-key-epoch-id",
-            containerManifestHash: "manifest-hash",
-          },
-        ],
+        authorizationTargets: [createContainerAuthorizationTarget()],
         authorFingerprint: "author-fingerprint",
         createdAt: "2026-07-17T00:00:00.000Z",
-        dependencyVersionVector: "{}",
         documentId: "document-1",
-        encryptedData: "ciphertext",
-        futureUpdateField: true,
-        id: UPDATE_ID,
-        partialEndVersionVector: '{"actor":1}',
-        partialStartVersionVector: "{}",
-        plaintextHash: "plaintext-hash",
-        writeHeader: { updateId: UPDATE_ID },
       },
     ],
   };

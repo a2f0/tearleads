@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { organizationBilling, users } from "@tearleads/api-shared/schema";
-import { authChallengeSigningBytes, sign } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { requestChallenge, submitVerify } from "../../../test/helpers/api";
+import { requestAndVerifyChallenge } from "../../../test/helpers/auth/sessionAuthFixtures";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { runOrganizationPurgeMaintenance } from "../../services/billing/organizationPurge";
@@ -17,14 +16,14 @@ test("auth verify acknowledges a null root after organization data is purged", a
     .from(users)
     .where(eq(users.id, user.userId));
   if (!registered) throw new Error("expected registered user");
-  const organizationId = registered.organizationId;
+  const { organizationId } = registered;
   const now = new Date("2099-09-01T00:00:00Z");
   await db
     .update(organizationBilling)
     .set({
-      status: "disabled",
       disabledAt: new Date(now.getTime() - 2_000),
       purgeAfter: new Date(now.getTime() - 1_000),
+      status: "disabled",
     })
     .where(eq(organizationBilling.organizationId, organizationId));
   expect(
@@ -33,25 +32,15 @@ test("auth verify acknowledges a null root after organization data is purged", a
       organizationIds: [organizationId],
     }),
   ).toEqual({ claimed: 1, failed: 0, purged: 1 });
-  const challengeResponse = await requestChallenge(user.fingerprint);
-  expect(challengeResponse.status).toBe(200);
-  const { challenge } = await challengeResponse.json();
-  const response = await submitVerify(
-    user.fingerprint,
-    sign(
-      authChallengeSigningBytes({
-        apiOrigin: "http://localhost",
-        challengeHex: challenge,
-        fingerprint: user.fingerprint,
-      }),
-      user.signing.signingPrivateKey,
-    ),
-  );
+  const response = await requestAndVerifyChallenge({
+    fingerprint: user.fingerprint,
+    signingPrivateKey: user.signing.signingPrivateKey,
+  });
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({
     authenticated: true,
-    organizationId: organizationId,
-    userId: user.userId,
+    organizationId,
     rootContainerId: null,
+    userId: user.userId,
   });
 });

@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { blobStages, organizationBilling } from "@tearleads/api-shared/schema";
+import { organizationBilling } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import { declaredFirstPart } from "../../../test/helpers/blobStageParts";
+import {
+  expectTransactionBlockedBy,
+  listOrganizationStages,
+} from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
   observeTransactionProgress,
@@ -55,7 +59,7 @@ postgresTest(
       expect(observed.activity).toMatchObject({ blockers: [] });
       expect(first.finished()).toBe(false);
       expect(second.finished()).toBe(false);
-      expect(await stages(input.organizationId)).toEqual([]);
+      expect(await listOrganizationStages(input.organizationId)).toEqual([]);
     } finally {
       firstGate.release();
       secondGate.release();
@@ -63,7 +67,7 @@ postgresTest(
     }
     expect(await stageOne).toMatchObject({ status: "fulfilled" });
     expect(await stageTwo).toMatchObject({ status: "fulfilled" });
-    expect(await stages(input.organizationId)).toHaveLength(2);
+    expect(await listOrganizationStages(input.organizationId)).toHaveLength(2);
   },
   30_000,
 );
@@ -89,13 +93,6 @@ async function claimPurge(organizationId: string, now: Date) {
   return claim;
 }
 
-function stages(organizationId: string) {
-  return db
-    .select()
-    .from(blobStages)
-    .where(eq(blobStages.organizationId, organizationId));
-}
-
 function settle<T>(promise: Promise<T>) {
   return promise.then(
     (value) => ({ status: "fulfilled" as const, value }),
@@ -119,7 +116,7 @@ postgresTest(
     try {
       await gate.waitFor(stage);
       // The insert is reached only after both transaction rechecks succeeded.
-      expect(await stages(input.organizationId)).toEqual([]);
+      expect(await listOrganizationStages(input.organizationId)).toEqual([]);
       const claim = await claimPurge(input.organizationId, now);
       const purging = probeTransactions(db);
       purge = purgeClaimedOrganizationRemoteData({
@@ -127,15 +124,11 @@ postgresTest(
         db: purging.database,
         now,
       });
-      const observed = await observeTransactionProgress({
-        pid: await purging.started,
-        progressed: () => false,
+      await expectTransactionBlockedBy({
+        blockerPid: await staging.started,
         finished: purging.finished,
-      });
-      expect(observed.outcome).toBe("blocked");
-      expect(observed.activity).toMatchObject({
-        query: expect.stringContaining('update "organizations"'),
-        blockers: [await staging.started],
+        pid: await purging.started,
+        queryFragment: 'update "organizations"',
       });
     } finally {
       gate.release();
@@ -143,7 +136,7 @@ postgresTest(
     }
     expect(await stage).toMatchObject({ status: "fulfilled" });
     expect(await purge).toBeDefined();
-    const rows = await stages(input.organizationId);
+    const rows = await listOrganizationStages(input.organizationId);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.expiresAt.getTime()).toBe(now.getTime());
   },
@@ -191,15 +184,11 @@ postgresTest(
       });
       await gate.waitFor(purge);
       releaseUpload.resolve();
-      const observed = await observeTransactionProgress({
-        pid: await staging.started,
-        progressed: () => false,
+      await expectTransactionBlockedBy({
+        blockerPid: await purging.started,
         finished: staging.finished,
-      });
-      expect(observed.outcome).toBe("blocked");
-      expect(observed.activity).toMatchObject({
-        query: expect.stringContaining('from "organizations"'),
-        blockers: [await purging.started],
+        pid: await staging.started,
+        queryFragment: 'from "organizations"',
       });
     } finally {
       releaseUpload.resolve();
@@ -212,7 +201,7 @@ postgresTest(
       error: { status: 409 },
     });
     expect(aborted).toHaveLength(1);
-    expect(await stages(input.organizationId)).toEqual([]);
+    expect(await listOrganizationStages(input.organizationId)).toEqual([]);
   },
   30_000,
 );

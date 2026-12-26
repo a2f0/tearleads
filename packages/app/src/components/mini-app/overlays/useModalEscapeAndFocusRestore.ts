@@ -1,4 +1,14 @@
 import { type RefObject, useEffect, useEffectEvent } from "react";
+import {
+  isDocumentFallbackFocus,
+  isPlainTabKey,
+  trapTabInDialog,
+} from "./modalFocusTrap";
+import {
+  isElementHiddenOrInert,
+  MODAL_DIALOG_SELECTOR,
+  OVERLAY_POPUP_SELECTOR,
+} from "./tabbableElements";
 
 interface ModalEscapeEntry {
   readonly getDialog: () => HTMLElement | null;
@@ -7,7 +17,7 @@ interface ModalEscapeEntry {
 
 const modalEscapeStack: ModalEscapeEntry[] = [];
 
-function findEscapeTarget(): ModalEscapeEntry | undefined {
+function findFocusedModalEntry(): ModalEscapeEntry | undefined {
   const active = document.activeElement;
   if (active instanceof Node) {
     for (let index = modalEscapeStack.length - 1; index >= 0; index -= 1) {
@@ -18,32 +28,178 @@ function findEscapeTarget(): ModalEscapeEntry | undefined {
       }
     }
   }
-  return modalEscapeStack[modalEscapeStack.length - 1];
+  return undefined;
 }
 
-function handleDocumentEscape(event: KeyboardEvent): void {
-  if (event.key !== "Escape" || event.defaultPrevented) {
+function findActiveModalTarget(): ModalEscapeEntry | undefined {
+  const focused = findFocusedModalEntry();
+  if (focused) {
+    return focused;
+  }
+  const active = document.activeElement;
+  if (active instanceof Element && active.closest(OVERLAY_POPUP_SELECTOR)) {
+    return undefined;
+  }
+  for (let index = modalEscapeStack.length - 1; index >= 0; index -= 1) {
+    const entry = modalEscapeStack[index];
+    const dialog = entry?.getDialog() ?? null;
+    if (!dialog || doesModalCoverActiveElement(dialog, active)) {
+      return entry;
+    }
+  }
+  return undefined;
+}
+
+const KEYBOARD_PANE_HOST_SELECTOR = '[data-keyboard-pane-host="true"]';
+const WINDOW_CONTENT_PANE_SELECTOR =
+  ".window-body-content, .window-sidebar-content";
+const ROUTED_PANE_MAIN_SELECTOR = ".routed-pane-main";
+const VIEWPORT_BACKDROP_SELECTOR = ".mini-app-modal-backdrop--viewport";
+
+function isUsableModalDialog(
+  dialog: HTMLElement | null,
+): dialog is HTMLElement {
+  if (!dialog?.isConnected) {
+    return false;
+  }
+  return !isElementHiddenOrInert(dialog, dialog.ownerDocument.documentElement);
+}
+
+function isPanePinnedBackdrop(
+  dialog: HTMLElement,
+  routedMain: HTMLElement,
+): boolean {
+  const backdrop = dialog.closest<HTMLElement>(".mini-app-modal-backdrop");
+  if (!backdrop) {
+    return false;
+  }
+  if (backdrop.classList.contains("mini-app-modal-backdrop--floating")) {
+    return true;
+  }
+  const position =
+    backdrop.ownerDocument.defaultView?.getComputedStyle(backdrop).position;
+  if (position === "sticky") {
+    return true;
+  }
+  const offsetParent = backdrop.offsetParent;
+  return offsetParent instanceof Element && routedMain.contains(offsetParent);
+}
+
+function resolveModalCoveredRegion(dialog: HTMLElement): HTMLElement | null {
+  if (dialog.closest(VIEWPORT_BACKDROP_SELECTOR) !== null) {
+    return null;
+  }
+  const windowContentPane = dialog.closest<HTMLElement>(
+    WINDOW_CONTENT_PANE_SELECTOR,
+  );
+  if (windowContentPane) {
+    return windowContentPane;
+  }
+  const routedMain = dialog.closest<HTMLElement>(ROUTED_PANE_MAIN_SELECTOR);
+  if (routedMain && isPanePinnedBackdrop(dialog, routedMain)) {
+    return routedMain;
+  }
+  return dialog.closest<HTMLElement>(KEYBOARD_PANE_HOST_SELECTOR);
+}
+
+function doesModalCoverActiveElement(
+  dialog: HTMLElement,
+  active: Element | null,
+): boolean {
+  if (isDocumentFallbackFocus(active)) {
+    return true;
+  }
+  if (active instanceof Node && active.contains(dialog)) {
+    return true;
+  }
+  const coveredRegion = resolveModalCoveredRegion(dialog);
+  return coveredRegion === null || coveredRegion.contains(active);
+}
+
+function findCoveredModalDialog(active: Element | null): HTMLElement | null {
+  if (active instanceof Element && active.closest(OVERLAY_POPUP_SELECTOR)) {
+    return null;
+  }
+  for (let index = modalEscapeStack.length - 1; index >= 0; index -= 1) {
+    const dialog = modalEscapeStack[index]?.getDialog() ?? null;
+    if (
+      isUsableModalDialog(dialog) &&
+      doesModalCoverActiveElement(dialog, active)
+    ) {
+      return dialog;
+    }
+  }
+  return null;
+}
+
+function findActiveModalDialog(): HTMLElement | null {
+  const focusedDialog = findFocusedModalEntry()?.getDialog() ?? null;
+  if (isUsableModalDialog(focusedDialog)) {
+    return focusedDialog;
+  }
+  return findCoveredModalDialog(document.activeElement);
+}
+
+export function hasRegisteredModalDialog(): boolean {
+  return findActiveModalDialog() !== null;
+}
+
+function handleDocumentTabCapture(event: KeyboardEvent): void {
+  if (!isPlainTabKey(event)) {
     return;
   }
-  const target = findEscapeTarget();
-  if (!target) {
+  // Intercept out-of-dialog Tab in capture phase so ancestor window/pane
+  // key handlers cannot move focus onto covered background controls before the
+  // bubble listener runs. In-dialog Tab stays in bubble phase so modal-local
+  // controls keep first refusal.
+  const focusedDialog = findFocusedModalEntry()?.getDialog() ?? null;
+  if (isUsableModalDialog(focusedDialog)) {
     return;
   }
-  event.preventDefault();
-  target.onClose();
+  const dialog = findCoveredModalDialog(document.activeElement);
+  if (!dialog) {
+    return;
+  }
+  trapTabInDialog(dialog, event);
+  if (event.defaultPrevented) {
+    event.stopPropagation();
+  }
+}
+
+function handleDocumentKeyDown(event: KeyboardEvent): void {
+  if (event.defaultPrevented) {
+    return;
+  }
+  if (event.key === "Escape") {
+    const target = findActiveModalTarget();
+    if (!target) {
+      return;
+    }
+    event.preventDefault();
+    target.onClose();
+    return;
+  }
+  if (isPlainTabKey(event)) {
+    const dialog = findActiveModalDialog();
+    if (!dialog) {
+      return;
+    }
+    trapTabInDialog(dialog, event);
+  }
 }
 
 /**
- * The app's modal dismiss-and-focus contract: close on Escape, move focus to
- * `initialFocusRef` on open, and restore it to the triggering element on close,
- * so keyboard focus is never dropped to the document body.
+ * The app's modal dismiss-and-focus contract: close on Escape, trap Tab and
+ * Shift+Tab inside the active dialog, move focus to `initialFocusRef` on open,
+ * and restore it to the triggering element on close, so keyboard focus is
+ * never dropped to the document body or allowed to escape behind the modal.
  *
  * Initial focus is moved imperatively inside `useEffect` (never via `autoFocus`)
  * so `document.activeElement` still points to the triggering control outside
  * the dialog before focus moves, and React `<StrictMode>` mount-cleanup-remount
- * restores and re-applies dialog focus cleanly. Escape routes through a LIFO,
- * focus-aware stack so a background or busy modal never steals Escape from a
- * newer or focused dialog.
+ * restores and re-applies dialog focus cleanly. Escape and Tab route through a
+ * LIFO, focus-aware stack so a background or busy modal never steals keyboard
+ * navigation from a newer or focused dialog.
  */
 export function useModalEscapeAndFocusRestore(
   onClose: () => void,
@@ -52,15 +208,31 @@ export function useModalEscapeAndFocusRestore(
   const close = useEffectEvent(onClose);
 
   useEffect(() => {
+    let cachedDialog: HTMLElement | null = null;
+    const resolveDialog = (): HTMLElement | null => {
+      const fromRef =
+        initialFocusRef.current?.closest<HTMLElement>(MODAL_DIALOG_SELECTOR) ??
+        null;
+      if (fromRef) {
+        cachedDialog = fromRef;
+        return fromRef;
+      }
+      if (cachedDialog?.isConnected) {
+        return cachedDialog;
+      }
+      cachedDialog = null;
+      return null;
+    };
+
+    resolveDialog();
+
     const entry: ModalEscapeEntry = {
-      getDialog: () =>
-        initialFocusRef.current?.closest<HTMLElement>(
-          '[role="dialog"], [role="alertdialog"]',
-        ) ?? null,
+      getDialog: resolveDialog,
       onClose: close,
     };
     if (modalEscapeStack.length === 0) {
-      document.addEventListener("keydown", handleDocumentEscape);
+      document.addEventListener("keydown", handleDocumentTabCapture, true);
+      document.addEventListener("keydown", handleDocumentKeyDown);
     }
     modalEscapeStack.push(entry);
     return () => {
@@ -69,7 +241,8 @@ export function useModalEscapeAndFocusRestore(
         modalEscapeStack.splice(index, 1);
       }
       if (modalEscapeStack.length === 0) {
-        document.removeEventListener("keydown", handleDocumentEscape);
+        document.removeEventListener("keydown", handleDocumentTabCapture, true);
+        document.removeEventListener("keydown", handleDocumentKeyDown);
       }
     };
   }, [initialFocusRef]);

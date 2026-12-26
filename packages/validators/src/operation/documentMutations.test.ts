@@ -11,11 +11,9 @@ import {
   DocumentMutationFailureResponseSchema,
   DocumentPurgeProofResponseSchema,
   DocumentPurgeResponseSchema,
-  ErrorResponseSchema,
-  PaymentRequiredErrorResponseSchema,
-  SessionFailureResponseSchema,
 } from "../response";
 import { PrincipalHistoryPreparationFailureResponseSchema } from "../response/principalHistoryPreparation";
+import { expectSchemaPreservesIdentity } from "../response/response.testFixtures";
 import {
   createDocumentOperation,
   DocumentMutationPathParamsSchema,
@@ -42,18 +40,16 @@ import {
   createDocumentPurgeRequest,
   createDocumentPurgeResponse,
 } from "./openApiTestFixtures";
+import {
+  expectStringPathParam,
+  sessionFailureResponses,
+} from "./operationContract.testUtils";
 
 const failureStatuses = [400, 401, 402, 403, 404, 409, 500, 503];
-const failureResponses = {
-  400: ErrorResponseSchema,
-  401: SessionFailureResponseSchema,
-  402: PaymentRequiredErrorResponseSchema,
-  403: ErrorResponseSchema,
+const failureResponses = sessionFailureResponses(failureStatuses, {
   404: DocumentMutationFailureResponseSchema,
   409: DocumentMutationFailureResponseSchema,
-  500: ErrorResponseSchema,
-  503: ErrorResponseSchema,
-};
+});
 const purgeFailureResponses = {
   ...failureResponses,
   503: PrincipalHistoryPreparationFailureResponseSchema,
@@ -96,28 +92,22 @@ test("document mutation operations own their complete wire metadata", () => {
 });
 
 test("document mutation guards derive from canonical schemas", () => {
-  const createRequest = createDocumentCreateRequest();
-  const parsedCreateRequest =
-    DocumentCreateRequestSchema.safeParse(createRequest);
-  expect(parsedCreateRequest.success).toBe(true);
-  if (parsedCreateRequest.success) {
-    expect(parsedCreateRequest.data).toBe(createRequest);
-  }
-  expect(isCreateDocumentOperationRequest(createRequest)).toBe(true);
+  expectSchemaPreservesIdentity(
+    DocumentCreateRequestSchema,
+    createDocumentCreateRequest(),
+    isCreateDocumentOperationRequest,
+  );
   const createResponse = createDocumentCreateResponse();
   expect(DocumentCreateResponseSchema.safeParse(createResponse).success).toBe(
     true,
   );
   expect(isCreateDocumentOperationResponse(createResponse)).toBe(true);
 
-  const linkRequest = createDocumentLinkSetMutationRequest();
-  const parsedLinkRequest =
-    DocumentLinkSetMutationRequestSchema.safeParse(linkRequest);
-  expect(parsedLinkRequest.success).toBe(true);
-  if (parsedLinkRequest.success) {
-    expect(parsedLinkRequest.data).toBe(linkRequest);
-  }
-  expect(isDocumentLinkSetMutationOperationRequest(linkRequest)).toBe(true);
+  expectSchemaPreservesIdentity(
+    DocumentLinkSetMutationRequestSchema,
+    createDocumentLinkSetMutationRequest(),
+    isDocumentLinkSetMutationOperationRequest,
+  );
   const linkResponse = createDocumentLinkSetMutationResponse();
   expect(
     DocumentLinkSetMutationResponseSchema.safeParse(linkResponse).success,
@@ -141,14 +131,11 @@ test("document mutation guards derive from canonical schemas", () => {
 
 test("document mutation path parameters preserve string compatibility", () => {
   expect(DocumentMutationPathParamsSchema).toBe(DocumentSyncPathParamsSchema);
-  expect(
-    DocumentMutationPathParamsSchema.safeParse({
-      documentId: "legacy-document-id",
-    }).success,
-  ).toBe(true);
-  expect(
-    DocumentMutationPathParamsSchema.safeParse({ documentId: 1 }).success,
-  ).toBe(false);
+  expectStringPathParam(
+    DocumentMutationPathParamsSchema,
+    "documentId",
+    "legacy-document-id",
+  );
 });
 
 test("OpenAPI declares the link-set runtime-only invariant", () => {

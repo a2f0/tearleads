@@ -1,84 +1,59 @@
 import { expect, test } from "bun:test";
-import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import {
-  attachmentBindings,
-  documents,
-  documentUpdates,
-} from "@tearleads/api-shared/schema";
+import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
+import { documents } from "@tearleads/api-shared/schema";
 import { readKeyingCanonicalJson } from "@tearleads/crypto";
 import { mergeVersionVectors } from "@tearleads/loro";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
+import {
+  type DocumentVersionFixture,
+  documentWithRoot,
+} from "../../../test/helpers/attachmentDocumentVersionKit";
 import {
   bindForTest,
   buildBind,
   stageBlob,
 } from "../../../test/helpers/blobAttachmentKit";
+import {
+  createStagedBindWithSync,
+  loadDocumentBindingsAndUpdates,
+} from "../../../test/helpers/blobs/bindTestFixtures";
+import { postJson } from "../../../test/helpers/containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import type { CreatedDocumentFixture } from "../../../test/helpers/documentAcknowledgementFixture";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
-import {
-  createFirstUpdateSyncRequest,
-  createSignedDocumentSyncRequest,
-} from "../../../test/helpers/documentUpdateRequests";
+import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
-import {
-  bootstrapRoot,
-  createDocument,
-  kekStateFromContainerResponse,
-  type StoredRootFixture,
-} from "../../../test/helpers/keyingWriterProjectionKit";
+import { kekStateFromContainerResponse } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   holdAccessManifestHeadForUpdate,
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { routeApp } from "../../routeApp";
 import { BlobMutationError } from "./blobMutations";
 
 const isPostgres = getDefaultApiDatabaseKind() === "postgres";
-
-async function documentWithRoot() {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  return { document: await createDocument({ owner, root }), owner, root };
-}
 
 /**
  * A staged bind that carries the document's first update. Its document
  * version covers `seenUpdateVersions` too, so a concurrent bind's carried
  * update does not refuse it.
  */
-async function bindWithDocumentSync(input: {
-  readonly document: CreatedDocumentFixture;
-  readonly owner: TestUser;
-  readonly root: StoredRootFixture;
-  readonly slotId: string;
-}) {
-  const blobId = crypto.randomUUID();
-  const { request } = await buildBind({
-    blobId,
-    document: input.document,
-    owner: input.owner,
-    root: input.root,
-    slotId: input.slotId,
-    stagedBlob: await stageBlob(input.owner, blobId),
-  });
-  const sync = await createFirstUpdateSyncRequest(input);
+async function bindWithDocumentSync(
+  fixture: DocumentVersionFixture,
+  slotId: string,
+) {
+  const { blobId, request, sync, updateId } = await createStagedBindWithSync(
+    fixture,
+    { slotId },
+  );
   return {
     blobId,
     localVersionVector: sync.request.localVersionVector,
     run: (seenUpdateVersions: readonly (string | null)[]) =>
       bindForTest({
         blobId,
-        owner: input.owner,
+        owner: fixture.owner,
         request: {
           ...request,
-          documentSync: sync.request,
           documentVersionVector: mergeVersionVectors(
             seenUpdateVersions.filter((version) => version !== null),
           ),
@@ -90,37 +65,15 @@ async function bindWithDocumentSync(input: {
           throw error;
         },
       ),
-    updateId: sync.id,
+    updateId,
   };
 }
 
-function post(owner: TestUser, path: string, body: unknown): Promise<number> {
-  return Promise.resolve(
-    routeApp.request(path, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    }),
-  ).then((response) => response.status);
-}
-
-async function storedIds(documentId: string) {
-  const [bindings, updates] = await Promise.all([
-    db
-      .select({ blobId: attachmentBindings.blobId })
-      .from(attachmentBindings)
-      .where(eq(attachmentBindings.documentId, documentId)),
-    db
-      .select({ id: documentUpdates.id })
-      .from(documentUpdates)
-      .where(eq(documentUpdates.documentId, documentId)),
-  ]);
+async function sortedStoredIds(documentId: string) {
+  const stored = await loadDocumentBindingsAndUpdates(documentId);
   return {
-    blobIds: bindings.map((row) => row.blobId).sort(),
-    updateIds: updates.map((row) => row.id).sort(),
+    blobIds: [...stored.bindingBlobIds].sort(),
+    updateIds: [...stored.updateIds].sort(),
   };
 }
 
@@ -132,8 +85,8 @@ test.skipIf(!isPostgres)(
   "two binds carrying document syncs on one document both commit",
   async () => {
     const fixture = await documentWithRoot();
-    const first = await bindWithDocumentSync({ ...fixture, slotId: "first" });
-    const second = await bindWithDocumentSync({ ...fixture, slotId: "second" });
+    const first = await bindWithDocumentSync(fixture, "first");
+    const second = await bindWithDocumentSync(fixture, "second");
     const documentRow = await holdPostgresLock(async (tx) => {
       await tx
         .select({ id: documents.id })
@@ -155,7 +108,7 @@ test.skipIf(!isPostgres)(
     }
 
     expect(await statuses).toEqual([200, 200]);
-    expect(await storedIds(fixture.document.id)).toEqual({
+    expect(await sortedStoredIds(fixture.document.id)).toEqual({
       blobIds: [first.blobId, second.blobId].sort(),
       updateIds: [first.updateId, second.updateId].sort(),
     });
@@ -163,24 +116,20 @@ test.skipIf(!isPostgres)(
   30_000,
 );
 
-async function linkWithBlobRewrap(input: {
-  readonly document: CreatedDocumentFixture;
-  readonly owner: TestUser;
-  readonly root: StoredRootFixture;
-}) {
+async function linkWithBlobRewrap(fixture: DocumentVersionFixture) {
   const blobId = crypto.randomUUID();
   const { request: bound } = await buildBind({
     blobId,
-    document: input.document,
-    owner: input.owner,
-    root: input.root,
+    document: fixture.document,
+    owner: fixture.owner,
+    root: fixture.root,
     slotId: "existing",
-    stagedBlob: await stageBlob(input.owner, blobId),
+    stagedBlob: await stageBlob(fixture.owner, blobId),
   });
-  await bindForTest({ blobId, owner: input.owner, request: bound });
+  await bindForTest({ blobId, owner: fixture.owner, request: bound });
   const child = await createChildContainer({
-    parent: input.root,
-    signer: input.owner,
+    parent: fixture.root,
+    signer: fixture.owner,
   });
   const childKek = await kekStateFromContainerResponse(child);
   const rawTarget = bound.contentKeyBundle.targets[0];
@@ -212,9 +161,9 @@ async function linkWithBlobRewrap(input: {
       },
     ],
     child,
-    createdDocument: input.document,
-    owner: input.owner,
-    root: input.root,
+    createdDocument: fixture.document,
+    owner: fixture.owner,
+    root: fixture.root,
   });
 }
 
@@ -228,7 +177,7 @@ test.skipIf(!isPostgres)(
   async () => {
     const fixture = await documentWithRoot();
     const link = await linkWithBlobRewrap(fixture);
-    const carried = await bindWithDocumentSync({ ...fixture, slotId: "new" });
+    const carried = await bindWithDocumentSync(fixture, "new");
     const { request: standalone } = await createSignedDocumentSyncRequest({
       created: fixture.document,
       owner: fixture.owner,
@@ -242,14 +191,18 @@ test.skipIf(!isPostgres)(
     try {
       pending.push(carried.run([carried.localVersionVector]));
       pending.push(
-        post(
-          fixture.owner,
-          `/documents/${fixture.document.id}/sync`,
-          standalone,
-        ),
+        postJson({
+          path: `/documents/${fixture.document.id}/sync`,
+          request: standalone,
+          token: fixture.owner.token,
+        }).then((response) => response.status),
       );
       pending.push(
-        post(fixture.owner, `/documents/${fixture.document.id}/link`, link),
+        postJson({
+          path: `/documents/${fixture.document.id}/link`,
+          request: link,
+          token: fixture.owner.token,
+        }).then((response) => response.status),
       );
       await waitForPostgresLockWait({
         blockerPid: head.backendPid,
@@ -265,7 +218,7 @@ test.skipIf(!isPostgres)(
       expect([200, 409]).toContain(status);
     }
     expect(statuses).toContain(200);
-    const stored = await storedIds(fixture.document.id);
+    const stored = await sortedStoredIds(fixture.document.id);
     expect(stored.updateIds.includes(carried.updateId)).toBe(
       statuses[0] === 200,
     );

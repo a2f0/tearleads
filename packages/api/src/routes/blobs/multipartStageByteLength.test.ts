@@ -8,57 +8,31 @@ import {
 import { CONTENT_RECORD_ENCRYPTION_SUITE } from "@tearleads/crypto";
 import { MAX_BLOB_ENCRYPTED_BYTES } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
-import { createMiddleware } from "hono/factory";
 import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
 import { declaredFirstPart } from "../../../test/helpers/blobStageParts";
+import { blobStageStorageKey } from "../../../test/helpers/blobs/maintenanceFixtures";
+import {
+  createMultipartRouteApp,
+  postMultipartStageRoute,
+} from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import type { SessionEnv } from "../../middleware/session";
-import { createRouteApp } from "../../routeApp";
-import type { ApiServiceRuntime } from "../../services/runtime";
 import { loadOrganizationsDataUsage } from "../../workflows/organizations/dataUsage";
 
 const TWO_GIB = 2 * 1024 * 1024 * 1024;
 const firstParts = declaredFirstPart(5 * 1024 * 1024);
-
-function createAuthenticatedTestApp(
-  userId: string,
-  runtime: ApiServiceRuntime = createServiceTestRuntime(),
-) {
-  return createRouteApp({
-    requireAuth: createMiddleware<SessionEnv>(async (c, next) => {
-      c.set("session", {
-        createdAt: Date.now(),
-        fingerprint: "test-fingerprint",
-        id: "test-session",
-        ipAddresses: [],
-        lastActiveAt: Date.now(),
-        lastActiveIp: null,
-        twoFactorRequiredOrganizationIds: [],
-        twoFactorVerified: false,
-        userId,
-      });
-      return next();
-    }),
-    runtime,
-  });
-}
 
 test.each([TWO_GIB, MAX_BLOB_ENCRYPTED_BYTES])(
   "multipart stage persists and reads back byteLength %d past int4 max",
   async (byteLength) => {
     const { userId, organizationId } = await createBlobStageOwner();
     const runtime = createServiceTestRuntime();
-    const app = createAuthenticatedTestApp(userId, runtime);
+    const app = createMultipartRouteApp(userId, runtime);
 
-    const initiateResponse = await app.request("/blobs/stages/multipart", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        organizationId,
-        byteLength,
-        firstParts,
-        sha256: "a".repeat(64),
-      }),
+    const initiateResponse = await postMultipartStageRoute(app, {
+      byteLength,
+      firstParts,
+      organizationId,
+      sha256: "a".repeat(64),
     });
     expect(initiateResponse.status).toBe(200);
     const initiated = (await initiateResponse.json()) as {
@@ -92,17 +66,13 @@ test("multipart stage rejects byteLength above MAX_BLOB_ENCRYPTED_BYTES before o
     ...runtime.blobObjectStore,
     createMultipartUpload: createUpload,
   };
-  const app = createAuthenticatedTestApp(userId, runtime);
+  const app = createMultipartRouteApp(userId, runtime);
 
-  const response = await app.request("/blobs/stages/multipart", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      organizationId,
-      byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
-      firstParts,
-      sha256: "a".repeat(64),
-    }),
+  const response = await postMultipartStageRoute(app, {
+    byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
+    firstParts,
+    organizationId,
+    sha256: "a".repeat(64),
   });
   expect(response.status).toBe(400);
   await expect(response.json()).resolves.toEqual({ error: "Invalid request" });
@@ -118,26 +88,26 @@ test("blobs, blob_audit_objects, and data usage handle bigint byte_length bounda
   try {
     await runtime.db.insert(blobs).values([
       {
-        id: firstBlobId,
-        storageKey: `organizations/${organizationId}/blob-stages/${firstBlobId}`,
-        sha256: "b".repeat(64),
         byteLength: TWO_GIB,
+        id: firstBlobId,
+        sha256: "b".repeat(64),
+        storageKey: blobStageStorageKey(organizationId, firstBlobId),
       },
       {
-        id: secondBlobId,
-        storageKey: `organizations/${organizationId}/blob-stages/${secondBlobId}`,
-        sha256: "c".repeat(64),
         byteLength: MAX_BLOB_ENCRYPTED_BYTES,
+        id: secondBlobId,
+        sha256: "c".repeat(64),
+        storageKey: blobStageStorageKey(organizationId, secondBlobId),
       },
     ]);
     await runtime.db.insert(blobAuditObjects).values({
       blobId: secondBlobId,
-      organizationId,
-      sha256: "c".repeat(64),
       byteLength: MAX_BLOB_ENCRYPTED_BYTES,
-      liveStorageKey: `organizations/${organizationId}/blob-stages/${secondBlobId}`,
-      retentionMode: "live_only",
       historicalBytesRetained: false,
+      liveStorageKey: blobStageStorageKey(organizationId, secondBlobId),
+      organizationId,
+      retentionMode: "live_only",
+      sha256: "c".repeat(64),
     });
     await runtime.db.insert(blobContentWriteHeaders).values(
       [firstBlobId, secondBlobId].map((blobId) => {
@@ -234,35 +204,35 @@ test("blobs, blob_audit_objects, and data usage handle bigint byte_length bounda
     const outOfRangeBlobId = crypto.randomUUID();
     await expectCheckFailure(
       runtime.db.insert(blobs).values({
-        id: outOfRangeBlobId,
-        storageKey: `organizations/${organizationId}/blob-stages/${outOfRangeBlobId}`,
-        sha256: "d".repeat(64),
         byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
+        id: outOfRangeBlobId,
+        sha256: "d".repeat(64),
+        storageKey: blobStageStorageKey(organizationId, outOfRangeBlobId),
       }),
       "blobs_byte_length_range",
     );
     await expectCheckFailure(
       runtime.db.insert(blobStages).values({
-        id: outOfRangeBlobId,
-        ownerUserId: userId,
-        organizationId,
-        storageKey: `organizations/${organizationId}/blob-stages/${outOfRangeBlobId}`,
-        uploadId: "upload-out-of-range",
-        sha256: "d".repeat(64),
         byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
         expiresAt: new Date(Date.now() + 60_000),
+        id: outOfRangeBlobId,
+        organizationId,
+        ownerUserId: userId,
+        sha256: "d".repeat(64),
+        storageKey: blobStageStorageKey(organizationId, outOfRangeBlobId),
+        uploadId: "upload-out-of-range",
       }),
       "blob_stages_byte_length_range",
     );
     await expectCheckFailure(
       runtime.db.insert(blobAuditObjects).values({
         blobId: outOfRangeBlobId,
-        organizationId,
-        sha256: "d".repeat(64),
         byteLength: MAX_BLOB_ENCRYPTED_BYTES + 1,
-        liveStorageKey: null,
-        retentionMode: "live_only",
         historicalBytesRetained: false,
+        liveStorageKey: null,
+        organizationId,
+        retentionMode: "live_only",
+        sha256: "d".repeat(64),
       }),
       "blob_audit_objects_byte_length_range",
     );

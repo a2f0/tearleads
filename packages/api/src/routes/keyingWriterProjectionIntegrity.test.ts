@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
   accessEvents,
@@ -13,59 +13,25 @@ import type {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { authenticate } from "../../test/helpers/authenticate";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
-  bootstrapRoot,
-  buildRootGrantRequest,
-  createDocument,
+  registeredRoot,
+  registeredRootDocument,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../test/helpers/registerUser";
+import { expectIntegrityConflictItem } from "../../test/helpers/routes/writerProjectionFixtures";
 import {
-  decodeServedContainerProjection,
-  decodeServedContainerProjectionItem,
-  decodeServedDocumentProjection,
-  decodeServedDocumentProjectionItem,
-  queryContainerWriterProjectionRequest,
-  queryDocumentWriterProjectionRequest,
+  expectServedContainerProjection,
+  expectServedDocumentProjection,
+  queryContainerProjectionItem,
+  queryDocumentProjectionItem,
 } from "../../test/helpers/servedWriterProjection";
-import { routeApp } from "../routeApp";
-
-async function expectContainerIntegrityConflict(
-  response: Response,
-): Promise<void> {
-  expect(response.status).toBe(200);
-  expect(
-    decodeServedContainerProjectionItem(await response.json()),
-  ).toMatchObject({
-    failure: expect.objectContaining({
-      error: expect.stringContaining("failed integrity verification"),
-      status: 409,
-    }),
-  });
-}
-
-async function expectDocumentIntegrityConflict(
-  response: Response,
-): Promise<void> {
-  expect(response.status).toBe(200);
-  expect(
-    decodeServedDocumentProjectionItem(await response.json()),
-  ).toMatchObject({
-    failure: expect.objectContaining({
-      error: expect.stringContaining("failed integrity verification"),
-      status: 409,
-    }),
-  });
-}
+import { shareRoot } from "../../test/helpers/staleBundleHealKit";
 
 test("container projection rejects a database-injected user grant", async () => {
-  const owner = createTestUser();
+  const { owner, root } = await registeredRoot();
   const outsider = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
   await registerUser(outsider);
-  const root = await bootstrapRoot(owner);
   const state = root.bundle.state as unknown as ContainerAccessManifestState;
 
   await db
@@ -85,20 +51,13 @@ test("container projection rejects a database-injected user grant", async () => 
     })
     .where(eq(accessManifests.manifestHash, root.bundle.manifestHash));
 
-  const response = await queryContainerWriterProjectionRequest(
-    root.kekState.containerId,
-    owner.token,
+  expectIntegrityConflictItem(
+    await queryContainerProjectionItem(root.kekState.containerId, owner.token),
   );
-
-  await expectContainerIntegrityConflict(response);
 });
 
 test("document projection rejects a database-injected link", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner, root } = await registeredRootDocument();
 
   await db
     .update(accessManifests)
@@ -110,19 +69,13 @@ test("document projection rejects a database-injected link", async () => {
     })
     .where(eq(accessManifests.manifestHash, created.manifestHash));
 
-  const response = await queryDocumentWriterProjectionRequest(
-    created.id,
-    owner.token,
+  expectIntegrityConflictItem(
+    await queryDocumentProjectionItem(created.id, owner.token),
   );
-
-  await expectDocumentIntegrityConflict(response);
 });
 
 test("container projection maps a tampered principal policy to 409", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
   const state = root.bundle.state as unknown as ContainerAccessManifestState;
   const referencedGroup = state.referencedPrincipalHeads.find(
     (reference) => reference.principalType === "group",
@@ -141,26 +94,15 @@ test("container projection maps a tampered principal policy to 409", async () =>
       ),
     );
 
-  const response = await queryContainerWriterProjectionRequest(
-    root.kekState.containerId,
-    owner.token,
+  expectIntegrityConflictItem(
+    await queryContainerProjectionItem(root.kekState.containerId, owner.token),
   );
-
-  await expectContainerIntegrityConflict(response);
 });
 
 test("container projection rejects a signer key edit after caching", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
+  const { owner, root } = await registeredRoot();
 
-  const verifiedResponse = await queryContainerWriterProjectionRequest(
-    root.kekState.containerId,
-    owner.token,
-  );
-  expect(verifiedResponse.status).toBe(200);
-  decodeServedContainerProjection(await verifiedResponse.json());
+  await expectServedContainerProjection(root.kekState.containerId, owner.token);
 
   const replacementSigner = createTestUser();
   await db
@@ -172,71 +114,32 @@ test("container projection rejects a signer key edit after caching", async () =>
     })
     .where(eq(users.id, owner.userId));
 
-  const response = await queryContainerWriterProjectionRequest(
-    root.kekState.containerId,
-    owner.token,
+  expectIntegrityConflictItem(
+    await queryContainerProjectionItem(root.kekState.containerId, owner.token),
   );
-  await expectContainerIntegrityConflict(response);
 });
 
 test("document projection rejects a stored event signature edit", async () => {
-  const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
-  const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const { created, owner } = await registeredRootDocument();
 
-  const verifiedResponse = await queryDocumentWriterProjectionRequest(
-    created.id,
-    owner.token,
-  );
-  expect(verifiedResponse.status).toBe(200);
-  decodeServedDocumentProjection(await verifiedResponse.json());
+  await expectServedDocumentProjection(created.id, owner.token);
 
   await db
     .update(accessEvents)
     .set({ signature: "tampered-signature" })
     .where(eq(accessEvents.eventHash, created.accessManifest.event.eventHash));
 
-  const response = await queryDocumentWriterProjectionRequest(
-    created.id,
-    owner.token,
+  expectIntegrityConflictItem(
+    await queryDocumentProjectionItem(created.id, owner.token),
   );
-  await expectDocumentIntegrityConflict(response);
 });
 
 test("child projection accepts a historical parent pin after parent share", async () => {
-  const owner = createTestUser();
+  const { owner, root } = await registeredRoot();
   const recipient = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
   await registerUser(recipient);
-  const root = await bootstrapRoot(owner);
   const child = await createChildContainer({ parent: root, signer: owner });
-  const request = await buildRootGrantRequest({
-    previous: root.bundle,
-    previousKekState: root.kekState,
-    recipient,
-    signer: owner,
-  });
+  await shareRoot({ owner, recipient, root });
 
-  const shareResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(request),
-    },
-  );
-  expect(shareResponse.status).toBe(200);
-
-  const projectionResponse = await queryContainerWriterProjectionRequest(
-    child.containerId,
-    owner.token,
-  );
-  expect(projectionResponse.status).toBe(200);
-  decodeServedContainerProjection(await projectionResponse.json());
+  await expectServedContainerProjection(child.containerId, owner.token);
 });
