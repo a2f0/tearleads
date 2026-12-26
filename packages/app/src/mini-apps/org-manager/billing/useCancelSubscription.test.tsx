@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingFixtures";
+import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { useCancelSubscription } from "./useCancelSubscription";
 
 const spyScope = createBillingSpyScope();

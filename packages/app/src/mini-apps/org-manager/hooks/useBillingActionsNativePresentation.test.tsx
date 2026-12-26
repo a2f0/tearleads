@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, cleanup } from "@testing-library/react";
 import { purchaseTraceEntries } from "../../../../test/helpers/billingActionsTestKit";
-import { startPresentedPurchaseAndSwitchUser } from "../../../../test/helpers/org-manager/billingFixtures";
+import { startPresentedPurchaseAndSwitchUser } from "../../../../test/helpers/org-manager/billingTestHarness";
 
 afterEach(cleanup);
 

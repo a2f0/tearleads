@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingFixtures";
+import { createBillingSpyScope } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
@@ -56,11 +56,22 @@ async function expectManagementUrl(
   expected: string | null,
   online = true,
 ) {
+  let pendingLoad: Promise<unknown> | null = null;
+  const loadMock = mock(() => {
+    const result = loadBillingManagementUrl();
+    pendingLoad = result.catch(() => undefined);
+    return result;
+  });
   const logged = spyScope.stubOrganizations(
-    { loadBillingManagementUrl },
+    { loadBillingManagementUrl: loadMock },
     online,
   );
   const { result } = renderHook(() => useBillingManagementUrl("org-1", true));
+  await waitFor(() => expect(loadMock).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    await pendingLoad;
+    await Promise.resolve();
+  });
   await waitFor(() =>
     expect(result.current).toEqual({ managementUrl: expected }),
   );

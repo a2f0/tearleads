@@ -12,10 +12,8 @@ import {
   purchaseTraceEntries,
   renderBillingActions,
 } from "../../../../test/helpers/billingActionsTestKit";
-import {
-  NON_ADMIN_BILLING_SCOPE,
-  startPresentedPurchaseAndSwitchUser,
-} from "../../../../test/helpers/org-manager/billingFixtures";
+import { NON_ADMIN_BILLING_SCOPE } from "../../../../test/helpers/org-manager/billingFixtures";
+import { startPresentedPurchaseAndSwitchUser } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { ORG_MANAGER_LABELS } from "../labels";
 
 afterEach(() => cleanup());

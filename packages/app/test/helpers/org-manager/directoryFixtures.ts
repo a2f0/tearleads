@@ -130,6 +130,8 @@ export function createTableLayoutController(): TableLayoutController {
           "clientWidth",
           originalClientWidth,
         );
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
       }
       if (originalMatchMedia) {
         Object.defineProperty(window, "matchMedia", originalMatchMedia);

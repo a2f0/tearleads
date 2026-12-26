@@ -178,16 +178,13 @@ function stubRecoveryRuntime(input: {
   );
 }
 
-function renderRecoveryPanel(
-  wrapper: ReturnType<typeof wrapperWithPurchases>,
-  userId = "user-1",
-) {
+function renderRecoveryPanel(wrapper: ReturnType<typeof wrapperWithPurchases>) {
   return render(
     <BillingPanel
       isOrgAdmin
       isPersonalOrganization
       organizationId={SOURCE_ORGANIZATION_ID}
-      userId={userId}
+      userId="user-1"
     />,
     { wrapper },
   );
