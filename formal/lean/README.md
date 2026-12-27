@@ -102,14 +102,11 @@ verified manifest graphs, and key-epoch histories:
 | `same_epoch_equivocation_refused` | A conflicting hash at the local checkpoint epoch is refused with `equivocation` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `no_same_epoch_fork` | Distinct indices in an accepted checkpoint chain never share an epoch | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
 | `lineage_non_latest_reuse_refused` | Returning to any previously seen KEK epoch other than the latest is refused with `key_epoch_reuse` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
-| `descendsFromMemo_{sound,complete}`, `descendsFromWalk_{older,cycle}_false`, `lineage_same_epoch_fork_impossible`, `lineage_floor_chain_transitivity`, `assertCitedAncestors_{prev_floor_descends,step_all_floors_descend}`, `served_ancestor_covers_historical_floor`, `unbounded_f1_honest_ancestor_advancement_accepted`, `document_floor_*` | `#2167` lineage-floor graph walk soundness, completeness, cycle refusal, same-epoch fork impossibility, arbitrary-length chain transitivity, cited-ancestor (previous, child-pin, child-citation) and served-ancestor floor descent, and unbounded F1 honest ancestor advancement | [`LineageFloorWalkProofs.lean`](Tearleads/Access/LineageFloorWalkProofs.lean), [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) |
+| `descendsFromMemo_{sound,complete}`, `descendsFromWalk_{older,cycle}_false`, `lineage_same_epoch_fork_impossible`, `lineage_floor_chain_transitivity`, `assertCitedAncestors_{prev_floor_descends,step_all_floors_descend}`, `served_ancestor_covers_historical_floor`, `unbounded_f1_honest_ancestor_advancement_accepted`, `assertContainerHeadsDescendFromFloors_sound`, `document_floor_*` | `#2167` lineage-floor graph walk soundness, completeness, cycle refusal, same-epoch fork impossibility, arbitrary-length chain transitivity, cited-ancestor/served-ancestor/document-floor soundness, and unbounded F1 honest ancestor advancement | [`LineageFloorWalkProofs.lean`](Tearleads/Access/LineageFloorWalkProofs.lean), [`LineageFloorProofs.lean`](Tearleads/Access/LineageFloorProofs.lean) |
 
-Every Gate F4 theorem pins its axioms with `#guard_msgs` on `#print axioms`
-(strictly constructive `[propext, Quot.sound]` across `PathAccess`,
-`PathIntegrity`, `CheckpointLineage`, and all soundness/refusal theorems in
-`LineageFloor`; `descendsFromMemo_complete` and
-`unbounded_f1_honest_ancestor_advancement_accepted` additionally use Lean's
-standard `Classical.choice` via `omega`; zero `sorryAx`).
+Every Gate F4 theorem uses `#guard_msgs` on `#print axioms` and stays strictly
+constructive (at most `[propext, Quot.sound]`, zero `Classical.choice` or
+`sorryAx`).
 
 ### Canonical UTF-16 ordering and backup security-anchor merges
 

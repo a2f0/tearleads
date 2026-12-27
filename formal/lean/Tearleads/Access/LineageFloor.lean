@@ -12,8 +12,9 @@ Check-for-check model of the lineage-floor and ancestor non-regression rules in
 `assert_cited_ancestors_do_not_regress`,
 `assert_served_ancestors_descend_from_citations`).
 
-Unbounded soundness, completeness, same-epoch fork impossibility, chain-wide
-transitivity, and F1 no-brick theorems live in
+Unbounded walk soundness, completeness, same-epoch fork impossibility, and
+chain-wide transitivity live in `Tearleads/Access/LineageFloorWalkProofs.lean`;
+verifier-level soundness and F1 no-brick preservation live in
 `Tearleads/Access/LineageFloorProofs.lean`.
 -/
 

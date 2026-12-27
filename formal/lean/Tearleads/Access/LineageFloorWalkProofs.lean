@@ -156,13 +156,18 @@ private theorem descendsFromWalk_complete_aux
     (memo : List VerifiedNode) (hMemo : VerifiedMemo memo)
     {floor head : VerifiedNode} (hChain : ChainInMemo memo floor head)
     (fuel : Nat) (seen : List Nat)
-    (hFuel : head.epoch - floor.epoch ≤ fuel)
+    (hFuel : head.epoch ≤ floor.epoch + fuel)
     (hSeenAbove : ∀ mh, seen.contains mh = true →
       ∀ n ∈ memo, n.manifestHash = mh → head.epoch < n.epoch) :
     descendsFromWalk memo floor.manifestHash floor.epoch fuel seen head = true := by
   induction hChain generalizing fuel seen with
   | refl _ =>
-    cases fuel <;> simp [descendsFromWalk]
+    have hRefl : (floor.manifestHash == floor.manifestHash) = true := Nat.beq_refl _
+    cases fuel with
+    | zero => exact hRefl
+    | succ _ =>
+      unfold descendsFromWalk
+      simp only [hRefl, ↓reduceIte]
   | @step mid head hMidChain hHeadMem hPrev ih =>
     have ⟨_, hMidMem⟩ := chainInMemo_mem hMidChain
     have hLookup := hMemo.hashUnique mid hMidMem
@@ -176,23 +181,33 @@ private theorem descendsFromWalk_complete_aux
       rw [hEq, hLookupFloor] at hLookupHead
       have hNodeEq : floor = head := Option.some.inj hLookupHead
       rw [hNodeEq] at hFloorLeMid
-      omega
+      exact Nat.not_lt.mpr hFloorLeMid (by rw [hHeadEpoch]; exact Nat.lt_succ_self _)
     cases fuel with
-    | zero => omega
+    | zero =>
+      exact False.elim (Nat.not_lt.mpr hFuel (by
+        rw [Nat.add_zero, hHeadEpoch]
+        exact Nat.lt_succ_of_le hFloorLeMid))
     | succ k =>
       unfold descendsFromWalk
       have hBeq : (head.manifestHash == floor.manifestHash) = false :=
         beq_false_of_ne hHeadNotFloor
-      have hNotLt : decide (head.epoch < floor.epoch) = false := decide_eq_false (by omega)
+      have hFloorLeHead : floor.epoch ≤ head.epoch := by
+        rw [hHeadEpoch]
+        exact Nat.le_succ_of_le hFloorLeMid
+      have hNotLt : decide (head.epoch < floor.epoch) = false :=
+        decide_eq_false (Nat.not_lt.mpr hFloorLeHead)
       have hNotSeen : seen.contains head.manifestHash = false := by
         cases hC : seen.contains head.manifestHash with
         | false => rfl
         | true =>
           have hStrict := hSeenAbove head.manifestHash hC head hHeadMem rfl
-          omega
+          exact False.elim (Nat.lt_irrefl _ hStrict)
       simp only [hBeq, hNotLt, hNotSeen, Bool.false_or, Bool.false_eq_true, ↓reduceIte,
         hPrev, hLookup]
-      apply ih k (head.manifestHash :: seen) (by omega)
+      have hMidFuel : mid.epoch ≤ floor.epoch + k := by
+        rw [hHeadEpoch, Nat.add_succ] at hFuel
+        exact Nat.le_of_succ_le_succ hFuel
+      apply ih k (head.manifestHash :: seen) hMidFuel
       intro mh hIn n hNMem hNHash
       simp only [List.contains_cons, Bool.or_eq_true, beq_iff_eq] at hIn
       rcases hIn with hEqMh | hOld
@@ -200,20 +215,21 @@ private theorem descendsFromWalk_complete_aux
         have hLookupHead := hMemo.hashUnique head hHeadMem
         rw [hNHash, hEqMh, hLookupHead] at hLookupN
         have hEqNode : head = n := Option.some.inj hLookupN
-        rw [← hEqNode]
-        omega
+        rw [← hEqNode, hHeadEpoch]
+        exact Nat.lt_succ_self _
       · have hAboveHead := hSeenAbove mh hOld n hNMem hNHash
-        omega
+        rw [hHeadEpoch] at hAboveHead
+        exact Nat.lt_trans (Nat.lt_succ_self _) hAboveHead
 
 /-- Completeness of `descendsFromMemo`: every verified predecessor chain
-materialized in `memo` is accepted whenever `maxSteps ≥ head.epoch - floor.epoch`
+materialized in `memo` is accepted whenever `head.epoch ≤ floor.epoch + maxSteps`
 (corresponding to `head.epoch - floor.epoch < MAX_HISTORY_CHAIN_STEPS` in Rust).
 Because epochs strictly increase along verified predecessor links, the visited
 set never triggers a false cycle refusal on an honest chain. -/
 theorem descendsFromMemo_complete
     (memo : List VerifiedNode) (hMemo : VerifiedMemo memo)
     {floor head : VerifiedNode} (hChain : ChainInMemo memo floor head)
-    (maxSteps : Nat) (hBudget : head.epoch - floor.epoch ≤ maxSteps) :
+    (maxSteps : Nat) (hBudget : head.epoch ≤ floor.epoch + maxSteps) :
     descendsFromMemo memo maxSteps head floor = true :=
   descendsFromWalk_complete_aux memo hMemo hChain maxSteps [] hBudget
     (fun _ h => by cases h)
@@ -274,12 +290,98 @@ theorem lineage_floor_chain_transitivity
 #guard_msgs in
 #print axioms chainInMemo_epoch_le
 
-/-- info: 'Tearleads.Access.descendsFromMemo_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Tearleads.Access.descendsFromMemo_complete' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms descendsFromMemo_complete
+
+/-- Served-ancestor soundness (arbitrary served list): whenever
+`assertServedAncestorsDescendFromCitations` accepts `servedAncestors`, every
+`served ∈ servedAncestors` whose container was cited at `cited` descends from
+every earlier floor `floor` that `cited` descends from. -/
+theorem served_ancestor_covers_historical_floor
+    (memo : List VerifiedNode) (hMemo : VerifiedMemo memo)
+    (maxSteps : Nat) (head served cited floor : VerifiedNode)
+    (servedAncestors : List VerifiedNode)
+    (hServedIn : served ∈ servedAncestors)
+    (hServedMem : served ∈ memo) (hCitedMem : cited ∈ memo)
+    (hCited : verifiedCitedNode head.dependencyManifestHashes served.containerId memo = .ok (some cited))
+    (hFloorDesc : DescendsFrom floor.asCheckpoint cited.asCheckpoint)
+    (hServedOk : assertServedAncestorsDescendFromCitations head servedAncestors memo maxSteps = .accepted) :
+    DescendsFrom floor.asCheckpoint served.asCheckpoint := by
+  induction servedAncestors with
+  | nil => cases hServedIn
+  | cons s rest ih =>
+    unfold assertServedAncestorsDescendFromCitations at hServedOk
+    split at hServedOk
+    · cases hServedOk
+    · rename_i hNone
+      simp only [List.mem_cons] at hServedIn
+      rcases hServedIn with rfl | hInRest
+      · rw [hCited] at hNone; cases hNone
+      · exact ih hInRest hServedOk
+    · rename_i c hSome
+      split at hServedOk
+      · cases hServedOk
+      · rename_i hNotFalse
+        simp only [List.mem_cons] at hServedIn
+        rcases hServedIn with rfl | hInRest
+        · rw [hCited] at hSome
+          have hEq : c = cited := Option.some.inj (Except.ok.inj hSome).symm
+          rw [hEq] at hNotFalse
+          have hWalk : descendsFromMemo memo maxSteps served cited = true := by
+            cases hW : descendsFromMemo memo maxSteps served cited with
+            | true => rfl
+            | false => exact False.elim (hNotFalse (by simp [hW]))
+          have hServedDesc :=
+            descendsFromMemo_sound memo hMemo maxSteps served cited hServedMem hCitedMem hWalk
+          exact descends_trans hFloorDesc hServedDesc
+        · exact ih hInRest hServedOk
+
+/-- Unbounded F1 no-brick preservation over an arbitrary served ancestor path
+(Lean dual of `NoBrickedDevice.tla` without a `MaxVersion` or path-length
+bound): whenever every served ancestor in `servedAncestors` is either uncited
+by `head` or honestly advanced from its cited head within `maxSteps`,
+`assertServedAncestorsDescendFromCitations` accepts the entire served list. -/
+theorem unbounded_f1_honest_ancestor_advancement_accepted
+    (memo : List VerifiedNode) (hMemo : VerifiedMemo memo)
+    (maxSteps : Nat) (head : VerifiedNode) (servedAncestors : List VerifiedNode)
+    (hAllHonest : ∀ served ∈ servedAncestors,
+      verifiedCitedNode head.dependencyManifestHashes served.containerId memo = .ok none ∨
+      ∃ oldAnc,
+        verifiedCitedNode head.dependencyManifestHashes served.containerId memo = .ok (some oldAnc) ∧
+        ChainInMemo memo oldAnc served ∧
+        served.epoch ≤ oldAnc.epoch + maxSteps) :
+    assertServedAncestorsDescendFromCitations head servedAncestors memo maxSteps = .accepted := by
+  induction servedAncestors with
+  | nil => rfl
+  | cons served rest ih =>
+    unfold assertServedAncestorsDescendFromCitations
+    have hHead := hAllHonest served List.mem_cons_self
+    have hRest : ∀ s ∈ rest,
+        verifiedCitedNode head.dependencyManifestHashes s.containerId memo = .ok none ∨
+        ∃ oldAnc,
+          verifiedCitedNode head.dependencyManifestHashes s.containerId memo = .ok (some oldAnc) ∧
+          ChainInMemo memo oldAnc s ∧
+          s.epoch ≤ oldAnc.epoch + maxSteps :=
+      fun s hs => hAllHonest s (List.mem_cons_of_mem served hs)
+    rcases hHead with hNone | ⟨oldAnc, hCited, hChain, hBudget⟩
+    · rw [hNone]
+      exact ih hRest
+    · rw [hCited]
+      have hWalk := descendsFromMemo_complete memo hMemo hChain maxSteps hBudget
+      simp only [hWalk, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      exact ih hRest
 
 /-- info: 'Tearleads.Access.lineage_floor_chain_transitivity' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms lineage_floor_chain_transitivity
+
+/-- info: 'Tearleads.Access.served_ancestor_covers_historical_floor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms served_ancestor_covers_historical_floor
+
+/-- info: 'Tearleads.Access.unbounded_f1_honest_ancestor_advancement_accepted' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms unbounded_f1_honest_ancestor_advancement_accepted
 
 end Tearleads.Access

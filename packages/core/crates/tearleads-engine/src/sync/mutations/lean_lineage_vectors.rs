@@ -1,6 +1,7 @@
 //! Replays the Lean model's `#2167` lineage-floor vectors (`formal/lean/vectors/access.json`,
 //! `citedAncestorRegression`, `servedAncestorDescent`, and `documentFloors`,
 //! modeled in `formal/lean/Tearleads/Access/LineageFloor.lean` and proved in
+//! `formal/lean/Tearleads/Access/LineageFloorWalkProofs.lean` and
 //! `formal/lean/Tearleads/Access/LineageFloorProofs.lean`) directly through
 //! `projection_citations.rs` and `cited_paths_floors.rs`.
 

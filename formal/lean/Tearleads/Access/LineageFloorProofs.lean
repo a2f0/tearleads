@@ -100,64 +100,113 @@ theorem assertCitedAncestors_prev_floor_descends
   | none => exact hAux [] hPrevCited hOk
   | some p => exact hAux p.dependencyManifestHashes hPrevCited hOk
 
-/-- Served-ancestor soundness (arbitrary served list): whenever
-`assertServedAncestorsDescendFromCitations` accepts `servedAncestors`, every
-`served ∈ servedAncestors` whose container was cited at `cited` descends from
-every earlier floor `floor` that `cited` descends from. -/
-theorem served_ancestor_covers_historical_floor
+private theorem checkFloorMap_sound
     (memo : List VerifiedNode) (hMemo : VerifiedMemo memo)
-    (maxSteps : Nat) (head served cited floor : VerifiedNode)
-    (servedAncestors : List VerifiedNode)
-    (hServedIn : served ∈ servedAncestors)
-    (hServedMem : served ∈ memo) (hCitedMem : cited ∈ memo)
-    (hCited : verifiedCitedNode head.dependencyManifestHashes served.containerId memo = .ok (some cited))
-    (hFloorDesc : DescendsFrom floor.asCheckpoint cited.asCheckpoint)
-    (hServedOk : assertServedAncestorsDescendFromCitations head servedAncestors memo maxSteps = .accepted) :
-    DescendsFrom floor.asCheckpoint served.asCheckpoint := by
-  induction servedAncestors with
-  | nil => cases hServedIn
-  | cons s rest ih =>
-    unfold assertServedAncestorsDescendFromCitations at hServedOk
-    split at hServedOk
-    · cases hServedOk
-    · rename_i hNone
-      simp only [List.mem_cons] at hServedIn
-      rcases hServedIn with rfl | hInRest
-      · rw [hCited] at hNone; cases hNone
-      · exact ih hInRest hServedOk
-    · rename_i c hSome
-      split at hServedOk
-      · cases hServedOk
+    (citedByCid : List (Nat × VerifiedNode)) (maxSteps : Nat)
+    (floorByCid : List (Nat × VerifiedNode))
+    (hOk : checkFloorMap citedByCid memo maxSteps floorByCid = .accepted)
+    (cid : Nat) (floor cited : VerifiedNode)
+    (hIn : (cid, floor) ∈ floorByCid)
+    (hCited : lookupByContainer citedByCid cid = some cited)
+    (hCitedMem : cited ∈ memo) (hFloorMem : floor ∈ memo) :
+    DescendsFrom floor.asCheckpoint cited.asCheckpoint := by
+  induction floorByCid with
+  | nil => cases hIn
+  | cons entry rest ih =>
+    rcases entry with ⟨c, f⟩
+    simp only [checkFloorMap] at hOk
+    simp only [List.mem_cons, Prod.mk.injEq] at hIn
+    cases hLookup : lookupByContainer citedByCid c with
+    | none =>
+      simp only [hLookup] at hOk
+      rcases hIn with ⟨rfl, rfl⟩ | hRest
+      · rw [hCited] at hLookup; cases hLookup
+      · exact ih hOk hRest
+    | some node =>
+      simp only [hLookup] at hOk
+      split at hOk
+      · cases hOk
       · rename_i hNotFalse
-        simp only [List.mem_cons] at hServedIn
-        rcases hServedIn with rfl | hInRest
-        · rw [hCited] at hSome
-          have hEq : c = cited := Option.some.inj (Except.ok.inj hSome).symm
-          rw [hEq] at hNotFalse
-          have hWalk : descendsFromMemo memo maxSteps served cited = true := by
-            cases hW : descendsFromMemo memo maxSteps served cited with
+        rcases hIn with ⟨rfl, rfl⟩ | hRest
+        · rw [hCited] at hLookup
+          cases Option.some.inj hLookup
+          have hWalk : descendsFromMemo memo maxSteps cited floor = true := by
+            cases hW : descendsFromMemo memo maxSteps cited floor with
             | true => rfl
             | false => exact False.elim (hNotFalse (by simp [hW]))
-          have hServedDesc :=
-            descendsFromMemo_sound memo hMemo maxSteps served cited hServedMem hCitedMem hWalk
-          exact descends_trans hFloorDesc hServedDesc
-        · exact ih hInRest hServedOk
+          exact descendsFromMemo_sound memo hMemo maxSteps cited floor hCitedMem hFloorMem hWalk
+        · exact ih hOk hRest
 
-/-- Unbounded F1 no-brick preservation (Lean dual of `NoBrickedDevice.tla`
-without a `MaxVersion` bound): when an ancestor advances honestly from `oldAnc`
-to `newAnc` across any number of verified epochs within `maxSteps`, serving
-`newAnc` alongside a descendant still citing `oldAnc` is always accepted. -/
-theorem unbounded_f1_honest_ancestor_advancement_accepted
+private theorem checkFloorHashes_sound
     (memo : List VerifiedNode) (hMemo : VerifiedMemo memo)
-    (maxSteps : Nat) (head oldAnc newAnc : VerifiedNode)
-    (hChain : ChainInMemo memo oldAnc newAnc)
-    (hBudget : newAnc.epoch - oldAnc.epoch ≤ maxSteps)
-    (hCited : verifiedCitedNode head.dependencyManifestHashes newAnc.containerId memo = .ok (some oldAnc)) :
-    assertServedAncestorsDescendFromCitations head [newAnc] memo maxSteps = .accepted := by
-  unfold assertServedAncestorsDescendFromCitations
-  rw [hCited]
-  have hWalk := descendsFromMemo_complete memo hMemo hChain maxSteps hBudget
-  simp [hWalk, assertServedAncestorsDescendFromCitations]
+    (citedByCid : List (Nat × VerifiedNode)) (maxSteps : Nat)
+    (floorHashes : List Nat)
+    (hOk : checkFloorHashes citedByCid memo maxSteps floorHashes = .accepted)
+    (floorHash : Nat) (hIn : floorHash ∈ floorHashes) :
+    ∃ floor ∈ memo, lookupNode memo floorHash = some floor ∧
+      ∀ cited ∈ memo, lookupByContainer citedByCid floor.containerId = some cited →
+        DescendsFrom floor.asCheckpoint cited.asCheckpoint := by
+  induction floorHashes with
+  | nil => cases hIn
+  | cons fh rest ih =>
+    simp only [checkFloorHashes] at hOk
+    simp only [List.mem_cons] at hIn
+    cases hLook : lookupNode memo fh with
+    | none =>
+      simp only [hLook] at hOk; cases hOk
+    | some floor =>
+      simp only [hLook] at hOk
+      have hFloorMem : floor ∈ memo := List.mem_of_find?_eq_some hLook
+      cases hCit : lookupByContainer citedByCid floor.containerId with
+      | none =>
+        simp only [hCit] at hOk
+        rcases hIn with rfl | hRest
+        · exact ⟨floor, hFloorMem, hLook, fun cited _ hC => by rw [hC] at hCit; cases hCit⟩
+        · exact ih hOk hRest
+      | some node =>
+        simp only [hCit] at hOk
+        split at hOk
+        · cases hOk
+        · rename_i hNotFalse
+          rcases hIn with rfl | hRest
+          · refine ⟨floor, hFloorMem, hLook, fun cited hCitedMem hC => ?_⟩
+            rw [hC] at hCit
+            have hEq : cited = node := Option.some.inj hCit
+            subst hEq
+            have hWalk : descendsFromMemo memo maxSteps cited floor = true := by
+              cases hW : descendsFromMemo memo maxSteps cited floor with
+              | true => rfl
+              | false => exact False.elim (hNotFalse (by simp [hW]))
+            exact descendsFromMemo_sound memo hMemo maxSteps cited floor hCitedMem hFloorMem hWalk
+          · exact ih hOk hRest
+
+/-- Acceptance soundness of `assertContainerHeadsDescendFromFloors`: whenever
+it accepts under a `VerifiedMemo`, every applicable container floor in
+`floorByCid` and every hash in `floorManifestHashes` is materialized in `memo`
+and descended from by the corresponding cited container head in `DescendsFrom`. -/
+theorem assertContainerHeadsDescendFromFloors_sound
+    (memo : List VerifiedNode) (hMemo : VerifiedMemo memo)
+    (citedByCid floorByCid : List (Nat × VerifiedNode))
+    (floorManifestHashes : List Nat) (maxSteps : Nat)
+    (hOk : assertContainerHeadsDescendFromFloors citedByCid floorByCid
+      floorManifestHashes memo maxSteps = .accepted) :
+    (∀ cid floor cited, (cid, floor) ∈ floorByCid →
+      lookupByContainer citedByCid cid = some cited →
+      cited ∈ memo → floor ∈ memo →
+      DescendsFrom floor.asCheckpoint cited.asCheckpoint) ∧
+    (∀ floorHash ∈ floorManifestHashes,
+      ∃ floor ∈ memo, lookupNode memo floorHash = some floor ∧
+        ∀ cited ∈ memo, lookupByContainer citedByCid floor.containerId = some cited →
+          DescendsFrom floor.asCheckpoint cited.asCheckpoint) := by
+  unfold assertContainerHeadsDescendFromFloors at hOk
+  cases hMap : checkFloorMap citedByCid memo maxSteps floorByCid with
+  | refused _ => simp only [hMap] at hOk; cases hOk
+  | accepted =>
+    simp only [hMap] at hOk
+    exact ⟨fun cid floor cited hIn hCit hCM hFM =>
+        checkFloorMap_sound memo hMemo citedByCid maxSteps floorByCid hMap cid floor cited hIn hCit hCM hFM,
+      fun fh hIn =>
+        checkFloorHashes_sound memo hMemo citedByCid maxSteps floorManifestHashes hOk fh hIn⟩
 
 /-- Soundness of `assertCitedAncestorsDoNotRegress` for all three floor sources
 (`previous` citations, cited child's `parentManifestHash` pin, and cited
@@ -290,15 +339,9 @@ theorem document_floor_older_rollback_refused
 #guard_msgs in
 #print axioms assertCitedAncestors_step_all_floors_descend
 
-/-- info: 'Tearleads.Access.served_ancestor_covers_historical_floor' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Tearleads.Access.assertContainerHeadsDescendFromFloors_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms served_ancestor_covers_historical_floor
-
-/-- info: 'Tearleads.Access.unbounded_f1_honest_ancestor_advancement_accepted' depends on axioms: [propext,
- Classical.choice,
- Quot.sound] -/
-#guard_msgs in
-#print axioms unbounded_f1_honest_ancestor_advancement_accepted
+#print axioms assertContainerHeadsDescendFromFloors_sound
 
 /-- info: 'Tearleads.Access.document_floor_missing_refused' depends on axioms: [propext] -/
 #guard_msgs in

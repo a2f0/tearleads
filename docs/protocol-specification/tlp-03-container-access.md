@@ -383,6 +383,9 @@ checkpoint, and conflict rules live in
   [`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.tla),
   and Lean 4 proofs — Gate F4
   ([`PathAccess.lean`](../../formal/lean/Tearleads/Access/PathAccess.lean),
+  [`PathIntegrity.lean`](../../formal/lean/Tearleads/Access/PathIntegrity.lean),
+  [`CheckpointLineage.lean`](../../formal/lean/Tearleads/Access/CheckpointLineage.lean),
+  [`LineageFloor.lean`](../../formal/lean/Tearleads/Access/LineageFloor.lean),
   [`formal/lean/vectors/access.json`](../../formal/lean/vectors/access.json))
   and the sync-adoption and system-slot-fold modules
   ([`ContainerAdoption.lean`](../../formal/lean/Tearleads/Sync/ContainerAdoption.lean),
