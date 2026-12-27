@@ -8,6 +8,7 @@ import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvide
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
+import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useOptionalPurchases } from "../../../providers/purchases/PurchasesProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
@@ -20,9 +21,12 @@ import {
   handleOutcomeCheckError,
   reloadStatusAfterAliveCheck,
   runLocalAccountWipe,
-  shouldLoadStatusForActiveView,
 } from "./deleteAccountErrors";
-import { isDeleteAccountLocked } from "./deleteAccountMachine";
+import {
+  type DeleteAccountState,
+  isDeleteAccountLocked,
+  shouldLoadDeleteAccountStatus,
+} from "./deleteAccountMachine";
 
 function useLocalWipeExecutor(input: {
   readonly clearSessions: () => void;
@@ -31,11 +35,20 @@ function useLocalWipeExecutor(input: {
   const { clearSessions, store } = input;
   const hostConfig = useOptionalAppHostConfig();
   const identity = useIdentity();
+  const localKeyringLock = useLocalKeyringLock();
   const purchases = useOptionalPurchases();
   const tearleads = useTearleads();
   const { log, logError } = useLog();
-  const localIdentitiesRef = useRef(identity.localIdentities);
-  localIdentitiesRef.current = identity.localIdentities;
+  const liveRegistryRef = useRef({
+    identities: identity.localIdentities,
+    keyringLocked: localKeyringLock.isLocked,
+    restoreSettled: identity.localIdentityRestoreSettled,
+  });
+  liveRegistryRef.current = {
+    identities: identity.localIdentities,
+    keyringLocked: localKeyringLock.isLocked,
+    restoreSettled: identity.localIdentityRestoreSettled,
+  };
 
   return useCallback(
     async (wipe: {
@@ -43,24 +56,26 @@ function useLocalWipeExecutor(input: {
       readonly signingFingerprint: string;
     }) => {
       const bgController = hostConfig?.backgroundSyncController;
-      const hasOtherLiveIdentities = () => {
+      const canConfirmLastIdentity = () => {
+        const reg = liveRegistryRef.current;
+        if (!reg.restoreSettled || reg.keyringLocked) return false;
         const activeFp = tearleads.identity.signingFingerprint;
-        return (
-          localIdentitiesRef.current.some(
-            (item) => item.signingFingerprint !== wipe.signingFingerprint,
-          ) ||
-          (activeFp !== null && activeFp !== wipe.signingFingerprint)
+        if (activeFp !== null && activeFp !== wipe.signingFingerprint) {
+          return false;
+        }
+        return !reg.identities.some(
+          (item) => item.signingFingerprint !== wipe.signingFingerprint,
         );
       };
       try {
         const { warnings, wasLastIdentity } = await runLocalAccountWipe({
+          canConfirmLastIdentity,
           clearBackgroundSyncProfile: bgController
             ? () => bgController.clearProfile()
             : undefined,
           clearNativeCache: hostConfig?.clearNativeCache,
           clearSessions,
           destroyKey: identity.destroyKey,
-          hasOtherLiveIdentities,
           logError,
           purchases,
           signingFingerprint: wipe.signingFingerprint,
@@ -101,20 +116,23 @@ function useLocalWipeExecutor(input: {
 function useDeleteAccountLoader(input: {
   readonly canManageSessions: boolean;
   readonly isActiveView: boolean;
+  readonly state: DeleteAccountState;
   readonly store: DeleteAccountStore;
 }) {
-  const { canManageSessions, isActiveView, store } = input;
+  const { canManageSessions, isActiveView, state, store } = input;
   const tearleads = useTearleads();
   const identity = useIdentity();
   const { logError } = useLog();
 
   const loadStatus = useCallback(
     async (pendingActionError: string | null = null) => {
-      if (!canManageSessions || !identity.signingFingerprint) return;
+      const fingerprint = identity.signingFingerprint;
+      if (!canManageSessions || !fingerprint) return;
       const requestId = store.nextRequestId();
       const entered = store.dispatch({
         pendingActionError,
         requestId,
+        signingFingerprint: fingerprint,
         type: "load-started",
       });
       if (
@@ -122,7 +140,6 @@ function useDeleteAccountLoader(input: {
         entered.requestId !== requestId
       )
         return;
-      store.loadedFor = identity.signingFingerprint;
       try {
         const deletionStatus = await getAccountDeletionStatus(tearleads);
         store.dispatch({ deletionStatus, requestId, type: "load-succeeded" });
@@ -145,19 +162,13 @@ function useDeleteAccountLoader(input: {
   );
 
   useEffect(() => {
-    if (!canManageSessions || !identity.signingFingerprint) {
-      store.loadedFor = null;
+    const fingerprint = identity.signingFingerprint;
+    if (!canManageSessions || !fingerprint) {
       store.dispatch({ type: "signed-out" });
       return;
     }
-    if (
-      isActiveView &&
-      shouldLoadStatusForActiveView(
-        store.snapshot,
-        store.loadedFor,
-        identity.signingFingerprint,
-      )
-    ) {
+    store.dispatch({ type: "signed-in" });
+    if (isActiveView && shouldLoadDeleteAccountStatus(state, fingerprint)) {
       void loadStatus();
     }
   }, [
@@ -165,6 +176,7 @@ function useDeleteAccountLoader(input: {
     identity.signingFingerprint,
     isActiveView,
     loadStatus,
+    state,
     store,
   ]);
 
@@ -239,6 +251,36 @@ function useConfirmDeleteAccount(input: {
   );
 }
 
+const IDENTITY_CHANGED_OUTCOME_MESSAGE =
+  "Switch back to the account being deleted to verify its deletion status.";
+
+function markOutcomeInconclusive(
+  store: DeleteAccountStore,
+  requestId: number,
+  message: string,
+): void {
+  store.dispatch({ message, requestId, type: "check-outcome-inconclusive" });
+}
+
+function beginOutcomeCheck(store: DeleteAccountStore) {
+  const current = store.snapshot;
+  if (
+    current.status !== "outcome-unknown" ||
+    current.checkingRequestId !== null
+  ) {
+    return null;
+  }
+  const requestId = store.nextRequestId();
+  const started = store.dispatch({ requestId, type: "check-outcome-started" });
+  if (
+    started.status !== "outcome-unknown" ||
+    started.checkingRequestId !== requestId
+  ) {
+    return null;
+  }
+  return { current, requestId };
+}
+
 function useUnknownOutcomeChecker(input: {
   readonly executeLocalWipe: ReturnType<typeof useLocalWipeExecutor>;
   readonly store: DeleteAccountStore;
@@ -249,43 +291,53 @@ function useUnknownOutcomeChecker(input: {
   const { logError } = useLog();
 
   return useCallback(async () => {
-    const current = store.snapshot;
-    if (
-      current.status !== "outcome-unknown" ||
-      current.checkingRequestId !== null
-    ) {
-      return;
-    }
-    const requestId = store.nextRequestId();
-    const started = store.dispatch({
-      requestId,
-      type: "check-outcome-started",
-    });
-    if (
-      started.status !== "outcome-unknown" ||
-      started.checkingRequestId !== requestId
-    ) {
+    const started = beginOutcomeCheck(store);
+    if (!started) return;
+    const { current, requestId } = started;
+    const isTargetActive = () =>
+      tearleads.identity.signingFingerprint === current.signingFingerprint;
+    if (!isTargetActive()) {
+      markOutcomeInconclusive(
+        store,
+        requestId,
+        IDENTITY_CHANGED_OUTCOME_MESSAGE,
+      );
       return;
     }
     try {
       const authenticated = await login({ addDevice: false });
-      if (!authenticated) {
-        store.dispatch({
-          message:
-            "Could not verify account status yet. Check your connection and try again.",
+      if (!isTargetActive()) {
+        markOutcomeInconclusive(
+          store,
           requestId,
-          type: "check-outcome-inconclusive",
-        });
+          IDENTITY_CHANGED_OUTCOME_MESSAGE,
+        );
+        return;
+      }
+      if (!authenticated) {
+        markOutcomeInconclusive(
+          store,
+          requestId,
+          "Could not verify account status yet. Check your connection and try again.",
+        );
         return;
       }
       await reloadStatusAfterAliveCheck({
         logError,
+        message: "Your account was not deleted. Review details and try again.",
         requestId,
-        signingFingerprint: current.signingFingerprint,
         store,
         tearleads,
       });
     } catch (error: unknown) {
+      if (!isTargetActive()) {
+        markOutcomeInconclusive(
+          store,
+          requestId,
+          IDENTITY_CHANGED_OUTCOME_MESSAGE,
+        );
+        return;
+      }
       await handleOutcomeCheckError({
         deletionStatus: current.deletionStatus,
         error,
@@ -294,6 +346,7 @@ function useUnknownOutcomeChecker(input: {
         requestId,
         signingFingerprint: current.signingFingerprint,
         store,
+        tearleads,
       });
     }
   }, [executeLocalWipe, logError, login, store, tearleads]);
@@ -348,6 +401,7 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
   const loadStatus = useDeleteAccountLoader({
     canManageSessions,
     isActiveView,
+    state,
     store,
   });
   const executeLocalWipe = useLocalWipeExecutor({ clearSessions, store });
@@ -363,7 +417,6 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
 
   const resetAndNavigate = useCallback(
     (navigate: () => void) => {
-      store.loadedFor = null;
       store.dispatch({ type: "reset" });
       navigate();
     },

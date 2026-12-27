@@ -132,7 +132,10 @@ export function IdentityManagerDeleteAccountSection({
       if (!model.canManageSessions) {
         return (
           <IdentityManagerSignInGate
-            message="Log in with your identity or recovery key to review and permanently delete your account."
+            message={
+              state.notice ??
+              "Log in with your identity or recovery key to review and permanently delete your account."
+            }
             model={model}
             title={TITLE}
           />

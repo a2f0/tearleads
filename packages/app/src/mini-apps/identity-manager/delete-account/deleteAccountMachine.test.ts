@@ -15,8 +15,11 @@ import {
   type DeleteAccountState,
   INITIAL_DELETE_ACCOUNT_STATE,
   isDeleteAccountLocked,
+  shouldLoadDeleteAccountStatus,
   transitionDeleteAccount,
 } from "./deleteAccountMachine";
+
+const FP = "fp-1";
 
 const DELETABLE_STATUS: AccountDeletionStatus = {
   blockingSharedOrganizations: [],
@@ -75,7 +78,7 @@ function run(
 
 test("happy path transitions from signed-out through loading, ready, deleting, cleaning-local, and deleted", () => {
   const ready = run([
-    { requestId: 1, type: "load-started" },
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
     { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
   ]);
   expect(ready).toEqual({
@@ -83,13 +86,16 @@ test("happy path transitions from signed-out through loading, ready, deleting, c
     actionError: null,
     confirmationOpen: false,
     deletionStatus: DELETABLE_STATUS,
+    signingFingerprint: FP,
     status: "ready",
   });
+  expect(shouldLoadDeleteAccountStatus(ready, FP)).toBe(false);
+  expect(shouldLoadDeleteAccountStatus(ready, "fp-other")).toBe(true);
 
   const deleting = run(
     [
       { type: "open-confirmation" },
-      { requestId: 2, signingFingerprint: "fp-1", type: "delete-started" },
+      { requestId: 2, signingFingerprint: FP, type: "delete-started" },
     ],
     ready,
   );
@@ -106,10 +112,9 @@ test("happy path transitions from signed-out through loading, ready, deleting, c
   expect(cleaning).toEqual({
     requestId: 2,
     result: DELETE_RESULT,
-    signingFingerprint: "fp-1",
+    signingFingerprint: FP,
     status: "cleaning-local",
   });
-  expect(isDeleteAccountLocked(cleaning)).toBe(true);
 
   const deleted = run(
     [
@@ -130,19 +135,18 @@ test("happy path transitions from signed-out through loading, ready, deleting, c
     wasLastIdentity: true,
   });
   expect(isDeleteAccountLocked(deleted)).toBe(false);
-
   expect(run([{ type: "signed-out" }], deleted)).toBe(deleted);
   expect(run([{ type: "reset" }], deleted)).toEqual(
     INITIAL_DELETE_ACCOUNT_STATE,
   );
 });
 
-test("signed-out during deleting replays on definite delete-failed instead of stranding in ready", () => {
+test("signed-out during deleting replays on definite delete-failed, while a mid-delete renewal restores ready", () => {
   const deleting = run([
-    { requestId: 1, type: "load-started" },
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
     { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
     { type: "open-confirmation" },
-    { requestId: 2, signingFingerprint: "fp-1", type: "delete-started" },
+    { requestId: 2, signingFingerprint: FP, type: "delete-started" },
   ]);
 
   const signedOutMidDelete = run([{ type: "signed-out" }], deleting);
@@ -151,18 +155,35 @@ test("signed-out during deleting replays on definite delete-failed instead of st
     status: "deleting",
   });
 
-  const settled = run(
-    [
-      {
-        keepConfirmationOpen: true,
-        message: "Invalid code",
-        requestId: 2,
-        type: "delete-failed",
-      },
-    ],
-    signedOutMidDelete,
-  );
-  expect(settled).toEqual(INITIAL_DELETE_ACCOUNT_STATE);
+  expect(
+    run(
+      [
+        {
+          keepConfirmationOpen: true,
+          message: "Invalid code",
+          requestId: 2,
+          type: "delete-failed",
+        },
+      ],
+      signedOutMidDelete,
+    ),
+  ).toEqual({ notice: "Invalid code", status: "signed-out" });
+
+  // If the session renewed before the refusal arrived, stay in ready.
+  const renewedMidDelete = run([{ type: "signed-in" }], signedOutMidDelete);
+  expect(
+    run(
+      [
+        {
+          keepConfirmationOpen: true,
+          message: "Invalid code",
+          requestId: 2,
+          type: "delete-failed",
+        },
+      ],
+      renewedMidDelete,
+    ),
+  ).toMatchObject({ actionError: "Invalid code", status: "ready" });
 });
 
 test("load-started carries pendingActionError into ready on load-succeeded", () => {
@@ -170,6 +191,7 @@ test("load-started carries pendingActionError into ready on load-succeeded", () 
     {
       pendingActionError: "Transfer administration first.",
       requestId: 3,
+      signingFingerprint: FP,
       type: "load-started",
     },
     { deletionStatus: BLOCKED_STATUS, requestId: 3, type: "load-succeeded" },
@@ -179,14 +201,15 @@ test("load-started carries pendingActionError into ready on load-succeeded", () 
     actionError: "Transfer administration first.",
     confirmationOpen: false,
     deletionStatus: BLOCKED_STATUS,
+    signingFingerprint: FP,
     status: "ready",
   });
 });
 
 test("stale requestIds cannot overwrite newer loads or failures", () => {
   const loadingSecond = run([
-    { requestId: 1, type: "load-started" },
-    { requestId: 2, type: "load-started" },
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
+    { requestId: 2, signingFingerprint: FP, type: "load-started" },
   ]);
 
   expect(
@@ -224,13 +247,13 @@ test("blocked and unacknowledged native-subscription accounts cannot open confir
   expect(canProceedWithAccountDeletion(NATIVE_BILLING_STATUS, true)).toBe(true);
 
   const blocked = run([
-    { requestId: 1, type: "load-started" },
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
     { deletionStatus: BLOCKED_STATUS, requestId: 1, type: "load-succeeded" },
   ]);
   expect(run([{ type: "open-confirmation" }], blocked)).toBe(blocked);
 
   const nativeReady = run([
-    { requestId: 1, type: "load-started" },
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
     {
       deletionStatus: NATIVE_BILLING_STATUS,
       requestId: 1,
@@ -253,12 +276,12 @@ test("blocked and unacknowledged native-subscription accounts cannot open confir
   });
 });
 
-test("outcome-unknown stays locked, ignores sign-out, and resolves to cleaning-local, reloading, or signed-out", () => {
+test("outcome-unknown stays locked, ignores sign-out, and preserves notice when signed out", () => {
   const unknown = run([
-    { requestId: 1, type: "load-started" },
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
     { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
     { type: "open-confirmation" },
-    { requestId: 2, signingFingerprint: "fp-1", type: "delete-started" },
+    { requestId: 2, signingFingerprint: FP, type: "delete-started" },
     {
       message: "Connection dropped.",
       requestId: 2,
@@ -269,63 +292,70 @@ test("outcome-unknown stays locked, ignores sign-out, and resolves to cleaning-l
   expect(isDeleteAccountLocked(unknown)).toBe(true);
   expect(run([{ type: "signed-out" }], unknown)).toBe(unknown);
 
-  const confirmed = run(
-    [
-      { requestId: 3, type: "check-outcome-started" },
-      {
-        requestId: 3,
-        result: DELETE_RESULT,
-        type: "check-outcome-confirmed-deleted",
-      },
-    ],
-    unknown,
-  );
-  expect(confirmed).toEqual({
+  expect(
+    run(
+      [
+        { requestId: 3, type: "check-outcome-started" },
+        {
+          requestId: 3,
+          result: DELETE_RESULT,
+          type: "check-outcome-confirmed-deleted",
+        },
+      ],
+      unknown,
+    ),
+  ).toEqual({
     requestId: 3,
     result: DELETE_RESULT,
-    signingFingerprint: "fp-1",
+    signingFingerprint: FP,
     status: "cleaning-local",
   });
 
-  const stillAliveReloading = run(
-    [
-      { requestId: 4, type: "check-outcome-started" },
-      {
-        message: "Account was not deleted.",
-        reloadRequestId: 5,
-        requestId: 4,
-        type: "check-outcome-still-alive",
-      },
-    ],
-    unknown,
-  );
-  expect(stillAliveReloading).toEqual({
+  expect(
+    run(
+      [
+        { requestId: 4, type: "check-outcome-started" },
+        {
+          message: "Account was not deleted.",
+          reloadRequestId: 5,
+          requestId: 4,
+          type: "check-outcome-still-alive",
+        },
+      ],
+      unknown,
+    ),
+  ).toEqual({
     pendingActionError: "Account was not deleted.",
     requestId: 5,
+    signingFingerprint: FP,
     status: "loading-status",
   });
 
-  const stillAliveNeedsSignIn = run(
-    [
-      { requestId: 6, type: "check-outcome-started" },
-      {
-        message: "Log in to try again.",
-        reloadRequestId: null,
-        requestId: 6,
-        type: "check-outcome-still-alive",
-      },
-    ],
-    unknown,
-  );
-  expect(stillAliveNeedsSignIn).toEqual(INITIAL_DELETE_ACCOUNT_STATE);
+  expect(
+    run(
+      [
+        { requestId: 6, type: "check-outcome-started" },
+        {
+          message: "Your account was not deleted. Log in to try again.",
+          reloadRequestId: null,
+          requestId: 6,
+          type: "check-outcome-still-alive",
+        },
+      ],
+      unknown,
+    ),
+  ).toEqual({
+    notice: "Your account was not deleted. Log in to try again.",
+    status: "signed-out",
+  });
 });
 
 test("local cleanup failure locks switcher and retries without re-entering deleting", () => {
   const failedCleanup = run([
-    { requestId: 1, type: "load-started" },
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
     { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
     { type: "open-confirmation" },
-    { requestId: 2, signingFingerprint: "fp-1", type: "delete-started" },
+    { requestId: 2, signingFingerprint: FP, type: "delete-started" },
     { requestId: 2, result: DELETE_RESULT, type: "delete-succeeded" },
     { message: "Database busy", requestId: 2, type: "local-cleanup-failed" },
   ]);
@@ -333,24 +363,28 @@ test("local cleanup failure locks switcher and retries without re-entering delet
   expect(isDeleteAccountLocked(failedCleanup)).toBe(true);
   expect(
     run(
-      [{ type: "signed-out" }, { requestId: 3, type: "load-started" }],
+      [
+        { type: "signed-out" },
+        { requestId: 3, signingFingerprint: FP, type: "load-started" },
+      ],
       failedCleanup,
     ),
   ).toBe(failedCleanup);
 
-  const finished = run(
-    [
-      { requestId: 4, type: "retry-local-cleanup" },
-      {
-        requestId: 4,
-        type: "local-cleanup-succeeded",
-        warnings: ["Cache warning"],
-        wasLastIdentity: false,
-      },
-    ],
-    failedCleanup,
-  );
-  expect(finished).toEqual({
+  expect(
+    run(
+      [
+        { requestId: 4, type: "retry-local-cleanup" },
+        {
+          requestId: 4,
+          type: "local-cleanup-succeeded",
+          warnings: ["Cache warning"],
+          wasLastIdentity: false,
+        },
+      ],
+      failedCleanup,
+    ),
+  ).toEqual({
     result: DELETE_RESULT,
     status: "deleted",
     warnings: ["Cache warning"],
@@ -376,7 +410,11 @@ test("runtime-scoped delete-account store preserves pending cleanup across remou
   const runtimeA = {} as Parameters<typeof getOrCreateDeleteAccountStore>[0];
   const runtimeB = {} as Parameters<typeof getOrCreateDeleteAccountStore>[0];
   const storeA1 = getOrCreateDeleteAccountStore(runtimeA);
-  storeA1.dispatch({ requestId: 1, type: "load-started" });
+  storeA1.dispatch({
+    requestId: 1,
+    signingFingerprint: FP,
+    type: "load-started",
+  });
   storeA1.dispatch({
     deletionStatus: DELETABLE_STATUS,
     requestId: 1,
@@ -385,7 +423,7 @@ test("runtime-scoped delete-account store preserves pending cleanup across remou
   storeA1.dispatch({ type: "open-confirmation" });
   storeA1.dispatch({
     requestId: 2,
-    signingFingerprint: "fp-1",
+    signingFingerprint: FP,
     type: "delete-started",
   });
   storeA1.dispatch({

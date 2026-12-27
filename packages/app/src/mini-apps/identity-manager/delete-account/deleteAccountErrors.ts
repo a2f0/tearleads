@@ -12,13 +12,13 @@ import {
 } from "@tearleads/client-sdk/engine-workflows";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { capacitorNativePlatform } from "../../../host/isCapacitor";
+import { SignInDatabaseUnavailableError } from "../../../providers/crypto/CryptoSessionProvider";
 import { createMemoryStore } from "../../../utils/memoryStore";
 import { isSafeHttpsUrl } from "../../../utils/safeHttpsUrl";
 import {
   type DeleteAccountEvent,
   type DeleteAccountState,
   INITIAL_DELETE_ACCOUNT_STATE,
-  isDeleteAccountLocked,
   transitionDeleteAccount,
 } from "./deleteAccountMachine";
 
@@ -30,7 +30,6 @@ const PURCHASES_RESET_TIMEOUT_MS = 3_000;
 
 export interface DeleteAccountStore {
   dispatch(event: DeleteAccountEvent): DeleteAccountState;
-  loadedFor: string | null;
   nextRequestId(): number;
   readonly snapshot: DeleteAccountState;
   subscribe(listener: () => void): () => void;
@@ -59,7 +58,6 @@ export function getOrCreateDeleteAccountStore(
       }
       return memory.snapshot;
     },
-    loadedFor: null,
     nextRequestId() {
       lastRequestId += 1;
       return lastRequestId;
@@ -73,27 +71,8 @@ export function getOrCreateDeleteAccountStore(
   return existing;
 }
 
-function isAccountDeletedError(error: unknown): boolean {
-  return error instanceof Error && error.name === "AccountDeletedError";
-}
-
-function isTwoFactorLoginError(error: unknown): boolean {
-  return error instanceof Error && error.name === "TwoFactorLoginError";
-}
-
-export function shouldLoadStatusForActiveView(
-  state: DeleteAccountState,
-  loadedFor: string | null,
-  signingFingerprint: string,
-): boolean {
-  if (isDeleteAccountLocked(state)) {
-    return false;
-  }
-  return (
-    loadedFor !== signingFingerprint ||
-    state.status === "signed-out" ||
-    state.status === "deleted"
-  );
+function errorHasName(error: unknown, name: string): boolean {
+  return error instanceof Error && error.name === name;
 }
 
 function buildConfirmedDeletionResult(
@@ -113,10 +92,7 @@ function buildConfirmedDeletionResult(
 }
 
 export type AccountDeletionFailureClassification =
-  | {
-      readonly kind: "outcome-unknown";
-      readonly message: string;
-    }
+  | { readonly kind: "outcome-unknown"; readonly message: string }
   | {
       readonly keepConfirmationOpen: boolean;
       readonly kind: "refused";
@@ -258,11 +234,11 @@ async function resetPurchasesBounded(
 }
 
 export interface LocalAccountWipeInput {
+  readonly canConfirmLastIdentity: () => boolean;
   readonly clearBackgroundSyncProfile: (() => Promise<void>) | undefined;
   readonly clearNativeCache: (() => Promise<void>) | undefined;
   readonly clearSessions: () => void;
   readonly destroyKey: (signingFingerprint: string) => Promise<boolean>;
-  readonly hasOtherLiveIdentities: () => boolean;
   readonly logError: (message: string, error: unknown) => void;
   readonly purchases: PurchasesCapability | null;
   readonly signingFingerprint: string;
@@ -279,7 +255,7 @@ export async function runLocalAccountWipe(
   const warnings: string[] = [];
   input.clearSessions();
 
-  if (!input.hasOtherLiveIdentities() && input.clearBackgroundSyncProfile) {
+  if (input.canConfirmLastIdentity() && input.clearBackgroundSyncProfile) {
     try {
       await input.clearBackgroundSyncProfile();
     } catch (error: unknown) {
@@ -290,7 +266,7 @@ export async function runLocalAccountWipe(
     }
   }
 
-  if (!input.hasOtherLiveIdentities() && input.purchases) {
+  if (input.canConfirmLastIdentity() && input.purchases) {
     try {
       await resetPurchasesBounded(input.purchases);
     } catch (error: unknown) {
@@ -308,10 +284,10 @@ export async function runLocalAccountWipe(
     );
   }
 
-  // Decide whether this was the last identity from live state AFTER destroyKey
-  // completes: on Capacitor and Electrobun, clearNativeCache wipes all engines
-  // and keystores, so it must never run while another live identity exists.
-  const wasLastIdentity = !input.hasOtherLiveIdentities();
+  // Decide whether this was the last identity from settled, unlocked live
+  // state AFTER destroyKey completes: clearNativeCache wipes all engines and
+  // keystores on Capacitor and Electrobun.
+  const wasLastIdentity = input.canConfirmLastIdentity();
   if (wasLastIdentity && input.clearNativeCache) {
     try {
       await input.clearNativeCache();
@@ -386,15 +362,14 @@ export function handleConfirmDeleteError(input: {
 
 export async function reloadStatusAfterAliveCheck(input: {
   readonly logError: (message: string, error: unknown) => void;
+  readonly message: string;
   readonly requestId: number;
-  readonly signingFingerprint: string;
   readonly store: DeleteAccountStore;
   readonly tearleads: Pick<Tearleads, "session">;
 }): Promise<void> {
   const reloadRequestId = input.store.nextRequestId();
-  input.store.loadedFor = input.signingFingerprint;
   const reloaded = input.store.dispatch({
-    message: "Your account was not deleted. Review details and try again.",
+    message: input.message,
     reloadRequestId,
     requestId: input.requestId,
     type: "check-outcome-still-alive",
@@ -420,6 +395,35 @@ export async function reloadStatusAfterAliveCheck(input: {
   }
 }
 
+async function settleStillAliveOutcome(input: {
+  readonly logError: (message: string, error: unknown) => void;
+  readonly messageWhenReloading: string;
+  readonly messageWhenSignedOut: string;
+  readonly requestId: number;
+  readonly store: DeleteAccountStore;
+  readonly tearleads: Pick<Tearleads, "session">;
+}): Promise<void> {
+  const stillAuthenticated =
+    input.tearleads.session.isAuthenticated &&
+    input.tearleads.session.authToken !== null;
+  if (stillAuthenticated) {
+    await reloadStatusAfterAliveCheck({
+      logError: input.logError,
+      message: input.messageWhenReloading,
+      requestId: input.requestId,
+      store: input.store,
+      tearleads: input.tearleads,
+    });
+    return;
+  }
+  input.store.dispatch({
+    message: input.messageWhenSignedOut,
+    reloadRequestId: null,
+    requestId: input.requestId,
+    type: "check-outcome-still-alive",
+  });
+}
+
 export async function handleOutcomeCheckError(input: {
   readonly deletionStatus: AccountDeletionStatus;
   readonly error: unknown;
@@ -431,8 +435,9 @@ export async function handleOutcomeCheckError(input: {
   readonly requestId: number;
   readonly signingFingerprint: string;
   readonly store: DeleteAccountStore;
+  readonly tearleads: Pick<Tearleads, "session">;
 }): Promise<void> {
-  if (isAccountDeletedError(input.error)) {
+  if (errorHasName(input.error, "AccountDeletedError")) {
     const cleaning = input.store.dispatch({
       requestId: input.requestId,
       result: buildConfirmedDeletionResult(input.deletionStatus),
@@ -446,19 +451,38 @@ export async function handleOutcomeCheckError(input: {
     }
     return;
   }
-  if (isTwoFactorLoginError(input.error)) {
-    input.store.dispatch({
-      message: "Your account was not deleted. Log in to try again.",
-      reloadRequestId: null,
+  const stillAliveMessages = errorHasName(input.error, "TwoFactorLoginError")
+    ? {
+        reloading:
+          "Your account was not deleted. Review details and try again.",
+        signedOut: "Your account was not deleted. Log in to try again.",
+      }
+    : errorHasName(input.error, "AccountSuspendedError")
+      ? {
+          reloading:
+            "Your account was not deleted, but it is suspended. Contact support to restore access.",
+          signedOut:
+            "Your account was not deleted, but it is suspended. Contact support to restore access.",
+        }
+      : null;
+  if (stillAliveMessages) {
+    await settleStillAliveOutcome({
+      logError: input.logError,
+      messageWhenReloading: stillAliveMessages.reloading,
+      messageWhenSignedOut: stillAliveMessages.signedOut,
       requestId: input.requestId,
-      type: "check-outcome-still-alive",
+      store: input.store,
+      tearleads: input.tearleads,
     });
     return;
   }
   input.logError("Failed to verify account deletion outcome", input.error);
+  const message =
+    input.error instanceof SignInDatabaseUnavailableError
+      ? "This device's local database could not start, so account status could not be checked. Try again or reload."
+      : "Could not verify account status. Check your connection and try again.";
   input.store.dispatch({
-    message:
-      "Could not reach the server to verify account status. Try again once connected.",
+    message,
     requestId: input.requestId,
     type: "check-outcome-inconclusive",
   });

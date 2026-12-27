@@ -4,6 +4,7 @@ import { fireEvent, waitFor } from "@testing-library/react";
 import {
   BASE_ACCOUNT_DELETION_STATUS,
   renderDeleteAccountHarness,
+  stubNativeManagementUrl,
 } from "../../../../test/helpers/deleteAccountTestHarness";
 import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
@@ -105,12 +106,6 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
       },
     };
   });
-  const managementUrlSpy = spyOn(
-    engineWorkflows,
-    "loadEngineBillingManagementUrl",
-  ).mockResolvedValue({
-    managementUrl: "https://apps.apple.com/account/subscriptions",
-  });
   const openedUrls: string[] = [];
   const openSubscriptionManagement: OpenSubscriptionManagementFn = async (
     url,
@@ -122,11 +117,7 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
   const { restore, tearleads, view } = await renderDeleteAccountHarness({
     openSubscriptionManagement,
   });
-  const originalLoadBillingUrl =
-    tearleads.organizations.loadBillingManagementUrl;
-  tearleads.organizations.loadBillingManagementUrl = async () => ({
-    managementUrl: "https://apps.apple.com/account/subscriptions",
-  });
+  const restoreManagementUrl = stubNativeManagementUrl(tearleads);
 
   try {
     await waitFor(() => {
@@ -162,8 +153,7 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
     }) as HTMLButtonElement;
     expect(liveDeleteButton.disabled).toBe(false);
   } finally {
-    tearleads.organizations.loadBillingManagementUrl = originalLoadBillingUrl;
-    managementUrlSpy.mockRestore();
+    restoreManagementUrl();
     statusSpy.mockRestore();
     restore();
   }

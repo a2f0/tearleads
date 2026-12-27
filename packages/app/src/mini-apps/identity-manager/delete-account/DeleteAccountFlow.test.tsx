@@ -4,6 +4,7 @@ import {
   createUnavailablePurchases,
   type DeleteAccountInput,
   type PurchasesCapability,
+  TwoFactorLoginError,
 } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { AccountDeletionRequestError } from "@tearleads/client-sdk/engine-workflows";
@@ -20,6 +21,7 @@ import {
   BASE_ACCOUNT_DELETION_STATUS,
   BASE_DELETE_ACCOUNT_RESULT,
   renderDeleteAccountHarness,
+  stubNativeManagementUrl,
 } from "../../../../test/helpers/deleteAccountTestHarness";
 import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
@@ -67,12 +69,6 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
       subscriptionSource: "native",
     },
     requiresTwoFactor: true,
-  });
-  const managementUrlSpy = spyOn(
-    engineWorkflows,
-    "loadEngineBillingManagementUrl",
-  ).mockResolvedValue({
-    managementUrl: "https://apps.apple.com/account/subscriptions",
   });
 
   const deleteCalls: Array<DeleteAccountInput | undefined> = [];
@@ -124,11 +120,7 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
       },
       createPurchases: () => purchases,
     });
-  const originalLoadBillingUrl =
-    tearleads.organizations.loadBillingManagementUrl;
-  tearleads.organizations.loadBillingManagementUrl = async () => ({
-    managementUrl: "https://apps.apple.com/account/subscriptions",
-  });
+  const restoreManagementUrl = stubNativeManagementUrl(tearleads);
 
   try {
     await waitFor(() => {
@@ -194,15 +186,14 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
     expect(identityState.signingFingerprint).toBeNull();
     expect(view.getByRole("button", { name: "Start fresh" })).toBeTruthy();
   } finally {
-    tearleads.organizations.loadBillingManagementUrl = originalLoadBillingUrl;
-    managementUrlSpy.mockRestore();
+    restoreManagementUrl();
     deleteSpy.mockRestore();
     statusSpy.mockRestore();
     restore();
   }
 });
 
-test("Retry local cleanup locks switcher, never calls server delete twice, and skips clearNativeCache if another live identity exists", async () => {
+test("Retry local cleanup locks switcher unconditionally, never calls server delete twice, and skips clearNativeCache if another live identity exists", async () => {
   const statusSpy = spyOn(
     engineWorkflows,
     "getAccountDeletionStatus",
@@ -221,6 +212,7 @@ test("Retry local cleanup locks switcher, never calls server delete twice, and s
     clearNativeCache: async () => {
       clearNativeCacheCalls += 1;
     },
+    localIdentityNamespace: "delete-account-switcher-lock-test",
   });
   const originalDestroy = tearleads.identity.destroy;
   let failOnce = true;
@@ -242,14 +234,11 @@ test("Retry local cleanup locks switcher, never calls server delete twice, and s
     });
     expect(deleteServerCalls).toBe(1);
 
-    // Switcher must stay disabled while local cleanup is pending.
-    const switcher = view.queryByRole("button", { name: "Identities" });
-    if (switcher instanceof HTMLButtonElement) {
-      expect(switcher.disabled).toBe(true);
-    }
+    const switcher = view.getByRole("combobox", {
+      name: "Identities",
+    }) as HTMLButtonElement;
+    expect(switcher.disabled).toBe(true);
 
-    // Even if another live identity exists before retry, retry must NOT wipe
-    // device-wide native storage (`clearNativeCache`) or destroy that identity.
     const secondFingerprint = "b".repeat(64);
     await act(async () => {
       await tearleads.identity.setKeyPairs({
@@ -275,7 +264,7 @@ test("Retry local cleanup locks switcher, never calls server delete twice, and s
   }
 });
 
-test("Lost delete response enters outcome-unknown, confirms deletion via AccountDeletedError, and runs local wipe", async () => {
+test("Outcome check refuses to verify or wipe when another identity is active, then wipes once target identity returns", async () => {
   const statusSpy = spyOn(
     engineWorkflows,
     "getAccountDeletionStatus",
@@ -287,16 +276,23 @@ test("Lost delete response enters outcome-unknown, confirms deletion via Account
       null,
     ),
   );
-  const loginSpy = spyOn(engineWorkflows, "loginViaEngine").mockRejectedValue(
-    new AccountDeletedError("Account permanently deleted"),
+  let loginCalls = 0;
+  const loginSpy = spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
+    async () => {
+      loginCalls += 1;
+      throw new AccountDeletedError("Account permanently deleted");
+    },
   );
   let clearNativeCacheCalls = 0;
 
-  const { identityState, restore, view } = await renderDeleteAccountHarness({
-    clearNativeCache: async () => {
-      clearNativeCacheCalls += 1;
-    },
-  });
+  const { identityState, restore, tearleads, view } =
+    await renderDeleteAccountHarness({
+      clearNativeCache: async () => {
+        clearNativeCacheCalls += 1;
+      },
+    });
+  const targetFingerprint = tearleads.identity.signingFingerprint;
+  const targetKeyPair = tearleads.identity.signingKeyPair;
 
   try {
     await openAndSubmitDeletion(view);
@@ -306,13 +302,91 @@ test("Lost delete response enters outcome-unknown, confirms deletion via Account
     });
     expect(view.queryByText(/DELETE \/auth\/account/u)).toBeNull();
 
+    // Switch active identity to B before checking outcome: must NOT call login
+    // against B or wipe A!
+    await act(async () => {
+      await tearleads.identity.setKeyPairs({
+        encapsulationKeyPair: null,
+        signingFingerprint: "c".repeat(64),
+        signingKeyPair: generateSigningSeedAndKeyPair(),
+      });
+    });
+    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+    await waitFor(() => {
+      expect(
+        view.getByText(/Switch back to the account being deleted/u),
+      ).toBeTruthy();
+    });
+    expect(loginCalls).toBe(0);
+    expect(clearNativeCacheCalls).toBe(0);
+
+    // Switch back to A -> AccountDeletedError now confirms deletion and wipes A.
+    await act(async () => {
+      await tearleads.identity.setKeyPairs({
+        encapsulationKeyPair: null,
+        signingFingerprint: targetFingerprint ?? undefined,
+        signingKeyPair: targetKeyPair,
+      });
+    });
     fireEvent.click(view.getByRole("button", { name: "Check account status" }));
     await waitFor(() => {
       expect(view.getByText("Account permanently deleted")).toBeTruthy();
     });
+    expect(loginCalls).toBe(1);
     expect(identityState.identityDestroyed).toBe(true);
-    expect(identityState.signingFingerprint).toBeNull();
     expect(clearNativeCacheCalls).toBe(1);
+  } finally {
+    loginSpy.mockRestore();
+    deleteSpy.mockRestore();
+    statusSpy.mockRestore();
+    restore();
+  }
+});
+
+test("Outcome check handles TwoFactorLoginError without stranding on spinner and reloads status with notice when session stays active", async () => {
+  let statusCalls = 0;
+  const statusSpy = spyOn(
+    engineWorkflows,
+    "getAccountDeletionStatus",
+  ).mockImplementation(async () => {
+    statusCalls += 1;
+    return { ...BASE_ACCOUNT_DELETION_STATUS, requiresTwoFactor: true };
+  });
+  const deleteSpy = spyOn(engineWorkflows, "deleteAccount").mockRejectedValue(
+    new AccountDeletionRequestError("Dropped", null, null),
+  );
+  const loginSpy = spyOn(engineWorkflows, "loginViaEngine").mockRejectedValue(
+    new TwoFactorLoginError("two_factor_required"),
+  );
+
+  const { restore, view } = await renderDeleteAccountHarness();
+  try {
+    await waitFor(() => {
+      expect(view.getByRole("button", { name: "Delete Account" })).toBeTruthy();
+    });
+    fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+    const dialog = confirmDeletionDialog(view);
+    fireEvent.change(within(dialog).getByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "Delete Account Permanently",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(view.getByText("Account deletion status unknown")).toBeTruthy();
+    });
+
+    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+    await waitFor(() => {
+      expect(statusCalls).toBeGreaterThanOrEqual(2);
+      expect(
+        view.getByText(/Your account was not deleted\. Review details/u),
+      ).toBeTruthy();
+    });
+    expect(view.queryByText(/Loading account deletion details/u)).toBeNull();
   } finally {
     loginSpy.mockRestore();
     deleteSpy.mockRestore();

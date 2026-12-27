@@ -70,6 +70,7 @@ export interface DeleteAccountHarnessOptions {
   readonly backgroundSyncController?: BackgroundSyncController;
   readonly clearNativeCache?: () => Promise<void>;
   readonly createPurchases?: () => PurchasesCapability;
+  readonly localIdentityNamespace?: string;
   readonly openSubscriptionManagement?: OpenSubscriptionManagementFn;
 }
 
@@ -81,6 +82,24 @@ export interface DeleteAccountHarnessResult {
   readonly restore: () => void;
   readonly tearleads: Tearleads;
   readonly view: RenderResult;
+}
+
+export function stubNativeManagementUrl(
+  tearleads: Tearleads,
+  managementUrl = "https://apps.apple.com/account/subscriptions",
+): () => void {
+  const spy = spyOn(
+    engineWorkflows,
+    "loadEngineBillingManagementUrl",
+  ).mockResolvedValue({ managementUrl });
+  const original = tearleads.organizations.loadBillingManagementUrl;
+  tearleads.organizations.loadBillingManagementUrl = async () => ({
+    managementUrl,
+  });
+  return () => {
+    tearleads.organizations.loadBillingManagementUrl = original;
+    spy.mockRestore();
+  };
 }
 
 export async function renderDeleteAccountHarness(
@@ -99,6 +118,9 @@ export async function renderDeleteAccountHarness(
         : {}),
       ...(options.createPurchases
         ? { createPurchases: options.createPurchases }
+        : {}),
+      ...(options.localIdentityNamespace
+        ? { localIdentityNamespace: options.localIdentityNamespace }
         : {}),
       ...(options.openSubscriptionManagement
         ? { openSubscriptionManagement: options.openSubscriptionManagement }
