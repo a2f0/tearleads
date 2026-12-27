@@ -2,6 +2,7 @@ import type {
   ContainerContentsStore,
   DeviceFirstContainerContents,
   EngineClient,
+  Session,
   SessionContext,
   Tearleads,
 } from "@tearleads/client-sdk";
@@ -10,6 +11,7 @@ import {
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
+import { addEngineDeviceSignIn } from "./engineDeviceAuthFacade";
 import {
   createDeviceStorage,
   type EngineDeviceStorage,
@@ -103,10 +105,15 @@ export class Device {
     options: WorldOptions = {},
   ) {
     const device = await Device.open(origin, label, keys, options);
-    if (!(await device.sdk.session.login())) {
+    if (!(await device.addDeviceSignIn())) {
       throw new Error(`${label} could not log in`);
     }
     return device;
+  }
+
+  /** Explicit root-key sign-in that adds this install as a new device. */
+  addDeviceSignIn(twoFactor?: Parameters<Session["login"]>[1]) {
+    return addEngineDeviceSignIn(this.engine, this.sdk, this.origin, twoFactor);
   }
 
   /** An install that has not signed in, with its own empty local database. */
@@ -203,6 +210,18 @@ export class Device {
     return restoreDeviceBackupBytes(this.engine, this.origin, bytes, password);
   }
 
+  private async retireForReopen() {
+    const savedKeyPackage =
+      this.keys === null && this.sdk.identity.signingFingerprint !== null
+        ? await this.sdk.identity.exportKeyPackage()
+        : null;
+    this.retired = true;
+    this.unsubscribeRuntime();
+    this.sdk.dispose();
+    await this.engine.close().catch(() => undefined);
+    return savedKeyPackage;
+  }
+
   /**
    * Closes the engine and reopens it over the same SQLite database, blobs,
    * keys, and pins. Callers must first settle in-flight work, or force offline
@@ -213,16 +232,10 @@ export class Device {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const organizationId = this.organizationId;
     const twoFactorDeviceToken = this.sdk.session.snapshot.twoFactorDeviceToken;
-    const savedKeyPackage =
-      this.keys === null && this.sdk.identity.signingFingerprint !== null
-        ? await this.sdk.identity.exportKeyPackage()
-        : null;
-    this.retired = true;
-    this.unsubscribeRuntime();
-    this.sdk.dispose();
-    await this.engine.close().catch(() => undefined);
+    const savedKeyPackage = await this.retireForReopen();
     const storage = use();
-    if (storage !== this.storage) this.storage.destroy();
+    const isReset = storage !== this.storage;
+    if (isReset) this.storage.destroy();
     let next: Device | undefined;
     try {
       next = await Device.open(this.origin, this.label, this.keys, {
@@ -236,7 +249,8 @@ export class Device {
       if (twoFactorDeviceToken) {
         next.sdk.session.setContext({ twoFactorDeviceToken });
       }
-      if (!(await next.sdk.session.login())) {
+      const login = isReset ? next.addDeviceSignIn() : next.sdk.session.login();
+      if (!(await login)) {
         throw new Error(`${this.label} could not log in after restart`);
       }
       // Kept offline only now, as the app signs nobody in while it is.
@@ -253,10 +267,7 @@ export class Device {
     }
   }
 
-  /**
-   * Signs in again on an empty database, as after a reset of the app. It keeps the
-   * seed behind its writer numbers, as a second open tab does.
-   */
+  /** Re-adds this install on an empty database, keeping its writer seed. */
   reset(): Promise<Device> {
     const { runtimePeerSeed: seed, transport } = this.storage;
     return this.restart(true, () =>
@@ -279,10 +290,6 @@ export class Device {
   async reload(online = true): Promise<Device> {
     if (this.retired) throw new Error(`${this.label} is already retired`);
     const snapshot = this.sdk.session.snapshot;
-    const savedKeyPackage =
-      this.keys === null && this.sdk.identity.signingFingerprint !== null
-        ? await this.sdk.identity.exportKeyPackage()
-        : null;
     const hadEncryptionKeys =
       this.heldSecrets().userEncryptionSecretKeys.length > 0;
     const restored: SessionContext = {
@@ -296,10 +303,7 @@ export class Device {
       twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
       userId: snapshot.userId,
     };
-    this.retired = true;
-    this.unsubscribeRuntime();
-    this.sdk.dispose();
-    await this.engine.close().catch(() => undefined);
+    const savedKeyPackage = await this.retireForReopen();
     let next: Device | undefined;
     try {
       next = await Device.open(this.origin, this.label, this.keys, {

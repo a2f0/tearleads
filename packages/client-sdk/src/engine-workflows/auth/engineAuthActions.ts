@@ -120,7 +120,17 @@ export async function loginViaEngine(
     if (!isCurrent()) {
       return false;
     }
-    return failEngineLogin(tearleads, signInRefusalOf(error));
+    const refusal = signInRefusalOf(error);
+    // A transient failure while adding this device does not give it device
+    // keys; keep `device_unknown` so sign-in surfaces stay on "Add This Device"
+    // even when neither the database nor the session remembers the account.
+    const nextRefusal =
+      refusal ??
+      (options.addDevice === true &&
+      tearleads.session.snapshot.signInRefusal === "device_unknown"
+        ? "device_unknown"
+        : null);
+    return failEngineLogin(tearleads, nextRefusal);
   }
   if (!isCurrent()) {
     return false;

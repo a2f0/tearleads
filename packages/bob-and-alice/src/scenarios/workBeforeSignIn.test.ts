@@ -47,7 +47,7 @@ async function writeThenSignIn(current: World, user: User) {
   const tablet = await current.openBlankDevice("alice-tablet", user);
   const written = await writeOffline(tablet);
   tablet.setOnline(true);
-  expect(await tablet.sdk.session.login()).toBe(true);
+  expect(await tablet.addDeviceSignIn()).toBe(true);
   current.attachDevice(user, tablet);
   return { tablet, written };
 }

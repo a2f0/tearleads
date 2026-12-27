@@ -72,7 +72,7 @@ test("an interrupted device enrollment adopts its pre-committed keys after resta
   await laptop.sdk.identity.setKeyPairs(alice.keys);
 
   const commitGate = laptop.transport.hold("after-response", isDeviceStatePut);
-  const firstLogin = laptop.sdk.session.login().catch(() => false);
+  const firstLogin = laptop.addDeviceSignIn().catch(() => false);
   const committed = await commitGate.wait({ during: firstLogin });
   expect(committed.status).toBe(200);
   expect(await serverActiveDeviceIds(primary, alice.userId)).toHaveLength(2);
@@ -211,7 +211,7 @@ test("root-key enrollment and seed-phrase recovery refuse an empty device chain 
   //    or arming deferred enrollment retries.
   const rootInstall = await openWithEmptyChain("empty-chain-root");
   await rootInstall.sdk.identity.importSeedPhrase(seedPhrase);
-  expect(await rootInstall.sdk.session.login()).toBe(true);
+  expect(await rootInstall.addDeviceSignIn()).toBe(true);
   expect(rootInstall.transport.history.filter(isDeviceStatePut)).toHaveLength(
     0,
   );

@@ -205,6 +205,7 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
       > = [
         [
           {
+            addDevice: true,
             claimToken: CLAIM,
             deviceDescriptor: { platform: "web" },
             operation: "login",
@@ -301,6 +302,13 @@ describe("Typed Protobuf round-trip coverage for all 22 RemoteAuthWorkflow opera
             claimToken: CLAIM,
             operation: "login",
             userId: USER_ID,
+          },
+          {
+            claimToken: CLAIM,
+            deviceDescriptor: { platform: "web" },
+            operation: "login",
+            rootSigningKeyFingerprint: signingFingerprint,
+            useOpenRootIdentity: true,
           },
           { operation: "pollDevicePairingStatus", pairingId: "missing-pair" },
           { operation: "cancelDevicePairing", pairingId: "missing-pair" },

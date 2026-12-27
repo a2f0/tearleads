@@ -21,6 +21,7 @@ import {
 } from "../../../test/helpers/identityManagerTestRuntime";
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
+import { DEVICE_UNKNOWN_MESSAGE } from "../../identity/autoAuthentication";
 import { IdentityManager } from "./IdentityManager";
 import { DEVICE_REVOKE_NOT_CONFIRMED_MESSAGE } from "./sessions/buildLogoutSession";
 
@@ -105,6 +106,13 @@ test("logged-out active sessions gate and perform login", async () => {
     expect(view.queryByRole("table")).toBeNull();
 
     fireEvent.click(view.getByRole("button", { name: "Login" }));
+
+    // A fresh identity with no local device keys refuses silent enrollment and
+    // prompts "Add This Device" before opening a session.
+    expect(await view.findByText(DEVICE_UNKNOWN_MESSAGE)).toBeTruthy();
+    fireEvent.click(
+      await view.findByRole("button", { name: "Add This Device" }),
+    );
 
     expect(await view.findByRole("table")).toBeTruthy();
     expect(

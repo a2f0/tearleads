@@ -81,14 +81,14 @@ impl SignInOffer {
     /// Picks the key to sign in with, or refuses.
     ///
     /// An install that has a device of the account signs in as that device. One whose device
-    /// was removed does not sign in at all. Without any device, it may be one that was removed
-    /// as well, so the root key adds it only if a person asked for that.
+    /// was removed does not sign in at all. Without any device — whether this install remembers
+    /// its account or lost both its session and its database — it may be one that was removed as
+    /// well, so the root key adds it only if a person asked for that (`add_device`), or if the
+    /// caller is opening a session without enrolling this install (`sign_in_only`).
     ///
     /// The root key also finishes an enrollment that got no answer: it takes a session to
     /// confirm its keys or to send them again, and it ends as removed if that device was
-    /// removed meanwhile. And it opens an account that is not known here: that one is being
-    /// created, its recovery phrase was entered, or this install lost both its session and its
-    /// database. The last cannot be told from a new install, so nobody is asked.
+    /// removed meanwhile.
     #[inline(never)]
     pub(crate) fn pick<H: EngineHostCallbacks>(
         &self,
@@ -99,13 +99,17 @@ impl SignInOffer {
             |err: SyncError| SyncError::from(OwnDeviceFault::Unreadable(err.to_string()));
         let account = self.account(storage, api_origin)?;
         if account.is_none() && self.root_keys.is_some() {
-            return self.root_key(None);
+            return if self.add_device || self.sign_in_only {
+                self.root_key(None)
+            } else {
+                Err(OwnDeviceFault::Unknown.into())
+            };
         }
         let user_id = account.as_deref().unwrap_or_default();
         let Some(row) = get_user_device_enrollment(storage, api_origin, user_id)
             .map_err(|err| unreadable(err.into()))?
         else {
-            return if self.root_keys.is_some() && !self.add_device {
+            return if self.root_keys.is_some() && !self.add_device && !self.sign_in_only {
                 Err(OwnDeviceFault::Unknown.into())
             } else {
                 self.root_key(account)

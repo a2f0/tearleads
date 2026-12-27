@@ -130,6 +130,34 @@ async function expectOneOfEach(install: Install): Promise<void> {
   }, TIMEOUT);
 }
 
+/**
+ * Signs a device that holds the root key (with no local device keys yet) in
+ * through Identity Manager, confirming "Add This Device" when prompted.
+ */
+async function signInAddingDevice(install: Install): Promise<void> {
+  const manager = await openIdentityManagerForPane(install.pane);
+  const first = await within(manager).findByRole(
+    "button",
+    { name: /^(Login|Add This Device)$/ },
+    TIMEOUT,
+  );
+  const firstLabel = first.textContent?.trim();
+  await interact(() => {
+    fireEvent.click(first);
+  });
+  if (firstLabel === "Login") {
+    const confirmAdd = await within(manager).findByRole(
+      "button",
+      { name: "Add This Device" },
+      TIMEOUT,
+    );
+    await interact(() => {
+      fireEvent.click(confirmAdd);
+    });
+  }
+  await waitFor(() => expect(signedIn(install)).toBe(true), TIMEOUT);
+}
+
 // An honest backup carries the user's ML-DSA-87-signed root creation statement,
 // so a new device with the user's recovery phrase verifies its personal root
 // offline and opens Explorer directly on the restored folders before first sign-in.
@@ -156,16 +184,7 @@ test("a new device opens directly on restored folders before sign-in using the s
   expect(known.parentId).toBe(rootId);
 
   isOffline = false;
-  const manager = await openIdentityManagerForPane(restored.pane);
-  const signIn = await within(manager).findByRole(
-    "button",
-    { name: /^(Login|Add This Device)$/ },
-    TIMEOUT,
-  );
-  await interact(() => {
-    fireEvent.click(signIn);
-  });
-  await waitFor(() => expect(signedIn(restored)).toBe(true), TIMEOUT);
+  await signInAddingDevice(restored);
   await expectOneOfEach(restored);
   await waitForLifecycleQuiet();
   expect(restored.sdk().session.documentContainerId).toBe(rootId);
@@ -175,9 +194,12 @@ test("a new device opens directly on restored folders before sign-in using the s
   ).toEqual([]);
   await unmountLifecyclePane(restored);
 
-  // What the server has, on a device that knows nothing else.
+  // What the server has, on a device that knows nothing else: it refuses to
+  // add itself silently until the user clicks "Add This Device".
   const second = await newDevice(hostConfig);
-  await waitFor(() => expect(signedIn(second.install)).toBe(true), TIMEOUT);
+  await waitForLifecycleQuiet();
+  expect(signedIn(second.install)).toBe(false);
+  await signInAddingDevice(second.install);
   await openExplorer(second.install.pane);
   await expectOneOfEach(second.install);
   await waitForLifecycleQuiet();
@@ -210,16 +232,7 @@ test("an older backup without a root proof opens on a new folder and folds on si
   }, TIMEOUT);
 
   isOffline = false;
-  const manager = await openIdentityManagerForPane(restored.pane);
-  const signIn = await within(manager).findByRole(
-    "button",
-    { name: /^(Login|Add This Device)$/ },
-    TIMEOUT,
-  );
-  await interact(() => {
-    fireEvent.click(signIn);
-  });
-  await waitFor(() => expect(signedIn(restored)).toBe(true), TIMEOUT);
+  await signInAddingDevice(restored);
   await expectOneOfEach(restored);
   await waitForLifecycleQuiet();
   const [known] = foldersIn(storage, "Contacts");

@@ -145,6 +145,7 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
         "remoteAuthWorkflow",
         &json!({
             "operation": "login",
+            "addDevice": true,
             "claimToken": CLAIM_TOKEN,
             "signingPublicKeyBase64": encode_canonical_base64(&root_pub),
             "signingSecretKeyBase64": encode_canonical_base64(&root_priv),

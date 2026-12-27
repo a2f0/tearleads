@@ -194,16 +194,20 @@ test("a button that adds this device says so, also after a failure and with a co
   }
 });
 
-test("a Login that finds no keys for the account adds nothing, and the next click does", async () => {
+test("a Login that finds no keys adds nothing, a failed add keeps the button, and the next click adds it", async () => {
   const allowed: unknown[] = [];
   const session = signedOutSession(null);
   const spies = mockSignIn(
     {
       login: async (options) => {
         allowed.push(options?.addDevice);
-        const added = options?.addDevice === true;
-        session.snapshot.signInRefusal = added ? null : "device_unknown";
-        return added;
+        if (allowed.length === 1) {
+          session.snapshot.signInRefusal = "device_unknown";
+          return false;
+        }
+        if (allowed.length === 2) return false;
+        session.snapshot.signInRefusal = null;
+        return options?.addDevice === true;
       },
     },
     session,
@@ -217,8 +221,14 @@ test("a Login that finds no keys for the account adds nothing, and the next clic
     expect(view.result.current.addDeviceLabel).toBeNull();
     await signIn();
     expect(view.result.current).toMatchObject(ADD_THIS_DEVICE);
+    // Transient failure while adding keeps "Add This Device" and shows error.
     await signIn();
-    expect(allowed).toEqual([false, true]);
+    expect(view.result.current).toMatchObject({
+      addDeviceLabel: "Add This Device",
+      error: "Authentication failed.",
+    });
+    await signIn();
+    expect(allowed).toEqual([false, true, true]);
   } finally {
     for (const spy of spies) spy.mockRestore();
   }

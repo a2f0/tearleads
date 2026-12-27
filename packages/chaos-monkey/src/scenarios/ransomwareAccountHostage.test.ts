@@ -142,7 +142,7 @@ test("a compromised seedless device cannot turn on two-factor or lock out the re
   // factor blocking her) and evicts the stolen tablet.
   const recoveryInstall = await world.openBlankDevice("alice-recovery");
   await recoveryInstall.sdk.identity.setKeyPairs(alice.keys);
-  expect(await recoveryInstall.sdk.session.login()).toBe(true);
+  expect(await recoveryInstall.addDeviceSignIn()).toBe(true);
   world.attachDevice(alice, recoveryInstall);
   expect(
     await recoveryInstall.sdk.devices.remove(stolenTabletId),
@@ -231,7 +231,7 @@ test("root recovery evicts a compromised seedless device that removed honest dev
   const recovered = await world.openBlankDevice("alice-recovered");
   await recovered.sdk.identity.setKeyPairs(alice.keys);
   expect(
-    await recovered.sdk.session.login(undefined, {
+    await recovered.addDeviceSignIn({
       code: aliceRecoveryCode,
       method: "recovery_code",
       rememberDevice: true,
