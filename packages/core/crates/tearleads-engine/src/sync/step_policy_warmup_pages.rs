@@ -34,10 +34,30 @@ use super::{SyncError, is_sha256_hex};
 /// The organization page reads no more pages of one history either.
 const MAX_POLICY_PAGES: usize = 512;
 
-/// Verified local resume context carried from [`PolicyRead`] into bundle verification.
-pub(super) struct ResumedBundleContext {
-    pub(super) resumed: Option<Box<ResumedVerifiedHistory>>,
-    pub(super) force_full_rewrite: bool,
+/// Closed local-prefix state carried from [`PolicyRead`] into bundle
+/// verification and history-index persistence.
+#[derive(Default)]
+pub(super) enum LocalPrefix {
+    /// No reusable local format-v2 prefix was found.
+    #[default]
+    Absent,
+    /// An existing damaged or legacy v1 prefix row was rejected and must be overwritten.
+    Rejected,
+    /// A cryptographically verified local prefix matching page 1's overlapping entries.
+    Valid(Box<ResumedVerifiedHistory>),
+}
+
+impl LocalPrefix {
+    pub(super) fn resumed(&self) -> Option<&ResumedVerifiedHistory> {
+        match self {
+            Self::Valid(resumed) => Some(resumed),
+            Self::Absent | Self::Rejected => None,
+        }
+    }
+
+    pub(super) const fn is_rejected(&self) -> bool {
+        matches!(self, Self::Rejected)
+    }
 }
 
 /// A policy that the server was asked for, and what came of it. None of it is
@@ -50,10 +70,8 @@ pub(super) struct PolicyRead {
     states: Vec<Value>,
     /// The current state that all pages belong to, once there is more than one.
     head: Option<String>,
-    /// Verified local prefix matching page 1's overlapping entries, if any.
-    pub(super) resumed: Option<Box<ResumedVerifiedHistory>>,
-    /// Whether an existing damaged or obsolete prefix row was rejected.
-    pub(super) replaces_rejected_prefix: bool,
+    /// Closed local-prefix state discovered on page 1.
+    pub(super) local_prefix: LocalPrefix,
     answers: usize,
     restarts: u8,
 }
@@ -76,8 +94,7 @@ impl PolicyRead {
             path,
             states: Vec::new(),
             head: None,
-            resumed: None,
-            replaces_rejected_prefix: false,
+            local_prefix: LocalPrefix::Absent,
             answers: 0,
             restarts: 0,
         }
@@ -104,7 +121,7 @@ impl PolicyRead {
         match outcome {
             ResumeHistoryOutcome::None | ResumeHistoryOutcome::Ineligible => {}
             ResumeHistoryOutcome::Rejected => {
-                self.replaces_rejected_prefix = true;
+                self.local_prefix = LocalPrefix::Rejected;
             }
             ResumeHistoryOutcome::Valid(resumed) => {
                 let mut page_entries = page
@@ -127,7 +144,7 @@ impl PolicyRead {
                 }
                 let overlap = page_entries.len().min(resumed.leaf_entries.len());
                 if overlap > 0 && resumed.wire_prefix_matches(&page_entries, overlap) {
-                    self.resumed = Some(resumed);
+                    self.local_prefix = LocalPrefix::Valid(resumed);
                 }
             }
         }
@@ -174,21 +191,25 @@ impl PolicyRead {
         }
         if self.head.is_none() {
             let max_prev = usize::try_from(version - 1).unwrap_or(usize::MAX);
-            if let Some(resumed) = &self.resumed {
-                if next < resumed.head.version {
-                    self.states = resumed
-                        .leaf_entries
-                        .iter()
-                        .take(max_prev)
-                        .map(|(_, entry)| entry.clone())
-                        .collect();
+            match &self.local_prefix {
+                LocalPrefix::Valid(resumed) => {
+                    if next < resumed.head.version {
+                        self.states = resumed
+                            .leaf_entries
+                            .iter()
+                            .take(max_prev)
+                            .map(|(_, entry)| entry.clone())
+                            .collect();
+                    }
                 }
-            } else if !self.replaces_rejected_prefix {
-                let mut stored = stored_states(storage, &self.existing_cp)?;
-                stored.truncate(max_prev);
-                if next < count(&stored) {
-                    self.states = stored;
+                LocalPrefix::Absent => {
+                    let mut stored = stored_states(storage, &self.existing_cp)?;
+                    stored.truncate(max_prev);
+                    if next < count(&stored) {
+                        self.states = stored;
+                    }
                 }
+                LocalPrefix::Rejected => {}
             }
             if count(&self.states) + 1 == version {
                 return Ok(self.whole(page));
@@ -220,7 +241,7 @@ impl PolicyRead {
         self.restarts += 1;
         self.states.clear();
         self.head = None;
-        self.resumed = None;
+        self.local_prefix = LocalPrefix::Absent;
         let path = self.path.clone();
         Ok(PolicyPage::More(self, path))
     }
@@ -305,13 +326,9 @@ impl GroupPolicyWarmupStep {
             &read.existing_cp.principal_type,
             &read.existing_cp.principal_id,
         );
-        let _ = self.resumed_contexts.insert(
-            scope,
-            ResumedBundleContext {
-                resumed: read.resumed.take(),
-                force_full_rewrite: read.replaces_rejected_prefix,
-            },
-        );
+        let _ = self
+            .resumed_contexts
+            .insert(scope, std::mem::take(&mut read.local_prefix));
     }
 
     /// Reads the current policy of each group of `outdated` (forcing a refresh
@@ -356,7 +373,7 @@ impl GroupPolicyWarmupStep {
             let force_full_rewrite = self
                 .resumed_contexts
                 .remove(&scope)
-                .is_some_and(|ctx| ctx.force_full_rewrite);
+                .is_some_and(|prefix| prefix.is_rejected());
             self.staged.histories.push(StagedPolicyHistory {
                 bundle: row,
                 force_full_rewrite,
@@ -366,12 +383,12 @@ impl GroupPolicyWarmupStep {
 }
 
 pub(super) fn resumed_in<'a>(
-    contexts: &'a tearleads_core::canonical::StringMap<ResumedBundleContext>,
+    contexts: &'a tearleads_core::canonical::StringMap<LocalPrefix>,
     principal_type: &str,
     principal_id: &str,
 ) -> Option<&'a ResumedVerifiedHistory> {
     let scope = principal_history_scope_id(principal_type, principal_id);
-    contexts.get(&scope).and_then(|ctx| ctx.resumed.as_deref())
+    contexts.get(&scope).and_then(LocalPrefix::resumed)
 }
 
 #[inline(never)]

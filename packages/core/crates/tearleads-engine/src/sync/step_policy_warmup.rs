@@ -28,7 +28,7 @@ use super::organization_admins::OrganizationDirectory;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_policy_warmup_authority::OrganizationAuthority;
 use super::step_policy_warmup_founders::FounderReads;
-use super::step_policy_warmup_pages::{PolicyRead, ResumedBundleContext, verify_group_bundle_core};
+use super::step_policy_warmup_pages::{LocalPrefix, PolicyRead, verify_group_bundle_core};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, validate_path_segment};
 
@@ -104,7 +104,7 @@ pub(super) struct GroupPolicyWarmupStep {
     /// People who were read for the folder that cites the policies, and are not stored.
     pub(super) held: HeldPeople,
     /// Verified local resume context keyed by `"{principal_type}:{principal_id}"`.
-    pub(super) resumed_contexts: StringMap<ResumedBundleContext>,
+    pub(super) resumed_contexts: StringMap<LocalPrefix>,
     pub(super) staged: StagedGroupPolicyWarmup,
     pub(super) refreshed_self_keys: bool,
     /// Group IDs whose policies must be fetched from the server even if a stored bundle exists.

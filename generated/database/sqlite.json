@@ -5388,24 +5388,11 @@
         }
       ],
       "uniqueConstraints": [],
-      "indexes": [
-        {
-          "name": "organization_policy_directories_org_version_idx",
-          "unique": false,
-          "columns": [
-            "organization_id",
-            "\"version\" DESC"
-          ],
-          "where": null,
-          "method": null,
-          "description": null
-        }
-      ],
+      "indexes": [],
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"organization_policy_directories\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"version\" INTEGER NOT NULL,\n  \"state_hash\" TEXT NOT NULL,\n  \"payload_ciphertext_hash\" TEXT NOT NULL,\n  \"ciphertext\" TEXT NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"version\", \"state_hash\")\n)",
-        "CREATE INDEX IF NOT EXISTS \"organization_policy_directories_org_version_idx\" ON \"organization_policy_directories\" (\"organization_id\", \"version\" DESC)"
+        "CREATE TABLE IF NOT EXISTS \"organization_policy_directories\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"version\" INTEGER NOT NULL,\n  \"state_hash\" TEXT NOT NULL,\n  \"payload_ciphertext_hash\" TEXT NOT NULL,\n  \"ciphertext\" TEXT NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"version\", \"state_hash\")\n)"
       ]
     },
     {

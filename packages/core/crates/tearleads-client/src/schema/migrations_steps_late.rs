@@ -128,9 +128,5 @@ pub(super) fn step_33_add_organization_policy_directories<S: StoragePort + ?Size
   "ciphertext" TEXT NOT NULL,
   PRIMARY KEY ("organization_id", "version", "state_hash")
 )"#,
-    )?;
-    exec_plain(
-        storage,
-        r#"CREATE INDEX IF NOT EXISTS "organization_policy_directories_org_version_idx" ON "organization_policy_directories" ("organization_id", "version" DESC)"#,
     )
 }

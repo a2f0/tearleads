@@ -79,7 +79,10 @@ pub(super) fn directory_in(
 
 /// The directory of the newest policy that this device has verified for the
 /// organization, if it stored that one and it is not damaged.
-pub(super) fn held_directory<S: StoragePort + ?Sized>(
+///
+/// # Errors
+/// Returns [`SyncError`] if SQLite storage cannot be read.
+pub fn held_directory<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Option<OrganizationAuthorityDescriptor>, SyncError> {

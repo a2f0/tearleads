@@ -230,9 +230,7 @@ const ORGANIZATION_POLICY_DIRECTORIES: TableDefinition = TableDefinition {
   "ciphertext" TEXT NOT NULL,
   PRIMARY KEY ("organization_id", "version", "state_hash")
 )"#,
-    indexes: &[
-        r#"CREATE INDEX IF NOT EXISTS "organization_policy_directories_org_version_idx" ON "organization_policy_directories" ("organization_id", "version" DESC)"#,
-    ],
+    indexes: &[],
     required_columns: &[],
 };
 

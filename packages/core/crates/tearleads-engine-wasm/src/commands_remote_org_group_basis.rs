@@ -10,7 +10,7 @@ use tearleads_engine::admin::group_change_reads::{
 };
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::admin::policy_history_directory::GroupRole;
+use tearleads_engine::admin::policy_history_directory::{GroupRole, held_directory};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -218,8 +218,9 @@ impl ChangeBasis {
     }
 
     /// Resets a read basis when a pre-submission refresh (such as refreshing a
-    /// stale group's policy) advanced the organization's verified checkpoint
-    /// past `state_hash`.
+    /// stale group's or Admins' policy) advanced the organization's verified
+    /// checkpoint past `state_hash`, or advanced a group checkpoint past what
+    /// the held organization directory still cites.
     pub(crate) fn reset_if_organization_moved<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -232,15 +233,30 @@ impl ChangeBasis {
         else {
             return Ok(OrgBasisCheck::Unchanged);
         };
-        let moved = match get_principal_policy_checkpoint(storage, "organization", organization_id)?
-            .map(|row| row.pin)
-        {
-            Some(PrincipalPolicyPin::Pinned {
-                state_hash: current,
-                ..
-            }) => current != *state_hash,
-            _ => false,
-        };
+        let mut moved =
+            match get_principal_policy_checkpoint(storage, "organization", organization_id)?
+                .map(|row| row.pin)
+            {
+                Some(PrincipalPolicyPin::Pinned {
+                    state_hash: current,
+                    ..
+                }) => current != *state_hash,
+                _ => false,
+            };
+        if !moved && let Ok(Some(dir)) = held_directory(storage, organization_id) {
+            for head in &dir.group_heads {
+                if let Some(PrincipalPolicyPin::Pinned {
+                    state_hash: current,
+                    ..
+                }) = get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
+                    .map(|row| row.pin)
+                    && current != head.state_hash
+                {
+                    moved = true;
+                    break;
+                }
+            }
+        }
         if !moved {
             return Ok(OrgBasisCheck::Unchanged);
         }

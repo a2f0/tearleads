@@ -59,8 +59,10 @@ pub fn write_organization_policy_directories<S: StoragePort + ?Sized>(
 /// Reads cached organization directory rows for `organization_id` within
 /// `[min_version, max_version]`, ordered by ascending `version`, `state_hash`.
 ///
-/// Callers must re-verify each row's `ciphertext` digest against the verified
-/// `principal_history_entries` state's `payloadCiphertextHash` before trusting it.
+/// Consumed by the zero-HTTP warm `PolicyHistoryPageReadStep` reader (follow-up
+/// PR 4 for #3424). Callers must re-verify each row's `ciphertext` digest
+/// against the verified `principal_history_entries` state's
+/// `payloadCiphertextHash` before trusting it.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -103,6 +105,9 @@ pub fn read_organization_policy_directories_range<S: StoragePort + ?Sized>(
 
 /// Returns the highest cached organization policy version in
 /// `organization_policy_directories` for `organization_id`, or `None`.
+///
+/// Consumed by background policy warming and delta directory reads (follow-up
+/// PRs 3–4 for #3424).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].

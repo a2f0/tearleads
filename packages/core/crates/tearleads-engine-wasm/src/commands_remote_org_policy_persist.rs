@@ -209,18 +209,22 @@ fn persist_single_committed_policy<S: StoragePort + ?Sized>(
         "currentPayload": &payload_val,
         "currentMemberEnvelopes": &fields.member_envelopes,
     };
-    persist_verified_policy_history_index(
-        storage,
-        &PersistPolicyHistoryIndexInput {
-            organization_id,
-            principal_type: kind,
-            principal_id: pid,
-            entries: &all_entries,
-            current_bundle: Some(&current_bundle),
-            current_payload_ciphertext: Some(fields.ciphertext),
-            force_full_rewrite: false,
-        },
-    )?;
+    // Isolate derived history-index writes in a nested savepoint so an optional
+    // index error cannot roll back the acknowledged bundle/checkpoint commit.
+    let _ = run_in_commit_savepoint(storage, |index_tx| {
+        persist_verified_policy_history_index(
+            index_tx,
+            &PersistPolicyHistoryIndexInput {
+                organization_id,
+                principal_type: kind,
+                principal_id: pid,
+                entries: &all_entries,
+                current_bundle: Some(&current_bundle),
+                current_payload_ciphertext: Some(fields.ciphertext),
+                force_full_rewrite: false,
+            },
+        )
+    });
     Ok(Some((bundle.principal_id, bundle.state_hash)))
 }
 
