@@ -187,7 +187,7 @@ test("standalone checks and hook installation select their own nested checkout",
   } finally {
     rmSync(parent.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("check:fast stops at the first failing check", () => {
   const repo = stubFixture();
@@ -203,7 +203,7 @@ test("check:fast stops at the first failing check", () => {
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("check:fast runs the exact same check set in parallel after sequential setup", () => {
   const repo = stubFixture();

@@ -43,7 +43,7 @@ fast_checks_cleanup() {
   fast_checks_tmp=""
 }
 
-fast_checks_init_pool() {
+fast_checks_validate_jobs() {
   fast_checks_jobs=${CI_FAST_CHECKS_JOBS:-1}
   case "$fast_checks_jobs" in
     '' | *[!0-9]* | 0*)
@@ -51,6 +51,9 @@ fast_checks_init_pool() {
       return 1
       ;;
   esac
+}
+
+fast_checks_init_pool() {
   fast_checks_active=""
   fast_checks_seq=0
   fast_checks_failed=0
@@ -138,10 +141,11 @@ fast_checks_run() {
   fast_checks_done="$fast_checks_tmp/$fast_checks_id.done"
   (
     trap - EXIT
+    fast_checks_child=""
+    trap '[ -n "$fast_checks_child" ] && kill -TERM "$fast_checks_child" 2>/dev/null || :; [ -n "$fast_checks_child" ] && wait "$fast_checks_child" 2>/dev/null || :; exit 143' HUP INT TERM
     fast_checks_t0=$(step_timings_now)
     "$@" >"$fast_checks_log" 2>&1 &
     fast_checks_child=$!
-    trap 'kill -TERM "$fast_checks_child" 2>/dev/null || :; wait "$fast_checks_child" 2>/dev/null || :; exit 143' HUP INT TERM
     if wait "$fast_checks_child"; then
       fast_checks_rc=0
     else
@@ -165,7 +169,7 @@ fast_checks_finish_pool() {
 }
 
 run_fast_checks() {
-  fast_checks_init_pool
+  fast_checks_validate_jobs
 
   # Phase 1: generators and builds that write ignored workspace outputs read by
   # downstream static checks (devkit config, bundled icons, client-sdk dist in
@@ -177,6 +181,7 @@ run_fast_checks() {
 
   # Phase 2: read-only static checks and temp-dir fixtures, ordered longest
   # first so slow checks never start near the end of a parallel run.
+  fast_checks_init_pool
   fast_checks_run static-analysis bun run test:static-analysis
   fast_checks_run architecture bun run lint:architecture
   fast_checks_run formal-maps bun run lint:formal-maps
