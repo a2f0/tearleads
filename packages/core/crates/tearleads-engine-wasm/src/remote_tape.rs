@@ -38,7 +38,7 @@ pub(crate) use crate::remote_tape_codec::{
 pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};
 
 /// Hard upper bound on HTTP round-trips for a single tape-driven remote workflow.
-pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = 64;
+pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = tearleads_engine::sync::MAX_WORKFLOW_HTTP_STEPS;
 
 /// One recorded HTTP exchange bound to the canonical SHA-256 digest of its
 /// originating request. Response body bytes are zeroized automatically on drop

@@ -39,6 +39,8 @@ pub(super) struct ReciteDescendantsStep {
     batches: VecDeque<OrgReciteBatch>,
     in_flight: Option<InFlightRecite>,
     recited_ids: StringSet,
+    total_attempted: usize,
+    max_total_attempts: usize,
 }
 
 impl ReciteDescendantsStep {
@@ -46,7 +48,11 @@ impl ReciteDescendantsStep {
         storage: &mut S,
         changes: Vec<(String, String)>,
         skip_subtree: Option<&str>,
+        max_total_attempts: usize,
     ) -> Result<Option<Self>, SyncError> {
+        if max_total_attempts == 0 {
+            return Ok(None);
+        }
         let mut by_org: StringMap<Vec<String>> = StringMap::new();
         for (org_id, cid) in changes {
             if let Some(list) = by_org.get_or_insert_default(&org_id)
@@ -79,6 +85,8 @@ impl ReciteDescendantsStep {
             batches,
             in_flight: None,
             recited_ids: StringSet::new(),
+            total_attempted: 0,
+            max_total_attempts,
         }))
     }
 
@@ -90,7 +98,9 @@ impl ReciteDescendantsStep {
         if let Some(in_flight) = self.in_flight.take() {
             self.handle_response(deps, in_flight, incoming.take())?;
         }
-        while let Some(batch) = self.batches.front_mut() {
+        while self.total_attempted < self.max_total_attempts
+            && let Some(batch) = self.batches.front_mut()
+        {
             if batch.attempted >= MAX_RECITES_PER_PASS {
                 let _ = self.batches.pop_front();
                 continue;
@@ -104,6 +114,7 @@ impl ReciteDescendantsStep {
             match Self::prepare_request(deps, &org_id, &cid, &path_ids) {
                 Ok(Some((plan, req))) => {
                     batch.attempted += 1;
+                    self.total_attempted += 1;
                     self.in_flight = Some(InFlightRecite {
                         organization_id: org_id,
                         first_ancestor_id,

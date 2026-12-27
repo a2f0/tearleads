@@ -20,9 +20,16 @@ const ASK_FOR_MS: u64 = 2_000;
 /// How many requests one write asks with.
 const MAX_QUESTIONS: usize = 16;
 
+/// Hard upper bound on HTTP round-trips for a single tape-driven workflow.
+pub const MAX_WORKFLOW_HTTP_STEPS: usize = 64;
+
 /// How many requests a change of the page may send for keys that can wait. It may send 64 in
 /// all. A move needs six of the others, and as many again if the server has it start over.
 const MAX_REQUESTS_FOR_KEYS: usize = 50;
+
+/// Steps reserved for the caller's main mutation (and a retry) after pre-mutation repair.
+pub(in crate::sync) const RESERVED_WORKFLOW_STEPS_AFTER_REPAIR: usize =
+    MAX_WORKFLOW_HTTP_STEPS - MAX_REQUESTS_FOR_KEYS;
 
 /// How many requests a new key takes for its folder and for each one below it on the path:
 /// these are outdated by it, and are read, given a key, and read again.
@@ -284,6 +291,27 @@ impl SpentOnKeys {
     pub(in crate::sync) const fn after_request(self) -> Self {
         Self {
             requests: self.requests + 1,
+            ..self
+        }
+    }
+
+    /// How many best-effort descendant recitations a repair may still send
+    /// within [`MAX_REQUESTS_FOR_KEYS`], preserving headroom for the caller's
+    /// main mutation inside the 64-step workflow cap.
+    pub(in crate::sync) const fn left_for_recites(self) -> usize {
+        MAX_REQUESTS_FOR_KEYS.saturating_sub(self.requests)
+    }
+
+    /// Ensures the tracked request count is at least `requests` (e.g. when a
+    /// tape-driven workflow already issued requests before starting a repair).
+    #[must_use]
+    pub(in crate::sync) const fn with_at_least_requests(self, requests: usize) -> Self {
+        Self {
+            requests: if requests > self.requests {
+                requests
+            } else {
+                self.requests
+            },
             ..self
         }
     }

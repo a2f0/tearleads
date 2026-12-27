@@ -241,6 +241,14 @@ pub trait HttpPort {
     fn answered_at_ms(&self) -> Option<u64> {
         None
     }
+
+    /// How many more HTTP requests this tape-driven port may issue before
+    /// reaching its hard workflow step limit (`None` when unbounded).
+    /// Implementations replaying a tape must compute this from the current
+    /// replay cursor so repeated passes observe identical budgets.
+    fn remaining_step_budget(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Lifecycle state of a realtime WebSocket connection.

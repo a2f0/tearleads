@@ -18,7 +18,7 @@ use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
 pub(crate) use super::workflows_context::fetch_single_container_projection;
 use super::workflows_move_recite::rotation_changed_ids;
-use super::workflows_recite_pinned::recite_and_refresh_repaired;
+use super::workflows_recite_pinned::finish_repaired_ancestors;
 
 /// Returns `true` when the leaf container in `projection` carries at least one
 /// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts`).
@@ -296,7 +296,7 @@ fn repair_projection_ancestors<S, H, K, C, R>(
     mut projection: Value,
     purpose: RepairPurpose,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(Value, Vec<String>), SyncError>
 where
     S: StoragePort + ?Sized,
@@ -308,42 +308,70 @@ where
     let mut repaired_set = StringSet::new();
     let mut repaired_order = Vec::new();
     let mut changed_ids = Vec::new();
-    let mut completed = false;
-
-    for _ in 0..MAX_CONTAINER_PATH_LENGTH {
-        let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
-        let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
-            completed = true;
-            break;
-        };
-        if purpose == RepairPurpose::Rekey && stale_level_id == container_id {
-            completed = true;
-            break;
-        }
-        if !repaired_set.insert(stale_level_id.clone()) {
-            return Err(SyncError::Protocol(format!(
-                "ancestor KEK repair failed to advance stale container {stale_level_id}"
-            )));
-        }
-        let inaccessible_policy = if purpose == RepairPurpose::Share
-            && stale.newer_group_keys.is_empty()
-            && stale_level_id != container_id
-            && carries_direct_grant(&projection)
-        {
-            InaccessiblePolicy::ServerDecides
-        } else {
-            InaccessiblePolicy::Refuse
-        };
-        let stale_projection = if stale_level_id == container_id {
-            projection.clone()
-        } else {
-            match fetch_single_container_projection(storage, client, held, &stale_level_id, ctx) {
-                Ok(p) => p,
-                Err(err) if is_fetch_inaccessible_error(&err) => match inaccessible_policy {
-                    InaccessiblePolicy::ServerDecides => {
-                        completed = true;
-                        break;
-                    }
+    let loop_res: Result<Value, SyncError> = (|| {
+        for _ in 0..MAX_CONTAINER_PATH_LENGTH {
+            let stale = StaleLevels::of(storage, &projection, ctx.group_policies)?;
+            let Some(stale_level_id) = stale.container_ids.into_iter().next() else {
+                return Ok(projection);
+            };
+            if purpose == RepairPurpose::Rekey && stale_level_id == container_id {
+                return Ok(projection);
+            }
+            if !repaired_set.insert(stale_level_id.clone()) {
+                return Err(SyncError::Protocol(format!(
+                    "ancestor KEK repair failed to advance stale container {stale_level_id}"
+                )));
+            }
+            let inaccessible_policy = if purpose == RepairPurpose::Share
+                && stale.newer_group_keys.is_empty()
+                && stale_level_id != container_id
+                && carries_direct_grant(&projection)
+            {
+                InaccessiblePolicy::ServerDecides
+            } else {
+                InaccessiblePolicy::Refuse
+            };
+            let stale_projection = if stale_level_id == container_id {
+                projection.clone()
+            } else {
+                match fetch_single_container_projection(storage, client, held, &stale_level_id, ctx)
+                {
+                    Ok(p) => p,
+                    Err(err) if is_fetch_inaccessible_error(&err) => match inaccessible_policy {
+                        InaccessiblePolicy::ServerDecides => return Ok(projection),
+                        InaccessiblePolicy::Refuse => {
+                            return Err(SyncError::ContainerKekRepairInaccessible {
+                                container_id: stale_level_id,
+                            });
+                        }
+                    },
+                    Err(err) => return Err(err),
+                }
+            };
+            match rekey_container(
+                storage,
+                client,
+                crypto,
+                rng,
+                held,
+                &stale_projection,
+                None,
+                ctx,
+                known_keks,
+            ) {
+                Ok(rotated) => {
+                    repaired_order.push(stale_level_id);
+                    extend_unique(&mut changed_ids, rotation_changed_ids(&rotated.ack));
+                    projection = fetch_single_container_projection(
+                        storage,
+                        client,
+                        held,
+                        container_id,
+                        ctx,
+                    )?;
+                }
+                Err(err) if is_rekey_inaccessible_error(&err) => match inaccessible_policy {
+                    InaccessiblePolicy::ServerDecides => return Ok(projection),
                     InaccessiblePolicy::Refuse => {
                         return Err(SyncError::ContainerKekRepairInaccessible {
                             container_id: stale_level_id,
@@ -352,57 +380,23 @@ where
                 },
                 Err(err) => return Err(err),
             }
-        };
-
-        let rekey_res = rekey_container(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            &stale_projection,
-            None,
-            ctx,
-            known_keks,
-        );
-        match rekey_res {
-            Ok(rotated) => {
-                repaired_order.push(stale_level_id);
-                extend_unique(&mut changed_ids, rotation_changed_ids(&rotated.ack));
-                projection =
-                    fetch_single_container_projection(storage, client, held, container_id, ctx)?;
-            }
-            Err(err) if is_rekey_inaccessible_error(&err) => match inaccessible_policy {
-                InaccessiblePolicy::ServerDecides => {
-                    completed = true;
-                    break;
-                }
-                InaccessiblePolicy::Refuse => {
-                    return Err(SyncError::ContainerKekRepairInaccessible {
-                        container_id: stale_level_id,
-                    });
-                }
-            },
-            Err(err) => return Err(err),
         }
-    }
-    if !completed {
-        return Err(SyncError::Protocol(format!(
+        Err(SyncError::Protocol(format!(
             "ancestor KEK repair exceeded MAX_CONTAINER_PATH_LENGTH ({MAX_CONTAINER_PATH_LENGTH})"
-        )));
-    }
-    projection = recite_and_refresh_repaired(
+        )))
+    })();
+    finish_repaired_ancestors(
         storage,
         client,
         rng,
         held,
         container_id,
-        projection,
+        loop_res,
+        repaired_order,
         &changed_ids,
         purpose.skip_subtree(container_id),
         ctx,
-    )?;
-    Ok((projection, repaired_order))
+    )
 }
 
 fn extend_unique(dst: &mut Vec<String>, ids: Vec<String>) {
@@ -432,7 +426,7 @@ pub fn repair_document_ancestors_standalone<S, H, K, C, R>(
     doc_projection: &Value,
     explicit_container_ids: Option<&[String]>,
     ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<String>, SyncError>
 where
     S: StoragePort + ?Sized,

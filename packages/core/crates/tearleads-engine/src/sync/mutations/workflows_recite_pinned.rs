@@ -12,6 +12,7 @@ use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
+use super::super::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
 use super::super::projections_citations::complete_served_access_manifest_bundle;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::super::step_projection_checkpoints::record_keying_security_incident;
@@ -219,10 +220,12 @@ where
         organization_id,
         ancestor_ids,
         None,
+        0,
         ctx,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn recite_held_pinned_descendants_excluding<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -230,6 +233,7 @@ fn recite_held_pinned_descendants_excluding<S, H, K, R>(
     organization_id: &str,
     ancestor_ids: &[String],
     skip_subtree: Option<&str>,
+    reserve_steps: usize,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<Vec<String>, SyncError>
 where
@@ -248,6 +252,12 @@ where
     let mut attempted = 0_usize;
     for (cid, path_ids) in candidates {
         if attempted >= MAX_RECITES_PER_PASS {
+            break;
+        }
+        if client
+            .remaining_step_budget()
+            .is_some_and(|rem| rem <= reserve_steps)
+        {
             break;
         }
         let Some(synth) =
@@ -302,18 +312,20 @@ where
         organization_id,
         changed,
         None,
+        0,
         ctx,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(in crate::sync) fn recite_pinned_descendants_best_effort_excluding<S, H, K, R>(
+fn recite_pinned_descendants_best_effort_excluding<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     organization_id: &str,
     changed: &[String],
     skip_subtree: Option<&str>,
+    reserve_steps: usize,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<Vec<String>, SyncError>
 where
@@ -334,6 +346,7 @@ where
             organization_id,
             changed,
             skip_subtree,
+            reserve_steps,
             ctx,
         )
         .map_err(|err| {
@@ -359,6 +372,20 @@ where
         }
         (recited, _) => Ok(recited?),
     }
+}
+
+/// Returns `true` when any container on `projection`'s verified path matches `pred`.
+pub(in crate::sync) fn projection_path_intersects(
+    projection: &Value,
+    mut pred: impl FnMut(&str) -> bool,
+) -> bool {
+    projection
+        .get("path")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|bundle| bundle.pointer("/state/containerId").and_then(Value::as_str))
+        .any(&mut pred)
 }
 
 pub(super) fn recite_moved_descendants<S, H, K, C, R>(
@@ -400,37 +427,63 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn recite_and_refresh_repaired<S, H, K, R>(
+pub(super) fn finish_repaired_ancestors<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
     container_id: &str,
-    projection: Value,
+    loop_res: Result<Value, SyncError>,
+    repaired_order: Vec<String>,
     changed_ids: &[String],
     skip_subtree: Option<&str>,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SyncError>
+) -> Result<(Value, Vec<String>), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if changed_ids.is_empty() {
-        return Ok(projection);
+    match loop_res {
+        Ok(projection) => {
+            if changed_ids.is_empty() {
+                return Ok((projection, repaired_order));
+            }
+            // Reserve headroom for the caller's main mutation + retry plus 1 optional refetch.
+            let recited = recite_pinned_descendants_best_effort_excluding(
+                storage,
+                client,
+                rng,
+                &ctx.author.organization_id,
+                changed_ids,
+                skip_subtree,
+                RESERVED_WORKFLOW_STEPS_AFTER_REPAIR + 1,
+                ctx,
+            )?;
+            let refreshed = if projection_path_intersects(&projection, |cid| {
+                recited.iter().any(|r| r == cid)
+            }) {
+                fetch_single_container_projection(storage, client, held, container_id, ctx)?
+            } else {
+                projection
+            };
+            Ok((refreshed, repaired_order))
+        }
+        Err(err) => {
+            if !changed_ids.is_empty() && !err.is_step_http_yield() && !err.is_temporary() {
+                let _ = recite_pinned_descendants_best_effort_excluding(
+                    storage,
+                    client,
+                    rng,
+                    &ctx.author.organization_id,
+                    changed_ids,
+                    None,
+                    0,
+                    ctx,
+                )?;
+            }
+            Err(err)
+        }
     }
-    let recited = recite_pinned_descendants_best_effort_excluding(
-        storage,
-        client,
-        rng,
-        &ctx.author.organization_id,
-        changed_ids,
-        skip_subtree,
-        ctx,
-    )?;
-    if recited.iter().any(|cid| cid == container_id) {
-        return fetch_single_container_projection(storage, client, held, container_id, ctx);
-    }
-    Ok(projection)
 }

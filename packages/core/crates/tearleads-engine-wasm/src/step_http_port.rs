@@ -4,7 +4,9 @@
 use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_engine::sync::{STEP_HTTP_YIELD_MARKER, SyncError};
 
-use crate::remote_tape::{RecordedHttpStep, http_request_digest, is_mutating_http_request};
+use crate::remote_tape::{
+    MAX_REMOTE_WORKFLOW_STEPS, RecordedHttpStep, http_request_digest, is_mutating_http_request,
+};
 
 /// Explicit phase state machine for [`StepHttpPort::Tape`].
 #[derive(Debug)]
@@ -175,6 +177,17 @@ impl HttpPort for StepHttpPort {
         let last = completed.get(cursor.checked_sub(1)?)?;
         Some(last.answered_at_ms)
     }
+
+    fn remaining_step_budget(&self) -> Option<usize> {
+        match self {
+            Self::Tape {
+                phase: TapePhase::Replaying { cursor },
+                ..
+            } => Some(MAX_REMOTE_WORKFLOW_STEPS.saturating_sub(*cursor)),
+            Self::Tape { .. } => Some(0),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -244,5 +257,34 @@ mod tests {
         assert_eq!(port.send(&first).unwrap().status, 201);
         assert!(port.send(&request(HttpMethod::Post, "/other")).is_err());
         assert_eq!(port.into_answers().1, None);
+    }
+
+    /// Replay budget follows the current cursor rather than total recorded answers
+    /// so every replay pass makes the same stop/continue decision at each step.
+    #[test]
+    fn remaining_step_budget_follows_replay_cursor_not_completed_len() {
+        let [a, b, c] = ["/a", "/b", "/c"].map(|url| request(HttpMethod::Get, url));
+        let mut short = StepHttpPort::tape(vec![answer(&a, 200)]);
+        let mut longer = StepHttpPort::tape(vec![answer(&a, 200), answer(&b, 200)]);
+        assert_eq!(
+            short.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS)
+        );
+        assert_eq!(
+            longer.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS)
+        );
+        let _ = short.send(&a).unwrap();
+        let _ = longer.send(&a).unwrap();
+        assert_eq!(
+            short.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS - 1)
+        );
+        assert_eq!(
+            longer.remaining_step_budget(),
+            Some(MAX_REMOTE_WORKFLOW_STEPS - 1)
+        );
+        assert!(short.send(&c).is_err());
+        assert_eq!(short.remaining_step_budget(), Some(0));
     }
 }

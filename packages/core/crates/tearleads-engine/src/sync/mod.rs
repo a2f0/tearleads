@@ -256,6 +256,8 @@ mod realtime_hints;
 mod realtime_interest;
 pub mod recipient_checkpoints;
 #[cfg(test)]
+mod recite_test_fixtures;
+#[cfg(test)]
 mod recite_wiring_tests;
 #[cfg(test)]
 mod refused_extras_tests;
@@ -440,6 +442,7 @@ mod wave8b_security_tests;
 pub mod ws_codec;
 
 pub use self::error::{OwnDeviceFault, STEP_HTTP_YIELD_MARKER, SyncError};
+pub use self::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 mod primitives;
 /// Refused folder moves: what wakes them, and what makes them out of date.
 pub mod refused_moves;

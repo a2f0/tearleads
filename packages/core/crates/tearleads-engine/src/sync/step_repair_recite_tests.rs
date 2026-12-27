@@ -10,128 +10,364 @@
 
 use std::cell::RefCell;
 
+use serde_json::{Value, json};
+use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync_container_stale_projection_helpers::NOW;
-use crate::sync_container_test_helpers::{DynamicMockHttp, SplitMixRng, authed_mock_client};
-use crate::test_support::FixedClock;
+use crate::sync_container_query_helpers::encode_container_query_response;
+use crate::sync_container_stale_projection_helpers::{NOW, folder_in};
+use crate::sync_container_test_helpers::{
+    DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
+};
+use crate::sync_transport_tests::json_resp;
+use crate::test_support::{FixedClock, TestRng};
 
+use super::SyncError;
+use super::mutations::{
+    MAX_RECITES_PER_PASS, derive_container_manifest_from_state, rebase_container_writer_projection,
+};
 use super::people_with_newer_keys::SpentOnKeys;
 use super::projections_wire::HeldProjectionCitations;
-use super::recite_wiring_tests::{StaleTreeFixture, handle_tree_http};
+use super::recite_test_fixtures::{
+    StaleTreeFixture, assert_denied_leaf_recited_sib, handle_deny_leaf_tree_http, handle_tree_http,
+    leaf_bundle, recite_ack_for, seed_pinned_projection,
+};
 use super::step_http::run_step_machine_blocking;
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
-use super::step_repair_stale_tests::lane_of;
+use super::step_repair_recite::ReciteDescendantsStep;
 
-fn run_step_repair(skip_leaf_subtree: bool, forge_sib_recite: bool) {
-    let mut fx = StaleTreeFixture::new();
-    let mut exec = lane_of(&fx.world.alice);
-    exec.register_user_target(fx.world.alice.target.clone());
-    exec.prime_verified_container_projection("ctr-sib".to_owned(), fx.sib.clone());
-
-    let state = RefCell::new((
-        fx.mid_stale.clone(),
-        fx.leaf_stale.clone(),
-        fx.sib.clone(),
-        fx.sub.clone(),
-        Vec::new(),
-    ));
-    let mut http = DynamicMockHttp::new(|req| handle_tree_http(&state, forge_sib_recite, req));
+fn run_step_with_http<H: HttpPort>(
+    fx: &mut StaleTreeFixture,
+    exec: &mut super::executor::DefaultSyncLaneExecutor,
+    http: &mut H,
+    step: &mut RepairDocumentAncestorsStep,
+) -> Result<Value, SyncError> {
     let clock = FixedClock(5_000);
-    let mut client = authed_mock_client(&mut http, &clock);
+    let mut client = authed_mock_client(http, &clock);
     let (mut rng, mut held, mut warmed) = (
         SplitMixRng(0x57EF),
         HeldProjectionCitations::default(),
         StringSet::new(),
     );
-    let mut step = if skip_leaf_subtree {
-        RepairDocumentAncestorsStep::of_unread_folder("ctr-leaf".to_owned())
-            .skip_recite_subtree("ctr-leaf".to_owned())
-    } else {
-        RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone())
-    };
-    let spent_before = RefCell::new(None::<SpentOnKeys>);
-    let spent_after = RefCell::new(None::<SpentOnKeys>);
-    let _ = run_step_machine_blocking(
-        &mut exec,
+    run_step_machine_blocking(
+        exec,
         &mut fx.world.db,
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
         &mut held,
         NOW,
-        |deps, incoming| {
-            let was = matches!(step.phase, RepairPhase::ReciteDescendants(_));
-            let progress = step.step(deps, incoming, &mut warmed)?;
-            let now = matches!(step.phase, RepairPhase::ReciteDescendants(_));
-            if !was && now {
-                *spent_before.borrow_mut() = Some(step.spent);
-            }
-            if now {
-                *spent_after.borrow_mut() = Some(step.spent);
-            }
-            Ok(progress)
-        },
+        |deps, incoming| step.step(deps, incoming, &mut warmed),
     )
-    .unwrap();
+}
 
-    let log = state.into_inner().4;
-    if skip_leaf_subtree {
-        assert_eq!(log, ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]);
-    } else if forge_sib_recite {
-        assert_eq!(log, ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]);
-        let cp = get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sib")
-            .unwrap()
-            .unwrap();
-        assert_eq!(cp.epoch, 1, "forged recite must not advance checkpoint");
-        let incidents = list_security_incidents(&mut fx.world.db, 10).unwrap();
-        assert!(
-            incidents
-                .iter()
-                .any(|i| i.operation == "container.recite" && i.code == "hash_mismatch"),
-            "expected container.recite hash_mismatch incident: {incidents:?}"
+#[test]
+fn step_repair_recites_pinned_descendants_and_charges_spent_budget() {
+    for skip_leaf_subtree in [false, true] {
+        let mut fx = StaleTreeFixture::new();
+        let mut exec = fx.alice_lane();
+        exec.prime_verified_container_projection("ctr-sib".to_owned(), fx.sib.clone());
+        let state = fx.state_cell();
+        let mut http = DynamicMockHttp::new(|req| handle_tree_http(&state, false, req));
+        let mut step = if skip_leaf_subtree {
+            RepairDocumentAncestorsStep::of_unread_folder("ctr-leaf".to_owned())
+                .skip_recite_subtree("ctr-leaf".to_owned())
+        } else {
+            RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone())
+        };
+        let spent_before_recite = RefCell::new(None::<SpentOnKeys>);
+        let clock = FixedClock(5_000);
+        let mut client = authed_mock_client(&mut http, &clock);
+        let (mut rng, mut held, mut warmed) = (
+            SplitMixRng(0x57EF),
+            HeldProjectionCitations::default(),
+            StringSet::new(),
         );
-    } else {
-        assert_eq!(
-            log,
-            [
+        let _ = run_step_machine_blocking(
+            &mut exec,
+            &mut fx.world.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+            NOW,
+            |deps, incoming| {
+                if spent_before_recite.borrow().is_none()
+                    && matches!(step.phase, RepairPhase::ReciteDescendants(_))
+                {
+                    *spent_before_recite.borrow_mut() = Some(step.spent);
+                }
+                step.step(deps, incoming, &mut warmed)
+            },
+        )
+        .unwrap();
+
+        let log = state.into_inner().4;
+        if skip_leaf_subtree {
+            assert_eq!(log, ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]);
+        } else {
+            assert_eq!(
+                log,
+                [
+                    "rekey:ctr-child",
+                    "rekey:ctr-leaf",
+                    "recite:ctr-sib",
+                    "recite:ctr-sub",
+                ]
+            );
+            let sibling_cp =
+                get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sib")
+                    .unwrap()
+                    .unwrap();
+            let child_cp =
+                get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sub")
+                    .unwrap()
+                    .unwrap();
+            assert_eq!((sibling_cp.epoch, child_cp.epoch), (2, 2));
+            assert!(
+                exec.cached_verified_container_projection("ctr-sib")
+                    .is_none()
+            );
+            // Recite requests must charge SpentOnKeys (1 request already counted before
+            // entering the second ReciteDescendants step, plus 1 more -> 2 total).
+            let before_left = spent_before_recite.into_inner().unwrap().left_for_recites();
+            assert_eq!(step.spent.left_for_recites(), before_left - 1);
+        }
+    }
+
+    // Starting near MAX_REQUESTS_FOR_KEYS (50) caps recites so headroom remains for caller.
+    let mut fx = StaleTreeFixture::new();
+    let mut exec = fx.alice_lane();
+    let state = fx.state_cell();
+    let mut http = DynamicMockHttp::new(|req| handle_tree_http(&state, false, req));
+    let mut step =
+        RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone());
+    // Repair itself takes 5 requests (fetch mid, rekey mid, refetch leaf, rekey leaf, refetch leaf).
+    step.spent = SpentOnKeys::default().with_at_least_requests(44);
+    let _ = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap();
+    assert_eq!(
+        state.into_inner().4,
+        ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]
+    );
+    assert_eq!(step.spent.left_for_recites(), 0);
+}
+
+#[test]
+fn step_repair_isolates_forged_recite_ack_and_records_incident() {
+    let mut fx = StaleTreeFixture::new();
+    let mut exec = fx.alice_lane();
+    let state = fx.state_cell();
+    let mut http = DynamicMockHttp::new(|req| handle_tree_http(&state, true, req));
+    let mut step =
+        RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone());
+    let _ = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap();
+    assert_eq!(
+        state.into_inner().4,
+        ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]
+    );
+    let cp = get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sib")
+        .unwrap()
+        .unwrap();
+    assert_eq!(cp.epoch, 1, "forged recite must not advance checkpoint");
+    let incidents = list_security_incidents(&mut fx.world.db, 10).unwrap();
+    assert!(
+        incidents
+            .iter()
+            .any(|i| i.operation == "container.recite" && i.code == "hash_mismatch"),
+        "expected container.recite hash_mismatch incident: {incidents:?}"
+    );
+}
+
+enum ReciteFault {
+    Status(u16, &'static str),
+    Network,
+}
+
+struct FaultHttp<F: FnMut(&HttpRequest) -> Result<HttpResponse, PortError>> {
+    handler: F,
+}
+
+impl<F: FnMut(&HttpRequest) -> Result<HttpResponse, PortError>> HttpPort for FaultHttp<F> {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        (self.handler)(request)
+    }
+}
+
+#[test]
+fn step_repair_recite_handles_403_continue_and_transient_drop_batch() {
+    for (fault, expect_sub) in [
+        (ReciteFault::Status(403, "forbidden"), true),
+        (ReciteFault::Status(401, "unauthorized"), false),
+        (ReciteFault::Status(500, "internal"), false),
+        (ReciteFault::Network, false),
+    ] {
+        let mut fx = StaleTreeFixture::new();
+        let mut exec = fx.alice_lane();
+        let state = fx.state_cell();
+        let mut http = FaultHttp {
+            handler: |req: &HttpRequest| {
+                if req.url.ends_with("/containers/ctr-sib/recite") {
+                    state.borrow_mut().4.push("fault:ctr-sib".to_owned());
+                    return match fault {
+                        ReciteFault::Status(code, name) => Ok(status_resp(
+                            code,
+                            &json!({ "error": "refused", "code": name }),
+                        )),
+                        ReciteFault::Network => Err(PortError::Network("offline".to_owned())),
+                    };
+                }
+                Ok(handle_tree_http(&state, false, req))
+            },
+        };
+        let mut step =
+            RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone());
+        let _ = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap();
+        let expected: Vec<&str> = if expect_sub {
+            vec![
                 "rekey:ctr-child",
                 "rekey:ctr-leaf",
-                "recite:ctr-sib",
+                "fault:ctr-sib",
                 "recite:ctr-sub",
             ]
-        );
-        let sibling_cp =
-            get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sib")
-                .unwrap()
-                .unwrap();
-        let child_cp =
-            get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sub")
-                .unwrap()
-                .unwrap();
-        assert_eq!((sibling_cp.epoch, child_cp.epoch), (2, 2));
+        } else {
+            vec!["rekey:ctr-child", "rekey:ctr-leaf", "fault:ctr-sib"]
+        };
+        assert_eq!(state.into_inner().4, expected);
         assert!(
-            exec.cached_verified_container_projection("ctr-sib")
-                .is_none()
-        );
-        assert_eq!(
-            spent_before.into_inner().unwrap().left_for_people(1),
-            spent_after.into_inner().unwrap().left_for_people(1),
-            "recite requests must not consume SpentOnKeys budget"
+            list_security_incidents(&mut fx.world.db, 10)
+                .unwrap()
+                .is_empty(),
+            "HTTP/network recite refusals must not record security incidents"
         );
     }
 }
 
 #[test]
-fn step_repair_recites_pinned_descendants_without_charging_spent_budget() {
-    run_step_repair(false, false);
-    run_step_repair(true, false);
+fn step_repair_recite_respects_eight_attempt_cap() {
+    let mut fx = StaleTreeFixture::new();
+    let mut extra_leaves = std::collections::BTreeMap::new();
+    for i in 0..10_u8 {
+        let cid = format!("ctr-s{i:02}");
+        let orig = folder_in(
+            &mut TestRng(100 + i),
+            &fx.world.child_current,
+            &cid,
+            &fx.world.alice,
+        );
+        let rebased = rebase_container_writer_projection(&orig, &fx.mid_stale).unwrap();
+        seed_pinned_projection(&mut fx.world.db, "org-1", &rebased);
+        let _ = extra_leaves.insert(cid, leaf_bundle(&rebased).clone());
+    }
+    let mut exec = fx.alice_lane();
+    let state = fx.state_cell();
+    let recite_count = RefCell::new(0_usize);
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+        if let Some(rest) = req.url.split("/containers/").nth(1)
+            && let Some(cid) = rest.strip_suffix("/recite")
+            && let Some(prev) = extra_leaves.get(cid)
+        {
+            *recite_count.borrow_mut() += 1;
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            return json_resp(200, &recite_ack_for(&body, prev, NOW, false));
+        }
+        if req.url.ends_with("/recite") {
+            *recite_count.borrow_mut() += 1;
+        }
+        handle_tree_http(&state, false, req)
+    });
+    let mut step =
+        RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone());
+    let _ = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap();
+    assert_eq!(recite_count.into_inner(), MAX_RECITES_PER_PASS);
 }
 
 #[test]
-fn step_repair_isolates_forged_recite_ack_and_records_incident() {
-    run_step_repair(false, true);
+fn step_repair_recites_committed_ancestor_when_deeper_level_is_inaccessible() {
+    let mut fx = StaleTreeFixture::new();
+    let mut exec = fx.alice_lane();
+    let state = fx.state_cell();
+    let mut http = DynamicMockHttp::new(|req| handle_deny_leaf_tree_http(&state, req));
+    let mut step =
+        RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone());
+    let err = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap_err();
+    assert_denied_leaf_recited_sib(&err, state);
+    let cp = get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sib")
+        .unwrap()
+        .unwrap();
+    assert_eq!(cp.epoch, 2);
+}
+
+#[test]
+fn step_repair_refetches_folder_result_when_path_node_was_recited() {
+    let mut fx = StaleTreeFixture::new();
+    let mut exec = fx.alice_lane();
+    // Skip `ctr-sib` itself and recite `ctr-child` (a middle ancestor on `ctr-sib`'s
+    // path) so the test proves any recited path node—not just the leaf—triggers refetch.
+    let child_leaf = leaf_bundle(&fx.mid_stale).clone();
+    let expected_child_epoch = child_leaf["state"]["epoch"].as_u64().unwrap() + 1;
+    let leaf_b = leaf_bundle(&fx.leaf_stale).clone();
+    let sub_b = leaf_bundle(&fx.sub).clone();
+    let refreshed_sib = RefCell::new(fx.sib.clone());
+    let fetched_leaf = RefCell::new(false);
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        if req.url.ends_with("/containers/ctr-child/recite") {
+            let ack = recite_ack_for(&body, &child_leaf, NOW, false);
+            let mut next_state = child_leaf["state"].clone();
+            next_state["epoch"] = json!(expected_child_epoch);
+            next_state["previousManifestHash"] = child_leaf["manifestHash"].clone();
+            next_state["eventHash"] = ack["eventHash"].clone();
+            let derived = derive_container_manifest_from_state(&next_state).unwrap();
+            let recited_child = json!({
+                "event": { "body": body["body"], "event": body["event"], "eventHash": ack["eventHash"] },
+                "manifest": derived.manifest,
+                "manifestHash": derived.manifest_hash,
+                "state": derived.state,
+            });
+            let mut sib = refreshed_sib.borrow_mut();
+            let prev = sib["path"][1].clone();
+            sib["path"][1] = recited_child;
+            sib["containerKeks"][1]["accessManifestHash"] = json!(derived.manifest_hash);
+            sib["containerKeks"][1]["containerManifestHistory"]
+                .as_array_mut()
+                .unwrap()
+                .push(prev);
+            return json_resp(200, &ack);
+        }
+        if req.url.ends_with("/containers/ctr-leaf/recite") {
+            return json_resp(200, &recite_ack_for(&body, &leaf_b, NOW, false));
+        }
+        if req.url.ends_with("/containers/ctr-sub/recite") {
+            return json_resp(200, &recite_ack_for(&body, &sub_b, NOW, false));
+        }
+        if req.url.ends_with("/containers/writer-projections/query") {
+            assert_eq!(body["containerIds"], json!(["ctr-sib"]));
+            *fetched_leaf.borrow_mut() = true;
+            return encode_container_query_response(&[&refreshed_sib.borrow()]);
+        }
+        panic!("unexpected request {}", req.url);
+    });
+    let recite = ReciteDescendantsStep::start(
+        &mut fx.world.db,
+        vec![("org-1".to_owned(), "ctr-other".to_owned())],
+        Some("ctr-sib"),
+        MAX_RECITES_PER_PASS,
+    )
+    .unwrap()
+    .expect("expected pinned descendants below ctr-other");
+    let mut step = RepairDocumentAncestorsStep::of_folder("ctr-sib".to_owned(), fx.sib.clone());
+    step.result = Some(fx.sib.clone());
+    step.phase = RepairPhase::ReciteDescendants(Box::new(recite));
+    let out = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap();
+    assert!(
+        fetched_leaf.into_inner(),
+        "must refetch folder result when a middle path node was recited"
+    );
+    assert_eq!(
+        out["path"][1]["state"]["epoch"],
+        json!(expected_child_epoch)
+    );
 }

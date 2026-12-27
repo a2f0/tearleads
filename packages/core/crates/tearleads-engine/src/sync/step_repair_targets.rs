@@ -30,6 +30,12 @@ pub(super) enum RepairStepError {
 }
 
 impl RepairStepError {
+    pub(super) const fn as_sync_error(&self) -> &SyncError {
+        match self {
+            Self::PossibleWriteRefusal(err) | Self::Other(err) => err,
+        }
+    }
+
     pub(super) fn into_sync_error(self) -> SyncError {
         match self {
             Self::PossibleWriteRefusal(err) | Self::Other(err) => err,

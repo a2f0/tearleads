@@ -168,6 +168,9 @@ pub(super) struct RepairDocumentAncestorsStep {
     /// Optional subtree root excluded from best-effort descendant recitation
     /// when the caller is about to mutate and recite that container itself.
     pub(super) skip_recite_subtree: Option<String>,
+    /// Repair error deferred until already-committed ancestor rekeys finish
+    /// their best-effort descendant recitation pass.
+    pub(super) pending_error: Option<RepairStepError>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
@@ -240,6 +243,7 @@ impl RepairDocumentAncestorsStep {
             repaired_containers: Vec::new(),
             repaired_changes: Vec::new(),
             skip_recite_subtree: None,
+            pending_error: None,
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
             tried: StringSet::new(),
@@ -280,9 +284,7 @@ impl RepairDocumentAncestorsStep {
             self.rollback.settle();
         }
         self.rollback.pause(deps.exec.trust_commit_epoch());
-        if matches!(progress, Ok(SyncStepProgress::NeedHttp(_)))
-            && !matches!(self.phase, RepairPhase::ReciteDescendants(_))
-        {
+        if matches!(progress, Ok(SyncStepProgress::NeedHttp(_))) {
             self.spent = self.spent.after_request();
         }
         progress
@@ -301,7 +303,20 @@ impl RepairDocumentAncestorsStep {
             match self.run(phase, deps, incoming.take(), warmed_users) {
                 Ok(Some(progress)) => return Ok(progress),
                 Ok(None) => {}
-                Err(failure) => self.go_on_after(deps, &on_failure, failure)?,
+                Err(failure) => match self.go_on_after(deps, &on_failure, failure) {
+                    Ok(()) => {}
+                    Err(err) => {
+                        if !self.repaired_changes.is_empty()
+                            && !err.as_sync_error().is_temporary()
+                            && let Ok(Some(recite)) = self.start_recite(deps, true)
+                        {
+                            self.pending_error = Some(err);
+                            self.phase = RepairPhase::ReciteDescendants(Box::new(recite));
+                            continue;
+                        }
+                        return Err(err);
+                    }
+                },
             }
         }
     }
@@ -405,21 +420,28 @@ impl RepairDocumentAncestorsStep {
         })
     }
 
+    fn start_recite<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        on_error: bool,
+    ) -> Result<Option<ReciteDescendantsStep>, SyncError> {
+        let changes = std::mem::take(&mut self.repaired_changes);
+        let skip = (!on_error)
+            .then_some(self.skip_recite_subtree.as_deref())
+            .flatten();
+        ReciteDescendantsStep::start(deps.storage, changes, skip, self.spent.left_for_recites())
+    }
+
     fn enter_next_target<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
         let Some((cid, needed_by)) = self.targets.pop_front() else {
-            if !self.repaired_changes.is_empty() {
-                let changes = std::mem::take(&mut self.repaired_changes);
-                if let Some(recite) = ReciteDescendantsStep::start(
-                    deps.storage,
-                    changes,
-                    self.skip_recite_subtree.as_deref(),
-                )? {
-                    self.phase = RepairPhase::ReciteDescendants(Box::new(recite));
-                    return Ok(None);
-                }
+            if !self.repaired_changes.is_empty()
+                && let Some(recite) = self.start_recite(deps, false)?
+            {
+                self.phase = RepairPhase::ReciteDescendants(Box::new(recite));
+                return Ok(None);
             }
             if let Some(document_id) = &self.document_id
                 && !self.document_is_current(deps)?

@@ -9,6 +9,7 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use super::SyncError;
 use super::mutations::wire_types::classify_container_mutation_http_error;
+use super::mutations::workflows_move_recite::projection_path_intersects;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
@@ -72,12 +73,13 @@ impl RepairDocumentAncestorsStep {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(recited_ids) => {
+                    if let Some(err) = self.pending_error.take() {
+                        return Err(err);
+                    }
                     if self.document_id.is_none()
-                        && let Some(cid) = self
-                            .result
-                            .as_ref()
-                            .and_then(|proj| proj.get("containerId").and_then(Value::as_str))
-                        && recited_ids.contains(cid)
+                        && let Some(proj) = self.result.as_ref()
+                        && projection_path_intersects(proj, |cid| recited_ids.contains(cid))
+                        && let Some(cid) = proj.get("containerId").and_then(Value::as_str)
                     {
                         self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
                             FetchVerifiedProjectionStep::container(cid.to_owned()),

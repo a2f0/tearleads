@@ -181,6 +181,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         self.http.answered_at_ms().unwrap_or_else(|| self.now_ms())
     }
 
+    /// Remaining HTTP step budget reported by a tape-driven [`HttpPort`].
+    pub(in crate::sync) fn remaining_step_budget(&self) -> Option<usize> {
+        self.http.remaining_step_budget()
+    }
+
     /// Sends a JSON `GET` request to `path_and_query` (e.g. `"/auth/device-states/..."`).
     ///
     /// # Errors

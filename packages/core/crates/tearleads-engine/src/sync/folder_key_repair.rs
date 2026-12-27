@@ -8,6 +8,7 @@ use tearleads_core::canonical::StringSet;
 use super::super::SyncError;
 use super::super::document_stale_heal_support::req_field;
 use super::super::mutations::stale_levels::StaleLevels;
+use super::super::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 use super::super::step_http::run_step_machine_blocking;
 use super::super::step_recipient_refresh::MutationPorts;
 use super::super::step_repair::RepairDocumentAncestorsStep;
@@ -76,6 +77,10 @@ where
     ) -> Result<Value, SyncError> {
         let mut warmed_users = StringSet::new();
         step.spent = self.client.spent_on_keys;
+        if let Some(remaining) = self.client.remaining_step_budget() {
+            let tape_used = MAX_WORKFLOW_HTTP_STEPS.saturating_sub(remaining);
+            step.spent = step.spent.with_at_least_requests(tape_used);
+        }
         let repaired = run_step_machine_blocking(
             self.exec,
             self.storage,

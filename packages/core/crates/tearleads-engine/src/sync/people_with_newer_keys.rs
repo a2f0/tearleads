@@ -32,7 +32,11 @@ use super::realtime::AnnouncedOrganization;
 
 #[path = "asked_people.rs"]
 mod asked_people;
-pub(super) use asked_people::{AskedPeople, AskedPeopleEvent, Outcome, Question, SpentOnKeys};
+pub use asked_people::MAX_WORKFLOW_HTTP_STEPS;
+pub(super) use asked_people::{
+    AskedPeople, AskedPeopleEvent, Outcome, Question, RESERVED_WORKFLOW_STEPS_AFTER_REPAIR,
+    SpentOnKeys,
+};
 
 /// The people of a folder who have a newer key than it is wrapped for, and that key's
 /// epoch.

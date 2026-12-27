@@ -163,7 +163,7 @@ checkpoint. Such a row holds the bytes a projection would serve. The engine does
 not cite from the table: it reads a stored container bundle only to re-cite the
 descendants of a folder whose access changed, when the bundle is the one the
 device has pinned
-([`load_pinned_container_bundle`](../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)).
+([`load_pinned_container_bundle`](../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs)).
 When a projection that used held citations fails verification, the engine drops
 those citations, so the next read fetches the bytes from the server and its
 verification decides; a held citation never refuses a device permanently. KEK

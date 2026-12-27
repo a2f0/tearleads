@@ -29,7 +29,7 @@ use super::mutations::{ContainerMutationContext, recite_held_pinned_descendants}
 use super::projections_citations::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
 };
-use super::recite_wiring_tests::recite_ack_for;
+use super::recite_test_fixtures::recite_ack_for;
 use super::step_machine_attach_security_tests::SEC_ENV;
 use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
 
