@@ -1,19 +1,88 @@
 import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import {
+  blobStages,
   organizationBilling,
+  organizationBillingSeatAssignments,
   organizationBillingStripeSeats,
+  users,
 } from "@tearleads/api-shared/schema";
 import type { TestUser } from "@tearleads/test-utils";
-import type { AccountDeletionStatusResponse } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
+import {
+  ACCOUNT_DELETE_ERROR_CODES,
+  type AccountDeletionStatusResponse,
+} from "@tearleads/validators/response";
+import { and, eq, isNull } from "drizzle-orm";
+import {
+  destroyUserSession,
+  listUserSessions,
+  requireAuth,
+} from "../../../src/middleware/session";
 import { routeApp } from "../../../src/routeApp";
+import { createAccountDeletionRoute } from "../../../src/routes/auth/accountDeletion";
+import type { AccountDeletionServiceDeps } from "../../../src/services/auth/accountDeletion";
+import { getDefaultApiServiceRuntime } from "../../../src/services/runtime";
+import { storageKeyForBlobStage } from "../../../src/workflows/blobs/storageKeys";
 import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../api/submitCreateOrganization";
 
 export const ACCOUNT_DELETE_TEST_CLIENT_IP = "203.0.113.77";
+
+export const STRIPE_TEST_ENV = {
+  STRIPE_SECRET_KEY: "sk_test",
+  STRIPE_SYNC_SOLO_PRICE_ID: "price_sync",
+  STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
+  STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
+};
+
+export function createStripeAccountDeletionRoute(
+  deps: AccountDeletionServiceDeps,
+) {
+  return createAccountDeletionRoute({
+    deps,
+    requireAuth,
+    runtime: getDefaultApiServiceRuntime(),
+    sessions: { destroyUserSession, listUserSessions },
+  });
+}
+
+export async function readUserDeletedAt(userId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ deletedAt: users.deletedAt })
+    .from(users)
+    .where(eq(users.id, userId));
+  return row?.deletedAt ?? null;
+}
+
+export async function expectStripeOutageFailsClosed(input: {
+  readonly token: string | undefined;
+  readonly userId: string;
+}): Promise<void> {
+  const failingApp = createStripeAccountDeletionRoute({
+    stripe: {
+      env: STRIPE_TEST_ENV,
+      fetchImpl: (async () =>
+        new Response("stripe outage", {
+          status: 500,
+        })) as unknown as typeof fetch,
+    },
+  });
+  const failedRes = await submitDeleteAccount(input.token, {}, failingApp);
+  expect(failedRes.status).toBe(502);
+  expect(await failedRes.json()).toMatchObject({
+    code: ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
+  });
+  expect(await readUserDeletedAt(input.userId)).toBeNull();
+  expect(
+    (
+      await routeApp.request("/auth/sessions", {
+        headers: { Authorization: `Bearer ${input.token}` },
+      })
+    ).status,
+  ).toBe(200);
+}
 
 export async function createSharedOrganizationForAccountDeletion(
   owner: TestUser,
@@ -62,6 +131,52 @@ export function submitDeleteAccount(
       method: "DELETE",
     }),
   );
+}
+
+export async function seedMultipartBlobStage(input: {
+  readonly byteLength?: number;
+  readonly organizationId: string;
+  readonly ownerUserId: string;
+  readonly sha256?: string;
+}): Promise<{
+  readonly stageId: string;
+  readonly storageKey: string;
+  readonly uploadId: string;
+}> {
+  const stageId = crypto.randomUUID();
+  const storageKey = storageKeyForBlobStage(input.organizationId, stageId);
+  const { blobObjectStore } = getDefaultApiServiceRuntime();
+  const { uploadId } = await blobObjectStore.createMultipartUpload({
+    key: storageKey,
+  });
+  await db.insert(blobStages).values({
+    byteLength: input.byteLength ?? 1024,
+    expiresAt: new Date(Date.now() + 3600_000),
+    id: stageId,
+    organizationId: input.organizationId,
+    ownerUserId: input.ownerUserId,
+    sha256: input.sha256 ?? "b".repeat(64),
+    storageKey,
+    uploadId,
+  });
+  return { stageId, storageKey, uploadId };
+}
+
+export async function countOpenBillingSeats(
+  organizationId: string,
+  userId: string,
+): Promise<number> {
+  const rows = await db
+    .select({ id: organizationBillingSeatAssignments.id })
+    .from(organizationBillingSeatAssignments)
+    .where(
+      and(
+        eq(organizationBillingSeatAssignments.organizationId, organizationId),
+        eq(organizationBillingSeatAssignments.userId, userId),
+        isNull(organizationBillingSeatAssignments.releasedAt),
+      ),
+    );
+  return rows.length;
 }
 
 export async function seedStripePersonalBilling(input: {

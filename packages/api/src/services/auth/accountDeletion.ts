@@ -4,10 +4,7 @@ import {
   type AccountDeletionStatusResponse,
   type DeleteAccountResponse,
 } from "@tearleads/validators/response";
-import {
-  isStripeCheckoutConfigured,
-  type StripeApiDeps,
-} from "../../billing/stripeApi";
+import type { StripeApiDeps } from "../../billing/stripeApi";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
 import { commitAccountDeletionWorkflow } from "../../workflows/auth/accountDeletion/commitDeletion";
@@ -19,8 +16,10 @@ import { AccountDeletionError } from "../../workflows/auth/accountDeletion/types
 import { checkSecondFactorCode } from "../../workflows/auth/twoFactor/codeCheck";
 import { loadTwoFactorRecord } from "../../workflows/auth/twoFactor/store";
 import { runOrganizationPurgeMaintenance } from "../billing/organizationPurge";
-import { cancelStripeSubscription } from "../billing/stripeCheckout";
+import type { cancelStripeSubscription } from "../billing/stripeCheckout";
+import { cleanupExpiredBlobStages } from "../blobs/multipartStage";
 import type { ApiServiceRuntime } from "../runtime";
+import { cancelPersonalStripeBeforeTombstone } from "./accountDeletionStripe";
 
 export { AccountDeletionError } from "../../workflows/auth/accountDeletion/types";
 
@@ -109,39 +108,39 @@ async function requireAccountDeletionSecondFactor(
   }
 }
 
-async function cancelPersonalStripeBeforeTombstone(input: {
-  readonly deps: AccountDeletionServiceDeps;
-  readonly organizationId: string;
+async function cleanupRemainingUserBlobStages(input: {
+  readonly now: Date;
   readonly runtime: ApiServiceRuntime;
   readonly userId: string;
-}): Promise<boolean> {
-  const stripe = input.deps.stripe ?? {};
-  const cancel = input.deps.cancelStripeSubscription;
-  if (!cancel && !isStripeCheckoutConfigured(stripe)) {
-    throw new AccountDeletionError(
-      "Stripe cancellation is unavailable; refusing to delete account while billing may remain active",
-      502,
-      ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
-    );
-  }
+}): Promise<void> {
   try {
-    const cancelled = await (cancel ?? cancelStripeSubscription)(
-      input.runtime,
-      input.organizationId,
-      input.userId,
-      { stripe },
-    );
-    return cancelled !== null;
+    while (true) {
+      const stages = await cleanupExpiredBlobStages(input.runtime, {
+        now: input.now,
+        ownerUserId: input.userId,
+      });
+      if (stages.failedStages > 0) {
+        const failure = new AggregateError(
+          stages.failures,
+          "User staged blob cleanup failed after account deletion",
+        );
+        console.error(
+          "Remaining user blob stage cleanup failed after account deletion:",
+          failure,
+        );
+        reportBackgroundFailure(failure);
+        return;
+      }
+      if (stages.scannedStages === 0) {
+        return;
+      }
+    }
   } catch (error) {
     console.error(
-      "Failed to cancel Stripe subscription before account deletion:",
+      "Remaining user blob stage cleanup failed after account deletion:",
       error,
     );
-    throw new AccountDeletionError(
-      "Failed to cancel Stripe subscription before deleting account",
-      502,
-      ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
-    );
+    reportBackgroundFailure(error);
   }
 }
 
@@ -232,15 +231,16 @@ export async function deleteAccount(
     now,
   );
 
-  const stripeSubscriptionCancelled = preflight.status.personalBilling
-    .canCancelDirectly
-    ? await cancelPersonalStripeBeforeTombstone({
-        deps,
-        organizationId: preflight.status.defaultOrganizationId,
-        runtime,
-        userId: caller.userId,
-      })
-    : false;
+  const stripeCleanup = await cancelPersonalStripeBeforeTombstone({
+    canCancelDirectly: preflight.status.personalBilling.canCancelDirectly,
+    deps,
+    hasPendingStripeCheckout: preflight.hasPendingStripeCheckout,
+    hasStripeSeatBinding: preflight.hasStripeSeatBinding,
+    now,
+    organizationId: preflight.status.defaultOrganizationId,
+    runtime,
+    userId: caller.userId,
+  });
 
   const committed = await commitAccountDeletionWorkflow(runtime.db, {
     acknowledgeActiveNativeSubscription:
@@ -248,6 +248,7 @@ export async function deleteAccount(
     now,
     sourceIpAddress: caller.sourceIpAddress,
     stripe: deps.stripe,
+    stripeCheckedBeforeCommit: stripeCleanup.checked,
     userId: caller.userId,
   });
   const personalOrganizationPurged = await attemptImmediatePersonalPurge({
@@ -257,6 +258,11 @@ export async function deleteAccount(
     organizationId: committed.personalOrganizationId,
     runtime,
   });
+  await cleanupRemainingUserBlobStages({
+    now,
+    runtime,
+    userId: caller.userId,
+  });
   await sweepAllUserSessions(sessions, caller.userId);
 
   return {
@@ -265,6 +271,6 @@ export async function deleteAccount(
     disabledSharedOrganizationIds: [...committed.disabledSharedOrganizationIds],
     personalOrganizationId: committed.personalOrganizationId,
     personalOrganizationPurged,
-    stripeSubscriptionCancelled,
+    stripeSubscriptionCancelled: stripeCleanup.cancelled,
   };
 }

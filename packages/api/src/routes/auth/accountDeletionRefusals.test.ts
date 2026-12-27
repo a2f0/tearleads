@@ -13,6 +13,10 @@ import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import {
   createSharedOrganizationForAccountDeletion,
+  createStripeAccountDeletionRoute,
+  expectStripeOutageFailsClosed,
+  readUserDeletedAt,
+  STRIPE_TEST_ENV,
   seedStripePersonalBilling,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
@@ -24,32 +28,14 @@ import {
   authenticatorCode,
   enableTwoFactorForTest,
 } from "../../../test/helpers/twoFactor";
-import {
-  destroyUserSession,
-  isLiveUserSession,
-  listUserSessions,
-  requireAuth,
-} from "../../middleware/session";
-import { routeApp } from "../../routeApp";
-import {
-  type AccountDeletionServiceDeps,
-  deleteAccount,
-} from "../../services/auth/accountDeletion";
+import { isLiveUserSession, listUserSessions } from "../../middleware/session";
+import { deleteAccount } from "../../services/auth/accountDeletion";
 import { createChallenge } from "../../services/auth/createChallenge";
 import {
   VerifyChallengeError,
   verifyChallenge,
 } from "../../services/auth/verifyChallenge";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { createAccountDeletionRoute } from "./accountDeletion";
-
-async function userDeletedAt(userId: string): Promise<Date | null> {
-  const [row] = await db
-    .select({ deletedAt: users.deletedAt })
-    .from(users)
-    .where(eq(users.id, userId));
-  return row?.deletedAt ?? null;
-}
 
 test("refuses root operator deletion with 409 account_delete_root_forbidden", async () => {
   const rootUser = createTestUser();
@@ -61,7 +47,7 @@ test("refuses root operator deletion with 409 account_delete_root_forbidden", as
   expect(await response.json()).toMatchObject({
     code: ACCOUNT_DELETE_ERROR_CODES.rootForbidden,
   });
-  expect(await userDeletedAt(rootUser.userId)).toBeNull();
+  expect(await readUserDeletedAt(rootUser.userId)).toBeNull();
 });
 
 test("refuses sole admin of shared organization with other members or active billing", async () => {
@@ -107,7 +93,7 @@ test("refuses sole admin of shared organization with other members or active bil
   expect(body.organizationIds).toEqual(
     [sharedOrgWithMember, sharedOrgWithBilling].sort(),
   );
-  expect(await userDeletedAt(admin.userId)).toBeNull();
+  expect(await readUserDeletedAt(admin.userId)).toBeNull();
 });
 
 test("enforces 2FA without remembered-device bypass, locks on repeated misses, and accepts TOTP or recovery code", async () => {
@@ -121,7 +107,7 @@ test("enforces 2FA without remembered-device bypass, locks on repeated misses, a
   expect(await missing.json()).toMatchObject({
     code: ACCOUNT_DELETE_ERROR_CODES.twoFactorRequired,
   });
-  expect(await userDeletedAt(totpUser.userId)).toBeNull();
+  expect(await readUserDeletedAt(totpUser.userId)).toBeNull();
 
   // Wrong code -> 401 two_factor_invalid (and locks on 5th attempt).
   const validCode = authenticatorCode(secret, 1);
@@ -142,7 +128,7 @@ test("enforces 2FA without remembered-device bypass, locks on repeated misses, a
   expect(await locked.json()).toMatchObject({
     code: ACCOUNT_DELETE_ERROR_CODES.twoFactorLocked,
   });
-  expect(await userDeletedAt(totpUser.userId)).toBeNull();
+  expect(await readUserDeletedAt(totpUser.userId)).toBeNull();
 
   // Separate user succeeds with a valid TOTP code.
   const okTotpUser = createTestUser();
@@ -156,7 +142,7 @@ test("enforces 2FA without remembered-device bypass, locks on repeated misses, a
     },
   });
   expect(okRes.status).toBe(200);
-  expect(await userDeletedAt(okTotpUser.userId)).not.toBeNull();
+  expect(await readUserDeletedAt(okTotpUser.userId)).not.toBeNull();
 
   // Separate user succeeds with a recovery code.
   const recoveryUser = createTestUser();
@@ -172,7 +158,7 @@ test("enforces 2FA without remembered-device bypass, locks on repeated misses, a
     },
   });
   expect(recRes.status).toBe(200);
-  expect(await userDeletedAt(recoveryUser.userId)).not.toBeNull();
+  expect(await readUserDeletedAt(recoveryUser.userId)).not.toBeNull();
 });
 
 test("cancels Stripe subscription before tombstoning and fails closed with 502 if Stripe fails", async () => {
@@ -187,50 +173,18 @@ test("cancels Stripe subscription before tombstoning and fails closed with 502 i
     },
   );
 
-  const stripeEnv = {
-    STRIPE_SECRET_KEY: "sk_test",
-    STRIPE_SYNC_SOLO_PRICE_ID: "price_sync",
-    STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
-    STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
-  };
-  const routeWithStripe = (deps: AccountDeletionServiceDeps) =>
-    createAccountDeletionRoute({
-      deps,
-      requireAuth,
-      runtime: getDefaultApiServiceRuntime(),
-      sessions: { destroyUserSession, listUserSessions },
-    });
-
   // Stripe 500 -> fails closed with 502 and leaves account completely intact.
-  const failingApp = routeWithStripe({
-    stripe: {
-      env: stripeEnv,
-      fetchImpl: (async () =>
-        new Response("stripe outage", {
-          status: 500,
-        })) as unknown as typeof fetch,
-    },
+  await expectStripeOutageFailsClosed({
+    token: user.token,
+    userId: user.userId,
   });
-  const failedRes = await submitDeleteAccount(user.token, {}, failingApp);
-  expect(failedRes.status).toBe(502);
-  expect(await failedRes.json()).toMatchObject({
-    code: ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
-  });
-  expect(await userDeletedAt(user.userId)).toBeNull();
-  expect(
-    (
-      await routeApp.request("/auth/sessions", {
-        headers: { Authorization: `Bearer ${user.token}` },
-      })
-    ).status,
-  ).toBe(200);
 
   // Stripe succeeds -> cancels subscription BEFORE tombstoning and deletes account.
   const cancelledSubIds: string[] = [];
   let deletedAtDuringCancel: Date | null | undefined;
-  const succeedingApp = routeWithStripe({
+  const succeedingApp = createStripeAccountDeletionRoute({
     stripe: {
-      env: stripeEnv,
+      env: STRIPE_TEST_ENV,
       fetchImpl: (async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.includes("/subscriptions/search")) {
@@ -248,7 +202,7 @@ test("cancels Stripe subscription before tombstoning and fails closed with 502 i
             }),
           );
         }
-        deletedAtDuringCancel = await userDeletedAt(user.userId);
+        deletedAtDuringCancel = await readUserDeletedAt(user.userId);
         cancelledSubIds.push(url);
         return new Response(
           JSON.stringify({
@@ -267,7 +221,7 @@ test("cancels Stripe subscription before tombstoning and fails closed with 502 i
   });
   expect(deletedAtDuringCancel).toBeNull();
   expect(cancelledSubIds).toHaveLength(1);
-  expect(await userDeletedAt(user.userId)).not.toBeNull();
+  expect(await readUserDeletedAt(user.userId)).not.toBeNull();
 });
 
 test("requires acknowledgement for active native store subscription without hard-blocking", async () => {
@@ -290,7 +244,7 @@ test("requires acknowledgement for active native store subscription without hard
   expect(await refused.json()).toMatchObject({
     code: ACCOUNT_DELETE_ERROR_CODES.nativeSubscriptionAcknowledgementRequired,
   });
-  expect(await userDeletedAt(user.userId)).toBeNull();
+  expect(await readUserDeletedAt(user.userId)).toBeNull();
 
   const accepted = await submitDeleteAccount(user.token, {
     acknowledgeActiveNativeSubscription: true,
@@ -301,7 +255,7 @@ test("requires acknowledgement for active native store subscription without hard
     personalOrganizationPurged: true,
     stripeSubscriptionCancelled: false,
   });
-  expect(await userDeletedAt(user.userId)).not.toBeNull();
+  expect(await readUserDeletedAt(user.userId)).not.toBeNull();
 });
 
 test("surviving websocket liveness check and raced login both refuse a deleted account", async () => {

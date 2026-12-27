@@ -19,6 +19,8 @@ export class AccountDeletionError extends Error {
 
 export interface AccountDeletionPreflightState {
   readonly deletedAt: Date | null;
+  readonly hasPendingStripeCheckout: boolean;
+  readonly hasStripeSeatBinding: boolean;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
   readonly status: AccountDeletionStatusResponse;
 }

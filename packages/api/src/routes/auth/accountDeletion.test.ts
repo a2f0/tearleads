@@ -5,10 +5,6 @@ import {
   containerSyncTombstones,
   documentManifestObservations,
   organizationBilling,
-  organizationBillingSeatAssignments,
-  organizationBillingSeatEvents,
-  organizationReadModelHeads,
-  organizationRosterEntries,
   purgedObjectReservations,
   rootAuditEvents,
   userDeviceStates,
@@ -35,14 +31,14 @@ import invariant from "invariant";
 import { requestChallenge, submitVerify } from "../../../test/helpers/api";
 import {
   ACCOUNT_DELETE_TEST_CLIENT_IP,
-  createSharedOrganizationForAccountDeletion,
+  seedMultipartBlobStage,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { routeApp } from "../../routeApp";
+import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { loadStoredAccessEventSigner } from "../../workflows/signerPublicKey";
 
 async function signInWithRootKey(user: TestUser): Promise<Response> {
@@ -102,15 +98,18 @@ test("account deletion tombstones user, scrubs private state, preserves signing 
     manifestHash: "a".repeat(64),
     userId: user.userId,
   });
-  await db.insert(blobStages).values({
-    byteLength: 1024,
-    expiresAt: new Date(Date.now() + 3600_000),
-    organizationId: personalOrgId,
-    ownerUserId: user.userId,
-    sha256: "b".repeat(64),
-    storageKey: `stages/${crypto.randomUUID()}`,
-    uploadId: `upload-${crypto.randomUUID()}`,
-  });
+  const { blobObjectStore } = getDefaultApiServiceRuntime();
+  const { storageKey: personalStageKey, uploadId: personalUploadId } =
+    await seedMultipartBlobStage({
+      organizationId: personalOrgId,
+      ownerUserId: user.userId,
+    });
+  expect(
+    await blobObjectStore.listParts({
+      key: personalStageKey,
+      uploadId: personalUploadId,
+    }),
+  ).toEqual([]);
 
   // Produce a historical access event signed by the user's device key before deletion.
   const deviceFingerprint = await toFingerprint(
@@ -197,6 +196,14 @@ test("account deletion tombstones user, scrubs private state, preserves signing 
       .from(blobStages)
       .where(eq(blobStages.ownerUserId, user.userId)),
   ).toHaveLength(0);
+  // Multipart upload must be aborted in object storage (not merely SQL-deleted).
+  await expect(
+    blobObjectStore.listParts({
+      key: personalStageKey,
+      uploadId: personalUploadId,
+    }),
+  ).rejects.toThrow();
+  expect(await blobObjectStore.getObjectStream(personalStageKey)).toBeNull();
 
   // 3. user_device_states private key envelopes/keyring are scrubbed, while
   // user_devices.signingPublicKey remains intact for historical verification!
@@ -297,99 +304,4 @@ test("account deletion tombstones user, scrubs private state, preserves signing 
     expect(suspensionRes.status).toBe(409);
     expect(await suspensionRes.json()).toEqual({ error: "Account deleted" });
   }
-});
-
-test("non-blocking shared org member deletion disables roster, advances directory cursor, and releases open seat", async () => {
-  const admin = createTestUser();
-  await registerAndAuthenticateWithOrganization(admin);
-  const member = createTestUser();
-  await registerAndAuthenticateWithOrganization(member);
-  const sharedOrgId = await createSharedOrganizationForAccountDeletion(admin, {
-    activateBilling: true,
-  });
-  await addMemberGroupUser({
-    actor: admin,
-    memberUserId: member.userId,
-    organizationId: sharedOrgId,
-  });
-
-  // Give the shared org an open seat assignment for the member.
-  const now = new Date();
-  await db
-    .update(organizationBilling)
-    .set({ seatCount: 5, status: "active" })
-    .where(eq(organizationBilling.organizationId, sharedOrgId));
-  await db
-    .insert(organizationBillingSeatAssignments)
-    .values({
-      assignedAt: now,
-      assignmentSourceId: "test-seat",
-      assignmentSourceType: "billing_transition",
-      organizationId: sharedOrgId,
-      userId: member.userId,
-    })
-    .onConflictDoNothing();
-
-  const [headBefore] = await db
-    .select({ directoryCursor: organizationReadModelHeads.directoryCursor })
-    .from(organizationReadModelHeads)
-    .where(eq(organizationReadModelHeads.organizationId, sharedOrgId));
-  invariant(headBefore, "expected read model head");
-
-  const deleteRes = await submitDeleteAccount(member.token, {});
-  expect(deleteRes.status).toBe(200);
-  const deleted = (await deleteRes.json()) as DeleteAccountResponse;
-  expect(deleted.disabledSharedOrganizationIds).toEqual([sharedOrgId]);
-
-  const [roster] = await db
-    .select()
-    .from(organizationRosterEntries)
-    .where(
-      and(
-        eq(organizationRosterEntries.organizationId, sharedOrgId),
-        eq(organizationRosterEntries.userId, member.userId),
-      ),
-    );
-  expect(roster?.status).toBe("disabled");
-  expect(roster?.disabledAt).not.toBeNull();
-  expect(roster?.disabledByUserId).toBe(member.userId);
-
-  const [headAfter] = await db
-    .select({ directoryCursor: organizationReadModelHeads.directoryCursor })
-    .from(organizationReadModelHeads)
-    .where(eq(organizationReadModelHeads.organizationId, sharedOrgId));
-  invariant(headAfter, "expected read model head after");
-  expect(headAfter.directoryCursor).toBeGreaterThan(headBefore.directoryCursor);
-
-  const [seat] = await db
-    .select()
-    .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(organizationBillingSeatAssignments.organizationId, sharedOrgId),
-        eq(organizationBillingSeatAssignments.userId, member.userId),
-      ),
-    );
-  expect(seat?.releasedAt).not.toBeNull();
-  expect(seat?.releaseSourceId).toBe(`account-delete:${member.userId}`);
-
-  const seatEvents = await db
-    .select()
-    .from(organizationBillingSeatEvents)
-    .where(
-      and(
-        eq(organizationBillingSeatEvents.organizationId, sharedOrgId),
-        eq(organizationBillingSeatEvents.userId, member.userId),
-        eq(organizationBillingSeatEvents.eventType, "seat_released"),
-      ),
-    );
-  expect(seatEvents).toHaveLength(1);
-  expect(seatEvents[0]).toMatchObject({
-    activeSeatCount: 1,
-    eventType: "seat_released",
-    licensedSeatCount: 5,
-    quantityDelta: 0,
-    sourceId: `account-delete:${member.userId}`,
-    sourceType: "billing_transition",
-  });
 });

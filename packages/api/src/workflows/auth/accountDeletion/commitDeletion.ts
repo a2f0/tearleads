@@ -189,7 +189,12 @@ async function scrubUserRecordsAndSchedulePersonalPurge(input: {
   await tx
     .delete(documentManifestObservations)
     .where(eq(documentManifestObservations.userId, userId));
-  await tx.delete(blobStages).where(eq(blobStages.ownerUserId, userId));
+  // Mark staged multipart uploads expired rather than hard-deleting their rows
+  // so object-storage cleanup can abort the uploads and delete their keys.
+  await tx
+    .update(blobStages)
+    .set({ expiresAt: now })
+    .where(eq(blobStages.ownerUserId, userId));
 
   // Keep signed user_device_states and user_devices.signingPublicKey intact so
   // historical shared-organization signature verification continues to work,
@@ -241,37 +246,42 @@ async function scrubUserRecordsAndSchedulePersonalPurge(input: {
     );
 }
 
-async function lockActiveSharedOrganizationHeads(
+async function lockAccountDeletionOrganizationHeads(
   tx: DatabaseTransaction,
   input: {
     readonly defaultOrganizationId: string;
     readonly userId: string;
   },
 ): Promise<ReadonlySet<string>> {
-  const activeSharedRows = await tx
+  const activeOrgRows = await tx
     .select({ organizationId: organizationRosterEntries.organizationId })
     .from(organizationRosterEntries)
     .where(
       and(
         eq(organizationRosterEntries.userId, input.userId),
         eq(organizationRosterEntries.status, "active"),
-        ne(
-          organizationRosterEntries.organizationId,
-          input.defaultOrganizationId,
-        ),
       ),
     )
     .orderBy(asc(organizationRosterEntries.organizationId));
 
+  // Lock the personal org head alongside active shared orgs in canonical UUID
+  // order so a concurrent invite/join into the personal org cannot race purge.
+  const organizationIds = Array.from(
+    new Set([
+      input.defaultOrganizationId,
+      ...activeOrgRows.map((row) => row.organizationId),
+    ]),
+  ).sort();
+
   const locked = new Set<string>();
-  for (const row of activeSharedRows) {
+  for (const organizationId of organizationIds) {
     if (
       await lockOrganizationReadModelHeadForUpdateInTransaction(
         tx,
-        row.organizationId,
+        organizationId,
       )
     ) {
-      locked.add(row.organizationId);
+      locked.add(organizationId);
     }
   }
   return locked;
@@ -284,6 +294,7 @@ async function commitAccountDeletionInTransaction(
     readonly now: Date;
     readonly sourceIpAddress: string | null;
     readonly stripe?: StripeApiDeps | undefined;
+    readonly stripeCheckedBeforeCommit: boolean;
     readonly userId: string;
   },
 ): Promise<AccountDeletionCommitResult> {
@@ -325,7 +336,7 @@ async function commitAccountDeletionInTransaction(
     );
   }
 
-  const lockedHeadOrganizationIds = await lockActiveSharedOrganizationHeads(
+  const lockedHeadOrganizationIds = await lockAccountDeletionOrganizationHeads(
     tx,
     {
       defaultOrganizationId: user.defaultOrganizationId,
@@ -344,6 +355,18 @@ async function commitAccountDeletionInTransaction(
     preflight,
     input.acknowledgeActiveNativeSubscription,
   );
+  if (
+    !input.stripeCheckedBeforeCommit &&
+    (preflight.status.personalBilling.canCancelDirectly ||
+      preflight.hasPendingStripeCheckout ||
+      preflight.hasStripeSeatBinding)
+  ) {
+    throw new AccountDeletionError(
+      "Stripe billing state changed during account deletion; retry to cancel before deleting",
+      502,
+      ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
+    );
+  }
 
   const disabledSharedOrganizationIds = await disableSharedOrganizations({
     lockedHeadOrganizationIds,
@@ -382,6 +405,7 @@ export function commitAccountDeletionWorkflow(
     readonly now: Date;
     readonly sourceIpAddress: string | null;
     readonly stripe?: StripeApiDeps | undefined;
+    readonly stripeCheckedBeforeCommit: boolean;
     readonly userId: string;
   },
 ): Promise<AccountDeletionCommitResult> {

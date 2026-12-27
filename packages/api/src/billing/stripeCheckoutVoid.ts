@@ -213,6 +213,19 @@ export async function voidUnpaidInvoice(
   return secretKey ? voidInvoice(invoiceId, { fetchImpl, secretKey }) : false;
 }
 
+/** Every listed object of a customer, or null when unconfigured/unreadable. */
+export async function listCustomerStripeObjects(
+  path: string,
+  operation: string,
+  deps: StripeApiDeps = {},
+): Promise<unknown[] | null> {
+  const { fetchImpl, secretKey } = resolveDeps(deps);
+  if (!secretKey) {
+    return null;
+  }
+  return listCustomerObjects(path, operation, { fetchImpl, secretKey });
+}
+
 /** Every listed object of the customer, or null when a page is unreadable. */
 async function listCustomerObjects(
   path: string,
