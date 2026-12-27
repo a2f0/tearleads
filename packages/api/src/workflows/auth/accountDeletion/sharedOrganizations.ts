@@ -7,8 +7,9 @@ import {
   organizations,
   users,
 } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { AccountDeletionBlockingOrganizationResponse } from "@tearleads/validators/response";
-import { and, asc, eq, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
 import { organizationCanSync } from "../../../billing/organizationBilling";
 import { resolveStripeBindingOwnershipState } from "../../billing/organizationSubscriptionSource";
 import { listUsersReachableFromCurrentGroup } from "../../organizations/principalReachability";
@@ -48,24 +49,55 @@ interface SharedOrganizationRow {
   readonly billingStatus: OrganizationBillingStatus | null;
   readonly checkoutAttemptExpiresAt: Date | null;
   readonly checkoutAttemptId: string | null;
+  readonly checkoutAttemptUserId: string | null;
   readonly currentPeriodEndsAt: Date | null;
   readonly memberGroupId: string;
   readonly organizationId: string;
+  readonly providerCustomerId: string | null;
   readonly stripePriceId: string | null;
   readonly stripeSubscriptionId: string | null;
   readonly stripeSubscriptionItemId: string | null;
   readonly trialEndsAt: Date | null;
 }
 
-async function sharedOrganizationHasActiveBilling(
+const sharedOrganizationSelection = {
+  adminGroupId: organizations.adminGroupId,
+  billingStatus: organizationBilling.status,
+  checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
+  checkoutAttemptId: organizationBilling.checkoutAttemptId,
+  checkoutAttemptUserId: organizationBilling.checkoutAttemptUserId,
+  currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
+  memberGroupId: organizations.memberGroupId,
+  organizationId: organizations.id,
+  providerCustomerId: organizationBilling.providerCustomerId,
+  stripePriceId: organizationBillingStripeSeats.priceId,
+  stripeSubscriptionId: organizationBillingStripeSeats.subscriptionId,
+  stripeSubscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
+  trialEndsAt: organizationBilling.trialEndsAt,
+};
+
+async function inspectSharedOrganizationBilling(
   executor: DatabaseSession,
   org: SharedOrganizationRow,
   now: Date,
-): Promise<boolean> {
+): Promise<{
+  readonly hasActiveBilling: boolean;
+  readonly hasLiveStripeBinding: boolean;
+  readonly hasUnexpiredCheckout: boolean;
+}> {
   if (org.billingStatus === "purged") {
-    return false;
+    return {
+      hasActiveBilling: false,
+      hasLiveStripeBinding: false,
+      hasUnexpiredCheckout: false,
+    };
   }
-  if (
+  const hasUnexpiredCheckout = isUnexpiredCheckoutAttempt(
+    org.checkoutAttemptId,
+    org.checkoutAttemptExpiresAt,
+    now,
+  );
+  const canSync =
     org.billingStatus !== null &&
     organizationCanSync(
       {
@@ -74,33 +106,48 @@ async function sharedOrganizationHasActiveBilling(
         trialEndsAt: org.trialEndsAt,
       },
       now,
-    )
-  ) {
-    return true;
-  }
-  if (
-    isUnexpiredCheckoutAttempt(
-      org.checkoutAttemptId,
-      org.checkoutAttemptExpiresAt,
-      now,
-    )
-  ) {
-    return true;
-  }
-  if (org.billingStatus === null) {
+    );
+  const stripeBinding =
+    org.billingStatus === null
+      ? "none"
+      : await resolveStripeBindingOwnershipState({
+          billingStatus: org.billingStatus,
+          binding: {
+            priceId: org.stripePriceId,
+            subscriptionId: org.stripeSubscriptionId,
+            subscriptionItemId: org.stripeSubscriptionItemId,
+          },
+          executor,
+          organizationId: org.organizationId,
+        });
+  const hasLiveStripeBinding =
+    stripeBinding === "active" || stripeBinding === "quarantined_live";
+  return {
+    hasActiveBilling: canSync || hasUnexpiredCheckout || hasLiveStripeBinding,
+    hasLiveStripeBinding,
+    hasUnexpiredCheckout,
+  };
+}
+
+function isSharedOrganizationBillingBuyer(
+  org: SharedOrganizationRow,
+  billing: {
+    readonly hasActiveBilling: boolean;
+    readonly hasLiveStripeBinding: boolean;
+    readonly hasUnexpiredCheckout: boolean;
+  },
+  userId: string,
+): boolean {
+  if (!billing.hasActiveBilling) {
     return false;
   }
-  const stripeBinding = await resolveStripeBindingOwnershipState({
-    billingStatus: org.billingStatus,
-    binding: {
-      priceId: org.stripePriceId,
-      subscriptionId: org.stripeSubscriptionId,
-      subscriptionItemId: org.stripeSubscriptionItemId,
-    },
-    executor,
-    organizationId: org.organizationId,
-  });
-  return stripeBinding === "active" || stripeBinding === "quarantined_live";
+  if (org.providerCustomerId === userId) {
+    return true;
+  }
+  return (
+    org.checkoutAttemptUserId === userId &&
+    (billing.hasUnexpiredCheckout || billing.hasLiveStripeBinding)
+  );
 }
 
 async function classifySharedOrganization(
@@ -149,22 +196,18 @@ async function classifySharedOrganization(
     ...adminUserIds,
     ...memberGroupUserIds,
   ].some((memberId) => memberId !== userId);
-  const hasActiveBilling = await sharedOrganizationHasActiveBilling(
-    executor,
-    org,
-    now,
-  );
-
-  if (
-    !isPurged &&
+  const billing = await inspectSharedOrganizationBilling(executor, org, now);
+  const isSoleAdminBlocker =
     callerIsAdmin &&
     !hasOtherActiveAdmin &&
-    (otherActiveMemberCount > 0 || hasActiveBilling)
-  ) {
+    (otherActiveMemberCount > 0 || billing.hasActiveBilling);
+  const isBuyerBlocker = isSharedOrganizationBillingBuyer(org, billing, userId);
+
+  if (!isPurged && (isSoleAdminBlocker || isBuyerBlocker)) {
     return {
       kind: "blocking",
       organization: {
-        hasActiveBilling,
+        hasActiveBilling: billing.hasActiveBilling,
         memberCount: activeRosterUserIds.length,
         organizationId: org.organizationId,
       },
@@ -173,8 +216,71 @@ async function classifySharedOrganization(
   return {
     kind: "leaving",
     organizationId: org.organizationId,
-    schedulePurge: !isPurged && !hasActiveBilling && !hasOtherReachableUser,
+    schedulePurge:
+      !isPurged && !billing.hasActiveBilling && !hasOtherReachableUser,
   };
+}
+
+async function querySharedOrganizationsForUser(
+  executor: DatabaseSession,
+  input: {
+    readonly defaultOrganizationId: string;
+    readonly userId: string;
+  },
+): Promise<{
+  readonly activeSharedOrgs: readonly SharedOrganizationRow[];
+  readonly buyerSharedOrgs: readonly SharedOrganizationRow[];
+}> {
+  const [activeSharedOrgs, buyerSharedOrgs] = await Promise.all([
+    executor
+      .select(sharedOrganizationSelection)
+      .from(organizationRosterEntries)
+      .innerJoin(
+        organizations,
+        eq(organizations.id, organizationRosterEntries.organizationId),
+      )
+      .leftJoin(
+        organizationBilling,
+        eq(organizationBilling.organizationId, organizations.id),
+      )
+      .leftJoin(
+        organizationBillingStripeSeats,
+        eq(organizationBillingStripeSeats.organizationId, organizations.id),
+      )
+      .where(
+        and(
+          eq(organizationRosterEntries.userId, input.userId),
+          eq(organizationRosterEntries.status, "active"),
+          ne(
+            organizationRosterEntries.organizationId,
+            input.defaultOrganizationId,
+          ),
+        ),
+      )
+      .orderBy(asc(organizations.id)),
+    executor
+      .select(sharedOrganizationSelection)
+      .from(organizationBilling)
+      .innerJoin(
+        organizations,
+        eq(organizations.id, organizationBilling.organizationId),
+      )
+      .leftJoin(
+        organizationBillingStripeSeats,
+        eq(organizationBillingStripeSeats.organizationId, organizations.id),
+      )
+      .where(
+        and(
+          ne(organizationBilling.organizationId, input.defaultOrganizationId),
+          or(
+            eq(organizationBilling.providerCustomerId, input.userId),
+            eq(organizationBilling.checkoutAttemptUserId, input.userId),
+          ),
+        ),
+      )
+      .orderBy(asc(organizations.id)),
+  ]);
+  return { activeSharedOrgs, buyerSharedOrgs };
 }
 
 export async function inspectSharedOrganizations(
@@ -189,51 +295,16 @@ export async function inspectSharedOrganizations(
   readonly leavingSharedOrganizationIds: string[];
   readonly purgingSharedOrganizationIds: string[];
 }> {
-  const sharedOrgs = await executor
-    .select({
-      adminGroupId: organizations.adminGroupId,
-      billingStatus: organizationBilling.status,
-      checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
-      checkoutAttemptId: organizationBilling.checkoutAttemptId,
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      memberGroupId: organizations.memberGroupId,
-      organizationId: organizations.id,
-      stripePriceId: organizationBillingStripeSeats.priceId,
-      stripeSubscriptionId: organizationBillingStripeSeats.subscriptionId,
-      stripeSubscriptionItemId:
-        organizationBillingStripeSeats.subscriptionItemId,
-      trialEndsAt: organizationBilling.trialEndsAt,
-    })
-    .from(organizationRosterEntries)
-    .innerJoin(
-      organizations,
-      eq(organizations.id, organizationRosterEntries.organizationId),
-    )
-    .leftJoin(
-      organizationBilling,
-      eq(organizationBilling.organizationId, organizations.id),
-    )
-    .leftJoin(
-      organizationBillingStripeSeats,
-      eq(organizationBillingStripeSeats.organizationId, organizations.id),
-    )
-    .where(
-      and(
-        eq(organizationRosterEntries.userId, input.userId),
-        eq(organizationRosterEntries.status, "active"),
-        ne(
-          organizationRosterEntries.organizationId,
-          input.defaultOrganizationId,
-        ),
-      ),
-    )
-    .orderBy(asc(organizations.id));
+  const { activeSharedOrgs, buyerSharedOrgs } =
+    await querySharedOrganizationsForUser(executor, input);
 
   const blockingSharedOrganizations: AccountDeletionBlockingOrganizationResponse[] =
     [];
   const leavingSharedOrganizationIds: string[] = [];
   const purgingSharedOrganizationIds: string[] = [];
-  for (const org of sharedOrgs) {
+  const inspectedIds = new Set<string>();
+  for (const org of activeSharedOrgs) {
+    inspectedIds.add(org.organizationId);
     const result = await classifySharedOrganization(
       executor,
       org,
@@ -249,6 +320,33 @@ export async function inspectSharedOrganizations(
       }
     }
   }
+  for (const org of buyerSharedOrgs) {
+    if (inspectedIds.has(org.organizationId)) {
+      continue;
+    }
+    const billing = await inspectSharedOrganizationBilling(
+      executor,
+      org,
+      input.now,
+    );
+    if (
+      org.billingStatus !== "purged" &&
+      isSharedOrganizationBillingBuyer(org, billing, input.userId)
+    ) {
+      const activeRosterUserIds = await listActiveNonDeletedRosterUserIds(
+        executor,
+        org.organizationId,
+      );
+      blockingSharedOrganizations.push({
+        hasActiveBilling: billing.hasActiveBilling,
+        memberCount: activeRosterUserIds.length,
+        organizationId: org.organizationId,
+      });
+    }
+  }
+  blockingSharedOrganizations.sort((left, right) =>
+    compareCanonicalStrings(left.organizationId, right.organizationId),
+  );
   return {
     blockingSharedOrganizations,
     leavingSharedOrganizationIds,

@@ -17,18 +17,21 @@ export class AccountDeletionError extends Error {
   }
 }
 
+export type AccountDeletionStripeCheckoutState =
+  | { readonly kind: "none" }
+  | { readonly attemptId: string; readonly kind: "expired" }
+  | { readonly attemptId: string; readonly kind: "pending" };
+
 export interface AccountDeletionStripeSnapshot {
   readonly canCancelDirectly: boolean;
-  readonly checkoutAttemptId: string | null;
+  readonly checkout: AccountDeletionStripeCheckoutState;
   readonly stripeCustomerId: string | null;
   readonly stripeSubscriptionId: string | null;
 }
 
 export interface AccountDeletionPreflightState {
   readonly deletedAt: Date | null;
-  readonly hasRecordedStripeCheckout: boolean;
   readonly hasStripeSeatBinding: boolean;
-  readonly hasUnexpiredStripeCheckout: boolean;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
   readonly purgingSharedOrganizationIds: readonly string[];
   readonly status: AccountDeletionStatusResponse;

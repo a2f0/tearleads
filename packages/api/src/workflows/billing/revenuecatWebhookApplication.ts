@@ -134,12 +134,10 @@ export async function applyRevenueCatTransition(input: {
   readonly transition: AppliedRevenueCatTransition;
 }): Promise<RevenueCatWebhookOutcome> {
   if (
-    (input.transition.kind === "grant" ||
-      input.transition.kind === "schedule") &&
-    (await isDeletedPersonalOrganizationOwner(
+    await isDeletedPersonalOrganizationOwner(
       input.executor,
       input.organizationId,
-    ))
+    )
   ) {
     return {
       status: "ignored",

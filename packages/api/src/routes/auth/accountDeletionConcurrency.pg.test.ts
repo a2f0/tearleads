@@ -15,6 +15,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { and, asc, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { commitUserDeviceState } from "../../../test/helpers/api";
@@ -27,6 +28,7 @@ import {
   readUserDeletedAt,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
+import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
 import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
 import {
   holdPostgresLock,
@@ -400,6 +402,67 @@ test.skipIf(!isPostgres)(
     expect(await readDirectoryCursor(earlierOrgId)).toBeGreaterThan(
       cursorAfterEnroll,
     );
+  },
+  concurrencyTimeoutMs,
+);
+
+test.skipIf(!isPostgres)(
+  "the only two admins of a shared org racing DELETE /auth/account serialize into one 200 and one 409",
+  async () => {
+    const adminA = createTestUser();
+    const adminB = createTestUser();
+    const memberC = createTestUser();
+    await registerAndAuthenticateWithOrganization(adminA);
+    await registerAndAuthenticateWithOrganization(adminB);
+    await registerAndAuthenticateWithOrganization(memberC);
+    const sharedOrgId = await createSharedOrganizationForAccountDeletion(
+      adminA,
+      { activateBilling: true },
+    );
+    await addUserToAdminGroup({
+      actor: adminA,
+      member: adminB,
+      organizationId: sharedOrgId,
+    });
+    await addMemberGroupUser({
+      actor: adminA,
+      memberUserId: memberC.userId,
+      organizationId: sharedOrgId,
+    });
+
+    const [resA, resB] = await runQueuedBehindLock({
+      acquire: async (tx) => {
+        await lockOrganizationReadModelHeadForUpdateInTransaction(
+          tx,
+          sharedOrgId,
+        );
+      },
+      first: () => submitDeleteAccount(adminA.token, {}),
+      queryFragment: "organization_read_model_heads",
+      second: () => submitDeleteAccount(adminB.token, {}),
+    });
+
+    expect([resA.status, resB.status].sort()).toEqual([200, 409]);
+    const refusedRes = resA.status === 409 ? resA : resB;
+    const survivingAdmin = resA.status === 409 ? adminA : adminB;
+    const deletedAdmin = resA.status === 409 ? adminB : adminA;
+    expect(await refusedRes.json()).toMatchObject({
+      code: ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization,
+      organizationIds: [sharedOrgId],
+    });
+    expect(await readUserDeletedAt(deletedAdmin.userId)).not.toBeNull();
+    expect(await readUserDeletedAt(survivingAdmin.userId)).toBeNull();
+
+    const [survivingRoster] = await db
+      .select({ status: organizationRosterEntries.status })
+      .from(organizationRosterEntries)
+      .where(
+        and(
+          eq(organizationRosterEntries.organizationId, sharedOrgId),
+          eq(organizationRosterEntries.userId, survivingAdmin.userId),
+        ),
+      );
+    expect(survivingRoster?.status).toBe("active");
   },
   concurrencyTimeoutMs,
 );

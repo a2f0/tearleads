@@ -47,15 +47,20 @@ function assertStripeSnapshotMatchesBeforeCommit(input: {
 }): void {
   const actual = input.preflight.stripeSnapshot;
   const expected = input.expectedStripeSnapshot;
+  const expectedAttemptId =
+    expected.checkout.kind === "none" ? null : expected.checkout.attemptId;
+  const actualAttemptId =
+    actual.checkout.kind === "none" ? null : actual.checkout.attemptId;
   const changed =
     expected.canCancelDirectly !== actual.canCancelDirectly ||
-    expected.checkoutAttemptId !== actual.checkoutAttemptId ||
+    expected.checkout.kind !== actual.checkout.kind ||
+    expectedAttemptId !== actualAttemptId ||
     expected.stripeCustomerId !== actual.stripeCustomerId ||
     expected.stripeSubscriptionId !== actual.stripeSubscriptionId;
   const uncheckedStripePresent =
     !input.stripeCheckedBeforeCommit &&
     (input.preflight.status.personalBilling.canCancelDirectly ||
-      input.preflight.hasUnexpiredStripeCheckout ||
+      actual.checkout.kind === "pending" ||
       input.preflight.hasStripeSeatBinding);
   if (changed || uncheckedStripePresent) {
     throw new AccountDeletionError(

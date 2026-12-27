@@ -119,8 +119,6 @@ async function cancelViaSearchFallback(input: {
 }
 
 async function runLiveStripeAccountCleanup(input: {
-  readonly hasRecordedStripeCheckout: boolean;
-  readonly hasUnexpiredStripeCheckout: boolean;
   readonly now: Date;
   readonly organizationId: string;
   readonly requiresStripeCheck: boolean;
@@ -128,6 +126,10 @@ async function runLiveStripeAccountCleanup(input: {
   readonly stripeSnapshot: AccountDeletionStripeSnapshot;
   readonly userId: string;
 }): Promise<boolean> {
+  const hasRecordedStripeCheckout =
+    input.stripeSnapshot.checkout.kind !== "none";
+  const hasUnexpiredStripeCheckout =
+    input.stripeSnapshot.checkout.kind === "pending";
   const alreadyCancelledSubscriptionIds = new Set<string>();
   let cancelled = false;
   let verifiedDirectTerminal = false;
@@ -157,8 +159,7 @@ async function runLiveStripeAccountCleanup(input: {
   customerId = await resolveStripeCustomerId({
     customerId,
     organizationId: input.organizationId,
-    searchForCustomer:
-      input.requiresStripeCheck || input.hasRecordedStripeCheckout,
+    searchForCustomer: input.requiresStripeCheck || hasRecordedStripeCheckout,
     stripe: input.stripe,
     userId: input.userId,
   });
@@ -181,7 +182,7 @@ async function runLiveStripeAccountCleanup(input: {
   if (!cancelled) {
     const fallback = await cancelViaSearchFallback({
       alreadyCancelledSubscriptionIds,
-      hasRecordedStripeCheckout: input.hasRecordedStripeCheckout,
+      hasRecordedStripeCheckout,
       now: input.now,
       organizationId: input.organizationId,
       retiredCustomerObjects,
@@ -196,7 +197,7 @@ async function runLiveStripeAccountCleanup(input: {
   // checkout with no stored customer/subscription and empty Search resolves.
   assertStripeCleanupVerified({
     cancelled,
-    hasUnexpiredStripeCheckout: input.hasUnexpiredStripeCheckout,
+    hasUnexpiredStripeCheckout,
     requiresStripeCheck: input.requiresStripeCheck,
     retiredCustomerObjects,
     verifiedDirectTerminal,
@@ -214,9 +215,7 @@ async function runLiveStripeAccountCleanup(input: {
  */
 export async function cancelPersonalStripeBeforeTombstone(input: {
   readonly deps: PersonalStripeCleanupDeps;
-  readonly hasRecordedStripeCheckout: boolean;
   readonly hasStripeSeatBinding: boolean;
-  readonly hasUnexpiredStripeCheckout: boolean;
   readonly now: Date;
   readonly organizationId: string;
   readonly runtime: ApiServiceRuntime;
@@ -226,7 +225,7 @@ export async function cancelPersonalStripeBeforeTombstone(input: {
   const stripe = input.deps.stripe ?? {};
   const requiresStripeCheck =
     input.stripeSnapshot.canCancelDirectly ||
-    input.hasUnexpiredStripeCheckout ||
+    input.stripeSnapshot.checkout.kind === "pending" ||
     input.hasStripeSeatBinding;
 
   if (input.deps.cancelStripeSubscription) {
@@ -259,8 +258,6 @@ export async function cancelPersonalStripeBeforeTombstone(input: {
 
   try {
     const cancelled = await runLiveStripeAccountCleanup({
-      hasRecordedStripeCheckout: input.hasRecordedStripeCheckout,
-      hasUnexpiredStripeCheckout: input.hasUnexpiredStripeCheckout,
       now: input.now,
       organizationId: input.organizationId,
       requiresStripeCheck,

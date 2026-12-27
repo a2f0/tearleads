@@ -259,9 +259,7 @@ export async function deleteAccount(
 
   const stripeCleanup = await cancelPersonalStripeBeforeTombstone({
     deps,
-    hasRecordedStripeCheckout: preflight.hasRecordedStripeCheckout,
     hasStripeSeatBinding: preflight.hasStripeSeatBinding,
-    hasUnexpiredStripeCheckout: preflight.hasUnexpiredStripeCheckout,
     now,
     organizationId: preflight.status.defaultOrganizationId,
     runtime,

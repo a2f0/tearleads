@@ -307,16 +307,65 @@ test("uses direct subscription/customer lookups when Stripe Search returns empty
   expect(await readUserDeletedAt(expiredCheckoutUser.userId)).not.toBeNull();
 });
 
-test("ignores RevenueCat renewal webhooks for a deleted personal owner between tombstone commit and purge", async () => {
+function buildRevenueCatPersonalEvent(input: {
+  readonly eventTimestampMs: number;
+  readonly expirationAtMs: number;
+  readonly originalTransactionId: string;
+  readonly organizationId: string;
+  readonly purchasedAtMs: number;
+  readonly transactionId?: string;
+  readonly type: "EXPIRATION" | "INITIAL_PURCHASE" | "RENEWAL";
+  readonly userId: string;
+}) {
+  return {
+    app_user_id: input.userId,
+    entitlement_ids: ["sync"],
+    environment: "PRODUCTION" as const,
+    event_timestamp_ms: input.eventTimestampMs,
+    expiration_at_ms: input.expirationAtMs,
+    id: `evt_rc_${input.type.toLowerCase()}_${crypto.randomUUID()}`,
+    original_transaction_id: input.originalTransactionId,
+    product_id: "sync_solo_monthly",
+    purchased_at_ms: input.purchasedAtMs,
+    store: "APP_STORE" as const,
+    subscriber_attributes: {
+      orgId: { value: input.organizationId },
+    },
+    transaction_id: input.transactionId ?? `tx_${crypto.randomUUID()}`,
+    type: input.type,
+  };
+}
+
+test("ignores RevenueCat grant and revoke webhooks for a deleted personal owner without delaying immediate purge", async () => {
   const user = createTestUser();
   const personalOrgId = await registerAndAuthenticateWithOrganization(user);
   const now = new Date();
+  const boundSubId = `tx_bound_${crypto.randomUUID()}`;
+
+  // Apply a genuine INITIAL_PURCHASE webhook first so a subsequent EXPIRATION
+  // revoke matches the bound native subscription and would overwrite
+  // `purgeAfter` to `now + gracePeriod` without the deleted-owner guard.
+  const initialPurchase = await runRevenueCatWebhookWorkflow(
+    db,
+    buildRevenueCatPersonalEvent({
+      eventTimestampMs: now.getTime() - 10_000,
+      expirationAtMs: now.getTime() + 7 * 24 * 60 * 60 * 1000,
+      organizationId: personalOrgId,
+      originalTransactionId: boundSubId,
+      purchasedAtMs: now.getTime() - 10_000,
+      transactionId: boundSubId,
+      type: "INITIAL_PURCHASE",
+      userId: user.userId,
+    }),
+    new Date(now.getTime() - 5_000),
+  );
+  expect(initialPurchase.status).toBe("applied");
 
   await deleteAccount(
     getDefaultApiServiceRuntime(),
     { destroyUserSession, listUserSessions },
     { sourceIpAddress: null, userId: user.userId },
-    {},
+    { acknowledgeActiveNativeSubscription: true },
     {
       now: () => now,
       // Hold purge so personal org sits in disabled + purgeAfter=now.
@@ -330,32 +379,42 @@ test("ignores RevenueCat renewal webhooks for a deleted personal owner between t
     },
   );
 
-  const outcome = await runRevenueCatWebhookWorkflow(
+  const renewalOutcome = await runRevenueCatWebhookWorkflow(
     db,
-    {
-      app_user_id: user.userId,
-      entitlement_ids: ["sync"],
-      environment: "PRODUCTION",
-      event_timestamp_ms: now.getTime() + 1_000,
-      expiration_at_ms: now.getTime() + 30 * 24 * 60 * 60 * 1000,
-      id: `evt_rc_deleted_${crypto.randomUUID()}`,
-      original_transaction_id: `tx_${crypto.randomUUID()}`,
-      product_id: "sync_solo_monthly",
-      purchased_at_ms: now.getTime() + 1_000,
-      store: "APP_STORE",
-      subscriber_attributes: {
-        orgId: { value: personalOrgId },
-      },
-      transaction_id: `tx_${crypto.randomUUID()}`,
+    buildRevenueCatPersonalEvent({
+      eventTimestampMs: now.getTime() + 1_000,
+      expirationAtMs: now.getTime() + 30 * 24 * 60 * 60 * 1000,
+      organizationId: personalOrgId,
+      originalTransactionId: boundSubId,
+      purchasedAtMs: now.getTime() + 1_000,
       type: "RENEWAL",
-    },
+      userId: user.userId,
+    }),
     new Date(now.getTime() + 2_000),
   );
-
-  expect(outcome).toEqual({
+  expect(renewalOutcome).toEqual({
     reason: DELETED_PERSONAL_ORGANIZATION_BILLING_REASON,
     status: "ignored",
   });
+
+  const revokeOutcome = await runRevenueCatWebhookWorkflow(
+    db,
+    buildRevenueCatPersonalEvent({
+      eventTimestampMs: now.getTime() + 3_000,
+      expirationAtMs: now.getTime() + 3_000,
+      organizationId: personalOrgId,
+      originalTransactionId: boundSubId,
+      purchasedAtMs: now.getTime() - 10_000,
+      type: "EXPIRATION",
+      userId: user.userId,
+    }),
+    new Date(now.getTime() + 4_000),
+  );
+  expect(revokeOutcome).toEqual({
+    reason: DELETED_PERSONAL_ORGANIZATION_BILLING_REASON,
+    status: "ignored",
+  });
+
   const [billing] = await db
     .select({
       purgeAfter: organizationBilling.purgeAfter,
@@ -364,7 +423,7 @@ test("ignores RevenueCat renewal webhooks for a deleted personal owner between t
     .from(organizationBilling)
     .where(eq(organizationBilling.organizationId, personalOrgId));
   expect(billing?.status).toBe("disabled");
-  expect(billing?.purgeAfter).not.toBeNull();
+  expect(billing?.purgeAfter?.getTime()).toBe(now.getTime());
 });
 
 test("sweeps all user sessions immediately after tombstone commit before running personal org purge", async () => {

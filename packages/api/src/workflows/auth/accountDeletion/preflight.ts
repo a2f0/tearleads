@@ -28,6 +28,7 @@ import {
 import {
   AccountDeletionError,
   type AccountDeletionPreflightState,
+  type AccountDeletionStripeCheckoutState,
   type AccountDeletionStripeSnapshot,
 } from "./types";
 
@@ -100,6 +101,37 @@ async function inspectPersonalOrganizationBlocker(
   };
 }
 
+function classifyStripeCheckoutState(
+  checkoutAttemptId: string | null,
+  checkoutAttemptExpiresAt: Date | null,
+  now: Date,
+): AccountDeletionStripeCheckoutState {
+  if (checkoutAttemptId === null) {
+    return { kind: "none" };
+  }
+  return isUnexpiredCheckoutAttempt(
+    checkoutAttemptId,
+    checkoutAttemptExpiresAt,
+    now,
+  )
+    ? { attemptId: checkoutAttemptId, kind: "pending" }
+    : { attemptId: checkoutAttemptId, kind: "expired" };
+}
+
+function resolvePersonalStripeCustomerId(input: {
+  readonly providerCustomerId: string | null;
+  readonly seatCustomerId: string | null;
+  readonly subscriptionSource: "native" | "stripe" | null;
+}): string | null {
+  if (input.seatCustomerId) {
+    return input.seatCustomerId;
+  }
+  return input.subscriptionSource === "stripe" &&
+    input.providerCustomerId?.startsWith("cus_")
+    ? input.providerCustomerId
+    : null;
+}
+
 async function inspectPersonalBilling(
   executor: DatabaseSession,
   input: {
@@ -108,9 +140,7 @@ async function inspectPersonalBilling(
     readonly stripe?: StripeApiDeps | undefined;
   },
 ): Promise<{
-  readonly hasRecordedStripeCheckout: boolean;
   readonly hasStripeSeatBinding: boolean;
-  readonly hasUnexpiredStripeCheckout: boolean;
   readonly personalBilling: AccountDeletionPersonalBillingResponse;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
   readonly stripeSnapshot: AccountDeletionStripeSnapshot;
@@ -155,26 +185,21 @@ async function inspectPersonalBilling(
     row.currentPeriodEndsAt !== null &&
     row.currentPeriodEndsAt > input.now;
 
-  const stripeCustomerId =
-    stripeSeatRow?.customerId ??
-    (ownership.subscriptionSource === "stripe" &&
-    row?.providerCustomerId?.startsWith("cus_")
-      ? row.providerCustomerId
-      : null);
+  const stripeCustomerId = resolvePersonalStripeCustomerId({
+    providerCustomerId: row?.providerCustomerId ?? null,
+    seatCustomerId: stripeSeatRow?.customerId ?? null,
+    subscriptionSource: ownership.subscriptionSource,
+  });
   const stripeSubscriptionId = stripeSeatRow?.subscriptionId ?? null;
-  const checkoutAttemptId = row?.checkoutAttemptId ?? null;
-  const checkoutAttemptExpiresAt = row?.checkoutAttemptExpiresAt ?? null;
-  const hasUnexpiredStripeCheckout = isUnexpiredCheckoutAttempt(
-    checkoutAttemptId,
-    checkoutAttemptExpiresAt,
+  const checkout = classifyStripeCheckoutState(
+    row?.checkoutAttemptId ?? null,
+    row?.checkoutAttemptExpiresAt ?? null,
     input.now,
   );
 
   return {
-    hasRecordedStripeCheckout: checkoutAttemptId !== null,
     hasStripeSeatBinding:
       hasStripeBindingIdentity(stripeSeatRow) || stripeCustomerId !== null,
-    hasUnexpiredStripeCheckout,
     personalBilling: {
       canCancelDirectly: ownership.canCancelDirectly,
       currentPeriodEndsAt: row?.currentPeriodEndsAt?.toISOString() ?? null,
@@ -185,7 +210,7 @@ async function inspectPersonalBilling(
     personalBillingStatus: row?.status ?? null,
     stripeSnapshot: {
       canCancelDirectly: ownership.canCancelDirectly,
-      checkoutAttemptId,
+      checkout,
       stripeCustomerId,
       stripeSubscriptionId,
     },
@@ -286,9 +311,7 @@ export async function evaluateAccountDeletionPreflight(
 
   return {
     deletedAt: user.deletedAt,
-    hasRecordedStripeCheckout: personalBillingInfo.hasRecordedStripeCheckout,
     hasStripeSeatBinding: personalBillingInfo.hasStripeSeatBinding,
-    hasUnexpiredStripeCheckout: personalBillingInfo.hasUnexpiredStripeCheckout,
     personalBillingStatus: personalBillingInfo.personalBillingStatus,
     purgingSharedOrganizationIds:
       sharedOrganizations.purgingSharedOrganizationIds,

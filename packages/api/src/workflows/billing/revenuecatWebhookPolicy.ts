@@ -289,6 +289,14 @@ export async function resolveRevenueCatIgnoredReason(input: {
     return OPERATOR_ORGANIZATION_BILLING_REASON;
   }
   if (
+    await isDeletedPersonalOrganizationOwner(
+      input.executor,
+      input.organizationId,
+    )
+  ) {
+    return DELETED_PERSONAL_ORGANIZATION_BILLING_REASON;
+  }
+  if (
     input.transition.kind === "revoke" &&
     input.event.store?.toUpperCase() === "PROMOTIONAL" &&
     !matchesBoundPromotionalEntitlement(input.billing, input.event)
@@ -299,14 +307,6 @@ export async function resolveRevenueCatIgnoredReason(input: {
     input.transition.kind === "grant" ||
     input.transition.kind === "schedule"
   ) {
-    if (
-      await isDeletedPersonalOrganizationOwner(
-        input.executor,
-        input.organizationId,
-      )
-    ) {
-      return DELETED_PERSONAL_ORGANIZATION_BILLING_REASON;
-    }
     const buyerIgnoredReason = await resolveRevenueCatBuyerIgnoredReason({
       currentProviderCustomerId: input.billing.providerCustomerId,
       currentProviderProductId: input.billing.providerProductId,
