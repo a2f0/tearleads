@@ -417,38 +417,51 @@ test("property: signed 3+ node container.move source and destination path mutati
         "container-move-foreign-root",
       );
 
-      // Malformed source paths (keeping `leaf` last so topology checks fire).
+      // Malformed source paths (keeping `leaf` last so each guard fires).
       for (const badSource of [
         [sRoot, s0, s2, leaf],
         [sRoot, sRoot, s0, s1, s2, leaf],
         [sRoot, s1, s0, s2, leaf],
-        [s0, s1, s2, leaf],
       ]) {
         expectVerificationError(
           await verifyMove(badSource, destParentPath),
           "missing_dependency",
+          "container.move source path is not contiguous",
         );
       }
       expectVerificationError(
+        await verifyMove([s0, s1, s2, leaf], destParentPath),
+        "missing_dependency",
+        "container.move source path must start at a root",
+      );
+      expectVerificationError(
         await verifyMove([foreignRoot, s0, s1, s2, leaf], destParentPath),
         "object_mismatch",
+        "container.move source path crosses organizations",
       );
 
-      // Malformed destination paths (keeping `d2` last so topology checks fire).
+      // Malformed destination paths (keeping `d2` last so topology checks fire;
+      // cross-org destination is refused first by the parent-org guard).
       for (const badDest of [
         [dRoot, d0, d2],
         [dRoot, dRoot, d0, d1, d2],
         [dRoot, d1, d0, d2],
-        [d0, d1, d2],
       ]) {
         expectVerificationError(
           await verifyMove(sourceFull, badDest),
           "missing_dependency",
+          "container.move destination path is not contiguous",
         );
       }
       expectVerificationError(
+        await verifyMove(sourceFull, [d0, d1, d2]),
+        "missing_dependency",
+        "container.move destination path must start at a root",
+      );
+      expectVerificationError(
         await verifyMove(sourceFull, [foreignRoot, d0, d1, d2]),
         "object_mismatch",
+        "container.move destination parent path belongs to another organization",
       );
     }),
     { numRuns: KEYING_PROPERTY_RUNS },

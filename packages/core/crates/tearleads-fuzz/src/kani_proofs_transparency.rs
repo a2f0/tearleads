@@ -10,8 +10,8 @@
 use std::cmp::Ordering;
 
 use tearleads_core::transparency::{
-    Checkpoint, ConsistencyProof, DIGEST_LEN, Digest, InclusionProof, RefusalCode, digest_from_hex,
-    verify_consistency, verify_inclusion,
+    Checkpoint, ConsistencyProof, DIGEST_LEN, Digest, InclusionProof, Refusal, RefusalCode,
+    digest_from_hex, verify_consistency, verify_inclusion,
 };
 
 const HEX_LEN: usize = DIGEST_LEN * 2;
@@ -27,6 +27,25 @@ const fn hex_digit(nibble: u8) -> u8 {
 
 const fn is_lower_hex(byte: u8) -> bool {
     matches!(byte, b'0'..=b'9' | b'a'..=b'f')
+}
+
+fn assert_refusal_code(outcome: &Result<(), Refusal>, expected: RefusalCode) {
+    assert!(matches!(outcome, Err(refusal) if refusal.code == expected));
+}
+
+fn assert_refusal(outcome: &Result<(), Refusal>, expected: RefusalCode, message: &str) {
+    assert!(matches!(
+        outcome,
+        Err(refusal) if refusal.code == expected && refusal.message == message
+    ));
+}
+
+fn check_ascii_hex(bytes: &[u8], expected: Option<Digest>) {
+    let parsed = core::str::from_utf8(bytes);
+    assert!(parsed.is_ok());
+    if let Ok(text) = parsed {
+        assert_eq!(digest_from_hex(text), expected);
+    }
 }
 
 fn encode_digest_stack(digest: &Digest) -> [u8; HEX_LEN] {
@@ -47,9 +66,9 @@ fn encode_digest_stack(digest: &Digest) -> [u8; HEX_LEN] {
 }
 
 /// Proves `verify_inclusion` check precedence, OOB refusal, single-leaf exact
-/// root equality, extra-node rejection, and empty-path refusal on `size >= 2`
-/// across all `u64` checkpoint sizes, proof sizes, and leaf indexes (zero panic
-/// or overflow).
+/// root equality, extra-node rejection (with OOB preceding extra nodes), and
+/// empty-path refusal on `size >= 2` across all `u64` checkpoint sizes, proof
+/// sizes, and leaf indexes (zero panic or overflow).
 ///
 /// The symbolic multi-size call passes a statically empty `audit_path` and the
 /// extra-node calls pin `proof_size = 1`, so CBMC verifies all production Rust
@@ -81,29 +100,17 @@ pub fn prove_transparency_verify_inclusion_guards(
     let outcome = verify_inclusion(&leaf_hash, &checkpoint, &empty_proof);
 
     if proof_size != checkpoint_size {
-        assert!(matches!(
-            outcome,
-            Err(ref refusal) if refusal.code == RefusalCode::ObjectMismatch
-        ));
+        assert_refusal_code(&outcome, RefusalCode::ObjectMismatch);
     } else if leaf_index >= proof_size {
-        assert!(matches!(
-            outcome,
-            Err(ref refusal) if refusal.code == RefusalCode::InvalidShape
-        ));
+        assert_refusal_code(&outcome, RefusalCode::InvalidShape);
     } else if proof_size == 1 {
         if leaf_hash == root_hash {
             assert_eq!(outcome, Ok(()));
         } else {
-            assert!(matches!(
-                outcome,
-                Err(ref refusal) if refusal.code == RefusalCode::HashMismatch
-            ));
+            assert_refusal_code(&outcome, RefusalCode::HashMismatch);
         }
     } else {
-        assert!(matches!(
-            outcome,
-            Err(ref refusal) if refusal.code == RefusalCode::MissingDependency
-        ));
+        assert_refusal_code(&outcome, RefusalCode::MissingDependency);
     }
 
     if check_extra_nodes {
@@ -113,30 +120,27 @@ pub fn prove_transparency_verify_inclusion_guards(
             tree_size: 1,
             root_hash: leaf_hash,
         };
-        let single_extra = InclusionProof {
-            tree_size: 1,
-            leaf_index: 0,
-            audit_path: &extra,
-        };
-        assert!(matches!(
-            verify_inclusion(&leaf_hash, &single_cp, &single_extra),
-            Err(ref refusal) if refusal.code == RefusalCode::InvalidShape
-        ));
-        if checkpoint_size != 1 {
-            assert!(matches!(
-                verify_inclusion(&leaf_hash, &checkpoint, &single_extra),
-                Err(ref refusal) if refusal.code == RefusalCode::ObjectMismatch
-            ));
+        for (idx, message) in [
+            (0, "transparency inclusion proof has extra audit path nodes"),
+            (1, "transparency inclusion proof leafIndex is out of bounds"),
+        ] {
+            let proof = InclusionProof {
+                tree_size: 1,
+                leaf_index: idx,
+                audit_path: &extra,
+            };
+            assert_refusal(
+                &verify_inclusion(&leaf_hash, &single_cp, &proof),
+                RefusalCode::InvalidShape,
+                message,
+            );
+            if idx == 0 && checkpoint_size != 1 {
+                assert_refusal_code(
+                    &verify_inclusion(&leaf_hash, &checkpoint, &proof),
+                    RefusalCode::ObjectMismatch,
+                );
+            }
         }
-        let oob_extra = InclusionProof {
-            tree_size: 1,
-            leaf_index: 1,
-            audit_path: &extra,
-        };
-        assert!(matches!(
-            verify_inclusion(&leaf_hash, &single_cp, &oob_extra),
-            Err(ref refusal) if refusal.code == RefusalCode::InvalidShape
-        ));
     }
 }
 
@@ -191,34 +195,32 @@ pub fn prove_transparency_verify_consistency_guards(
 
     let outcome = verify_consistency(&previous, &current, &empty_proof);
 
-    if !same_log || proof_prev_size != prev_size || proof_curr_size != curr_size {
-        assert!(matches!(
-            outcome,
-            Err(ref refusal) if refusal.code == RefusalCode::ObjectMismatch
-        ));
+    if !same_log {
+        assert_refusal(
+            &outcome,
+            RefusalCode::ObjectMismatch,
+            "transparency consistency proof log id does not match",
+        );
+    } else if proof_prev_size != prev_size {
+        assert_refusal(
+            &outcome,
+            RefusalCode::ObjectMismatch,
+            "transparency consistency proof previous tree size does not match",
+        );
+    } else if proof_curr_size != curr_size {
+        assert_refusal(
+            &outcome,
+            RefusalCode::ObjectMismatch,
+            "transparency consistency proof tree size does not match",
+        );
     } else {
         match prev_size.cmp(&curr_size) {
-            Ordering::Greater => {
-                assert!(matches!(
-                    outcome,
-                    Err(ref refusal) if refusal.code == RefusalCode::Rollback
-                ));
-            }
+            Ordering::Greater => assert_refusal_code(&outcome, RefusalCode::Rollback),
             Ordering::Equal if prev_root != curr_root => {
-                assert!(matches!(
-                    outcome,
-                    Err(ref refusal) if refusal.code == RefusalCode::Equivocation
-                ));
+                assert_refusal_code(&outcome, RefusalCode::Equivocation);
             }
-            Ordering::Equal => {
-                assert_eq!(outcome, Ok(()));
-            }
-            Ordering::Less => {
-                assert!(matches!(
-                    outcome,
-                    Err(ref refusal) if refusal.code == RefusalCode::MissingDependency
-                ));
-            }
+            Ordering::Equal => assert_eq!(outcome, Ok(())),
+            Ordering::Less => assert_refusal_code(&outcome, RefusalCode::MissingDependency),
         }
     }
 
@@ -236,22 +238,17 @@ pub fn prove_transparency_verify_consistency_guards(
         };
         let extra_outcome = verify_consistency(&previous, &same_size_cp, &extra_proof);
         if same_log {
-            assert!(matches!(
-                extra_outcome,
-                Err(ref refusal) if refusal.code == RefusalCode::InvalidShape
-            ));
+            assert_refusal_code(&extra_outcome, RefusalCode::InvalidShape);
         } else {
-            assert!(matches!(
-                extra_outcome,
-                Err(ref refusal) if refusal.code == RefusalCode::ObjectMismatch
-            ));
+            assert_refusal_code(&extra_outcome, RefusalCode::ObjectMismatch);
         }
     }
 }
 
-/// Proves `digest_from_hex` wire-normalization totality, exact lowercase-hex
-/// grammar acceptance, uppercase/malformed rejection, short-length rejection,
-/// and lossless roundtrip over all 32-byte digests.
+/// Proves `digest_from_hex` wire-normalization exact 64-character lowercase-hex
+/// grammar acceptance, uppercase/malformed rejection, short-length (`0..=63`)
+/// and over-length (`65`, `66`) rejection, and lossless roundtrip over all
+/// 32-byte digests.
 ///
 /// # Panics
 /// Panics if `digest_from_hex` accepts malformed hex or fails to invert valid
@@ -264,17 +261,23 @@ pub fn prove_transparency_digest_from_hex_roundtrip(
     raw_bytes: [u8; HEX_LEN],
 ) {
     let encoded = encode_digest_stack(&digest);
-    let encoded_str = core::str::from_utf8(&encoded);
-    assert!(encoded_str.is_ok());
-    if let Ok(text) = encoded_str {
-        assert_eq!(digest_from_hex(text), Some(digest));
+    check_ascii_hex(&encoded, Some(digest));
 
-        let trunc = usize::from(short_len % 64);
-        let short_slice = text.get(..trunc);
-        assert!(short_slice.is_some());
-        if let Some(short) = short_slice {
-            assert_eq!(digest_from_hex(short), None);
-        }
+    let short_slice = encoded.get(..usize::from(short_len % 64));
+    assert!(short_slice.is_some());
+    if let Some(short) = short_slice {
+        check_ascii_hex(short, None);
+    }
+
+    let mut over_len = [b'a'; HEX_LEN + 2];
+    if let Some(prefix) = over_len.get_mut(..HEX_LEN) {
+        prefix.copy_from_slice(&encoded);
+    }
+    check_ascii_hex(&over_len, None);
+    let odd_over = over_len.get(..HEX_LEN + 1);
+    assert!(odd_over.is_some());
+    if let Some(odd) = odd_over {
+        check_ascii_hex(odd, None);
     }
 
     let mut tampered = encoded;
@@ -287,11 +290,7 @@ pub fn prove_transparency_digest_from_hex_roundtrip(
     if let Some(slot) = tampered.get_mut(usize::from(tamper_idx % 64)) {
         *slot = replacement;
     }
-    let tampered_str = core::str::from_utf8(&tampered);
-    assert!(tampered_str.is_ok());
-    if let Ok(bad_text) = tampered_str {
-        assert_eq!(digest_from_hex(bad_text), None);
-    }
+    check_ascii_hex(&tampered, None);
 
     let mut ascii = [0_u8; HEX_LEN];
     let mut all_valid = true;
@@ -318,7 +317,7 @@ mod kani_harnesses {
     use super::*;
 
     #[kani::proof]
-    #[kani::unwind(36)]
+    #[kani::unwind(64)]
     fn kani_transparency_verify_inclusion_guards() {
         let checkpoint_size: u64 = kani::any();
         let proof_size: u64 = kani::any();
@@ -354,7 +353,7 @@ mod kani_harnesses {
     }
 
     #[kani::proof]
-    #[kani::unwind(68)]
+    #[kani::unwind(72)]
     fn kani_transparency_verify_consistency_guards() {
         let prev_size: u64 = kani::any();
         let curr_size: u64 = kani::any();
@@ -397,7 +396,7 @@ mod kani_harnesses {
     }
 
     #[kani::proof]
-    #[kani::unwind(70)]
+    #[kani::unwind(72)]
     fn kani_transparency_digest_from_hex_roundtrip() {
         prove_transparency_digest_from_hex_roundtrip(
             kani::any(),
