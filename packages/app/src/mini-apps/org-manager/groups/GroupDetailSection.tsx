@@ -150,7 +150,7 @@ export function GroupDetailSection({
                 setAddUserId={setAddUserId}
               />
             ) : null}
-            <MiniAppSection>
+            <MiniAppSection className="org-manager-fill-section">
               <MiniAppSectionHeading>
                 {ORG_MANAGER_LABELS.members}
               </MiniAppSectionHeading>
@@ -192,7 +192,7 @@ export function GroupDetailSection({
           />
         ) : null}
         {activeTab === "links" ? (
-          <MiniAppSection>
+          <MiniAppSection className="org-manager-fill-section">
             <MiniAppSectionHeading>
               {ORG_MANAGER_LABELS.directContainerLinks}
             </MiniAppSectionHeading>

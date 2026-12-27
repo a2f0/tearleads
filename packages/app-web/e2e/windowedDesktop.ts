@@ -29,3 +29,14 @@ export async function openWindowedDesktop(page: Page): Promise<void> {
   await explorer.getByRole("button", { name: "Close window" }).click();
   await expect(pane.locator(".window")).toHaveCount(0);
 }
+
+export async function openSignedInWindowedDesktop(page: Page): Promise<void> {
+  // Name the account while one surface asks for it. In windows every open
+  // window shows the prompt, and the handler's click on the first one can
+  // land behind the window a deep link brought to the front.
+  await page.goto("/app/explorer");
+  await expect(page.locator(".routed-pane-main tbody tr").first()).toBeVisible({
+    timeout: 60_000,
+  });
+  await switchToWindowedDesktop(page);
+}
