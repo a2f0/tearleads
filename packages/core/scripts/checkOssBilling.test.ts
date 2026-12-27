@@ -129,6 +129,7 @@ describe("the parts that CI runs side by side", () => {
   test("are together the whole check", () => {
     const engine = run(["engine-tests"]);
     const engineWasm = run(["engine-wasm-tests"]);
+    const cliTests = run(["cli-tests"]);
     const others = run(["other-tests"]);
     const wasm = run(["wasm-artifacts"]);
     const native = run(["native-artifact"]);
@@ -139,6 +140,7 @@ describe("the parts that CI runs side by side", () => {
     for (const result of [
       engine,
       engineWasm,
+      cliTests,
       others,
       wasm,
       native,
@@ -154,8 +156,12 @@ describe("the parts that CI runs side by side", () => {
     expect(engineWasm.calls).toEqual([
       "test --locked --no-default-features -p tearleads-engine-wasm --features dev-services",
     ]);
+    expect(cliTests.calls).toEqual([
+      "test --locked --no-default-features -p tearleads-cli",
+    ]);
     expect(others.calls).toHaveLength(1);
-    expect(others.calls[0]?.match(/-p \S+/g)).toHaveLength(8);
+    expect(others.calls[0]?.match(/-p \S+/g)).toHaveLength(7);
+    expect(others.calls[0]).not.toMatch(/-p tearleads-cli( |$)/);
     expect(others.calls[0]).not.toMatch(/-p tearleads-engine( |$)/);
     expect(others.calls[0]).not.toMatch(/-p tearleads-engine-wasm( |$)/);
     expect(wasm.calls).toEqual([
@@ -176,6 +182,7 @@ describe("the parts that CI runs side by side", () => {
     expect(all.calls).toEqual([
       ...engine.calls,
       ...engineWasm.calls,
+      ...cliTests.calls,
       ...others.calls,
       ...wasm.calls,
       ...native.calls,
