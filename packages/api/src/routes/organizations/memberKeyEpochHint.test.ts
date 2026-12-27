@@ -26,6 +26,7 @@ import {
   commitDeviceChange,
 } from "../../../test/helpers/userDeviceChain";
 import { createRouteApp } from "../../routeApp";
+import { resolveUserKeyEpochHintAudience } from "../../workflows/organizations/memberKeyEpochChange";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -159,6 +160,38 @@ test("connected members are told of the new key, and not of an added device", as
   });
 });
 
+async function seedDirectGrantContainer(input: {
+  readonly manifestHash: string;
+  readonly memberUserId: string;
+  readonly organizationId: string;
+  readonly parentId: string;
+}): Promise<string> {
+  const containerId = crypto.randomUUID();
+  await Promise.all([
+    db.insert(containers).values({
+      depth: 1,
+      id: containerId,
+      organizationId: input.organizationId,
+      parentId: input.parentId,
+    }),
+    db.insert(accessManifestHeads).values({
+      epoch: 1,
+      manifestHash: input.manifestHash,
+      objectId: containerId,
+      objectKind: "container",
+      organizationId: input.organizationId,
+    }),
+    db.insert(accessManifestContainerGrantProjection).values({
+      accessLevel: "read",
+      containerId,
+      manifestHash: input.manifestHash,
+      subjectId: input.memberUserId,
+      subjectType: "user",
+    }),
+  ]);
+  return containerId;
+}
+
 test("user_key_epoch_changed includes live direct-grant container paths and excludes removed org members", async () => {
   const { admin, member, organizationId } = await organizationWithMember();
   const outsider = createTestUser();
@@ -176,31 +209,12 @@ test("user_key_epoch_changed includes live direct-grant container paths and excl
     .where(eq(containers.organizationId, outsiderOrgId))
     .limit(1);
   invariant(outsiderRoot, "expected outsider root container");
-  const childId = crypto.randomUUID();
-  const manifestHash = "a".repeat(64);
-  const childContainer = {
-    depth: 1,
-    id: childId,
+  const childId = await seedDirectGrantContainer({
+    manifestHash: "a".repeat(64),
+    memberUserId: member.userId,
     organizationId: outsiderOrgId,
     parentId: outsiderRoot.id,
-  };
-  await Promise.all([
-    db.insert(containers).values(childContainer),
-    db.insert(accessManifestHeads).values({
-      epoch: 1,
-      manifestHash,
-      objectId: childId,
-      objectKind: "container",
-      organizationId: outsiderOrgId,
-    }),
-    db.insert(accessManifestContainerGrantProjection).values({
-      accessLevel: "read",
-      containerId: childId,
-      manifestHash,
-      subjectId: member.userId,
-      subjectType: "user",
-    }),
-  ]);
+  });
 
   const { commit, events } = createDeviceStateRecorder(member);
   await commit(removal(member));
@@ -220,6 +234,21 @@ test("user_key_epoch_changed includes live direct-grant container paths and excl
   expect(Reflect.get(keyEpochHint ?? {}, "recipientUserIds")).not.toContain(
     admin.userId,
   );
+
+  // When live direct grants exceed the cap, audience resolution caps the list and warns.
+  await seedDirectGrantContainer({
+    manifestHash: "b".repeat(64),
+    memberUserId: member.userId,
+    organizationId: outsiderOrgId,
+    parentId: outsiderRoot.id,
+  });
+  const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
+  cleanups.push(() => warnSpy.mockRestore());
+  const capped = await resolveUserKeyEpochHintAudience(db, member.userId, {
+    maxContainers: 1,
+  });
+  expect(capped.containerIds).toHaveLength(1);
+  expect(warnSpy).toHaveBeenCalledTimes(1);
 });
 
 test("a removed member's new key changes nothing in that organization", async () => {

@@ -7,8 +7,9 @@
 //! fails.
 //!
 //! Before a write this device asks the people whom such a folder names for their devices, see
-//! [`AskedPeople`]. The directory of the organization may name a newer key of somebody too. The
-//! server signs none of that, so it is only a reason to ask again, once for each number.
+//! [`AskedPeople`]. The directory of the organization or a `user_key_epoch_changed` realtime hint
+//! may name a newer key of somebody too. The server signs none of that, so it is only a reason to
+//! ask again, once for each number.
 //!
 //! Sharing a folder with somebody who is in it already is different. It names their newest
 //! key, so afterwards nobody can tell that a removed device opens the folder's key. See

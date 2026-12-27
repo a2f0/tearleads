@@ -24,7 +24,8 @@ fn hinted_user_key_epoch_wakes_key_look_with_stale_directory_and_bounds_forged_h
     // the same hinted number does not wake a second look.
     assert_eq!(install.begin(NOW_MS + 3_000), None);
 
-    // A higher hinted epoch wakes one fresh verified look; clearing hints suppresses it.
+    // A higher hinted epoch wakes one fresh verified look; clearing hints suppresses
+    // an unlooked hint on disconnect/logout.
     install.session.note_hinted_user_key_epoch("bob", 99);
     let forged = install
         .begin(NOW_MS + 4_000)
@@ -32,4 +33,8 @@ fn hinted_user_key_epoch_wakes_key_look_with_stale_directory_and_bounds_forged_h
     assert!(forged.reasons.contains("bob:named:99"));
     install.record(forged, &KeyLookState::Finished, NOW_MS + 4_000);
     assert_eq!(install.begin(NOW_MS + 5_000), None);
+
+    install.session.note_hinted_user_key_epoch("bob", 100);
+    install.session.clear_hinted_user_key_epochs();
+    assert_eq!(install.begin(NOW_MS + 6_000), None);
 }

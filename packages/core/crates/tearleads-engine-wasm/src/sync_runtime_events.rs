@@ -250,11 +250,16 @@ impl WasmSyncRuntime {
                 self.personal_org_rotation
                     .apply(PersonalOrgRotationEvent::LocalCheckWanted);
             }
-            if let Ok(orgs) = list_organizations_with_directory_user(&mut key_storage, user_id) {
-                for (org_id, stored_epoch) in orgs {
-                    if stored_epoch.is_none_or(|e| e < i64::from(key_epoch)) {
-                        self.note_shared_org_rotation_wanted(Some(org_id), now_ms);
+            match list_organizations_with_directory_user(&mut key_storage, user_id) {
+                Ok(orgs) => {
+                    for (org_id, stored_epoch) in orgs {
+                        if stored_epoch.is_none_or(|e| e < i64::from(key_epoch)) {
+                            self.note_shared_org_rotation_wanted(Some(org_id), now_ms);
+                        }
                     }
+                }
+                Err(_) => {
+                    self.note_shared_org_rotation_wanted(None, now_ms);
                 }
             }
         }

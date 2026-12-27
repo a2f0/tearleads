@@ -351,8 +351,17 @@ export function createMswEventRouter(
     origin: MswSocketIdentity | null,
   ): Promise<void> => {
     for (const [client, interest] of socketInterestByClient) {
-      const scoped = scopeMswSubtreeHint(event, interest);
-      if (!scoped || (await isAuthorSession(client, origin))) continue;
+      const identity = await resolveClientIdentity(client);
+      const scoped = scopeMswSubtreeHint(event, interest, identity?.userId);
+      if (!scoped) continue;
+      if (
+        origin &&
+        identity &&
+        identity.userId === origin.userId &&
+        identity.sessionId === origin.sessionId
+      ) {
+        continue;
+      }
       sendRawSocketEvent(client, JSON.stringify(scoped));
     }
   };

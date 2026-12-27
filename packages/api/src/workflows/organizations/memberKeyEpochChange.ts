@@ -83,7 +83,8 @@ export async function runStampMemberKeyEpochChangeWorkflow(
 async function listLiveDirectGrantContainerIds(
   db: ApiDatabase,
   userId: string,
-): Promise<string[]> {
+  maxContainers: number,
+): Promise<{ readonly containerIds: string[]; readonly truncated: boolean }> {
   const result = await db.execute(sql`
     select distinct ${textExpression(sql`p.container_id`)} as "containerId"
     from ${accessManifestContainerGrantProjection} p
@@ -95,14 +96,18 @@ async function listLiveDirectGrantContainerIds(
     where p.subject_type = 'user'
       and p.subject_id = ${userId}
     order by "containerId" asc
-    limit ${MAX_KEY_EPOCH_HINT_CONTAINERS}
+    limit ${maxContainers + 1}
   `);
   const ids: string[] = [];
   for (const row of result.rows) {
     const id = Reflect.get(row, "containerId");
     if (typeof id === "string" && id.length > 0) ids.push(id);
   }
-  return ids;
+  const truncated = ids.length > maxContainers;
+  if (truncated) {
+    ids.length = maxContainers;
+  }
+  return { containerIds: ids, truncated };
 }
 
 /**
@@ -118,11 +123,19 @@ async function listLiveDirectGrantContainerIds(
 export async function resolveUserKeyEpochHintAudience(
   db: ApiDatabase,
   userId: string,
+  options?: { readonly maxContainers?: number | undefined },
 ): Promise<UserKeyEpochHintAudience> {
-  const [organizationIds, containerIds] = await Promise.all([
+  const maxContainers = options?.maxContainers ?? MAX_KEY_EPOCH_HINT_CONTAINERS;
+  const [organizationIds, directGrants] = await Promise.all([
     listActiveRosterOrganizationIds(db, userId),
-    listLiveDirectGrantContainerIds(db, userId),
+    listLiveDirectGrantContainerIds(db, userId, maxContainers),
   ]);
+  if (directGrants.truncated) {
+    console.warn(
+      `user_key_epoch_changed direct-grant audience for ${userId} truncated at ${maxContainers} containers`,
+    );
+  }
+  const { containerIds } = directGrants;
   const [coMembers, containerPaths] = await Promise.all([
     organizationIds.length > 0
       ? db
