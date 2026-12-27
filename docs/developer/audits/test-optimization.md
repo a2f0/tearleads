@@ -12,7 +12,7 @@ off. Re-measure before acting on any of it.
 CI runs the API, app, client SDK, bob-and-alice, and CLI suites in their own
 `Test (...)` jobs; see [CI and merge requirements](../ci-merge-gate.md). The
 bob-and-alice shards take the longest, about 160 to 180 s of cases for each of
-their four workers across four shards, before the app with 150 s and the API
+their four workers across four shards, before the app with 165 s and the API
 with 145 s for each of two.
 SDK savings alone rarely shorten CI. The app suite runs its files in two workers,
 each running one test at a time (`--max-concurrency=1`), so its case sums
@@ -171,7 +171,7 @@ Some of that cost is deliberate:
 - **Split the long suites across CI runners.** On CI, the API suite runs in
   three Bun shards, the app suite in two, and the bob-and-alice suite in four,
   so no job carries a whole long suite. (The Bun CLI ran in five shards before
-  native Rust in `tearleads-cli`, and the client SDK in two until its suite
+  moving to native Rust in `tearleads-cli`, and the client SDK in two until its
   shrank; see
   [balancing shards](#balance-shards-by-measured-time).) The old Bun
   CLI suite (33 files, about 15-19 minutes serially on CI) used to run inside
@@ -293,7 +293,7 @@ round-robin and timed cuts give these shard case sums:
 
 | Suite | Round-robin (s) | Timed (s) |
 | --- | --- | --- |
-| app | 389, 277, 430 | 356, 363, 378 |
+| app | 329, 339 | 334, 334 |
 | API | 259, 325, 292 | 288, 295, 294 |
 | bob-and-alice | 941, 672, 592, 457 | 634, 648, 674, 706 |
 
