@@ -346,3 +346,39 @@ fn the_directory_is_not_stored_without_its_group() {
     assert_eq!(keep(&removed.body), 0);
     assert_eq!(stored(&device.host), before);
 }
+
+/// Local commits append to the Merkle-indexed `principal_history_*` tables and
+/// persist each new signed `organization_policy_directories` version atomically.
+#[test]
+fn local_commits_extend_v2_history_index_and_organization_directories() {
+    use tearleads_client::repos::principal_history::{
+        get_principal_history_prefix, max_cached_organization_directory_version,
+        read_organization_policy_directories_range,
+    };
+    use tearleads_engine::admin::policy_history::principal_history_scope_id;
+
+    let mut groups = Groups::new();
+    let created = groups.create().body;
+    let added = groups.commit("addUserToGroup", &add_bob()).body;
+
+    let mut storage = HostStoragePort::new(&groups.host);
+    for (kind, id, expected_ver) in [("organization", ORG_ID, 3_i64), ("group", GROUP_ID, 2_i64)] {
+        let scope = principal_history_scope_id(kind, id);
+        let prefix = get_principal_history_prefix(&mut storage, &scope)
+            .unwrap()
+            .unwrap_or_else(|| panic!("missing prefix for {scope}"));
+        assert_eq!(prefix.version, expected_ver);
+        let parsed: Value = serde_json::from_str(&prefix.progress).unwrap();
+        assert_eq!(parsed["format"], 2);
+        assert_eq!(parsed["version"], expected_ver);
+    }
+    assert_eq!(
+        max_cached_organization_directory_version(&mut storage, ORG_ID).unwrap(),
+        Some(3)
+    );
+    let dirs = read_organization_policy_directories_range(&mut storage, ORG_ID, 1, 10).unwrap();
+    let versions: Vec<i64> = dirs.iter().map(|r| r.version).collect();
+    assert!(versions.contains(&2), "{versions:?}");
+    assert!(versions.contains(&3), "{versions:?}");
+    let _ = (created, added);
+}

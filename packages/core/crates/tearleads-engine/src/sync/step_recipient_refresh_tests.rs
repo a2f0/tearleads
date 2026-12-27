@@ -60,6 +60,30 @@ fn a_group_changes_only_from_the_newest_state_that_the_lane_has_read() {
     assert_eq!(team.verified_version(), Some(4));
     for (step, change) in [("remove-carol", remove(CAROL)), ("grant", grant())] {
         let refused = team.here.author(step, TEAM, &change).map(drop);
+        // Warmup persisted the newer verified organization and group policies,
+        // so authoring against the pre-warmup organization head is refused as stale.
+        assert!(
+            matches!(&refused, Err(SyncError::Protocol(msg)) if msg.contains("stale")),
+            "{step}: {refused:?}"
+        );
+    }
+
+    // Even when only the group checkpoint advanced (without replacing cached bundles),
+    // authoring against the older cached group still fails closed with RecipientBehind.
+    let mut team_cp_only = Team::new();
+    let team_v4 = &team_cp_only.states[AFTER];
+    let _ = advance_principal_policy_checkpoint(
+        &mut team_cp_only.here.storage,
+        "group",
+        TEAM,
+        ORG,
+        i64::try_from(team_v4.version).unwrap(),
+        &team_v4.state_hash,
+        SIGNED_AT,
+    )
+    .unwrap();
+    for (step, change) in [("remove-carol", remove(CAROL)), ("grant", grant())] {
+        let refused = team_cp_only.here.author(step, TEAM, &change).map(drop);
         assert!(
             matches!(&refused, Err(SyncError::RecipientBehind(Recipient::Group(id))) if id == TEAM),
             "{step}: {refused:?}"

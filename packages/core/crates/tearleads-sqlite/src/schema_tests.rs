@@ -426,5 +426,75 @@ fn native_exec_many_prepares_once_and_rolls_back_atomically_inside_savepoint() {
         count.rows[0].columns.get("n"),
         Some(&SqlValue::Integer(500))
     );
-    assert_eq!(client_sdk_tables().len(), 82);
+    assert_eq!(client_sdk_tables().len(), 83);
+}
+
+#[test]
+fn migration_v32_to_v33_creates_organization_policy_directories_and_repo_roundtrips() {
+    use tearleads_client::repos::principal_history::{
+        OrganizationPolicyDirectoryRow, max_cached_organization_directory_version,
+        read_organization_policy_directories_range, write_organization_policy_directories,
+    };
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    let up_to_v32 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..31];
+    assert_eq!(up_to_v32.last().unwrap().version, 32);
+    let _ = migrate_local_schema_subset(&mut conn, up_to_v32, 1000, |_| Ok(())).unwrap();
+    let state = migrate_local_schema(&mut conn, 2000).unwrap();
+    assert!(matches!(
+        state,
+        LocalSchemaState::Behind { version: 32, .. }
+    ));
+    assert_eq!(
+        migrate_local_schema(&mut conn, 3000).unwrap(),
+        LocalSchemaState::Current {
+            version: LOCAL_SCHEMA_LATEST_VERSION
+        }
+    );
+
+    assert_eq!(
+        max_cached_organization_directory_version(&mut conn, "org-1").unwrap(),
+        None
+    );
+    write_organization_policy_directories(
+        &mut conn,
+        &[
+            OrganizationPolicyDirectoryRow {
+                organization_id: "org-1".to_owned(),
+                version: 1,
+                state_hash: "a".repeat(64),
+                payload_ciphertext_hash: "1".repeat(64),
+                ciphertext: "ct-1".to_owned(),
+            },
+            OrganizationPolicyDirectoryRow {
+                organization_id: "org-1".to_owned(),
+                version: 3,
+                state_hash: "c".repeat(64),
+                payload_ciphertext_hash: "3".repeat(64),
+                ciphertext: "ct-3".to_owned(),
+            },
+            OrganizationPolicyDirectoryRow {
+                organization_id: "org-2".to_owned(),
+                version: 9,
+                state_hash: "d".repeat(64),
+                payload_ciphertext_hash: "9".repeat(64),
+                ciphertext: "ct-9".to_owned(),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        max_cached_organization_directory_version(&mut conn, "org-1").unwrap(),
+        Some(3)
+    );
+    let range = read_organization_policy_directories_range(&mut conn, "org-1", 1, 3).unwrap();
+    assert_eq!(range.len(), 2);
+    assert_eq!(range[0].version, 1);
+    assert_eq!(range[0].ciphertext, "ct-1");
+    assert_eq!(range[1].version, 3);
+    assert_eq!(range[1].ciphertext, "ct-3");
+    assert_eq!(
+        read_organization_policy_directories_range(&mut conn, "org-1", 4, 2).unwrap(),
+        Vec::new()
+    );
 }

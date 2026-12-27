@@ -2,8 +2,10 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
+    prune_superseded_principal_policy_bundles,
 };
 use tearleads_core::keying::principal::{
     principal_member_envelopes_root, principal_state_payload_ciphertext_hash,
@@ -13,6 +15,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifac
 use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
+use super::policy_history_directory::held_directory;
 use super::policy_history_walk::parse_head_from_state;
 use super::policy_snapshot::check_covered_by_state;
 use super::wire::{req_non_empty_str, req_obj, req_str};
@@ -193,4 +196,74 @@ pub(crate) fn verify_and_build_current_bundle(
         "currentPayload": payload,
         "currentMemberEnvelopes": member_envelopes,
     }))
+}
+
+/// Encodes `principal_history_prefixes.current_json` in the canonical format
+/// indexed by `principal_history_prefixes_key_fingerprint_idx`.
+pub(crate) fn encode_prefix_current_json(
+    head: &super::policy_types::PrincipalHeadRef,
+    current_bundle: Option<&Value>,
+) -> Result<String, SyncError> {
+    match current_bundle {
+        Some(bundle) => {
+            let mut normalized = bundle.clone();
+            if let Some(obj) = normalized.as_object_mut()
+                && let Some(env_array) = obj
+                    .get("currentMemberEnvelopes")
+                    .and_then(|v| v.get("envelopes"))
+                    .filter(|v| v.is_array())
+                    .cloned()
+            {
+                obj.insert("currentMemberEnvelopes".to_owned(), env_array);
+            }
+            serde_json::to_string(&normalized)
+                .map_err(|e| SyncError::Protocol(format!("serialize currentBundle failed: {e}")))
+        }
+        None => serde_json::to_string(&head.to_json())
+            .map_err(|e| SyncError::Protocol(format!("serialize head failed: {e}"))),
+    }
+}
+
+/// Prunes superseded (`is_current = 0`) bundles for `(principal_type, principal_id)`
+/// while preserving any group bundle still cited by the held organization directory
+/// (for `directory_member_identity` / `get_signed_member_identity`). When an
+/// organization policy itself is stored, also prunes newly obsolete superseded rows
+/// for every group in its updated directory.
+///
+/// # Errors
+/// Returns [`RepoError`] on SQLite failure.
+pub fn prune_superseded_policy_bundles_for_org<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    organization_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+) -> Result<(), RepoError> {
+    let dir = match held_directory(tx, organization_id) {
+        Ok(dir) => dir,
+        Err(SyncError::Repo(err)) => return Err(err),
+        Err(_) => None,
+    };
+    if principal_type == "group" {
+        let cited_hash = dir.as_ref().and_then(|d| {
+            d.group_heads
+                .iter()
+                .find(|h| h.principal_id == principal_id)
+                .map(|h| h.state_hash.as_str())
+        });
+        return prune_superseded_principal_policy_bundles(tx, "group", principal_id, cited_hash);
+    }
+    prune_superseded_principal_policy_bundles(tx, principal_type, principal_id, None)?;
+    if principal_type == "organization"
+        && let Some(dir) = dir
+    {
+        for group_head in &dir.group_heads {
+            prune_superseded_principal_policy_bundles(
+                tx,
+                "group",
+                &group_head.principal_id,
+                Some(&group_head.state_hash),
+            )?;
+        }
+    }
+    Ok(())
 }

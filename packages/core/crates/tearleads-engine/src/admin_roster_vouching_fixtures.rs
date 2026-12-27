@@ -371,6 +371,10 @@ impl MockRosterHttp {
         let pinned = pin.and_then(|pin| self.pinned_policies.get(&pin));
         let mut page = pinned.unwrap_or(current).clone();
         let states = page["previousStates"].as_array().unwrap();
+        let head_version = states.len() + 1;
+        if after >= head_version {
+            return json_resp(400, &json!({ "error": "Invalid principal history cursor" }));
+        }
         let end = states.len().min(after + HISTORY_PAGE);
         let next = (end < states.len()).then_some(end);
         page["previousStates"] = Value::Array(states[after..end].to_vec());

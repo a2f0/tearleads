@@ -114,3 +114,19 @@ pub(super) fn step_31_add_leave_request_check_root_keys<S: StoragePort + ?Sized>
              AND ("root_signing_key_fingerprint" IS NULL OR "root_recovery_key_fingerprint" IS NULL)"#,
     )
 }
+
+pub(super) fn step_33_add_organization_policy_directories<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    exec_plain(
+        storage,
+        r#"CREATE TABLE IF NOT EXISTS "organization_policy_directories" (
+  "organization_id" TEXT NOT NULL,
+  "version" INTEGER NOT NULL,
+  "state_hash" TEXT NOT NULL,
+  "payload_ciphertext_hash" TEXT NOT NULL,
+  "ciphertext" TEXT NOT NULL,
+  PRIMARY KEY ("organization_id", "version", "state_hash")
+)"#,
+    )
+}

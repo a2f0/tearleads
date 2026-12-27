@@ -94,6 +94,7 @@ mod org_read_model_apply;
 mod org_read_model_denials;
 mod org_read_model_lanes;
 mod org_read_model_types;
+mod organization_directories;
 /// Principal history Merkle evidence, ref-counted nodes, prefixes, stages, and key archives.
 pub mod principal_history;
 mod principal_history_retention;

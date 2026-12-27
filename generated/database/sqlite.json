@@ -33,7 +33,8 @@
     "add_directory_user_key_epoch",
     "add_blob_thumbnail_retry_budget",
     "add_leave_request_check_root_keys",
-    "add_document_attachment_repair_requested_at"
+    "add_document_attachment_repair_requested_at",
+    "add_organization_policy_directories"
   ],
   "tables": [
     {
@@ -5316,6 +5317,82 @@
       "ddl": [
         "CREATE TABLE IF NOT EXISTS \"organization_observed_identity_pins\" (\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"organization_id\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"format_version\" INTEGER NOT NULL,\n  \"signing_suite\" TEXT NOT NULL,\n  \"signing_public_key\" TEXT NOT NULL,\n  \"signing_key_fingerprint\" TEXT NOT NULL,\n  \"encapsulation_suite\" TEXT NOT NULL,\n  \"encapsulation_public_key\" TEXT NOT NULL,\n  \"encapsulation_key_fingerprint\" TEXT NOT NULL,\n  \"first_seen_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"identity_trust_domain\", \"organization_id\", \"user_id\")\n)",
         "CREATE UNIQUE INDEX IF NOT EXISTS \"organization_observed_identity_pins_domain_org_signing_fp_idx\" ON \"organization_observed_identity_pins\" (\"identity_trust_domain\", \"organization_id\", \"signing_key_fingerprint\")"
+      ]
+    },
+    {
+      "name": "organization_policy_directories",
+      "kind": "table",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_history.rs",
+      "description": "Verified immutable organization directory payloads keyed by the signed\norganization policy version and state hash. Readers must re-check\n`payload_ciphertext_hash` against the verified `principal_history_entries`\nstate's `payloadCiphertextHash` before trusting `ciphertext`.",
+      "columns": [
+        {
+          "name": "organization_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization the directory payload belongs to."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Organization policy version that signed this directory."
+        },
+        {
+          "name": "state_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 `stateHash` of that signed organization policy version."
+        },
+        {
+          "name": "payload_ciphertext_hash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Hex SHA-256 digest of `ciphertext` matching\n`state.payloadCiphertextHash`."
+        },
+        {
+          "name": "ciphertext",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Verified base64-encoded v2 organization authority descriptor payload."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "organization_policy_directories_organization_id_version_state_hash_pk",
+          "columns": [
+            "organization_id",
+            "version",
+            "state_hash"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"organization_policy_directories\" (\n  \"organization_id\" TEXT NOT NULL,\n  \"version\" INTEGER NOT NULL,\n  \"state_hash\" TEXT NOT NULL,\n  \"payload_ciphertext_hash\" TEXT NOT NULL,\n  \"ciphertext\" TEXT NOT NULL,\n  PRIMARY KEY (\"organization_id\", \"version\", \"state_hash\")\n)"
       ]
     },
     {
