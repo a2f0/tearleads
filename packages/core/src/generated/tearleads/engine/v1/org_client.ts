@@ -5,6 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { AbandonPolicyJournalResponse, DiscardUnreadablePolicyJournalResponse, GetBoundUserIdResponse, GetDeviceEnrollmentResponse, GetOrganizationRootResponse, GetOrgReadModelResponse, GetPolicyJournalStatusResponse, ListLocalIntentsResponse, ListLocalOrganizationsResponse, ListLocalSyncNoticesResponse, ListOrgSyncPausesResponse, ListSecurityIncidentsResponse, MeasureOrgDeviceDataUsageResponse, RecordSecurityIncidentResponse, SetIdentityAccountBindingResponse, SetOrgSyncPauseResponse } from "./org_pb";
 import { AbandonPolicyJournalRequestSchema, AbandonPolicyJournalResponseSchema, DiscardUnreadablePolicyJournalRequestSchema, DiscardUnreadablePolicyJournalResponseSchema, GetBoundUserIdRequestSchema, GetBoundUserIdResponseSchema, GetDeviceEnrollmentRequestSchema, GetDeviceEnrollmentResponseSchema, GetOrganizationRootRequestSchema, GetOrganizationRootResponseSchema, GetOrgReadModelRequestSchema, GetOrgReadModelResponseSchema, GetPolicyJournalStatusRequestSchema, GetPolicyJournalStatusResponseSchema, ListLocalIntentsRequestSchema, ListLocalIntentsResponseSchema, ListLocalOrganizationsRequestSchema, ListLocalOrganizationsResponseSchema, ListLocalSyncNoticesRequestSchema, ListLocalSyncNoticesResponseSchema, ListOrgSyncPausesRequestSchema, ListOrgSyncPausesResponseSchema, ListSecurityIncidentsRequestSchema, ListSecurityIncidentsResponseSchema, MeasureOrgDeviceDataUsageRequestSchema, MeasureOrgDeviceDataUsageResponseSchema, RecordSecurityIncidentRequestSchema, RecordSecurityIncidentResponseSchema, SetIdentityAccountBindingRequestSchema, SetIdentityAccountBindingResponseSchema, SetOrgSyncPauseRequestSchema, SetOrgSyncPauseResponseSchema } from "./org_pb";
+import type { GetLocalPolicyHistoryPageResponse } from "./org_policy_history_pb";
+import { GetLocalPolicyHistoryPageRequestSchema, GetLocalPolicyHistoryPageResponseSchema } from "./org_policy_history_pb";
 import type { CoreAsyncTransport, CoreWasmTransport } from "../../../../transport";
 import { assertWellFormedString, callCoreRpc, callCoreRpcAsync } from "../../../../rpc";
 
@@ -21,6 +23,7 @@ export interface EngineOrgServiceClient {
   readonly getOrganizationRoot: (request?: MessageInitShape<typeof GetOrganizationRootRequestSchema>) => GetOrganizationRootResponse;
   readonly listLocalOrganizations: (request?: MessageInitShape<typeof ListLocalOrganizationsRequestSchema>) => ListLocalOrganizationsResponse;
   readonly getOrgReadModel: (request?: MessageInitShape<typeof GetOrgReadModelRequestSchema>) => GetOrgReadModelResponse;
+  readonly getLocalPolicyHistoryPage: (request?: MessageInitShape<typeof GetLocalPolicyHistoryPageRequestSchema>) => GetLocalPolicyHistoryPageResponse;
   readonly listOrgSyncPauses: (request?: MessageInitShape<typeof ListOrgSyncPausesRequestSchema>) => ListOrgSyncPausesResponse;
   readonly setOrgSyncPause: (request?: MessageInitShape<typeof SetOrgSyncPauseRequestSchema>) => SetOrgSyncPauseResponse;
   readonly listLocalIntents: (request?: MessageInitShape<typeof ListLocalIntentsRequestSchema>) => ListLocalIntentsResponse;
@@ -61,6 +64,12 @@ export function createEngineOrgServiceClient(transport: CoreWasmTransport): Engi
       assertWellFormedString("organization id", request?.organizationId);
       assertWellFormedString("requester user id", request?.requesterUserId);
       return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/GetOrgReadModel", GetOrgReadModelRequestSchema, GetOrgReadModelResponseSchema, request);
+    },
+    getLocalPolicyHistoryPage(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("principal id", request?.principalId);
+      assertWellFormedString("pinned state hash", request?.pinnedStateHash);
+      return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/GetLocalPolicyHistoryPage", GetLocalPolicyHistoryPageRequestSchema, GetLocalPolicyHistoryPageResponseSchema, request);
     },
     listOrgSyncPauses(request) {
       return callCoreRpc(transport, "tearleads.engine.v1.EngineOrgService/ListOrgSyncPauses", ListOrgSyncPausesRequestSchema, ListOrgSyncPausesResponseSchema, request);
@@ -147,6 +156,7 @@ export interface AsyncEngineOrgServiceClient {
   readonly getOrganizationRoot: (request?: MessageInitShape<typeof GetOrganizationRootRequestSchema>) => Promise<GetOrganizationRootResponse>;
   readonly listLocalOrganizations: (request?: MessageInitShape<typeof ListLocalOrganizationsRequestSchema>) => Promise<ListLocalOrganizationsResponse>;
   readonly getOrgReadModel: (request?: MessageInitShape<typeof GetOrgReadModelRequestSchema>) => Promise<GetOrgReadModelResponse>;
+  readonly getLocalPolicyHistoryPage: (request?: MessageInitShape<typeof GetLocalPolicyHistoryPageRequestSchema>) => Promise<GetLocalPolicyHistoryPageResponse>;
   readonly listOrgSyncPauses: (request?: MessageInitShape<typeof ListOrgSyncPausesRequestSchema>) => Promise<ListOrgSyncPausesResponse>;
   readonly setOrgSyncPause: (request?: MessageInitShape<typeof SetOrgSyncPauseRequestSchema>) => Promise<SetOrgSyncPauseResponse>;
   readonly listLocalIntents: (request?: MessageInitShape<typeof ListLocalIntentsRequestSchema>) => Promise<ListLocalIntentsResponse>;
@@ -187,6 +197,12 @@ export function createAsyncEngineOrgServiceClient(transport: CoreAsyncTransport)
       assertWellFormedString("organization id", request?.organizationId);
       assertWellFormedString("requester user id", request?.requesterUserId);
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/GetOrgReadModel", GetOrgReadModelRequestSchema, GetOrgReadModelResponseSchema, request);
+    },
+    async getLocalPolicyHistoryPage(request) {
+      assertWellFormedString("organization id", request?.organizationId);
+      assertWellFormedString("principal id", request?.principalId);
+      assertWellFormedString("pinned state hash", request?.pinnedStateHash);
+      return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/GetLocalPolicyHistoryPage", GetLocalPolicyHistoryPageRequestSchema, GetLocalPolicyHistoryPageResponseSchema, request);
     },
     listOrgSyncPauses(request) {
       return callCoreRpcAsync(transport, "tearleads.engine.v1.EngineOrgService/ListOrgSyncPauses", ListOrgSyncPausesRequestSchema, ListOrgSyncPausesResponseSchema, request);

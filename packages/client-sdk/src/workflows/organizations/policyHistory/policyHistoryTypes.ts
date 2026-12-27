@@ -6,6 +6,9 @@ import type {
 
 export type OrganizationPrincipalMemberChangeType =
   "added" | "removed" | "role_changed";
+
+export type OrganizationPolicyGroupDetailsStatus =
+  "ready" | "pending" | "unavailable";
 export interface OrganizationPrincipalMemberChange {
   readonly changeType: OrganizationPrincipalMemberChangeType;
   readonly userId: string;
@@ -36,6 +39,8 @@ export interface OrganizationGroupPolicyHistory
   readonly groupId: string;
   readonly organizationId: string;
   readonly principalType: "group";
+  /** Present on local snapshots: whether every entry in this page is cached locally. */
+  readonly isComplete?: boolean | undefined;
 }
 export interface OrganizationPolicyHistory
   extends OrganizationPrincipalPolicyHistory {
@@ -44,6 +49,8 @@ export interface OrganizationPolicyHistory
   readonly entries: OrganizationPolicyHistoryEntry[];
   readonly organizationId: string;
   readonly principalType: "organization";
+  /** Present on local snapshots: whether every directory and cited group is cached locally. */
+  readonly isComplete?: boolean | undefined;
 }
 
 export interface OrganizationPolicyHistoryEntry
@@ -67,7 +74,11 @@ export interface OrganizationPolicyGroupChange {
   readonly version: number;
   readonly previousKeyEpoch: number | null;
   readonly keyEpoch: number;
-  /** Null if the group was deleted and the server withholds its history. */
+  /** Whether member and grant diffs are ready, pending local fetch, or withheld by the server. */
+  readonly groupDetailsStatus?:
+    | OrganizationPolicyGroupDetailsStatus
+    | undefined;
+  /** Null if the group's details are pending local fetch or withheld for a deleted group. */
   readonly changes: OrganizationPrincipalMemberChange[] | null;
   /** Null together with `changes`. */
   readonly grantChanges: OrganizationPolicyGrantChange[] | null;

@@ -26,6 +26,9 @@ use crate::tests_remote_org_mutations::{
 };
 use crate::tests_remote_org_proto::{decode_spec, org_req};
 
+#[path = "tests_remote_org_history_parallel.rs"]
+pub(crate) mod parallel;
+
 fn page_request(build: impl FnOnce(&mut RemoteOrgWorkflowRequest)) -> RemoteOrgWorkflowRequest {
     org_req(RemoteOrgWorkflowOperation::LoadPolicyHistoryPage, |r| {
         r.organization_id = Some("org-1".to_owned());

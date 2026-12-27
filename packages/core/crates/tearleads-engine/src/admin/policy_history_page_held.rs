@@ -1,42 +1,50 @@
 //! Group versions that a page of an organization's history compares, and those of
 //! them that this device already holds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
+use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::checkpoints::PrincipalPolicyPin;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::principal_history::{
     OrganizationPolicyDirectoryRow, read_organization_policy_directories_range,
     write_organization_policy_directories,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::{StringMap, collect_btree_map};
+use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
 use tearleads_core::keying::principal::principal_state_payload_ciphertext_hash;
 
-use super::policy_history::{
-    VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
-};
-use super::policy_history_bundle::{
-    extract_projection_member_user_ids, try_load_cached_principal_history,
-};
-use super::policy_history_catch_up::contains_head;
-use super::policy_history_directory::directory_in;
+use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history_bundle::try_load_cached_principal_history;
+use super::policy_history_catch_up::{contains_head, false_group_policy, newer_checkpoint};
+use super::policy_history_directory::{directory_in, founder_of, is_false_policy};
 use super::policy_history_org::{
     OrganizationDirectoryPayloadEvidence, OrganizationGroupHeadDiff,
-    VerifiedOrganizationDirectoryPayload,
+    PolicyHistorySource as HistoryGrant, VerifiedOrganizationDirectoryPayload,
+    bind_organization_directory_payload, parse_organization_policy_history_page,
 };
-use super::policy_history_page::{EntriesByHash, PageDirectories, PageWindow};
+use super::policy_history_page::{EntriesByHash, PageDirectories, PageGroups, PageWindow};
+use super::policy_history_page_cache::load_local_verified_summary;
+use super::policy_history_page_step::{GroupRead, GroupReads};
 use super::policy_history_proof::load_verified_principal_history_entry;
-use super::policy_history_resume::{
-    ResumeHistoryOutcome, ResumeHistoryRequest, try_resume_verified_history,
-};
 use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::{SyncError, hex_lower};
 
-/// Heads whose states the page compares, by group.
-pub(super) fn needed_group_heads(
-    directories: &PageDirectories,
+/// Contiguous cryptographically bound organization directory payloads loaded
+/// from local SQLite starting at `window.directory_version_range().0`.
+pub(super) struct CachedDirectoryPrefix {
+    /// Bound directory payloads in strictly ascending version order.
+    pub(super) bound: Vec<VerifiedOrganizationDirectoryPayload>,
+    /// Highest contiguous version verified from cache, or `None` if empty.
+    pub(super) max_version: Option<u64>,
+    /// `true` iff every version in the page window (including predecessor) is cached & bound.
+    pub(super) is_complete: bool,
+}
+
+/// Heads whose states `changes` compare, by group.
+pub(super) fn needed_group_heads_for_diffs(
+    changes: &[OrganizationGroupHeadDiff],
 ) -> StringMap<Vec<PrincipalHeadRef>> {
     let mut needed: StringMap<Vec<PrincipalHeadRef>> = StringMap::new();
     let updated = |diff: &OrganizationGroupHeadDiff| {
@@ -45,7 +53,7 @@ pub(super) fn needed_group_heads(
             .flat_map(|(previous, head)| [previous.clone(), head.clone()])
             .collect::<Vec<_>>()
     };
-    for diff in &directories.changes {
+    for diff in changes {
         for head in diff.added.iter().cloned().chain(updated(diff)) {
             if let Some(heads) = needed.get_or_insert_default(&head.principal_id)
                 && !heads.contains(&head)
@@ -55,6 +63,13 @@ pub(super) fn needed_group_heads(
         }
     }
     needed
+}
+
+/// Heads whose states the page compares, by group.
+pub(super) fn needed_group_heads(
+    directories: &PageDirectories,
+) -> StringMap<Vec<PrincipalHeadRef>> {
+    needed_group_heads_for_diffs(&directories.changes)
 }
 
 /// The newest verified history of a group that this device holds whole.
@@ -107,10 +122,13 @@ pub(super) fn entries_of(
 
 /// Persists bound, verified organization directory payloads into the local
 /// `organization_policy_directories` cache inside a best-effort savepoint.
+///
+/// Propagates [`RepoError::SavepointRollbackFailed`] because a failed rollback
+/// leaves the outer SQLite transaction dirty.
 pub(super) fn persist_verified_organization_directories<S: StoragePort + ?Sized>(
     storage: &mut S,
     verified: &[VerifiedOrganizationDirectoryPayload],
-) {
+) -> Result<(), SyncError> {
     let rows: Vec<OrganizationPolicyDirectoryRow> = verified
         .iter()
         .filter_map(|item| {
@@ -124,17 +142,33 @@ pub(super) fn persist_verified_organization_directories<S: StoragePort + ?Sized>
             })
         })
         .collect();
-    let _ = write_organization_policy_directories(storage, &rows);
+    if let Err(err @ RepoError::SavepointRollbackFailed(_)) =
+        write_organization_policy_directories(storage, &rows)
+    {
+        return Err(err.into());
+    }
+    Ok(())
 }
 
-fn cached_evidence_for_window<S: StoragePort + ?Sized>(
+/// Loads and cryptographically binds the longest contiguous cached directory
+/// prefix starting at `window.directory_version_range().0`.
+///
+/// Recomputes SHA-256 over every cached row's `ciphertext` and binds it to the
+/// Merkle-verified signed history entry in `window`. Stops immediately at the
+/// first missing or tampered row so forged rows are never trusted or skipped.
+pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     window: &PageWindow,
-) -> Result<Option<Vec<OrganizationDirectoryPayloadEvidence>>, SyncError> {
+) -> Result<CachedDirectoryPrefix, SyncError> {
+    let empty = CachedDirectoryPrefix {
+        bound: Vec::new(),
+        max_version: None,
+        is_complete: false,
+    };
     let (min_ver, max_ver) = window.directory_version_range();
     let (Ok(min_i64), Ok(max_i64)) = (i64::try_from(min_ver), i64::try_from(max_ver)) else {
-        return Ok(None);
+        return Ok(empty);
     };
     let rows = match read_organization_policy_directories_range(
         storage,
@@ -143,7 +177,7 @@ fn cached_evidence_for_window<S: StoragePort + ?Sized>(
         max_i64,
     ) {
         Ok(rows) => rows,
-        Err(tearleads_client::repos::RepoError::CorruptRow(_)) => return Ok(None),
+        Err(RepoError::CorruptRow(_)) => return Ok(empty),
         Err(err) => return Err(err.into()),
     };
     let mut by_key: BTreeMap<(u64, String), OrganizationPolicyDirectoryRow> = BTreeMap::new();
@@ -152,253 +186,215 @@ fn cached_evidence_for_window<S: StoragePort + ?Sized>(
             let _ = by_key.insert((ver, row.state_hash.clone()), row);
         }
     }
-    let mut evidence = Vec::new();
+    let mut bound = Vec::new();
+    let mut expected_count = 0_usize;
+    let mut stopped = false;
     for entry in window.signed_entries() {
+        expected_count += 1;
+        if stopped {
+            continue;
+        }
         let Some(state) = entry.get("state") else {
-            return Ok(None);
+            stopped = true;
+            continue;
         };
         let Ok(reference) = parse_head_from_state(state) else {
-            return Ok(None);
+            stopped = true;
+            continue;
         };
         let Some(row) = by_key.get(&(reference.version, reference.state_hash.clone())) else {
-            return Ok(None);
+            stopped = true;
+            continue;
         };
-        let digest = principal_state_payload_ciphertext_hash(&row.ciphertext);
-        let ciphertext_hash = hex_lower(&digest);
+        let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(&row.ciphertext));
         let Ok(descriptor) = directory_in(&row.ciphertext, organization_id) else {
-            return Ok(None);
+            stopped = true;
+            continue;
         };
-        evidence.push(OrganizationDirectoryPayloadEvidence {
+        let ev = OrganizationDirectoryPayloadEvidence {
             reference,
             ciphertext: row.ciphertext.clone(),
             ciphertext_hash,
             descriptor,
-        });
+        };
+        match bind_organization_directory_payload(&ev, entry) {
+            Ok(verified) => bound.push(verified),
+            Err(_) => stopped = true,
+        }
     }
-    Ok(Some(evidence))
+    let max_version = bound.last().map(|item| item.reference.version);
+    let is_complete = expected_count > 0 && bound.len() == expected_count;
+    Ok(CachedDirectoryPrefix {
+        bound,
+        max_version,
+        is_complete,
+    })
 }
 
-fn load_warm_org_summary<S: StoragePort + ?Sized>(
+/// Checks whether every group head referenced by `cached_prefix` diffs is
+/// already held locally (and fails closed if any held group bundle is false).
+pub(super) fn cached_prefix_group_heads_all_held<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
-    expected_org_state_hash: &str,
-) -> Result<Option<VerifiedPrincipalHistorySummary>, SyncError> {
-    if let Some(summary) = try_load_cached_principal_history(
-        storage,
-        "organization",
-        organization_id,
-        expected_org_state_hash,
-    )? {
-        return Ok(Some(summary));
-    }
-    let req = ResumeHistoryRequest {
-        organization_id,
-        principal_type: "organization",
-        principal_id: organization_id,
-        checkpoint: &PrincipalPolicyPin::OwnerOnly,
-        external_authority: None,
-        check_external_authority: false,
-        expected_references: &[],
-    };
-    let ResumeHistoryOutcome::Valid(resumed) = try_resume_verified_history(storage, &req)? else {
-        return Ok(None);
-    };
-    if resumed.head.state_hash != expected_org_state_hash {
-        return Ok(None);
-    }
-    let entries: Vec<serde_json::Value> = resumed
-        .leaf_entries
-        .into_iter()
-        .map(|(_, entry)| entry)
-        .collect();
-    let Some(authority_states) = authority_states_of(&entries) else {
-        return Ok(None);
-    };
-    let last_entry = entries.last();
-    let member_user_ids = last_entry
-        .and_then(|e| e.get("projection"))
-        .map(extract_projection_member_user_ids)
-        .unwrap_or_default();
-    let encapsulation_public_key = last_entry
-        .and_then(|e| e.pointer("/state/encapsulationPublicKey"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let tree_size = resumed.head.version;
-    Ok(Some(VerifiedPrincipalHistorySummary {
-        scope_id: principal_history_scope_id("organization", organization_id),
-        head: resumed.head,
-        encapsulation_public_key,
-        member_user_ids,
-        current_bundle: None,
-        entries,
-        authority_states,
-        index_root_hash: String::new(),
-        tree_size,
-        pages_fetched: 0,
-    }))
-}
-
-/// Returns `Ok(true)` iff local SQLite already holds the verified organization
-/// history at `expected_org_state_hash`, every cryptographically bound
-/// directory payload in the latest display window (up to 32 versions plus
-/// predecessor), and every group head cited by that window. Performs zero HTTP.
-///
-/// # Errors
-/// Returns [`SyncError::Repo`] on unexpected storage failure.
-pub fn is_org_policy_window_warm<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    expected_org_state_hash: &str,
+    window: &PageWindow,
+    cached_prefix: &[VerifiedOrganizationDirectoryPayload],
 ) -> Result<bool, SyncError> {
-    let Some(summary) = load_warm_org_summary(storage, organization_id, expected_org_state_hash)?
-    else {
+    let Some(last) = cached_prefix.last() else {
         return Ok(false);
     };
-    let Ok(window) = PageWindow::new(&summary, None) else {
-        return Ok(false);
-    };
-    let Some(evidence) = cached_evidence_for_window(storage, organization_id, &window)? else {
-        return Ok(false);
-    };
-    let Ok((directories, _)) = window.bind_directory_payloads(&evidence) else {
-        return Ok(false);
-    };
-    let admins = &directories.admins;
-    let held_admins = held_history(storage, &admins.principal_id)?;
-    let admins_warm = held_admins
-        .as_ref()
-        .is_some_and(|held| contains_head(held, &admins.state_hash))
-        || held_index_entries(storage, std::slice::from_ref(admins)).is_some();
-    if !admins_warm {
-        return Ok(false);
+    let admin_group_id = last.descriptor.admin_group_id.as_str();
+    let founder = founder_of(storage, organization_id)?;
+    let held_admins = held_history(storage, admin_group_id)?;
+    if let Some(admins_head) = last
+        .descriptor
+        .group_heads
+        .iter()
+        .find(|h| h.principal_id == admin_group_id)
+        && held_admins.as_ref().is_some_and(|held| {
+            is_false_policy(held, admins_head, admin_group_id, founder.as_deref())
+        })
+    {
+        return Err(false_group_policy(organization_id, admin_group_id));
     }
-    for (group_id, needed) in needed_group_heads(&directories) {
-        let has_bundle = if group_id == admins.principal_id {
-            held_admins
-                .as_ref()
-                .and_then(|held| entries_of(held.clone(), &needed))
-                .is_some()
+    let diffs = window.prefix_group_head_diffs(cached_prefix);
+    for (group_id, needed) in needed_group_heads_for_diffs(&diffs) {
+        let held = if group_id == admin_group_id {
+            held_admins.clone()
         } else {
             held_history(storage, &group_id)?
-                .and_then(|held| entries_of(held, &needed))
-                .is_some()
         };
-        if !has_bundle && held_index_entries(storage, &needed).is_none() {
+        if let Some(held) = held {
+            if needed
+                .iter()
+                .any(|head| is_false_policy(&held, head, admin_group_id, founder.as_deref()))
+            {
+                return Err(false_group_policy(organization_id, &group_id));
+            }
+            if entries_of(held, &needed).is_some() {
+                continue;
+            }
+        }
+        if held_index_entries(storage, &needed).is_none() {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use tearleads_client::ports::{RngPort, SqlQuery, SqlValue};
-    use tearleads_client::schema::ensure_all_client_tables;
-    use tearleads_core::hash::sha256_bytes;
-    use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
-    use tearleads_sqlite::NativeSqliteConnection;
-
-    use super::*;
-    use crate::auth::register_policies::{
-        RegistrationAuthorContext, build_founding_principal_policies,
-        persist_founding_principal_policies,
+/// Parses & binds an organization directory response (merging any bound
+/// `cached_prefix`), persists newly verified delta directories, resolves held
+/// groups locally, and queues remaining group reads with `Admins` first.
+pub(super) fn plan_directory_group_reads<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    window: PageWindow,
+    cached_prefix: &[VerifiedOrganizationDirectoryPayload],
+    after_version: Option<u64>,
+    body: &Value,
+) -> Result<GroupReads, SyncError> {
+    let page = parse_organization_policy_history_page(
+        body,
+        &window.head.principal_id,
+        &window.head.state_hash,
+        Some(window.before_version),
+        after_version,
+    )?;
+    let (directories, newly_verified) =
+        window.bind_directory_payloads_with_prefix(cached_prefix, &page.organization_payloads)?;
+    persist_verified_organization_directories(storage, &newly_verified)?;
+    let mut reads = GroupReads {
+        window,
+        groups: PageGroups {
+            directories,
+            states: BTreeMap::new(),
+            pending: StringSet::new(),
+            unavailable: StringSet::new(),
+        },
+        authority: None,
+        queue: VecDeque::new(),
     };
-
-    struct FixedRng(u8);
-    impl RngPort for FixedRng {
-        fn fill_bytes(&mut self, buf: &mut [u8]) -> Result<(), tearleads_client::ports::PortError> {
-            for b in buf {
-                self.0 = self.0.wrapping_add(13);
-                *b = self.0;
+    let admins = reads.groups.directories.admins.clone();
+    let admin_group_id = admins.principal_id.clone();
+    let founder = founder_of(storage, &page.organization_id)?;
+    let held_admins = held_history(storage, &admin_group_id)?;
+    if held_admins
+        .as_ref()
+        .is_some_and(|held| is_false_policy(held, &admins, &admin_group_id, founder.as_deref()))
+    {
+        return Err(false_group_policy(&page.organization_id, &admin_group_id));
+    }
+    for (group_id, needed) in needed_group_heads(&reads.groups.directories) {
+        let held = if group_id == admin_group_id {
+            held_admins.clone()
+        } else {
+            held_history(storage, &group_id)?
+        };
+        if let Some(held) = held {
+            if needed
+                .iter()
+                .any(|head| is_false_policy(&held, head, &admin_group_id, founder.as_deref()))
+            {
+                return Err(false_group_policy(&page.organization_id, &group_id));
             }
-            Ok(())
+            if let Some(entries) = entries_of(held, &needed) {
+                reads.groups.states.extend(entries);
+                continue;
+            }
+        }
+        if let Some(entries) = held_index_entries(storage, &needed) {
+            reads.groups.states.extend(entries);
+            continue;
+        }
+        reads.queue.push_back(GroupRead {
+            source: grant_for(&page.group_sources, &group_id)?,
+            needed,
+        });
+    }
+    let is_admins = |read: &GroupRead| read.source.head.principal_id == admin_group_id;
+    if let Some(index) = reads.queue.iter().position(is_admins) {
+        if let Some(admins) = reads.queue.remove(index) {
+            reads.queue.push_front(admins);
+        }
+    } else if !reads.queue.is_empty() {
+        let source = grant_for(&page.group_sources, &admin_group_id)?;
+        let newest = newer_checkpoint(storage, "group", &admin_group_id, source.head.version)?;
+        let newest = newest.as_ref().unwrap_or(&source.head.state_hash);
+        let resolved_admins = match held_admins {
+            Some(held) => Some(held),
+            None => load_local_verified_summary(
+                storage,
+                &page.organization_id,
+                "group",
+                &admin_group_id,
+                newest,
+                false,
+            )?,
+        };
+        if resolved_admins
+            .as_ref()
+            .is_some_and(|held| is_false_policy(held, &admins, &admin_group_id, founder.as_deref()))
+        {
+            return Err(false_group_policy(&page.organization_id, &admin_group_id));
+        }
+        match resolved_admins {
+            Some(held)
+                if contains_head(&held, newest) && contains_head(&held, &admins.state_hash) =>
+            {
+                reads.authority = Some(held.external_authority());
+            }
+            _ => reads.queue.push_front(GroupRead {
+                source,
+                // The server lists `source`, and only the directory is signed.
+                needed: vec![admins],
+            }),
         }
     }
+    Ok(reads)
+}
 
-    fn seed_founding_org() -> (NativeSqliteConnection, String, String, String) {
-        let mut db = NativeSqliteConnection::open_memory().unwrap();
-        ensure_all_client_tables(&mut db, 1_765_000_000_000).unwrap();
-        let mut rng = FixedRng(7);
-        let mut sign_seed = [0_u8; 32];
-        let mut rec_seed = [0_u8; 64];
-        rng.fill_bytes(&mut sign_seed).unwrap();
-        rng.fill_bytes(&mut rec_seed).unwrap();
-        let (signing_public, signing_secret) = ml_dsa87_keygen(&sign_seed).unwrap();
-        let (recovery_public, _) = ml_kem1024_keygen(&rec_seed).unwrap();
-        let sign_fp = hex_lower(&sha256_bytes(&signing_public));
-        let signer_device_id = format!("signing-key:{sign_fp}");
-        let org_id = "11111111-1111-4111-8111-111111111111".to_owned();
-        let user_id = "22222222-2222-4222-8222-222222222222".to_owned();
-        let dev_hash = "d".repeat(64);
-        let epoch1 = [3_u8; 32];
-        let ctx = RegistrationAuthorContext {
-            api_origin: "https://api.tearleads.test",
-            user_id: &user_id,
-            organization_id: &org_id,
-            root_signing_public_key: &signing_public,
-            root_recovery_public_key: &recovery_public,
-            signer_signing_public_key: &signing_public,
-            signer_signing_secret_key: &signing_secret,
-            signer_key_fingerprint: &sign_fp,
-            signer_device_id: &signer_device_id,
-            user_device_state_hash: &dev_hash,
-            user_key_epoch: 1,
-            user_epoch_secret: &epoch1,
-            signed_at: "2026-04-01T00:00:00.000Z",
-        };
-        let (admin, member, org) = build_founding_principal_policies(
-            &mut rng,
-            &ctx,
-            "33333333-3333-4333-8333-333333333333",
-            "44444444-4444-4444-8444-444444444444",
-        )
-        .unwrap();
-        persist_founding_principal_policies(
-            &mut db,
-            &org_id,
-            &[&admin, &member, &org],
-            "2026-04-01T00:00:00.000Z",
-        )
-        .unwrap();
-        (db, org_id, org.state_hash, admin.principal_id)
-    }
-
-    #[test]
-    fn warmth_check_accepts_warm_and_projection_only_and_rejects_missing_or_tampered_directory() {
-        let (mut db, org_id, org_hash, admin_id) = seed_founding_org();
-        assert!(is_org_policy_window_warm(&mut db, &org_id, &org_hash).unwrap());
-
-        // Non-admin / projection-warmed device: deleting principal_policy_bundles
-        // still passes warmth when principal_history_* index and directories are intact.
-        let _ = db
-            .exec(&SqlQuery {
-                sql: "DELETE FROM principal_policy_bundles WHERE principal_id IN (?1, ?2)"
-                    .to_owned(),
-                bindings: vec![SqlValue::Text(org_id.clone()), SqlValue::Text(admin_id)],
-            })
-            .unwrap();
-        assert!(is_org_policy_window_warm(&mut db, &org_id, &org_hash).unwrap());
-
-        // Tampering the cached directory ciphertext must fail binding even if
-        // payload_ciphertext_hash column is untouched.
-        let _ = db
-            .exec(&SqlQuery {
-                sql: "UPDATE organization_policy_directories SET ciphertext = 'e30=' WHERE organization_id = ?1".to_owned(),
-                bindings: vec![SqlValue::Text(org_id.clone())],
-            })
-            .unwrap();
-        assert!(!is_org_policy_window_warm(&mut db, &org_id, &org_hash).unwrap());
-
-        // Deleting cached directory rows must also return false.
-        let _ = db
-            .exec(&SqlQuery {
-                sql: "DELETE FROM organization_policy_directories WHERE organization_id = ?1"
-                    .to_owned(),
-                bindings: vec![SqlValue::Text(org_id.clone())],
-            })
-            .unwrap();
-        assert!(!is_org_policy_window_warm(&mut db, &org_id, &org_hash).unwrap());
-    }
+fn grant_for(sources: &[HistoryGrant], group_id: &str) -> Result<HistoryGrant, SyncError> {
+    sources
+        .iter()
+        .find(|source| source.head.principal_id == group_id)
+        .cloned()
+        .ok_or_else(|| SyncError::protocol("organization policy history is missing a group"))
 }

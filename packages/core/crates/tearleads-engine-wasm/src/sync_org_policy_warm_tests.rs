@@ -188,37 +188,7 @@ fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
     assert_eq!(warmer.next_due(0, |_| true), Some(("org-b", 210_000)));
 }
 
-pub(crate) fn acknowledged_runtime(org_id: &str) -> WasmSyncRuntime {
-    let mut rt = WasmSyncRuntime::new(SyncEngineConfig {
-        api_origin: "https://api.tearleads.test".to_owned(),
-        app_kind: "documents".to_owned(),
-        user_id: "user-1".to_owned(),
-        device_id: "dev-1".to_owned(),
-    });
-    rt.engine
-        .set_session(SessionContext {
-            user_id: "user-1".to_owned(),
-            token: "tok-1".to_owned(),
-            issued_at_ms: 1_000,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    rt.engine.load_organization_pauses(
-        tearleads_core::canonical::StringSet::new(),
-        tearleads_core::canonical::StringMap::new(),
-    );
-    rt.executor = Some(DefaultSyncLaneExecutor::new(
-        ContainerMutationAuthor {
-            organization_id: org_id.to_owned(),
-            signer_user_id: "user-1".to_owned(),
-            signer_device_id: "dev-1".to_owned(),
-            signer_public_key: Vec::new(),
-            signer_secret_key: Zeroizing::new(Vec::new()),
-        },
-        CallerUnwrapKeys::default(),
-        "documents".to_owned(),
-        1_u64,
-    ));
+fn acknowledge_realtime_ws(rt: &mut WasmSyncRuntime) {
     let mut ws = EffectWebSocketPort::new(WebSocketState::Closed);
     rt.engine
         .realtime_mut()
@@ -260,6 +230,40 @@ pub(crate) fn acknowledged_runtime(org_id: &str) -> WasmSyncRuntime {
         .realtime_mut()
         .on_ws_frame(&mut ws, &WebSocketFrame::Text(ack), &[], false)
         .unwrap();
+}
+
+pub(crate) fn acknowledged_runtime(org_id: &str) -> WasmSyncRuntime {
+    let mut rt = WasmSyncRuntime::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "documents".to_owned(),
+        user_id: "user-1".to_owned(),
+        device_id: "dev-1".to_owned(),
+    });
+    rt.engine
+        .set_session(SessionContext {
+            user_id: "user-1".to_owned(),
+            token: "tok-1".to_owned(),
+            issued_at_ms: 1_000,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    rt.engine.load_organization_pauses(
+        tearleads_core::canonical::StringSet::new(),
+        tearleads_core::canonical::StringMap::new(),
+    );
+    rt.executor = Some(DefaultSyncLaneExecutor::new(
+        ContainerMutationAuthor {
+            organization_id: org_id.to_owned(),
+            signer_user_id: "user-1".to_owned(),
+            signer_device_id: "dev-1".to_owned(),
+            signer_public_key: Vec::new(),
+            signer_secret_key: Zeroizing::new(Vec::new()),
+        },
+        CallerUnwrapKeys::default(),
+        "documents".to_owned(),
+        1_u64,
+    ));
+    acknowledge_realtime_ws(&mut rt);
     rt
 }
 
@@ -382,4 +386,93 @@ fn retryable_warm_error_accepts_storage_faults() {
             "disk transient".to_owned()
         )),
     )));
+}
+
+#[test]
+fn restore_remote_reset_and_unread_group_names_error_keep_bg_sync_and_warmer_consistent() {
+    use crate::commands_remote_reset::clear_remote_sync_state_core;
+    use crate::tests_remote_auth_ops::{deliver_json, setup_sync};
+    use crate::tests_remote_org_history_page::parallel::{
+        MEMBERS, install_alice_signer, send_http_effects, single_version_history_json,
+        start_six_group_parallel_fanout,
+    };
+    use crate::tests_remote_org_mutations::{NOW_ISO, ORG_ID, gen_keys};
+    use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+
+    let (host, mut state) = setup_sync(true);
+    let alice = gen_keys(0x92);
+    install_alice_signer(&host, &mut state, &alice);
+
+    // 1. note_restore re-enqueues active org read model and resets org_policy_warm.
+    state.sync.as_mut().unwrap().org_read_model_syncs.clear();
+    state.note_restore(&host);
+    assert!(state.sync.as_ref().unwrap().org_read_model_syncs.has_due(0));
+
+    // 2. clear_remote_sync_state_core re-enqueues active unpaused org on non-replacement reset.
+    state.sync.as_mut().unwrap().org_read_model_syncs.clear();
+    let _ = clear_remote_sync_state_core(&host, &mut state, ORG_ID, Some(NOW_ISO), None).unwrap();
+    assert!(state.sync.as_ref().unwrap().org_read_model_syncs.has_due(0));
+
+    // 3. Storage error in list_unread_group_names rests warmer instead of marking settled.
+    let (host_b, mut state_b, fixture_b, _wf_b, mut inflight_b) = start_six_group_parallel_fanout();
+    while let Some((req_id, url)) = inflight_b.pop() {
+        let group = fixture_b
+            .groups
+            .iter()
+            .find(|g| url.contains(&g.head.state_hash))
+            .unwrap();
+        let status = deliver_json(
+            &host_b,
+            &mut state_b,
+            req_id,
+            200,
+            &single_version_history_json(group),
+        );
+        inflight_b.extend(send_http_effects(&status));
+    }
+    {
+        let mut storage = HostStoragePort::new(&host_b);
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: r#"INSERT INTO "organization_read_model_state" (
+                    organization_id, cursor, profile_document_id, member_group_id,
+                    member_group_state_hash, organization_state_hash,
+                    organization_state_version, organization_key_epoch,
+                    organization_key_fingerprint, organization_member_count, updated_at
+                ) VALUES (?1, 'cur-1', NULL, ?2, ?3, ?4, 1, 1, ?5, 1, ?6)"#
+                    .to_owned(),
+                bindings: vec![
+                    SqlValue::Text(ORG_ID.to_owned()),
+                    SqlValue::Text(MEMBERS.to_owned()),
+                    SqlValue::Text(fixture_b.groups[1].head.state_hash.clone()),
+                    SqlValue::Text(fixture_b.org.head.state_hash.clone()),
+                    SqlValue::Text(fixture_b.org.head.key_fingerprint.clone()),
+                    SqlValue::Text(NOW_ISO.to_owned()),
+                ],
+            })
+            .unwrap();
+        let _ = storage
+            .exec(&SqlQuery {
+                sql: "DROP TABLE organization_read_model_groups".to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    }
+    let sync_b = state_b.sync.as_mut().unwrap();
+    sync_b.engine.load_organization_pauses(
+        tearleads_core::canonical::StringSet::new(),
+        tearleads_core::canonical::StringMap::new(),
+    );
+    acknowledge_realtime_ws(sync_b);
+    assert!(sync_b.is_realtime_acknowledged());
+    let now_ms = host_b.now_ms();
+    let mut effects = Vec::new();
+    sync_b.checks.org_policy_warm.want(ORG_ID);
+    sync_b.start_due_org_policy_warm(&host_b, now_ms, &mut effects);
+    assert!(
+        sync_b
+            .org_policy_warm_wakeup_ms()
+            .is_some_and(|at| at > now_ms),
+        "storage error in list_unread_group_names must rest warmer with backoff instead of settling"
+    );
 }

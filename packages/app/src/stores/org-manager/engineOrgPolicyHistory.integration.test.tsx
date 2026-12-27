@@ -115,6 +115,12 @@ async function withHistory(
           readModel: hasReadModel ? READ_MODEL : { ...READ_MODEL, state: null },
         };
       }
+      if (command.method === "getLocalPolicyHistoryPage") {
+        return {
+          kind: "localPolicyHistoryPage",
+          page: null,
+        };
+      }
       return command.method === "syncStatus"
         ? {
             kind: "syncStatus",
@@ -317,3 +323,119 @@ test("a page the app could not show is refused", () =>
       await expect(actions.loadPolicyHistory()).rejects.toThrow("nextRole");
     },
   ));
+
+test("groupDetailsStatus is validated and preserved on organization policy history", async () => {
+  const ready = { ...GROUP_CREATED, groupDetailsStatus: "ready" as const };
+  const pending = {
+    ...GROUP_CREATED,
+    changes: null,
+    grantChanges: null,
+    groupDetailsStatus: "pending" as const,
+  };
+  const unavailable = {
+    ...GROUP_CREATED,
+    changes: null,
+    grantChanges: null,
+    groupDetailsStatus: "unavailable" as const,
+  };
+  await withHistory(
+    () => ({
+      entries: [{ ...ENTRY, groupChanges: [ready, pending, unavailable] }],
+      nextBeforeVersion: null,
+    }),
+    async (actions) => {
+      const history = await actions.loadPolicyHistory();
+      expect(history?.entries[0]?.groupChanges).toEqual([
+        ready,
+        pending,
+        unavailable,
+      ]);
+    },
+  );
+  await withHistory(
+    () => ({
+      entries: [
+        {
+          ...ENTRY,
+          groupChanges: [{ ...GROUP_CREATED, groupDetailsStatus: "pending" }],
+        },
+      ],
+      nextBeforeVersion: null,
+    }),
+    async (actions) => {
+      await expect(actions.loadPolicyHistory()).rejects.toThrow(
+        "groupDetailsStatus",
+      );
+    },
+  );
+});
+
+test("loadLocalPolicyHistory reads local verified snapshots offline without a session", async () => {
+  const tearleads = await createTestTearleads({
+    authenticated: true,
+    organizationId: "org-1",
+    userId: "user-1",
+  });
+  let localCalls = 0;
+  let remoteCalls = 0;
+  const { client } = createWorkflowTransportHarness({
+    onCommand: (command) => {
+      if (command.method === "getOrgReadModel") {
+        return { kind: "orgReadModel", readModel: READ_MODEL };
+      }
+      if (command.method === "getLocalPolicyHistoryPage") {
+        localCalls += 1;
+        return {
+          kind: "localPolicyHistoryPage",
+          page: {
+            entries: [
+              {
+                ...ENTRY,
+                groupChanges: [
+                  {
+                    ...GROUP_CREATED,
+                    changes: null,
+                    grantChanges: null,
+                    groupDetailsStatus: "pending",
+                  },
+                ],
+              },
+            ],
+            isComplete: false,
+            nextBeforeVersion: null,
+            principalId: "org-1",
+            principalType: "organization",
+          },
+        };
+      }
+      return {
+        kind: "syncStatus",
+        status: makeBaseSyncStatus({ authenticated: false }),
+      };
+    },
+    onWorkflow: () => {
+      remoteCalls += 1;
+      return { error: "should not call server", ok: false };
+    },
+  });
+  try {
+    const actions = createEngineOrgManagerActions({
+      apiBaseUrl: "https://api.example.test",
+      client,
+      tearleads,
+    });
+    const local = await actions.loadLocalPolicyHistory();
+    expect(localCalls).toBe(1);
+    expect(remoteCalls).toBe(0);
+    expect(local?.isComplete).toBe(false);
+    expect(local?.entries[0]?.groupChanges?.[0]).toMatchObject({
+      changes: null,
+      grantChanges: null,
+      groupDetailsStatus: "pending",
+      groupId: "grp-admins",
+    });
+  } finally {
+    await client.close();
+    tearleads.dispose();
+  }
+});

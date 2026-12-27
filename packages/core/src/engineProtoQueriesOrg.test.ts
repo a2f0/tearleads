@@ -249,6 +249,14 @@ function runQueryAndOrgSuite(engine: EngineDomainMethods): void {
   expect(engine.getOrgReadModel("org-qo", "user-grace").organizationId).toBe(
     "org-qo",
   );
+  expect(
+    engine.getLocalPolicyHistoryPage({
+      organizationId: "org-qo",
+      pinnedStateHash: "a".repeat(64),
+      principalId: "org-qo",
+      principalType: "organization",
+    }),
+  ).toBeNull();
 
   expect(engine.setOrgSyncPause("org-qo", true)).toEqual({
     organizationId: "org-qo",

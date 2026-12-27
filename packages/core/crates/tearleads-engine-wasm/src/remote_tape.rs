@@ -30,6 +30,7 @@ use crate::commands_remote_root::RootAdminSpec;
 use crate::commands_remote_rotation_marker::TapePrecommitReplay;
 use crate::commands_remote_stepped_read::SteppedReadOpState;
 use crate::commands_verified_read::VerifiedReadOpState;
+use crate::commands_verified_read::policy_parallel::PolicyHistorySlotOpState;
 pub(crate) use crate::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
     encode_sync_error_payload, outlives_the_run, push_invalidation_effect, req_b64_bytes,
@@ -279,6 +280,7 @@ pub(crate) enum RemoteWorkflowOpState {
     SteppedRead(Box<SteppedReadOpState>),
     RecoverDetachedAttachments(Box<RecoverDetachedAttachmentsOpState>),
     VerifiedRead(Box<VerifiedReadOpState>),
+    PolicyHistorySlot(Box<PolicyHistorySlotOpState>),
     Answered(Box<AnsweredWorkflowOpState>),
     OrganizationCheck(Box<OrganizationCheckOpState>),
 }
@@ -291,6 +293,7 @@ impl RemoteWorkflowOpState {
             Self::SteppedRead(st) => st.workflow_id,
             Self::RecoverDetachedAttachments(st) => st.workflow_id,
             Self::VerifiedRead(st) => st.workflow_id,
+            Self::PolicyHistorySlot(st) => st.workflow_id,
             Self::Answered(st) => st.workflow_id,
             Self::OrganizationCheck(st) => st.workflow_id,
         }
@@ -303,6 +306,7 @@ impl RemoteWorkflowOpState {
             Self::SteppedRead(st) => st.request_id,
             Self::RecoverDetachedAttachments(st) => st.request_id,
             Self::VerifiedRead(st) => st.request_id,
+            Self::PolicyHistorySlot(st) => st.request_id,
             Self::Answered(st) => st.request_id,
             Self::OrganizationCheck(st) => st.request_id,
         }
@@ -311,7 +315,9 @@ impl RemoteWorkflowOpState {
     pub(crate) const fn workflow_kind(&self) -> &'static str {
         match self {
             Self::Tape(st) => st.run.spec.workflow_kind(),
-            Self::OrgReadModel(_) | Self::OrganizationCheck(_) => "remoteOrgWorkflow",
+            Self::OrgReadModel(_) | Self::OrganizationCheck(_) | Self::PolicyHistorySlot(_) => {
+                "remoteOrgWorkflow"
+            }
             Self::SteppedRead(_) | Self::RecoverDetachedAttachments(_) => "remoteContainerMutation",
             Self::VerifiedRead(st) => st.workflow.names.kind,
             Self::Answered(st) => st.workflow.spec.workflow_kind(),
@@ -333,7 +339,8 @@ impl RemoteWorkflowOpState {
             | Self::OrganizationCheck(_)
             | Self::SteppedRead(_)
             | Self::RecoverDetachedAttachments(_)
-            | Self::VerifiedRead(_) => false,
+            | Self::VerifiedRead(_)
+            | Self::PolicyHistorySlot(_) => false,
         }
     }
 
@@ -345,6 +352,7 @@ impl RemoteWorkflowOpState {
             Self::SteppedRead(st) => st.read.operation().wire_name(),
             Self::RecoverDetachedAttachments(_) => "recoverDetachedAttachments",
             Self::VerifiedRead(st) => st.workflow.names.operation,
+            Self::PolicyHistorySlot(_) => "loadPolicyHistoryPage",
             Self::Answered(st) => st.workflow.spec.operation_name(),
         }
     }
@@ -382,6 +390,7 @@ impl fmt::Debug for RemoteWorkflowOpState {
                 write!(f, "RecoverDetachedAttachments(req={})", st.request_id)
             }
             Self::VerifiedRead(st) => write!(f, "{st:?}"),
+            Self::PolicyHistorySlot(st) => write!(f, "{st:?}"),
             Self::Answered(st) => write!(f, "{st:?}"),
             Self::OrganizationCheck(st) => write!(f, "{st:?}"),
         }

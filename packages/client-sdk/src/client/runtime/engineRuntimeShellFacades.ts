@@ -148,6 +148,7 @@ export function createRetiredOrganizationsFacade(): Organizations {
     loadGroupPresentationDetails: m("loadGroupPresentationDetails"),
     loadLocalDataUsage: RESOLVE_NULL,
     loadLocalDirectoryAndGroups: RESOLVE_NULL,
+    loadLocalPolicyHistory: RESOLVE_NULL,
     loadPolicyHistory: m("loadPolicyHistory"),
     loadUserDetail: RESOLVE_NULL,
     memberships: createRetiredOrganizationMemberships(),

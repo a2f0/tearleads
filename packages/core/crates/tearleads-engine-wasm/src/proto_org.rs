@@ -19,18 +19,18 @@ use tearleads_proto::engine::v1::{
     AbandonPolicyJournalRequest, AbandonPolicyJournalResponse, DeviceEnrollmentSummary,
     DiscardUnreadablePolicyJournalRequest, DiscardUnreadablePolicyJournalResponse,
     EngineOrgServiceHandler, GetBoundUserIdRequest, GetBoundUserIdResponse,
-    GetDeviceEnrollmentRequest, GetDeviceEnrollmentResponse, GetOrgReadModelRequest,
-    GetOrgReadModelResponse, GetOrganizationRootRequest, GetOrganizationRootResponse,
-    GetPolicyJournalStatusRequest, GetPolicyJournalStatusResponse, ListLocalIntentsRequest,
-    ListLocalIntentsResponse, ListLocalOrganizationsRequest, ListLocalOrganizationsResponse,
-    ListLocalSyncNoticesRequest, ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest,
-    ListOrgSyncPausesResponse, ListSecurityIncidentsRequest, ListSecurityIncidentsResponse,
-    MeasureOrgDeviceDataUsageRequest, MeasureOrgDeviceDataUsageResponse, OrgDeviceBlobsUsage,
-    OrgDeviceDocumentUsageBreakdown, OrgDeviceDocumentsUsage, PolicyJournalEmpty,
-    PolicyJournalPending, PolicyJournalUnreadable, RecordSecurityIncidentRequest,
-    RecordSecurityIncidentResponse, SetIdentityAccountBindingRequest,
-    SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest, SetOrgSyncPauseResponse,
-    get_policy_journal_status_response,
+    GetDeviceEnrollmentRequest, GetDeviceEnrollmentResponse, GetLocalPolicyHistoryPageRequest,
+    GetLocalPolicyHistoryPageResponse, GetOrgReadModelRequest, GetOrgReadModelResponse,
+    GetOrganizationRootRequest, GetOrganizationRootResponse, GetPolicyJournalStatusRequest,
+    GetPolicyJournalStatusResponse, ListLocalIntentsRequest, ListLocalIntentsResponse,
+    ListLocalOrganizationsRequest, ListLocalOrganizationsResponse, ListLocalSyncNoticesRequest,
+    ListLocalSyncNoticesResponse, ListOrgSyncPausesRequest, ListOrgSyncPausesResponse,
+    ListSecurityIncidentsRequest, ListSecurityIncidentsResponse, MeasureOrgDeviceDataUsageRequest,
+    MeasureOrgDeviceDataUsageResponse, OrgDeviceBlobsUsage, OrgDeviceDocumentUsageBreakdown,
+    OrgDeviceDocumentsUsage, PolicyJournalEmpty, PolicyJournalPending, PolicyJournalUnreadable,
+    RecordSecurityIncidentRequest, RecordSecurityIncidentResponse,
+    SetIdentityAccountBindingRequest, SetIdentityAccountBindingResponse, SetOrgSyncPauseRequest,
+    SetOrgSyncPauseResponse, get_policy_journal_status_response,
 };
 use tearleads_viewmodels::slice::SliceId;
 
@@ -56,8 +56,11 @@ use crate::proto_org_encode::{
 
 #[path = "commands_local_organizations.rs"]
 mod local_organizations;
+#[path = "proto_org_policy_history.rs"]
+mod policy_history;
 
 use local_organizations::list_local_organizations;
+use policy_history::get_local_policy_history_page_core;
 
 fn require_non_empty_bytes<'a>(bytes: &'a [u8], field: &str) -> Result<&'a [u8], EngineProtoError> {
     if bytes.is_empty() {
@@ -155,6 +158,13 @@ impl<H: EngineHostCallbacks> EngineOrgServiceHandler for EngineDispatchCtx<'_, H
         Ok(GetOrgReadModelResponse {
             read_model: Some(encode_org_read_model_proto(rm)),
         })
+    }
+
+    fn get_local_policy_history_page(
+        &mut self,
+        request: GetLocalPolicyHistoryPageRequest,
+    ) -> Result<GetLocalPolicyHistoryPageResponse, Self::Error> {
+        get_local_policy_history_page_core(self.host, &request)
     }
 
     fn list_org_sync_pauses(

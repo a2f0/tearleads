@@ -37,6 +37,9 @@ use crate::remote_tape::{
 use crate::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
 
+#[path = "commands_verified_policy_parallel.rs"]
+pub(crate) mod policy_parallel;
+
 /// Result data and the slices it changes.
 pub(crate) type ReadOutput = (Value, Vec<&'static str>);
 
@@ -125,7 +128,7 @@ impl VerifiedReadRequest {
 }
 
 impl ReadNames {
-    fn finished(
+    pub(crate) fn finished(
         self,
         workflow_id: Option<u64>,
         result: Result<ReadOutput, SyncError>,
@@ -183,6 +186,9 @@ impl WasmSyncRuntime {
                 }
                 VerifiedRead::UserIdentity(fetch)
             }
+            Ok(PreparedRead::Remote(VerifiedRead::PolicyHistoryPage(step))) => {
+                return self.start_parallel_policy_history_read(host, names, now_iso, *step);
+            }
             Ok(PreparedRead::Remote(read)) => read,
         };
         let mut workflow = VerifiedReadWorkflow {
@@ -197,26 +203,47 @@ impl WasmSyncRuntime {
             Ok(VerifiedReadProgress::Done(output)) => return finish_now(Ok(output)),
             Err(err) => return finish_now(Err(err)),
         };
-        let request = match self.capture_admin_get(now_ms, &path) {
-            Ok(request) => request,
+        let mut effects = Vec::new();
+        let workflow_id = match self.start_initial_admin_get(
+            now_ms,
+            &path,
+            |workflow_id| {
+                RemoteWorkflowOpState::VerifiedRead(Box::new(VerifiedReadOpState {
+                    workflow_id,
+                    request_id: workflow_id,
+                    workflow,
+                    path: path.clone(),
+                    preparation_attempts: 1,
+                }))
+            },
+            &mut effects,
+        )? {
+            Ok(workflow_id) => workflow_id,
             Err(err) => return finish_now(Err(err)),
         };
+        let _ = workflow_id;
+        Ok((effects, None))
+    }
+
+    pub(super) fn start_initial_admin_get(
+        &mut self,
+        now_ms: u64,
+        path: &str,
+        build_op: impl FnOnce(u64) -> RemoteWorkflowOpState,
+        effects: &mut Vec<HostEffect>,
+    ) -> Result<Result<u64, SyncError>, (&'static str, String)> {
+        let request = match self.capture_admin_get(now_ms, path) {
+            Ok(request) => request,
+            Err(err) => return Ok(Err(err)),
+        };
         let workflow_id = self.driver.alloc_request_id();
-        let op = RemoteWorkflowOpState::VerifiedRead(Box::new(VerifiedReadOpState {
-            workflow_id,
-            request_id: workflow_id,
-            workflow,
-            path,
-            preparation_attempts: 1,
-        }));
-        let mut effects = Vec::new();
         self.start_foreground_http(
-            PendingHttpOp::RemoteWorkflow(Box::new(op)),
+            PendingHttpOp::RemoteWorkflow(Box::new(build_op(workflow_id))),
             request,
             now_ms,
-            &mut effects,
+            effects,
         )?;
-        Ok((effects, None))
+        Ok(Ok(workflow_id))
     }
 
     fn prepare_verified_read<H: EngineHostCallbacks>(
@@ -238,6 +265,18 @@ impl WasmSyncRuntime {
         }
     }
 
+    pub(crate) fn replay_admin_get(
+        &self,
+        now_ms: u64,
+        path: &str,
+        response: Result<HttpResponse, PortError>,
+    ) -> Result<Value, SyncError> {
+        let clock = FixedClock(now_ms);
+        let mut http = StepHttpPort::replay(response);
+        self.build_step_sync_client(&mut http, &clock)
+            .and_then(|mut client| client.get_json(path, true))
+    }
+
     pub(crate) fn deliver_verified_read<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -256,11 +295,7 @@ impl WasmSyncRuntime {
                 false,
             ));
         }
-        let clock = FixedClock(host.now_ms());
-        let mut http = StepHttpPort::replay(response);
-        let body = self
-            .build_step_sync_client(&mut http, &clock)
-            .and_then(|mut client| client.get_json(&st.path, true));
+        let body = self.replay_admin_get(host.now_ms(), &st.path, response);
         if matches!(body, Err(SyncError::PreparationExhausted(_)))
             && st.preparation_attempts < DEFAULT_MAX_PREPARATION_ATTEMPTS
         {

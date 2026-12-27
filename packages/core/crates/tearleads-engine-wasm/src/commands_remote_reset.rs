@@ -186,6 +186,17 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
         drop_reset_sync_lanes(&mut storage, sync);
         sync.held_by_moves.clear();
         sync.org_read_model_syncs.clear_org(organization_id);
+        let pause_unread = matches!(
+            sync.engine.pause_read_state(),
+            tearleads_client::sync::pauses::OrganizationSyncPauseRead::Unread
+        );
+        if replacement_in.is_none()
+            && sync.active_organization_id() == Some(organization_id)
+            && (pause_unread || !sync.engine.is_organization_sync_blocked(organization_id))
+        {
+            sync.org_read_model_syncs
+                .enqueue_hint(organization_id, None);
+        }
         let _ = sync.checks.leave_requests.remove(organization_id);
         sync.checks.group_names.start_over(organization_id);
         sync.checks.org_policy_warm.start_over(organization_id);
