@@ -15,13 +15,22 @@ import type { MiniAppNoticeBannerTone } from "../mini-app/MiniAppLayout";
  *   is stranded until its local database is purged.
  * - `followed`: a backup that was restored here says something else than the
  *   server. Anybody can have written the file, so this device follows the server.
+ * - `recovered`: the server served an older content-key epoch for a document
+ *   than this device had seen (e.g. after a server database restore); active
+ *   writers re-encrypted under current folder keys and kept syncing.
  * - `report`: data failed verification and was refused. The device kept its
  *   verified copy and continues once the server's data is repaired, unless it
  *   remembers wrong keys for somebody ({@link WRONG_KEYS_GUIDANCE}).
  * - `update`: a newer app version recorded a code this version does not know.
  */
 export type SecurityIncidentRecovery =
-  "copy" | "disclosed" | "followed" | "report" | "restore" | "update";
+  | "copy"
+  | "disclosed"
+  | "followed"
+  | "recovered"
+  | "report"
+  | "restore"
+  | "update";
 
 /** What tells incidents apart that need different guidance. */
 type SecurityIncidentKind = Pick<SecurityIncident, "code" | "operation"> &
@@ -51,6 +60,9 @@ const refusedData = guidanceFor("report");
 
 /** What to say if a restored backup and the server disagree. */
 const followedServer = guidanceFor("followed");
+
+/** What to say if a server content-key rewind recovered forward automatically. */
+const recoveredForward = guidanceFor("recovered");
 
 /** What to say if the server served state incompatible with what this device verified. */
 const restoreRequired = guidanceFor("restore");
@@ -135,7 +147,7 @@ const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
         "Conflicting document key",
         "The server presented a different content key for a key epoch this device had already verified, as happens if the server was restored after a key rotation or tampered with. This device keeps its verified copy and will not accept updates encrypted under the replacement key.",
       ),
-      "document.content_key_rewind": followedServer(
+      "document.content_key_rewind": recoveredForward(
         "Document key epoch rewound",
         "The server served an older content-key epoch for this document than this device had seen, as happens after a database restore. Active writers re-encrypt the document under the current folder keys and keep syncing; confirm with whoever runs the server whether a restore happened, or report possible tampering.",
       ),
@@ -239,6 +251,11 @@ const RECOVERY_GUIDANCE: Readonly<
       "Nothing is blocked, and your edits are sent. If somebody else gave you the backup, the file may be wrong. If you made it yourself, the server may show an older state: either it was restored from a backup, or it is hiding later changes, such as the removal of a person from a group. Ask whoever runs your server. Until you know, check who is in a group before you share something new with it.",
     title: "A restored backup says something else",
   },
+  recovered: {
+    description:
+      "Nothing is blocked, and your edits are sent. The server served an older content-key epoch for an affected item than this device had seen, as happens after a server database restore. This device kept syncing under the current folder keys. Ask whoever runs your server whether a restore happened; if not, report possible tampering.",
+    title: "Server key epoch went backwards",
+  },
   restore: {
     description:
       "An honest server serves this only after it was restored from a backup, or if this device accepted false data earlier that has since been repaired, so ask whoever runs your server whether either happened. This device will not write over what it verified, so edits to the affected items stay here. If they confirm one, export your local changes, then remove this identity in Identity Manager and restore it from your recovery key. That clears this device's checkpoints, unsent edits, and incident history. If they confirm neither, report it as possible tampering and keep this device as it is: its checkpoints are what detected it.",
@@ -268,6 +285,7 @@ const RECOVERY_ORDER: ReadonlyArray<SecurityIncidentRecovery> = [
   "copy",
   "restore",
   "followed",
+  "recovered",
   "report",
   "update",
 ];
@@ -284,6 +302,7 @@ const RECOVERY_TONES: Readonly<
   copy: "error",
   disclosed: "error",
   followed: "warning",
+  recovered: "warning",
   report: "warning",
   restore: "error",
   update: "info",

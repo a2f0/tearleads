@@ -7,18 +7,15 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use super::SyncError;
-use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::document_push::DocumentPushOutcome;
 use super::document_queue_merge::coalesce_queued_local_updates;
 use super::document_stale_heal::is_content_key_bundle_stale;
-use super::document_stale_heal_support::{
-    collect_document_container_keks, req_field, try_recover_inline_dek_history,
-};
+use super::document_stale_heal_support::try_recover_inline_dek_history;
 use super::document_sync_wire::DocumentSyncConflictKind;
 use super::executor_doc::MAX_STATE_STALE_RETRIES;
 use super::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use super::executor_doc_pull::apply_peer_refusal_recovery;
-use super::executor_doc_purge::{build_current_frontier, read_bundle_epoch};
+use super::executor_doc_purge::build_current_frontier;
 use super::folder_key_currency::assert_linked_folder_keys_current;
 use super::mutations::stale_document_folders::StaleDocumentFolders;
 use super::step_doc::{
@@ -31,8 +28,8 @@ use super::step_doc_pull_dek::key_pin::{
     audit_pinned_content_key_rewind, persist_healed_content_key_bundle,
 };
 use super::step_doc_push::{
-    PendingPushMeta, PushPassContext, build_stale_heal_push_request, init_stale_heal_state,
-    settle_push_http_response,
+    PendingPushMeta, PushPassContext, RewindAuditState, build_stale_heal_push_request,
+    init_stale_heal_state, settle_push_http_response, unwrap_checked_current_dek,
 };
 use super::step_http::{StepPorts, StepRuntimeDeps, require_incoming_response};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
@@ -44,7 +41,7 @@ const MAX_PEER_REBASE_RETRIES: u32 = 3;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 
 impl DocumentSyncStepMachine {
-    fn prepare_fresh_pass_entry<P: StepPorts>(
+    pub(in crate::sync) fn prepare_fresh_pass_entry<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<bool, SyncError> {
@@ -55,6 +52,7 @@ impl DocumentSyncStepMachine {
             )));
         }
         self.pass_count = self.pass_count.saturating_add(1);
+        let should_audit_rewind = self.budget.rewind_audit == RewindAuditState::PendingLiveAudit;
         let proj = self.current_projection()?;
         let held = HeldNote {
             app_kind: &self.app_kind,
@@ -65,7 +63,7 @@ impl DocumentSyncStepMachine {
         if leave_foreign_document_in_pass(deps, held, proj)? {
             return Ok(false);
         }
-        if !self.budget.epoch_ahead_retried {
+        if should_audit_rewind {
             audit_pinned_content_key_rewind(
                 deps.storage,
                 deps.env.api_origin,
@@ -76,14 +74,18 @@ impl DocumentSyncStepMachine {
                 deps.env.now_iso,
             );
         }
-        ensure_verified_document_placeholder_projection(
+        let ready = ensure_verified_document_placeholder_projection(
             deps.storage,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
             proj,
             deps.env.now_iso,
-        )
+        )?;
+        if should_audit_rewind {
+            self.budget.rewind_audit = RewindAuditState::Audited;
+        }
+        Ok(ready)
     }
 
     pub(super) fn enter_push_or_pull_pass<P: StepPorts>(
@@ -169,29 +171,15 @@ impl DocumentSyncStepMachine {
         proj: Value,
         pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let collected = collect_document_container_keks(
-            deps.crypto,
-            &proj,
-            deps.exec.caller_keys(),
-            deps.exec.known_container_keks(),
-        )?;
-        for (k, v) in collected {
-            let _ = deps.exec.known_container_keks_mut().insert(k, v);
-        }
-        let bundle = proj
-            .get("contentKeyBundle")
-            .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-        let epoch = read_bundle_epoch(&proj)?;
-        let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
-        if unwrap_document_dek_from_targets(
+        let dek = unwrap_checked_current_dek(
+            deps,
+            &self.app_kind,
+            &self.local_id,
             &self.document_id,
-            epoch,
-            comm,
-            bundle.get("targets").and_then(Value::as_array),
-            deps.exec.known_container_keks(),
-        )?
-        .is_none()
-        {
+            &proj,
+            true,
+        )?;
+        if dek.is_none() {
             self.phase = DocSyncPhase::HydratePushKeks(Box::new(HydratePushKeksState {
                 base_frontier: pass.base_frontier,
                 sent_cursor: pass.sent_cursor,
@@ -294,6 +282,7 @@ impl DocumentSyncStepMachine {
                 &self.local_id,
                 &healed.response_bundle,
             );
+            deps.exec.remove_verified_doc_projection(&self.document_id);
             if let Some(proj) = self.doc_projection.as_mut()
                 && let Some(obj) = proj.as_object_mut()
             {
@@ -419,7 +408,7 @@ impl DocumentSyncStepMachine {
                 deps.exec.remove_verified_doc_projection(&self.document_id);
                 self.budget.epoch_ahead_retried = true;
                 self.enter_refresh(ProjectionRefreshKind::EpochAhead {
-                    old_epoch: meta.push_frontier.content_key_epoch,
+                    old_epoch: meta.base_projection_epoch,
                 });
                 Ok(())
             }

@@ -5,7 +5,9 @@ use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use super::super::SyncError;
 use super::super::document_stale_heal_seal::extract_doc_org_id;
 
 /// Security-incident operation recorded when the server serves a conflicting
@@ -81,42 +83,87 @@ fn write_pinned_content_key_bundle<S: StoragePort + ?Sized>(
 
 /// Persists `bundle` on an accepted remote pull only when it advances strictly
 /// past any locally pinned epoch, never replacing an already-pinned epoch's
-/// commitment.
+/// commitment. Returns `true` when the local pin advanced.
 pub(super) fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
     bundle: &Value,
-) {
+) -> bool {
     let Some(new_epoch) = read_bundle_epoch_u32(bundle) else {
-        return;
+        return false;
     };
     if let Some(existing) = load_pinned_content_key_bundle(storage, app_kind, local_id)
         && read_bundle_epoch_u32(&existing).is_some_and(|e| e >= new_epoch)
     {
-        return;
+        return false;
     }
     write_pinned_content_key_bundle(storage, app_kind, local_id, bundle);
+    true
 }
 
 /// Persists a freshly writer-signed stale-heal bundle once the server commits
-/// it. Allows replacing a same-epoch pin that this writer just re-healed after
-/// a restore rewind (`existing <= new_epoch`) while still refusing downgrades.
+/// it. Unconditionally replaces any prior local pin (even if a restore dropped
+/// two or more rotations, e.g. pin `3` -> healed `2`) because this writer just
+/// authored and committed `bundle` under current container KEKs.
 pub(in crate::sync) fn persist_healed_content_key_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
     bundle: &Value,
 ) {
-    let Some(new_epoch) = read_bundle_epoch_u32(bundle) else {
-        return;
-    };
-    if let Some(existing) = load_pinned_content_key_bundle(storage, app_kind, local_id)
-        && read_bundle_epoch_u32(&existing).is_some_and(|e| e > new_epoch)
-    {
+    if read_bundle_epoch_u32(bundle).is_none() {
         return;
     }
     write_pinned_content_key_bundle(storage, app_kind, local_id, bundle);
+}
+
+/// Refuses to encrypt/push edits under a server bundle whose commitment
+/// conflicts with a locally pinned key for the same epoch, recording
+/// [`DOCUMENT_CONTENT_KEY_EPOCH_OP`] so edits stay local (`ContentKeyCommitment.tla`).
+pub(in crate::sync) fn assert_push_bundle_matches_pin<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let Some(server_bundle) = doc_projection.get("contentKeyBundle") else {
+        return Ok(());
+    };
+    let (Some(epoch), Some(server_comm)) = (
+        read_bundle_epoch_u32(server_bundle),
+        read_bundle_commitment(server_bundle),
+    ) else {
+        return Ok(());
+    };
+    let (_, _, conflict) = resolve_effective_pull_bundle(
+        storage,
+        app_kind,
+        local_id,
+        server_bundle,
+        epoch,
+        server_comm,
+    );
+    if let Some(conflict) = conflict {
+        record_content_key_epoch_reuse_incident(
+            storage,
+            api_origin,
+            document_id,
+            doc_projection,
+            &conflict,
+            now_iso,
+        );
+        return Err(SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::KeyEpochReuse,
+            format!(
+                "server contentKeyBundle for document {document_id} epoch {epoch} conflicts with pinned key commitment"
+            ),
+        )));
+    }
+    Ok(())
 }
 
 /// Resolves the pull bundle to decrypt under while preserving any pinned
@@ -144,6 +191,33 @@ pub(super) fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
     (server_bundle.clone(), server_comm.to_owned(), None)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn append_document_key_incident<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    code: &str,
+    operation: &str,
+    document_id: &str,
+    doc_projection: &Value,
+    evidence_hashes: StringMap<String>,
+    now_iso: &str,
+) {
+    let now = now_iso.to_owned();
+    let record = SecurityIncidentWrite {
+        code: code.to_owned(),
+        operation: operation.to_owned(),
+        object_kind: "document".to_owned(),
+        object_id: Some(document_id.to_owned()),
+        organization_id: extract_doc_org_id(doc_projection).ok(),
+        trust_domain: Some(api_origin.to_owned()),
+        evidence_hashes,
+        detected_at: now.clone(),
+        last_detected_at: now,
+        occurrence_count: 1,
+    };
+    let _ = append_security_incident(storage, &record);
+}
+
 /// Records a `key_epoch_reuse` security incident when the server serves a
 /// different content-key commitment for an epoch this device already verified.
 pub(super) fn record_content_key_epoch_reuse_incident<S: StoragePort + ?Sized>(
@@ -154,29 +228,24 @@ pub(super) fn record_content_key_epoch_reuse_incident<S: StoragePort + ?Sized>(
     conflict: &ContentKeyEpochReuseConflict,
     now_iso: &str,
 ) {
-    let mut evidence_hashes = StringMap::new();
-    let _ = evidence_hashes.insert(
+    let mut evidence = StringMap::new();
+    let _ = evidence.insert(
         "pinnedContentKeyCommitment".to_owned(),
         conflict.pinned_commitment.clone(),
     );
-    let _ = evidence_hashes.insert(
+    let _ = evidence.insert(
         "serverContentKeyCommitment".to_owned(),
         conflict.server_commitment.clone(),
     );
-    let _ = append_security_incident(
+    append_document_key_incident(
         storage,
-        &SecurityIncidentWrite {
-            trust_domain: Some(api_origin.to_owned()),
-            code: "key_epoch_reuse".to_owned(),
-            operation: DOCUMENT_CONTENT_KEY_EPOCH_OP.to_owned(),
-            object_kind: "document".to_owned(),
-            object_id: Some(document_id.to_owned()),
-            organization_id: extract_doc_org_id(doc_projection).ok(),
-            evidence_hashes,
-            detected_at: now_iso.to_owned(),
-            last_detected_at: now_iso.to_owned(),
-            occurrence_count: 1,
-        },
+        api_origin,
+        "key_epoch_reuse",
+        DOCUMENT_CONTENT_KEY_EPOCH_OP,
+        document_id,
+        doc_projection,
+        evidence,
+        now_iso,
     );
 }
 
@@ -192,32 +261,27 @@ pub(in crate::sync) fn record_content_key_rewind_incident<S: StoragePort + ?Size
     server_epoch: u32,
     now_iso: &str,
 ) {
-    let mut evidence_hashes = StringMap::new();
-    let _ = evidence_hashes.insert(
+    let mut evidence = StringMap::new();
+    let _ = evidence.insert(
         "expectedContentKeyEpoch".to_owned(),
         expected_epoch.to_string(),
     );
-    let _ = evidence_hashes.insert("serverContentKeyEpoch".to_owned(), server_epoch.to_string());
+    let _ = evidence.insert("serverContentKeyEpoch".to_owned(), server_epoch.to_string());
     if let Some(comm) = doc_projection
         .get("contentKeyBundle")
         .and_then(read_bundle_commitment)
     {
-        let _ = evidence_hashes.insert("serverContentKeyCommitment".to_owned(), comm.to_owned());
+        let _ = evidence.insert("serverContentKeyCommitment".to_owned(), comm.to_owned());
     }
-    let _ = append_security_incident(
+    append_document_key_incident(
         storage,
-        &SecurityIncidentWrite {
-            trust_domain: Some(api_origin.to_owned()),
-            code: "rollback".to_owned(),
-            operation: DOCUMENT_CONTENT_KEY_REWIND_OP.to_owned(),
-            object_kind: "document".to_owned(),
-            object_id: Some(document_id.to_owned()),
-            organization_id: extract_doc_org_id(doc_projection).ok(),
-            evidence_hashes,
-            detected_at: now_iso.to_owned(),
-            last_detected_at: now_iso.to_owned(),
-            occurrence_count: 1,
-        },
+        api_origin,
+        "rollback",
+        DOCUMENT_CONTENT_KEY_REWIND_OP,
+        document_id,
+        doc_projection,
+        evidence,
+        now_iso,
     );
 }
 
@@ -259,155 +323,5 @@ pub(in crate::sync) fn audit_pinned_content_key_rewind<S: StoragePort + ?Sized>(
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use tearleads_client::ports::StoragePort;
-    use tearleads_client::repos::incidents::list_security_incidents;
-
-    use crate::test_support::{TempTestDir, open_chacha_db, seed_document_stub};
-
-    use super::*;
-
-    fn seed_doc_row(db: &mut impl StoragePort, local_id: &str, bundle: Option<&Value>) {
-        seed_document_stub(db, "documents", local_id, "doc-1");
-        if let Some(bundle) = bundle {
-            write_pinned_content_key_bundle(db, "documents", local_id, bundle);
-        }
-    }
-
-    fn doc_projection_with_bundle(bundle: &Value) -> Value {
-        json!({
-            "documentManifest": {
-                "state": {
-                    "organizationId": "org-1",
-                }
-            },
-            "contentKeyBundle": bundle,
-        })
-    }
-
-    #[test]
-    fn conflicting_same_epoch_commitment_keeps_pin_and_records_key_epoch_reuse_incident() {
-        let dir = TempTestDir::new("key-pin-reuse");
-        let mut db = open_chacha_db(&dir, "pin.db", 0x31);
-        let pinned_comm = "a".repeat(64);
-        let server_comm = "b".repeat(64);
-        let pinned_bundle = json!({
-            "contentKeyEpoch": 2,
-            "contentKeyCommitment": pinned_comm,
-        });
-        let server_bundle = json!({
-            "contentKeyEpoch": 2,
-            "contentKeyCommitment": server_comm,
-        });
-        seed_doc_row(&mut db, "loc-1", Some(&pinned_bundle));
-
-        let (effective, comm, conflict) = resolve_effective_pull_bundle(
-            &mut db,
-            "documents",
-            "loc-1",
-            &server_bundle,
-            2,
-            &server_comm,
-        );
-        assert_eq!(effective, pinned_bundle);
-        assert_eq!(comm, pinned_comm);
-        let conflict = conflict.expect("expected conflicting commitment");
-        assert_eq!(conflict.pinned_commitment, pinned_comm);
-        assert_eq!(conflict.server_commitment, server_comm);
-
-        // Pull persistence must not overwrite an already-pinned epoch.
-        persist_content_key_bundle_if_newer(&mut db, "documents", "loc-1", &server_bundle);
-        assert_eq!(
-            load_pinned_content_key_bundle(&mut db, "documents", "loc-1"),
-            Some(pinned_bundle)
-        );
-
-        let proj = doc_projection_with_bundle(&server_bundle);
-        record_content_key_epoch_reuse_incident(
-            &mut db,
-            "https://api.tearleads.test",
-            "doc-1",
-            &proj,
-            &conflict,
-            "2026-04-01T00:05:00.000Z",
-        );
-        let incidents = list_security_incidents(&mut db, 10).unwrap();
-        assert_eq!(incidents.len(), 1);
-        assert_eq!(incidents[0].code, "key_epoch_reuse");
-        assert_eq!(incidents[0].operation, DOCUMENT_CONTENT_KEY_EPOCH_OP);
-        assert_eq!(incidents[0].object_kind, "document");
-        assert_eq!(incidents[0].object_id.as_deref(), Some("doc-1"));
-        assert_eq!(incidents[0].organization_id.as_deref(), Some("org-1"));
-        assert!(incidents[0].evidence_hashes_json.contains(&pinned_comm));
-        assert!(incidents[0].evidence_hashes_json.contains(&server_comm));
-    }
-
-    #[test]
-    fn epoch_rewind_records_rollback_incident_without_clearing_pin_until_writer_commits_heal() {
-        let dir = TempTestDir::new("key-pin-rewind");
-        let mut db = open_chacha_db(&dir, "pin.db", 0x32);
-        let epoch2_old = json!({
-            "contentKeyEpoch": 2,
-            "contentKeyCommitment": "c".repeat(64),
-        });
-        let epoch1_server = json!({
-            "contentKeyEpoch": 1,
-            "contentKeyCommitment": "1".repeat(64),
-        });
-        let epoch2_evil = json!({
-            "contentKeyEpoch": 2,
-            "contentKeyCommitment": "d".repeat(64),
-        });
-        seed_doc_row(&mut db, "loc-1", Some(&epoch2_old));
-
-        // Server serving epoch 1 after epoch 2 records a rewind incident,
-        // and MUST NOT clear the pinned epoch-2 commitment.
-        let proj1 = doc_projection_with_bundle(&epoch1_server);
-        audit_pinned_content_key_rewind(
-            &mut db,
-            "https://api.tearleads.test",
-            "documents",
-            "loc-1",
-            "doc-1",
-            &proj1,
-            "2026-04-01T00:06:00.000Z",
-        );
-        let incidents = list_security_incidents(&mut db, 10).unwrap();
-        assert_eq!(incidents.len(), 1);
-        assert_eq!(incidents[0].code, "rollback");
-        assert_eq!(incidents[0].operation, DOCUMENT_CONTENT_KEY_REWIND_OP);
-        assert_eq!(incidents[0].object_id.as_deref(), Some("doc-1"));
-
-        // Pin survived the epoch-1 observation, so a follow-up conflicting
-        // epoch-2 bundle is still detected as key_epoch_reuse.
-        let (_, comm, conflict) = resolve_effective_pull_bundle(
-            &mut db,
-            "documents",
-            "loc-1",
-            &epoch2_evil,
-            2,
-            &"d".repeat(64),
-        );
-        assert_eq!(comm, "c".repeat(64));
-        assert!(conflict.is_some());
-
-        // When the active writer commits its own freshly healed epoch-2 bundle,
-        // persist_healed_content_key_bundle updates the local pin while still
-        // rejecting downgrades to older epochs.
-        let epoch2_healed = json!({
-            "contentKeyEpoch": 2,
-            "contentKeyCommitment": "e".repeat(64),
-        });
-        persist_healed_content_key_bundle(&mut db, "documents", "loc-1", &epoch1_server);
-        assert_eq!(
-            load_pinned_content_key_bundle(&mut db, "documents", "loc-1"),
-            Some(epoch2_old)
-        );
-        persist_healed_content_key_bundle(&mut db, "documents", "loc-1", &epoch2_healed);
-        assert_eq!(
-            load_pinned_content_key_bundle(&mut db, "documents", "loc-1"),
-            Some(epoch2_healed)
-        );
-    }
-}
+#[path = "step_doc_key_pin_tests.rs"]
+mod tests;

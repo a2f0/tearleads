@@ -191,7 +191,7 @@ test("a repair of the server is not said to help against wrong keys", () => {
   expect(steps).toEqual([...steps].sort((left, right) => left - right));
 });
 
-test("content-key epoch conflicts ask to restore while content-key rewinds follow forward", () => {
+test("content-key epoch conflicts ask to restore while content-key rewinds recover forward", () => {
   const cases = [
     {
       incident: {
@@ -209,7 +209,7 @@ test("content-key epoch conflicts ask to restore while content-key rewinds follo
         objectKind: "document" as const,
         operation: "document.content_key_rewind",
       },
-      recovery: "followed" as const,
+      recovery: "recovered" as const,
       startsOver: false,
       title: "Document key epoch rewound",
     },
@@ -220,9 +220,15 @@ test("content-key epoch conflicts ask to restore while content-key rewinds follo
     expect(guidance.recovery).toBe(recovery);
     expect(securityIncidentsStartOver(recovery, [incident])).toBe(startsOver);
   }
+  expect(getSecurityIncidentRecoveryGuidance("recovered").title).toBe(
+    "Server key epoch went backwards",
+  );
+  expect(
+    getSecurityIncidentRecoveryGuidance("recovered").description,
+  ).not.toContain("backup file");
   expect(
     listSecurityIncidentRecoveries(cases.map((c) => c.incident).reverse()),
-  ).toEqual(["restore", "followed"]);
+  ).toEqual(["restore", "recovered"]);
 });
 
 test("recoveries are listed once each, most urgent first", () => {

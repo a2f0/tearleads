@@ -30,25 +30,13 @@ use super::signed_places::cached_doc_place_needs_refresh;
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_purge::{RecoverDocumentPurgeStep, is_authoritative_doc_not_found};
 use super::step_doc_push::{
-    PendingPushMeta, StaleHealDekFetchState, build_stale_heal_push_request,
+    PendingPushMeta, PushLoopBudget, StaleHealDekFetchState, build_stale_heal_push_request,
 };
 use super::step_doc_refused::WriteAccessCheck;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::{HydrateContainerKeksStep, KeyLogFetchStep, KeyLogKind};
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_repair::RepairDocumentAncestorsStep;
-
-#[derive(Default, Debug)]
-pub(super) struct PushLoopBudget {
-    pub(super) rekey_passes: u32,
-    pub(super) stale_retries: u32,
-    pub(super) epoch_ahead_retried: bool,
-    pub(super) rebase_retries: u32,
-    pub(super) conflict_retries: u32,
-    pub(super) write_access_checked: bool,
-    pub(super) pushed_edit: bool,
-    pub(super) name_reads: u32,
-}
 
 #[derive(Debug)]
 pub(super) enum PullFinishAction {
@@ -262,6 +250,7 @@ impl DocumentSyncStepMachine {
                         }
                         Ok(SyncStepProgress::Done(proj)) => {
                             self.doc_projection = Some(proj);
+                            self.budget.rewind_audit.note_live_projection();
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         }
                         Err(err) if is_authoritative_doc_not_found(&err) => {
@@ -366,6 +355,7 @@ impl DocumentSyncStepMachine {
         let mut held = deps
             .exec
             .take_prefetched_doc_projection(deps.storage, &self.document_id)?;
+        let from_prefetch = held.is_some();
         if held.is_none() && has_queued_local {
             held = cached_head_for_sync(deps.exec, deps.storage, &self.document_id)?;
         }
@@ -394,6 +384,9 @@ impl DocumentSyncStepMachine {
         }
         if let Some(proj) = held {
             self.doc_projection = Some(proj);
+            if from_prefetch {
+                self.budget.rewind_audit.note_live_projection();
+            }
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
         } else {
             let step = if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {

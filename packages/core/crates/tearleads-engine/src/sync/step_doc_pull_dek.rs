@@ -402,8 +402,11 @@ pub(super) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     page.held.store_vouched(deps, &vouched)?;
     if !applied.accepted_update_ids.is_empty()
         && let Some(bundle) = doc_projection.get("contentKeyBundle")
+        && persist_content_key_bundle_if_newer(deps.storage, app_kind, local_id, bundle)
     {
-        persist_content_key_bundle_if_newer(deps.storage, app_kind, local_id, bundle);
+        // Evict any lower-epoch cached projection so an interrupted multi-page
+        // pull never leaves an older cached epoch behind the persisted pin.
+        deps.exec.remove_verified_doc_projection(document_id);
     }
     deps.exec.stats_mut().incr_pull_page();
     if !applied.has_more {

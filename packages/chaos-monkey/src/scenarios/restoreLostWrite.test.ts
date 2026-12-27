@@ -264,4 +264,18 @@ test("a peer that already pulled a restore-dropped epoch-2 edit refuses re-minte
     "rollback document.content_key_rewind",
   ]);
   expect(incidentCodes(freshAlice)).toEqual([]);
+
+  // Local edits on the quarantined peer stay local rather than encrypting and
+  // pushing under the conflicting replacement key.
+  await expect(
+    world.editDocument(
+      alice,
+      document,
+      "seed\nrekeyed lost\npeer local edit\n",
+      aliceSecond,
+    ),
+  ).rejects.toThrow(/conflicts with pinned key commitment|key_epoch_reuse/i);
+  expect(await readText(freshAlice, world.documentRef(document))).toBe(
+    "seed\nrekeyed lost\nafter restore\n",
+  );
 }, 120_000);

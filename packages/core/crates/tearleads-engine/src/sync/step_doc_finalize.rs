@@ -21,6 +21,7 @@ use super::step_doc::{
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::key_pin::record_content_key_rewind_incident;
 use super::step_doc_purge::is_authoritative_doc_not_found;
+use super::step_doc_push::RewindAuditState;
 use super::step_doc_push::{StaleHealDekFetchState, build_stale_heal_push_request};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use super::step_key_logs::KeyLogFetchStep;
@@ -110,6 +111,7 @@ impl DocumentSyncStepMachine {
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
                 self.require_own_name(&refreshed)?;
+                self.budget.rewind_audit.note_live_projection();
                 match kind {
                     ProjectionRefreshKind::StateStale => {
                         self.doc_projection = Some(refreshed);
@@ -118,6 +120,7 @@ impl DocumentSyncStepMachine {
                     ProjectionRefreshKind::EpochAhead { old_epoch } => {
                         let fresh_epoch = read_bundle_epoch(&refreshed)?;
                         if fresh_epoch < old_epoch {
+                            self.budget.rewind_audit = RewindAuditState::Audited;
                             record_content_key_rewind_incident(
                                 deps.storage,
                                 deps.env.api_origin,
