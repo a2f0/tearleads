@@ -153,11 +153,12 @@ export function ciScopes(
           path,
         ),
       ),
+    // Terraform formatting, TFLint, module tests, and deploy/wrangler parity.
     terraform:
       common ||
       hasWorkflowScope("terraform") ||
       paths.some((path) =>
-        /^(terraform\/|\.tflint\.hcl$|scripts\/|packages\/[^/]+\/scripts\/|packages\/[^/]+\/wrangler[^/]*\.jsonc$)/.test(
+        /^(terraform\/|\.tflint\.hcl$|scripts\/checks\/check(Terraform|InfrastructureParity|DownloadsDeployment)\.sh$|scripts\/deploy\/|packages\/[^/]+\/scripts\/(deploy|destroy)[^/]*\.sh$|packages\/[^/]+\/wrangler[^/]*\.jsonc$)/.test(
           path,
         ),
       ),
