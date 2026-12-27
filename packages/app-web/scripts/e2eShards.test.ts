@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { shardBrowsers } from "./e2eShardBrowsers";
 import {
+  assertNoPositionalFilters,
   extractShardArg,
   listAllSpecs,
   listedSpecFiles,
@@ -10,6 +11,7 @@ import {
   partitionE2eShards,
   specFileRegex,
 } from "./e2eShards";
+import { exitCodeFromSpawn } from "./runE2e";
 
 const packageRoot = resolve(import.meta.dir, "..");
 
@@ -40,6 +42,28 @@ test("extractShardArg strips --shard before -- and preserves other arguments", (
     /Duplicate --shard/,
   );
   expect(() => extractShardArg(["--shard"])).toThrow(/requires/);
+});
+
+test("assertNoPositionalFilters rejects spec paths alongside --shard while allowing option values", () => {
+  expect(() =>
+    assertNoPositionalFilters(["--reporter=dot", "--workers", "2"]),
+  ).not.toThrow();
+  expect(() =>
+    assertNoPositionalFilters(["--project", "chromium", "--grep", "@smoke"]),
+  ).not.toThrow();
+  expect(() => assertNoPositionalFilters(["e2e/app.spec.ts"])).toThrow(
+    /cannot be combined with --shard/,
+  );
+  expect(() =>
+    assertNoPositionalFilters(["--workers=2", "--", "e2e/app.spec.ts"]),
+  ).toThrow(/cannot be combined with --shard/);
+});
+
+test("exitCodeFromSpawn returns non-zero when a child process is killed by a signal", () => {
+  expect(exitCodeFromSpawn({ exitCode: 0, signalCode: null })).toBe(0);
+  expect(exitCodeFromSpawn({ exitCode: 2, signalCode: null })).toBe(2);
+  expect(exitCodeFromSpawn({ exitCode: null, signalCode: "SIGKILL" })).toBe(1);
+  expect(exitCodeFromSpawn({ exitCode: null, signalCode: "SIGTERM" })).toBe(1);
 });
 
 test("listedSpecFiles merges projects per top-level spec file", () => {

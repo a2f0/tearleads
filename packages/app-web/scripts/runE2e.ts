@@ -5,7 +5,20 @@
  * carries an even workload and cross-browser specs stay isolated on one shard.
  */
 import { resolve } from "node:path";
-import { extractShardArg, selectE2eShard, specFileRegex } from "./e2eShards";
+import {
+  assertNoPositionalFilters,
+  extractShardArg,
+  selectE2eShard,
+  specFileRegex,
+} from "./e2eShards";
+
+export function exitCodeFromSpawn(result: {
+  readonly exitCode: number | null;
+  readonly signalCode?: string | number | null | undefined;
+}): number {
+  if (typeof result.exitCode === "number") return result.exitCode;
+  return 1;
+}
 
 if (import.meta.main) {
   const packageRoot = resolve(import.meta.dir, "..");
@@ -22,6 +35,7 @@ if (import.meta.main) {
   const playwrightArgs = [...rest];
 
   if (shard !== undefined) {
+    assertNoPositionalFilters(rest);
     const selected = selectE2eShard(packageRoot, shard);
     playwrightArgs.push(...selected.files.map(specFileRegex));
   }
@@ -40,5 +54,5 @@ if (import.meta.main) {
       stderr: "inherit",
     },
   );
-  process.exitCode = child.exitCode;
+  process.exitCode = exitCodeFromSpawn(child);
 }

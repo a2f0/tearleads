@@ -94,6 +94,57 @@ export function extractShardArg(args: readonly string[]): {
   return shard === undefined ? { rest } : { shard, rest };
 }
 
+const PLAYWRIGHT_VALUE_FLAGS = new Set([
+  "-c",
+  "--config",
+  "-g",
+  "--grep",
+  "-G",
+  "--grep-invert",
+  "-j",
+  "--workers",
+  "--project",
+  "--reporter",
+  "--output",
+  "--retries",
+  "--timeout",
+  "--global-timeout",
+  "--max-failures",
+  "--repeat-each",
+  "--trace",
+  "--screenshot",
+  "--video",
+  "--tsconfig",
+  "--test-list",
+  "--test-list-invert",
+  "--last-failed-file",
+  "--grep-title",
+  "--only-changed",
+  "-x",
+]);
+
+/** Rejects positional spec filters when combined with `--shard` (Playwright ORs positional filters). */
+export function assertNoPositionalFilters(args: readonly string[]): void {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (arg === "--") {
+      if (index + 1 < args.length) {
+        throw new Error(
+          "Positional spec filters cannot be combined with --shard",
+        );
+      }
+      return;
+    }
+    if (arg.startsWith("-")) {
+      if (!arg.includes("=") && PLAYWRIGHT_VALUE_FLAGS.has(arg)) index += 1;
+      continue;
+    }
+    throw new Error(
+      `Positional spec filter ${JSON.stringify(arg)} cannot be combined with --shard`,
+    );
+  }
+}
+
 /** Collects every top-level spec file and the projects that execute tests inside it. */
 export function listedSpecFiles(
   suites: readonly ListedSuite[],
