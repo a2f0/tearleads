@@ -392,20 +392,35 @@ test.each([
 });
 
 test("core build slice inputs never exclude a crate in their Cargo dependency closure", async () => {
+  type DepTable = Record<string, { path?: string } | string> | undefined;
   const coreRoot = `${import.meta.dir}/../../../packages/core`;
   const manifests = new Map<string, string[]>();
+  const pathDeps = (table: DepTable) =>
+    Object.entries(table ?? {})
+      .filter(
+        ([, spec]) => typeof spec === "object" && typeof spec.path === "string",
+      )
+      .map(([name]) => name);
   for (const path of new Bun.Glob("crates/*/Cargo.toml").scanSync(coreRoot)) {
     const parsed = Bun.TOML.parse(
       await Bun.file(join(coreRoot, path)).text(),
     ) as {
       package: { name: string };
-      dependencies?: Record<string, { path?: string } | string>;
+      dependencies?: DepTable;
+      "build-dependencies"?: DepTable;
+      target?: Record<
+        string,
+        { dependencies?: DepTable; "build-dependencies"?: DepTable }
+      >;
     };
-    const localDeps = Object.entries(parsed.dependencies ?? {})
-      .filter(
-        ([, spec]) => typeof spec === "object" && typeof spec.path === "string",
-      )
-      .map(([name]) => name);
+    const localDeps = [
+      ...pathDeps(parsed.dependencies),
+      ...pathDeps(parsed["build-dependencies"]),
+      ...Object.values(parsed.target ?? {}).flatMap((section) => [
+        ...pathDeps(section.dependencies),
+        ...pathDeps(section["build-dependencies"]),
+      ]),
+    ];
     manifests.set(parsed.package.name, localDeps);
   }
   const closure = (roots: readonly string[]) => {
@@ -414,6 +429,7 @@ test("core build slice inputs never exclude a crate in their Cargo dependency cl
     while (stack.length > 0) {
       const current = stack.pop();
       if (!current || seen.has(current)) continue;
+      expect(manifests.has(current), `manifest for ${current}`).toBe(true);
       seen.add(current);
       for (const dep of manifests.get(current) ?? []) stack.push(dep);
     }

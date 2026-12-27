@@ -24,6 +24,10 @@ const IGNORED_FILE_NAMES = new Set([".DS_Store"]);
 // Markdown and Rust tests do not feed what cargo builds. Matches `tests/` too.
 const NOT_IN_CORE_BUILD_PATTERN =
   /\.md$|^tests$|^tests(?:_[a-z0-9_]+)?\.rs$|_tests\.rs$/;
+// Non-product crates excluded from packages/core/turbo.json build inputs
+// (their Cargo.toml manifests stay checked since Cargo parses workspace members).
+const NON_PRODUCT_CORE_CRATE_SOURCE_PATTERN =
+  /^crates\/tearleads-(?:bench|cli|fuzz|sim)\/(?:src|seeds|tests)(?:\/|$)/;
 // Matches packages/client-sdk/tsconfig.build.json exclusions and non-compiled
 // Markdown docs so editing tests or READMEs does not mark built dist stale.
 const WORKSPACE_DEP_IGNORED_FILE_PATTERN =
@@ -140,7 +144,7 @@ function walkNewestFileInDirectory(
   baseDir: string,
   dirPath: string,
   current: NewestFile | null,
-  exclude?: (name: string) => boolean,
+  exclude?: (name: string, relativePath: string) => boolean,
 ): NewestFile | null {
   let newest = current;
   let entries: Dirent[];
@@ -154,8 +158,12 @@ function walkNewestFileInDirectory(
   }
   for (const entry of entries) {
     const entryPath = join(dirPath, entry.name);
+    const relativePath = toPosixRelativePath(baseDir, entryPath);
     if (entry.isDirectory()) {
-      if (IGNORED_DIRECTORY_NAMES.has(entry.name) || exclude?.(entry.name)) {
+      if (
+        IGNORED_DIRECTORY_NAMES.has(entry.name) ||
+        exclude?.(entry.name, relativePath)
+      ) {
         continue;
       }
       newest = walkNewestFileInDirectory(baseDir, entryPath, newest, exclude);
@@ -164,7 +172,7 @@ function walkNewestFileInDirectory(
     if (
       !entry.isFile() ||
       IGNORED_FILE_NAMES.has(entry.name) ||
-      exclude?.(entry.name)
+      exclude?.(entry.name, relativePath)
     ) {
       continue;
     }
@@ -180,7 +188,7 @@ function walkNewestFileInDirectory(
     if (newest === null || stats.mtimeMs > newest.mtimeMs) {
       newest = {
         mtimeMs: stats.mtimeMs,
-        path: toPosixRelativePath(baseDir, entryPath),
+        path: relativePath,
       };
     }
   }
@@ -190,7 +198,7 @@ function walkNewestFileInDirectory(
 function findNewestFileInInputs(
   baseDir: string,
   relativeInputs: readonly string[],
-  exclude?: (name: string) => boolean,
+  exclude?: (name: string, relativePath: string) => boolean,
 ): NewestFile | null {
   let newest: NewestFile | null = null;
   for (const relativeInput of relativeInputs) {
@@ -209,15 +217,16 @@ function findNewestFileInInputs(
       continue;
     }
     const fileName = basename(fullPath);
+    const relativePath = toPosixRelativePath(baseDir, fullPath);
     if (
       stats.isFile() &&
       !IGNORED_FILE_NAMES.has(fileName) &&
-      !exclude?.(fileName) &&
+      !exclude?.(fileName, relativePath) &&
       (newest === null || stats.mtimeMs > newest.mtimeMs)
     ) {
       newest = {
         mtimeMs: stats.mtimeMs,
-        path: toPosixRelativePath(baseDir, fullPath),
+        path: relativePath,
       };
     }
   }
@@ -226,8 +235,12 @@ function findNewestFileInInputs(
 
 /** The newest file that cargo builds the engine from, for the library and for WASM. */
 export function findNewestCoreSource(coreDir: string): NewestFile | null {
-  return findNewestFileInInputs(coreDir, NATIVE_CORE_SOURCE_INPUTS, (name) =>
-    NOT_IN_CORE_BUILD_PATTERN.test(name),
+  return findNewestFileInInputs(
+    coreDir,
+    NATIVE_CORE_SOURCE_INPUTS,
+    (name, relativePath) =>
+      NOT_IN_CORE_BUILD_PATTERN.test(name) ||
+      NON_PRODUCT_CORE_CRATE_SOURCE_PATTERN.test(relativePath),
   );
 }
 
