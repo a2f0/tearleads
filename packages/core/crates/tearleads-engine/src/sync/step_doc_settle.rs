@@ -27,6 +27,9 @@ use super::step_doc::{
 };
 use super::step_doc_pull::DrainPullPagesStep;
 use super::step_doc_pull_dek::ensure_verified_document_placeholder_projection;
+use super::step_doc_pull_dek::key_pin::{
+    audit_pinned_content_key_rewind, persist_healed_content_key_bundle,
+};
 use super::step_doc_push::{
     PendingPushMeta, PushPassContext, build_stale_heal_push_request, init_stale_heal_state,
     settle_push_http_response,
@@ -41,40 +44,56 @@ const MAX_PEER_REBASE_RETRIES: u32 = 3;
 const MAX_CONFLICT_RETRIES: u32 = 3;
 
 impl DocumentSyncStepMachine {
+    fn prepare_fresh_pass_entry<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+    ) -> Result<bool, SyncError> {
+        if self.pass_count >= MAX_DOCUMENT_SYNC_PASSES {
+            return Err(SyncError::Protocol(format!(
+                "document sync exceeded {MAX_DOCUMENT_SYNC_PASSES} passes for {}",
+                self.document_id
+            )));
+        }
+        self.pass_count = self.pass_count.saturating_add(1);
+        let proj = self.current_projection()?;
+        let held = HeldNote {
+            app_kind: &self.app_kind,
+            local_id: &self.local_id,
+            document_id: &self.document_id,
+        };
+        // First, so that a note shows nothing of a stranger's document.
+        if leave_foreign_document_in_pass(deps, held, proj)? {
+            return Ok(false);
+        }
+        if !self.budget.epoch_ahead_retried {
+            audit_pinned_content_key_rewind(
+                deps.storage,
+                deps.env.api_origin,
+                &self.app_kind,
+                &self.local_id,
+                &self.document_id,
+                proj,
+                deps.env.now_iso,
+            );
+        }
+        ensure_verified_document_placeholder_projection(
+            deps.storage,
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            proj,
+            deps.env.now_iso,
+        )
+    }
+
     pub(super) fn enter_push_or_pull_pass<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         entry: PassEntry,
     ) -> Result<Option<HttpRequest>, SyncError> {
         let after_409_repair = matches!(entry, PassEntry::After409Repair);
-        if matches!(entry, PassEntry::Fresh) {
-            if self.pass_count >= MAX_DOCUMENT_SYNC_PASSES {
-                return Err(SyncError::Protocol(format!(
-                    "document sync exceeded {MAX_DOCUMENT_SYNC_PASSES} passes for {}",
-                    self.document_id
-                )));
-            }
-            self.pass_count = self.pass_count.saturating_add(1);
-            let proj = self.current_projection()?;
-            let held = HeldNote {
-                app_kind: &self.app_kind,
-                local_id: &self.local_id,
-                document_id: &self.document_id,
-            };
-            // First, so that a note shows nothing of a stranger's document.
-            if leave_foreign_document_in_pass(deps, held, proj)? {
-                return Ok(None);
-            }
-            if !ensure_verified_document_placeholder_projection(
-                deps.storage,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                proj,
-                deps.env.now_iso,
-            )? {
-                return Ok(None);
-            }
+        if matches!(entry, PassEntry::Fresh) && !self.prepare_fresh_pass_entry(deps)? {
+            return Ok(None);
         }
         if self.outgoing == OutgoingWrites::ReadOnly {
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
@@ -269,6 +288,12 @@ impl DocumentSyncStepMachine {
             && matches!(outcome, DocumentPushOutcome::Synced { .. })
         {
             deps.exec.stats_mut().incr_stale_heal();
+            persist_healed_content_key_bundle(
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &healed.response_bundle,
+            );
             if let Some(proj) = self.doc_projection.as_mut()
                 && let Some(obj) = proj.as_object_mut()
             {

@@ -178,6 +178,8 @@ test("a repair of the server is not said to help against wrong keys", () => {
   );
   // In this order: without the recovery key, the second step locks the user out.
   const steps = [
+    "identity link",
+    "verifying their link replaces them without deleting local data",
     "Have your recovery key at hand",
     "copy changes that have not been sent",
     "“Destroy Key Pair”",
@@ -187,6 +189,40 @@ test("a repair of the server is not said to help against wrong keys", () => {
   ].map((step) => WRONG_KEYS_GUIDANCE.description.indexOf(step));
   expect(steps).not.toContain(-1);
   expect(steps).toEqual([...steps].sort((left, right) => left - right));
+});
+
+test("content-key epoch conflicts ask to restore while content-key rewinds follow forward", () => {
+  const cases = [
+    {
+      incident: {
+        code: "key_epoch_reuse" as const,
+        objectKind: "document" as const,
+        operation: "document.content_key_epoch",
+      },
+      recovery: "restore" as const,
+      startsOver: true,
+      title: "Conflicting document key",
+    },
+    {
+      incident: {
+        code: "rollback" as const,
+        objectKind: "document" as const,
+        operation: "document.content_key_rewind",
+      },
+      recovery: "followed" as const,
+      startsOver: false,
+      title: "Document key epoch rewound",
+    },
+  ];
+  for (const { incident, recovery, startsOver, title } of cases) {
+    const guidance = getSecurityIncidentGuidance(incident);
+    expect(guidance.title).toBe(title);
+    expect(guidance.recovery).toBe(recovery);
+    expect(securityIncidentsStartOver(recovery, [incident])).toBe(startsOver);
+  }
+  expect(
+    listSecurityIncidentRecoveries(cases.map((c) => c.incident).reverse()),
+  ).toEqual(["restore", "followed"]);
 });
 
 test("recoveries are listed once each, most urgent first", () => {

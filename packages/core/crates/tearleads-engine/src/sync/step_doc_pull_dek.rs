@@ -2,10 +2,18 @@
 //! helpers for [`super::step_doc_pull::DrainPullPagesStep`].
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{HttpMethod, HttpRequest, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
 use zeroize::Zeroizing;
 
+#[path = "step_doc_key_pin.rs"]
+pub(super) mod key_pin;
+
 use crate::materializer::DocumentMaterializationInput;
+
+use self::key_pin::{
+    persist_content_key_bundle_if_newer, record_content_key_epoch_reuse_incident,
+    resolve_effective_pull_bundle,
+};
 
 use super::containers::container_roles::{names_another_document, require_signed_name};
 use super::crypto_dek::unwrap_document_dek_from_targets;
@@ -55,78 +63,6 @@ pub(super) enum DekRecoveryNeed {
         page: Box<PullPageContext>,
         deks: RecoveredDocumentDeks,
     },
-}
-
-fn load_pinned_content_key_bundle<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-) -> Option<Value> {
-    let res = storage
-        .exec(&SqlQuery {
-            sql: r#"SELECT content_key_bundle FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ],
-        })
-        .ok()?;
-    let SqlValue::Text(raw) = res.rows.first()?.columns.get("content_key_bundle")? else {
-        return None;
-    };
-    serde_json::from_str::<Value>(raw).ok()
-}
-
-fn persist_content_key_bundle_if_newer<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    bundle: &Value,
-) {
-    let Some(new_epoch) = bundle.get("contentKeyEpoch").and_then(Value::as_u64) else {
-        return;
-    };
-    if let Some(existing) = load_pinned_content_key_bundle(storage, app_kind, local_id)
-        && existing
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .is_some_and(|e| e >= new_epoch)
-    {
-        return;
-    }
-    if let Ok(raw) = serde_json::to_string(bundle) {
-        let _ = storage.exec(&SqlQuery {
-            sql: r#"UPDATE "documents" SET content_key_bundle = ?3 WHERE app_kind = ?1 AND local_id = ?2"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-                SqlValue::Text(raw),
-            ],
-        });
-    }
-}
-
-fn resolve_effective_pull_bundle<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    server_bundle: &Value,
-    current_epoch: u32,
-    server_comm: &str,
-) -> (Value, String) {
-    if let Some(stored) = load_pinned_content_key_bundle(storage, app_kind, local_id)
-        && stored.get("contentKeyEpoch").and_then(Value::as_u64) == Some(u64::from(current_epoch))
-        && let Some(stored_comm) = stored
-            .get("contentKeyCommitment")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-        && stored_comm != server_comm
-    {
-        return (stored, stored_comm);
-    }
-    (server_bundle.clone(), server_comm.to_owned())
 }
 
 pub(super) fn ensure_verified_document_placeholder_projection<S: StoragePort + ?Sized>(
@@ -226,7 +162,7 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
     )
     .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
     let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    let (effective_bundle, current_comm) = resolve_effective_pull_bundle(
+    let (effective_bundle, current_comm, reuse_conflict) = resolve_effective_pull_bundle(
         deps.storage,
         app_kind,
         local_id,
@@ -234,6 +170,20 @@ pub(super) fn begin_dek_recovery<P: StepPorts>(
         current_epoch,
         server_comm,
     );
+    // Keep read-only history verification (`extra_held.is_some()`) free of
+    // SQLite writes while auditing conflicting epoch commitments on live sync.
+    if extra_held.is_none()
+        && let Some(ref conflict) = reuse_conflict
+    {
+        record_content_key_epoch_reuse_incident(
+            deps.storage,
+            deps.env.api_origin,
+            document_id,
+            doc_projection,
+            conflict,
+            deps.env.now_iso,
+        );
+    }
     let current_dek = unwrap_document_dek_from_targets(
         document_id,
         current_epoch,
@@ -268,7 +218,7 @@ pub(super) fn continue_dek_after_current_kek_logs<P: StepPorts>(
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
     let server_comm = req_field(server_bundle, "contentKeyCommitment", "contentKeyBundle")?;
-    let (effective_bundle, _) = resolve_effective_pull_bundle(
+    let (effective_bundle, _, _) = resolve_effective_pull_bundle(
         deps.storage,
         app_kind,
         local_id,

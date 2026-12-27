@@ -19,6 +19,7 @@ use super::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
 };
 use super::step_doc_pull::DrainPullPagesStep;
+use super::step_doc_pull_dek::key_pin::record_content_key_rewind_incident;
 use super::step_doc_purge::is_authoritative_doc_not_found;
 use super::step_doc_push::{StaleHealDekFetchState, build_stale_heal_push_request};
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -115,7 +116,17 @@ impl DocumentSyncStepMachine {
                         self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     }
                     ProjectionRefreshKind::EpochAhead { old_epoch } => {
-                        if read_bundle_epoch(&refreshed)? < old_epoch {
+                        let fresh_epoch = read_bundle_epoch(&refreshed)?;
+                        if fresh_epoch < old_epoch {
+                            record_content_key_rewind_incident(
+                                deps.storage,
+                                deps.env.api_origin,
+                                &self.document_id,
+                                &refreshed,
+                                old_epoch,
+                                fresh_epoch,
+                                deps.env.now_iso,
+                            );
                             self.doc_projection = Some(refreshed);
                             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                         } else {

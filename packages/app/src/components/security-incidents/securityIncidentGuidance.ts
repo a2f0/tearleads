@@ -35,87 +35,6 @@ export interface SecurityIncidentGuidance {
   readonly title: string;
 }
 
-const INCIDENT_GUIDANCE: Readonly<
-  Record<SecurityIncident["code"], SecurityIncidentGuidance>
-> = {
-  duplicate_entry: {
-    explanation: "The server listed the same signed entry more than once.",
-    recovery: "report",
-    title: "Duplicate entry",
-  },
-  equivocation: {
-    explanation:
-      "The server showed a different signed state at a point this device had already verified.",
-    recovery: "restore",
-    title: "Conflicting history",
-  },
-  hash_mismatch: {
-    explanation:
-      "Data from the server did not match the hash it was signed under.",
-    recovery: "report",
-    title: "Hash mismatch",
-  },
-  invalid_domain: {
-    explanation: "A signature was made for a different purpose than its use.",
-    recovery: "report",
-    title: "Wrong signature domain",
-  },
-  invalid_shape: {
-    explanation: "The server sent data that is not well-formed.",
-    recovery: "report",
-    title: "Malformed data",
-  },
-  key_epoch_reuse: {
-    explanation:
-      "The server presented a second key for a key epoch that already had one.",
-    recovery: "report",
-    title: "Key epoch reused",
-  },
-  missing_dependency: {
-    explanation: "Signed data cited something the server did not provide.",
-    recovery: "report",
-    title: "Missing dependency",
-  },
-  object_mismatch: {
-    explanation:
-      "Signed data names a different object than the one it was served for.",
-    recovery: "report",
-    title: "Wrong object",
-  },
-  rollback: {
-    explanation:
-      "The server served a state older than one this device already verified.",
-    recovery: "restore",
-    title: "Rollback",
-  },
-  signature_mismatch: {
-    explanation: "A signature did not verify.",
-    recovery: "report",
-    title: "Bad signature",
-  },
-  signer_mismatch: {
-    explanation: "Data was signed by a different key than the one expected.",
-    recovery: "report",
-    title: "Unexpected signer",
-  },
-  stale_predecessor: {
-    explanation: "Signed data extends a state older than the current one.",
-    recovery: "report",
-    title: "Stale predecessor",
-  },
-  unauthorized: {
-    explanation:
-      "A change was signed by someone without permission to make it.",
-    recovery: "report",
-    title: "Unauthorized change",
-  },
-  unrecognized_verification_code: {
-    explanation: "A newer version of the app recorded this incident.",
-    recovery: "update",
-    title: "Unrecognized incident",
-  },
-};
-
 const guidanceFor =
   (recovery: SecurityIncidentRecovery) =>
   (title: string, explanation: string): SecurityIncidentGuidance => ({
@@ -133,6 +52,73 @@ const refusedData = guidanceFor("report");
 /** What to say if a restored backup and the server disagree. */
 const followedServer = guidanceFor("followed");
 
+/** What to say if the server served state incompatible with what this device verified. */
+const restoreRequired = guidanceFor("restore");
+
+/** What to say if a newer app version recorded an unknown code. */
+const updateRequired = guidanceFor("update");
+
+const INCIDENT_GUIDANCE: Readonly<
+  Record<SecurityIncident["code"], SecurityIncidentGuidance>
+> = {
+  duplicate_entry: refusedData(
+    "Duplicate entry",
+    "The server listed the same signed entry more than once.",
+  ),
+  equivocation: restoreRequired(
+    "Conflicting history",
+    "The server showed a different signed state at a point this device had already verified.",
+  ),
+  hash_mismatch: refusedData(
+    "Hash mismatch",
+    "Data from the server did not match the hash it was signed under.",
+  ),
+  invalid_domain: refusedData(
+    "Wrong signature domain",
+    "A signature was made for a different purpose than its use.",
+  ),
+  invalid_shape: refusedData(
+    "Malformed data",
+    "The server sent data that is not well-formed.",
+  ),
+  key_epoch_reuse: refusedData(
+    "Key epoch reused",
+    "The server presented a second key for a key epoch that already had one.",
+  ),
+  missing_dependency: refusedData(
+    "Missing dependency",
+    "Signed data cited something the server did not provide.",
+  ),
+  object_mismatch: refusedData(
+    "Wrong object",
+    "Signed data names a different object than the one it was served for.",
+  ),
+  rollback: restoreRequired(
+    "Rollback",
+    "The server served a state older than one this device already verified.",
+  ),
+  signature_mismatch: refusedData(
+    "Bad signature",
+    "A signature did not verify.",
+  ),
+  signer_mismatch: refusedData(
+    "Unexpected signer",
+    "Data was signed by a different key than the one expected.",
+  ),
+  stale_predecessor: refusedData(
+    "Stale predecessor",
+    "Signed data extends a state older than the current one.",
+  ),
+  unauthorized: refusedData(
+    "Unauthorized change",
+    "A change was signed by someone without permission to make it.",
+  ),
+  unrecognized_verification_code: updateRequired(
+    "Unrecognized incident",
+    "A newer version of the app recorded this incident.",
+  ),
+};
+
 /** The operations that the engine names when the code alone does not tell what to do. */
 const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
   new Map(
@@ -144,6 +130,14 @@ const OPERATION_GUIDANCE: ReadonlyMap<string, SecurityIncidentGuidance> =
       "container.deletion.verify": refusedData(
         "False deletion refused",
         "The server says that this folder was deleted, but its proof is not valid. This device did not accept it, so the change that it was making to a group was not made.",
+      ),
+      "document.content_key_epoch": restoreRequired(
+        "Conflicting document key",
+        "The server presented a different content key for a key epoch this device had already verified, as happens if the server was restored after a key rotation or tampered with. This device keeps its verified copy and will not accept updates encrypted under the replacement key.",
+      ),
+      "document.content_key_rewind": followedServer(
+        "Document key epoch rewound",
+        "The server served an older content-key epoch for this document than this device had seen, as happens after a database restore. Active writers re-encrypt the document under the current folder keys and keep syncing; confirm with whoever runs the server whether a restore happened, or report possible tampering.",
       ),
       "document.deletion": refusedData(
         "False deletion refused",
@@ -264,7 +258,7 @@ const RECOVERY_GUIDANCE: Readonly<
  */
 export const WRONG_KEYS_GUIDANCE: SecurityIncidentRecoveryGuidance = {
   description:
-    "The server may be in order again while this device still refuses to change a group and says “user device state does not belong to the pinned root identity”. Then it remembers wrong keys for a member, and that does not go away by itself. Have your recovery key at hand, and copy changes that have not been sent to somewhere outside the app. Then choose “Destroy Key Pair” in Identity Manager and restore this identity from your recovery key. Do not restore a backup made on this device. It contains the wrong keys. At the end, remove this device's old entry under Devices in Identity Manager. Your other devices stay signed in.",
+    "The server may be in order again while this device still refuses to change a group and says “user device state does not belong to the pinned root identity”. Then it remembers wrong keys for a member, and that does not go away by itself. First, ask the member for their identity link through a trusted channel and verify it on this device: if the wrong keys were only observed automatically, verifying their link replaces them without deleting local data. If verifying the link fails or no link is available, start over on this device. Have your recovery key at hand, and copy changes that have not been sent to somewhere outside the app. Then choose “Destroy Key Pair” in Identity Manager and restore this identity from your recovery key. Do not restore a backup made on this device. It contains the wrong keys. At the end, remove this device's old entry under Devices in Identity Manager. Your other devices stay signed in.",
   title: "If changes to a group keep failing",
 };
 
