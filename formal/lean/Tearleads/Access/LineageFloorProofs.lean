@@ -208,7 +208,8 @@ private theorem descendsFromWalk_complete_aux
         omega
 
 /-- Completeness of `descendsFromMemo`: every verified predecessor chain
-materialized in `memo` is accepted whenever `maxSteps ≥ head.epoch - floor.epoch`.
+materialized in `memo` is accepted whenever `maxSteps ≥ head.epoch - floor.epoch`
+(corresponding to `head.epoch - floor.epoch < MAX_HISTORY_CHAIN_STEPS` in Rust).
 Because epochs strictly increase along verified predecessor links, the visited
 set never triggers a false cycle refusal on an honest chain. -/
 theorem descendsFromMemo_complete
@@ -317,6 +318,10 @@ theorem document_floor_older_rollback_refused
 #guard_msgs in
 #print axioms descendsFromWalk_cycle_false
 
+/-- info: 'Tearleads.Access.descendsFromWalk_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms descendsFromWalk_sound
+
 /-- info: 'Tearleads.Access.descendsFromMemo_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms descendsFromMemo_sound
@@ -324,6 +329,14 @@ theorem document_floor_older_rollback_refused
 /-- info: 'Tearleads.Access.lineage_same_epoch_fork_impossible' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms lineage_same_epoch_fork_impossible
+
+/-- info: 'Tearleads.Access.chainInMemo_mem' does not depend on any axioms -/
+#guard_msgs in
+#print axioms chainInMemo_mem
+
+/-- info: 'Tearleads.Access.chainInMemo_epoch_le' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms chainInMemo_epoch_le
 
 /-- info: 'Tearleads.Access.descendsFromMemo_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

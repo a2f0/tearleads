@@ -397,6 +397,10 @@ theorem requirePathAccess_accepted_iff (path : List PathNode) (minimum : Level) 
       · simp only [hMin, decide_true, ↓reduceIte]
       · simp only [hMin, decide_false, Bool.false_eq_true, ↓reduceIte, reduceCtorEq]
 
+/-- info: 'Tearleads.Access.checkPathIntegrity_nil' does not depend on any axioms -/
+#guard_msgs in
+#print axioms checkPathIntegrity_nil
+
 /-- info: 'Tearleads.Access.checkPathIntegrity_nonRoot_refused' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms checkPathIntegrity_nonRoot_refused
@@ -416,6 +420,10 @@ theorem requirePathAccess_accepted_iff (path : List PathNode) (minimum : Level) 
 /-- info: 'Tearleads.Access.checkPathIntegrity_f1_ancestor_advancement' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms checkPathIntegrity_f1_ancestor_advancement
+
+/-- info: 'Tearleads.Access.requirePathAccess_empty_refused' does not depend on any axioms -/
+#guard_msgs in
+#print axioms requirePathAccess_empty_refused
 
 /-- info: 'Tearleads.Access.requirePathAccess_topology_precedes_unauthorized' depends on axioms: [propext] -/
 #guard_msgs in

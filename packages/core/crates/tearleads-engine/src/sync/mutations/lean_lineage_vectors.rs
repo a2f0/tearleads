@@ -1,6 +1,7 @@
 //! Replays the Lean model's `#2167` lineage-floor vectors (`formal/lean/vectors/access.json`,
 //! `citedAncestorRegression`, `servedAncestorDescent`, and `documentFloors`,
-//! proved in `formal/lean/Tearleads/Access/LineageFloor.lean`) directly through
+//! modeled in `formal/lean/Tearleads/Access/LineageFloor.lean` and proved in
+//! `formal/lean/Tearleads/Access/LineageFloorProofs.lean`) directly through
 //! `projection_citations.rs` and `cited_paths_floors.rs`.
 
 #![allow(
@@ -18,7 +19,10 @@ use tearleads_core::keying::KeyingRefusalKind;
 
 use super::super::SyncError;
 use super::super::cited_paths_floors::{
-    CitedPathFloors, assert_container_heads_descend_from_floors, descends_from,
+    CitedPathFloors,
+    assert_cited_ancestors_do_not_regress as assert_json_cited_ancestors_do_not_regress,
+    assert_container_heads_descend_from_floors, collect_container_event_dependencies,
+    descends_from,
 };
 use super::projection_citations::{
     assert_cited_ancestors_do_not_regress, assert_served_ancestors_descend_from_citations,
@@ -122,6 +126,7 @@ fn lean_lineage_floor_vectors_match_engine_verifiers() {
     let fixture: Value = serde_json::from_str(FIXTURE).expect("valid Lean access fixture JSON");
     let (memo, bundles) = build_floor_fixtures(&fixture);
     let entries_by_hash: StringMap<&Value> = bundles.iter().map(|(k, v)| (k.clone(), v)).collect();
+    let event_deps = collect_container_event_dependencies(&entries_by_hash);
 
     assert!(!descends_from(
         &entries_by_hash,
@@ -134,16 +139,37 @@ fn lean_lineage_floor_vectors_match_engine_verifiers() {
         "citedAncestorRegression",
         &["ok", "rollback", "duplicate_entry"],
         |case| {
-            let cited: Vec<&VerifiedContainerNode> = case["citedAncestors"]
+            let cited_hashes: Vec<String> = case["citedAncestors"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|h| memo.get(&tag("mh", h.as_u64().unwrap())).unwrap())
+                .map(|h| tag("mh", h.as_u64().unwrap()))
                 .collect();
-            let previous = case["previous"]
-                .as_u64()
-                .map(|h| memo.get(&tag("mh", h)).unwrap());
-            assert_cited_ancestors_do_not_regress(&cited, previous, &memo)
+            let cited: Vec<&VerifiedContainerNode> = cited_hashes
+                .iter()
+                .map(|mh| memo.get(mh).unwrap())
+                .collect();
+            let prev_hash = case["previous"].as_u64().map(|h| tag("mh", h));
+            let previous = prev_hash.as_deref().map(|mh| memo.get(mh).unwrap());
+            let node_res = assert_cited_ancestors_do_not_regress(&cited, previous, &memo);
+            if let Some(prev_mh) = prev_hash.as_deref() {
+                let mut json_path: Vec<Value> = cited_hashes
+                    .iter()
+                    .map(|mh| bundles.get(mh).unwrap().clone())
+                    .collect();
+                json_path.push(bundles.get(prev_mh).unwrap().clone());
+                let json_res = assert_json_cited_ancestors_do_not_regress(
+                    &json_path,
+                    &entries_by_hash,
+                    Some(&event_deps),
+                );
+                assert_eq!(
+                    outcome_code(&json_res),
+                    outcome_code(&node_res),
+                    "cited_paths_floors diverged from projection_citations"
+                );
+            }
+            node_res
         },
     );
 

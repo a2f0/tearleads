@@ -64,7 +64,8 @@ def lookupNode (memo : List VerifiedNode) (mh : Nat) : Option VerifiedNode :=
   memo.find? (fun n => n.manifestHash == mh)
 
 /-- Visited-set predecessor walk matching `node_descends_from` / `descends_from`.
-`fuel` models the remaining `MAX_LINEAGE_STEPS` budget before stopping. -/
+`fuel` is the remaining predecessor-hop budget (`MAX_HISTORY_CHAIN_STEPS - 1`
+in production Rust, which stops once `seen.len() >= MAX_HISTORY_CHAIN_STEPS`). -/
 def descendsFromWalk (memo : List VerifiedNode) (floorHash floorEpoch : Nat) :
     Nat → List Nat → VerifiedNode → Bool
   | 0, _, node => node.manifestHash == floorHash
@@ -81,7 +82,8 @@ def descendsFromWalk (memo : List VerifiedNode) (floorHash floorEpoch : Nat) :
           descendsFromWalk memo floorHash floorEpoch fuel (node.manifestHash :: seen) prev
 
 /-- Public wrapper: `head` equals `floor` or reaches `floor` through verified
-`previousManifestHash` links in `memo` within `maxSteps` predecessor hops. -/
+`previousManifestHash` links in `memo` within `maxSteps` predecessor hops
+(`maxSteps = MAX_HISTORY_CHAIN_STEPS - 1` in Rust). -/
 def descendsFromMemo (memo : List VerifiedNode) (maxSteps : Nat)
     (head floor : VerifiedNode) : Bool :=
   descendsFromWalk memo floor.manifestHash floor.epoch maxSteps [] head
