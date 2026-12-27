@@ -18,6 +18,74 @@ import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+async function withRegisterMutations(
+  run: (ctx: {
+    readonly sdk: Tearleads;
+    readonly view: ReturnType<
+      typeof renderHook<
+        {
+          readonly identity: ReturnType<typeof useIdentity>;
+          readonly mutations: ReturnType<
+            typeof useIdentityManagerIdentityMutations
+          >;
+          readonly registration: ReturnType<typeof useRegisterCurrentIdentity>;
+        },
+        unknown
+      >
+    >;
+  }) => Promise<void>,
+) {
+  const originalWebSocket = globalThis.WebSocket;
+  Reflect.set(globalThis, "WebSocket", TestWebSocket);
+  const sdkRef: { current: Tearleads | null } = { current: null };
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <IdentityManagerTestRuntime
+      hostConfig={createIdentityManagerHostConfig()}
+      onTearleadsReady={(sdk) => {
+        sdkRef.current = sdk;
+      }}
+    >
+      {children}
+    </IdentityManagerTestRuntime>
+  );
+  try {
+    const view = renderHook(
+      () => {
+        const identity = useIdentity();
+        const registration = useRegisterCurrentIdentity();
+        const mutations = useIdentityManagerIdentityMutations({
+          clearSessionError: () => {},
+          clearSessions: () => {},
+          destroyKey: identity.destroyKey,
+          hasAccountSession: false,
+          logError: () => {},
+          signingFingerprint: identity.signingFingerprint,
+          registerCurrentIdentity: registration.registerCurrentIdentity,
+        });
+        return { identity, registration, mutations };
+      },
+      { wrapper },
+    );
+    try {
+      await act(async () => {
+        await view.result.current.identity.generateKey();
+      });
+      await waitFor(() => {
+        expect(
+          view.result.current.registration.canRegisterCurrentIdentity,
+        ).toBe(true);
+      });
+      const sdk = sdkRef.current;
+      if (!sdk) throw new Error("SDK was not initialized");
+      await run({ sdk, view });
+    } finally {
+      view.unmount();
+    }
+  } finally {
+    Reflect.set(globalThis, "WebSocket", originalWebSocket);
+  }
+}
+
 interface RecoveryCase {
   readonly outcome: "bound" | "duplicate" | "failed";
   readonly loginSucceeds: boolean;
@@ -112,48 +180,7 @@ test.each<RecoveryCase>([
     offline,
   }) => {
     const declined = outcome !== "failed";
-    const originalWebSocket = globalThis.WebSocket;
-    Reflect.set(globalThis, "WebSocket", TestWebSocket);
-    const sdkRef: { current: Tearleads | null } = { current: null };
-    const hostConfig = createIdentityManagerHostConfig();
-    const wrapper = ({ children }: PropsWithChildren) => (
-      <IdentityManagerTestRuntime
-        hostConfig={hostConfig}
-        onTearleadsReady={(sdk) => {
-          sdkRef.current = sdk;
-        }}
-      >
-        {children}
-      </IdentityManagerTestRuntime>
-    );
-    try {
-      const view = renderHook(
-        () => {
-          const identity = useIdentity();
-          const registration = useRegisterCurrentIdentity();
-          const mutations = useIdentityManagerIdentityMutations({
-            clearSessionError: () => {},
-            clearSessions: () => {},
-            destroyKey: identity.destroyKey,
-            hasAccountSession: false,
-            logError: () => {},
-            signingFingerprint: identity.signingFingerprint,
-            registerCurrentIdentity: registration.registerCurrentIdentity,
-          });
-          return { identity, registration, mutations };
-        },
-        { wrapper },
-      );
-      await act(async () => {
-        await view.result.current.identity.generateKey();
-      });
-      await waitFor(() => {
-        expect(
-          view.result.current.registration.canRegisterCurrentIdentity,
-        ).toBe(true);
-      });
-      const sdk = sdkRef.current;
-      if (!sdk) throw new Error("SDK was not initialized");
+    await withRegisterMutations(async ({ sdk, view }) => {
       const snapshot = sdk.identity.snapshot;
       const login = spyOn(
         engineAuthActions,
@@ -241,10 +268,44 @@ test.each<RecoveryCase>([
         register.mockRestore();
         login.mockRestore();
       }
-      view.unmount();
-    } finally {
-      Reflect.set(globalThis, "WebSocket", originalWebSocket);
-    }
+    });
   },
   15_000,
 );
+
+test("a failed Register clears a stale device_unknown refusal from an earlier Login click", async () => {
+  await withRegisterMutations(async ({ sdk, view }) => {
+    const login = spyOn(engineAuthActions, "loginViaEngine").mockImplementation(
+      async () => {
+        sdk.session.setContext({ signInRefusal: "device_unknown" });
+        return false;
+      },
+    );
+    const register = spyOn(
+      engineAuthActions,
+      "registerViaEngine",
+    ).mockResolvedValue(null);
+    try {
+      await act(async () => {
+        expect(await view.result.current.mutations.authenticate()).toBe(false);
+      });
+      expect(view.result.current.mutations.addDeviceLabel).toBe(
+        "Add This Device",
+      );
+      expect(view.result.current.mutations.identityError).toBe(
+        DEVICE_UNKNOWN_MESSAGE,
+      );
+
+      await act(async () => {
+        await view.result.current.mutations.handleRegisterIdentity();
+      });
+      expect(view.result.current.mutations.addDeviceLabel).toBeNull();
+      expect(view.result.current.mutations.identityError).toBe(
+        "Could not register key.",
+      );
+    } finally {
+      register.mockRestore();
+      login.mockRestore();
+    }
+  });
+}, 15_000);

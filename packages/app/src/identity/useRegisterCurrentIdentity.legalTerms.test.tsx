@@ -181,8 +181,11 @@ test("Register asks a recovered identity for the agreement, then registers with 
 
 test("a recovered identity passes addDevice on a manual Login click after a 2FA prompt or failure", async () => {
   await withRegistration({ recovered: true }, async ({ view }) => {
+    let attempts = 0;
     const login = spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
       async (_client, _tearleads, _url, options) => {
+        attempts += 1;
+        if (attempts === 1) return false;
         if (!options?.twoFactor) {
           throw new TwoFactorLoginError("two_factor_required");
         }
@@ -191,6 +194,12 @@ test("a recovered identity passes addDevice on a manual Login click after a 2FA 
     );
     try {
       expect(view.result.current.auth.addDeviceLabel).toBeNull();
+      // Transient failure (e.g. offline) still passes addDevice: true.
+      await act(async () => {
+        expect(await view.result.current.auth.authenticate()).toBe(false);
+      });
+      expect(view.result.current.auth.error).toBe("Authentication failed.");
+      // Next click hits 2FA prompt, then submitting the code succeeds.
       await act(async () => {
         expect(await view.result.current.auth.authenticate()).toBe(false);
       });
@@ -207,6 +216,7 @@ test("a recovered identity passes addDevice on a manual Login click after a 2FA 
         ).toBe(true);
       });
       expect(login.mock.calls.map((call) => call[3]?.addDevice)).toEqual([
+        true,
         true,
         true,
       ]);

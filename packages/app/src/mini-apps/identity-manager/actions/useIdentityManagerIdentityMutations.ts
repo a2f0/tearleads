@@ -68,6 +68,13 @@ export function useIdentityManagerIdentityMutations({
     setRegistering(true);
     setRegisterError(null);
     clearAuthError();
+    // Clear any stale `device_unknown` refusal from an earlier Login press so a
+    // failed Register on an unregistered identity reports its own error instead
+    // of hiding behind "no keys for your account"; a duplicate-key or bound
+    // identity re-establishes `device_unknown` during sign-back-in.
+    if (tearleads.session.snapshot.signInRefusal === "device_unknown") {
+      tearleads.session.setContext({ signInRefusal: null });
+    }
     try {
       const registered = await registerCurrentIdentity();
       // An install that was refused as its account's device has a better reason.

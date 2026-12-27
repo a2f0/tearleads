@@ -117,7 +117,9 @@ export interface AuthenticateAction {
   /**
    * What the sign-in button has to say in place of its own words, if this
    * install has no device keys for its account: `authenticate` then adds it as a
-   * new device. Null for an ordinary sign-in.
+   * new device. Null for an ordinary sign-in, and for an identity recovered from
+   * its recovery phrase on this launch (whose entry already consented to adding
+   * this device).
    */
   readonly addDeviceLabel: string | null;
   /**
