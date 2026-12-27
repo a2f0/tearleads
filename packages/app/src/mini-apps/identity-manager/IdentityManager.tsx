@@ -91,7 +91,7 @@ function IdentityManagerSectionContent({
   }
 
   if (view === "pin-lock") {
-    return <IdentityManagerPinCodeSection />;
+    return <IdentityManagerPinCodeSection locked={deleteAccount.locked} />;
   }
 
   if (view === "two-factor") {

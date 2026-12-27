@@ -427,3 +427,47 @@ test("transport, truncated 2xx, and uncoded 4xx AccountDeletionRequestErrors map
     "DELETE /auth/account",
   );
 });
+
+test("Two Identity Manager windows on one runtime fetch deletion status once and closing the non-delete window keeps the confirmation dialog open", async () => {
+  let statusCalls = 0;
+  const { restore, tearleads, view } =
+    await renderToggleableDeleteAccountRuntime({
+      extraWindow: true,
+      workflows: {
+        getAccountDeletionStatus: async () => {
+          statusCalls += 1;
+          return BASE_ACCOUNT_DELETION_STATUS;
+        },
+      },
+    });
+  try {
+    await seedAuthenticatedIdentity(tearleads);
+    const winA = view.getByTestId("window-a");
+    const winB = view.getByTestId("window-b");
+    fireEvent.click(within(winB).getByRole("button", { name: "General" }));
+    fireEvent.click(
+      within(winA).getByRole("button", { name: "Delete Account" }),
+    );
+    await waitFor(() =>
+      expect(
+        within(winA).getByText("Permanently delete this account"),
+      ).toBeTruthy(),
+    );
+    // Let effects settle — window B must not trigger a refetch loop.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(statusCalls).toBe(1);
+
+    fireEvent.click(
+      within(winA).getByRole("button", { name: "Delete Account" }),
+    );
+    expect(view.getByRole("dialog")).toBeTruthy();
+
+    fireEvent.click(
+      view.getByRole("button", { name: "Toggle Second Manager" }),
+    );
+    expect(view.getByRole("dialog")).toBeTruthy();
+    expect(statusCalls).toBe(1);
+  } finally {
+    restore();
+  }
+});

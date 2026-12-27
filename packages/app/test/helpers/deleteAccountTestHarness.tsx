@@ -163,17 +163,36 @@ function DeleteAccountRuntimeProbes({
   return null;
 }
 
-function ToggleableIdentityManager() {
+function ToggleableIdentityManager({
+  extraWindow = false,
+}: {
+  readonly extraWindow?: boolean;
+}) {
   const [mounted, setMounted] = useState(true);
+  const [secondMounted, setSecondMounted] = useState(extraWindow);
   return (
     <>
       <button onClick={() => setMounted((open) => !open)} type="button">
         Toggle Manager
       </button>
+      {extraWindow && (
+        <button onClick={() => setSecondMounted((open) => !open)} type="button">
+          Toggle Second Manager
+        </button>
+      )}
       {mounted && (
-        <WindowMenuProvider>
-          <IdentityManager />
-        </WindowMenuProvider>
+        <div data-testid="window-a">
+          <WindowMenuProvider>
+            <IdentityManager />
+          </WindowMenuProvider>
+        </div>
+      )}
+      {secondMounted && (
+        <div data-testid="window-b">
+          <WindowMenuProvider>
+            <IdentityManager />
+          </WindowMenuProvider>
+        </div>
       )}
     </>
   );
@@ -218,6 +237,7 @@ export interface ToggleableDeleteAccountRuntimeResult {
 export async function renderToggleableDeleteAccountRuntime(options: {
   readonly browserManagedKeyring?: boolean;
   readonly clearNativeCache?: () => Promise<void>;
+  readonly extraWindow?: boolean;
   readonly hostOverrides?: Partial<AppHostConfig>;
   readonly localIdentityNamespace?: string;
   readonly workflows?: DeleteAccountWorkflowMocks;
@@ -262,7 +282,7 @@ export async function renderToggleableDeleteAccountRuntime(options: {
           lockRef.current = next;
         }}
       />
-      <ToggleableIdentityManager />
+      <ToggleableIdentityManager extraWindow={options.extraWindow ?? false} />
     </IdentityManagerTestRuntime>,
   );
 

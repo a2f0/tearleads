@@ -5,7 +5,10 @@ import type {
 } from "@tearleads/client-sdk";
 import { setAccountDeletionLocked } from "../../../providers/identity/accountDeletionLock";
 import type { LocalIdentitySummary } from "../../../providers/identity/localIdentityRegistry";
-import type { DestroyKeyOptions } from "../../../providers/identity/useDestroyKey";
+import {
+  type DestroyKeyOptions,
+  KEYCHAIN_LOCKED_DESTROY_ERROR,
+} from "../../../providers/identity/useDestroyKey";
 import {
   createHostLocalKeyring,
   getBrowserStorage,
@@ -21,18 +24,17 @@ import {
 } from "./deleteAccountMachine";
 
 const PURCHASES_RESET_TIMEOUT_MS = 3_000;
-const KEYCHAIN_LOCKED_WIPE_ERROR =
-  "Local keychain is locked. Unlock to finish removing local keys and data from this device.";
 const OPERATION_IN_PROGRESS_WIPE_ERROR =
   "Another identity operation is in progress. Retry local cleanup to finish removing keys and data from this device.";
 const LOCAL_CLEANUP_FALLBACK_ERROR =
   "Your account was permanently deleted on the server, but local data cleanup on this device did not finish. Retry local cleanup to remove remaining keys and files.";
 const USER_FACING_WIPE_ERRORS = new Set([
-  KEYCHAIN_LOCKED_WIPE_ERROR,
+  KEYCHAIN_LOCKED_DESTROY_ERROR,
   OPERATION_IN_PROGRESS_WIPE_ERROR,
 ]);
 
 export interface DeleteAccountStore {
+  acquireActiveView(): () => void;
   dispatch(event: DeleteAccountEvent): DeleteAccountState;
   nextRequestId(): number;
   readonly snapshot: DeleteAccountState;
@@ -52,15 +54,27 @@ export function getOrCreateDeleteAccountStore(
   if (existing) return existing;
   const memory = createMemoryStore(INITIAL_DELETE_ACCOUNT_STATE);
   let lastRequestId = 0;
+  let activeViewCount = 0;
+  const dispatch = (event: DeleteAccountEvent): DeleteAccountState => {
+    const next = transitionDeleteAccount(memory.snapshot, event);
+    if (next !== memory.snapshot) {
+      memory.set(next);
+      setAccountDeletionLocked(sdk, isDeleteAccountLocked(next));
+    }
+    return memory.snapshot;
+  };
   existing = {
-    dispatch(event) {
-      const next = transitionDeleteAccount(memory.snapshot, event);
-      if (next !== memory.snapshot) {
-        memory.set(next);
-        setAccountDeletionLocked(sdk, isDeleteAccountLocked(next));
-      }
-      return memory.snapshot;
+    acquireActiveView() {
+      activeViewCount += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        activeViewCount = Math.max(0, activeViewCount - 1);
+        if (activeViewCount === 0) dispatch({ type: "view-hidden" });
+      };
     },
+    dispatch,
     nextRequestId() {
       lastRequestId += 1;
       return lastRequestId;
@@ -213,7 +227,7 @@ export async function runLocalAccountWipe(
   input: LocalAccountWipeInput,
 ): Promise<LocalAccountWipeResult> {
   if (input.isKeyringLocked()) {
-    throw new Error(KEYCHAIN_LOCKED_WIPE_ERROR);
+    throw new Error(KEYCHAIN_LOCKED_DESTROY_ERROR);
   }
   const warnings: string[] = [];
   input.clearSessions();

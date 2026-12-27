@@ -87,11 +87,13 @@ function PinClearForm({
   busy,
   clearPinCode,
   clearPin,
+  locked,
   setClearPinCode,
 }: {
   readonly busy: PinAction;
   readonly clearPinCode: string;
   readonly clearPin: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  readonly locked: boolean;
   readonly setClearPinCode: (pinCode: string) => void;
 }) {
   return (
@@ -100,6 +102,7 @@ function PinClearForm({
         <span>Current PIN</span>
         <MiniAppInput
           autoComplete="current-password"
+          disabled={locked}
           inputMode="numeric"
           type="password"
           value={clearPinCode}
@@ -107,7 +110,11 @@ function PinClearForm({
         />
       </MiniAppField>
       <MiniAppToolbar>
-        <MiniAppButton disabled={busy !== null} type="submit" variant="ghost">
+        <MiniAppButton
+          disabled={locked || busy !== null}
+          type="submit"
+          variant="ghost"
+        >
           {busy === "clear" ? "Clearing..." : "Clear PIN"}
         </MiniAppButton>
       </MiniAppToolbar>
@@ -118,6 +125,7 @@ function PinClearForm({
 function PinSetForm({
   busy,
   confirmPinCode,
+  locked,
   pinCode,
   pinCodeEnabled,
   setConfirmPinCode,
@@ -126,6 +134,7 @@ function PinSetForm({
 }: {
   readonly busy: PinAction;
   readonly confirmPinCode: string;
+  readonly locked: boolean;
   readonly pinCode: string;
   readonly pinCodeEnabled: boolean;
   readonly setConfirmPinCode: (pinCode: string) => void;
@@ -138,6 +147,7 @@ function PinSetForm({
         <span>{pinCodeEnabled ? "New PIN" : "PIN code"}</span>
         <MiniAppInput
           autoComplete="new-password"
+          disabled={locked}
           inputMode="numeric"
           type="password"
           value={pinCode}
@@ -148,6 +158,7 @@ function PinSetForm({
         <span>Confirm PIN</span>
         <MiniAppInput
           autoComplete="new-password"
+          disabled={locked}
           inputMode="numeric"
           type="password"
           value={confirmPinCode}
@@ -155,7 +166,7 @@ function PinSetForm({
         />
       </MiniAppField>
       <MiniAppToolbar>
-        <MiniAppButton disabled={busy !== null} type="submit">
+        <MiniAppButton disabled={locked || busy !== null} type="submit">
           {busy === "set"
             ? "Saving..."
             : pinCodeEnabled
@@ -167,7 +178,13 @@ function PinSetForm({
   );
 }
 
-function PinManagementForms({ lock }: { readonly lock: LocalKeyringLock }) {
+function PinManagementForms({
+  lock,
+  locked,
+}: {
+  readonly lock: LocalKeyringLock;
+  readonly locked: boolean;
+}) {
   const [pinCode, setPinCode] = useState("");
   const [confirmPinCode, setConfirmPinCode] = useState("");
   const [clearPinCode, setClearPinCode] = useState("");
@@ -176,6 +193,7 @@ function PinManagementForms({ lock }: { readonly lock: LocalKeyringLock }) {
 
   const setOrChangePin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (locked) return;
     if (!pinCode || pinCode !== confirmPinCode) {
       setError("PIN codes must be non-empty and match.");
       return;
@@ -205,6 +223,7 @@ function PinManagementForms({ lock }: { readonly lock: LocalKeyringLock }) {
 
   const clearPin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (locked) return;
     if (!clearPinCode) {
       setError("Enter the current PIN code.");
       return;
@@ -228,11 +247,17 @@ function PinManagementForms({ lock }: { readonly lock: LocalKeyringLock }) {
 
   return (
     <>
+      {locked && (
+        <MiniAppStatus>
+          Finish account deletion cleanup before changing PIN settings.
+        </MiniAppStatus>
+      )}
       {error && <MiniAppStatus tone="error">{error}</MiniAppStatus>}
       <div className="identity-manager-pin-forms">
         <PinSetForm
           busy={busy}
           confirmPinCode={confirmPinCode}
+          locked={locked}
           pinCode={pinCode}
           pinCodeEnabled={lock.pinCodeEnabled}
           setConfirmPinCode={setConfirmPinCode}
@@ -244,6 +269,7 @@ function PinManagementForms({ lock }: { readonly lock: LocalKeyringLock }) {
             busy={busy}
             clearPin={clearPin}
             clearPinCode={clearPinCode}
+            locked={locked}
             setClearPinCode={setClearPinCode}
           />
         )}
@@ -252,7 +278,11 @@ function PinManagementForms({ lock }: { readonly lock: LocalKeyringLock }) {
   );
 }
 
-export function IdentityManagerPinCodeSection() {
+export function IdentityManagerPinCodeSection({
+  locked = false,
+}: {
+  readonly locked?: boolean;
+}) {
   const lock = useLocalKeyringLock();
   const { signingFingerprint } = useIdentity();
   const hasSigningKeyPair = signingFingerprint !== null;
@@ -275,7 +305,7 @@ export function IdentityManagerPinCodeSection() {
           Generate a key pair first to enable PIN locking.
         </MiniAppStatus>
       ) : (
-        <PinManagementForms lock={lock} />
+        <PinManagementForms lock={lock} locked={locked} />
       )}
     </MiniAppSection>
   );

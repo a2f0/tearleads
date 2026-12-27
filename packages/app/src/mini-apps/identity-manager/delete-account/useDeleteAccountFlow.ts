@@ -173,17 +173,20 @@ function useDeleteAccountLoader(input: {
   );
 
   useEffect(() => {
+    if (!isActiveView) return;
+    return store.acquireActiveView();
+  }, [isActiveView, store]);
+
+  useEffect(() => {
     const fingerprint = identity.signingFingerprint;
     if (!canManageSessions || !fingerprint) {
       store.dispatch({ signingFingerprint: fingerprint, type: "signed-out" });
       return;
     }
     store.dispatch({ type: "signed-in" });
-    if (!isActiveView) {
-      store.dispatch({ type: "view-hidden" });
-      return;
+    if (isActiveView && shouldLoadDeleteAccountStatus(state, fingerprint)) {
+      void loadStatus();
     }
-    if (shouldLoadDeleteAccountStatus(state, fingerprint)) void loadStatus();
   }, [
     canManageSessions,
     identity.signingFingerprint,
@@ -192,8 +195,6 @@ function useDeleteAccountLoader(input: {
     state,
     store,
   ]);
-
-  useEffect(() => () => void store.dispatch({ type: "view-hidden" }), [store]);
 
   return loadStatus;
 }

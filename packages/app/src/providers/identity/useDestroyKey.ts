@@ -16,7 +16,7 @@ export interface DestroyKeyOptions {
   ) => void;
 }
 
-const KEYCHAIN_LOCKED_DESTROY_ERROR =
+export const KEYCHAIN_LOCKED_DESTROY_ERROR =
   "Local keychain is locked. Unlock to finish removing local keys and data from this device.";
 
 function assertKeyringUnlocked(
