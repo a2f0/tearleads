@@ -63,6 +63,38 @@ export async function openExplorerDocument(
   await row.click();
 }
 
+/**
+ * Scrolls to and centers an Explorer row's Actions button before clicking it,
+ * so Playwright's click does not scroll the virtual table and trigger
+ * Explorer's scroll-to-dismiss menu handler.
+ */
+export async function openExplorerItemMenu(
+  scope: Page | Locator,
+  title: string,
+): Promise<Locator> {
+  const actions = scope.getByRole("button", {
+    name: `Actions for ${title}`,
+    exact: true,
+  });
+  await scrollToExplorerRow(scope, actions);
+  await expect(actions).toHaveCount(1, { timeout: 30_000 });
+  await actions.evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
+  });
+  const page = "page" in scope ? scope.page() : scope;
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(actions).toBeVisible({ timeout: 10_000 });
+  await actions.click();
+  const menu = page.locator(".menu").last();
+  await expect(menu).toBeVisible({ timeout: 10_000 });
+  return menu;
+}
+
 export function openDocumentDetail(expected: DocumentExpectation): OpenDetail {
   return async (scope) => {
     await openExplorerDocument(scope, expected.title);

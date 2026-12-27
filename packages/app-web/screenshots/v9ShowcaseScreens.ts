@@ -5,7 +5,7 @@ import {
   type FolderExpectation,
   seedExpectations,
 } from "./continuity";
-import { scrollToExplorerRow } from "./documentImages";
+import { openExplorerItemMenu, scrollToExplorerRow } from "./documentImages";
 import {
   assertAtLeastImagesDecoded,
   assertImagesDecoded,
@@ -66,28 +66,8 @@ async function addItemToFavoritesViaMenu(
   scope: Scope,
   title: string,
 ): Promise<void> {
-  const actions = scope.getByRole("button", {
-    name: `Actions for ${title}`,
-    exact: true,
-  });
-  await scrollToExplorerRow(scope, actions);
-  await expect(actions).toHaveCount(1, { timeout: 30_000 });
-  // Center the row before clicking so Playwright's click does not scroll the
-  // virtual table and trigger Explorer's scroll-to-dismiss menu handler.
-  await actions.evaluate((el) => {
-    el.scrollIntoView({ block: "center" });
-  });
-  await pageOf(scope).evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  await expect(actions).toBeVisible({ timeout: 10_000 });
-  await actions.click();
+  const menu = await openExplorerItemMenu(scope, title);
   const page = pageOf(scope);
-  const menu = page.locator(".menu").last();
-  await expect(menu).toBeVisible({ timeout: 10_000 });
   const addButton = menu.getByRole("button", {
     name: "Add to Favorites",
     exact: true,
