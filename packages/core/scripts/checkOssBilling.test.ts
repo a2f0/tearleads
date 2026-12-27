@@ -57,35 +57,49 @@ describe("findForbiddenOssTerms", () => {
 });
 
 describe("the parts that CI runs side by side", () => {
+  const nativeName =
+    process.platform === "darwin"
+      ? "libtearleads_native.dylib"
+      : process.platform === "win32"
+        ? "tearleads_native.dll"
+        : "libtearleads_native.so";
+  const cliName = process.platform === "win32" ? "tearleads.exe" : "tearleads";
+  const artifactFiles = [
+    {
+      owner: "wasm-artifacts",
+      rel: "wasm32-unknown-unknown/release/tearleads_wasm.wasm",
+    },
+    {
+      owner: "wasm-artifacts",
+      rel: "wasm32-wasip1/release/tearleads_engine_wasm.wasm",
+    },
+    { owner: "native-artifact", rel: `release-native/${nativeName}` },
+    { owner: "cli-artifact", rel: `release-native/${cliName}` },
+  ] as const;
+
   function writeStubArtifacts(
     targetDir: string,
-    payload = "clean-oss-binary",
+    overrides: {
+      readonly dirty?: string;
+      readonly omit?: string;
+    } = {},
   ): void {
-    const nativeName =
-      process.platform === "darwin"
-        ? "libtearleads_native.dylib"
-        : process.platform === "win32"
-          ? "tearleads_native.dll"
-          : "libtearleads_native.so";
-    const cliName =
-      process.platform === "win32" ? "tearleads.exe" : "tearleads";
-    for (const rel of [
-      "wasm32-unknown-unknown/release/tearleads_wasm.wasm",
-      "wasm32-wasip1/release/tearleads_engine_wasm.wasm",
-      `release-native/${nativeName}`,
-      `release-native/${cliName}`,
-    ]) {
+    for (const { rel } of artifactFiles) {
+      if (rel === overrides.omit) continue;
       const fullPath = join(targetDir, rel);
       mkdirSync(resolve(fullPath, ".."), { recursive: true });
-      writeFileSync(fullPath, payload);
+      writeFileSync(
+        fullPath,
+        rel === overrides.dirty ? "leaked_stripe_token" : "clean-oss-binary",
+      );
     }
   }
 
   function run(
     parts: readonly string[],
     options: {
-      readonly artifactsPayload?: string;
-      readonly seedArtifacts?: boolean;
+      readonly dirty?: string;
+      readonly omit?: string;
     } = {},
   ): {
     calls: string[];
@@ -93,9 +107,7 @@ describe("the parts that CI runs side by side", () => {
   } {
     const { binDir, logPath } = createCargoStub();
     const targetDir = join(binDir, "target");
-    if (options.seedArtifacts !== false) {
-      writeStubArtifacts(targetDir, options.artifactsPayload);
-    }
+    writeStubArtifacts(targetDir, options);
     const { PATH = "" } = process.env;
     const { exitCode } = Bun.spawnSync(
       [process.execPath, join(scriptsDir, "checkOssBilling.ts"), ...parts],
@@ -171,13 +183,24 @@ describe("the parts that CI runs side by side", () => {
     ]);
   });
 
-  test("each split artifact part fails on missing or forbidden billing bytes", () => {
-    for (const part of ["wasm-artifacts", "native-artifact", "cli-artifact"]) {
-      expect(run([part], { seedArtifacts: false }).exitCode, part).toBe(1);
-      expect(
-        run([part], { artifactsPayload: "leaked_stripe_token" }).exitCode,
-        part,
-      ).toBe(1);
+  test("each split artifact part scans exactly its own outputs", () => {
+    const splitParts = [
+      "wasm-artifacts",
+      "native-artifact",
+      "cli-artifact",
+    ] as const;
+    for (const { owner, rel } of artifactFiles) {
+      for (const part of splitParts) {
+        const expected = part === owner ? 1 : 0;
+        expect(
+          run([part], { omit: rel }).exitCode,
+          `omit ${rel} -> ${part}`,
+        ).toBe(expected);
+        expect(
+          run([part], { dirty: rel }).exitCode,
+          `dirty ${rel} -> ${part}`,
+        ).toBe(expected);
+      }
     }
   });
 

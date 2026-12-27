@@ -110,7 +110,7 @@
   <text x="16" y="362" class="colhead">Conditional path-filtered jobs (gated by changes)</text>
 
   <rect x="16" y="372" width="336" height="76" rx="4" class="kbox"/>
-  <text x="26" y="392" class="name">Rust and WASM core (6 jobs)</text>
+  <text x="26" y="392" class="name">Rust and WASM core (10 jobs)</text>
   <text x="26" y="410" class="mono">core.yml</text>
   <text x="26" y="426" class="meta">fmt, clippy, cargo-deny, Protobuf, cargo test,</text>
   <text x="26" y="440" class="meta">then tests and builds without billing</text>

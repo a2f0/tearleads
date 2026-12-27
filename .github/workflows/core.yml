@@ -21,9 +21,11 @@ jobs:
       fail-fast: false
       matrix:
         # Parts with the same `cache` build the same dependencies, with or without
-        # billing, and one of them saves it. The part that builds artifacts passes
-        # other flags and profiles, so it has its own. The build with billing is in
-        # core-wasm.yml, and core-bindings.yml tests what it built.
+        # billing, and one of them saves it. The three artifact parts build
+        # release targets in parallel and keep separate caches (including native
+        # vs CLI under `release-native`) so each saves its own compiled outputs
+        # without evicting the other's. The build with billing is in core-wasm.yml,
+        # and core-bindings.yml tests what it built.
         include:
           - name: Lint Rust and Protobuf
             cache: core-lint
