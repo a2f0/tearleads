@@ -115,6 +115,7 @@ function stubFixture(parent?: string) {
         // Lint exports this for its own check:fast; fixtures choose their own.
         CI_DEFER_PROTOCOL_MODELS: "",
         CI_DEFER_SOFT_RESET_TESTS: "",
+        CI_FAST_CHECKS_JOBS: "",
         PATH: `${join(repo.cwd, "bin")}:${PATH}`,
         COMMAND_LOG: log,
         FAILING_COMMAND: failing,
@@ -199,6 +200,75 @@ test("check:fast stops at the first failing check", () => {
     );
     expect(result.exitCode).toBe(23);
     expect(readFileSync(repo.log, "utf8")).not.toContain("run lint:doc-links");
+  } finally {
+    rmSync(repo.cwd, { recursive: true, force: true });
+  }
+});
+
+test("check:fast runs the exact same check set in parallel after sequential setup", () => {
+  const repo = stubFixture();
+  const nonEmpty = () =>
+    readFileSync(repo.log, "utf8").split("\n").filter(Boolean);
+  try {
+    const sequential = repo.run(
+      { CI_DEFER_PROTOCOL_MODELS: "1", CI_DEFER_SOFT_RESET_TESTS: "1" },
+      "",
+      "sh",
+      "scripts/checks/checkFast.sh",
+    );
+    expect(sequential.exitCode, sequential.stderr.toString()).toBe(0);
+    const expected = nonEmpty();
+
+    repo.write("commands.log", "");
+    const parallel = repo.run(
+      {
+        CI_DEFER_PROTOCOL_MODELS: "1",
+        CI_DEFER_SOFT_RESET_TESTS: "1",
+        CI_FAST_CHECKS_JOBS: "4",
+      },
+      "",
+      "sh",
+      "scripts/checks/checkFast.sh",
+    );
+    expect(parallel.exitCode, parallel.stderr.toString()).toBe(0);
+    const actual = nonEmpty();
+    // Phase 1 setup steps must finish in order before any Phase 2 check starts.
+    expect(actual.slice(0, 4)).toEqual([
+      "run --cwd packages/app-electrobun prepare:devkit",
+      "run generate:icons",
+      "run lint:biome",
+      "run typecheck:tools",
+    ]);
+    expect(actual.toSorted()).toEqual(expected.toSorted());
+
+    repo.write("commands.log", "");
+    const failed = repo.run(
+      {
+        CI_DEFER_PROTOCOL_MODELS: "1",
+        CI_DEFER_SOFT_RESET_TESTS: "1",
+        CI_FAST_CHECKS_JOBS: "4",
+      },
+      "run lint:markdown",
+      "sh",
+      "scripts/checks/checkFast.sh",
+    );
+    expect(failed.exitCode).toBe(23);
+    expect(failed.stderr.toString()).toContain("[markdown] failed (exit 23)");
+
+    for (const invalid of ["0", "01", "two"]) {
+      repo.write("commands.log", "");
+      const rejected = repo.run(
+        { CI_FAST_CHECKS_JOBS: invalid },
+        "",
+        "sh",
+        "scripts/checks/checkFast.sh",
+      );
+      expect(rejected.exitCode, invalid).toBe(1);
+      expect(rejected.stderr.toString(), invalid).toContain(
+        "CI_FAST_CHECKS_JOBS must be a positive integer.",
+      );
+      expect(nonEmpty(), invalid).toEqual([]);
+    }
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
