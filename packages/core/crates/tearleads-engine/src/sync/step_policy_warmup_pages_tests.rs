@@ -127,7 +127,7 @@ fn a_group_with_more_states_than_one_answer_holds_is_read() {
     assert_eq!(install.reported(), [""; 0]);
 }
 
-/// The first read takes every page. After that, only new states are read.
+/// The first read takes every page. After that, only new states are read and persisted.
 #[test]
 fn a_long_history_is_read_once() {
     let mut organization = LongOrganization::new(70);
@@ -136,22 +136,31 @@ fn a_long_history_is_read_once() {
     assert_eq!(organization.read_after_a_restart(), [0]);
     organization.grow_to(73);
     assert_eq!(organization.read_after_a_restart(), [0, 70]);
-    // Every stored version is a full copy, so few of them are stored.
-    assert_eq!(organization.stored_versions(), Some(70));
+    // Every verified warmup bundle is now persisted so short and delta histories stay warm.
+    assert_eq!(organization.stored_versions(), Some(73));
+    assert_eq!(organization.read_after_a_restart(), [0]);
 }
 
-/// Its members are not the ones that its state signs.
+/// Damaging either the Merkle-indexed prefix entries or the stored bundle falls back cleanly
+/// and replaces the damaged cache on the next sync.
 #[test]
 fn a_damaged_history_is_read_from_the_first_page_again() {
     let mut organization = LongOrganization::new(70);
     assert_eq!(organization.read_after_a_restart(), [0, 32, 64]);
-    let damage = SqlQuery {
+    let damage_bundle = SqlQuery {
         sql: r#"UPDATE "principal_policy_bundles" SET current_projection_json = '[]'
                 WHERE principal_id = ?1"#
             .to_owned(),
         bindings: vec![SqlValue::Text(ORG_ID.to_owned())],
     };
-    let _ = organization.world.install.db.exec(&damage).unwrap();
+    let _ = organization.world.install.db.exec(&damage_bundle).unwrap();
+    let damage_prefix = SqlQuery {
+        sql: r#"UPDATE "principal_history_prefixes" SET progress = 'corrupt'
+                WHERE organization_id = ?1"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(ORG_ID.to_owned())],
+    };
+    let _ = organization.world.install.db.exec(&damage_prefix).unwrap();
     organization.grow_to(73);
     assert_eq!(organization.read_after_a_restart(), [0, 32, 64]);
     // The new one has taken its place.
@@ -169,7 +178,7 @@ fn a_history_that_the_page_stored_is_not_read_again() {
     assert_eq!(organization.read_after_a_restart(), [0]);
     organization.grow_to(38);
     assert_eq!(organization.read_after_a_restart(), [0, 36]);
-    assert_eq!(organization.stored_versions(), Some(36));
+    assert_eq!(organization.stored_versions(), Some(38));
 }
 
 /// A state that nobody signed is in the part that only the last answer holds. The
@@ -292,8 +301,9 @@ fn clearing_policy_caches_recovers_damaged_earlier_states_and_keeps_checkpoint()
     assert_eq!(organization.read_after_a_restart(), [0, 32, 64]);
     assert_eq!(organization.stored_versions(), Some(70));
 
-    // Corrupt an earlier state inside `previous_states_json` while leaving
-    // `current_state_json` and all current-head hashes intact.
+    // Corrupt an earlier state inside `principal_history_entries` AND
+    // `previous_states_json`: Merkle-verified prefix resume detects the tampered
+    // entry and falls back cleanly from page 1 instead of bricking sync.
     {
         let db = &mut organization.world.install.db;
         let stored = get_current_principal_policy_bundle(db, "organization", ORG_ID)
@@ -313,14 +323,29 @@ fn clearing_policy_caches_recovers_damaged_earlier_states_and_keeps_checkpoint()
                 ],
             })
             .unwrap();
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "principal_history_entries"
+                        SET "entry_json" = '{"corrupt":true}'
+                        WHERE "organization_id" = ?1 AND "entry_json" LIKE '%"version":6%'"#
+                    .to_owned(),
+                bindings: vec![SqlValue::Text(ORG_ID.to_owned())],
+            })
+            .unwrap();
     }
 
-    // Normal sync is now stuck: it splices the damaged cached earlier states.
-    organization.grow_to(73);
+    // Even with damaged local caches, Merkle-verified resume detects the damage,
+    // falls back to page 1, and heals cleanly without logging a security incident.
+    organization.grow_to(71);
+    organization.world.install.server.requests.clear();
     organization.world.install.restart();
-    let stuck = organization.world.install.read_folder_while(|_, _| ());
-    assert!(matches!(stuck, Err(SyncError::Keying(_))), "{stuck:?}");
-    assert_eq!(organization.world.install.reported(), [ORG_ID]);
+    organization.world.install.read_folder();
+    assert_eq!(
+        cursors(&mut organization.world.install, "organization", ORG_ID),
+        [0, 32, 64]
+    );
+    assert_eq!(organization.stored_versions(), Some(71));
+    assert_eq!(organization.world.install.reported(), [""; 0]);
 
     // Simulate Rebuild Sync State clearing SQLite + live group policy caches.
     assert_eq!(
@@ -335,11 +360,11 @@ fn clearing_policy_caches_recovers_damaged_earlier_states_and_keeps_checkpoint()
             .unwrap();
     assert!(matches!(
         cp.pin,
-        PrincipalPolicyPin::Pinned { version: 70, .. }
+        PrincipalPolicyPin::Pinned { version: 71, .. }
     ));
-    assert_eq!(organization.world.install.reported(), [ORG_ID]);
+    assert_eq!(organization.world.install.reported(), [""; 0]);
 
-    // Anti-rollback: serving version 69 (below preserved checkpoint 70) MUST still be refused.
+    // Anti-rollback: serving version 69 (below preserved checkpoint 71) MUST still be refused.
     {
         let install = &mut organization.world.install;
         let first = install.directory.clone();
@@ -353,7 +378,7 @@ fn clearing_policy_caches_recovers_damaged_earlier_states_and_keeps_checkpoint()
             matches!(rollback, Err(SyncError::Keying(_))),
             "{rollback:?}"
         );
-        assert_eq!(install.reported(), [ORG_ID, ORG_ID]);
+        assert_eq!(install.reported(), [ORG_ID]);
     }
     assert_eq!(organization.stored_versions(), None);
 
@@ -363,7 +388,7 @@ fn clearing_policy_caches_recovers_damaged_earlier_states_and_keeps_checkpoint()
     organization.world.install.server.requests.clear();
     organization.world.install.restart();
     organization.world.install.read_folder();
-    assert_eq!(organization.world.install.reported(), [ORG_ID, ORG_ID]);
+    assert_eq!(organization.world.install.reported(), [ORG_ID]);
     assert_eq!(
         cursors(&mut organization.world.install, "organization", ORG_ID),
         [0, 32, 64]
@@ -383,5 +408,51 @@ fn clearing_policy_caches_recovers_damaged_earlier_states_and_keeps_checkpoint()
         cursors(&mut organization.world.install, "organization", ORG_ID),
         [0]
     );
-    assert_eq!(organization.world.install.reported(), [ORG_ID, ORG_ID]);
+    assert_eq!(organization.world.install.reported(), [ORG_ID]);
+}
+
+#[test]
+fn short_policy_warmup_persists_bundles_v2_prefixes_and_organization_directories() {
+    use crate::admin::policy_history::principal_history_scope_id;
+    use crate::admin::policy_history_resume::parse_history_prefix_progress_v2;
+    use tearleads_client::repos::principal_history::{
+        get_principal_history_prefix, max_cached_organization_directory_version,
+        read_organization_policy_directories_range,
+    };
+
+    let mut world = SignedByAnAdmin::new("warmup-short-persist");
+    world.install.restart();
+    world.install.read_folder();
+    assert_eq!(world.install.reported(), [""; 0]);
+
+    let db = &mut world.install.db;
+    assert!(
+        get_current_principal_policy_bundle(db, "organization", ORG_ID)
+            .unwrap()
+            .is_some(),
+        "short warmup must persist organization policy bundle"
+    );
+    assert!(
+        get_current_principal_policy_bundle(db, "group", MEMBER_GRP)
+            .unwrap()
+            .is_some(),
+        "short warmup must persist group policy bundle"
+    );
+    for (kind, id) in [("organization", ORG_ID), ("group", MEMBER_GRP)] {
+        let scope = principal_history_scope_id(kind, id);
+        let prefix = get_principal_history_prefix(db, &scope)
+            .unwrap()
+            .unwrap_or_else(|| panic!("missing prefix for {scope}"));
+        assert!(
+            parse_history_prefix_progress_v2(&prefix.progress).is_some(),
+            "expected format-v2 prefix for {scope}"
+        );
+    }
+    assert_eq!(
+        max_cached_organization_directory_version(db, ORG_ID).unwrap(),
+        Some(2)
+    );
+    let dirs = read_organization_policy_directories_range(db, ORG_ID, 1, 10).unwrap();
+    assert_eq!(dirs.len(), 1);
+    assert_eq!(dirs[0].version, 2);
 }

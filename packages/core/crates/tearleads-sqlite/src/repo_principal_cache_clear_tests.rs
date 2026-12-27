@@ -7,7 +7,8 @@ use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
 
-const DERIVED_TABLES: [&str; 7] = [
+const DERIVED_TABLES: [&str; 8] = [
+    "organization_policy_directories",
     "principal_history_entries",
     "principal_history_nodes",
     "principal_history_prefixes",
@@ -185,6 +186,17 @@ fn seed_org_derived_caches(db: &mut NativeSqliteConnection, org_id: &str, group_
         }],
     )
     .unwrap();
+    ph::write_organization_policy_directories(
+        db,
+        &[ph::OrganizationPolicyDirectoryRow {
+            organization_id: org_id.to_owned(),
+            version: 1,
+            state_hash: format!("hash-{org_id}"),
+            payload_ciphertext_hash: format!("pch-{org_id}"),
+            ciphertext: "e30=".to_owned(),
+        }],
+    )
+    .unwrap();
 }
 
 #[test]
@@ -217,6 +229,7 @@ fn clear_principal_policy_caches_scopes_org_and_global_while_preserving_anchors(
     assert_eq!(cleared_groups, Some(vec!["group-a".to_owned()]));
     assert_eq!(count_rows(&mut db, "principal_policy_bundles"), 3);
     assert_eq!(count_rows(&mut db, "principal_policy_bundle_references"), 3);
+    assert_eq!(count_rows(&mut db, "organization_policy_directories"), 1);
     assert_eq!(count_rows(&mut db, "principal_history_entries"), 1);
     assert_eq!(count_rows(&mut db, "principal_history_prefixes"), 1);
     assert_eq!(count_rows(&mut db, "principal_history_stages"), 1);

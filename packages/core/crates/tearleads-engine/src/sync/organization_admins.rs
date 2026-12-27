@@ -10,11 +10,11 @@ use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::SyncError;
-use super::executor_principals::build_external_authority_json;
 use super::principal_sync::{
     ExpectedPrincipalHead, PrincipalPolicySignerKey, VerifiedPrincipalPolicyHead,
-    verify_principal_policy_bundle_json,
 };
+use super::principal_sync_resume::verify_principal_policy_bundle_with_resume;
+use crate::admin::policy_history_resume::ResumedVerifiedHistory;
 use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 
 #[cfg(test)]
@@ -105,8 +105,16 @@ impl OrganizationDirectory {
         organization_id: &str,
         signers: &[PrincipalPolicySignerKey],
         existing_cp: &PrincipalPolicyCheckpoint,
+        resumed: Option<&ResumedVerifiedHistory>,
     ) -> Result<Self, SyncError> {
-        let head = verify_principal_policy_bundle_json(bundle, signers, None, None, existing_cp)?;
+        let head = verify_principal_policy_bundle_with_resume(
+            bundle,
+            signers,
+            None,
+            None,
+            existing_cp,
+            resumed,
+        )?;
         let of_another = || {
             unauthorized(format!(
                 "the policy served for organization {organization_id} is of another principal"
@@ -242,4 +250,75 @@ fn expected(head: PrincipalHeadRef) -> ExpectedPrincipalHead {
         key_fingerprint: head.key_fingerprint,
         state_hash: head.state_hash,
     }
+}
+
+fn head_json_from_policy_state(
+    state: &Value,
+    expected_principal_id: &str,
+) -> Result<(Value, String), SyncError> {
+    let version = state
+        .get("version")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| SyncError::protocol("authority state missing version"))?;
+    let key_epoch = state
+        .get("keyEpoch")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| SyncError::protocol("authority state missing keyEpoch"))?;
+    let state_hash = state
+        .get("stateHash")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::protocol("authority state missing stateHash"))?;
+    let key_fp = state
+        .get("keyFingerprint")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::protocol("authority state missing keyFingerprint"))?;
+    let head = crate::json_obj! {
+        "principalType": "group",
+        "principalId": expected_principal_id,
+        "version": version,
+        "keyEpoch": key_epoch,
+        "stateHash": state_hash,
+        "keyFingerprint": key_fp,
+    };
+    let key = format!(
+        "{version}:{key_epoch}:{}:{state_hash}{key_fp}",
+        state_hash.len()
+    );
+    Ok((head, key))
+}
+
+/// Builds a `PrincipalPolicyExternalAuthority` JSON object from a verified
+/// group policy bundle (`currentState`/`currentProjection` + `previousStates`).
+pub(super) fn build_external_authority_json(
+    bundle: &Value,
+    expected_principal_id: &str,
+) -> Result<Value, SyncError> {
+    let cur_state = bundle
+        .get("currentState")
+        .ok_or_else(|| SyncError::protocol("authority bundle missing currentState"))?;
+    let cur_proj = bundle
+        .get("currentProjection")
+        .ok_or_else(|| SyncError::protocol("authority bundle missing currentProjection"))?;
+    let mut seen = tearleads_core::canonical::StringSet::new();
+    let mut states = Vec::new();
+    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
+        for entry in prev {
+            if let (Some(st), Some(proj)) = (entry.get("state"), entry.get("projection")) {
+                let (head, key) = head_json_from_policy_state(st, expected_principal_id)?;
+                if seen.insert(key) {
+                    states.push(crate::json_obj! { "head": head, "projection": proj });
+                }
+            }
+        }
+    }
+    let (current_head, cur_key) = head_json_from_policy_state(cur_state, expected_principal_id)?;
+    if seen.insert(cur_key) {
+        states.push(crate::json_obj! { "head": current_head.clone(), "projection": cur_proj });
+    }
+    Ok(crate::json_obj! {
+        "currentHead": current_head,
+        "states": states,
+    })
 }

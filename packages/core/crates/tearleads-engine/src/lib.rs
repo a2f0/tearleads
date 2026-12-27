@@ -91,6 +91,10 @@ mod admin_policy_history_page_fixtures;
 #[cfg(test)]
 mod admin_policy_history_page_tests;
 #[cfg(test)]
+mod admin_policy_history_resume_security_tests;
+#[cfg(test)]
+mod admin_policy_history_resume_tests;
+#[cfg(test)]
 mod admin_policy_history_security_tests;
 #[cfg(test)]
 mod admin_policy_history_tests;

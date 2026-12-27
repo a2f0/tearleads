@@ -25,6 +25,7 @@ pub(super) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
         "organization_read_model_directory_users",
         "organization_group_names",
         "organization_leave_request_checks",
+        "organization_policy_directories",
         "organization_read_model_groups",
         "organization_read_model_requesters",
         "organization_read_model_state",

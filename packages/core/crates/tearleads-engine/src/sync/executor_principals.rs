@@ -30,7 +30,13 @@ use super::recipient_checkpoints::extract_member_identities;
 use super::remote_reset::run_sync_savepoint;
 use super::root_founders::Founders;
 use super::vouched_users::VouchedUsers;
+use crate::admin::policy_history_index_write::persist_policy_bundle_history_index;
 use crate::admin::policy_history_persist::store_verified_policy;
+
+pub(super) struct StagedPolicyHistory {
+    pub(super) bundle: PrincipalPolicyBundle,
+    pub(super) force_full_rewrite: bool,
+}
 
 #[derive(Debug)]
 pub(super) struct StagedPolicyCheckpoint {
@@ -54,7 +60,7 @@ pub(super) struct StagedGroupPolicyWarmup {
     /// the ones before each. Any other was stored here, and the server may have later ones.
     pub(super) newest: StringMap<Vec<(i64, String)>>,
     /// Verified policies to store if their checkpoint is.
-    pub(super) histories: Vec<PrincipalPolicyBundle>,
+    pub(super) histories: Vec<StagedPolicyHistory>,
     pub(super) authority_parents: StringMap<String>,
     /// For the root folders that this device has not seen before.
     pub(super) founders: Founders,
@@ -152,12 +158,18 @@ pub(super) fn persist_warmed_group_policies<S: StoragePort + ?Sized>(
         let shown_at = |version| hash_among(earlier?, version);
         let _ = advance_principal_policy_checkpoint_along(tx, &verified, &shown_at)?;
         let history = staged.histories.iter().find(|it| {
-            it.principal_type == cp.principal_type
-                && it.principal_id == cp.principal_id
-                && it.state_hash == cp.state_hash
+            it.bundle.principal_type == cp.principal_type
+                && it.bundle.principal_id == cp.principal_id
+                && it.bundle.state_hash == cp.state_hash
         });
         if let Some(history) = history {
-            store_verified_policy(tx, history, cp.version)?;
+            store_verified_policy(tx, &history.bundle, cp.version)?;
+            persist_policy_bundle_history_index(
+                tx,
+                &cp.organization_id,
+                &history.bundle,
+                history.force_full_rewrite,
+            )?;
         }
     }
     std::mem::take(&mut staged.policy_signers).store_in(tx, policy_vouched)
@@ -417,75 +429,4 @@ pub(super) fn unwrap_matching_member_envelope(
         return Ok(Some(sk));
     }
     Ok(None)
-}
-
-fn head_json_from_policy_state(
-    state: &Value,
-    expected_principal_id: &str,
-) -> Result<(Value, String), SyncError> {
-    let version = state
-        .get("version")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("authority state missing version"))?;
-    let key_epoch = state
-        .get("keyEpoch")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("authority state missing keyEpoch"))?;
-    let state_hash = state
-        .get("stateHash")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("authority state missing stateHash"))?;
-    let key_fp = state
-        .get("keyFingerprint")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("authority state missing keyFingerprint"))?;
-    let head = crate::json_obj! {
-        "principalType": "group",
-        "principalId": expected_principal_id,
-        "version": version,
-        "keyEpoch": key_epoch,
-        "stateHash": state_hash,
-        "keyFingerprint": key_fp,
-    };
-    let key = format!(
-        "{version}:{key_epoch}:{}:{state_hash}{key_fp}",
-        state_hash.len()
-    );
-    Ok((head, key))
-}
-
-/// Builds a `PrincipalPolicyExternalAuthority` JSON object from a verified
-/// group policy bundle (`currentState`/`currentProjection` + `previousStates`).
-pub(super) fn build_external_authority_json(
-    bundle: &Value,
-    expected_principal_id: &str,
-) -> Result<Value, SyncError> {
-    let cur_state = bundle
-        .get("currentState")
-        .ok_or_else(|| SyncError::protocol("authority bundle missing currentState"))?;
-    let cur_proj = bundle
-        .get("currentProjection")
-        .ok_or_else(|| SyncError::protocol("authority bundle missing currentProjection"))?;
-    let mut seen = tearleads_core::canonical::StringSet::new();
-    let mut states = Vec::new();
-    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
-        for entry in prev {
-            if let (Some(st), Some(proj)) = (entry.get("state"), entry.get("projection")) {
-                let (head, key) = head_json_from_policy_state(st, expected_principal_id)?;
-                if seen.insert(key) {
-                    states.push(crate::json_obj! { "head": head, "projection": proj });
-                }
-            }
-        }
-    }
-    let (current_head, cur_key) = head_json_from_policy_state(cur_state, expected_principal_id)?;
-    if seen.insert(cur_key) {
-        states.push(crate::json_obj! { "head": current_head.clone(), "projection": cur_proj });
-    }
-    Ok(crate::json_obj! {
-        "currentHead": current_head,
-        "states": states,
-    })
 }

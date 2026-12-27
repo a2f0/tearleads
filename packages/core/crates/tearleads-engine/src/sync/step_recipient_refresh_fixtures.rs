@@ -34,12 +34,12 @@ use crate::test_support::{FixedClock, TestRng};
 
 use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_principals::build_external_authority_json;
 use super::executor_trust::{NoopRng, fetch_and_verify_container_projection};
 use super::mutations::{
     ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef,
     rebase_container_writer_projection, share_container,
 };
+use super::organization_admins::build_external_authority_json;
 use super::principal_sync::PrincipalPolicySignerKey;
 use super::projection_cache_stale_tests::document_in;
 use super::projections_wire::HeldProjectionCitations;

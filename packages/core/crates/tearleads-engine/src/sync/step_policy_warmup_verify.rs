@@ -20,36 +20,15 @@ use super::principal_sync::verify_principal_member_envelopes_response;
 use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response};
 use super::step_policy_warmup::{
     BundleTargetKind, GroupPolicyWarmupStep, PendingChildPolicy, PolicyWarmupSubPhase,
-    verify_group_bundle_core,
 };
 use super::step_policy_warmup_authority::OrganizationAuthority;
-use super::step_policy_warmup_pages::{PolicyPage, PolicyRead};
+use super::step_policy_warmup_pages::{
+    PolicyPage, PolicyRead, resumed_in, verify_group_bundle_core,
+};
 use super::step_self_keys::SelfKeyEpochRefreshStep;
 use super::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
-    /// Reads the current policy of each group of `outdated` (forcing a refresh
-    /// even if cached), plus any group in `referenced` that the executor does
-    /// not yet satisfy (including missing `member_identities` for held signers).
-    pub(super) fn for_outdated<P: StepPorts>(
-        deps: &StepRuntimeDeps<'_, P>,
-        outdated: Vec<ReferencedGroupTarget>,
-        referenced: Vec<ReferencedGroupTarget>,
-    ) -> Self {
-        let force_ids: Vec<String> = outdated
-            .iter()
-            .map(|target| target.head.principal_id.clone())
-            .collect();
-        let mut targets = outdated;
-        targets.extend(referenced);
-        let mut step = Self::for_targets(deps, targets);
-        step.force_refresh_ids = force_ids.iter().cloned().collect();
-        for id in force_ids {
-            let _ = step.working_policies.remove(&id);
-        }
-        step
-    }
-
     #[inline(never)]
     pub(super) fn handle_policy_bundle_response<P: StepPorts>(
         &mut self,
@@ -66,13 +45,13 @@ impl GroupPolicyWarmupStep {
                 "server returned unchanged: true for an unconditional group policy request",
             ));
         }
-        let (read, bundle) = match read.add(deps.storage, page)? {
+        let (mut read, bundle) = match read.add(deps.storage, page)? {
             PolicyPage::More(read, path) => {
                 return self.ask_for_policy(deps, read, &path).map(Some);
             }
             PolicyPage::Whole(read, bundle) => (read, bundle),
         };
-        self.note_length(&read);
+        self.note_resumed(&mut read);
         let PolicyRead {
             kind, existing_cp, ..
         } = *read;
@@ -186,12 +165,14 @@ impl GroupPolicyWarmupStep {
             _ => None,
         };
         let signers = self.resolve_policy_signers(deps.exec, &target.organization_id, &bundle)?;
+        let resumed = resumed_in(&self.resumed_contexts, "group", group_id);
         let (ver_i64, head_state_hash, policy_ref) = verify_group_bundle_core(
             &bundle,
             &signers,
             admins,
             Some(&target.head),
             &existing_cp,
+            resumed,
             author_uid,
             &mut self.working_caller,
         )?;

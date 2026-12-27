@@ -18,7 +18,8 @@ const ORG_B: &str = "88888888-8888-4888-8888-888888888888";
 const GROUP_A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GROUP_B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-const DERIVED_TABLES: [&str; 7] = [
+const DERIVED_TABLES: [&str; 8] = [
+    "organization_policy_directories",
     "principal_history_entries",
     "principal_history_nodes",
     "principal_history_prefixes",
@@ -132,6 +133,11 @@ fn seed_org_policy_caches(engine: &ProtoHarness, org: &str, grp: &str) {
                  (organization_id, principal_type, principal_id, key_fingerprint, version, envelopes_json)
                VALUES ('{org}', 'group', '{grp}', 'fp-{grp}', 1, '[]')"#
         ),
+        format!(
+            r#"INSERT INTO "organization_policy_directories"
+                 (organization_id, version, state_hash, payload_ciphertext_hash, ciphertext)
+               VALUES ('{org}', 1, 'sh-{org}', 'pch-{org}', 'e30=')"#
+        ),
     ] {
         exec_sql(engine, &sql);
     }
@@ -217,6 +223,7 @@ fn sync_refresh_root_lane_clears_policy_caches_and_preserves_checkpoints() {
     // and cached document/container projections so later syncs re-warm group policies.
     call_proto_refresh(&mut engine, Some(ORG_ID), true);
     assert_eq!(count_rows(&engine, "principal_policy_bundles"), 3);
+    assert_eq!(count_rows(&engine, "organization_policy_directories"), 1);
     assert_eq!(count_rows(&engine, "principal_history_entries"), 1);
     let sync = engine.state.sync.as_ref().unwrap();
     let exec = sync.executor.as_ref().unwrap();

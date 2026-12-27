@@ -206,7 +206,38 @@ const PRINCIPAL_KEY_ENVELOPE_ARCHIVE: TableDefinition = TableDefinition {
     required_columns: &[],
 };
 
+/// Verified immutable organization directory payloads keyed by the signed
+/// organization policy version and state hash. Every reader re-checks
+/// `payload_ciphertext_hash` against the signed policy state's
+/// `payloadCiphertextHash` before trusting `ciphertext`.
+///
+/// Columns:
+/// - `organization_id`: Organization the directory payload belongs to.
+/// - `version`: Organization policy version that signed this directory.
+/// - `state_hash`: Hex SHA-256 `stateHash` of that signed organization policy version.
+/// - `payload_ciphertext_hash`: Hex SHA-256 digest of `ciphertext` matching
+///   `state.payloadCiphertextHash`.
+/// - `ciphertext`: Verified base64-encoded v2 organization authority descriptor payload.
+const ORGANIZATION_POLICY_DIRECTORIES: TableDefinition = TableDefinition {
+    name: "organization_policy_directories",
+    kind: TableKind::Table,
+    category: TableCategory::ClientSdk,
+    create_sql: r#"CREATE TABLE IF NOT EXISTS "organization_policy_directories" (
+  "organization_id" TEXT NOT NULL,
+  "version" INTEGER NOT NULL,
+  "state_hash" TEXT NOT NULL,
+  "payload_ciphertext_hash" TEXT NOT NULL,
+  "ciphertext" TEXT NOT NULL,
+  PRIMARY KEY ("organization_id", "version", "state_hash")
+)"#,
+    indexes: &[
+        r#"CREATE INDEX IF NOT EXISTS "organization_policy_directories_org_version_idx" ON "organization_policy_directories" ("organization_id", "version" DESC)"#,
+    ],
+    required_columns: &[],
+};
+
 pub(super) const TABLES: &[TableDefinition] = &[
+    ORGANIZATION_POLICY_DIRECTORIES,
     PRINCIPAL_HISTORY_ENTRIES,
     PRINCIPAL_HISTORY_NODES,
     PRINCIPAL_HISTORY_PREFIXES,

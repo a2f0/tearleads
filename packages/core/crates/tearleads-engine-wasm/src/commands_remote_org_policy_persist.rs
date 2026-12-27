@@ -11,6 +11,9 @@ use tearleads_client::repos::principal_policy::{
     save_current_principal_policy_bundle,
 };
 use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
+use tearleads_engine::admin::policy_history::{
+    PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
+};
 use tearleads_engine::admin::policy_mutations::{PrincipalHeadRef, compute_authored_policy_head};
 use tearleads_engine::sync::SyncError;
 
@@ -191,6 +194,31 @@ fn persist_single_committed_policy<S: StoragePort + ?Sized>(
         updated_at: now_iso.to_owned(),
     };
     let _ = save_current_principal_policy_bundle(storage, &bundle, version, None, checkpoint, &[])?;
+    let mut all_entries = previous_states;
+    all_entries.push(tearleads_engine::json_obj! {
+        "state": &fields.current_state,
+        "projection": fields.projection,
+        "grants": &fields.grants,
+    });
+    let current_bundle = tearleads_engine::json_obj! {
+        "currentState": &fields.current_state,
+        "currentProjection": fields.projection,
+        "currentGrants": &fields.grants,
+        "currentPayload": &payload_val,
+        "currentMemberEnvelopes": &fields.member_envelopes,
+    };
+    persist_verified_policy_history_index(
+        storage,
+        &PersistPolicyHistoryIndexInput {
+            organization_id,
+            principal_type: kind,
+            principal_id: pid,
+            entries: &all_entries,
+            current_bundle: Some(&current_bundle),
+            current_payload_ciphertext: Some(fields.ciphertext),
+            force_full_rewrite: false,
+        },
+    )?;
     Ok(Some((bundle.principal_id, bundle.state_hash)))
 }
 

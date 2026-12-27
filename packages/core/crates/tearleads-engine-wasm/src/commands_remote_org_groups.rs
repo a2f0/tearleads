@@ -336,7 +336,9 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             &mut reads,
             now_iso,
         )?;
-        let is_tried_again = basis.start_over_after(&err) || is_refreshed;
+        let org_moved =
+            basis.start_over_if_organization_moved(storage, &spec.scope.organization_id)?;
+        let is_tried_again = basis.start_over_after(&err) || org_moved || is_refreshed;
         let refusal = report.ok_or(err);
         if !is_tried_again {
             return refusal;

@@ -214,6 +214,7 @@ mod people_with_newer_keys;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
 pub mod principal_sync;
 mod principal_sync_fetch;
+mod principal_sync_resume;
 #[cfg(test)]
 mod projection_cache_stale_tests;
 #[cfg(test)]
@@ -431,11 +432,6 @@ mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;
 
-use serde_json::Value;
-use tearleads_core::canonical::canonicalize_json;
-use tearleads_core::keying::KeyingRefusal;
-use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
-
 pub use self::error::{OwnDeviceFault, SyncError};
 mod primitives;
 /// Refused folder moves: what wakes them, and what makes them out of date.
@@ -454,8 +450,9 @@ pub use self::executor_principal_signers::resolve_policy_signers_for_bundle;
 pub use self::executor_workflows::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions};
 pub(crate) use self::hex_digest::hex_nibble;
 pub use self::hex_digest::{decode_sha256_hex, hex_lower, is_sha256_hex};
+pub(crate) use self::primitives::artifact_undefined;
 pub use self::primitives::{
-    MAX_SAFE_JS_INTEGER, f64_to_u64, validate_path_segment, verify_obligations,
+    MAX_SAFE_JS_INTEGER, artifact_from_json, f64_to_u64, validate_path_segment, verify_obligations,
 };
 pub use self::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
@@ -463,38 +460,3 @@ pub use self::principal_sync_fetch::{
 pub use self::served_organization::check_known_organization;
 pub use self::step_recipient_refresh::{MutationPorts, RecipientReads};
 pub use self::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
-
-/// Canonicalizes `value` into an [`ArtifactJson`] for keying verification.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] or [`SyncError::Keying`] if serialization
-/// or canonicalization fails.
-#[inline(never)]
-pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
-    let raw = serde_json::to_string(value)
-        .map_err(|err| SyncError::Protocol(format!("failed to serialize JSON artifact: {err}")))?;
-    let canonical = canonicalize_json(&raw).map_err(|err| {
-        SyncError::Keying(KeyingRefusal::verification(
-            tearleads_core::keying::KeyingVerificationCode::InvalidShape,
-            err.to_string(),
-        ))
-    })?;
-    Ok(ArtifactJson {
-        json: canonical,
-        notes: Vec::new(),
-    })
-}
-
-/// Constructs an [`ArtifactJson`] whose root reads as JavaScript `undefined`.
-#[inline(never)]
-#[must_use]
-pub(crate) fn artifact_undefined() -> ArtifactJson {
-    ArtifactJson {
-        json: "null".to_owned(),
-        notes: vec![JsValueNote {
-            path: Vec::new(),
-            kind: JsValueKind::Undefined as i32,
-            utf16: Vec::new(),
-        }],
-    }
-}

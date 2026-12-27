@@ -2,6 +2,8 @@
 //! else was faster.
 
 use serde_json::Value;
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::admin::group_change_reads::{
     GroupNow, OrganizationNow, read_directory_of, read_directory_with_groups, read_group_now,
@@ -201,6 +203,40 @@ impl ChangeBasis {
             refused_on,
         };
         true
+    }
+
+    /// Resets a read basis when another step (such as refreshing a stale group's
+    /// policy) has already advanced the organization's verified checkpoint past
+    /// `state_hash`.
+    pub(crate) fn start_over_if_organization_moved<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        organization_id: &str,
+    ) -> Result<bool, SyncError> {
+        let Self::Read {
+            conflicts,
+            state_hash,
+        } = self
+        else {
+            return Ok(false);
+        };
+        let moved = match get_principal_policy_checkpoint(storage, "organization", organization_id)?
+            .map(|row| row.pin)
+        {
+            Some(PrincipalPolicyPin::Pinned {
+                state_hash: current,
+                ..
+            }) => current != *state_hash,
+            _ => false,
+        };
+        if !moved || *conflicts >= MAX_CONFLICTS {
+            return Ok(false);
+        }
+        *self = Self::Unread {
+            conflicts: *conflicts + 1,
+            refused_on: None,
+        };
+        Ok(true)
     }
 
     /// Whether to read everything again after `err`, with which [`Self::settle`] ended. The

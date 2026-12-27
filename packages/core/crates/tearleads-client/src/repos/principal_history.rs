@@ -6,6 +6,10 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::ports::{SqlValue, StoragePort};
 
+pub use super::organization_directories::{
+    OrganizationPolicyDirectoryRow, max_cached_organization_directory_version,
+    read_organization_policy_directories_range, write_organization_policy_directories,
+};
 pub use super::principal_history_retention::{
     COMPLETED_STAGE_LIMIT, INCOMPLETE_STAGE_LIMIT, MAX_RECLAIMED_HISTORY_NODES,
 };

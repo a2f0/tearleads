@@ -39,6 +39,10 @@ pub(super) struct HistoryWalkState {
     pub(super) latest_authority: Option<Value>,
     pub(super) index: HistoryIndex,
     pub(super) leaf_entries: Vec<(String, Value)>,
+    /// Number of leading entries in `leaf_entries` already persisted in SQLite.
+    pub(super) persisted_leaf_count: usize,
+    /// Whether an existing damaged or v1 prefix row should be overwritten on commit.
+    pub(super) replaces_rejected_prefix: bool,
     pub(super) pages_fetched: usize,
 }
 
@@ -49,6 +53,24 @@ impl HistoryWalkState {
             latest_authority: None,
             index: HistoryIndex::default(),
             leaf_entries: Vec::new(),
+            persisted_leaf_count: 0,
+            replaces_rejected_prefix: false,
+            pages_fetched: 0,
+        }
+    }
+
+    pub(super) fn resumed_from(
+        resumed: super::policy_history_resume::ResumedVerifiedHistory,
+    ) -> Self {
+        let persisted_leaf_count = resumed.leaf_entries.len();
+        let previous_entry = resumed.leaf_entries.last().map(|(_, entry)| entry.clone());
+        Self {
+            previous_entry,
+            latest_authority: resumed.latest_authority,
+            index: HistoryIndex::of(resumed.frontier),
+            leaf_entries: resumed.leaf_entries,
+            persisted_leaf_count,
+            replaces_rejected_prefix: false,
             pages_fetched: 0,
         }
     }

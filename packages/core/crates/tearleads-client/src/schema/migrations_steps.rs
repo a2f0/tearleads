@@ -1,5 +1,5 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v32).
+//! through v33).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
@@ -14,7 +14,7 @@ use super::migrations_registry::{
 };
 use super::migrations_steps_late::{
     step_26_add_search_type_text, step_30_add_blob_thumbnail_retry_budget,
-    step_31_add_leave_request_check_root_keys,
+    step_31_add_leave_request_check_root_keys, step_33_add_organization_policy_directories,
 };
 
 const DIRECTORY_USERS_TABLE: &str = "organization_read_model_directory_users";
@@ -23,7 +23,7 @@ const CALENDAR_ITEMS_COLUMNS: &str = "local_id, item_key, category, title, all_d
     end_date, end_time, time_zone, location, notes, repeat, repeat_interval, \
     repeat_until, exdates, row_id";
 
-/// Runs one canonical migration step by version number (`2..=32`).
+/// Runs one canonical migration step by version number (`2..=33`).
 pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
     storage: &mut S,
     version: u32,
@@ -100,6 +100,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
             "attachment_repair_requested_at",
             "TEXT",
         ),
+        33 => step_33_add_organization_policy_directories(storage),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }
