@@ -24,6 +24,7 @@ import {
 } from "../../../../test/helpers/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
+import { PANE_LONG_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/paneTestUtils";
 import { testEngineIdentityKeys } from "../../../../test/helpers/testEngineIdentityKeys";
 import * as deviceReset from "../../../providers/device-reset/deviceReset";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
@@ -36,7 +37,7 @@ import { getOrCreateDeleteAccountStore } from "./deleteAccountRuntime";
 // Native reopenable SQLite vaults run key derivation and schema migration on
 // disk; allow headroom above Testing Library's 1 s default under CI load.
 const KEYSTORE_WAIT_OPTIONS = { timeout: 10_000 } as const;
-const KEYSTORE_TEST_TIMEOUT_MS = 20_000;
+const KEYSTORE_TEST_TIMEOUT_MS = PANE_LONG_ASYNC_TEST_TIMEOUT_MS;
 
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();
@@ -57,6 +58,7 @@ test(
           clearNativeCacheCalls += 1;
         },
         localIdentityNamespace: "delete-account-mid-lock-test",
+        waitOptions: KEYSTORE_WAIT_OPTIONS,
         workflows: {
           deleteAccount: async (sdk) => {
             const result = await deleteGate.promise;
@@ -85,7 +87,7 @@ test(
       });
       authenticateDeleteAccountSession(tearleads);
       fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
-      await openAndSubmitAccountDeletion(view);
+      await openAndSubmitAccountDeletion(view, KEYSTORE_WAIT_OPTIONS);
 
       // Lock pane and unmount Identity Manager while DELETE /auth/account is in flight.
       act(() => {
@@ -193,6 +195,7 @@ async function startNativeKeystoreDeletion(options: {
       createWrappingKeyKeystore: () => keystore,
     },
     localIdentityNamespace: options.localIdentityNamespace,
+    waitOptions: KEYSTORE_WAIT_OPTIONS,
     workflows: {
       deleteAccount: async (sdk) => {
         sdk.session.setContext({ authToken: null, isAuthenticated: false });
@@ -219,7 +222,7 @@ async function startNativeKeystoreDeletion(options: {
       fireEvent.click(
         runtime.view.getByRole("button", { name: "Delete Account" }),
       );
-      await openAndSubmitAccountDeletion(runtime.view);
+      await openAndSubmitAccountDeletion(runtime.view, KEYSTORE_WAIT_OPTIONS);
     },
   };
 }

@@ -2,15 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import type { ContainerContentsStore } from "@tearleads/client-sdk";
 import { isCommitOrganizationGroupPolicyRequest } from "@tearleads/validators/request";
 import { isOrganizationReadModelResponse } from "@tearleads/validators/response";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { waitForAppTestRuntimeToSettle } from "../../../../test/helpers/appRuntimeIdle";
+import { waitForAppTestRuntimeQuiet } from "../../../../test/helpers/appRuntimeIdle";
 import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
 import {
   DUAL_PANE_ATTACHMENT_TEST_TIMEOUT_MS,
@@ -154,15 +148,13 @@ async function waitForPeerGetRequest(input: {
 }
 
 async function waitForNetworkQuietWindow(): Promise<void> {
-  let settled = false;
-  await act(async () => {
-    settled = await waitForAppTestRuntimeToSettle({
-      // Switching the active organization or reconciling a peer group commit
-      // can schedule trailing pulls. Require a quiet window spanning two
-      // ticks so bootstrap or fanout traffic cannot escape the slice.
-      apiQuietMs: PRE_MUTATION_NETWORK_QUIET_MS,
-      timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
-    });
+  const settled = await waitForAppTestRuntimeQuiet({
+    // Switching the active organization or reconciling a peer group commit
+    // can schedule trailing pulls. Flush React commits in short act slices
+    // and require a quiet window spanning two ticks so bootstrap or fanout
+    // traffic cannot escape the slice.
+    quietMs: PRE_MUTATION_NETWORK_QUIET_MS,
+    timeoutMs: POST_SHARE_SYNC_SETTLE_TIMEOUT_MS,
   });
   expect(settled).toBe(true);
 }
