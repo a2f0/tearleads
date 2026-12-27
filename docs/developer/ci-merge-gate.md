@@ -168,10 +168,14 @@ selection. The shared `agent-tool ci gate` command evaluates
 required jobs and binds conditional jobs to the classifier’s exact outputs. A
 platform job may be skipped only when successful change detection explicitly
 marked it irrelevant. A failed, cancelled, missing, or unexpectedly skipped job
-fails the gate. Changes to workflows, CI scripts, tool pins, or
-[`package.json`](../../package.json) exercise every lane. So does a
-[`bun.lock`](../../bun.lock) change, unless it only rewrites workspace
-`version` fields, as a hand version bump does: the
+fails the gate. Changes to [`ci.yml`](../../.github/workflows/ci.yml),
+composite actions under [`.github/actions/`](../../.github/actions/),
+unlisted workflow files, CI scripts, tool pins, or
+[`package.json`](../../package.json) fail closed and exercise every lane.
+Edits to known reusable or standalone workflow files select only the
+conditional lanes they affect (always-on lanes and `CI gate` still run). A
+[`bun.lock`](../../bun.lock) change also exercises every lane, unless it only
+rewrites workspace `version` fields, as a hand version bump does: the
 classifier compares the merge base's and head's lockfiles with those fields
 removed, so a dependency, resolution, integrity, or workspace-set change still
 selects every lane, and a lockfile it cannot read or parse counts as changed.
