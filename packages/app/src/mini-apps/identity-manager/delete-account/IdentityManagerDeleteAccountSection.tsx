@@ -8,7 +8,6 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import type { useIdentityManager } from "../IdentityManagerController";
 import { IdentityManagerSignInGate } from "../panels/IdentityManagerSignInGate";
-import "./DeleteAccount.css";
 import { DeleteAccountConfirmationDialog } from "./DeleteAccountConfirmationDialog";
 import { DeleteAccountReadyView } from "./DeleteAccountReadyView";
 import {
@@ -94,6 +93,7 @@ export function IdentityManagerDeleteAccountSection({
           <DeleteAccountReceiptView
             onDismissToGeneral={flow.dismissToGeneral}
             onStartFresh={flow.startFresh}
+            resetError={state.resetError}
             result={state.result}
             warnings={state.warnings}
             wasLastIdentity={state.wasLastIdentity}

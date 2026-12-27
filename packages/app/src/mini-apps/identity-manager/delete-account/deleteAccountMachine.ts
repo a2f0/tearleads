@@ -65,6 +65,7 @@ export type DeleteAccountState =
       readonly status: "local-cleanup-failed";
     }
   | {
+      readonly resetError: string | null;
       readonly result: DeleteAccountResult | null;
       readonly status: "deleted";
       readonly warnings: readonly string[];
@@ -151,6 +152,7 @@ export type DeleteAccountEvent =
       readonly type: "local-cleanup-failed";
     }
   | { readonly requestId: number; readonly type: "retry-local-cleanup" }
+  | { readonly message: string; readonly type: "start-fresh-failed" }
   | { readonly type: "reset" };
 
 export const INITIAL_DELETE_ACCOUNT_STATE: DeleteAccountState = {
@@ -208,7 +210,12 @@ function transitionSignedOut(
       ? state
       : { ...state, signedOutDuringDelete: true };
   }
-  if (isDeleteAccountLocked(state) || state.status === "deleted") return state;
+  if (isDeleteAccountLocked(state)) return state;
+  if (state.status === "deleted") {
+    return state.wasLastIdentity && signingFingerprint
+      ? INITIAL_DELETE_ACCOUNT_STATE
+      : state;
+  }
   if (state.status === "signed-out") {
     return state.notice !== null &&
       signingFingerprint !== undefined &&
@@ -407,11 +414,20 @@ function transitionLocalCleanupSettlement(
     };
   }
   return {
+    resetError: null,
     result: state.result,
     status: "deleted",
     warnings: event.warnings,
     wasLastIdentity: event.wasLastIdentity,
   };
+}
+
+function transitionViewHidden(state: DeleteAccountState): DeleteAccountState {
+  return state.status === "ready" ||
+    state.status === "load-error" ||
+    state.status === "loading-status"
+    ? INITIAL_DELETE_ACCOUNT_STATE
+    : state;
 }
 
 function assertNeverEvent(event: never): never {
@@ -430,11 +446,7 @@ export function transitionDeleteAccount(
         ? { ...state, signedOutDuringDelete: false }
         : state;
     case "view-hidden":
-      return state.status === "ready" ||
-        state.status === "load-error" ||
-        state.status === "loading-status"
-        ? INITIAL_DELETE_ACCOUNT_STATE
-        : state;
+      return transitionViewHidden(state);
     case "load-started":
       return isDeleteAccountLocked(state)
         ? state
@@ -472,6 +484,10 @@ export function transitionDeleteAccount(
             signingFingerprint: state.signingFingerprint,
             status: "cleaning-local",
           }
+        : state;
+    case "start-fresh-failed":
+      return state.status === "deleted"
+        ? { ...state, resetError: event.message }
         : state;
     case "reset":
       return state.status === "deleted" ? INITIAL_DELETE_ACCOUNT_STATE : state;

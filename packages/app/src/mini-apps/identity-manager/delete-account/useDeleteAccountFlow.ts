@@ -9,57 +9,33 @@ import { requestDeviceReset } from "../../../providers/device-reset/deviceReset"
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
-import type { LocalIdentitySummary } from "../../../providers/identity/localIdentityRegistry";
+import { hasOtherLocalIdentityNamespaceRegistries } from "../../../providers/identity/localIdentityPersistence";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useOptionalPurchases } from "../../../providers/purchases/PurchasesProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import {
-  clearAppKeyringSessions,
-  type DeleteAccountStore,
   describeAccountDeletionLoadError,
-  getOrCreateDeleteAccountStore,
   handleConfirmDeleteError,
   handleOutcomeCheckError,
   reloadStatusAfterAliveCheck,
-  runLocalAccountWipe,
 } from "./deleteAccountErrors";
 import {
   type DeleteAccountState,
   isDeleteAccountLocked,
   shouldLoadDeleteAccountStatus,
 } from "./deleteAccountMachine";
-
-const LOCAL_CLEANUP_FALLBACK_ERROR =
-  "Your account was permanently deleted on the server, but local data cleanup on this device did not finish. Retry local cleanup to remove remaining keys and files.";
-
-function isConfirmedLastIdentity(
-  wipedFingerprint: string,
-  activeFingerprint: string | null,
-  identities: readonly LocalIdentitySummary[],
-  settledAndUnlocked: boolean,
-): boolean {
-  return (
-    settledAndUnlocked &&
-    (activeFingerprint === null || activeFingerprint === wipedFingerprint) &&
-    !identities.some((item) => item.signingFingerprint !== wipedFingerprint)
-  );
-}
-
-function dispatchLocalWipeFailure(
-  store: DeleteAccountStore,
-  requestId: number,
-  error: unknown,
-  logError: (message: string, error: unknown) => void,
-): void {
-  logError("Local cleanup failed after account deletion", error);
-  const message =
-    error instanceof Error && error.message.length > 0
-      ? error.message
-      : LOCAL_CLEANUP_FALLBACK_ERROR;
-  store.dispatch({ message, requestId, type: "local-cleanup-failed" });
-}
+import {
+  beginOutcomeCheck,
+  clearAppKeyringSessions,
+  type DeleteAccountStore,
+  dispatchLocalWipeFailure,
+  getOrCreateDeleteAccountStore,
+  isConfirmedLastIdentity,
+  markOutcomeInconclusive,
+  runLocalAccountWipe,
+} from "./deleteAccountRuntime";
 
 function useLocalWipeExecutor(input: {
   readonly clearSessions: () => void;
@@ -97,7 +73,11 @@ function useLocalWipeExecutor(input: {
               wipe.signingFingerprint,
               tearleads.identity.signingFingerprint,
               remainingFromPersistence ?? liveRegistryRef.current.identities,
-              liveRegistryRef.current.restoreSettled && !isKeyringLocked(),
+              liveRegistryRef.current.restoreSettled &&
+                !isKeyringLocked() &&
+                !hasOtherLocalIdentityNamespaceRegistries(
+                  hostConfig?.localIdentityNamespace ?? null,
+                ),
             ),
           clearAllKeyringSessions: () =>
             clearAppKeyringSessions({
@@ -283,29 +263,6 @@ function useConfirmDeleteAccount(input: {
 const IDENTITY_CHANGED_OUTCOME_MESSAGE =
   "Switch back to the account being deleted to verify its deletion status.";
 
-function markOutcomeInconclusive(
-  store: DeleteAccountStore,
-  requestId: number,
-  message: string,
-): void {
-  store.dispatch({ message, requestId, type: "check-outcome-inconclusive" });
-}
-
-function beginOutcomeCheck(store: DeleteAccountStore) {
-  const current = store.snapshot;
-  if (
-    current.status !== "outcome-unknown" ||
-    current.checkingRequestId !== null
-  )
-    return null;
-  const requestId = store.nextRequestId();
-  const started = store.dispatch({ requestId, type: "check-outcome-started" });
-  return started.status === "outcome-unknown" &&
-    started.checkingRequestId === requestId
-    ? { current, requestId }
-    : null;
-}
-
 function useUnknownOutcomeChecker(input: {
   readonly executeLocalWipe: ReturnType<typeof useLocalWipeExecutor>;
   readonly store: DeleteAccountStore;
@@ -402,6 +359,48 @@ export interface UseDeleteAccountFlowOptions {
   readonly onStartFresh?: (() => void) | undefined;
 }
 
+function useStartFreshAction(input: {
+  readonly onDismissToGeneral: () => void;
+  readonly onStartFresh: () => void;
+  readonly store: DeleteAccountStore;
+}) {
+  const { onDismissToGeneral, onStartFresh, store } = input;
+  const hostConfig = useOptionalAppHostConfig();
+  const identity = useIdentity();
+  const tearleads = useTearleads();
+  return useCallback(() => {
+    const current = store.snapshot;
+    if (current.status !== "deleted" || !current.wasLastIdentity) return;
+    if (
+      tearleads.identity.signingFingerprint !== null ||
+      identity.localIdentities.length > 0 ||
+      hasOtherLocalIdentityNamespaceRegistries(
+        hostConfig?.localIdentityNamespace ?? null,
+      )
+    ) {
+      store.dispatch({ type: "reset" });
+      onDismissToGeneral();
+      return;
+    }
+    try {
+      onStartFresh();
+      store.dispatch({ type: "reset" });
+    } catch {
+      store.dispatch({
+        message: "Could not start the reset: storage is unavailable.",
+        type: "start-fresh-failed",
+      });
+    }
+  }, [
+    hostConfig?.localIdentityNamespace,
+    identity.localIdentities.length,
+    onDismissToGeneral,
+    onStartFresh,
+    store,
+    tearleads,
+  ]);
+}
+
 const defaultStartFresh = () => requestDeviceReset();
 
 export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
@@ -433,6 +432,11 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
   });
   const checkOutcome = useUnknownOutcomeChecker({ executeLocalWipe, store });
   const retryLocalCleanup = useRetryLocalCleanup({ executeLocalWipe, store });
+  const startFresh = useStartFreshAction({
+    onDismissToGeneral,
+    onStartFresh,
+    store,
+  });
   const switchToTargetIdentity = useCallback(async () => {
     const current = store.snapshot;
     if (current.status !== "outcome-unknown") return;
@@ -440,14 +444,10 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
       allowDuringAccountDeletion: true,
     });
   }, [identity, store]);
-
-  const resetAndNavigate = useCallback(
-    (navigate: () => void) => {
-      store.dispatch({ type: "reset" });
-      navigate();
-    },
-    [store],
-  );
+  const dismissToGeneral = useCallback(() => {
+    store.dispatch({ type: "reset" });
+    onDismissToGeneral();
+  }, [onDismissToGeneral, store]);
 
   const outcomeTargetMismatch =
     state.status === "outcome-unknown" &&
@@ -466,10 +466,7 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
       [store],
     ),
     confirmDelete,
-    dismissToGeneral: useCallback(
-      () => resetAndNavigate(onDismissToGeneral),
-      [onDismissToGeneral, resetAndNavigate],
-    ),
+    dismissToGeneral,
     locked: isDeleteAccountLocked(state),
     openConfirmation: useCallback(
       () => store.dispatch({ type: "open-confirmation" }),
@@ -483,10 +480,7 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
         store.dispatch({ acknowledged, type: "toggle-native-acknowledgement" }),
       [store],
     ),
-    startFresh: useCallback(
-      () => resetAndNavigate(onStartFresh),
-      [onStartFresh, resetAndNavigate],
-    ),
+    startFresh,
     state,
     switchToTargetIdentity,
   };

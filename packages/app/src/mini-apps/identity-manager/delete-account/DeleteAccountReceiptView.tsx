@@ -129,12 +129,14 @@ export function DeleteAccountLocalCleanupFailedView({
 export function DeleteAccountReceiptView({
   onDismissToGeneral,
   onStartFresh,
+  resetError = null,
   result,
   warnings,
   wasLastIdentity,
 }: {
   readonly onDismissToGeneral: () => void;
   readonly onStartFresh: () => void;
+  readonly resetError?: string | null;
   readonly result: DeleteAccountResult | null;
   readonly warnings: readonly string[];
   readonly wasLastIdentity: boolean;
@@ -190,6 +192,11 @@ export function DeleteAccountReceiptView({
       {warnings.length > 0 && (
         <MiniAppStatus role="alert" tone="error">
           {warnings.join(" ")}
+        </MiniAppStatus>
+      )}
+      {resetError && (
+        <MiniAppStatus role="alert" tone="error">
+          {resetError}
         </MiniAppStatus>
       )}
       <MiniAppToolbar wrap>

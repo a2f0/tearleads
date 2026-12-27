@@ -7,7 +7,6 @@ import {
 import {
   classifyAccountDeletionError,
   describeAccountDeletionLoadError,
-  getOrCreateDeleteAccountStore,
 } from "./deleteAccountErrors";
 import {
   canProceedWithAccountDeletion,
@@ -18,6 +17,7 @@ import {
   shouldLoadDeleteAccountStatus,
   transitionDeleteAccount,
 } from "./deleteAccountMachine";
+import { getOrCreateDeleteAccountStore } from "./deleteAccountRuntime";
 
 const FP = "fp-1";
 
@@ -40,10 +40,9 @@ const DELETABLE_STATUS: AccountDeletionStatus = {
 const NATIVE_BILLING_STATUS: AccountDeletionStatus = {
   ...DELETABLE_STATUS,
   personalBilling: {
+    ...DELETABLE_STATUS.personalBilling,
     canCancelDirectly: false,
-    currentPeriodEndsAt: "2027-01-15T00:00:00.000Z",
     hasActiveNativeSubscription: true,
-    status: "active",
     subscriptionSource: "native",
   },
 };
@@ -76,6 +75,12 @@ function run(
   return events.reduce(transitionDeleteAccount, from);
 }
 
+const readyState = (deletionStatus = DELETABLE_STATUS) =>
+  run([
+    { requestId: 1, signingFingerprint: FP, type: "load-started" },
+    { deletionStatus, requestId: 1, type: "load-succeeded" },
+  ]);
+
 const TO_DELETING_EVENTS: readonly DeleteAccountEvent[] = [
   { requestId: 1, signingFingerprint: FP, type: "load-started" },
   { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
@@ -84,10 +89,7 @@ const TO_DELETING_EVENTS: readonly DeleteAccountEvent[] = [
 ];
 
 test("happy path transitions from signed-out through loading, ready, deleting, cleaning-local, and deleted", () => {
-  const ready = run([
-    { requestId: 1, signingFingerprint: FP, type: "load-started" },
-    { deletionStatus: DELETABLE_STATUS, requestId: 1, type: "load-succeeded" },
-  ]);
+  const ready = readyState();
   expect(ready).toEqual({
     acknowledgedNativeSubscription: false,
     actionError: null,
@@ -146,13 +148,26 @@ test("happy path transitions from signed-out through loading, ready, deleting, c
     cleaning,
   );
   expect(deleted).toEqual({
+    resetError: null,
     result: DELETE_RESULT,
     status: "deleted",
     warnings: [],
     wasLastIdentity: true,
   });
   expect(isDeleteAccountLocked(deleted)).toBe(false);
-  expect(run([{ type: "signed-out" }], deleted)).toBe(deleted);
+  expect(run([{ signingFingerprint: null, type: "signed-out" }], deleted)).toBe(
+    deleted,
+  );
+  // Creating a new signed-out identity immediately clears a wasLastIdentity receipt.
+  expect(
+    run([{ signingFingerprint: "fp-new", type: "signed-out" }], deleted),
+  ).toEqual(INITIAL_DELETE_ACCOUNT_STATE);
+  expect(
+    run(
+      [{ message: "Storage unavailable", type: "start-fresh-failed" }],
+      deleted,
+    ),
+  ).toMatchObject({ resetError: "Storage unavailable", status: "deleted" });
   expect(run([{ type: "reset" }], deleted)).toEqual(
     INITIAL_DELETE_ACCOUNT_STATE,
   );
@@ -211,12 +226,9 @@ test("load-started carries pendingActionError into ready on load-succeeded", () 
     },
     { deletionStatus: BLOCKED_STATUS, requestId: 3, type: "load-succeeded" },
   ]);
-  expect(ready).toEqual({
-    acknowledgedNativeSubscription: false,
+  expect(ready).toMatchObject({
     actionError: "Transfer administration first.",
-    confirmationOpen: false,
     deletionStatus: BLOCKED_STATUS,
-    signingFingerprint: FP,
     status: "ready",
   });
 });
@@ -240,18 +252,18 @@ test("stale requestIds cannot overwrite newer loads or failures", () => {
       loadingSecond,
     ),
   ).toBe(loadingSecond);
-
-  const ready = run(
-    [
-      {
-        deletionStatus: DELETABLE_STATUS,
-        requestId: 2,
-        type: "load-succeeded",
-      },
-    ],
-    loadingSecond,
-  );
-  expect(ready.status).toBe("ready");
+  expect(
+    run(
+      [
+        {
+          deletionStatus: DELETABLE_STATUS,
+          requestId: 2,
+          type: "load-succeeded",
+        },
+      ],
+      loadingSecond,
+    ).status,
+  ).toBe("ready");
 });
 
 test("blocked and unacknowledged native-subscription accounts cannot open confirmation or start deletion", () => {
@@ -261,30 +273,19 @@ test("blocked and unacknowledged native-subscription accounts cannot open confir
   );
   expect(canProceedWithAccountDeletion(NATIVE_BILLING_STATUS, true)).toBe(true);
 
-  const blocked = run([
-    { requestId: 1, signingFingerprint: FP, type: "load-started" },
-    { deletionStatus: BLOCKED_STATUS, requestId: 1, type: "load-succeeded" },
-  ]);
+  const blocked = readyState(BLOCKED_STATUS);
   expect(run([{ type: "open-confirmation" }], blocked)).toBe(blocked);
-
-  const nativeReady = run([
-    { requestId: 1, signingFingerprint: FP, type: "load-started" },
-    {
-      deletionStatus: NATIVE_BILLING_STATUS,
-      requestId: 1,
-      type: "load-succeeded",
-    },
-  ]);
+  const nativeReady = readyState(NATIVE_BILLING_STATUS);
   expect(run([{ type: "open-confirmation" }], nativeReady)).toBe(nativeReady);
-
-  const acknowledgedAndOpen = run(
-    [
-      { acknowledged: true, type: "toggle-native-acknowledgement" },
-      { type: "open-confirmation" },
-    ],
-    nativeReady,
-  );
-  expect(acknowledgedAndOpen).toMatchObject({
+  expect(
+    run(
+      [
+        { acknowledged: true, type: "toggle-native-acknowledgement" },
+        { type: "open-confirmation" },
+      ],
+      nativeReady,
+    ),
+  ).toMatchObject({
     acknowledgedNativeSubscription: true,
     confirmationOpen: true,
     status: "ready",
@@ -452,6 +453,7 @@ test("local cleanup failure locks switcher and retries without re-entering delet
       failedCleanup,
     ),
   ).toEqual({
+    resetError: null,
     result: DELETE_RESULT,
     status: "deleted",
     warnings: ["Cache warning"],

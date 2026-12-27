@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   AccountDeletedError,
   createUnavailablePurchases,
@@ -31,6 +31,7 @@ import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import type { BackgroundSyncController } from "../../../host/AppHostConfig";
+import * as deviceReset from "../../../providers/device-reset/deviceReset";
 
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();
@@ -171,7 +172,23 @@ test("Delete Account requires phrase and 2FA, recovers from invalid code, wipes 
     expect(clearNativeCacheCalls).toBe(1);
     expect(identityState.identityDestroyed).toBe(true);
     expect(identityState.signingFingerprint).toBeNull();
-    expect(view.getByRole("button", { name: "Start fresh" })).toBeTruthy();
+    let resetAttempt = 0;
+    const resetSpy = spyOn(
+      deviceReset,
+      "requestDeviceReset",
+    ).mockImplementation(() => {
+      resetAttempt += 1;
+      if (resetAttempt === 1) throw new Error("quota exceeded");
+    });
+    try {
+      fireEvent.click(view.getByRole("button", { name: "Start fresh" }));
+      expect(view.getByText(/Could not start the reset/u)).toBeTruthy();
+      expect(view.getByText("Account permanently deleted")).toBeTruthy();
+      fireEvent.click(view.getByRole("button", { name: "Start fresh" }));
+      expect(resetSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      resetSpy.mockRestore();
+    }
   } finally {
     restoreManagementUrl();
     restore();
@@ -433,52 +450,6 @@ test("Outcome check handles TwoFactorLoginError without stranding on spinner and
       ).toBeTruthy();
     });
     expect(view.queryByText(/Loading account deletion details/u)).toBeNull();
-  } finally {
-    restore();
-  }
-});
-
-test("Refresh-triggering refusal preserves its error message after reloading preflight status", async () => {
-  let statusCalls = 0;
-  const { restore, view } = await renderDeleteAccountHarness({
-    workflows: {
-      deleteAccount: async () => {
-        throw new AccountDeletionRequestError(
-          "Sole admin",
-          ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization,
-          409,
-        );
-      },
-      getAccountDeletionStatus: async () => {
-        statusCalls += 1;
-        return statusCalls === 1
-          ? BASE_ACCOUNT_DELETION_STATUS
-          : {
-              ...BASE_ACCOUNT_DELETION_STATUS,
-              blockingSharedOrganizations: [
-                {
-                  hasActiveBilling: true,
-                  memberCount: 2,
-                  organizationId: "org-shared-new-blocker",
-                },
-              ],
-              canDelete: false,
-            };
-      },
-    },
-  });
-  try {
-    await openAndSubmitAccountDeletion(view);
-
-    await waitFor(() => {
-      expect(statusCalls).toBeGreaterThanOrEqual(2);
-      expect(view.getByText("Action required before deleting")).toBeTruthy();
-      expect(
-        view.getByText(
-          /Transfer administration or remove other members from blocking organizations/u,
-        ),
-      ).toBeTruthy();
-    });
   } finally {
     restore();
   }

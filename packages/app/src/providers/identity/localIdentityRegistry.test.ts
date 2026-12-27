@@ -5,6 +5,7 @@ import {
 } from "@tearleads/client-sdk";
 import { createTestIdentityRepository } from "../../../test/helpers/providers/identityTestFixtures";
 import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
+import { hasOtherLocalIdentityNamespaceRegistries } from "./localIdentityPersistence";
 
 async function createRootKeyPackage(
   createdAt: string,
@@ -207,4 +208,23 @@ test("remove and upsert reject instead of erasing saved identities when the keyr
   expect(
     loaded.identities.map((identity) => identity.signingFingerprint),
   ).toEqual([identityA.signingFingerprint, identityB.signingFingerprint]);
+});
+
+test("hasOtherLocalIdentityNamespaceRegistries detects sibling namespaces without matching the current namespace", () => {
+  const keys = ["tearleads.local-identity-registry:left", "other-key"];
+  const fakeStorage: Pick<Storage, "key" | "length"> = {
+    key: (index) => keys[index] ?? null,
+    get length() {
+      return keys.length;
+    },
+  };
+  expect(hasOtherLocalIdentityNamespaceRegistries("left", fakeStorage)).toBe(
+    false,
+  );
+  expect(hasOtherLocalIdentityNamespaceRegistries("right", fakeStorage)).toBe(
+    true,
+  );
+  expect(hasOtherLocalIdentityNamespaceRegistries(null, fakeStorage)).toBe(
+    true,
+  );
 });
