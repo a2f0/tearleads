@@ -381,7 +381,7 @@ pub fn prune_superseded_principal_policy_bundles<S: StoragePort + ?Sized>(
                SELECT 1 FROM "principal_policy_bundle_references" ref
                WHERE ref.principal_type = principal_policy_bundles.principal_type
                  AND ref.principal_id = principal_policy_bundles.principal_id
-                 AND ref.state_hash = principal_policy_bundles.state_hash
+                 AND ref.bundle_state_hash = principal_policy_bundles.state_hash
              )"#,
         vec![
             SqlValue::Text(principal_type.to_owned()),

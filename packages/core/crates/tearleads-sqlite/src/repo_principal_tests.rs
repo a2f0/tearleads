@@ -21,8 +21,8 @@ use tearleads_client::repos::principal_policy::{
     delete_principal_policy_caches_by_ids, delete_principal_policy_caches_for_principals,
     find_indexed_bundle_heads, get_current_principal_policy_bundle, get_principal_mutation_journal,
     get_signed_member_identity, list_all_principal_policy_bundles,
-    load_current_and_retained_bundles, retain_principal_policy_bundle,
-    save_current_principal_policy_bundle,
+    load_current_and_retained_bundles, prune_superseded_principal_policy_bundles,
+    retain_principal_policy_bundle, save_current_principal_policy_bundle,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -132,6 +132,7 @@ fn principal_policy_bundles_references_and_mutation_journal() {
         Err(RepoError::InvalidInput(_))
     ));
     assert_eq!(list_all_principal_policy_bundles(&mut db).unwrap().len(), 2);
+    assert_prune_preserves_bundle_state_hash(&mut db, &b3, &ref1);
 
     delete_principal_policy_caches_by_ids(&mut db, "group", &["grp-1".to_owned()]).unwrap();
     assert_eq!(
@@ -148,6 +149,35 @@ fn principal_policy_bundles_references_and_mutation_journal() {
         list_all_principal_policy_bundles(&mut db).unwrap(),
         Vec::new()
     );
+}
+
+fn assert_prune_preserves_bundle_state_hash(
+    db: &mut NativeSqliteConnection,
+    b3: &PrincipalPolicyBundle,
+    ref1: &PrincipalPolicyBundleReference,
+) {
+    let ref_b3 = PrincipalPolicyBundleReference {
+        state_hash: "sh-0".to_owned(),
+        bundle_version: 3,
+        bundle_state_hash: "sh-3".to_owned(),
+        ..ref1.clone()
+    };
+    assert!(save_current_principal_policy_bundle(db, b3, 3, Some(2), None, &[ref_b3]).unwrap());
+    let b4 = sample_policy_bundle("sh-4", "fp-4");
+    let b5 = sample_policy_bundle("sh-5", "fp-5");
+    assert!(save_current_principal_policy_bundle(db, &b4, 4, Some(3), None, &[]).unwrap());
+    assert!(save_current_principal_policy_bundle(db, &b5, 5, Some(4), None, &[]).unwrap());
+    retain_principal_policy_bundle(db, &sample_policy_bundle("sh-0", "fp-0"), &[]).unwrap();
+    prune_superseded_principal_policy_bundles(db, "group", "grp-1", Some("sh-4")).unwrap();
+    let kept: BTreeSet<String> = list_all_principal_policy_bundles(db)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.state_hash)
+        .collect();
+    assert!(!kept.contains("sh-0"));
+    assert!(kept.contains("sh-3"));
+    assert!(kept.contains("sh-4"));
+    assert!(kept.contains("sh-5"));
 }
 
 /// Stores a policy of `group` with `members`, each a user and their identity.

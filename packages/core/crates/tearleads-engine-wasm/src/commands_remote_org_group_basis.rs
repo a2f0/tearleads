@@ -243,14 +243,17 @@ impl ChangeBasis {
                 }) => current != *state_hash,
                 _ => false,
             };
-        if !moved && let Ok(Some(dir)) = held_directory(storage, organization_id) {
+        if !moved && let Some(dir) = held_directory(storage, organization_id)? {
             for head in &dir.group_heads {
                 if let Some(PrincipalPolicyPin::Pinned {
+                    version: pin_ver,
                     state_hash: current,
                     ..
                 }) = get_principal_policy_checkpoint(storage, "group", &head.principal_id)?
                     .map(|row| row.pin)
-                    && current != head.state_hash
+                    && u64::try_from(pin_ver).is_ok_and(|ver| {
+                        ver > head.version || (ver == head.version && current != head.state_hash)
+                    })
                 {
                     moved = true;
                     break;

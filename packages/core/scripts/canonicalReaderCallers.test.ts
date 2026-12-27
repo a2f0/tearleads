@@ -27,13 +27,13 @@ const READ_WRITTEN_TEXT = [
   "tearleads-engine/src/auth/register_containers.rs",
   "tearleads-engine/src/sync/attachments/sign.rs",
   "tearleads-engine/src/sync/attachments/verify_anchor.rs",
-  "tearleads-engine/src/sync/mod.rs",
   "tearleads-engine/src/sync/mutations/author.rs",
   "tearleads-engine/src/sync/mutations/projection_replay.rs",
+  "tearleads-engine/src/sync/primitives.rs",
   "tearleads-engine/src/sync/projections_citations.rs",
 ];
 /** `artifact_from_json` and the artifact that stands for `undefined`. */
-const ARTIFACTS_BUILT = { "tearleads-engine/src/sync/mod.rs": 2 };
+const ARTIFACTS_BUILT = { "tearleads-engine/src/sync/primitives.rs": 2 };
 
 const crates = resolve(import.meta.dir, "../crates");
 /** The readers themselves, the wire types, and crates that only test. */
