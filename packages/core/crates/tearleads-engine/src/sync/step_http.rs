@@ -23,7 +23,10 @@ use super::projections_citations::HeldProjectionCitations;
 
 #[path = "step_http_blocking.rs"]
 mod blocking;
-pub(super) use blocking::{run_step_machine_blocking, run_step_machine_blocking_with_blobs};
+pub(super) use blocking::{
+    ReciteSnapshotTape, run_step_machine_blocking, run_step_machine_blocking_with_blobs,
+    run_step_machine_blocking_with_recite_tape,
+};
 
 const MAX_PREPARATION_RETRY_AFTER_MS: u64 = 60_000;
 

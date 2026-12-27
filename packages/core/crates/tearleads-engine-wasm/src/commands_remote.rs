@@ -305,6 +305,7 @@ impl WasmSyncRuntime {
             now_iso,
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
+            recite_snapshots: Vec::new(),
             initial_held_citations,
             pinned_projections,
             hinted_user_key_epochs: self.hinted_user_key_epochs.clone(),

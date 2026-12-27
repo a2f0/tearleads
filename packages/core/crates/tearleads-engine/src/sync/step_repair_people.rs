@@ -35,11 +35,10 @@ pub(super) enum NeededBy {
 }
 
 /// Folders that keep their keys if they cannot get new ones.
+#[derive(Default)]
 pub(super) struct KeptKeys {
     folders: Vec<OwedFolderKey>,
-    /// The target that this is done in.
     container_id: String,
-    /// The target as this device had read it. The repair goes on with that then.
     target: Option<TargetRepairState>,
 }
 
@@ -151,6 +150,7 @@ impl RepairPhase {
             | Self::NextTarget
             | Self::InspectTarget(_)
             | Self::RefreshTarget { .. }
+            | Self::ReciteDescendants { .. }
             | Self::RefreshDocumentProjection(_) => OnFailure::Stop,
         }
     }
@@ -442,7 +442,7 @@ impl RepairDocumentAncestorsStep {
             OnFailure::ReadAgain(kept) => (kept, None, true),
         };
         let err = failure.into_sync_error();
-        if matches!(err, SyncError::SessionActorChanged(_)) {
+        if matches!(err, SyncError::SessionActorChanged(_)) || err.is_step_http_yield() {
             return Err(err.into());
         }
         if !may_try_again(&err) {

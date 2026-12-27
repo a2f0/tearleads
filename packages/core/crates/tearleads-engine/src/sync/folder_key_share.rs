@@ -157,7 +157,8 @@ where
         loop {
             // The user asks for this one, whatever became of it before.
             self.exec.kept_folder_keys.forget(container_id);
-            let mut step = RepairDocumentAncestorsStep::of_unread_folder(container_id.to_owned());
+            let mut step = RepairDocumentAncestorsStep::of_unread_folder(container_id.to_owned())
+                .skip_recite_subtree(container_id.to_owned());
             let folder = self.run_repair_step(&mut step, now_iso)?;
             if !leaf_names_older_key(&folder, user) {
                 return Ok(folder);

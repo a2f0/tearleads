@@ -139,6 +139,7 @@ impl WasmSyncRuntime {
             now_iso,
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
+            recite_snapshots: Vec::new(),
             pending_request_digest: [0_u8; 32],
             pending_request_mutating: false,
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
@@ -370,12 +371,14 @@ impl WasmSyncRuntime {
         let app_kind = self.engine.config().app_kind.clone();
         let session_snapshot = self.engine.session().cloned();
         let Some(mut scratch_exec) = self.executor.clone() else {
-            let outcome = RemoteStepOutcome::Finished {
-                ok: false,
-                payload: json_obj! { "error": "sync credentials cleared while replaying intent" },
-                invalidate_slices: Vec::new(),
-            };
-            return (outcome, None);
+            return (
+                RemoteStepOutcome::Finished {
+                    ok: false,
+                    payload: json_obj! { "error": "sync credentials cleared while replaying intent" },
+                    invalidate_slices: Vec::new(),
+                },
+                None,
+            );
         };
         apply_placement_doc_projection_snapshot(
             &mut scratch_exec,
@@ -383,7 +386,8 @@ impl WasmSyncRuntime {
             op.initial_cache_eviction_epoch,
         );
         scratch_exec.replace_hinted_user_key_epochs(op.initial_hinted_user_key_epochs.clone());
-        let mut http = StepHttpPort::tape(completed_in);
+        let mut http =
+            StepHttpPort::tape_with_recite(completed_in, std::mem::take(&mut op.recite_snapshots));
         let mut rng = HostRng::with_tape(host, &mut op.rng_tape);
         let mut scratch_held = (*op.initial_held_citations).clone();
         let mut committed_held: Option<HeldProjectionCitations> = None;
@@ -411,8 +415,9 @@ impl WasmSyncRuntime {
                 &op.now_iso,
             );
             drop(client);
-            let (returned_steps, phase) = http.into_tape_parts();
+            let (returned_steps, returned_snapshots, phase) = http.into_tape_parts_with_recite();
             op.completed = returned_steps;
+            op.recite_snapshots = returned_snapshots;
             match phase {
                 TapePhase::Captured(req) => RemoteStepOutcome::Yield(req),
                 TapePhase::Diverged => RemoteStepOutcome::Diverged {
@@ -429,13 +434,9 @@ impl WasmSyncRuntime {
                         }
                     }
                     Err(err) => {
-                        let msg = err.to_string();
+                        let out = intent_replay_error(&err);
                         replay_err = Some(err);
-                        RemoteStepOutcome::Finished {
-                            ok: false,
-                            payload: json_obj! { "error": msg },
-                            invalidate_slices: Vec::new(),
-                        }
+                        out
                     }
                 },
             }

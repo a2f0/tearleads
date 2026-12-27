@@ -150,8 +150,8 @@ Values follow the
 ## Open bounds
 
 - **Request rate.** Most session API routes have no per-client rate limit. The
-  re-cite pass's cap and pacing are
-  [advisory SDK limits](./security-guarantees/access-and-content.md#held-descendant-re-citation);
+  re-cite pass's attempt cap and HTTP step budget are
+  [advisory engine limits](./security-guarantees/access-and-content.md#held-descendant-re-citation);
   only two-factor lockout, [sockets per session](./limits-hard.md#realtime), and
   the [device-state commit and device-pairing creation limits](./limits-hard.md#user-device-chains)
   answer 429.

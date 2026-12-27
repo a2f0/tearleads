@@ -9,7 +9,7 @@ use crate::sync::SyncError;
 use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
     parse_and_verify_container_mutation_ack, persist_acknowledged_container_mutations_atomically,
-    recite_held_pinned_descendants,
+    recite_pinned_descendants_best_effort,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -56,7 +56,7 @@ where
     for cid in &ancestor_ids {
         let _ = effects.evicted_container_ids.insert(cid.clone());
     }
-    let recited = recite_held_pinned_descendants(
+    let recited = recite_pinned_descendants_best_effort(
         storage,
         client.as_sync_client_mut(),
         rng,

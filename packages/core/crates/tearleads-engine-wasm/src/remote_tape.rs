@@ -6,7 +6,8 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{
-    HttpMethod, HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort,
+    HttpMethod, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot, SqlQuery,
+    StoragePort,
 };
 use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_core::canonical::StringMap;
@@ -39,7 +40,7 @@ pub(crate) use crate::remote_tape_codec::{
 pub(crate) use crate::remote_tape_codec::{opt_bool_tri, opt_u32};
 
 /// Hard upper bound on HTTP round-trips for a single tape-driven remote workflow.
-pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = 64;
+pub(crate) const MAX_REMOTE_WORKFLOW_STEPS: usize = tearleads_engine::sync::MAX_WORKFLOW_HTTP_STEPS;
 
 /// One recorded HTTP exchange bound to the canonical SHA-256 digest of its
 /// originating request. Response body bytes are zeroized automatically on drop
@@ -246,6 +247,7 @@ pub(crate) struct TapeRun {
     pub(crate) now_iso: String,
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
+    pub(crate) recite_snapshots: Vec<ReciteCandidateSnapshot>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
     pub(crate) pinned_projections: Option<Box<PinnedProjections>>,
     /// Key-epoch hints snapshotted when the workflow started so mid-flight WS

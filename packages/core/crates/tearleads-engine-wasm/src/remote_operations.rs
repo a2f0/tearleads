@@ -399,3 +399,23 @@ mod billing {
 
 #[cfg(all(test, feature = "billing"))]
 pub(crate) use billing::{BillingOperation, RootBillingOperation};
+
+/// Records a keying refusal of a remote workflow as a security incident.
+pub(crate) fn record_workflow_keying_incident<S: tearleads_client::ports::StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    spec: &crate::remote_tape::RemoteTapeSpec,
+    err: &tearleads_engine::sync::SyncError,
+    now_iso: &str,
+) {
+    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+        storage,
+        Some(api_origin),
+        incident_operation(spec.operation_name()),
+        "principal",
+        None,
+        None,
+        err,
+        now_iso,
+    );
+}

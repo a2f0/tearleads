@@ -401,3 +401,97 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
         new_parent_epoch
     );
 }
+
+#[test]
+fn persist_committed_acks_isolates_401_429_500_recite_failures() {
+    use super::personal_org_rotation::PersonalOrgRotationEffects;
+    use super::personal_org_rotation_acks::persist_committed_acks;
+    use crate::sync::recite_test_fixtures::{leaf_bundle, seed_pinned_projection};
+    use crate::sync_container_test_helpers::{
+        DynamicMockHttp, ack_from_mutation_request, authed_mock_client, status_resp,
+    };
+    use serde_json::json;
+    use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
+
+    for (status, code) in [
+        (401, "unauthorized"),
+        (429, "rate_limited"),
+        (500, "internal"),
+    ] {
+        let mut world = World::up_to_date();
+        let root = world.other.writer_projection.clone();
+        let below = folder_in(&mut TestRng(91), &root, "ctr-below", &world.alice);
+        seed_pinned_projection(&mut world.db, "org-1", &below);
+        let keys = world.alice.caller_keys();
+        let targets = StringMap::from([("alice".to_owned(), world.alice.target.clone())]);
+        let groups = StringMap::new();
+        let signers = signer_keys_for(&[&world.alice]);
+        let ctx = make_ctx(&world.alice, &keys, &targets, &groups, &signers);
+        let mut plan_state = RekeyPlanState {
+            projections_by_id: BTreeMap::from([("ctr-other".to_owned(), root.clone())]),
+            authored_paths: Vec::new(),
+            temp_keks: StringMap::new(),
+            heads: Vec::new(),
+            requests: Vec::new(),
+        };
+        let ids = ["ctr-other".to_owned()];
+        plan_rekeys_for_ids(
+            &mut world.db,
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0x55),
+            &ctx,
+            &ids,
+            &mut plan_state,
+        )
+        .unwrap();
+        let prev_state = &leaf_bundle(&root)["state"];
+        let ack =
+            ack_from_mutation_request(&plan_state.requests[0], Some(prev_state), None, None, None);
+        let response = json!({ "groupPolicy": { "containerMutations": [ack] } });
+        let mut http = DynamicMockHttp::new(|req| {
+            assert!(
+                req.url.ends_with("/containers/ctr-below/recite"),
+                "{}",
+                req.url
+            );
+            status_resp(status, &json!({ "error": "refused", "code": code }))
+        });
+        let mut admin_client =
+            AdminHttpClient::from_sync_client(authed_mock_client(&mut http, &CLOCK));
+        let mut effects = PersonalOrgRotationEffects::default();
+        persist_committed_acks(
+            &mut world.db,
+            &mut admin_client,
+            &mut SplitMixRng(0x56),
+            "org-1",
+            &ctx,
+            &plan_state.heads,
+            &response,
+            NOW_ISO,
+            &mut effects,
+        )
+        .unwrap();
+        assert_eq!(
+            http.requests.len(),
+            1,
+            "expected recite attempt on {status}"
+        );
+        assert!(effects.evicted_container_ids.contains("ctr-other"));
+        let root_cp =
+            get_access_manifest_checkpoint(&mut world.db, "container", "org-1", "ctr-other")
+                .unwrap()
+                .unwrap();
+        let below_cp =
+            get_access_manifest_checkpoint(&mut world.db, "container", "org-1", "ctr-below")
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            root_cp.epoch, 2,
+            "rotation ack must persist despite {status} recite"
+        );
+        assert_eq!(
+            below_cp.epoch, 1,
+            "failed recite must leave below pin unchanged"
+        );
+    }
+}

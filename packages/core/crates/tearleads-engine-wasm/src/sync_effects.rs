@@ -88,6 +88,7 @@ pub(crate) struct IntentReplayOpState {
     pub(crate) now_iso: String,
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
+    pub(crate) recite_snapshots: Vec<tearleads_client::ports::ReciteCandidateSnapshot>,
     pub(crate) pending_request_digest: [u8; 32],
     pub(crate) pending_request_mutating: bool,
     pub(crate) initial_held_citations: Box<HeldProjectionCitations>,
@@ -142,7 +143,6 @@ impl PendingHttpOp {
 pub(crate) const MAX_SYNC_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Hard upper bound on raw binary attachment-sync HTTP response bodies (`64 MiB`).
 pub(crate) const MAX_SYNC_HTTP_BLOB_BODY_BYTES: usize = 64 * 1024 * 1024;
-pub(crate) const STEP_HTTP_YIELD_MARKER: &str = "__tearleads_step_http_yield__";
 
 /// Non-blocking [`WebSocketPort`] recording [`HostEffect`] actions for the JS
 /// Dedicated Worker to execute on its real `WebSocket` instance.
