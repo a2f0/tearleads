@@ -78,7 +78,6 @@ jobs:
             run: bun run --cwd packages/core check:oss-billing other-tests
           - name: Build and scan WASM without billing
             cache: core-build-oss-wasm
-            mise: bun rust aqua:WebAssembly/binaryen
             targets: wasm32-unknown-unknown wasm32-wasip1
             run: bun run --cwd packages/core check:oss-billing wasm-artifacts
           - name: Build and scan native without billing

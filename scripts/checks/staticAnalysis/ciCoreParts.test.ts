@@ -15,7 +15,17 @@ interface CorePart {
   targets?: string;
 }
 
-async function coreParts(): Promise<CorePart[]> {
+interface CoreStep {
+  if?: string;
+  name: string;
+  run?: string;
+  with?: { install_args?: string };
+}
+
+async function coreWorkflow(): Promise<{
+  parts: CorePart[];
+  steps: CoreStep[];
+}> {
   const workflow = Bun.YAML.parse(
     await Bun.file(`${repoRoot}/.github/workflows/core.yml`).text(),
   ) as {
@@ -25,7 +35,7 @@ async function coreParts(): Promise<CorePart[]> {
           "fail-fast": boolean;
           matrix: { include: CorePart[] };
         };
-        steps: { name: string; run?: string }[];
+        steps: CoreStep[];
       };
     };
   };
@@ -33,7 +43,11 @@ async function coreParts(): Promise<CorePart[]> {
   expect(strategy["fail-fast"]).toBe(false);
   // Written apart so the literal is not mistaken for a template placeholder.
   expect(steps.at(-1)?.run).toBe("$" + "{{ matrix.run }}");
-  return strategy.matrix.include;
+  return { parts: strategy.matrix.include, steps };
+}
+
+async function coreParts(): Promise<CorePart[]> {
+  return (await coreWorkflow()).parts;
 }
 
 test("one part of the core workflow saves each cache", async () => {
@@ -45,7 +59,15 @@ test("one part of the core workflow saves each cache", async () => {
 });
 
 test("only lint and WASM core parts install extra toolchains or JS dependencies", async () => {
-  const parts = await coreParts();
+  const { parts, steps } = await coreWorkflow();
+  const step = (name: string) => steps.find((entry) => entry.name === name);
+  expect(step("Set up Rust and tooling")?.with?.install_args).toBe(
+    "$" + "{{ matrix.mise || 'bun rust' }}",
+  );
+  expect(step("Ensure Rust targets")?.if).toBe("matrix.targets");
+  expect(step("Ensure Rust lint components")?.if).toBe("matrix.components");
+  expect(step("Install dependencies")?.if).toBe("matrix.install-deps");
+
   for (const part of parts) {
     if (part.name === "Lint Rust and Protobuf") {
       expect(part.mise).toBe(
@@ -55,7 +77,7 @@ test("only lint and WASM core parts install extra toolchains or JS dependencies"
       expect(part.components).toBe("clippy rustfmt");
       expect(part["install-deps"]).toBe(true);
     } else if (part.name === "Build and scan WASM without billing") {
-      expect(part.mise).toBe("bun rust aqua:WebAssembly/binaryen");
+      expect(part.mise).toBeUndefined();
       expect(part.targets).toBe("wasm32-unknown-unknown wasm32-wasip1");
       expect(part.components).toBeUndefined();
       expect(part["install-deps"]).toBeUndefined();
