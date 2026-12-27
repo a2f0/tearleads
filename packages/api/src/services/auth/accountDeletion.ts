@@ -16,10 +16,9 @@ import { AccountDeletionError } from "../../workflows/auth/accountDeletion/types
 import { checkSecondFactorCode } from "../../workflows/auth/twoFactor/codeCheck";
 import { loadTwoFactorRecord } from "../../workflows/auth/twoFactor/store";
 import { runOrganizationPurgeMaintenance } from "../billing/organizationPurge";
-import type { cancelStripeSubscription } from "../billing/stripeCheckout";
 import { cleanupExpiredBlobStages } from "../blobs/multipartStage";
 import type { ApiServiceRuntime } from "../runtime";
-import { cancelPersonalStripeBeforeTombstone } from "./accountDeletionStripe";
+import { cancelAccountStripeBeforeTombstone } from "./accountDeletionStripe";
 
 export { AccountDeletionError } from "../../workflows/auth/accountDeletion/types";
 
@@ -35,7 +34,6 @@ export interface AccountDeletionSessionStore {
 }
 
 export interface AccountDeletionServiceDeps {
-  readonly cancelStripeSubscription?: typeof cancelStripeSubscription;
   readonly now?: () => Date;
   readonly runOrganizationPurgeMaintenance?: typeof runOrganizationPurgeMaintenance;
   readonly stripe?: StripeApiDeps;
@@ -257,24 +255,21 @@ export async function deleteAccount(
     now,
   );
 
-  const stripeCleanup = await cancelPersonalStripeBeforeTombstone({
+  const stripeCleanup = await cancelAccountStripeBeforeTombstone({
     deps,
-    hasStripeSeatBinding: preflight.hasStripeSeatBinding,
     now,
-    organizationId: preflight.status.defaultOrganizationId,
-    runtime,
-    stripeSnapshot: preflight.stripeSnapshot,
+    targets: preflight.stripeTargets,
     userId: caller.userId,
   });
 
   const committed = await commitAccountDeletionWorkflow(runtime.db, {
     acknowledgeActiveNativeSubscription:
       input.acknowledgeActiveNativeSubscription === true,
-    expectedStripeSnapshot: preflight.stripeSnapshot,
+    checkedStripeOrganizationIds: stripeCleanup.checkedOrganizationIds,
+    expectedStripeTargets: preflight.stripeTargets,
     now,
     sourceIpAddress: caller.sourceIpAddress,
     stripe: deps.stripe,
-    stripeCheckedBeforeCommit: stripeCleanup.checked,
     userId: caller.userId,
   });
   // Revoke all live sessions & WebSockets immediately after the tombstone

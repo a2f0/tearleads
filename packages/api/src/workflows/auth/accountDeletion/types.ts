@@ -29,13 +29,20 @@ export interface AccountDeletionStripeSnapshot {
   readonly stripeSubscriptionId: string | null;
 }
 
+export interface AccountDeletionStripeTarget {
+  readonly hasStripeSeatBinding: boolean;
+  readonly isPersonal: boolean;
+  readonly organizationId: string;
+  readonly ownsSubscription: boolean;
+  readonly snapshot: AccountDeletionStripeSnapshot;
+}
+
 export interface AccountDeletionPreflightState {
   readonly deletedAt: Date | null;
-  readonly hasStripeSeatBinding: boolean;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
   readonly purgingSharedOrganizationIds: readonly string[];
   readonly status: AccountDeletionStatusResponse;
-  readonly stripeSnapshot: AccountDeletionStripeSnapshot;
+  readonly stripeTargets: readonly AccountDeletionStripeTarget[];
 }
 
 export interface AccountDeletionCommitResult {

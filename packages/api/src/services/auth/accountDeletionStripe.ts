@@ -14,13 +14,10 @@ import {
 } from "../../billing/stripeSubscriptionManagement";
 import {
   AccountDeletionError,
-  type AccountDeletionStripeSnapshot,
+  type AccountDeletionStripeTarget,
 } from "../../workflows/auth/accountDeletion/types";
-import type { cancelStripeSubscription } from "../billing/stripeCheckout";
-import type { ApiServiceRuntime } from "../runtime";
 
-export interface PersonalStripeCleanupDeps {
-  readonly cancelStripeSubscription?: typeof cancelStripeSubscription;
+export interface AccountStripeCleanupDeps {
   readonly stripe?: StripeApiDeps;
 }
 
@@ -120,34 +117,30 @@ async function cancelViaSearchFallback(input: {
 
 async function runLiveStripeAccountCleanup(input: {
   readonly now: Date;
-  readonly organizationId: string;
   readonly requiresStripeCheck: boolean;
   readonly stripe: StripeApiDeps;
-  readonly stripeSnapshot: AccountDeletionStripeSnapshot;
+  readonly target: AccountDeletionStripeTarget;
   readonly userId: string;
 }): Promise<boolean> {
-  const hasRecordedStripeCheckout =
-    input.stripeSnapshot.checkout.kind !== "none";
-  const hasUnexpiredStripeCheckout =
-    input.stripeSnapshot.checkout.kind === "pending";
+  const { organizationId, ownsSubscription, snapshot } = input.target;
+  const hasRecordedStripeCheckout = snapshot.checkout.kind !== "none";
+  const hasUnexpiredStripeCheckout = snapshot.checkout.kind === "pending";
   const alreadyCancelledSubscriptionIds = new Set<string>();
   let cancelled = false;
   let verifiedDirectTerminal = false;
-  let customerId = input.stripeSnapshot.stripeCustomerId;
+  let customerId = snapshot.stripeCustomerId;
 
   // 1. Strongly-consistent direct subscription lookup first (avoids Search lag).
-  if (input.stripeSnapshot.stripeSubscriptionId) {
+  if (snapshot.stripeSubscriptionId) {
     const direct = await cancelDirectStoredSubscription(
       {
-        organizationId: input.organizationId,
-        subscriptionId: input.stripeSnapshot.stripeSubscriptionId,
+        organizationId,
+        subscriptionId: snapshot.stripeSubscriptionId,
       },
       input.stripe,
     );
     if (direct.cancelled) {
-      alreadyCancelledSubscriptionIds.add(
-        input.stripeSnapshot.stripeSubscriptionId,
-      );
+      alreadyCancelledSubscriptionIds.add(snapshot.stripeSubscriptionId);
       cancelled = true;
     }
     verifiedDirectTerminal = direct.verifiedTerminal;
@@ -155,10 +148,10 @@ async function runLiveStripeAccountCleanup(input: {
   }
 
   // 2. Strongly-consistent customer session/subscription list (falls back to
-  // customer search only when no customerId is persisted yet).
+  // per-(user, org) customer search only when no customerId is persisted yet).
   customerId = await resolveStripeCustomerId({
     customerId,
-    organizationId: input.organizationId,
+    organizationId,
     searchForCustomer: input.requiresStripeCheck || hasRecordedStripeCheckout,
     stripe: input.stripe,
     userId: input.userId,
@@ -170,7 +163,7 @@ async function runLiveStripeAccountCleanup(input: {
         alreadyCancelledSubscriptionIds,
         customerId,
         now: input.now,
-        organizationId: input.organizationId,
+        organizationId,
       },
       input.stripe,
     );
@@ -178,13 +171,14 @@ async function runLiveStripeAccountCleanup(input: {
     retiredCustomerObjects = true;
   }
 
-  // 3. Fallback Search for any unrecorded live subscription on this org.
-  if (!cancelled) {
+  // 3. Fallback org-level Search only when this buyer owns the org's
+  // subscription so another admin's shared-org subscription is never touched.
+  if (!cancelled && ownsSubscription) {
     const fallback = await cancelViaSearchFallback({
       alreadyCancelledSubscriptionIds,
       hasRecordedStripeCheckout,
       now: input.now,
-      organizationId: input.organizationId,
+      organizationId,
       retiredCustomerObjects,
       stripe: input.stripe,
     });
@@ -207,66 +201,56 @@ async function runLiveStripeAccountCleanup(input: {
 }
 
 /**
- * Retires open Stripe checkouts and cancels any live Stripe subscription on the
- * user's personal organization BEFORE opening the tombstoning transaction.
- * Fails closed with `502 stripe_cancellation_failed` on any Stripe outage,
- * unresolvable unexpired checkout/binding, or missing configuration when Stripe
- * billing/checkout state may exist.
+ * Retires open Stripe checkouts and cancels live Stripe subscriptions across
+ * the user's personal organization and any non-blocked shared organizations
+ * where the deleting user is the Stripe buyer BEFORE opening the tombstoning
+ * transaction. Fails closed with `502 stripe_cancellation_failed` on any Stripe
+ * outage, unresolvable unexpired checkout/binding, or missing configuration
+ * when Stripe billing/checkout state may exist.
  */
-export async function cancelPersonalStripeBeforeTombstone(input: {
-  readonly deps: PersonalStripeCleanupDeps;
-  readonly hasStripeSeatBinding: boolean;
+export async function cancelAccountStripeBeforeTombstone(input: {
+  readonly deps: AccountStripeCleanupDeps;
   readonly now: Date;
-  readonly organizationId: string;
-  readonly runtime: ApiServiceRuntime;
-  readonly stripeSnapshot: AccountDeletionStripeSnapshot;
+  readonly targets: readonly AccountDeletionStripeTarget[];
   readonly userId: string;
-}): Promise<{ readonly cancelled: boolean; readonly checked: boolean }> {
+}): Promise<{
+  readonly cancelled: boolean;
+  readonly checkedOrganizationIds: ReadonlySet<string>;
+}> {
   const stripe = input.deps.stripe ?? {};
-  const requiresStripeCheck =
-    input.stripeSnapshot.canCancelDirectly ||
-    input.stripeSnapshot.checkout.kind === "pending" ||
-    input.hasStripeSeatBinding;
+  const stripeConfigured = isStripeCheckoutConfigured(stripe);
+  const checkedOrganizationIds = new Set<string>();
+  let cancelledAny = false;
 
-  if (input.deps.cancelStripeSubscription) {
-    if (!requiresStripeCheck) {
-      return { cancelled: false, checked: false };
+  for (const target of input.targets) {
+    const requiresStripeCheck =
+      target.snapshot.canCancelDirectly ||
+      target.snapshot.checkout.kind === "pending" ||
+      target.hasStripeSeatBinding;
+    if (!stripeConfigured) {
+      if (requiresStripeCheck) {
+        throw new AccountDeletionError(
+          "Stripe cancellation is unavailable; refusing to delete account while billing may remain active",
+          502,
+          ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
+        );
+      }
+      continue;
     }
     try {
-      const cancelled = await input.deps.cancelStripeSubscription(
-        input.runtime,
-        input.organizationId,
-        input.userId,
-        { stripe },
-      );
-      return { cancelled: cancelled !== null, checked: true };
+      const cancelled = await runLiveStripeAccountCleanup({
+        now: input.now,
+        requiresStripeCheck,
+        stripe,
+        target,
+        userId: input.userId,
+      });
+      checkedOrganizationIds.add(target.organizationId);
+      cancelledAny = cancelledAny || cancelled;
     } catch (error) {
       throwStripeCancellationFailed(error);
     }
   }
 
-  if (!isStripeCheckoutConfigured(stripe)) {
-    if (!requiresStripeCheck) {
-      return { cancelled: false, checked: false };
-    }
-    throw new AccountDeletionError(
-      "Stripe cancellation is unavailable; refusing to delete account while billing may remain active",
-      502,
-      ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
-    );
-  }
-
-  try {
-    const cancelled = await runLiveStripeAccountCleanup({
-      now: input.now,
-      organizationId: input.organizationId,
-      requiresStripeCheck,
-      stripe,
-      stripeSnapshot: input.stripeSnapshot,
-      userId: input.userId,
-    });
-    return { cancelled, checked: true };
-  } catch (error) {
-    throwStripeCancellationFailed(error);
-  }
+  return { cancelled: cancelledAny, checkedOrganizationIds };
 }

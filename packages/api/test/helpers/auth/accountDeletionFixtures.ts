@@ -5,6 +5,7 @@ import {
   organizationBilling,
   organizationBillingSeatAssignments,
   organizationBillingStripeSeats,
+  organizationRosterEntries,
   users,
 } from "@tearleads/api-shared/schema";
 import type { TestUser } from "@tearleads/test-utils";
@@ -46,6 +47,22 @@ export function createStripeAccountDeletionRoute(
     runtime: getDefaultApiServiceRuntime(),
     sessions: { destroyUserSession, listUserSessions },
   });
+}
+
+export async function readRosterEntryStatus(
+  organizationId: string,
+  userId: string,
+): Promise<string | undefined> {
+  const [row] = await db
+    .select({ status: organizationRosterEntries.status })
+    .from(organizationRosterEntries)
+    .where(
+      and(
+        eq(organizationRosterEntries.organizationId, organizationId),
+        eq(organizationRosterEntries.userId, userId),
+      ),
+    );
+  return row?.status;
 }
 
 export async function readUserDeletedAt(userId: string): Promise<Date | null> {
@@ -107,8 +124,9 @@ export async function createSharedOrganizationForAccountDeletion(
 
 export async function fetchDeletionStatus(
   token: string | undefined,
+  app: { request: typeof routeApp.request } = routeApp,
 ): Promise<AccountDeletionStatusResponse> {
-  const response = await routeApp.request("/auth/account/deletion-status", {
+  const response = await app.request("/auth/account/deletion-status", {
     headers: { Authorization: `Bearer ${token}` },
   });
   expect(response.status).toBe(200);

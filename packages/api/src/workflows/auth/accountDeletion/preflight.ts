@@ -21,15 +21,14 @@ import { hasStripeBindingIdentity } from "../../billing/stripeBindingPolicy";
 import { listUsersReachableFromCurrentGroup } from "../../organizations/principalReachability";
 import { holdsRootSql } from "../../root/operatorOrganization";
 import {
+  classifyStripeCheckoutState,
   inspectSharedOrganizations,
-  isUnexpiredCheckoutAttempt,
   listActiveNonDeletedRosterUserIds,
 } from "./sharedOrganizations";
 import {
   AccountDeletionError,
   type AccountDeletionPreflightState,
-  type AccountDeletionStripeCheckoutState,
-  type AccountDeletionStripeSnapshot,
+  type AccountDeletionStripeTarget,
 } from "./types";
 
 async function inspectPersonalOrganizationBlocker(
@@ -101,23 +100,6 @@ async function inspectPersonalOrganizationBlocker(
   };
 }
 
-function classifyStripeCheckoutState(
-  checkoutAttemptId: string | null,
-  checkoutAttemptExpiresAt: Date | null,
-  now: Date,
-): AccountDeletionStripeCheckoutState {
-  if (checkoutAttemptId === null) {
-    return { kind: "none" };
-  }
-  return isUnexpiredCheckoutAttempt(
-    checkoutAttemptId,
-    checkoutAttemptExpiresAt,
-    now,
-  )
-    ? { attemptId: checkoutAttemptId, kind: "pending" }
-    : { attemptId: checkoutAttemptId, kind: "expired" };
-}
-
 function resolvePersonalStripeCustomerId(input: {
   readonly providerCustomerId: string | null;
   readonly seatCustomerId: string | null;
@@ -140,10 +122,9 @@ async function inspectPersonalBilling(
     readonly stripe?: StripeApiDeps | undefined;
   },
 ): Promise<{
-  readonly hasStripeSeatBinding: boolean;
   readonly personalBilling: AccountDeletionPersonalBillingResponse;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
-  readonly stripeSnapshot: AccountDeletionStripeSnapshot;
+  readonly stripeTarget: AccountDeletionStripeTarget;
 }> {
   const [row] = await executor
     .select({
@@ -196,10 +177,10 @@ async function inspectPersonalBilling(
     row?.checkoutAttemptExpiresAt ?? null,
     input.now,
   );
+  const hasStripeSeatBinding =
+    hasStripeBindingIdentity(stripeSeatRow) || stripeCustomerId !== null;
 
   return {
-    hasStripeSeatBinding:
-      hasStripeBindingIdentity(stripeSeatRow) || stripeCustomerId !== null,
     personalBilling: {
       canCancelDirectly: ownership.canCancelDirectly,
       currentPeriodEndsAt: row?.currentPeriodEndsAt?.toISOString() ?? null,
@@ -208,11 +189,17 @@ async function inspectPersonalBilling(
       subscriptionSource: ownership.subscriptionSource,
     },
     personalBillingStatus: row?.status ?? null,
-    stripeSnapshot: {
-      canCancelDirectly: ownership.canCancelDirectly,
-      checkout,
-      stripeCustomerId,
-      stripeSubscriptionId,
+    stripeTarget: {
+      hasStripeSeatBinding,
+      isPersonal: true,
+      organizationId: input.organizationId,
+      ownsSubscription: true,
+      snapshot: {
+        canCancelDirectly: ownership.canCancelDirectly,
+        checkout,
+        stripeCustomerId,
+        stripeSubscriptionId,
+      },
     },
   };
 }
@@ -255,7 +242,7 @@ export function assertAccountDeletionEligible(
  * Evaluates whether `userId` can delete their account right now, which shared
  * organizations block deletion (sole admin with other active members or active
  * billing), which active shared organizations will be left cleanly, and the
- * personal organization's billing/cancellation state.
+ * user's personal and buyer-owned shared organization billing state.
  */
 export async function evaluateAccountDeletionPreflight(
   executor: DatabaseSession,
@@ -286,6 +273,7 @@ export async function evaluateAccountDeletionPreflight(
       inspectSharedOrganizations(executor, {
         defaultOrganizationId: user.defaultOrganizationId,
         now: input.now,
+        stripe: input.stripe,
         userId: input.userId,
       }),
       inspectPersonalOrganizationBlocker(executor, {
@@ -309,9 +297,21 @@ export async function evaluateAccountDeletionPreflight(
       )
     : sharedOrganizations.blockingSharedOrganizations;
 
+  const stripeTargets = [
+    personalBillingInfo.stripeTarget,
+    ...sharedOrganizations.buyerSharedStripeTargets,
+  ].sort((left, right) =>
+    compareCanonicalStrings(left.organizationId, right.organizationId),
+  );
+  const canCancelAnyStripe = stripeTargets.some(
+    (target) => target.snapshot.canCancelDirectly,
+  );
+  const hasAnyActiveNative =
+    personalBillingInfo.personalBilling.hasActiveNativeSubscription ||
+    sharedOrganizations.hasActiveBuyerNativeSubscription;
+
   return {
     deletedAt: user.deletedAt,
-    hasStripeSeatBinding: personalBillingInfo.hasStripeSeatBinding,
     personalBillingStatus: personalBillingInfo.personalBillingStatus,
     purgingSharedOrganizationIds:
       sharedOrganizations.purgingSharedOrganizationIds,
@@ -322,9 +322,13 @@ export async function evaluateAccountDeletionPreflight(
       isRootOperator: user.isRoot,
       leavingSharedOrganizationIds:
         sharedOrganizations.leavingSharedOrganizationIds,
-      personalBilling: personalBillingInfo.personalBilling,
+      personalBilling: {
+        ...personalBillingInfo.personalBilling,
+        canCancelDirectly: canCancelAnyStripe,
+        hasActiveNativeSubscription: hasAnyActiveNative,
+      },
       requiresTwoFactor: Boolean(user.twoFactorEnabledAt),
     },
-    stripeSnapshot: personalBillingInfo.stripeSnapshot,
+    stripeTargets,
   };
 }

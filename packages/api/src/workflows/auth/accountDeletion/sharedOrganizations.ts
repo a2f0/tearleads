@@ -1,5 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
+  type OrganizationBillingProvider,
   type OrganizationBillingStatus,
   organizationBilling,
   organizationBillingStripeSeats,
@@ -11,10 +12,20 @@ import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { AccountDeletionBlockingOrganizationResponse } from "@tearleads/validators/response";
 import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
 import { organizationCanSync } from "../../../billing/organizationBilling";
-import { resolveStripeBindingOwnershipState } from "../../billing/organizationSubscriptionSource";
+import type { StripeApiDeps } from "../../../billing/stripeApi";
+import {
+  resolveOrganizationSubscriptionOwnership,
+  resolveStripeBindingOwnershipState,
+  type StripeBindingOwnershipState,
+} from "../../billing/organizationSubscriptionSource";
+import { hasStripeBindingIdentity } from "../../billing/stripeBindingPolicy";
 import { listUsersReachableFromCurrentGroup } from "../../organizations/principalReachability";
+import type {
+  AccountDeletionStripeCheckoutState,
+  AccountDeletionStripeTarget,
+} from "./types";
 
-export function isUnexpiredCheckoutAttempt(
+function isUnexpiredCheckoutAttempt(
   checkoutAttemptId: string | null,
   checkoutAttemptExpiresAt: Date | null,
   now: Date,
@@ -24,6 +35,23 @@ export function isUnexpiredCheckoutAttempt(
     (checkoutAttemptExpiresAt === null ||
       checkoutAttemptExpiresAt.getTime() > now.getTime())
   );
+}
+
+export function classifyStripeCheckoutState(
+  checkoutAttemptId: string | null,
+  checkoutAttemptExpiresAt: Date | null,
+  now: Date,
+): AccountDeletionStripeCheckoutState {
+  if (checkoutAttemptId === null) {
+    return { kind: "none" };
+  }
+  return isUnexpiredCheckoutAttempt(
+    checkoutAttemptId,
+    checkoutAttemptExpiresAt,
+    now,
+  )
+    ? { attemptId: checkoutAttemptId, kind: "pending" }
+    : { attemptId: checkoutAttemptId, kind: "expired" };
 }
 
 export async function listActiveNonDeletedRosterUserIds(
@@ -53,7 +81,10 @@ interface SharedOrganizationRow {
   readonly currentPeriodEndsAt: Date | null;
   readonly memberGroupId: string;
   readonly organizationId: string;
+  readonly provider: OrganizationBillingProvider | null;
   readonly providerCustomerId: string | null;
+  readonly providerProductId: string | null;
+  readonly stripeCustomerId: string | null;
   readonly stripePriceId: string | null;
   readonly stripeSubscriptionId: string | null;
   readonly stripeSubscriptionItemId: string | null;
@@ -69,7 +100,10 @@ const sharedOrganizationSelection = {
   currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
   memberGroupId: organizations.memberGroupId,
   organizationId: organizations.id,
+  provider: organizationBilling.provider,
   providerCustomerId: organizationBilling.providerCustomerId,
+  providerProductId: organizationBilling.providerProductId,
+  stripeCustomerId: organizationBillingStripeSeats.customerId,
   stripePriceId: organizationBillingStripeSeats.priceId,
   stripeSubscriptionId: organizationBillingStripeSeats.subscriptionId,
   stripeSubscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
@@ -82,15 +116,10 @@ async function inspectSharedOrganizationBilling(
   now: Date,
 ): Promise<{
   readonly hasActiveBilling: boolean;
-  readonly hasLiveStripeBinding: boolean;
-  readonly hasUnexpiredCheckout: boolean;
+  readonly stripeBinding: StripeBindingOwnershipState;
 }> {
   if (org.billingStatus === "purged") {
-    return {
-      hasActiveBilling: false,
-      hasLiveStripeBinding: false,
-      hasUnexpiredCheckout: false,
-    };
+    return { hasActiveBilling: false, stripeBinding: "none" };
   }
   const hasUnexpiredCheckout = isUnexpiredCheckoutAttempt(
     org.checkoutAttemptId,
@@ -124,48 +153,127 @@ async function inspectSharedOrganizationBilling(
     stripeBinding === "active" || stripeBinding === "quarantined_live";
   return {
     hasActiveBilling: canSync || hasUnexpiredCheckout || hasLiveStripeBinding,
-    hasLiveStripeBinding,
-    hasUnexpiredCheckout,
+    stripeBinding,
   };
 }
 
-function isSharedOrganizationBillingBuyer(
-  org: SharedOrganizationRow,
-  billing: {
-    readonly hasActiveBilling: boolean;
-    readonly hasLiveStripeBinding: boolean;
-    readonly hasUnexpiredCheckout: boolean;
-  },
-  userId: string,
-): boolean {
-  if (!billing.hasActiveBilling) {
-    return false;
+function buildBuyerSharedStripeTarget(input: {
+  readonly canCancelDirectly: boolean;
+  readonly isCheckoutBuyer: boolean;
+  readonly now: Date;
+  readonly org: SharedOrganizationRow;
+  readonly ownsSubscription: boolean;
+}): AccountDeletionStripeTarget | null {
+  const { isCheckoutBuyer, now, org, ownsSubscription } = input;
+  const checkout: AccountDeletionStripeCheckoutState = isCheckoutBuyer
+    ? classifyStripeCheckoutState(
+        org.checkoutAttemptId,
+        org.checkoutAttemptExpiresAt,
+        now,
+      )
+    : { kind: "none" };
+  const stripeCustomerId = ownsSubscription ? org.stripeCustomerId : null;
+  const stripeSubscriptionId = ownsSubscription
+    ? org.stripeSubscriptionId
+    : null;
+  const hasStripeSeatBinding =
+    ownsSubscription &&
+    (hasStripeBindingIdentity({
+      subscriptionId: org.stripeSubscriptionId,
+      subscriptionItemId: org.stripeSubscriptionItemId,
+    }) ||
+      stripeCustomerId !== null);
+  if (
+    !input.canCancelDirectly &&
+    !hasStripeSeatBinding &&
+    checkout.kind === "none"
+  ) {
+    return null;
   }
-  if (org.providerCustomerId === userId) {
-    return true;
+  return {
+    hasStripeSeatBinding,
+    isPersonal: false,
+    organizationId: org.organizationId,
+    ownsSubscription,
+    snapshot: {
+      canCancelDirectly: input.canCancelDirectly,
+      checkout,
+      stripeCustomerId,
+      stripeSubscriptionId,
+    },
+  };
+}
+
+function inspectBuyerSharedBilling(input: {
+  readonly now: Date;
+  readonly org: SharedOrganizationRow;
+  readonly stripe?: StripeApiDeps | undefined;
+  readonly stripeBinding: StripeBindingOwnershipState;
+  readonly userId: string;
+}): {
+  readonly hasActiveNativeSubscription: boolean;
+  readonly stripeTarget: AccountDeletionStripeTarget | null;
+} {
+  const { now, org, stripe, stripeBinding, userId } = input;
+  if (org.billingStatus === null || org.billingStatus === "purged") {
+    return { hasActiveNativeSubscription: false, stripeTarget: null };
   }
-  return (
-    org.checkoutAttemptUserId === userId &&
-    (billing.hasUnexpiredCheckout || billing.hasLiveStripeBinding)
-  );
+  const isProviderBuyer = org.providerCustomerId === userId;
+  const isCheckoutBuyer = org.checkoutAttemptUserId === userId;
+  if (!isProviderBuyer && !isCheckoutBuyer) {
+    return { hasActiveNativeSubscription: false, stripeTarget: null };
+  }
+  const ownership = resolveOrganizationSubscriptionOwnership({
+    provider: org.provider,
+    providerCustomerId: org.providerCustomerId,
+    providerProductId: org.providerProductId,
+    status: org.billingStatus,
+    ...(stripe ? { stripe } : {}),
+    stripeBinding,
+  });
+  const ownsSubscription =
+    isProviderBuyer || (org.providerCustomerId === null && isCheckoutBuyer);
+  const hasActiveNativeSubscription =
+    isProviderBuyer &&
+    ownership.subscriptionSource === "native" &&
+    (org.billingStatus === "active" || org.billingStatus === "trialing") &&
+    org.currentPeriodEndsAt !== null &&
+    org.currentPeriodEndsAt > now;
+
+  return {
+    hasActiveNativeSubscription,
+    stripeTarget: buildBuyerSharedStripeTarget({
+      canCancelDirectly: ownsSubscription && ownership.canCancelDirectly,
+      isCheckoutBuyer,
+      now,
+      org,
+      ownsSubscription,
+    }),
+  };
 }
 
 async function classifySharedOrganization(
   executor: DatabaseSession,
-  org: SharedOrganizationRow,
-  userId: string,
-  now: Date,
+  input: {
+    readonly now: Date;
+    readonly org: SharedOrganizationRow;
+    readonly stripe?: StripeApiDeps | undefined;
+    readonly userId: string;
+  },
 ): Promise<
   | {
       readonly kind: "blocking";
       readonly organization: AccountDeletionBlockingOrganizationResponse;
     }
   | {
+      readonly hasActiveNativeSubscription: boolean;
       readonly kind: "leaving";
       readonly organizationId: string;
       readonly schedulePurge: boolean;
+      readonly stripeTarget: AccountDeletionStripeTarget | null;
     }
 > {
+  const { now, org, stripe, userId } = input;
   const isPurged = org.billingStatus === "purged";
   const activeRosterUserIds = await listActiveNonDeletedRosterUserIds(
     executor,
@@ -197,13 +305,13 @@ async function classifySharedOrganization(
     ...memberGroupUserIds,
   ].some((memberId) => memberId !== userId);
   const billing = await inspectSharedOrganizationBilling(executor, org, now);
-  const isSoleAdminBlocker =
+
+  if (
+    !isPurged &&
     callerIsAdmin &&
     !hasOtherActiveAdmin &&
-    (otherActiveMemberCount > 0 || billing.hasActiveBilling);
-  const isBuyerBlocker = isSharedOrganizationBillingBuyer(org, billing, userId);
-
-  if (!isPurged && (isSoleAdminBlocker || isBuyerBlocker)) {
+    (otherActiveMemberCount > 0 || billing.hasActiveBilling)
+  ) {
     return {
       kind: "blocking",
       organization: {
@@ -213,11 +321,20 @@ async function classifySharedOrganization(
       },
     };
   }
+  const buyerBilling = inspectBuyerSharedBilling({
+    now,
+    org,
+    stripe,
+    stripeBinding: billing.stripeBinding,
+    userId,
+  });
   return {
+    hasActiveNativeSubscription: buyerBilling.hasActiveNativeSubscription,
     kind: "leaving",
     organizationId: org.organizationId,
     schedulePurge:
       !isPurged && !billing.hasActiveBilling && !hasOtherReachableUser,
+    stripeTarget: buyerBilling.stripeTarget,
   };
 }
 
@@ -288,10 +405,13 @@ export async function inspectSharedOrganizations(
   input: {
     readonly defaultOrganizationId: string;
     readonly now: Date;
+    readonly stripe?: StripeApiDeps | undefined;
     readonly userId: string;
   },
 ): Promise<{
   readonly blockingSharedOrganizations: AccountDeletionBlockingOrganizationResponse[];
+  readonly buyerSharedStripeTargets: AccountDeletionStripeTarget[];
+  readonly hasActiveBuyerNativeSubscription: boolean;
   readonly leavingSharedOrganizationIds: string[];
   readonly purgingSharedOrganizationIds: string[];
 }> {
@@ -300,26 +420,34 @@ export async function inspectSharedOrganizations(
 
   const blockingSharedOrganizations: AccountDeletionBlockingOrganizationResponse[] =
     [];
+  const buyerSharedStripeTargets: AccountDeletionStripeTarget[] = [];
   const leavingSharedOrganizationIds: string[] = [];
   const purgingSharedOrganizationIds: string[] = [];
+  let hasActiveBuyerNativeSubscription = false;
   const inspectedIds = new Set<string>();
+
   for (const org of activeSharedOrgs) {
     inspectedIds.add(org.organizationId);
-    const result = await classifySharedOrganization(
-      executor,
+    const result = await classifySharedOrganization(executor, {
+      now: input.now,
       org,
-      input.userId,
-      input.now,
-    );
+      stripe: input.stripe,
+      userId: input.userId,
+    });
     if (result.kind === "blocking") {
       blockingSharedOrganizations.push(result.organization);
-    } else {
-      leavingSharedOrganizationIds.push(result.organizationId);
-      if (result.schedulePurge) {
-        purgingSharedOrganizationIds.push(result.organizationId);
-      }
+      continue;
+    }
+    leavingSharedOrganizationIds.push(result.organizationId);
+    if (result.schedulePurge) {
+      purgingSharedOrganizationIds.push(result.organizationId);
+    }
+    hasActiveBuyerNativeSubscription ||= result.hasActiveNativeSubscription;
+    if (result.stripeTarget) {
+      buyerSharedStripeTargets.push(result.stripeTarget);
     }
   }
+
   for (const org of buyerSharedOrgs) {
     if (inspectedIds.has(org.organizationId)) {
       continue;
@@ -329,26 +457,27 @@ export async function inspectSharedOrganizations(
       org,
       input.now,
     );
-    if (
-      org.billingStatus !== "purged" &&
-      isSharedOrganizationBillingBuyer(org, billing, input.userId)
-    ) {
-      const activeRosterUserIds = await listActiveNonDeletedRosterUserIds(
-        executor,
-        org.organizationId,
-      );
-      blockingSharedOrganizations.push({
-        hasActiveBilling: billing.hasActiveBilling,
-        memberCount: activeRosterUserIds.length,
-        organizationId: org.organizationId,
-      });
+    const buyerBilling = inspectBuyerSharedBilling({
+      now: input.now,
+      org,
+      stripe: input.stripe,
+      stripeBinding: billing.stripeBinding,
+      userId: input.userId,
+    });
+    hasActiveBuyerNativeSubscription ||=
+      buyerBilling.hasActiveNativeSubscription;
+    if (buyerBilling.stripeTarget) {
+      buyerSharedStripeTargets.push(buyerBilling.stripeTarget);
     }
   }
-  blockingSharedOrganizations.sort((left, right) =>
+
+  buyerSharedStripeTargets.sort((left, right) =>
     compareCanonicalStrings(left.organizationId, right.organizationId),
   );
   return {
     blockingSharedOrganizations,
+    buyerSharedStripeTargets,
+    hasActiveBuyerNativeSubscription,
     leavingSharedOrganizationIds,
     purgingSharedOrganizationIds,
   };

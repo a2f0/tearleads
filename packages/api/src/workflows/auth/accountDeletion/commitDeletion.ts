@@ -9,7 +9,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
 import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModelChanges";
 import { holdsRootSql } from "../../root/operatorOrganization";
@@ -26,7 +26,7 @@ import {
   type AccountDeletionCommitResult,
   AccountDeletionError,
   type AccountDeletionPreflightState,
-  type AccountDeletionStripeSnapshot,
+  type AccountDeletionStripeTarget,
 } from "./types";
 
 const MAX_ORGANIZATION_HEAD_LOCK_ATTEMPTS = 5;
@@ -40,29 +40,56 @@ class AccountDeletionOrganizationHeadsChangedError extends Error {
   }
 }
 
-function assertStripeSnapshotMatchesBeforeCommit(input: {
-  readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
-  readonly preflight: AccountDeletionPreflightState;
-  readonly stripeCheckedBeforeCommit: boolean;
-}): void {
-  const actual = input.preflight.stripeSnapshot;
-  const expected = input.expectedStripeSnapshot;
+function stripeTargetsEqual(
+  expected: AccountDeletionStripeTarget,
+  actual: AccountDeletionStripeTarget,
+): boolean {
   const expectedAttemptId =
-    expected.checkout.kind === "none" ? null : expected.checkout.attemptId;
+    expected.snapshot.checkout.kind === "none"
+      ? null
+      : expected.snapshot.checkout.attemptId;
   const actualAttemptId =
-    actual.checkout.kind === "none" ? null : actual.checkout.attemptId;
-  const changed =
-    expected.canCancelDirectly !== actual.canCancelDirectly ||
-    expected.checkout.kind !== actual.checkout.kind ||
-    expectedAttemptId !== actualAttemptId ||
-    expected.stripeCustomerId !== actual.stripeCustomerId ||
-    expected.stripeSubscriptionId !== actual.stripeSubscriptionId;
-  const uncheckedStripePresent =
-    !input.stripeCheckedBeforeCommit &&
-    (input.preflight.status.personalBilling.canCancelDirectly ||
-      actual.checkout.kind === "pending" ||
-      input.preflight.hasStripeSeatBinding);
-  if (changed || uncheckedStripePresent) {
+    actual.snapshot.checkout.kind === "none"
+      ? null
+      : actual.snapshot.checkout.attemptId;
+  return (
+    expected.organizationId === actual.organizationId &&
+    expected.isPersonal === actual.isPersonal &&
+    expected.ownsSubscription === actual.ownsSubscription &&
+    expected.snapshot.canCancelDirectly === actual.snapshot.canCancelDirectly &&
+    expected.snapshot.checkout.kind === actual.snapshot.checkout.kind &&
+    expectedAttemptId === actualAttemptId &&
+    expected.snapshot.stripeCustomerId === actual.snapshot.stripeCustomerId &&
+    expected.snapshot.stripeSubscriptionId ===
+      actual.snapshot.stripeSubscriptionId
+  );
+}
+
+function assertStripeTargetsMatchBeforeCommit(input: {
+  readonly checkedStripeOrganizationIds: ReadonlySet<string>;
+  readonly expectedStripeTargets: readonly AccountDeletionStripeTarget[];
+  readonly preflight: AccountDeletionPreflightState;
+}): void {
+  const actual = input.preflight.stripeTargets;
+  const expected = input.expectedStripeTargets;
+  const lengthChanged = expected.length !== actual.length;
+  const targetChanged =
+    lengthChanged ||
+    expected.some((item, index) => {
+      const current = actual[index];
+      return !current || !stripeTargetsEqual(item, current);
+    });
+  const uncheckedStripePresent = actual.some((target) => {
+    const requiresCheck =
+      target.snapshot.canCancelDirectly ||
+      target.snapshot.checkout.kind === "pending" ||
+      target.hasStripeSeatBinding;
+    return (
+      requiresCheck &&
+      !input.checkedStripeOrganizationIds.has(target.organizationId)
+    );
+  });
+  if (targetChanged || uncheckedStripePresent) {
     throw new AccountDeletionError(
       "Stripe billing state changed during account deletion; retry to cancel before deleting",
       502,
@@ -173,10 +200,50 @@ async function lockAccountDeletionOrganizationHeads(
   return { attemptedOrganizationIds, lockedHeadOrganizationIds };
 }
 
+async function lockOrganizationBillingRowsInOrder(
+  tx: DatabaseTransaction,
+  input: {
+    readonly attemptedOrganizationIds: ReadonlySet<string>;
+    readonly defaultOrganizationId: string;
+    readonly expectedStripeTargets: readonly AccountDeletionStripeTarget[];
+    readonly userId: string;
+  },
+): Promise<void> {
+  const buyerBillingRows = await tx
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .where(
+      or(
+        eq(organizationBilling.organizationId, input.defaultOrganizationId),
+        eq(organizationBilling.providerCustomerId, input.userId),
+        eq(organizationBilling.checkoutAttemptUserId, input.userId),
+      ),
+    );
+  const billingOrgIds = Array.from(
+    new Set([
+      input.defaultOrganizationId,
+      ...input.attemptedOrganizationIds,
+      ...input.expectedStripeTargets.map((target) => target.organizationId),
+      ...buyerBillingRows.map((row) => row.organizationId),
+    ]),
+  ).sort(compareCanonicalStrings);
+  // Lock every affected organization_billing row in canonical UUID order to
+  // serialize with concurrent checkout reservations, webhooks, and seat syncs.
+  for (const organizationId of billingOrgIds) {
+    await tx
+      .select({ organizationId: organizationBilling.organizationId })
+      .from(organizationBilling)
+      .where(eq(organizationBilling.organizationId, organizationId))
+      .limit(1)
+      .for("update");
+  }
+}
+
 async function lockUserDeletionDependencies(
   tx: DatabaseTransaction,
   input: {
     readonly defaultOrganizationId: string;
+    readonly expectedStripeTargets: readonly AccountDeletionStripeTarget[];
     readonly extraOrganizationIds: readonly string[];
     readonly userId: string;
   },
@@ -204,14 +271,12 @@ async function lockUserDeletionDependencies(
       ...missingAfterChain,
     ]);
   }
-  // Lock the personal org billing row to serialize with concurrent Stripe
-  // checkout reservations and webhook seat bindings before verifying snapshot.
-  await tx
-    .select({ organizationId: organizationBilling.organizationId })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, input.defaultOrganizationId))
-    .limit(1)
-    .for("update");
+  await lockOrganizationBillingRowsInOrder(tx, {
+    attemptedOrganizationIds: heads.attemptedOrganizationIds,
+    defaultOrganizationId: input.defaultOrganizationId,
+    expectedStripeTargets: input.expectedStripeTargets,
+    userId: input.userId,
+  });
   return heads;
 }
 
@@ -241,34 +306,46 @@ async function loadLockedUserForDeletion(
   return user;
 }
 
+async function readAlreadyDeletedResult(
+  tx: DatabaseTransaction,
+  defaultOrganizationId: string,
+  deletedAt: Date,
+): Promise<AccountDeletionCommitResult> {
+  const [billing] = await tx
+    .select({ status: organizationBilling.status })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, defaultOrganizationId))
+    .limit(1);
+  return {
+    alreadyDeleted: true,
+    alreadyPurged: billing?.status === "purged",
+    deletedAt,
+    disabledSharedOrganizationIds: [],
+    personalOrganizationId: defaultOrganizationId,
+    purgingSharedOrganizationIds: [],
+  };
+}
+
 async function commitAccountDeletionInTransaction(
   tx: DatabaseTransaction,
   input: {
     readonly acknowledgeActiveNativeSubscription: boolean;
-    readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
+    readonly checkedStripeOrganizationIds: ReadonlySet<string>;
+    readonly expectedStripeTargets: readonly AccountDeletionStripeTarget[];
     readonly extraOrganizationIds: readonly string[];
     readonly now: Date;
     readonly sourceIpAddress: string | null;
     readonly stripe?: StripeApiDeps | undefined;
-    readonly stripeCheckedBeforeCommit: boolean;
     readonly userId: string;
   },
 ): Promise<AccountDeletionCommitResult> {
   const user = await loadLockedUserForDeletion(tx, input.userId);
   if (user.deletedAt !== null) {
-    const [billing] = await tx
-      .select({ status: organizationBilling.status })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.organizationId, user.defaultOrganizationId))
-      .limit(1);
-    return {
-      alreadyDeleted: true,
-      alreadyPurged: billing?.status === "purged",
-      deletedAt: user.deletedAt,
-      disabledSharedOrganizationIds: [],
-      personalOrganizationId: user.defaultOrganizationId,
-      purgingSharedOrganizationIds: [],
-    };
+    return readAlreadyDeletedResult(
+      tx,
+      user.defaultOrganizationId,
+      user.deletedAt,
+    );
   }
   if (user.isRoot) {
     throw new AccountDeletionError(
@@ -281,6 +358,7 @@ async function commitAccountDeletionInTransaction(
   const { attemptedOrganizationIds, lockedHeadOrganizationIds } =
     await lockUserDeletionDependencies(tx, {
       defaultOrganizationId: user.defaultOrganizationId,
+      expectedStripeTargets: input.expectedStripeTargets,
       extraOrganizationIds: input.extraOrganizationIds,
       userId: input.userId,
     });
@@ -306,15 +384,18 @@ async function commitAccountDeletionInTransaction(
     preflight,
     input.acknowledgeActiveNativeSubscription,
   );
-  assertStripeSnapshotMatchesBeforeCommit({
-    expectedStripeSnapshot: input.expectedStripeSnapshot,
+  assertStripeTargetsMatchBeforeCommit({
+    checkedStripeOrganizationIds: input.checkedStripeOrganizationIds,
+    expectedStripeTargets: input.expectedStripeTargets,
     preflight,
-    stripeCheckedBeforeCommit: input.stripeCheckedBeforeCommit,
   });
 
   // Tombstone `users.deletedAt` first so shared-org seat reconciliation sees
   // the user as deleted and immediately promotes waiting members.
   await scrubUserRecordsAndSchedulePurge({
+    buyerSharedOrganizationIds: preflight.stripeTargets
+      .filter((target) => !target.isPersonal)
+      .map((target) => target.organizationId),
     defaultOrganizationId: user.defaultOrganizationId,
     now: input.now,
     purgingSharedOrganizationIds: preflight.purgingSharedOrganizationIds,
@@ -355,11 +436,11 @@ export async function commitAccountDeletionWorkflow(
   db: ApiDatabase,
   input: {
     readonly acknowledgeActiveNativeSubscription: boolean;
-    readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
+    readonly checkedStripeOrganizationIds: ReadonlySet<string>;
+    readonly expectedStripeTargets: readonly AccountDeletionStripeTarget[];
     readonly now: Date;
     readonly sourceIpAddress: string | null;
     readonly stripe?: StripeApiDeps | undefined;
-    readonly stripeCheckedBeforeCommit: boolean;
     readonly userId: string;
   },
 ): Promise<AccountDeletionCommitResult> {

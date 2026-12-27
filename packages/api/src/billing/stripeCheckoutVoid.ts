@@ -46,7 +46,7 @@ const MAX_PAGES = 100;
  * A Session completed this recently may still be settling its payment, so it
  * holds a replacement off: the hosted attempt's lifetime.
  */
-const SETTLING_SESSION_MS = 50 * 60 * 1_000;
+export const SETTLING_SESSION_MS = 50 * 60 * 1_000;
 
 const pageSchema = z.looseObject({
   data: z.array(z.unknown()),

@@ -17,6 +17,7 @@ import { LIVE_SUBSCRIPTION_STATUSES } from "./stripeApi";
 import {
   expireCheckoutSession,
   listCustomerStripeObjects,
+  SETTLING_SESSION_MS,
   voidUnpaidInvoice,
 } from "./stripeCheckoutVoid";
 import {
@@ -27,7 +28,6 @@ import {
 } from "./stripeHttp";
 import { cancelSubscriptionAtPeriodEnd } from "./stripeSubscriptionManagement";
 
-const SETTLING_SESSION_MS = 50 * 60 * 1_000;
 const TERMINAL_SUBSCRIPTION_STATUSES = new Set([
   "canceled",
   "incomplete_expired",

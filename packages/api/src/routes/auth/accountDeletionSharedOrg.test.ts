@@ -25,7 +25,6 @@ import {
   seedPendingStripeCheckoutAttempt,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
 import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
@@ -334,81 +333,4 @@ test("immediately purges a sole-member unbilled shared organization on account d
     .from(organizationBilling)
     .where(eq(organizationBilling.organizationId, soleUnbilledOrgId));
   expect(sharedBilling?.status).toBe("purged");
-});
-
-test("blocks the billing buyer of a shared org even with a co-admin while letting the non-buyer co-admin leave cleanly", async () => {
-  const buyerAdmin = createTestUser();
-  await registerAndAuthenticateWithOrganization(buyerAdmin);
-  const coAdmin = createTestUser();
-  await registerAndAuthenticateWithOrganization(coAdmin);
-
-  // 1. Shared org with two admins and active billing owned by `buyerAdmin`.
-  const paidOrgId = await createSharedOrganizationForAccountDeletion(
-    buyerAdmin,
-    { activateBilling: true },
-  );
-  await addUserToAdminGroup({
-    actor: buyerAdmin,
-    member: coAdmin,
-    organizationId: paidOrgId,
-  });
-  await db
-    .update(organizationBilling)
-    .set({
-      provider: "revenuecat",
-      providerCustomerId: buyerAdmin.userId,
-      providerProductId: "price_team_5",
-      providerSubscriptionId: `sub_shared_buyer_${crypto.randomUUID()}`,
-    })
-    .where(eq(organizationBilling.organizationId, paidOrgId));
-
-  // 2. Shared org with two admins and an unexpired Stripe checkout initiated by
-  // `buyerAdmin` (before webhook settlement writes `providerCustomerId`).
-  const checkoutOrgId = await createSharedOrganizationForAccountDeletion(
-    buyerAdmin,
-    { activateBilling: true },
-  );
-  await addUserToAdminGroup({
-    actor: buyerAdmin,
-    member: coAdmin,
-    organizationId: checkoutOrgId,
-  });
-  await seedPendingStripeCheckoutAttempt({
-    attemptId: "att_shared_buyer_checkout",
-    organizationId: checkoutOrgId,
-    userId: buyerAdmin.userId,
-  });
-  await db
-    .update(organizationBilling)
-    .set({ status: "local", trialEndsAt: null })
-    .where(eq(organizationBilling.organizationId, checkoutOrgId));
-
-  const expectedBlockedIds = [paidOrgId, checkoutOrgId].sort();
-  const buyerStatus = await fetchDeletionStatus(buyerAdmin.token);
-  expect(buyerStatus.canDelete).toBe(false);
-  expect(
-    buyerStatus.blockingSharedOrganizations.map((org) => org.organizationId),
-  ).toEqual(expectedBlockedIds);
-
-  const buyerDeleteRes = await submitDeleteAccount(buyerAdmin.token, {});
-  expect(buyerDeleteRes.status).toBe(409);
-  expect(await buyerDeleteRes.json()).toMatchObject({
-    code: ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization,
-    organizationIds: expectedBlockedIds,
-  });
-  expect(await readUserDeletedAt(buyerAdmin.userId)).toBeNull();
-
-  // The non-buyer co-admin can still delete their account and leave both orgs.
-  const coAdminStatus = await fetchDeletionStatus(coAdmin.token);
-  expect(coAdminStatus.canDelete).toBe(true);
-  expect(coAdminStatus.blockingSharedOrganizations).toEqual([]);
-  expect(coAdminStatus.leavingSharedOrganizationIds).toEqual(
-    expectedBlockedIds,
-  );
-
-  const coAdminDeleteRes = await submitDeleteAccount(coAdmin.token, {});
-  expect(coAdminDeleteRes.status).toBe(200);
-  const coAdminBody = (await coAdminDeleteRes.json()) as DeleteAccountResponse;
-  expect(coAdminBody.disabledSharedOrganizationIds).toEqual(expectedBlockedIds);
-  expect(await readUserDeletedAt(coAdmin.userId)).not.toBeNull();
 });

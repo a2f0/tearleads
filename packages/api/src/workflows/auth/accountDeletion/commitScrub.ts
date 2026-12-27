@@ -192,7 +192,35 @@ async function scheduleOrganizationImmediatePurge(input: {
     );
 }
 
+async function clearBuyerSharedCheckoutAttempt(input: {
+  readonly now: Date;
+  readonly organizationId: string;
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<void> {
+  // Only clear a checkout attempt initiated by the deleting buyer; never touch
+  // another admin's active attempt or disable the surviving shared org.
+  await input.tx
+    .update(organizationBilling)
+    .set({
+      checkoutAttemptExpiresAt: null,
+      checkoutAttemptId: null,
+      checkoutAttemptMode: null,
+      checkoutAttemptSeatQuantity: null,
+      checkoutAttemptStartedAt: null,
+      checkoutAttemptUserId: null,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(organizationBilling.organizationId, input.organizationId),
+        eq(organizationBilling.checkoutAttemptUserId, input.userId),
+      ),
+    );
+}
+
 export async function scrubUserRecordsAndSchedulePurge(input: {
+  readonly buyerSharedOrganizationIds: readonly string[];
   readonly defaultOrganizationId: string;
   readonly now: Date;
   readonly purgingSharedOrganizationIds: readonly string[];
@@ -252,10 +280,21 @@ export async function scrubUserRecordsAndSchedulePurge(input: {
     targetUserId: userId,
   });
 
-  for (const organizationId of [
+  const purgingSet = new Set([
     defaultOrganizationId,
     ...input.purgingSharedOrganizationIds,
-  ]) {
+  ]);
+  for (const organizationId of purgingSet) {
     await scheduleOrganizationImmediatePurge({ now, organizationId, tx });
+  }
+  for (const organizationId of input.buyerSharedOrganizationIds) {
+    if (!purgingSet.has(organizationId)) {
+      await clearBuyerSharedCheckoutAttempt({
+        now,
+        organizationId,
+        tx,
+        userId,
+      });
+    }
   }
 }
