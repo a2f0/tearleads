@@ -312,7 +312,7 @@ describe("calendarIcs", () => {
     expect(buildCalendarIcsFilename("   ***   ")).toBe("calendar.ics");
   });
 
-  test("preserves literal date for all-day EXDATE/RECURRENCE-ID with Z suffix and warns on yearly Feb 29 and clamped COUNT/INTERVAL", () => {
+  test("preserves literal date for all-day EXDATE/RECURRENCE-ID with Z or TZID and warns on yearly Feb 29 and clamped COUNT/INTERVAL", () => {
     const ics = `BEGIN:VCALENDAR
 VERSION:2.0
 X-WR-TIMEZONE:America/New_York
@@ -321,13 +321,20 @@ UID:allday-z@example.com
 DTSTART;VALUE=DATE:20260701
 RRULE:FREQ=DAILY;COUNT=10
 EXDATE:20260704T000000Z
+EXDATE;TZID=Europe/Berlin:20260705T000000
 SUMMARY:All Day Series
 END:VEVENT
 BEGIN:VEVENT
 UID:allday-z@example.com
 RECURRENCE-ID:20260706T000000Z
 DTSTART;VALUE=DATE:20260707
-SUMMARY:All Day Moved
+SUMMARY:All Day Moved Z
+END:VEVENT
+BEGIN:VEVENT
+UID:allday-z@example.com
+RECURRENCE-ID;TZID=Europe/Berlin:20260708T000000
+DTSTART;VALUE=DATE:20260709
+SUMMARY:All Day Moved Berlin
 END:VEVENT
 BEGIN:VEVENT
 DTSTART;VALUE=DATE:20240229
@@ -338,7 +345,7 @@ END:VCALENDAR`.replace(/\n/gu, "\r\n");
 
     const parsed = parseIcsCalendar(ics);
     expect(parsed.events[0]).toMatchObject({
-      exdates: ["2026-07-04", "2026-07-06"],
+      exdates: ["2026-07-04", "2026-07-05", "2026-07-06", "2026-07-08"],
     });
     expect(parsed.warnings.some((w) => w.includes("Feb 29"))).toBe(true);
     expect(parsed.warnings.some((w) => w.includes("INTERVAL=1200"))).toBe(true);

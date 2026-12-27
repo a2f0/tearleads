@@ -1,23 +1,12 @@
 import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
-import type {
-  CalendarEventDraft,
-  CalendarEventRecord,
-} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import type { CalendarEventRecord } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import { buildSingleOccurrenceDraft } from "@tearleads/app-domain/document-types/calendar/calendarEventOverrides";
 import {
   type CalendarItemRow,
   type CalendarSourceRow,
   isValidIsoCalendarDate,
 } from "@tearleads/client-sdk";
-import {
-  type Dispatch,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type Dispatch, useId, useMemo, useRef, useState } from "react";
 import { ArrowSquareOutIcon } from "../../../components/icons/themedIcons";
 import {
   MiniAppActions,
@@ -40,76 +29,7 @@ import {
   CalendarRecurringScopePicker,
   type RecurringEditScope,
 } from "./CalendarRecurringScopeParts";
-
-function useEditEventMutationHandlers(params: {
-  readonly calendar: ReturnType<typeof useCalendarDocument>;
-  readonly dispatchModal: Dispatch<CalendarModalEvent>;
-  readonly event: CalendarEventRecord;
-  readonly isRecurringOverrideMode: boolean;
-  readonly nextModalOpId: () => number;
-  readonly occurrenceDate: string;
-}) {
-  const {
-    calendar,
-    dispatchModal,
-    event,
-    isRecurringOverrideMode,
-    nextModalOpId,
-    occurrenceDate,
-  } = params;
-  const pendingOverrideRowIdRef = useRef<string | null>(null);
-  const removeEventRef = useRef(calendar.removeEvent);
-  removeEventRef.current = calendar.removeEvent;
-
-  const cleanupPendingOverride = useCallback(() => {
-    const danglingId = pendingOverrideRowIdRef.current;
-    if (danglingId !== null) {
-      pendingOverrideRowIdRef.current = null;
-      void removeEventRef.current(danglingId);
-    }
-  }, []);
-
-  useEffect(() => cleanupPendingOverride, [cleanupPendingOverride]);
-
-  const handleSubmit = async (
-    draft: CalendarEventDraft,
-    baseline: CalendarEventDraft,
-  ) => {
-    const opId = nextModalOpId();
-    dispatchModal({ opId, type: "begin-save" });
-    if (isRecurringOverrideMode) {
-      const result = await calendar.overrideEventOccurrence({
-        existingOverrideRowId: pendingOverrideRowIdRef.current,
-        occurrenceDate,
-        overrideDraft: draft,
-        seriesId: event.id,
-      });
-      pendingOverrideRowIdRef.current = result.ok ? null : result.overrideRowId;
-      dispatchModal({
-        opId,
-        type: result.ok ? "save-succeeded" : "save-failed",
-      });
-      return result.ok;
-    }
-    const saved = await calendar.updateEvent(event.id, baseline, draft);
-    dispatchModal({ opId, type: saved ? "save-succeeded" : "save-failed" });
-    return saved;
-  };
-
-  const runDelete = async (action: () => Promise<boolean>) => {
-    cleanupPendingOverride();
-    const opId = nextModalOpId();
-    dispatchModal({ opId, type: "begin-delete" });
-    const removed = await action();
-    dispatchModal({
-      opId,
-      type: removed ? "delete-succeeded" : "delete-failed",
-    });
-    return removed;
-  };
-
-  return { cleanupPendingOverride, handleSubmit, runDelete };
-}
+import { useEditEventMutationHandlers } from "./useEditEventMutationHandlers";
 
 function EditEventDeleteConfirm(params: {
   readonly canScopeOccurrence: boolean;
@@ -141,7 +61,34 @@ function EditEventDeleteConfirm(params: {
   );
 }
 
-function LoadedEditEventForm(params: {
+function EditEventScopeBanner(params: {
+  readonly canScopeOccurrence: boolean;
+  readonly cleanupError: string | null;
+  readonly disabled: boolean;
+  readonly effectiveScope: RecurringEditScope;
+  readonly occurrenceDate: string;
+  readonly onChangeScope: (nextScope: RecurringEditScope) => void;
+}) {
+  return (
+    <>
+      {params.canScopeOccurrence ? (
+        <CalendarRecurringScopePicker
+          disabled={params.disabled}
+          occurrenceDate={params.occurrenceDate}
+          onChange={params.onChangeScope}
+          scope={params.effectiveScope}
+        />
+      ) : null}
+      {params.cleanupError ? (
+        <p className="calendar-event-form-error" role="alert">
+          {params.cleanupError}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+interface LoadedEditEventFormProps {
   readonly calendar: ReturnType<typeof useCalendarDocument>;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly event: CalendarEventRecord;
@@ -150,32 +97,38 @@ function LoadedEditEventForm(params: {
   readonly onScopeChange: (scope: RecurringEditScope) => void;
   readonly phase: CalendarEditEventPhase;
   readonly scope: RecurringEditScope;
-}) {
-  const {
-    calendar,
-    dispatchModal,
-    event,
-    nextModalOpId,
-    occurrenceDate,
-    onScopeChange,
-    phase,
-    scope,
-  } = params;
+}
+
+function LoadedEditEventForm({
+  calendar,
+  dispatchModal,
+  event,
+  nextModalOpId,
+  occurrenceDate,
+  onScopeChange,
+  phase,
+  scope,
+}: LoadedEditEventFormProps) {
   const canScopeOccurrence =
     event.repeat !== "" && isValidIsoCalendarDate(occurrenceDate);
   const effectiveScope: RecurringEditScope = canScopeOccurrence
     ? scope
     : "series";
   const isRecurringOverrideMode = effectiveScope === "occurrence";
-  const { cleanupPendingOverride, handleSubmit, runDelete } =
-    useEditEventMutationHandlers({
-      calendar,
-      dispatchModal,
-      event,
-      isRecurringOverrideMode,
-      nextModalOpId,
-      occurrenceDate,
-    });
+  const {
+    cleanupError,
+    discardDanglingOverride,
+    handleSubmit,
+    isCleaning,
+    runDelete,
+  } = useEditEventMutationHandlers({
+    calendar,
+    dispatchModal,
+    event,
+    isRecurringOverrideMode,
+    nextModalOpId,
+    occurrenceDate,
+  });
 
   const initialDraft = useMemo(
     () =>
@@ -186,29 +139,33 @@ function LoadedEditEventForm(params: {
   );
   const showDeleteDialog =
     phase.status === "confirming-delete" || phase.status === "deleting";
-  const formDisabled = !calendar.canWrite || phase.status !== "form";
+  const formDisabled =
+    !calendar.canWrite || phase.status !== "form" || isCleaning;
 
   return (
     <>
-      {canScopeOccurrence ? (
-        <CalendarRecurringScopePicker
-          disabled={formDisabled}
-          occurrenceDate={occurrenceDate}
-          onChange={(nextScope) => {
-            if (nextScope !== effectiveScope) cleanupPendingOverride();
-            onScopeChange(nextScope);
-          }}
-          scope={effectiveScope}
-        />
-      ) : null}
+      <EditEventScopeBanner
+        canScopeOccurrence={canScopeOccurrence}
+        cleanupError={cleanupError}
+        disabled={formDisabled}
+        effectiveScope={effectiveScope}
+        occurrenceDate={occurrenceDate}
+        onChangeScope={(nextScope) => {
+          if (nextScope === effectiveScope) return;
+          void discardDanglingOverride().then((cleaned) => {
+            if (cleaned) onScopeChange(nextScope);
+          });
+        }}
+      />
       <CalendarEventForm
         key={`${event.id}:${effectiveScope}:${occurrenceDate}`}
         disabled={formDisabled}
         hideRepeatFields={isRecurringOverrideMode}
         initialDraft={initialDraft}
         onCancel={() => {
-          cleanupPendingOverride();
-          dispatchModal({ type: "close" });
+          void discardDanglingOverride().then((cleaned) => {
+            if (cleaned) dispatchModal({ type: "close" });
+          });
         }}
         onDelete={
           calendar.canWrite

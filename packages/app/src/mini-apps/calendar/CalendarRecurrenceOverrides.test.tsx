@@ -21,6 +21,26 @@ import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWri
 
 afterEach(resetCalendarPaneEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+async function waitForStandupCount(
+  cal: ReturnType<typeof within>,
+  expected: number,
+  extraTitle?: RegExp,
+): Promise<HTMLElement[]> {
+  let buttons: HTMLElement[] = [];
+  await waitFor(
+    () => {
+      if (extraTitle) {
+        expect(cal.getByRole("button", { name: extraTitle })).toBeTruthy();
+      }
+      buttons = cal.getAllByRole("button", { name: /Daily Standup/iu });
+      expect(buttons).toHaveLength(expected);
+    },
+    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+  );
+  await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
+  return buttons;
+}
+
 test(
   "Calendar mini-app edits a single recurring occurrence, deletes another occurrence, and restores an excluded occurrence from the series",
   async () => {
@@ -36,8 +56,6 @@ test(
 
     await createCalendarFromMiniApp(view, calendarWindow, "Work");
 
-    // Switch to Agenda view so consecutive daily occurrences are always visible
-    // regardless of month/week boundaries.
     fireEvent.click(cal.getByRole("button", { name: "Agenda" }));
 
     // 1) Create a daily recurring event starting today for 4 days.
@@ -61,19 +79,9 @@ test(
     });
     fireEvent.click(createDialog.getByRole("button", { name: "Add Event" }));
 
-    await waitFor(
-      () => {
-        const buttons = cal.getAllByRole("button", { name: /Daily Standup/iu });
-        expect(buttons).toHaveLength(4);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
+    const initialButtons = await waitForStandupCount(cal, 4);
 
     // 2) Click dayTwo's occurrence and edit ONLY that occurrence.
-    const initialButtons = cal.getAllByRole("button", {
-      name: /Daily Standup/iu,
-    });
     const secondOccurrenceBtn = initialButtons[1];
     if (!secondOccurrenceBtn) throw new Error("Expected second occurrence");
     fireEvent.click(secondOccurrenceBtn);
@@ -83,7 +91,6 @@ test(
       name: `This occurrence (${dayTwo})`,
     });
     expect(occurrenceBtn.getAttribute("aria-pressed")).toBe("true");
-    // Repeat fields are hidden when editing a single occurrence.
     expect(editDialog.queryByLabelText("Repeat")).toBeNull();
 
     const titleInput = editDialog.getByLabelText("Event Title");
@@ -94,23 +101,13 @@ test(
       editDialog.getByRole("button", { name: "Save This Occurrence" }),
     );
 
-    await waitFor(
-      () => {
-        expect(
-          cal.getByRole("button", { name: /Standup \(Client Demo\)/iu }),
-        ).toBeTruthy();
-        expect(
-          cal.getAllByRole("button", { name: /Daily Standup/iu }),
-        ).toHaveLength(3);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    const remainingAfterOverride = await waitForStandupCount(
+      cal,
+      3,
+      /Standup \(Client Demo\)/iu,
     );
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
 
     // 3) Click dayThree's occurrence and delete ONLY that occurrence.
-    const remainingAfterOverride = cal.getAllByRole("button", {
-      name: /Daily Standup/iu,
-    });
     const dayThreeBtn = remainingAfterOverride[1];
     if (!dayThreeBtn) throw new Error("Expected dayThree occurrence");
     fireEvent.click(dayThreeBtn);
@@ -131,23 +128,13 @@ test(
       deleteConfirm.getByRole("button", { name: "Delete Occurrence" }),
     );
 
-    await waitFor(
-      () => {
-        expect(
-          cal.getAllByRole("button", { name: /Daily Standup/iu }),
-        ).toHaveLength(2);
-        expect(
-          cal.getByRole("button", { name: /Standup \(Client Demo\)/iu }),
-        ).toBeTruthy();
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    const remainingAfterDelete = await waitForStandupCount(
+      cal,
+      2,
+      /Standup \(Client Demo\)/iu,
     );
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
 
     // 4) Open today's occurrence, switch to "All events in series", restore dayThree, and save.
-    const remainingAfterDelete = cal.getAllByRole("button", {
-      name: /Daily Standup/iu,
-    });
     const firstBtn = remainingAfterDelete[0];
     if (!firstBtn) throw new Error("Expected first occurrence");
     fireEvent.click(firstBtn);
@@ -167,15 +154,7 @@ test(
     );
     fireEvent.click(seriesDialog.getByRole("button", { name: "Save Event" }));
 
-    await waitFor(
-      () => {
-        expect(
-          cal.getAllByRole("button", { name: /Daily Standup/iu }),
-        ).toHaveLength(3);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
-    await waitFor(() => expect(hasPendingPageDocumentWrites()).toBe(false));
+    await waitForStandupCount(cal, 3);
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );

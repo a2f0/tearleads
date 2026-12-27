@@ -78,11 +78,13 @@ function resolveDateInTargetZone(
   return parsed.date;
 }
 
+type IcsDateResolutionMode = "literal-date" | "target-zone" | "utc";
+
 function parseExdateToken(
   token: string,
   params: ReadonlyMap<string, string>,
   targetTz: string,
-  utcMode: IcsUtcConversionMode,
+  mode: IcsDateResolutionMode,
   warnings: string[],
 ): string | null {
   const trimmed = token.trim();
@@ -90,33 +92,32 @@ function parseExdateToken(
   const parsed = parseIcsDateOrDateTime(
     trimmed,
     params,
-    targetTz,
+    mode === "target-zone" ? targetTz : "UTC",
     warnings,
-    utcMode,
+    mode === "target-zone" ? "convert" : "preserve-utc",
   );
   if (!parsed) return null;
-  const date = resolveDateInTargetZone(parsed, targetTz);
+  const date =
+    mode === "literal-date"
+      ? parsed.date
+      : resolveDateInTargetZone(parsed, mode === "utc" ? "UTC" : targetTz);
   return isValidIsoCalendarDate(date) ? date : null;
 }
 
 function parseExdateLines(
   exdateLines: ReadonlyArray<IcsContentLine>,
   eventTimeZone: string,
-  useUtcDates: boolean,
+  mode: IcsDateResolutionMode,
   warnings: string[],
 ): string[] {
-  const targetTz = useUtcDates ? "UTC" : eventTimeZone;
-  const utcMode: IcsUtcConversionMode = useUtcDates
-    ? "preserve-utc"
-    : "convert";
   const dates = new Set<string>();
   for (const line of exdateLines) {
     for (const token of line.value.split(",")) {
       const date = parseExdateToken(
         token,
         line.params,
-        targetTz,
-        utcMode,
+        eventTimeZone,
+        mode,
         warnings,
       );
       if (date) dates.add(date);
@@ -220,13 +221,17 @@ function resolveEventRecurrence(
     : null;
   if (rrule) warnings.push(...rrule.warnings);
   const repeat = rrule?.repeat ?? "";
-  const useUtcDates = start.allDay || startWasUtc;
+  const exdateMode: IcsDateResolutionMode = start.allDay
+    ? "literal-date"
+    : startWasUtc
+      ? "utc"
+      : "target-zone";
   const exdates =
     repeat === ""
       ? []
       : Array.from(
           new Set([
-            ...parseExdateLines(raw.exdates, tz, useUtcDates, warnings),
+            ...parseExdateLines(raw.exdates, tz, exdateMode, warnings),
             ...extraExdates,
           ]),
         ).sort();
@@ -354,6 +359,38 @@ function collectMasterTimeZonesByUid(
   };
 }
 
+function resolveOverrideRecurrenceDate(params: {
+  readonly allDayMasterUids: ReadonlySet<string>;
+  readonly fallbackTimeZone: string;
+  readonly masterTzByUid: ReadonlyMap<string, string>;
+  readonly raw: RawVevent;
+  readonly utcRecurringUids: ReadonlySet<string>;
+  readonly warnings: string[];
+}): string | null {
+  const { raw } = params;
+  if (!raw.recurrenceId || raw.uid.length === 0) return null;
+  const mode: IcsDateResolutionMode = params.allDayMasterUids.has(raw.uid)
+    ? "literal-date"
+    : params.utcRecurringUids.has(raw.uid)
+      ? "utc"
+      : "target-zone";
+  const targetTz =
+    mode === "target-zone"
+      ? (params.masterTzByUid.get(raw.uid) ?? params.fallbackTimeZone)
+      : "UTC";
+  const parsed = parseIcsDateOrDateTime(
+    raw.recurrenceId.value,
+    raw.recurrenceId.params,
+    targetTz,
+    params.warnings,
+    mode === "target-zone" ? "convert" : "preserve-utc",
+  );
+  if (!parsed) return null;
+  return mode === "literal-date"
+    ? parsed.date
+    : resolveDateInTargetZone(parsed, targetTz);
+}
+
 function collectOverrideDatesByUid(
   rawEvents: ReadonlyArray<RawVevent>,
   fallbackTimeZone: string,
@@ -370,21 +407,15 @@ function collectOverrideDatesByUid(
   } = collectMasterTimeZonesByUid(rawEvents, fallbackTimeZone);
   const overrides = new Map<string, string[]>();
   for (const raw of rawEvents) {
-    if (!raw.recurrenceId || raw.uid.length === 0) continue;
-    const useUtcDates =
-      allDayMasterUids.has(raw.uid) || utcRecurringUids.has(raw.uid);
-    const targetTz = useUtcDates
-      ? "UTC"
-      : (masterTzByUid.get(raw.uid) ?? fallbackTimeZone);
-    const parsed = parseIcsDateOrDateTime(
-      raw.recurrenceId.value,
-      raw.recurrenceId.params,
-      targetTz,
+    const date = resolveOverrideRecurrenceDate({
+      allDayMasterUids,
+      fallbackTimeZone,
+      masterTzByUid,
+      raw,
+      utcRecurringUids,
       warnings,
-      useUtcDates ? "preserve-utc" : "convert",
-    );
-    if (!parsed) continue;
-    const date = resolveDateInTargetZone(parsed, targetTz);
+    });
+    if (!date) continue;
     const list = overrides.get(raw.uid) ?? [];
     list.push(date);
     overrides.set(raw.uid, list);

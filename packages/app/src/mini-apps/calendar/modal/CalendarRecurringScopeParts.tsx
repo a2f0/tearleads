@@ -116,7 +116,8 @@ export function CalendarRecurringDeleteDialog(params: {
           <h2 id={titleId}>Delete recurring event?</h2>
           <p id={messageId}>
             Choose whether to remove only the {occurrenceDate} occurrence of “
-            {eventTitle || "Untitled event"}” or every event in the series.
+            {eventTitle || "Untitled event"}” or the recurring series
+            (occurrences edited separately will remain).
           </p>
           <div className="calendar-recurring-delete-choices">
             <label className="calendar-recurring-delete-choice">

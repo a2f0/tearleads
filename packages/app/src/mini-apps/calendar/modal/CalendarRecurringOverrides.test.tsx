@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
-import { calendarEventDraftToRowFields } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import {
+  type CalendarEventDraft,
+  type CalendarEventRecord,
+  calendarEventDraftToRowFields,
+} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import type { DocumentRow, DocumentSnapshot } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useRef } from "react";
@@ -9,6 +13,7 @@ import { LogProvider } from "../../../providers/logging/LogProvider";
 import { createHistoricalDocumentStore } from "../../../stores/document-history/historicalDocumentStore";
 import { DocumentContext } from "../../../stores/documents/DocumentsProvider";
 import { CalendarRecurringDeleteDialog } from "./CalendarRecurringScopeParts";
+import { useEditEventMutationHandlers } from "./useEditEventMutationHandlers";
 
 afterEach(cleanup);
 
@@ -188,5 +193,200 @@ describe("useCalendarDocument recurrence override resilience", () => {
     fireEvent.click(view.getByLabelText("All events in series"));
     fireEvent.click(view.getByRole("button", { name: "Delete Series" }));
     await waitFor(() => expect(deletedSeries).toBe(1));
+  });
+
+  test("unmounting mid-first-save cleans up failed override row, unmounting mid-retry keeps succeeded row, and failed cancel cleanup shows an error", async () => {
+    const seriesEvent: CalendarEventRecord = {
+      allDay: true,
+      endDate: "2026-07-01",
+      endTime: "",
+      exdates: [],
+      id: "series-1",
+      location: "",
+      notes: "",
+      repeat: "daily",
+      repeatInterval: 1,
+      repeatUntil: "2026-07-10",
+      startDate: "2026-07-01",
+      startTime: "",
+      timeZone: "",
+      title: "Daily Standup",
+    };
+    const overrideDraft: CalendarEventDraft = {
+      ...seriesEvent,
+      repeat: "",
+      repeatUntil: "",
+      startDate: "2026-07-02",
+      endDate: "2026-07-02",
+      title: "Moved Standup",
+    };
+
+    // 1) Unmount mid-first-save when exdate write fails -> removes override-1 automatically.
+    const removed1: string[] = [];
+    let resolveFirstSave!: (v: {
+      ok: boolean;
+      overrideRowId: string | null;
+    }) => void;
+    let opSeq = 0;
+
+    function makeMockCalendar(overrides: {
+      overrideEventOccurrence: ReturnType<
+        typeof useCalendarDocument
+      >["overrideEventOccurrence"];
+      removeEvent: ReturnType<typeof useCalendarDocument>["removeEvent"];
+    }): ReturnType<typeof useCalendarDocument> {
+      return {
+        addEvent: async () => true,
+        addEvents: async () => ({ failedDrafts: [], imported: 0 }),
+        canWrite: true,
+        events: [seriesEvent],
+        excludeEventOccurrence: async () => true,
+        fields: {
+          calendarName: "Team",
+          color: "blue",
+          description: "",
+          timeZone: "",
+        },
+        overrideEventOccurrence: overrides.overrideEventOccurrence,
+        ready: true,
+        removeEvent: overrides.removeEvent,
+        setCalendarFields: () => {},
+        updateEvent: async () => true,
+      };
+    }
+
+    function Harness({
+      calendar,
+      onDiscardResult,
+      onSubmitDone,
+    }: {
+      readonly calendar: ReturnType<typeof useCalendarDocument>;
+      readonly onDiscardResult?: (ok: boolean) => void;
+      readonly onSubmitDone?: () => void;
+    }) {
+      const handlers = useEditEventMutationHandlers({
+        calendar,
+        dispatchModal: () => {},
+        event: seriesEvent,
+        isRecurringOverrideMode: true,
+        nextModalOpId: () => ++opSeq,
+        occurrenceDate: "2026-07-02",
+      });
+      return (
+        <div>
+          {handlers.cleanupError ? (
+            <p role="alert">{handlers.cleanupError}</p>
+          ) : null}
+          <button
+            onClick={() =>
+              void handlers
+                .handleSubmit(overrideDraft, seriesEvent)
+                .then(() => onSubmitDone?.())
+            }
+            type="button"
+          >
+            Submit
+          </button>
+          <button
+            onClick={() =>
+              void handlers
+                .discardDanglingOverride()
+                .then((ok) => onDiscardResult?.(ok))
+            }
+            type="button"
+          >
+            Discard
+          </button>
+        </div>
+      );
+    }
+
+    const cal1 = makeMockCalendar({
+      overrideEventOccurrence: () =>
+        new Promise((resolve) => {
+          resolveFirstSave = resolve;
+        }),
+      removeEvent: async (id) => {
+        removed1.push(id);
+        return true;
+      },
+    });
+    const view1 = render(<Harness calendar={cal1} />);
+    fireEvent.click(view1.getByRole("button", { name: "Submit" }));
+    view1.unmount();
+    expect(removed1).toEqual([]);
+    resolveFirstSave({ ok: false, overrideRowId: "override-1" });
+    await waitFor(() => expect(removed1).toEqual(["override-1"]));
+
+    // 2) First save fails -> dangling -> retry starts -> unmount mid-retry -> retry succeeds -> row NOT removed!
+    const removed2: string[] = [];
+    let attempt2 = 0;
+    let resolveRetry!: (v: {
+      ok: boolean;
+      overrideRowId: string | null;
+    }) => void;
+    const cal2 = makeMockCalendar({
+      overrideEventOccurrence: () => {
+        attempt2 += 1;
+        if (attempt2 === 1) {
+          return Promise.resolve({ ok: false, overrideRowId: "override-2" });
+        }
+        return new Promise((resolve) => {
+          resolveRetry = resolve;
+        });
+      },
+      removeEvent: async (id) => {
+        removed2.push(id);
+        return true;
+      },
+    });
+    const view2 = render(<Harness calendar={cal2} />);
+    fireEvent.click(view2.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(attempt2).toBe(1));
+    fireEvent.click(view2.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(attempt2).toBe(2));
+    view2.unmount();
+    expect(removed2).toEqual([]);
+    resolveRetry({ ok: true, overrideRowId: "override-2" });
+    await Promise.resolve();
+    expect(removed2).toEqual([]);
+
+    // 3) Failed cleanup on Discard keeps dangling row ID and displays error alert.
+    const discardResults: boolean[] = [];
+    let submitDone3 = 0;
+    let failRemoveOnce = true;
+    const cal3 = makeMockCalendar({
+      overrideEventOccurrence: async () => ({
+        ok: false,
+        overrideRowId: "override-3",
+      }),
+      removeEvent: async () => {
+        if (failRemoveOnce) {
+          failRemoveOnce = false;
+          return false;
+        }
+        return true;
+      },
+    });
+    const view3 = render(
+      <Harness
+        calendar={cal3}
+        onDiscardResult={(ok) => discardResults.push(ok)}
+        onSubmitDone={() => {
+          submitDone3 += 1;
+        }}
+      />,
+    );
+    fireEvent.click(view3.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(submitDone3).toBe(1));
+    fireEvent.click(view3.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(discardResults).toEqual([false]));
+    expect(view3.getByRole("alert").textContent).toContain(
+      "Could not discard the unsaved override copy",
+    );
+    // Second Discard succeeds now that removeEvent returns true.
+    fireEvent.click(view3.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(discardResults).toEqual([false, true]));
+    expect(view3.queryByRole("alert")).toBeNull();
   });
 });

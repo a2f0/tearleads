@@ -1,18 +1,7 @@
 import { isValidIsoCalendarDate } from "@tearleads/client-sdk";
 import type { CalendarEventDraft } from "./calendarEventFields";
-import {
-  addDaysIso,
-  diffDaysIso,
-  MAX_CALENDAR_ISO_DATE,
-} from "./calendarRecurrence";
-
-function addDaysClampedToMax(dateIso: string, days: number): string {
-  if (days <= 0) return dateIso;
-  const maxRemaining = diffDaysIso(dateIso, MAX_CALENDAR_ISO_DATE);
-  return days >= maxRemaining
-    ? MAX_CALENDAR_ISO_DATE
-    : addDaysIso(dateIso, days);
-}
+import { addDaysClamped } from "./calendarIcsDateTime";
+import { diffDaysIso } from "./calendarRecurrence";
 
 /**
  * Build a standalone, non-recurring override draft anchored at
@@ -33,7 +22,7 @@ export function buildSingleOccurrenceDraft(
       : 0;
   const endDate =
     isValidIsoCalendarDate(startDate) && durationDays > 0
-      ? addDaysClampedToMax(startDate, durationDays)
+      ? addDaysClamped(startDate, durationDays)
       : startDate;
 
   return {

@@ -103,6 +103,9 @@ export function CalendarEventRepeatFields(params: {
           <span className="calendar-event-exdates-label">
             Skipped occurrences
           </span>
+          <p className="calendar-event-exdates-note">
+            Restoring a date that was edited separately will show both events.
+          </p>
           <ul
             aria-label="Skipped occurrences"
             className="calendar-event-exdates-list"

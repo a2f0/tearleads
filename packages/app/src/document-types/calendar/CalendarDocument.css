@@ -175,6 +175,11 @@
   opacity: var(--opacity-muted);
 }
 
+.calendar-event-exdates-note {
+  margin: 0;
+  opacity: var(--opacity-muted);
+}
+
 .calendar-event-exdates-list {
   display: flex;
   flex-wrap: wrap;
