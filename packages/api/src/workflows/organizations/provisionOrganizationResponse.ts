@@ -22,7 +22,7 @@ export function toOrganizationProvisioningResponse(
     rootMetadataDocument: provisioned.rootMetadataDocument,
     committedCoreMetadataUpdateIds: provisioned.committedCoreMetadataUpdateIds,
     committedProfileUpdateIds: provisioned.committedProfileUpdateIds,
-    readModel: provisioned.readModel,
+    ...(provisioned.readModel ? { readModel: provisioned.readModel } : {}),
     ...(provisioned.rosterProfileContainer
       ? {
           rosterProfileContainer: provisioned.rosterProfileContainer,

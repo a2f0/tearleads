@@ -274,6 +274,7 @@ async function createInitialRootMetadataDocument(
 
 export interface ProvisionOrganizationOptions {
   readonly identityTrustDomain: string;
+  readonly includeReadModel?: boolean | undefined;
   readonly initialBilling: InitialOrganizationBilling;
   /**
    * Invoked after creating the org row and root container, before groups and
@@ -299,7 +300,7 @@ export interface ProvisionedOrganization {
   systemContainers: ContainerCreateWithMetadataDocumentResponse[];
   committedCoreMetadataUpdateIds: string[];
   committedProfileUpdateIds: string[];
-  readModel: OrganizationReadModelSnapshotResponse;
+  readModel?: OrganizationReadModelSnapshotResponse | undefined;
 }
 
 async function provisionOrganizationAuthorityAndBilling(
@@ -472,16 +473,18 @@ export async function provisionOrganizationInTransaction(
     await assertProvisionedGroupGrantIndex(tx, policy);
   }
   const readModel =
-    await loadProvisionedOrganizationReadModelSnapshotInTransaction({
-      organization: {
-        adminGroupId: input.initialAdminGroup.groupId,
-        memberGroupId: input.initialMemberGroup.groupId,
-      },
-      organizationId,
-      organizationPolicy,
-      sessionUserId: input.userId,
-      tx,
-    });
+    options.includeReadModel === false
+      ? undefined
+      : await loadProvisionedOrganizationReadModelSnapshotInTransaction({
+          organization: {
+            adminGroupId: input.initialAdminGroup.groupId,
+            memberGroupId: input.initialMemberGroup.groupId,
+          },
+          organizationId,
+          organizationPolicy,
+          sessionUserId: input.userId,
+          tx,
+        });
   return {
     organizationId,
     rootBundleDigest: rootMetadata.bundleDigest,
@@ -492,6 +495,6 @@ export async function provisionOrganizationInTransaction(
     ...provisionedContainers,
     committedCoreMetadataUpdateIds: listCommittedCoreMetadataUpdateIds(input),
     committedProfileUpdateIds: listCommittedProfileUpdateIds(input),
-    readModel,
+    ...(readModel ? { readModel } : {}),
   };
 }
