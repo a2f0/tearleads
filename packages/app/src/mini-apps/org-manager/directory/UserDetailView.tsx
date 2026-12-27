@@ -115,6 +115,7 @@ function UserDetailTabContent({
             {
               emptyLabel: ORG_MANAGER_LABELS.noUserContainerLinks,
               grants: detail.grants.directGrants,
+              hidePrincipalColumn: true,
               label: ORG_MANAGER_LABELS.userContainerLinks,
             },
             {

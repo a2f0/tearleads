@@ -1,12 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import type { NamedGrant, NamedGrants } from "../grants/namedGrants";
 import { ORG_MANAGER_LABELS } from "../labels";
@@ -185,6 +179,9 @@ test("group detail grants tab filters to the group, hides metadata system grants
   expect(view.queryByText("Org Metadata")).toBeNull();
   expect(view.queryByText("Other Group Folder")).toBeNull();
   expect(view.queryByText("Direct User Folder")).toBeNull();
+  expect(
+    view.queryByRole("columnheader", { name: ORG_MANAGER_LABELS.principal }),
+  ).toBeNull();
 
   fireEvent.click(view.getByText("Roadmap"));
   expect(openedGrantRefs).toEqual([
@@ -195,13 +192,10 @@ test("group detail grants tab filters to the group, hides metadata system grants
     },
   ]);
 
-  const roadmapRow = view.getByText("Roadmap").closest("tr");
-  if (!(roadmapRow instanceof HTMLElement)) {
-    throw new Error("Expected Roadmap grant row.");
-  }
+  // Each row action button is uniquely named by its folder.
   fireEvent.click(
-    within(roadmapRow).getByRole("button", {
-      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} Admins`,
+    view.getByRole("button", {
+      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} Roadmap`,
     }),
   );
   fireEvent.click(
@@ -209,13 +203,9 @@ test("group detail grants tab filters to the group, hides metadata system grants
   );
   expect(revokedGrants).toEqual([customAdminsGrant]);
 
-  const rootRow = view.getByText("Org Root").closest("tr");
-  if (!(rootRow instanceof HTMLElement)) {
-    throw new Error("Expected Org Root grant row.");
-  }
   fireEvent.click(
-    within(rootRow).getByRole("button", {
-      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} Admins`,
+    view.getByRole("button", {
+      name: `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} Org Root`,
     }),
   );
   expect(

@@ -14,6 +14,7 @@ import { withoutOrganizationMetadataSystemGrants } from "./systemGrants";
 interface GrantSectionDescriptor {
   emptyLabel: string;
   grants: ReadonlyArray<NamedGrant>;
+  hidePrincipalColumn?: boolean | undefined;
   label: string;
 }
 
@@ -70,6 +71,7 @@ export function GrantSections({
             canRevokeGrants={canRevokeGrants}
             emptyLabel={section.emptyLabel}
             grants={section.grants}
+            hidePrincipalColumn={section.hidePrincipalColumn}
             label={section.label}
             mutating={mutating}
             openGrantContextMenu={openGrantRowMenu}

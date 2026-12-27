@@ -95,6 +95,9 @@ for (const { expectedCalls, view } of visibleRefreshCases) {
     await harness.refresh();
 
     expect(harness.calls).toEqual(expectedCalls);
+    expect(harness.grantOptions).toEqual(
+      view === "groups" ? [{ clearError: false, manageLoading: false }] : [],
+    );
     expect(harness.directoryOptions).toEqual([
       {
         clearError: false,
@@ -122,6 +125,7 @@ test("manual groups refresh skips grants when no group is open", async () => {
   await harness.refresh();
 
   expect(harness.calls).toEqual(["directory", "group:null"]);
+  expect(harness.grantOptions).toEqual([]);
 });
 
 test("manual grants refresh retains the broad directory reconcile", async () => {
@@ -130,6 +134,9 @@ test("manual grants refresh retains the broad directory reconcile", async () => 
   await harness.refresh();
 
   expect(harness.calls).toEqual(["directory", "grants"]);
+  expect(harness.grantOptions).toEqual([
+    { clearError: false, manageLoading: false },
+  ]);
   expect(harness.directoryOptions).toEqual([
     {
       clearError: false,

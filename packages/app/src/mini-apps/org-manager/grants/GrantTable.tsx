@@ -52,6 +52,8 @@ const GRANT_COMPACT_PRIMARY_COLUMN_IDS: ReadonlyArray<GrantDataColumnId> = [
   "principal",
   "container",
 ];
+const GRANT_SUBJECT_COMPACT_PRIMARY_COLUMN_IDS: ReadonlyArray<GrantDataColumnId> =
+  ["container"];
 const GRANT_COMPACT_SECONDARY_COLUMN_IDS: ReadonlyArray<GrantDataColumnId> = [
   "access",
   "updated",
@@ -116,6 +118,24 @@ const GRANT_TABLE_COLUMNS_CONFIG = {
   menuOptions: GRANT_COLUMN_MENU_OPTIONS,
   storageKey: "tearleads.org-manager.grants:hidden-columns",
   toggleableColumnIds: GRANT_TOGGLEABLE_COLUMN_IDS,
+};
+
+const GRANT_SUBJECT_TABLE_COLUMNS_CONFIG = {
+  ...GRANT_TABLE_COLUMNS_CONFIG,
+  allColumnIds: GRANT_DATA_COLUMN_IDS.filter((id) => id !== "principal"),
+  compactPrimaryColumnIds: GRANT_SUBJECT_COMPACT_PRIMARY_COLUMN_IDS,
+  dataColumns: GRANT_DATA_TABLE_COLUMNS.filter(
+    (column) => column.id !== "principal",
+  ).map((column) =>
+    column.id === "container" ? { ...column, width: "42%" } : column,
+  ),
+  menuOptions: GRANT_COLUMN_MENU_OPTIONS.filter(
+    (option) => option.id !== "container",
+  ),
+  storageKey: "tearleads.org-manager.principal-grants:hidden-columns",
+  toggleableColumnIds: GRANT_TOGGLEABLE_COLUMN_IDS.filter(
+    (id) => id !== "container",
+  ),
 };
 
 function renderGrantCell(
@@ -223,6 +243,17 @@ function getGrantRowKey(grant: NamedGrant): string {
   return `${grant.subjectType}:${grant.subjectId}:${grant.containerId}:${grant.accessLevel}`;
 }
 
+function getGrantRowActionsLabel(
+  grant: NamedGrant,
+  hidePrincipalColumn: boolean,
+): string {
+  const containerLabel = getContainerDisplayLabel(grant);
+  const target = hidePrincipalColumn
+    ? containerLabel
+    : `${getGrantPrincipalLabel(grant)} / ${containerLabel}`;
+  return `${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${target}`;
+}
+
 interface GrantTableActions {
   canRevokeGrants: boolean;
   mutating: boolean;
@@ -236,6 +267,7 @@ interface GrantTableActions {
 interface GrantTableRowProps extends GrantTableActions {
   compact: boolean;
   grant: NamedGrant;
+  hidePrincipalColumn: boolean;
   keyboardProps: KeyboardRovingItemProps;
   showActions: boolean;
   visibleColumnIds: ReadonlyArray<GrantTableColumnId>;
@@ -245,6 +277,7 @@ function GrantTableRow({
   canRevokeGrants,
   compact,
   grant,
+  hidePrincipalColumn,
   keyboardProps,
   mutating,
   openGrantContextMenu,
@@ -267,6 +300,9 @@ function GrantTableRow({
       mutating,
       revokeGrant,
     });
+  const compactPrimaryColumnIds = hidePrincipalColumn
+    ? GRANT_SUBJECT_COMPACT_PRIMARY_COLUMN_IDS
+    : GRANT_COMPACT_PRIMARY_COLUMN_IDS;
 
   return (
     <MiniAppTableRow
@@ -282,9 +318,9 @@ function GrantTableRow({
     >
       {compact ? (
         <MiniAppCompactTableCell
-          primary={GRANT_COMPACT_PRIMARY_COLUMN_IDS.filter((id) =>
-            visibleColumnIds.includes(id),
-          ).map((id) => getGrantCompactField(id, grant))}
+          primary={compactPrimaryColumnIds
+            .filter((id) => visibleColumnIds.includes(id))
+            .map((id) => getGrantCompactField(id, grant))}
           secondary={GRANT_COMPACT_SECONDARY_COLUMN_IDS.filter((id) =>
             visibleColumnIds.includes(id),
           ).map((id) => getGrantCompactField(id, grant))}
@@ -294,7 +330,7 @@ function GrantTableRow({
       )}
       {showActions ? (
         <MiniAppRowActionsCell
-          label={`${ORG_MANAGER_LABELS.rowActionsButtonPrefix} ${getGrantPrincipalLabel(grant)}`}
+          label={getGrantRowActionsLabel(grant, hidePrincipalColumn)}
           onOpen={(event) => openGrantContextMenu?.(event, grant)}
         />
       ) : (
@@ -308,6 +344,7 @@ export function GrantTable({
   canRevokeGrants,
   emptyLabel,
   grants,
+  hidePrincipalColumn = false,
   label,
   mutating,
   openGrantContextMenu,
@@ -316,6 +353,8 @@ export function GrantTable({
 }: GrantTableActions & {
   emptyLabel: string;
   grants: ReadonlyArray<NamedGrant>;
+  /** Omits the repeating "Shared with" column when every row shares one subject. */
+  hidePrincipalColumn?: boolean | undefined;
   label: string;
 }) {
   const virtualGrants = useMiniAppCompactTableRows({ rows: grants });
@@ -332,7 +371,9 @@ export function GrantTable({
   // The kebab replaces the inline Revoke button and opens the same Open /
   // Revoke menu right-click / long-press does.
   const { columns, showActions, visibleColumnIds } = useOrgManagerTableColumns(
-    GRANT_TABLE_COLUMNS_CONFIG,
+    hidePrincipalColumn
+      ? GRANT_SUBJECT_TABLE_COLUMNS_CONFIG
+      : GRANT_TABLE_COLUMNS_CONFIG,
     { compact, openRowContextMenu: openGrantContextMenu },
   );
 
@@ -367,6 +408,7 @@ export function GrantTable({
               canRevokeGrants={canRevokeGrants}
               compact={compact}
               grant={grant}
+              hidePrincipalColumn={hidePrincipalColumn}
               key={key}
               keyboardProps={keyboard.getItemProps({
                 index: virtualGrants.offset + localIndex,

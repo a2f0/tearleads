@@ -70,6 +70,7 @@ function GroupGrantsTab({
                   grant.subjectType === "group" &&
                   grant.subjectId === selectedGroupId,
               ),
+              hidePrincipalColumn: true,
               label: ORG_MANAGER_LABELS.directContainerLinks,
             },
           ]
