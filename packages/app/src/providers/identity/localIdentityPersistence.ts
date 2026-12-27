@@ -27,9 +27,44 @@ function localIdentityRegistryStorageKey(namespace: string): string {
   return `${LOCAL_IDENTITY_REGISTRY_STORAGE_PREFIX}${namespace}`;
 }
 
+function getEnumerableLocalStorage(): Pick<Storage, "key" | "length"> | null {
+  try {
+    return typeof globalThis.localStorage === "undefined"
+      ? null
+      : globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when any local identity namespace on this origin other than
+ * `currentNamespace` still has a persisted identity registry.
+ */
+export function hasOtherLocalIdentityNamespaceRegistries(
+  currentNamespace: string | null,
+  storage: Pick<Storage, "key" | "length"> | null = getEnumerableLocalStorage(),
+): boolean {
+  if (!storage) return false;
+  const currentKey = currentNamespace
+    ? localIdentityRegistryStorageKey(currentNamespace)
+    : null;
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index);
+    if (
+      key?.startsWith(LOCAL_IDENTITY_REGISTRY_STORAGE_PREFIX) &&
+      key !== currentKey
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function useLocalIdentityPersistence(input: {
   readonly createLocalKeyring: (() => LocalKeyring) | undefined;
   readonly identityKeys: Pick<EngineIdentityKeys, "checkPackage">;
+  readonly isKeyringLocked?: (() => boolean) | undefined;
   readonly namespace: string | null;
 }): LocalIdentityRepository | null {
   const localIdentityStorage = useMemo(
@@ -54,6 +89,7 @@ export function useLocalIdentityPersistence(input: {
 
     return new LocalIdentityRepository({
       identityKeys: input.identityKeys,
+      isKeyringLocked: input.isKeyringLocked,
       keyring: localIdentityKeyring,
       scope: localIdentityScope(input.namespace),
       storage: localIdentityStorage,
@@ -61,6 +97,7 @@ export function useLocalIdentityPersistence(input: {
     });
   }, [
     input.identityKeys,
+    input.isKeyringLocked,
     input.namespace,
     localIdentityKeyring,
     localIdentityStorage,

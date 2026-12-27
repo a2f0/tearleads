@@ -36,6 +36,8 @@ test("identity manager sidebar registers every section and navigates", async () 
   expect(view.getByText("PIN Lock")).toBeTruthy();
   expect(view.getByText("Devices")).toBeTruthy();
   expect(view.getByText("Active Sessions")).toBeTruthy();
+  expect(view.getByText("Local Data")).toBeTruthy();
+  expect(view.getByText("Delete Account")).toBeTruthy();
   expect(view.getByText("General").closest("button")?.className).toContain(
     "mini-app-row--selected",
   );

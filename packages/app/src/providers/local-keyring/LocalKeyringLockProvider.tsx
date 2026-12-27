@@ -220,6 +220,10 @@ export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
     runtime.lockState.pinCodeEnabled,
     runtime.lockState.status,
   ]);
+  const isLockedRef = useRef(runtime.lockState.status === "locked");
+  isLockedRef.current = runtime.lockState.status === "locked";
+  const isLockedNow = useCallback(() => isLockedRef.current, []);
+
   const verifyPinCode = useVerifyPinCodeAction(environment);
   const createLocalKeyring = useDynamicLocalKeyringFactory({
     environment,
@@ -228,10 +232,12 @@ export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
   });
   const unlock = useUnlockAction({
     environment,
+    isLockedRef,
     setLockState: runtime.setLockState,
     setUnlockedPinCode: runtime.setUnlockedPinCode,
   });
   const lock = useLockAction({
+    isLockedRef,
     lockState: runtime.lockState,
     setLockState: runtime.setLockState,
     setUnlockedPinCode: runtime.setUnlockedPinCode,
@@ -252,6 +258,7 @@ export function LocalKeyringLockProvider({ children }: PropsWithChildren) {
     clearPinCode,
     createLocalKeyring,
     environment,
+    isLockedNow,
     lock,
     lockState: runtime.lockState,
     setPinCode,

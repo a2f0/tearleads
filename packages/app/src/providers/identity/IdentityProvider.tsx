@@ -31,6 +31,10 @@ import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../sdk/useTearleadsSubscription";
+import {
+  type SwitchIdentityOptions,
+  useGuardedIdentityActions,
+} from "./accountDeletionLock";
 import { clearPersistedAccountNamingForIdentity } from "./accountNamingPersistence";
 import {
   type GenerateKeyOptions,
@@ -49,7 +53,7 @@ import {
   useImportLocalIdentity,
   useSwitchLocalIdentity,
 } from "./localIdentitySwitching";
-import { useDestroyKey } from "./useDestroyKey";
+import { type DestroyKeyOptions, useDestroyKey } from "./useDestroyKey";
 import {
   type CompleteDevicePairingOptions,
   useDevicePairingAndRecoveryActions,
@@ -65,7 +69,10 @@ export interface IdentityContextValue {
   ) => Promise<FinishDevicePairingOutcome>;
   createIdentity: () => Promise<boolean>;
   encapsulationKeyPair: EncapsulationKeyPair | null;
-  destroyKey: (signingFingerprint: string) => Promise<boolean>;
+  destroyKey: (
+    signingFingerprint: string,
+    options?: DestroyKeyOptions,
+  ) => Promise<boolean>;
   generateKey: (options?: GenerateKeyOptions) => Promise<boolean>;
   /**
    * Whether the user has explicitly destroyed the identity this session. The
@@ -96,7 +103,10 @@ export interface IdentityContextValue {
   seedPhrase: string | null;
   signingFingerprint: string | null;
   signingKeyPair: SigningKeyPair | null;
-  switchIdentity: (signingFingerprint: string) => Promise<boolean>;
+  switchIdentity: (
+    signingFingerprint: string,
+    options?: SwitchIdentityOptions,
+  ) => Promise<boolean>;
 }
 
 const IdentityContext = createContext<IdentityContextValue | null>(null);
@@ -118,6 +128,7 @@ interface IdentityProviderActionsInput {
     expectedSigningFingerprint?: string,
   ) => EngineClient | null;
   readonly identityKeys: EngineIdentityKeys;
+  readonly isKeyringLocked: () => boolean;
   readonly localPersistence: ReturnType<typeof useLocalIdentityPersistence>;
   readonly localIdentityNamespace: string | null;
   readonly onIdentitiesChanged: (
@@ -201,6 +212,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const { destroyKey, identityDestroyed } = useDestroyKey({
     generationIdRef: input.generationIdRef,
     generationInFlight: input.generationInFlight,
+    isKeyringLocked: input.isKeyringLocked,
     localPersistence,
     onIdentitiesChanged,
     onIdentityRemoved: (signingFingerprint) =>
@@ -265,7 +277,7 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
 }
 
 function useIdentityContextValue(input: {
-  readonly identityActions: ReturnType<typeof useIdentityProviderActions>;
+  readonly identityActions: ReturnType<typeof useGuardedIdentityActions>;
   readonly identityTransitionInFlight: boolean;
   readonly localIdentities: readonly LocalIdentitySummary[];
   readonly localIdentityRestoreSettled: boolean;
@@ -286,25 +298,18 @@ function useIdentityContextValue(input: {
   } = input;
   return useMemo(
     () => ({
-      completeDevicePairing: identityActions.completeDevicePairing,
-      createIdentity: identityActions.createIdentity,
+      ...identityActions,
       encapsulationKeyPair: snapshot.encapsulationKeyPair,
-      destroyKey: identityActions.destroyKey,
-      generateKey: identityActions.generateKey,
-      identityDestroyed: identityActions.identityDestroyed,
       identityTransitionInFlight,
       localIdentities,
       localIdentityRestoreSettled,
       localIdentityRestoredFingerprint,
       localIdentitySwitchingAvailable: localPersistence !== null,
       persistSession,
-      recoverWithSeedPhrase: identityActions.recoverWithSeedPhrase,
-      restoreSeedPhrase: identityActions.restoreSeedPhrase,
       rootIdentity: snapshot.rootIdentity,
       seedPhrase: snapshot.seedPhrase,
       signingFingerprint: snapshot.signingFingerprint,
       signingKeyPair: snapshot.signingKeyPair,
-      switchIdentity: identityActions.switchIdentity,
     }),
     [
       identityActions,
@@ -388,18 +393,18 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   const [identityTransitionInFlight, setIdentityTransitionInFlight] =
     useState(false);
   const snapshot = useTearleadsStoreSnapshot(tearleads.identity);
+  const activeNamespace = localKeyringLock.isLocked
+    ? null
+    : (hostConfig.localIdentityNamespace ?? null);
   const localPersistence = useLocalIdentityPersistence({
     createLocalKeyring: localKeyringLock.createLocalKeyring,
     identityKeys: hostConfig.engineIdentityKeys,
-    namespace: localKeyringLock.isLocked
-      ? null
-      : (hostConfig.localIdentityNamespace ?? null),
+    isKeyringLocked: localKeyringLock.isLockedNow,
+    namespace: activeNamespace,
   });
   const localSessionPersistence = useLocalCryptoSessionPersistence({
     createLocalKeyring: localKeyringLock.createLocalKeyring,
-    namespace: localKeyringLock.isLocked
-      ? null
-      : (hostConfig.localIdentityNamespace ?? null),
+    namespace: activeNamespace,
     signingFingerprint: snapshot.signingFingerprint,
   });
   const persistCurrentSession = usePersistCurrentSession({
@@ -430,6 +435,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
     generationInFlight,
     getEngineClient,
     identityKeys: hostConfig.engineIdentityKeys,
+    isKeyringLocked: localKeyringLock.isLockedNow,
     localPersistence,
     localIdentityNamespace: hostConfig.localIdentityNamespace ?? null,
     onIdentitiesChanged: setIdentities,
@@ -443,7 +449,7 @@ export function IdentityProvider({ children }: PropsWithChildren) {
   });
 
   const value = useIdentityContextValue({
-    identityActions,
+    identityActions: useGuardedIdentityActions(tearleads, identityActions),
     identityTransitionInFlight,
     localIdentities,
     localIdentityRestoreSettled,
@@ -469,10 +475,7 @@ export function useIdentity(): IdentityContextValue {
   return context;
 }
 
-/**
- * Returns the active identity's signing fingerprint (`string | null`) when
- * mounted under `IdentityProvider`, or `undefined` outside one.
- */
+/** Active identity signing fingerprint when mounted under IdentityProvider. */
 export function useOptionalIdentitySigningFingerprint():
   | string
   | null
@@ -481,10 +484,7 @@ export function useOptionalIdentitySigningFingerprint():
   return context ? context.signingFingerprint : undefined;
 }
 
-/**
- * Returns whether an identity transition (import/switch/create/recovery) is
- * currently in flight under `IdentityProvider`, or `false` outside one.
- */
+/** True while an identity transition is in flight under IdentityProvider. */
 export function useOptionalIdentityTransitionInFlight(): boolean {
   return useContext(IdentityContext)?.identityTransitionInFlight ?? false;
 }

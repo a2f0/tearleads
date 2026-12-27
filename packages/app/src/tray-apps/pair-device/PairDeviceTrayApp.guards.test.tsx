@@ -20,6 +20,7 @@ import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
 } from "../../identity/autoProvisioningStatus";
+import { setAccountDeletionLocked } from "../../providers/identity/accountDeletionLock";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
@@ -428,5 +429,27 @@ test("hides while onboarding creation or auto-generation is in flight and closes
 
   fireEvent.click(view.getByRole("button", { name: "Finish Provisioning" }));
   expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
+  expect(view.queryByRole("dialog")).toBeNull();
+});
+
+test("hides and closes an open dialog while account deletion lock is active", async () => {
+  const { tearleads, view } = await renderPairDeviceInRuntime(
+    PairDeviceTrayApp,
+    0x3b,
+  );
+
+  openPairDeviceDialog(view);
+  expect(view.getByRole("dialog", { name: "Pair Device" })).toBeTruthy();
+
+  act(() => {
+    setAccountDeletionLocked(tearleads, true);
+  });
+  expect(view.queryByRole("dialog")).toBeNull();
+  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+
+  act(() => {
+    setAccountDeletionLocked(tearleads, false);
+  });
+  expect(await view.findByRole("button", { name: "Pair Device" })).toBeTruthy();
   expect(view.queryByRole("dialog")).toBeNull();
 });

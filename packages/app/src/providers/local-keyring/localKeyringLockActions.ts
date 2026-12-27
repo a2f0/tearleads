@@ -1,6 +1,7 @@
 import type { LocalKeyring } from "@tearleads/client-sdk";
 import {
   type Dispatch,
+  type MutableRefObject,
   type SetStateAction,
   useCallback,
   useMemo,
@@ -30,6 +31,7 @@ export interface LocalKeyringLockContextValue {
   readonly revision: number;
   readonly status: LocalKeyringLockStatus;
   clearPinCode(pinCode: string): Promise<boolean>;
+  isLockedNow(): boolean;
   lock(): boolean;
   setPinCode(pinCode: string): Promise<boolean>;
   unlock(pinCode: string): Promise<boolean>;
@@ -66,10 +68,11 @@ export function useVerifyPinCodeAction(
 
 export function useUnlockAction(input: {
   readonly environment: LocalKeyringLockEnvironment;
+  readonly isLockedRef?: MutableRefObject<boolean> | undefined;
   readonly setLockState: Dispatch<SetStateAction<LockState>>;
   readonly setUnlockedPinCode: Dispatch<SetStateAction<string | null>>;
 }): (pinCode: string) => Promise<boolean> {
-  const { environment, setLockState, setUnlockedPinCode } = input;
+  const { environment, isLockedRef, setLockState, setUnlockedPinCode } = input;
   const verify = useVerifyPinCodeAction(environment);
   return useCallback(
     async (pinCode: string): Promise<boolean> => {
@@ -79,6 +82,7 @@ export function useUnlockAction(input: {
         return false;
       }
 
+      if (isLockedRef) isLockedRef.current = false;
       setUnlockedPinCode(pinCode);
       setLockState((current) => ({
         pinCodeEnabled: true,
@@ -87,21 +91,23 @@ export function useUnlockAction(input: {
       }));
       return true;
     },
-    [setLockState, setUnlockedPinCode, verify],
+    [isLockedRef, setLockState, setUnlockedPinCode, verify],
   );
 }
 
 export function useLockAction(input: {
+  readonly isLockedRef?: MutableRefObject<boolean> | undefined;
   readonly lockState: LockState;
   readonly setLockState: Dispatch<SetStateAction<LockState>>;
   readonly setUnlockedPinCode: Dispatch<SetStateAction<string | null>>;
 }): () => boolean {
-  const { lockState, setLockState, setUnlockedPinCode } = input;
+  const { isLockedRef, lockState, setLockState, setUnlockedPinCode } = input;
   return useCallback((): boolean => {
     if (!lockState.pinCodeEnabled || lockState.status === "locked") {
       return false;
     }
 
+    if (isLockedRef) isLockedRef.current = true;
     setUnlockedPinCode(null);
     setLockState((current) =>
       current.pinCodeEnabled
@@ -114,6 +120,7 @@ export function useLockAction(input: {
     );
     return true;
   }, [
+    isLockedRef,
     lockState.pinCodeEnabled,
     lockState.status,
     setLockState,
@@ -249,6 +256,7 @@ export function useLocalKeyringLockContextValue(input: {
   readonly clearPinCode: (pinCode: string) => Promise<boolean>;
   readonly createLocalKeyring: () => LocalKeyring;
   readonly environment: LocalKeyringLockEnvironment;
+  readonly isLockedNow: () => boolean;
   readonly lock: () => boolean;
   readonly lockState: LockState;
   readonly setPinCode: (pinCode: string) => Promise<boolean>;
@@ -259,6 +267,7 @@ export function useLocalKeyringLockContextValue(input: {
     clearPinCode,
     createLocalKeyring,
     environment,
+    isLockedNow,
     lock,
     lockState,
     setPinCode,
@@ -274,6 +283,7 @@ export function useLocalKeyringLockContextValue(input: {
           ? createLocalKeyring
           : undefined,
       isLocked: lockState.status === "locked",
+      isLockedNow,
       lock,
       pinCodeEnabled: lockState.pinCodeEnabled,
       revision: lockState.revision,
@@ -287,6 +297,7 @@ export function useLocalKeyringLockContextValue(input: {
       environment.hostCreateLocalKeyring,
       clearPinCode,
       createLocalKeyring,
+      isLockedNow,
       lock,
       setPinCode,
       unlock,

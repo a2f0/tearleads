@@ -75,14 +75,17 @@ function IdentityDeveloperDetails({ model }: { model: IdentityManagerModel }) {
   );
 }
 
-function getIdentitySectionActions({
-  backupPrompt,
-  canAuthenticate,
-  identity,
-  identityMutations,
-  localKeyringLocked,
-  registration,
-}: IdentityManagerModel): IdentityActionToolbarProps {
+function getIdentitySectionActions(
+  {
+    backupPrompt,
+    canAuthenticate,
+    identity,
+    identityMutations,
+    localKeyringLocked,
+    registration,
+  }: IdentityManagerModel,
+  locked: boolean,
+): IdentityActionToolbarProps {
   return {
     addDeviceLabel: identityMutations.addDeviceLabel,
     canAuthenticate,
@@ -98,15 +101,18 @@ function getIdentitySectionActions({
     handleDestroyKeyPair: identityMutations.requestDestroyKeyPackage,
     handleRegisterIdentity: identityMutations.handleRegisterIdentity,
     hasSigningKeyPair: identity.signingFingerprint !== null,
-    identityBusy: identity.identityTransitionInFlight
-      ? "transition"
-      : identityMutations.identityBusy,
+    identityBusy:
+      locked || identity.identityTransitionInFlight
+        ? "transition"
+        : identityMutations.identityBusy,
   };
 }
 
 export function IdentityManagerGeneralSection({
+  locked = false,
   model,
 }: {
+  locked?: boolean;
   model: IdentityManagerModel;
 }) {
   const { identity, identityMutations, identityState, registration, session } =
@@ -118,7 +124,7 @@ export function IdentityManagerGeneralSection({
   // none yet shows them first, for the identity it was pressed for.
   const [agreeingFor, setAgreeingFor] = useState<string | null>(null);
   const actions = {
-    ...getIdentitySectionActions(model),
+    ...getIdentitySectionActions(model, locked),
     handleRegisterIdentity: registration.legalTermsRequired
       ? async () => setAgreeingFor(identity.signingFingerprint)
       : identityMutations.handleRegisterIdentity,

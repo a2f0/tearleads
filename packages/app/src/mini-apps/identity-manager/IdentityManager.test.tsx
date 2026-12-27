@@ -13,6 +13,7 @@ import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
+  seedAuthenticatedIdentity,
   TestWebSocket,
 } from "../../../test/helpers/identityManagerTestRuntime";
 import "../../../test/helpers/msw/server";
@@ -92,19 +93,10 @@ async function renderAuthenticatedIdentityManagerWithSessions(
   const originalListSessions = tearleads.session.listSessions;
   spyOn(tearleads, "requestWebSocketTicket").mockResolvedValue(null);
   tearleads.session.listSessions = async () => [...currentSessions];
-  await act(async () => {
-    await tearleads.identity.setKeyPairs({
-      encapsulationKeyPair: null,
-      signingFingerprint: "b".repeat(64),
-      signingKeyPair: generateSigningSeedAndKeyPair(),
-    });
-    tearleads.session.setContext({
-      authToken: "test-token",
-      containerId: "container-1",
-      isAuthenticated: true,
-      organizationId: "org-1",
-      userId: "user-1",
-    });
+  await seedAuthenticatedIdentity(tearleads, {
+    authToken: "test-token",
+    organizationId: "org-1",
+    signingFingerprint: "b".repeat(64),
   });
 
   view.rerender(

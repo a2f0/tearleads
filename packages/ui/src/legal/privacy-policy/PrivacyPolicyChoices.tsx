@@ -24,8 +24,27 @@ export function PrivacyPolicyChoices({
           <li>
             <strong>On your devices:</strong> local data remains until you
             remove it or your browser or device removes it. Destroying a local
-            identity is not a request to erase all remote records or cancel
-            billing.
+            identity or resetting a device removes only local data; it does not
+            delete your remote account or cancel billing.
+          </li>
+          <li>
+            <strong>Account deletion:</strong> you can permanently delete your
+            account inside Tearleads (Identity Manager → Delete Account, or from
+            Settings) or through the web app via our{" "}
+            <a href={siteHref("/delete-account/")}>account deletion page</a>.
+            Account deletion permanently removes your personal organization’s
+            synced folders, documents, and encrypted files, your active
+            sessions, two-factor authentication settings, recovery codes,
+            encrypted device key envelopes, and the local keys and data on that
+            device. Active web subscriptions are automatically cancelled at the
+            end of the current billing period; store-billed subscriptions (App
+            Store or Google Play) must be cancelled separately in your store’s
+            subscription settings. A deleted-account tombstone, public signing
+            key fingerprints (so shared organizations can verify historical
+            signatures and fingerprints cannot be reused), a platform deletion
+            audit record, and billing or financial records required by law
+            remain. Purged encrypted files are physically removed after the
+            normal cleanup grace period.
           </li>
           <li>
             <strong>Synced content:</strong> deletion updates live service
@@ -72,8 +91,12 @@ export function PrivacyPolicyChoices({
         <h2 id={id("rights-title")}>8. Your choices and privacy rights</h2>
         <p>
           You can use local features without buying Sync, export available local
-          data, manage sharing permissions, revoke sessions, and delete local
-          data through the app. You can separately{" "}
+          data, manage sharing permissions, revoke sessions, delete local data,
+          or{" "}
+          <a href={siteHref("/delete-account/")}>
+            permanently delete your account
+          </a>{" "}
+          through the app or on the web. You can separately{" "}
           <a href={siteHref("/manage-subscription/")}>
             manage or cancel a web subscription
           </a>

@@ -6,6 +6,7 @@ import {
   KeyIcon,
   LockIcon,
   ShieldCheckIcon,
+  TrashIcon,
 } from "../../components/icons/themedIcons";
 import type { MiniAppSection } from "../../components/mini-app/MiniAppSectionNavigation";
 import type { IdentityManagerView } from "./routes";
@@ -32,4 +33,5 @@ export const IDENTITY_MANAGER_SECTIONS: ReadonlyArray<
     view: "active-sessions",
   },
   { icon: HardDriveIcon, label: "Local Data", view: "local-data" },
+  { icon: TrashIcon, label: "Delete Account", view: "delete-account" },
 ];

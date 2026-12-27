@@ -144,6 +144,26 @@ for (const [environment, supportSetting] of [
           : legalDetails.email;
       expect(billing).toContain(`href="mailto:${billingContact}"`);
       expect(billing).toContain(`>${billingContact}</a>`);
+      const deleteAccount = await Bun.file(
+        resolve(output, "delete-account/index.html"),
+      ).text();
+      const expectedAppUrl = staging
+        ? "https://app-staging.tearleads.com"
+        : "https://app.tearleads.com";
+      expect(deleteAccount).toContain(
+        `href="${expectedAppUrl}/app/identity-manager/delete-account"`,
+      );
+      expect(deleteAccount).toContain(`href="mailto:${billingContact}"`);
+      expect(deleteAccount).toContain(`>${billingContact}</a>`);
+      expect(deleteAccount).toContain("tombstone");
+      expect(deleteAccount).toContain("App Store");
+      expect(deleteAccount).toContain("Google Play");
+      expect(deleteAccount).toContain('href="/manage-subscription/"');
+      expect(deleteAccount).toContain('href="/privacy-policy/#retention"');
+      expect(
+        deleteAccount.includes('name="robots" content="noindex, nofollow"'),
+      ).toBe(staging);
+      expect(index).toContain('href="/delete-account/"');
       for (const [route, contentMarker] of [
         ["privacy-policy", "Limited error diagnostics"],
         ["terms-of-service", "Limits on liability"],
@@ -164,6 +184,7 @@ for (const [environment, supportSetting] of [
             "90 days",
             "connection IP address",
             "administrator login",
+            'href="/delete-account/"',
           ])
             expect(html).toContain(disclosure);
           expect(html).not.toContain("does not change its behavior");

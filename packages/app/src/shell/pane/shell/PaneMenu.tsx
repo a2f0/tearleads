@@ -1,5 +1,6 @@
 import { Menu, type MenuPosition } from "@tearleads/windowing";
 import { useCallback } from "react";
+import { useAccountDeletionLocked } from "../../../providers/identity/accountDeletionLock";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { PaneContextMenuItems } from "./PaneContextMenuItems";
@@ -13,6 +14,7 @@ export function PaneMenu({
   position: MenuPosition;
   onClose: () => void;
 }) {
+  const accountDeletionLocked = useAccountDeletionLocked();
   const { generateKey, identityTransitionInFlight, signingFingerprint } =
     useIdentity();
   const localKeyringLock = useLocalKeyringLock();
@@ -27,7 +29,9 @@ export function PaneMenu({
     <Menu position={position} onClose={onClose}>
       <PaneContextMenuItems
         surface={surface}
-        identityTransitionInFlight={identityTransitionInFlight}
+        identityTransitionInFlight={
+          identityTransitionInFlight || accountDeletionLocked
+        }
         hasSigningKeyPair={hasSigningKeyPair}
         paneLocked={paneLocked}
         position={position}

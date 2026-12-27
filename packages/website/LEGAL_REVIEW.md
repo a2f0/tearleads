@@ -4,7 +4,10 @@ The owner authorized publication of the Privacy Policy and Terms of Service on
 September 14, 2026, and of the click-analytics (CT) disclosure, with browser
 privacy preferences honored, on October 22, 2026. The current revision
 discloses CT click analytics, its Tearleads, LLC operator, Cloudflare hosting,
-IP/geography, and 90-day retention.
+IP/geography, and 90-day retention. Account deletion disclosures referencing
+`/delete-account/` were added under issue #4528 while intentionally keeping
+`LEGAL_TERMS_VERSION` at `2026-10-22` pending formal legal publication review
+so already-installed mobile and desktop builds can continue registering.
 [`src/legal.ts`](src/legal.ts) records the current effective date and sets
 `isDraft: false`.
 Both documents render in full in production, staging, and local builds, with an
@@ -112,6 +115,7 @@ Build and review both pages again, then deploy only when publication is authoriz
 | Session IPs and activity | [`packages/api/src/routes/auth/sessions.ts`](../api/src/routes/auth/sessions.ts), [`packages/api/src/middleware/session.ts`](../api/src/middleware/session.ts) |
 | Registration assent: documents shown, revision and time recorded | [`packages/app/src/components/identity/legal-terms/LegalTermsAgreementPanel.tsx`](../app/src/components/identity/legal-terms/LegalTermsAgreementPanel.tsx), [`packages/core/crates/tearleads-cli/src/cmd_register.rs`](../core/crates/tearleads-cli/src/cmd_register.rs), [`packages/api/src/workflows/auth/registration.ts`](../api/src/workflows/auth/registration.ts), [`packages/api-shared/src/schema/users.ts`](../api-shared/src/schema/users.ts) |
 | Local identity destruction is local | [`packages/app/src/providers/identity/useDestroyKey.ts`](../app/src/providers/identity/useDestroyKey.ts) |
+| Authenticated in-app and web account deletion | [`src/pages/delete-account.astro`](src/pages/delete-account.astro), [`packages/app/src/mini-apps/identity-manager/delete-account/IdentityManagerDeleteAccountSection.tsx`](../app/src/mini-apps/identity-manager/delete-account/IdentityManagerDeleteAccountSection.tsx), [`packages/api/src/routes/auth/accountDeletion.ts`](../api/src/routes/auth/accountDeletion.ts), [`packages/api/src/services/auth/accountDeletion.ts`](../api/src/services/auth/accountDeletion.ts) |
 | Billing providers and platform responsibilities | [`docs/developer/billing/revenuecat-billing.md`](../../docs/developer/billing/revenuecat-billing.md) |
 | Billing-email cancellation | [`src/pages/manage-subscription.astro`](src/pages/manage-subscription.astro), [`packages/api/src/billing/stripeCustomerEmail.ts`](../api/src/billing/stripeCustomerEmail.ts) |
 | Blob lifecycle and durable audit metadata | [`docs/sync/attachment-retention.md`](../../docs/sync/attachment-retention.md) |
