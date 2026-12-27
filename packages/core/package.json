@@ -64,6 +64,8 @@
     "test:rust": "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
     "test:rust:cli": "cargo test -p tearleads-cli",
     "test:rust:engine": "cargo test -p tearleads-engine",
+    "test:rust:engine:other": "cargo test -p tearleads-engine -- --skip sync::",
+    "test:rust:engine:sync": "cargo test -p tearleads-engine -- sync::",
     "test:rust:engine-wasm": "cargo test -p tearleads-engine-wasm --features dev-services",
     "test:rust:others": "cargo test --workspace --exclude tearleads-engine --exclude tearleads-engine-wasm --exclude tearleads-cli && cargo test -p tearleads-wasm --features page-only",
     "test:ts": "bun test src scripts",

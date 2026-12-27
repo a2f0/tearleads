@@ -52,6 +52,8 @@ test("the parts of the core workflow together test every crate", async () => {
       "cargo test --workspace && cargo test -p tearleads-wasm --features page-only",
     "test:rust:cli": "cargo test -p tearleads-cli",
     "test:rust:engine": "cargo test -p tearleads-engine",
+    "test:rust:engine:other": "cargo test -p tearleads-engine -- --skip sync::",
+    "test:rust:engine:sync": "cargo test -p tearleads-engine -- sync::",
     "test:rust:engine-wasm":
       "cargo test -p tearleads-engine-wasm --features dev-services",
     "test:rust:others":
@@ -65,10 +67,12 @@ test("the parts of the core workflow together test every crate", async () => {
     "check:oss-proto",
     "lint:native-abi:fresh",
     "test:rust:cli",
-    "test:rust:engine",
+    "test:rust:engine:sync",
+    "test:rust:engine:other",
     "test:rust:engine-wasm",
     "test:rust:others",
-    "check:oss-billing engine-tests",
+    "check:oss-billing engine-sync-tests",
+    "check:oss-billing engine-other-tests",
     "check:oss-billing engine-wasm-tests",
     "check:oss-billing cli-tests",
     "check:oss-billing other-tests",
