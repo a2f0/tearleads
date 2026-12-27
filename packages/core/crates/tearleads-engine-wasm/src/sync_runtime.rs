@@ -103,6 +103,9 @@ pub(crate) struct WasmSyncRuntime {
     /// Already-demanded organizations needing background read-model reconciliation after WS hints
     /// (`Some(cursor)` skips if already applied locally; `None` forces reconciliation on revoke).
     pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
+    /// Per-organization backoff `(attempts, retry_at_ms)` for transient background
+    /// read-model sync failures.
+    pub(crate) org_read_model_retry: StringMap<(u32, u64)>,
     /// What sync checks about organizations beside their directories.
     pub(crate) checks: OrganizationChecks,
     /// Whether network connectivity is enabled for background sync and realtime.
@@ -171,6 +174,7 @@ impl WasmSyncRuntime {
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
             pending_org_read_model_syncs: StringMap::new(),
+            org_read_model_retry: StringMap::new(),
             checks: OrganizationChecks::default(),
             online: true,
             pending_ack_discovery_recovery: false,
@@ -243,6 +247,7 @@ impl WasmSyncRuntime {
             self.claimed_role_ids.clear();
             let _ = self.clear_adoption_retry_backoff();
             self.pending_org_read_model_syncs.clear();
+            self.org_read_model_retry.clear();
             self.checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();
@@ -303,13 +308,17 @@ impl WasmSyncRuntime {
     }
 
     /// Reconciles the WebSocket `known_organizations` declaration with current
-    /// organization sync pauses: drops a paused declaration and restores the
-    /// active organization's declaration once unpaused.
+    /// active organization and sync pauses so the socket always tracks the
+    /// active unpaused organization (or `None` when paused/unset).
     pub(crate) fn reconcile_declared_organization<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         effects: &mut Vec<HostEffect>,
     ) {
+        let target = self
+            .active_organization_id()
+            .filter(|id| !self.engine.is_organization_sync_blocked(id))
+            .map(str::to_owned);
         let desired = self
             .engine
             .realtime()
@@ -319,16 +328,44 @@ impl WasmSyncRuntime {
             && self.engine.is_organization_sync_blocked(org_id)
         {
             let _ = self.pending_org_read_model_syncs.remove(org_id);
+            let _ = self.org_read_model_retry.remove(org_id);
             self.checks.org_policy_warm.clear_org(org_id);
-            self.sync_declared_organization(host, None, effects);
+        }
+        if desired != target {
+            self.sync_declared_organization(host, target.as_deref(), effects);
+        }
+    }
+
+    /// Schedules an exponential-backoff retry (`10s -> 20s -> 40s -> 60s`) for a
+    /// failed background read-model sync.
+    pub(crate) fn schedule_bg_org_read_model_retry(&mut self, organization_id: &str, now_ms: u64) {
+        if self.engine.is_organization_sync_blocked(organization_id) {
             return;
         }
-        if desired.is_none()
-            && let Some(active) = self.active_organization_id().map(str::to_owned)
-            && !self.engine.is_organization_sync_blocked(&active)
-        {
-            self.sync_declared_organization(host, Some(&active), effects);
-        }
+        let attempts = self
+            .org_read_model_retry
+            .get(organization_id)
+            .map_or(0, |(a, _)| *a)
+            .saturating_add(1);
+        let delay = 10_000_u64
+            .saturating_mul(1 << attempts.saturating_sub(1).min(8))
+            .min(60_000);
+        let _ = self.org_read_model_retry.insert(
+            organization_id.to_owned(),
+            (attempts, now_ms.saturating_add(delay)),
+        );
+        let _ = self
+            .pending_org_read_model_syncs
+            .insert(organization_id.to_owned(), None);
+    }
+
+    /// Earliest future retry deadline for a failed background read-model sync.
+    pub(crate) fn org_read_model_retry_wakeup_ms(&self) -> Option<u64> {
+        self.pending_org_read_model_syncs
+            .keys()
+            .filter(|org_id| !self.engine.is_organization_sync_blocked(org_id))
+            .filter_map(|org_id| self.org_read_model_retry.get(org_id).map(|(_, at)| *at))
+            .min()
     }
 
     pub(crate) fn on_timer<H: EngineHostCallbacks>(

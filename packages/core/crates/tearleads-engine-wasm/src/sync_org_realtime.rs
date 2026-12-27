@@ -84,6 +84,7 @@ impl WasmSyncRuntime {
                 .ok()
                 .flatten();
             if applied.as_deref() != Some(cursor.as_str()) {
+                let _ = self.org_read_model_retry.remove(org_id);
                 enqueue_pending_org_read_model_sync(
                     &mut self.pending_org_read_model_syncs,
                     org_id,
@@ -118,8 +119,10 @@ impl WasmSyncRuntime {
                     (Some(local), Some(remote)) if local == remote
                 );
                 if up_to_date {
+                    let _ = self.org_read_model_retry.remove(org_id);
                     self.schedule_active_org_policy_warm(org_id);
                 } else {
+                    let _ = self.org_read_model_retry.remove(org_id);
                     enqueue_pending_org_read_model_sync(
                         &mut self.pending_org_read_model_syncs,
                         org_id,

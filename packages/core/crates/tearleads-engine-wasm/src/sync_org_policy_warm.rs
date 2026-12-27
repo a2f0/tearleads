@@ -1,26 +1,8 @@
 //! Low-priority background policy history & directory warmer for the active
-//! organization (#3424).
-//!
-//! ## Transition table (`OrgPolicyWarmStatus`)
-//!
-//! | State | Event | Next State |
-//! | --- | --- | --- |
-//! | `Idle` | `Changed` | `Due` |
-//! | `Due` | `Started { pass }` | `Warming { pass, again: false, attempts: 0 }` |
-//! | `Warming { pass, .. }` | `Changed` | `Warming { pass, again: true, attempts }` |
-//! | `Warming { pass, .. }` | `Interrupted { pass }` (matching) | `Due` |
-//! | `Warming { pass, again: true, .. }` | `Finished { pass, .. }` (matching) | `Due` |
-//! | `Warming { pass, again: false, .. }` | `Finished { pass, retry_at_ms: Some(t), attempts }` | `Resting { retry_at_ms: t, attempts }` |
-//! | `Warming { pass, again: false, .. }` | `Finished { pass, retry_at_ms: None, .. }` | `Idle` |
-//! | `Resting { .. }` | `Changed` | `Due` |
-//! | `Resting { attempts, .. }` | `Started { pass }` | `Warming { pass, again: false, attempts }` |
-//! | Any | `Cleared` | `Idle` |
-//! | Any | `Interrupted` / `Finished` with non-matching `pass` | unchanged |
-//!
-//! Every transition goes through [`OrgPolicyWarmStatus::next`]. Before issuing
-//! any HTTP request, [`WasmSyncRuntime::start_due_org_policy_warm`] checks
-//! [`is_org_policy_window_warm`] locally in SQLite so a settled active
-//! organization incurs zero HTTP traffic.
+//! organization (#3424). All transitions go through [`OrgPolicyWarmStatus::next`]:
+//! `Idle -> Due -> Warming { pass, again, attempts } -> Idle | Due | Resting`.
+//! Before issuing HTTP, [`WasmSyncRuntime::start_due_org_policy_warm`] verifies
+//! warmth locally via [`is_org_policy_window_warm`] (zero HTTP when settled).
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
@@ -239,6 +221,10 @@ impl ActiveOrgPolicyWarmer {
         pass
     }
 
+    pub(crate) fn is_current(&self, organization_id: &str, pass: u64) -> bool {
+        self.target_org_id.as_deref() == Some(organization_id) && self.status.is_warming(pass)
+    }
+
     pub(crate) fn interrupt(&mut self, organization_id: &str, pass: u64) {
         if self.target_org_id.as_deref() == Some(organization_id) {
             self.status = self.status.next(OrgPolicyWarmEvent::Interrupted { pass });
@@ -316,7 +302,14 @@ fn is_retryable_warm_error(err: &SyncError) -> bool {
             true
         }
         SyncError::HttpStatus(http) if matches!(http.status, 403 | 404 | 410) => false,
-        other => other.is_transient_failure() || matches!(other, SyncError::Port(_)),
+        other => {
+            other.is_transient_failure()
+                || matches!(
+                    other,
+                    SyncError::Port(_)
+                        | SyncError::Repo(tearleads_client::repos::RepoError::Storage(_))
+                )
+        }
     }
 }
 
@@ -374,9 +367,16 @@ impl WasmSyncRuntime {
         };
         let org_id = org_id.to_owned();
         let mut storage = HostStoragePort::new(host);
-        let Ok(Some(state)) = load_org_read_model_state(&mut storage, &org_id) else {
-            self.checks.org_policy_warm.mark_settled_idle(&org_id, None);
-            return;
+        let state = match load_org_read_model_state(&mut storage, &org_id) {
+            Ok(Some(state)) => state,
+            Ok(None) => {
+                self.checks.org_policy_warm.mark_settled_idle(&org_id, None);
+                return;
+            }
+            Err(_) => {
+                self.checks.org_policy_warm.rest(&org_id, now_ms);
+                return;
+            }
         };
         if self
             .checks

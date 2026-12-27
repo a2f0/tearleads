@@ -307,3 +307,95 @@ fn due_warm_with_foreground_read_in_flight_arms_no_zero_delay_timer() {
         "future Resting backoff must arm its 10s retry timer: {effects:?}"
     );
 }
+
+#[test]
+fn late_foreign_org_sync_does_not_displace_active_org_ws_declaration() {
+    use crate::test_host::NativeCallbackHost;
+
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = crate::session_state::WasmEngineState::default();
+    crate::commands::migrate_schema_core(&host, &mut state).unwrap();
+    let mut rt = acknowledged_runtime("org-b");
+    let mut effects = Vec::new();
+    rt.driver.transition(
+        DriverEvent::WsStateChanged(WebSocketState::Open),
+        &mut effects,
+    );
+    rt.sync_declared_organization(&host, Some("org-b"), &mut effects);
+    assert_eq!(
+        rt.engine.realtime().desired_organization_id(),
+        Some("org-b")
+    );
+    assert_eq!(
+        rt.engine.realtime().declared_organization_id(),
+        Some("org-b")
+    );
+
+    // Late foreground syncReadModel(org-a) after switching active org A -> B
+    // must NOT overwrite the WebSocket declaration for active org B.
+    let _ = rt
+        .start_org_read_model_sync(
+            &host,
+            "org-a",
+            "user-1",
+            "2026-04-01T00:00:00.000Z".to_owned(),
+        )
+        .unwrap();
+    assert_eq!(
+        rt.engine.realtime().desired_organization_id(),
+        Some("org-b")
+    );
+    assert_eq!(
+        rt.engine.realtime().declared_organization_id(),
+        Some("org-b")
+    );
+
+    // Reconcile also restores org-b if desired somehow drifted.
+    let mut ws = EffectWebSocketPort::new(WebSocketState::Open);
+    let _ = rt
+        .engine
+        .realtime_mut()
+        .set_desired_organization_with_cursor(&mut ws, Some("org-a"), None);
+    effects.clear();
+    rt.reconcile_declared_organization(&host, &mut effects);
+    assert_eq!(
+        rt.engine.realtime().desired_organization_id(),
+        Some("org-b")
+    );
+    assert_eq!(
+        rt.engine.realtime().declared_organization_id(),
+        Some("org-b")
+    );
+}
+
+#[test]
+fn retryable_errors_and_bg_read_model_backoff() {
+    assert!(is_retryable_warm_error(&SyncError::Repo(
+        tearleads_client::repos::RepoError::Storage(tearleads_client::ports::PortError::Busy(
+            "database is locked".to_owned()
+        )),
+    )));
+    assert!(is_retryable_warm_error(&SyncError::Repo(
+        tearleads_client::repos::RepoError::Storage(tearleads_client::ports::PortError::Io(
+            "disk transient".to_owned()
+        )),
+    )));
+
+    let mut rt = acknowledged_runtime("org-1");
+    rt.schedule_bg_org_read_model_retry("org-1", 10_000);
+    assert_eq!(rt.org_read_model_retry_wakeup_ms(), Some(20_000));
+    rt.schedule_bg_org_read_model_retry("org-1", 20_000);
+    assert_eq!(rt.org_read_model_retry_wakeup_ms(), Some(40_000));
+    let mut effects = Vec::new();
+    rt.reconcile_wakeup_timer(20_000, &mut effects);
+    assert!(
+        effects.iter().any(|fx| matches!(
+            fx,
+            HostEffect::ScheduleTimer {
+                delay_ms: 20_000,
+                ..
+            }
+        )),
+        "background read-model retry must arm future wakeup timer: {effects:?}"
+    );
+}

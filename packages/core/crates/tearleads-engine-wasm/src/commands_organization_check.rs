@@ -183,6 +183,17 @@ impl WasmSyncRuntime {
             }
             return;
         }
+        if let OrganizationCheck::OrgPolicyWarm { pass } = st.run.check
+            && (self
+                .engine
+                .is_organization_sync_blocked(&st.run.organization_id)
+                || !self
+                    .checks
+                    .org_policy_warm
+                    .is_current(&st.run.organization_id, pass))
+        {
+            return;
+        }
         let mut run = st.run;
         run.answers.push(RecordedHttpStep {
             request_digest: st.request_digest,

@@ -314,8 +314,8 @@ acknowledged cursors match, the client sends zero
 `GET /organizations/:organizationId/read-model` requests; otherwise it enqueues
 one delta or snapshot catch-up. A paused active organization is never declared
 and sends no organization read-model or background policy requests until
-resumed. Foreign organizations stay demand-scoped: they are declared only when
-a read-model sync targets that organization, and switching the active
+resumed. Foreign organizations stay demand-scoped over HTTP without displacing
+the active organization's WebSocket subscription; switching the active
 organization declares the new active organization.
 
 After the active organization's read model settles, a low-priority warmer

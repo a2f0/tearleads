@@ -76,7 +76,7 @@ impl std::fmt::Debug for RegistrationAuthorContext<'_> {
 }
 
 /// Signed version-1 principal policy (group or organization) ready for request & SQLite cache.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BuiltPrincipalPolicy {
     /// `"group"` or `"organization"`.
     pub principal_type: String,
@@ -102,6 +102,16 @@ pub struct BuiltPrincipalPolicy {
     pub member_envelopes_json: Value,
     /// Complete wire request object (`state`, `encryptedPayload`, `projection`, `grants`, `memberEnvelopes`).
     pub request_json: Value,
+}
+
+impl std::fmt::Debug for BuiltPrincipalPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "BuiltPrincipalPolicy {{ principal_type: {:?}, principal_id: {:?}, state_hash: {:?}, .. }}",
+            self.principal_type, self.principal_id, self.state_hash
+        )
+    }
 }
 
 impl BuiltPrincipalPolicy {
@@ -412,9 +422,8 @@ pub fn build_founding_principal_policies<R: RngPort + ?Sized>(
     Ok((admin_policy, member_policy, org_policy))
 }
 
-/// Persists founding version-1 principal policies (`Admins`, `Members`,
-/// `Organization`), their checkpoints, bundles, history indexes, and
-/// `organization_policy_directories` rows into `tx`.
+/// Persists founding v1 policies, checkpoints, bundles, and best-effort history
+/// indexes plus `organization_policy_directories` rows into `tx`.
 ///
 /// # Errors
 /// Returns [`SyncError`] on serialization, checkpoint/bundle SQLite failure, or
@@ -462,34 +471,27 @@ pub fn persist_founding_principal_policies<S: StoragePort + ?Sized>(
             Some((1, p.state_hash.as_str())),
             &[],
         )?;
-        let entry = json_obj! {
-            "state": &p.state_json,
-            "projection": &p.projection_json,
-            "grants": &p.grants_json,
-        };
+        let entry = json_obj! { "state": &p.state_json, "projection": &p.projection_json, "grants": &p.grants_json };
         let current_bundle = json_obj! {
-            "currentState": &p.state_json,
-            "currentProjection": &p.projection_json,
-            "currentGrants": &p.grants_json,
-            "currentPayload": &p.payload_json,
+            "currentState": &p.state_json, "currentProjection": &p.projection_json,
+            "currentGrants": &p.grants_json, "currentPayload": &p.payload_json,
             "currentMemberEnvelopes": &p.member_envelopes_json,
         };
         let payload_ct = p.payload_json.get("ciphertext").and_then(Value::as_str);
-        if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) =
-            run_in_savepoint(tx, "persist_reg_policy_idx", |sp| {
-                let idx = PersistPolicyHistoryIndexInput {
-                    organization_id: org_id,
-                    principal_type: &p.principal_type,
-                    principal_id: &p.principal_id,
-                    entries: std::slice::from_ref(&entry),
-                    current_bundle: Some(&current_bundle),
-                    current_payload_ciphertext: payload_ct,
-                    force_full_rewrite: false,
-                };
-                persist_verified_policy_history_index(sp, &idx)
-                    .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
-            })
-        {
+        let sp = run_in_savepoint(tx, "persist_reg_policy_idx", |sp| {
+            let idx = PersistPolicyHistoryIndexInput {
+                organization_id: org_id,
+                principal_type: &p.principal_type,
+                principal_id: &p.principal_id,
+                entries: std::slice::from_ref(&entry),
+                current_bundle: Some(&current_bundle),
+                current_payload_ciphertext: payload_ct,
+                force_full_rewrite: false,
+            };
+            persist_verified_policy_history_index(sp, &idx)
+                .map_err(|e| tearleads_client::repos::RepoError::Conflict(e.to_string()))
+        });
+        if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) = sp {
             return Err(err.into());
         }
     }

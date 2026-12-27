@@ -133,7 +133,11 @@ impl WasmSyncRuntime {
     ) {
         let next_org = |rt: &Self| {
             let admitted = |org_id: &&String| {
-                rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms)
+                let due = rt
+                    .org_read_model_retry
+                    .get(org_id.as_str())
+                    .is_none_or(|(_, at_ms)| *at_ms <= now_ms);
+                due && rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms)
             };
             rt.pending_org_read_model_syncs
                 .keys()
