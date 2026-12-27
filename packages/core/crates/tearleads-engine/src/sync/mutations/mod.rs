@@ -20,6 +20,8 @@ pub mod delete_container;
 mod delete_container_local;
 mod delete_container_remote;
 mod delete_container_unlink;
+#[cfg(test)]
+mod lean_lineage_vectors;
 /// `container.move` local-intent replay with structural refusal reversion.
 pub mod move_intent_replay;
 mod plan_create;

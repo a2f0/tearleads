@@ -1,12 +1,17 @@
 import Tearleads.Access.PathAccess
 import Tearleads.Access.CheckpointLineage
+import Tearleads.Access.VectorsPathLineage
 
 /-!
 # Access-algebra vector export (Gate F4 of #2682)
 
-Generates `formal/lean/vectors/access.json`, replayed directly through the
-production Rust engine (`packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs`)
-and through `@tearleads/crypto` (`packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts`).
+Generates `formal/lean/vectors/access.json`:
+- `pathAccess`, `pathIntegrity`, `checkpoint`, and `lineage` replay through
+  Rust `tearleads-core` (`packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs`)
+  and `@tearleads/crypto` (`packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts`).
+- `citedAncestorRegression`, `servedAncestorDescent`, and `documentFloors`
+  replay through Rust `tearleads-engine`
+  (`packages/core/crates/tearleads-engine/src/sync/mutations/lean_lineage_vectors.rs`).
 -/
 
 namespace Tearleads.Access.Vectors
@@ -166,8 +171,13 @@ def fixture : String :=
   "from formal/lean (lake exe access-vectors); do not edit.\",\n" ++
   s!"  \"lean\": \"{Lean.versionString}\",\n" ++
   s!"  \"pathAccess\": {rowsJson (pathAccessCases.map PathAccessCase.json)},\n" ++
+  s!"  \"pathIntegrity\": {rowsJson (pathIntegrityCases.map PathIntegrityCase.json)},\n" ++
   s!"  \"checkpoint\": {rowsJson (checkpointCases.map CheckpointCase.json)},\n" ++
-  s!"  \"lineage\": {rowsJson (lineageCases.map LineageCase.json)}\n" ++
+  s!"  \"lineage\": {rowsJson (lineageCases.map LineageCase.json)},\n" ++
+  s!"  \"floorGraph\": \{\n    \"nodes\": {rowsJson (floorMemo.map verifiedNodeJson)}\n  },\n" ++
+  s!"  \"citedAncestorRegression\": {rowsJson (citedRegressionCases.map CitedRegressionCase.json)},\n" ++
+  s!"  \"servedAncestorDescent\": {rowsJson (servedDescentCases.map ServedDescentCase.json)},\n" ++
+  s!"  \"documentFloors\": {rowsJson (documentFloorCases.map DocumentFloorCase.json)}\n" ++
   "}\n"
 
 end Tearleads.Access.Vectors

@@ -14,6 +14,23 @@
     {"label":"ancestor-revoked-descendant-regrants-write","path":[[],[{"reaches":true,"level":"write"}],[{"reaches":true,"level":"read"}]],"expect":"write"},
     {"label":"deep-three-level-additive","path":[[{"reaches":true,"level":"read"}],[{"reaches":false,"level":"admin"},{"reaches":true,"level":"write"}],[{"reaches":true,"level":"admin"}]],"expect":"admin"}
   ],
+  "pathIntegrity": [
+    {"label":"empty-path","path":[],"minimum":"read","expectIntegrity":"ok","expectRequire":"missing_dependency"},
+    {"label":"single-root-admin-ok","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]}],"minimum":"admin","expectIntegrity":"ok","expectRequire":"ok"},
+    {"label":"single-root-read-unauthorized-for-write","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"read"}]}],"minimum":"write","expectIntegrity":"ok","expectRequire":"unauthorized"},
+    {"label":"non-root-start","path":[{"containerId":2,"orgId":1,"manifestHash":20,"parentContainerId":1,"parentManifestHash":10,"grants":[{"reaches":true,"level":"admin"}]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"half-null-parent-id-only","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":9,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"half-null-parent-hash-only","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":90,"grants":[{"reaches":true,"level":"admin"}]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"non-root-precedes-cross-org","path":[{"containerId":2,"orgId":1,"manifestHash":20,"parentContainerId":1,"parentManifestHash":10,"grants":[]},{"containerId":3,"orgId":2,"manifestHash":30,"parentContainerId":2,"parentManifestHash":20,"grants":[]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"cross-org-contiguous","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]},{"containerId":2,"orgId":2,"manifestHash":20,"parentContainerId":1,"parentManifestHash":10,"grants":[]}],"minimum":"read","expectIntegrity":"object_mismatch","expectRequire":"object_mismatch"},
+    {"label":"cross-org-precedes-duplicate-and-gap","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]},{"containerId":1,"orgId":2,"manifestHash":20,"parentContainerId":99,"parentManifestHash":990,"grants":[]}],"minimum":"read","expectIntegrity":"object_mismatch","expectRequire":"object_mismatch"},
+    {"label":"earlier-gap-precedes-later-cross-org","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]},{"containerId":3,"orgId":1,"manifestHash":30,"parentContainerId":2,"parentManifestHash":20,"grants":[]},{"containerId":4,"orgId":2,"manifestHash":40,"parentContainerId":3,"parentManifestHash":30,"grants":[]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"duplicate-root","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]},{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"ancestor-cycle-contiguous-parents","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]},{"containerId":2,"orgId":1,"manifestHash":20,"parentContainerId":1,"parentManifestHash":10,"grants":[]},{"containerId":1,"orgId":1,"manifestHash":11,"parentContainerId":2,"parentManifestHash":20,"grants":[]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"swapped-interior-nodes","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"admin"}]},{"containerId":3,"orgId":1,"manifestHash":30,"parentContainerId":2,"parentManifestHash":20,"grants":[]},{"containerId":2,"orgId":1,"manifestHash":20,"parentContainerId":1,"parentManifestHash":10,"grants":[]}],"minimum":"read","expectIntegrity":"missing_dependency","expectRequire":"missing_dependency"},
+    {"label":"f1-ancestor-advancement-ok","path":[{"containerId":1,"orgId":1,"manifestHash":11,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"write"}]},{"containerId":2,"orgId":1,"manifestHash":20,"parentContainerId":1,"parentManifestHash":10,"grants":[]},{"containerId":3,"orgId":1,"manifestHash":30,"parentContainerId":2,"parentManifestHash":20,"grants":[{"reaches":true,"level":"read"}]}],"minimum":"write","expectIntegrity":"ok","expectRequire":"ok"},
+    {"label":"valid-path-insufficient-access-unauthorized","path":[{"containerId":1,"orgId":1,"manifestHash":10,"parentContainerId":null,"parentManifestHash":null,"grants":[{"reaches":true,"level":"read"}]},{"containerId":2,"orgId":1,"manifestHash":20,"parentContainerId":1,"parentManifestHash":10,"grants":[{"reaches":false,"level":"admin"}]}],"minimum":"write","expectIntegrity":"ok","expectRequire":"unauthorized"}
+  ],
   "checkpoint": [
     {"label":"same-epoch-match","checkpoint":{"objectId":1,"orgId":1,"epoch":3,"manifestHash":30},"predecessors":[],"current":{"objectId":1,"orgId":1,"epoch":3,"manifestHash":30,"previousManifestHash":20},"expect":"ok"},
     {"label":"same-epoch-equivocation","checkpoint":{"objectId":1,"orgId":1,"epoch":3,"manifestHash":30},"predecessors":[],"current":{"objectId":1,"orgId":1,"epoch":3,"manifestHash":31,"previousManifestHash":20},"expect":"equivocation"},
@@ -35,5 +52,51 @@
     {"label":"reuse-earlier-epoch","epochs":[0,1,0],"expect":"key_epoch_reuse"},
     {"label":"reuse-across-keyless-gap","epochs":[0,1,null,0],"expect":"key_epoch_reuse"},
     {"label":"consecutive-repeat-then-reuse","epochs":[0,0,1,1,0],"expect":"key_epoch_reuse"}
+  ],
+  "floorGraph": {
+    "nodes": [
+    {"manifestHash":11,"containerId":1,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":null,"dependencyManifestHashes":[]},
+    {"manifestHash":12,"containerId":1,"orgId":1,"epoch":2,"previousManifestHash":11,"parentManifestHash":null,"dependencyManifestHashes":[]},
+    {"manifestHash":13,"containerId":1,"orgId":1,"epoch":3,"previousManifestHash":12,"parentManifestHash":null,"dependencyManifestHashes":[]},
+    {"manifestHash":120,"containerId":1,"orgId":1,"epoch":2,"previousManifestHash":11,"parentManifestHash":null,"dependencyManifestHashes":[]},
+    {"manifestHash":21,"containerId":2,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":11,"dependencyManifestHashes":[11]},
+    {"manifestHash":22,"containerId":2,"orgId":1,"epoch":2,"previousManifestHash":21,"parentManifestHash":11,"dependencyManifestHashes":[12]},
+    {"manifestHash":23,"containerId":2,"orgId":1,"epoch":3,"previousManifestHash":22,"parentManifestHash":11,"dependencyManifestHashes":[13]},
+    {"manifestHash":220,"containerId":2,"orgId":1,"epoch":2,"previousManifestHash":21,"parentManifestHash":11,"dependencyManifestHashes":[11]},
+    {"manifestHash":31,"containerId":3,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":22,"dependencyManifestHashes":[12,22]},
+    {"manifestHash":32,"containerId":3,"orgId":1,"epoch":2,"previousManifestHash":31,"parentManifestHash":22,"dependencyManifestHashes":[12,21]},
+    {"manifestHash":33,"containerId":3,"orgId":1,"epoch":2,"previousManifestHash":31,"parentManifestHash":21,"dependencyManifestHashes":[11,12,21]},
+    {"manifestHash":34,"containerId":3,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":22,"dependencyManifestHashes":[22]},
+    {"manifestHash":41,"containerId":4,"orgId":1,"epoch":1,"previousManifestHash":null,"parentManifestHash":null,"dependencyManifestHashes":[]},
+    {"manifestHash":90,"containerId":1,"orgId":1,"epoch":5,"previousManifestHash":91,"parentManifestHash":null,"dependencyManifestHashes":[]},
+    {"manifestHash":91,"containerId":1,"orgId":1,"epoch":4,"previousManifestHash":90,"parentManifestHash":null,"dependencyManifestHashes":[]}
+  ]
+  },
+  "citedAncestorRegression": [
+    {"label":"honest-root-advance","citedAncestors":[12],"previous":21,"expect":"ok"},
+    {"label":"honest-unchanged-ancestor","citedAncestors":[11],"previous":21,"expect":"ok"},
+    {"label":"regressed-below-previous-citation","citedAncestors":[11],"previous":22,"expect":"rollback"},
+    {"label":"regressed-below-previous-leaf-citation-only","citedAncestors":[11,21],"previous":31,"expect":"rollback"},
+    {"label":"same-epoch-fork-at-ancestor","citedAncestors":[120],"previous":22,"expect":"rollback"},
+    {"label":"regressed-below-child-parent-pin","citedAncestors":[12,21],"previous":32,"expect":"rollback"},
+    {"label":"regressed-below-child-citation","citedAncestors":[11,22],"previous":null,"expect":"rollback"},
+    {"label":"regressed-below-child-citation-with-leaf","citedAncestors":[11,22],"previous":34,"expect":"rollback"},
+    {"label":"duplicate-cited-heads-in-previous","citedAncestors":[12,21],"previous":33,"expect":"duplicate_entry"},
+    {"label":"cyclic-memo-refused","citedAncestors":[90],"previous":21,"expect":"rollback"}
+  ],
+  "servedAncestorDescent": [
+    {"label":"served-matches-cited","head":21,"servedAncestors":[11],"expect":"ok"},
+    {"label":"served-f1-advanced-multi-epoch","head":21,"servedAncestors":[13],"expect":"ok"},
+    {"label":"served-rolled-back-below-cited","head":22,"servedAncestors":[11],"expect":"rollback"},
+    {"label":"served-same-epoch-fork","head":22,"servedAncestors":[120],"expect":"rollback"},
+    {"label":"served-uncited-ancestor-ignored","head":21,"servedAncestors":[41],"expect":"ok"},
+    {"label":"head-duplicate-cited-ancestor","head":33,"servedAncestors":[12],"expect":"duplicate_entry"}
+  ],
+  "documentFloors": [
+    {"label":"doc-floor-advanced-ok","citedByCid":[[1,13],[2,23]],"floorByCid":[[2,21]],"floorManifestHashes":[12,22],"expect":"ok"},
+    {"label":"doc-floor-map-rollback","citedByCid":[[2,21]],"floorByCid":[[2,22]],"floorManifestHashes":[],"expect":"rollback"},
+    {"label":"doc-floor-hash-rollback","citedByCid":[[2,21]],"floorByCid":[],"floorManifestHashes":[22],"expect":"rollback"},
+    {"label":"doc-floor-same-epoch-fork","citedByCid":[[2,220]],"floorByCid":[],"floorManifestHashes":[22],"expect":"rollback"},
+    {"label":"doc-floor-missing-hash","citedByCid":[[2,22]],"floorByCid":[],"floorManifestHashes":[999],"expect":"missing_dependency"}
   ]
 }
