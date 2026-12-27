@@ -95,32 +95,33 @@ export function extractShardArg(args: readonly string[]): {
 }
 
 const PLAYWRIGHT_VALUE_FLAGS = new Set([
+  "--add-reporter",
+  "--browser",
   "-c",
   "--config",
   "-g",
   "--grep",
   "-G",
   "--grep-invert",
+  "--global-timeout",
   "-j",
   "--workers",
-  "--project",
-  "--reporter",
-  "--output",
-  "--retries",
-  "--timeout",
-  "--global-timeout",
+  "--last-failed-file",
   "--max-failures",
+  "--output",
+  "--project",
   "--repeat-each",
-  "--trace",
-  "--screenshot",
-  "--video",
-  "--tsconfig",
+  "--reporter",
+  "--retries",
+  "--run-agents",
   "--test-list",
   "--test-list-invert",
-  "--last-failed-file",
-  "--grep-title",
-  "--only-changed",
-  "-x",
+  "--timeout",
+  "--trace",
+  "--tsconfig",
+  "--ui-host",
+  "--ui-port",
+  "--update-source-method",
 ]);
 
 /** Rejects positional spec filters when combined with `--shard` (Playwright ORs positional filters). */
@@ -145,19 +146,25 @@ export function assertNoPositionalFilters(args: readonly string[]): void {
   }
 }
 
+/** The project of every test in a `playwright test --list --reporter=json` report. */
+export function listedProjects(suites: readonly ListedSuite[]): Set<string> {
+  const projects = new Set<string>();
+  const visit = (suite: ListedSuite) => {
+    for (const spec of suite.specs ?? [])
+      for (const { projectName } of spec.tests ?? []) projects.add(projectName);
+    for (const child of suite.suites ?? []) visit(child);
+  };
+  for (const suite of suites) visit(suite);
+  return projects;
+}
+
 /** Collects every top-level spec file and the projects that execute tests inside it. */
 export function listedSpecFiles(
   suites: readonly ListedSuite[],
 ): SpecFileEntry[] {
   const byFile = new Map<string, Set<string>>();
-  const visit = (suite: ListedSuite, projects: Set<string>) => {
-    for (const spec of suite.specs ?? [])
-      for (const { projectName } of spec.tests ?? []) projects.add(projectName);
-    for (const child of suite.suites ?? []) visit(child, projects);
-  };
   for (const suite of suites) {
-    const projects = new Set<string>();
-    visit(suite, projects);
+    const projects = listedProjects([suite]);
     if (projects.size === 0) continue;
     if (!suite.file) {
       throw new Error("Listed Playwright suite has tests without a file path");

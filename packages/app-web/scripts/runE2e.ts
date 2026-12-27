@@ -20,6 +20,15 @@ export function exitCodeFromSpawn(result: {
   return 1;
 }
 
+/** Places shard file regexes before caller flags so variadic flags like `--project` do not consume them. */
+export function buildPlaywrightArgs(input: {
+  readonly rest: readonly string[];
+  readonly shardFiles?: readonly string[];
+}): string[] {
+  if (!input.shardFiles) return [...input.rest];
+  return [...input.shardFiles.map(specFileRegex), ...input.rest];
+}
+
 if (import.meta.main) {
   const packageRoot = resolve(import.meta.dir, "..");
   const { shard, rest } = extractShardArg(process.argv.slice(2));
@@ -32,19 +41,21 @@ if (import.meta.main) {
     shard === undefined
       ? { ...cleanEnv }
       : { ...cleanEnv, TEARLEADS_E2E_SHARD: shard };
-  const playwrightArgs = [...rest];
 
+  let shardFiles: readonly string[] | undefined;
   if (shard !== undefined) {
     assertNoPositionalFilters(rest);
-    const selected = selectE2eShard(packageRoot, shard);
-    playwrightArgs.push(...selected.files.map(specFileRegex));
+    shardFiles = selectE2eShard(packageRoot, shard).files;
   }
 
   const child = Bun.spawnSync(
     [
       resolve(packageRoot, "node_modules/.bin/playwright"),
       "test",
-      ...playwrightArgs,
+      ...buildPlaywrightArgs({
+        rest,
+        ...(shardFiles ? { shardFiles } : {}),
+      }),
     ],
     {
       cwd: packageRoot,

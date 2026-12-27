@@ -7,19 +7,9 @@
  */
 import { resolve } from "node:path";
 import config from "../playwright.config";
-import { type ListedSuite, selectE2eShard } from "./e2eShards";
+import { listedProjects, selectE2eShard } from "./e2eShards";
 
-/** The project of every test in a `playwright test --list --reporter=json` report. */
-export function listedProjects(suites: readonly ListedSuite[]): Set<string> {
-  const projects = new Set<string>();
-  const visit = (suite: ListedSuite) => {
-    for (const spec of suite.specs ?? [])
-      for (const { projectName } of spec.tests ?? []) projects.add(projectName);
-    for (const child of suite.suites ?? []) visit(child);
-  };
-  for (const suite of suites) visit(suite);
-  return projects;
-}
+export { listedProjects };
 
 /** The browsers that run those projects, in the config's project order. */
 export function shardBrowsers(projectNames: ReadonlySet<string>): string[] {

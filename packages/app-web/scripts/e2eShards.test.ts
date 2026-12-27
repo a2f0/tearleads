@@ -11,7 +11,7 @@ import {
   partitionE2eShards,
   specFileRegex,
 } from "./e2eShards";
-import { exitCodeFromSpawn } from "./runE2e";
+import { buildPlaywrightArgs, exitCodeFromSpawn } from "./runE2e";
 
 const packageRoot = resolve(import.meta.dir, "..");
 
@@ -54,9 +54,24 @@ test("assertNoPositionalFilters rejects spec paths alongside --shard while allow
   expect(() => assertNoPositionalFilters(["e2e/app.spec.ts"])).toThrow(
     /cannot be combined with --shard/,
   );
+  expect(() => assertNoPositionalFilters(["-x", "e2e/app.spec.ts"])).toThrow(
+    /cannot be combined with --shard/,
+  );
   expect(() =>
     assertNoPositionalFilters(["--workers=2", "--", "e2e/app.spec.ts"]),
   ).toThrow(/cannot be combined with --shard/);
+});
+
+test("buildPlaywrightArgs places shard regexes before flags like --project", () => {
+  expect(
+    buildPlaywrightArgs({
+      shardFiles: ["app.spec.ts"],
+      rest: ["--project", "chromium"],
+    }),
+  ).toEqual(["[\\\\/]e2e[\\\\/]app\\.spec\\.ts$", "--project", "chromium"]);
+  expect(buildPlaywrightArgs({ rest: ["e2e/app.spec.ts"] })).toEqual([
+    "e2e/app.spec.ts",
+  ]);
 });
 
 test("exitCodeFromSpawn returns non-zero when a child process is killed by a signal", () => {
