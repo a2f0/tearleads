@@ -88,4 +88,4 @@ jobs:
           name: tearleads-core-native-windows
           path: packages/core/pkg/native/tearleads_native.dll
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
