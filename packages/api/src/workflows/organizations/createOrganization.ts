@@ -340,7 +340,9 @@ async function createOrganizationInTransaction(
 ): Promise<CreateOrganizationResponse> {
   // Lock the user row first (before any organization_billing lock) to keep a
   // single global lock order with account deletion and block in-flight
-  // organization creation once the account is tombstoned.
+  // organization creation once the account is tombstoned. `FOR NO KEY UPDATE`
+  // allows concurrent `FOR KEY SHARE` FK checks (e.g. device-chain commits)
+  // while still mutually excluding account deletion and suspension.
   const [lockedUser] = await tx
     .select({
       defaultOrganizationId: users.defaultOrganizationId,
@@ -349,7 +351,7 @@ async function createOrganizationInTransaction(
     .from(users)
     .where(eq(users.id, input.userId))
     .limit(1)
-    .for("update");
+    .for("no key update");
   if (!lockedUser) {
     throw new OrganizationProvisioningError("User not found", 404);
   }

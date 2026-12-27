@@ -3,32 +3,21 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import {
-  blobStages,
-  containerSyncTombstones,
-  documentManifestObservations,
   organizationBilling,
-  organizationBillingSeatAssignments,
-  organizationBillingSeatEvents,
-  organizationBillingStripeSeats,
   organizationRosterEntries,
-  purgedObjectReservations,
-  rootAuditEvents,
-  userDeviceStates,
   users,
-  userTwoFactor,
-  userTwoFactorRecoveryCodes,
 } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
-import { and, asc, count, eq, isNull, ne, or } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
-import { reconcileOrganizationBillingSeats } from "../../billing/organizationSeats";
-import {
-  appendOrganizationReadModelChangeInTransaction,
-  lockOrganizationReadModelHeadForUpdateInTransaction,
-  recordOrganizationReadModelChangeAudience,
-} from "../../organizations/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModelChanges";
 import { holdsRootSql } from "../../root/operatorOrganization";
 import { lockUserDeviceChain } from "../userDevices/store";
+import {
+  disableSharedOrganizationsAndReconcileSeats,
+  scrubUserRecordsAndSchedulePurge,
+} from "./commitScrub";
 import {
   assertAccountDeletionEligible,
   evaluateAccountDeletionPreflight,
@@ -39,6 +28,17 @@ import {
   type AccountDeletionPreflightState,
   type AccountDeletionStripeSnapshot,
 } from "./types";
+
+const MAX_ORGANIZATION_HEAD_LOCK_ATTEMPTS = 5;
+
+class AccountDeletionOrganizationHeadsChangedError extends Error {
+  constructor(readonly organizationIds: readonly string[]) {
+    super(
+      "Active organization memberships changed while locking account deletion",
+    );
+    this.name = "AccountDeletionOrganizationHeadsChangedError";
+  }
+}
 
 function assertStripeSnapshotMatchesBeforeCommit(input: {
   readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
@@ -66,241 +66,39 @@ function assertStripeSnapshotMatchesBeforeCommit(input: {
   }
 }
 
-async function releaseResidualSharedOrganizationSeat(input: {
-  readonly now: Date;
-  readonly organizationId: string;
-  readonly tx: DatabaseTransaction;
-  readonly userId: string;
-}): Promise<void> {
-  const sourceId = `account-delete:${input.userId}`;
-  const released = await input.tx
-    .update(organizationBillingSeatAssignments)
-    .set({
-      releasedAt: input.now,
-      releaseSourceId: sourceId,
-      releaseSourceType: "billing_transition",
-      updatedAt: input.now,
-    })
-    .where(
-      and(
-        eq(
-          organizationBillingSeatAssignments.organizationId,
-          input.organizationId,
-        ),
-        eq(organizationBillingSeatAssignments.userId, input.userId),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    )
-    .returning({ id: organizationBillingSeatAssignments.id });
-
-  if (released.length === 0) {
-    return;
-  }
-
-  const [billing] = await input.tx
-    .select({
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
-      seatCount: organizationBilling.seatCount,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, input.organizationId))
-    .limit(1);
-  const [activeCountRow] = await input.tx
-    .select({ value: count() })
+async function listActiveRosterOrganizationIds(
+  tx: DatabaseTransaction,
+  userId: string,
+): Promise<string[]> {
+  const rows = await tx
+    .select({ organizationId: organizationRosterEntries.organizationId })
     .from(organizationRosterEntries)
     .where(
       and(
-        eq(organizationRosterEntries.organizationId, input.organizationId),
+        eq(organizationRosterEntries.userId, userId),
         eq(organizationRosterEntries.status, "active"),
       ),
-    );
-
-  await input.tx.insert(organizationBillingSeatEvents).values({
-    activeSeatCount: activeCountRow?.value ?? 0,
-    billingPeriodEndsAt: billing?.currentPeriodEndsAt ?? null,
-    billingPeriodStartsAt: billing?.currentPeriodStartsAt ?? null,
-    eventType: "seat_released",
-    licensedSeatCount: billing?.seatCount ?? 0,
-    organizationId: input.organizationId,
-    quantityDelta: 0,
-    sourceId,
-    sourcePrincipalId: null,
-    sourcePrincipalType: null,
-    sourceType: "billing_transition",
-    userId: input.userId,
-  });
+    )
+    .orderBy(asc(organizationRosterEntries.organizationId));
+  return rows.map((row) => row.organizationId);
 }
 
-async function disableSharedOrganizationsAndReconcileSeats(input: {
-  readonly lockedHeadOrganizationIds: ReadonlySet<string>;
-  readonly now: Date;
-  readonly organizationIds: readonly string[];
-  readonly purgingSharedOrganizationIds: ReadonlySet<string>;
-  readonly tx: DatabaseTransaction;
-  readonly userId: string;
-}): Promise<string[]> {
-  const disabledOrganizationIds: string[] = [];
-  for (const organizationId of input.organizationIds) {
-    const changed = await input.tx
-      .update(organizationRosterEntries)
-      .set({
-        disabledAt: input.now,
-        disabledByUserId: input.userId,
-        leaveRequest: null,
-        status: "disabled",
-        syncPausedAt: null,
-        updatedAt: input.now,
-      })
-      .where(
-        and(
-          eq(organizationRosterEntries.organizationId, organizationId),
-          eq(organizationRosterEntries.userId, input.userId),
-          eq(organizationRosterEntries.status, "active"),
-        ),
+async function lockOrganizationHeadsInOrder(
+  tx: DatabaseTransaction,
+  organizationIds: readonly string[],
+  attemptedOrganizationIds: Set<string>,
+  lockedHeadOrganizationIds: Set<string>,
+): Promise<void> {
+  for (const organizationId of organizationIds) {
+    attemptedOrganizationIds.add(organizationId);
+    if (
+      await lockOrganizationReadModelHeadForUpdateInTransaction(
+        tx,
+        organizationId,
       )
-      .returning({ organizationId: organizationRosterEntries.organizationId });
-
-    if (changed.length === 0) {
-      continue;
+    ) {
+      lockedHeadOrganizationIds.add(organizationId);
     }
-
-    disabledOrganizationIds.push(organizationId);
-    if (input.lockedHeadOrganizationIds.has(organizationId)) {
-      recordOrganizationReadModelChangeAudience(organizationId, [input.userId]);
-      await appendOrganizationReadModelChangeInTransaction(input.tx, {
-        lanes: ["directory"],
-        organizationId,
-      });
-    }
-    if (!input.purgingSharedOrganizationIds.has(organizationId)) {
-      // `users.deletedAt` is already written in this transaction, so
-      // reconciliation releases the deleted user's seat and immediately
-      // promotes any waiting member in a seat-capped organization.
-      await reconcileOrganizationBillingSeats({
-        executor: input.tx,
-        now: input.now,
-        organizationId,
-        source: {
-          sourceId: `account-delete:${input.userId}`,
-          sourceType: "billing_transition",
-        },
-      });
-    }
-    await releaseResidualSharedOrganizationSeat({
-      now: input.now,
-      organizationId,
-      tx: input.tx,
-      userId: input.userId,
-    });
-  }
-  return disabledOrganizationIds;
-}
-
-async function scheduleOrganizationImmediatePurge(input: {
-  readonly now: Date;
-  readonly organizationId: string;
-  readonly tx: DatabaseTransaction;
-}): Promise<void> {
-  await input.tx
-    .update(organizationBilling)
-    .set({
-      checkoutAttemptExpiresAt: null,
-      checkoutAttemptId: null,
-      checkoutAttemptMode: null,
-      checkoutAttemptSeatQuantity: null,
-      checkoutAttemptStartedAt: null,
-      checkoutAttemptUserId: null,
-      disabledAt: input.now,
-      nativeRestoreClaimedAt: null,
-      nativeRestoreProvisioningRequestSha256: null,
-      nativeRestoreProvisioningResponse: null,
-      nativeRestoreUserId: null,
-      purgeAfter: input.now,
-      status: "disabled",
-      updatedAt: input.now,
-    })
-    .where(
-      and(
-        eq(organizationBilling.organizationId, input.organizationId),
-        ne(organizationBilling.status, "purged"),
-        ne(organizationBilling.status, "deleting"),
-      ),
-    );
-
-  await input.tx
-    .update(organizationBillingStripeSeats)
-    .set({ nextAttemptAt: null, updatedAt: input.now })
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, input.organizationId),
-    );
-}
-
-async function scrubUserRecordsAndSchedulePurge(input: {
-  readonly defaultOrganizationId: string;
-  readonly now: Date;
-  readonly purgingSharedOrganizationIds: readonly string[];
-  readonly sourceIpAddress: string | null;
-  readonly tx: DatabaseTransaction;
-  readonly userId: string;
-}): Promise<void> {
-  const { defaultOrganizationId, now, sourceIpAddress, tx, userId } = input;
-  await tx
-    .update(users)
-    .set({
-      deletedAt: now,
-      lastActiveAt: null,
-      registrationSourceIpAddress: null,
-    })
-    .where(eq(users.id, userId));
-
-  await tx
-    .delete(userTwoFactorRecoveryCodes)
-    .where(eq(userTwoFactorRecoveryCodes.userId, userId));
-  await tx.delete(userTwoFactor).where(eq(userTwoFactor.userId, userId));
-  await tx
-    .delete(purgedObjectReservations)
-    .where(eq(purgedObjectReservations.ownerUserId, userId));
-  await tx
-    .delete(containerSyncTombstones)
-    .where(
-      or(
-        eq(containerSyncTombstones.userId, userId),
-        eq(containerSyncTombstones.organizationId, defaultOrganizationId),
-      ),
-    );
-  await tx
-    .delete(documentManifestObservations)
-    .where(eq(documentManifestObservations.userId, userId));
-  // Mark staged multipart uploads expired rather than hard-deleting their rows
-  // so object-storage cleanup can abort the uploads and delete their keys.
-  await tx
-    .update(blobStages)
-    .set({ expiresAt: now })
-    .where(eq(blobStages.ownerUserId, userId));
-
-  // Keep signed user_device_states and user_devices.signingPublicKey intact so
-  // historical shared-organization signature verification continues to work,
-  // while wiping private key envelopes and the sealed user keyring under the
-  // exclusive user device chain lock.
-  await tx
-    .update(userDeviceStates)
-    .set({ keyEnvelopes: null, sealedUserKeyring: null })
-    .where(eq(userDeviceStates.userId, userId));
-
-  await tx.insert(rootAuditEvents).values({
-    action: "auth.account.delete",
-    actorUserId: userId,
-    sourceIpAddress,
-    targetOrganizationId: defaultOrganizationId,
-    targetUserId: userId,
-  });
-
-  for (const organizationId of [
-    defaultOrganizationId,
-    ...input.purgingSharedOrganizationIds,
-  ]) {
-    await scheduleOrganizationImmediatePurge({ now, organizationId, tx });
   }
 }
 
@@ -308,56 +106,99 @@ async function lockAccountDeletionOrganizationHeads(
   tx: DatabaseTransaction,
   input: {
     readonly defaultOrganizationId: string;
+    readonly extraOrganizationIds: readonly string[];
     readonly userId: string;
   },
-): Promise<ReadonlySet<string>> {
-  const activeOrgRows = await tx
-    .select({ organizationId: organizationRosterEntries.organizationId })
-    .from(organizationRosterEntries)
-    .where(
-      and(
-        eq(organizationRosterEntries.userId, input.userId),
-        eq(organizationRosterEntries.status, "active"),
-      ),
-    )
-    .orderBy(asc(organizationRosterEntries.organizationId));
-
+): Promise<{
+  readonly attemptedOrganizationIds: ReadonlySet<string>;
+  readonly lockedHeadOrganizationIds: ReadonlySet<string>;
+}> {
+  const initialActive = await listActiveRosterOrganizationIds(tx, input.userId);
   // Lock the personal org head alongside active shared orgs in canonical UUID
   // order so a concurrent invite/join into the personal org cannot race purge.
   const organizationIds = Array.from(
     new Set([
       input.defaultOrganizationId,
-      ...activeOrgRows.map((row) => row.organizationId),
+      ...input.extraOrganizationIds,
+      ...initialActive,
     ]),
-  ).sort();
+  ).sort(compareCanonicalStrings);
 
-  const locked = new Set<string>();
-  for (const organizationId of organizationIds) {
+  const attemptedOrganizationIds = new Set<string>();
+  const lockedHeadOrganizationIds = new Set<string>();
+  await lockOrganizationHeadsInOrder(
+    tx,
+    organizationIds,
+    attemptedOrganizationIds,
+    lockedHeadOrganizationIds,
+  );
+
+  // Re-check active memberships after locking the initial set. Any org added
+  // concurrently that sorts after all already-locked heads can be locked in
+  // place in canonical order; an earlier-sorting org restarts the transaction
+  // with the sorted union so canonical lock order is never violated.
+  const afterLockActive = await listActiveRosterOrganizationIds(
+    tx,
+    input.userId,
+  );
+  const newlyDiscovered = afterLockActive
+    .filter((id) => !attemptedOrganizationIds.has(id))
+    .sort(compareCanonicalStrings);
+  if (newlyDiscovered.length > 0) {
+    const maxAttempted = organizationIds.at(-1);
+    const earliestNew = newlyDiscovered[0];
     if (
-      await lockOrganizationReadModelHeadForUpdateInTransaction(
-        tx,
-        organizationId,
-      )
+      maxAttempted !== undefined &&
+      earliestNew !== undefined &&
+      compareCanonicalStrings(earliestNew, maxAttempted) <= 0
     ) {
-      locked.add(organizationId);
+      throw new AccountDeletionOrganizationHeadsChangedError([
+        ...organizationIds,
+        ...newlyDiscovered,
+      ]);
     }
+    await lockOrganizationHeadsInOrder(
+      tx,
+      newlyDiscovered,
+      attemptedOrganizationIds,
+      lockedHeadOrganizationIds,
+    );
   }
-  return locked;
+
+  return { attemptedOrganizationIds, lockedHeadOrganizationIds };
 }
 
 async function lockUserDeletionDependencies(
   tx: DatabaseTransaction,
   input: {
     readonly defaultOrganizationId: string;
+    readonly extraOrganizationIds: readonly string[];
     readonly userId: string;
   },
-): Promise<ReadonlySet<string>> {
-  const lockedHeadOrganizationIds = await lockAccountDeletionOrganizationHeads(
-    tx,
-    input,
-  );
-  // Serialize with concurrent device-chain commits before scrubbing envelopes.
+): Promise<{
+  readonly attemptedOrganizationIds: ReadonlySet<string>;
+  readonly lockedHeadOrganizationIds: ReadonlySet<string>;
+}> {
+  const heads = await lockAccountDeletionOrganizationHeads(tx, input);
+  // Serialize with concurrent device-chain commits and enrollments before
+  // scrubbing envelopes.
   await lockUserDeviceChain(tx, input.userId);
+  // If another organization enrolled this user between locking heads and
+  // acquiring the device-chain lock, roll back and retry with the sorted union
+  // so every left organization's head is locked before `lockUserDeviceChain`.
+  const postChainActive = await listActiveRosterOrganizationIds(
+    tx,
+    input.userId,
+  );
+  const missingAfterChain = postChainActive.filter(
+    (id) => !heads.attemptedOrganizationIds.has(id),
+  );
+  if (missingAfterChain.length > 0) {
+    throw new AccountDeletionOrganizationHeadsChangedError([
+      ...heads.attemptedOrganizationIds,
+      ...missingAfterChain,
+    ]);
+  }
   // Lock the personal org billing row to serialize with concurrent Stripe
   // checkout reservations and webhook seat bindings before verifying snapshot.
   await tx
@@ -366,23 +207,18 @@ async function lockUserDeletionDependencies(
     .where(eq(organizationBilling.organizationId, input.defaultOrganizationId))
     .limit(1)
     .for("update");
-  return lockedHeadOrganizationIds;
+  return heads;
 }
 
-async function commitAccountDeletionInTransaction(
+async function loadLockedUserForDeletion(
   tx: DatabaseTransaction,
-  input: {
-    readonly acknowledgeActiveNativeSubscription: boolean;
-    readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
-    readonly now: Date;
-    readonly sourceIpAddress: string | null;
-    readonly stripe?: StripeApiDeps | undefined;
-    readonly stripeCheckedBeforeCommit: boolean;
-    readonly userId: string;
-  },
-): Promise<AccountDeletionCommitResult> {
-  // Global lock order: users -> organization_read_model_heads ->
-  // lockUserDeviceChain -> organization_billing.
+  userId: string,
+) {
+  // Global lock order: users (FOR NO KEY UPDATE) ->
+  // organization_read_model_heads -> lockUserDeviceChain ->
+  // organization_billing. `FOR NO KEY UPDATE` still serializes deletion,
+  // org creation, and suspension while letting concurrent `FOR KEY SHARE` FK
+  // checks on `user_devices` / `user_device_states` finish without deadlocking.
   const [user] = await tx
     .select({
       defaultOrganizationId: users.defaultOrganizationId,
@@ -391,13 +227,29 @@ async function commitAccountDeletionInTransaction(
       isRoot: holdsRootSql(users.id),
     })
     .from(users)
-    .where(eq(users.id, input.userId))
+    .where(eq(users.id, userId))
     .limit(1)
-    .for("update");
+    .for("no key update");
   if (!user) {
     throw new Error("Authenticated user not found during account deletion");
   }
+  return user;
+}
 
+async function commitAccountDeletionInTransaction(
+  tx: DatabaseTransaction,
+  input: {
+    readonly acknowledgeActiveNativeSubscription: boolean;
+    readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
+    readonly extraOrganizationIds: readonly string[];
+    readonly now: Date;
+    readonly sourceIpAddress: string | null;
+    readonly stripe?: StripeApiDeps | undefined;
+    readonly stripeCheckedBeforeCommit: boolean;
+    readonly userId: string;
+  },
+): Promise<AccountDeletionCommitResult> {
+  const user = await loadLockedUserForDeletion(tx, input.userId);
   if (user.deletedAt !== null) {
     const [billing] = await tx
       .select({ status: organizationBilling.status })
@@ -413,7 +265,6 @@ async function commitAccountDeletionInTransaction(
       purgingSharedOrganizationIds: [],
     };
   }
-
   if (user.isRoot) {
     throw new AccountDeletionError(
       "Platform operators must leave the operator organization's Admins group before deleting their account",
@@ -422,10 +273,12 @@ async function commitAccountDeletionInTransaction(
     );
   }
 
-  const lockedHeadOrganizationIds = await lockUserDeletionDependencies(tx, {
-    defaultOrganizationId: user.defaultOrganizationId,
-    userId: input.userId,
-  });
+  const { attemptedOrganizationIds, lockedHeadOrganizationIds } =
+    await lockUserDeletionDependencies(tx, {
+      defaultOrganizationId: user.defaultOrganizationId,
+      extraOrganizationIds: input.extraOrganizationIds,
+      userId: input.userId,
+    });
   const preflight = await evaluateAccountDeletionPreflight(tx, {
     now: input.now,
     stripe: input.stripe,
@@ -433,6 +286,16 @@ async function commitAccountDeletionInTransaction(
   });
   if (!preflight) {
     throw new Error("Authenticated user not found during account deletion");
+  }
+  const unlockedLeaving = [
+    ...preflight.status.leavingSharedOrganizationIds,
+    ...preflight.purgingSharedOrganizationIds,
+  ].filter((id) => !attemptedOrganizationIds.has(id));
+  if (unlockedLeaving.length > 0) {
+    throw new AccountDeletionOrganizationHeadsChangedError([
+      ...attemptedOrganizationIds,
+      ...unlockedLeaving,
+    ]);
   }
   assertAccountDeletionEligible(
     preflight,
@@ -483,7 +346,7 @@ async function commitAccountDeletionInTransaction(
  * audit row, and marks the personal organization (and any sole-member unbilled
  * shared organizations) immediately eligible for purge.
  */
-export function commitAccountDeletionWorkflow(
+export async function commitAccountDeletionWorkflow(
   db: ApiDatabase,
   input: {
     readonly acknowledgeActiveNativeSubscription: boolean;
@@ -495,5 +358,31 @@ export function commitAccountDeletionWorkflow(
     readonly userId: string;
   },
 ): Promise<AccountDeletionCommitResult> {
-  return db.transaction((tx) => commitAccountDeletionInTransaction(tx, input));
+  let extraOrganizationIds: readonly string[] = [];
+  for (
+    let attempt = 0;
+    attempt < MAX_ORGANIZATION_HEAD_LOCK_ATTEMPTS;
+    attempt += 1
+  ) {
+    try {
+      return await db.transaction((tx) =>
+        commitAccountDeletionInTransaction(tx, {
+          ...input,
+          extraOrganizationIds,
+        }),
+      );
+    } catch (error) {
+      if (
+        error instanceof AccountDeletionOrganizationHeadsChangedError &&
+        attempt + 1 < MAX_ORGANIZATION_HEAD_LOCK_ATTEMPTS
+      ) {
+        extraOrganizationIds = error.organizationIds;
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error(
+    "Active organization memberships changed repeatedly during account deletion",
+  );
 }
