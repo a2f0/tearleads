@@ -386,6 +386,18 @@ test("every refusal carries the engine's code and message", async () => {
     "hash_mismatch",
     "transparency inclusion proof root does not match tree head",
   ]);
+  // Intentional wire-normalization split vs Rust/Lean (`formal/lean/README.md#limits`):
+  // TypeScript rejects `proof.treeSize = 0` via `readPositiveInteger` before
+  // crossing to Rust, even when `checkpoint.treeSize > 0` (where Rust/Lean
+  // return `object_mismatch`).
+  expect(
+    await verifyInclusion({
+      proof: { ...inclusion.proof, treeSize: 0, leafIndex: 0, auditPath: [] },
+    }),
+  ).toEqual([
+    "invalid_shape",
+    "transparency inclusion proof.treeSize must be a positive integer",
+  ]);
 
   const consistency = await honestConsistency(3, 7);
   const nodes = consistency.proof.nodeHashes;

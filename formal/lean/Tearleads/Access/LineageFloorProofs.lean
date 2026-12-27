@@ -4,9 +4,10 @@ import Tearleads.Access.LineageFloorWalkProofs
 # Cited ancestor and document lineage-floor verifier proofs (#2167 / Gate F4 of #2682)
 
 Unbounded verifier-level proofs over `Tearleads.Access.LineageFloor`:
-cited-ancestor non-regression soundness, served-ancestor coverage of historical
-floors over arbitrary served lists, unbounded F1 no-brick preservation under
-honest ancestor advancement, and document lineage-floor refusals.
+cited-ancestor non-regression soundness, served-ancestor list soundness, and
+document lineage-floor refusals (walk proofs, served-ancestor floor coverage,
+and unbounded F1 honest ancestor advancement live in
+`Tearleads/Access/LineageFloorWalkProofs.lean`).
 -/
 
 namespace Tearleads.Access
