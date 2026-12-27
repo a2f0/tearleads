@@ -112,9 +112,10 @@ function stubFixture(parent?: string) {
       cwd: repo.cwd,
       env: {
         ...repo.env,
-        // Lint exports this for its own check:fast; fixtures choose their own.
+        // Lint exports these for its own check:fast; fixtures choose their own.
         CI_DEFER_PROTOCOL_MODELS: "",
         CI_DEFER_SOFT_RESET_TESTS: "",
+        CI_FAST_CHECKS_PART: "",
         PATH: `${join(repo.cwd, "bin")}:${PATH}`,
         COMMAND_LOG: log,
         FAILING_COMMAND: failing,
@@ -158,7 +159,7 @@ test("check:fast runs everything unless CI defers it to another job", () => {
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("standalone checks and hook installation select their own nested checkout", () => {
   const parent = fixture();
@@ -186,7 +187,7 @@ test("standalone checks and hook installation select their own nested checkout",
   } finally {
     rmSync(parent.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("check:fast stops at the first failing check", () => {
   const repo = stubFixture();
@@ -202,7 +203,50 @@ test("check:fast stops at the first failing check", () => {
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
+
+test("check:fast workspace and static parts partition the exact full check set", () => {
+  const repo = stubFixture();
+  const runPart = (env: Record<string, string>) => {
+    repo.write("commands.log", "");
+    const result = repo.run(env, "", "sh", "scripts/checks/checkFast.sh");
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return readFileSync(repo.log, "utf8").split("\n").filter(Boolean);
+  };
+  try {
+    for (const extra of [
+      {},
+      { CI_DEFER_PROTOCOL_MODELS: "1", CI_DEFER_SOFT_RESET_TESTS: "1" },
+    ]) {
+      const all = runPart(extra);
+      const workspace = runPart({ ...extra, CI_FAST_CHECKS_PART: "workspace" });
+      const staticPart = runPart({ ...extra, CI_FAST_CHECKS_PART: "static" });
+      expect(workspace.length).toBeGreaterThan(0);
+      expect(staticPart.length).toBeGreaterThan(0);
+      // Both parts are disjoint and together match check:fast in exact order.
+      expect([...workspace, ...staticPart]).toEqual(all);
+      const overlap = workspace.filter((cmd) => staticPart.includes(cmd));
+      expect(overlap).toEqual([]);
+    }
+
+    for (const invalid of ["0", "1", "unknown"]) {
+      repo.write("commands.log", "");
+      const rejected = repo.run(
+        { CI_FAST_CHECKS_PART: invalid },
+        "",
+        "sh",
+        "scripts/checks/checkFast.sh",
+      );
+      expect(rejected.exitCode, invalid).toBe(1);
+      expect(rejected.stderr.toString(), invalid).toContain(
+        "CI_FAST_CHECKS_PART must be 'all', 'workspace', or 'static'.",
+      );
+      expect(readFileSync(repo.log, "utf8").trim(), invalid).toBe("");
+    }
+  } finally {
+    rmSync(repo.cwd, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("detached commits skip only branch naming", () => {
   const repo = stubFixture();

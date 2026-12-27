@@ -1,0 +1,40 @@
+name: Lint static suites
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-static-${{ github.run_id }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  static:
+    name: Static suites
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up static-check tooling
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          version: 2026.12.16
+          install_args: bun shellcheck
+          cache: true
+
+      - name: Install dependencies
+        run: sh scripts/lib/installDependencies.sh
+
+      - name: Run static checks
+        env:
+          CI_DEFER_PROTOCOL_MODELS: "1"
+          CI_DEFER_SOFT_RESET_TESTS: "1"
+          CI_FAST_CHECKS_PART: static
+        run: bun run check:fast

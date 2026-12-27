@@ -103,8 +103,10 @@ changing either reruns the affected jobs.
 [`protocolModelShards.test.ts`](../../scripts/checks/staticAnalysis/protocolModelShards.test.ts)
 checks that the shards in the workflow cover the registry, each model exactly
 once.
-Implementation projections, conformance tests, and other
-static checks still run in `Lint`. Local
+Implementation projections and conformance tests still run in `Lint`, while
+standalone static-analysis, formal-map, duplication, ShellCheck, and
+documentation checks run in
+[`lint-static`](../../.github/workflows/lint-static.yml). Local
 [`check:fast`](./verification.md#before-a-push) and the direct model commands
 still execute TLC.
 

@@ -3,6 +3,7 @@
     "changes",
     "core-wasm",
     "lint",
+    "lint-static",
     "models",
     "build",
     "test",

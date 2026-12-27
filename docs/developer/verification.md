@@ -342,8 +342,9 @@ branch. To keep that loop short, check what you changed before pushing:
   including [`scripts/`](../../scripts/), so `bun run lint:biome` reports one
   there too.
 
-`bun run check:fast` runs the checks and tool fixtures behind CI's `Lint` job,
-including the ones the push gate leaves out, in a few minutes.
+`bun run check:fast` runs the checks and tool fixtures behind CI's `Lint` and
+`lint-static` jobs, including the ones the push gate leaves out, in a few
+minutes.
 
 ## Command reference
 

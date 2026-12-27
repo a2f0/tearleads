@@ -19,6 +19,8 @@ interface Workflow {
   jobs: Record<
     string,
     {
+      if?: string;
+      needs?: string | string[];
       uses?: string;
       with?: { force?: boolean | string };
       steps?: {
@@ -27,11 +29,15 @@ interface Workflow {
         uses?: string;
         if?: string;
         run?: string;
-        with?: { "server-port"?: number | string };
+        with?: {
+          "server-port"?: number | string;
+          install_args?: string;
+        };
         env?: {
           CI_TURBO_PROTOCOL_CACHE?: string;
           CI_DEFER_PROTOCOL_MODELS?: string;
           CI_DEFER_SOFT_RESET_TESTS?: string;
+          CI_FAST_CHECKS_PART?: string;
         };
       }[];
       strategy?: { matrix?: { include?: { check?: string }[] } };
@@ -114,6 +120,51 @@ test("the soft-reset tests that Lint leaves out run in the required build job", 
   );
   expect(step).toBeDefined();
   expect(step?.if).toBeUndefined();
+});
+
+test("CI splits check:fast across Lint (workspace) and lint-static (static)", async () => {
+  const { lint, "lint-static": caller } = (await workflow("ci")).jobs;
+  expect(lint?.if).toBeUndefined();
+  expect(lint?.needs).toBe("core-wasm");
+  expect(caller?.if).toBeUndefined();
+  expect(caller?.needs).toBeUndefined();
+  expect(caller?.uses).toBe("./.github/workflows/lint-static.yml");
+
+  const lintSteps = lint?.steps ?? [];
+  const restoreWasmIndex = lintSteps.findIndex(
+    ({ uses }) => uses === "./.github/actions/use-core-wasm",
+  );
+  const workspaceIndex = lintSteps.findIndex(
+    ({ run }) => run === "bun run check:fast",
+  );
+  expect(restoreWasmIndex).toBeGreaterThan(-1);
+  expect(workspaceIndex).toBeGreaterThan(restoreWasmIndex);
+  const lintMise = lintSteps.find(({ uses }) =>
+    uses?.startsWith("jdx/mise-action@"),
+  );
+  for (const tool of [
+    "bun",
+    "java",
+    "github:oasdiff/oasdiff",
+    "github:tlaplus/tlaplus",
+  ]) {
+    expect(lintMise?.with?.install_args, tool).toContain(tool);
+  }
+  expect(lintSteps[workspaceIndex]?.env?.CI_FAST_CHECKS_PART).toBe("workspace");
+
+  const { static: lintStatic } = (await workflow("lint-static")).jobs;
+  expect(lintStatic?.if).toBeUndefined();
+  const staticSteps = lintStatic?.steps ?? [];
+  const staticMise = staticSteps.find(({ uses }) =>
+    uses?.startsWith("jdx/mise-action@"),
+  );
+  expect(staticMise?.with?.install_args).toBe("bun shellcheck");
+  const staticStep = staticSteps.find(
+    ({ run }) => run === "bun run check:fast",
+  );
+  expect(staticStep?.env?.CI_FAST_CHECKS_PART).toBe("static");
+  expect(staticStep?.env?.CI_DEFER_PROTOCOL_MODELS).toBe("1");
+  expect(staticStep?.env?.CI_DEFER_SOFT_RESET_TESTS).toBe("1");
 });
 
 test("every Turbo cache server lets the OS assign its port", async () => {
