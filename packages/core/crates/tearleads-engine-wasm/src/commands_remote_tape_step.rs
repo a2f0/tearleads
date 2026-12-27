@@ -1,9 +1,8 @@
-//! Tape-replay HTTP step delivery and transactional savepoint execution for
-//! remote workflows on `WasmSyncRuntime`.
+//! Tape-replay HTTP step delivery and savepoint execution on `WasmSyncRuntime`.
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
-use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
+use tearleads_client::ports::{HttpResponse, PortError, ReciteCandidateSnapshot, StoragePort};
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
@@ -32,7 +31,6 @@ use crate::remote_tape::{
 use crate::sync_effects::{StepHttpPort, TapePhase};
 use crate::sync_runtime::WasmSyncRuntime;
 
-/// The body of the newest answer that arrived.
 fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
     completed
         .iter()
@@ -41,11 +39,9 @@ fn last_ok_body(completed: &[RecordedHttpStep]) -> Option<Zeroizing<Vec<u8>>> {
         .map(|r| Zeroizing::new(r.body.clone()))
 }
 
-/// Whether what a run has stored ahead of its requests may have been refused.
 fn has_failed(step: &RemoteStepOutcome, auth: Option<&AuthRuntimeScratch>) -> bool {
     match step {
         RemoteStepOutcome::Yield(_) => false,
-        // A sign-in stands without its enrollment.
         RemoteStepOutcome::Finished { ok: true, .. } => {
             auth.is_some_and(AuthRuntimeScratch::lacks_enrollment)
         }
@@ -180,6 +176,7 @@ impl WasmSyncRuntime {
         completed: &mut Vec<RecordedHttpStep>,
         rng_tape: &mut Zeroizing<Vec<u8>>,
         precommit_replay: &mut TapePrecommitReplay,
+        recite_snapshots: &mut Vec<ReciteCandidateSnapshot>,
     ) -> RemoteStepOutcome {
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(input.now_ms);
@@ -202,7 +199,10 @@ impl WasmSyncRuntime {
             if let Err(err) = restore_precommit_for_replay(tx, precommit_replay) {
                 return refuse_unmarked_request(&err, completed);
             }
-            let mut http = StepHttpPort::tape(std::mem::take(completed));
+            let mut http = StepHttpPort::tape_with_recite(
+                std::mem::take(completed),
+                std::mem::take(recite_snapshots),
+            );
             let mut rng = HostRng::with_tape(host, rng_tape);
             let exec_res = dispatch_tape_spec(
                 tx,
@@ -217,8 +217,10 @@ impl WasmSyncRuntime {
                 input,
                 last_ok_body.as_deref().map(Vec::as_slice),
             );
-            let (returned_completed, phase) = http.into_tape_parts();
+            let (returned_completed, returned_snapshots, phase) =
+                http.into_tape_parts_with_recite();
             *completed = returned_completed;
+            *recite_snapshots = returned_snapshots;
             finish_tape_phase(
                 tx,
                 &api_origin,
@@ -460,8 +462,6 @@ fn finish_tape_phase<S: StoragePort + ?Sized>(
     }
 }
 
-/// The slices that showed a folder until a change of it found that it is refused, or
-/// this install as signed in until one found that its device was removed.
 fn refusal_slices(spec: &RemoteTapeSpec, err: &SyncError) -> Vec<&'static str> {
     match (spec, err) {
         (

@@ -246,27 +246,37 @@ impl Shared {
 
     /// Stores [`BELOW_ID`] in [`CONTAINER_ID`] with its verified manifest pin.
     pub(super) fn pin_below(&self, below: &ContainerFixture) {
+        self.pin_child_folder(BELOW_ID, Some(CONTAINER_ID), below);
+    }
+
+    /// Stores `folder_id` under `parent_id` with its verified manifest pin.
+    pub(super) fn pin_child_folder(
+        &self,
+        folder_id: &str,
+        parent_id: Option<&str>,
+        fixture: &ContainerFixture,
+    ) {
         let host = &self.groups.host;
         store_folder(host, CONTAINER_ID, None, None);
-        store_folder(host, BELOW_ID, Some(CONTAINER_ID), None);
+        store_folder(host, folder_id, parent_id, None);
         let mut storage = HostStoragePort::new(host);
         let newest = AccessManifestCheckpoint {
             object_kind: "container".to_owned(),
             organization_id: ORG_ID.to_owned(),
-            object_id: BELOW_ID.to_owned(),
+            object_id: folder_id.to_owned(),
             epoch: 1,
-            manifest_hash: below.manifest_hash.clone(),
+            manifest_hash: fixture.manifest_hash.clone(),
             updated_at: NOW_ISO.to_owned(),
         };
         let _ = advance_access_manifest_checkpoint(&mut storage, &newest).unwrap();
         let verified = VerifiedAccessManifestBundle {
-            manifest_hash: below.manifest_hash.clone(),
+            manifest_hash: fixture.manifest_hash.clone(),
             organization_id: ORG_ID.to_owned(),
             object_kind: "container".to_owned(),
-            object_id: BELOW_ID.to_owned(),
+            object_id: folder_id.to_owned(),
             epoch: 1,
-            bundle_digest: compute_access_manifest_bundle_digest(&below.bundle).unwrap(),
-            bundle_json: below.bundle.to_string(),
+            bundle_digest: compute_access_manifest_bundle_digest(&fixture.bundle).unwrap(),
+            bundle_json: fixture.bundle.to_string(),
             verified_at: NOW_ISO.to_owned(),
         };
         write_verified_manifest_bundles(&mut storage, &[verified], NOW_ISO).unwrap();

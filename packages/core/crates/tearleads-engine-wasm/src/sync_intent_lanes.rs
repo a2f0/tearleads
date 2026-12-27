@@ -131,6 +131,7 @@ impl WasmSyncRuntime {
             now_iso,
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
+            recite_snapshots: Vec::new(),
             pending_request_digest: [0_u8; 32],
             pending_request_mutating: false,
             initial_held_citations: Box::new(self.engine.held_citations_mut().clone()),
@@ -169,20 +170,7 @@ impl WasmSyncRuntime {
         mut op: IntentReplayOpState,
         effects: &mut Vec<HostEffect>,
     ) -> LaneStartOutcome {
-        let completed_before = std::mem::take(&mut op.completed);
-        let (outcome, replay_err) = self.run_intent_replay_tape_step(
-            host,
-            &op.work,
-            op.now_ms,
-            &op.now_iso,
-            &op.initial_held_citations,
-            op.initial_doc_projection_cache.as_ref(),
-            op.initial_cache_eviction_epoch,
-            op.initial_create_adopt_hydrated,
-            completed_before,
-            &mut op.completed,
-            &mut op.rng_tape,
-        );
+        let (outcome, replay_err) = self.run_intent_replay_tape_step(host, &mut op);
         match outcome {
             RemoteStepOutcome::Yield(request) => {
                 let mut storage = HostStoragePort::new(host);
@@ -362,64 +350,45 @@ impl WasmSyncRuntime {
         self.finish_intent_replay_lane(host, op, followup, effects);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_intent_replay_tape_step<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        work: &ReplayWorkItem,
-        now_ms: u64,
-        now_iso: &str,
-        initial_held: &HeldProjectionCitations,
-        initial_doc_projection_cache: Option<&(String, Option<Value>)>,
-        initial_cache_eviction_epoch: u64,
-        initial_create_adopt_hydrated: bool,
-        completed_in: Vec<RecordedHttpStep>,
-        completed_out: &mut Vec<RecordedHttpStep>,
-        rng_tape: &mut Zeroizing<Vec<u8>>,
+        op: &mut IntentReplayOpState,
     ) -> (RemoteStepOutcome, Option<SyncError>) {
         let mut storage = HostStoragePort::new(host);
-        let clock = FixedClock(now_ms);
+        let clock = FixedClock(op.now_ms);
         let api_origin = self.engine.config().api_origin.clone();
         let app_kind = self.engine.config().app_kind.clone();
         let session_snapshot = self.engine.session().cloned();
         let Some(mut scratch_exec) = self.executor.clone() else {
-            let outcome = RemoteStepOutcome::Finished {
-                ok: false,
-                payload: json_obj! { "error": "sync credentials cleared while replaying intent" },
-                invalidate_slices: Vec::new(),
-            };
-            return (outcome, None);
+            return (
+                finished_intent_error("sync credentials cleared while replaying intent"),
+                None,
+            );
         };
         apply_placement_doc_projection_snapshot(
             &mut scratch_exec,
-            initial_doc_projection_cache,
-            initial_cache_eviction_epoch,
+            op.initial_doc_projection_cache.as_ref(),
+            op.initial_cache_eviction_epoch,
         );
-        let mut http = StepHttpPort::tape(completed_in);
-        let mut rng = HostRng::with_tape(host, rng_tape);
-        let mut scratch_held = initial_held.clone();
+        let mut http = StepHttpPort::tape_with_recite(
+            std::mem::take(&mut op.completed),
+            std::mem::take(&mut op.recite_snapshots),
+        );
+        let mut rng = HostRng::with_tape(host, &mut op.rng_tape);
+        let mut scratch_held = (*op.initial_held_citations).clone();
         let mut committed_held: Option<HeldProjectionCitations> = None;
         let mut replay_err: Option<SyncError> = None;
 
         let outcome = run_in_remote_savepoint(&mut storage, |tx| {
             let mut client = match SyncHttpClient::new(&api_origin, &mut http, &clock) {
                 Ok(c) => c,
-                Err(err) => {
-                    return RemoteStepOutcome::Finished {
-                        ok: false,
-                        payload: json_obj! { "error": err.to_string() },
-                        invalidate_slices: Vec::new(),
-                    };
-                }
+                Err(err) => return finished_intent_error(err.to_string()),
             };
             if let Some(ref s) = session_snapshot
                 && let Err(err) = client.set_session(s.clone())
             {
-                return RemoteStepOutcome::Finished {
-                    ok: false,
-                    payload: json_obj! { "error": err.to_string() },
-                    invalidate_slices: Vec::new(),
-                };
+                return finished_intent_error(err.to_string());
             }
             let res = dispatch_intent_replay_lane(
                 &mut scratch_exec,
@@ -428,13 +397,14 @@ impl WasmSyncRuntime {
                 &mut rng,
                 &mut scratch_held,
                 &app_kind,
-                work,
-                initial_create_adopt_hydrated,
-                now_iso,
+                &op.work,
+                op.initial_create_adopt_hydrated,
+                &op.now_iso,
             );
             drop(client);
-            let (returned_steps, phase) = http.into_tape_parts();
-            *completed_out = returned_steps;
+            let (returned_steps, returned_snapshots, phase) = http.into_tape_parts_with_recite();
+            op.completed = returned_steps;
+            op.recite_snapshots = returned_snapshots;
             match phase {
                 TapePhase::Captured(req) => RemoteStepOutcome::Yield(req),
                 TapePhase::Diverged => RemoteStepOutcome::Diverged {
@@ -453,26 +423,34 @@ impl WasmSyncRuntime {
                     Err(err) => {
                         let msg = err.to_string();
                         replay_err = Some(err);
-                        RemoteStepOutcome::Finished {
-                            ok: false,
-                            payload: json_obj! { "error": msg },
-                            invalidate_slices: Vec::new(),
-                        }
+                        finished_intent_error(msg)
                     }
                 },
             }
         });
         if let Some(err) = &replay_err {
-            record_intent_keying_incident(&mut storage, &api_origin, work, err, now_iso);
+            record_intent_keying_incident(&mut storage, &api_origin, &op.work, err, &op.now_iso);
         }
         if let Some(new_held) = committed_held {
-            apply_held_citations_delta(self.engine.held_citations_mut(), initial_held, new_held);
+            apply_held_citations_delta(
+                self.engine.held_citations_mut(),
+                &op.initial_held_citations,
+                new_held,
+            );
             scratch_exec.set_replay_eviction_since(None);
-            scratch_exec.replay_evictions_since(initial_cache_eviction_epoch);
+            scratch_exec.replay_evictions_since(op.initial_cache_eviction_epoch);
             // The replayed mutations moved the checkpoints of what they changed.
             scratch_exec.note_trust_commit();
             self.executor = Some(scratch_exec);
         }
         (outcome, replay_err)
+    }
+}
+
+fn finished_intent_error(msg: impl Into<String>) -> RemoteStepOutcome {
+    RemoteStepOutcome::Finished {
+        ok: false,
+        payload: json_obj! { "error": msg.into() },
+        invalidate_slices: Vec::new(),
     }
 }

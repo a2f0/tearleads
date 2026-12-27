@@ -124,8 +124,7 @@ impl ReciteDescendantsStep {
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    Self::record_and_drop_batch(deps, &org_id, &first_ancestor_id, &err);
-                    let _ = self.batches.pop_front();
+                    self.record_and_drop_batch(deps, &org_id, &first_ancestor_id, &err);
                 }
             }
         }
@@ -159,25 +158,23 @@ impl ReciteDescendantsStep {
                         let _ = self.recited_ids.insert(cid);
                     }
                     Err(err) => {
-                        Self::record_and_drop_batch(
+                        self.record_and_drop_batch(
                             deps,
                             &in_flight.organization_id,
                             &in_flight.first_ancestor_id,
                             &err,
                         );
-                        let _ = self.batches.pop_front();
                     }
                 }
             }
             Err(err) if is_ignorable_recite_http_error(&err) => {}
             Err(err) => {
-                Self::record_and_drop_batch(
+                self.record_and_drop_batch(
                     deps,
                     &in_flight.organization_id,
                     &in_flight.first_ancestor_id,
                     &err,
                 );
-                let _ = self.batches.pop_front();
             }
         }
         Ok(())
@@ -194,6 +191,7 @@ impl ReciteDescendantsStep {
             organization_id,
             cid,
             path_ids,
+            None,
         )?
         else {
             return Ok(None);
@@ -214,6 +212,7 @@ impl ReciteDescendantsStep {
     }
 
     fn record_and_drop_batch<P: StepPorts>(
+        &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         organization_id: &str,
         first_ancestor_id: &str,
@@ -230,5 +229,6 @@ impl ReciteDescendantsStep {
             err,
             deps.env.now_iso,
         );
+        let _ = self.batches.pop_front();
     }
 }

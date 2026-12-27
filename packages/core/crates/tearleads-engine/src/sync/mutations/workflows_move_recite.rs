@@ -2,27 +2,31 @@
 //! `recite_held_descendants` HTTP workflows.
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::compare_canonical_strings;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::super::group_owners::check_stored_group_owners;
 use super::super::http::SyncHttpClient;
+use super::super::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
+use super::super::projections_wire::HeldProjectionCitations;
+use super::super::step_recipient_refresh::MutationPorts;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::persist_acknowledged_container_recite_atomically;
 use super::ack_verify::parse_and_verify_container_recite_ack;
 use super::plan_move_recite::{ContainerRecitePlan, build_container_recite_plan};
 use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
-    ContainerReciteAck, MAX_RECITES_PER_PASS, classify_container_mutation_http_error,
+    ContainerReciteAck, ContainerRotationAck, MAX_RECITES_PER_PASS,
+    classify_container_mutation_http_error,
 };
 use super::workflows::ContainerMutationContext;
+use super::workflows_context::fetch_single_container_projection;
 pub(in crate::sync) use super::workflows_move::move_container_for_replay;
 pub use super::workflows_move::{MovedContainerOutcome, move_container, replay_move_container};
-pub(super) use super::workflows_recite_pinned::recite_moved_descendants;
+use super::workflows_recite_pinned::recite_pinned_descendants_best_effort_excluding;
 pub(in crate::sync) use super::workflows_recite_pinned::{
     build_pinned_descendant_recite_projection, collect_pinned_descendant_recite_candidates,
-    projection_path_intersects,
 };
 pub use super::workflows_recite_pinned::{
     recite_held_pinned_descendants, recite_pinned_descendants_best_effort, rotation_changed_ids,
@@ -228,4 +232,120 @@ where
     };
     let _ = commit_best_effort_recite_ack(storage, &plan, &resp, ctx.now_iso)?;
     Ok(true)
+}
+
+/// Returns `true` when any container on `projection`'s verified path matches `pred`.
+pub(in crate::sync) fn projection_path_intersects(
+    projection: &Value,
+    mut pred: impl FnMut(&str) -> bool,
+) -> bool {
+    projection
+        .get("path")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|bundle| bundle.pointer("/state/containerId").and_then(Value::as_str))
+        .any(&mut pred)
+}
+
+pub(super) fn recite_moved_descendants<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    organization_id: &str,
+    ack: &ContainerRotationAck,
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let changed = rotation_changed_ids(ack);
+    let author = ports.exec.author_for_organization(organization_id);
+    let recited = ports
+        .exec
+        .with_org_mutation_context(&author, now_iso, |ctx, _| {
+            recite_pinned_descendants_best_effort(
+                ports.storage,
+                ports.client,
+                ports.rng,
+                organization_id,
+                &changed,
+                ctx,
+            )
+        })?;
+    for cid in &recited {
+        ports.exec.remove_verified_container_projection(cid);
+    }
+    for carried in &ack.carried_rekeys {
+        ports
+            .exec
+            .remove_verified_container_projection(&carried.container_id);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn finish_repaired_ancestors<S, H, K, R>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    held: &mut HeldProjectionCitations,
+    container_id: &str,
+    loop_res: Result<Value, SyncError>,
+    repaired_order: Vec<String>,
+    changed_ids: &[String],
+    skip_subtree: Option<&str>,
+    ctx: &ContainerMutationContext<'_>,
+) -> Result<(Value, Vec<String>), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    match loop_res {
+        Ok(projection) => {
+            if changed_ids.is_empty() {
+                return Ok((projection, repaired_order));
+            }
+            // Reserve headroom for the caller's main mutation + retry plus 1 optional refetch.
+            let recited = recite_pinned_descendants_best_effort_excluding(
+                storage,
+                client,
+                rng,
+                &ctx.author.organization_id,
+                changed_ids,
+                skip_subtree,
+                RESERVED_WORKFLOW_STEPS_AFTER_REPAIR + 1,
+                ctx,
+            )?;
+            let refreshed = if projection_path_intersects(&projection, |cid| {
+                recited.iter().any(|r| r == cid)
+            }) {
+                fetch_single_container_projection(storage, client, held, container_id, ctx)?
+            } else {
+                projection
+            };
+            Ok((refreshed, repaired_order))
+        }
+        Err(err) => {
+            if !changed_ids.is_empty() && !err.blocks_best_effort_followup() {
+                // Keep caller step headroom: callers such as `renew_returned_ancestor`
+                // can absorb `ContainerKekRepairInaccessible` and continue the tape.
+                let _ = recite_pinned_descendants_best_effort_excluding(
+                    storage,
+                    client,
+                    rng,
+                    &ctx.author.organization_id,
+                    changed_ids,
+                    None,
+                    RESERVED_WORKFLOW_STEPS_AFTER_REPAIR,
+                    ctx,
+                )?;
+            }
+            Err(err)
+        }
+    }
 }

@@ -305,6 +305,7 @@ impl WasmSyncRuntime {
             now_iso,
             completed: Vec::new(),
             rng_tape: Zeroizing::new(Vec::new()),
+            recite_snapshots: Vec::new(),
             initial_held_citations,
             pinned_projections,
             precommit_replay: crate::commands_remote_rotation_marker::TapePrecommitReplay::default(

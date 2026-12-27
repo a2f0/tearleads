@@ -227,6 +227,17 @@ pub struct HttpResponse {
     pub body: Vec<u8>,
 }
 
+/// Descendant-recitation candidate snapshot persisted across tape replays so
+/// local `containers` or `local_intents` edits made while yielded do not alter
+/// replay requests and cause tape divergence after a committed mutation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReciteCandidateSnapshot {
+    /// Ordered `(container_id, path_ids)` pairs collected when the pass started.
+    pub candidates: Vec<(String, Vec<String>)>,
+    /// Container IDs that already held an unsynced local create/move intent.
+    pub unsynced_structural_ids: Vec<String>,
+}
+
 /// Target-neutral HTTP transport port.
 pub trait HttpPort {
     /// Sends one HTTP request and returns its response.
@@ -249,6 +260,16 @@ pub trait HttpPort {
     fn remaining_step_budget(&self) -> Option<usize> {
         None
     }
+
+    /// Returns the next recorded descendant-recitation candidate snapshot when
+    /// replaying a tape pass, or `None` on the first execution / non-tape ports.
+    fn replay_recite_snapshot(&mut self) -> Option<ReciteCandidateSnapshot> {
+        None
+    }
+
+    /// Records the descendant-recitation candidate snapshot captured on the
+    /// first execution of a tape pass so subsequent replays stay deterministic.
+    fn record_recite_snapshot(&mut self, _snapshot: ReciteCandidateSnapshot) {}
 }
 
 /// Lifecycle state of a realtime WebSocket connection.

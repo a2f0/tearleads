@@ -6,7 +6,8 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{
-    HttpMethod, HttpRequest, HttpResponse, PortError, SqlQuery, StoragePort,
+    HttpMethod, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot, SqlQuery,
+    StoragePort,
 };
 use tearleads_client::sync::http_slots::HttpSlotClass;
 use tearleads_core::hash::sha256_bytes;
@@ -241,6 +242,7 @@ pub(crate) struct TapeRun {
     pub(crate) now_iso: String,
     pub(crate) completed: Vec<RecordedHttpStep>,
     pub(crate) rng_tape: Zeroizing<Vec<u8>>,
+    pub(crate) recite_snapshots: Vec<ReciteCandidateSnapshot>,
     pub(crate) initial_held_citations: Option<Box<HeldProjectionCitations>>,
     pub(crate) pinned_projections: Option<Box<PinnedProjections>>,
     pub(crate) precommit_replay: TapePrecommitReplay,

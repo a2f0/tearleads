@@ -1,7 +1,9 @@
 //! The [`HttpPort`] behind step-driven workflows. It records what a blocking
 //! engine function asks for and hands it answers that already arrived.
 
-use tearleads_client::ports::{HttpPort, HttpRequest, HttpResponse, PortError};
+use tearleads_client::ports::{
+    HttpPort, HttpRequest, HttpResponse, PortError, ReciteCandidateSnapshot,
+};
 use tearleads_engine::sync::{STEP_HTTP_YIELD_MARKER, SyncError};
 
 use crate::remote_tape::{
@@ -30,6 +32,8 @@ pub(crate) enum StepHttpPort {
     Tape {
         completed: Vec<RecordedHttpStep>,
         phase: TapePhase,
+        recite_snapshots: Vec<ReciteCandidateSnapshot>,
+        recite_cursor: usize,
     },
     /// Answers found by the request they belong to.
     Answered {
@@ -50,9 +54,18 @@ impl StepHttpPort {
     }
 
     pub(crate) const fn tape(completed: Vec<RecordedHttpStep>) -> Self {
+        Self::tape_with_recite(completed, Vec::new())
+    }
+
+    pub(crate) const fn tape_with_recite(
+        completed: Vec<RecordedHttpStep>,
+        recite_snapshots: Vec<ReciteCandidateSnapshot>,
+    ) -> Self {
         Self::Tape {
             completed,
             phase: TapePhase::Replaying { cursor: 0 },
+            recite_snapshots,
+            recite_cursor: 0,
         }
     }
 
@@ -93,14 +106,31 @@ impl StepHttpPort {
     }
 
     pub(crate) fn into_tape_parts(self) -> (Vec<RecordedHttpStep>, TapePhase) {
+        let (completed, _, phase) = self.into_tape_parts_with_recite();
+        (completed, phase)
+    }
+
+    pub(crate) fn into_tape_parts_with_recite(
+        self,
+    ) -> (
+        Vec<RecordedHttpStep>,
+        Vec<ReciteCandidateSnapshot>,
+        TapePhase,
+    ) {
         match self {
-            Self::Tape { completed, phase } => (completed, phase),
+            Self::Tape {
+                completed,
+                phase,
+                recite_snapshots,
+                ..
+            } => (completed, recite_snapshots, phase),
             Self::Capture { captured } => (
+                Vec::new(),
                 Vec::new(),
                 captured.map_or(TapePhase::Replaying { cursor: 0 }, TapePhase::Captured),
             ),
             Self::Replay { .. } | Self::Answered { .. } => {
-                (Vec::new(), TapePhase::Replaying { cursor: 0 })
+                (Vec::new(), Vec::new(), TapePhase::Replaying { cursor: 0 })
             }
         }
     }
@@ -142,7 +172,9 @@ impl HttpPort for StepHttpPort {
                 *wanted = Some(request.clone());
                 Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
             }
-            Self::Tape { completed, phase } => match phase {
+            Self::Tape {
+                completed, phase, ..
+            } => match phase {
                 TapePhase::Diverged => Err(PortError::InvalidInput(
                     "remote workflow replay diverged after local state change".to_owned(),
                 )),
@@ -170,6 +202,7 @@ impl HttpPort for StepHttpPort {
         let Self::Tape {
             completed,
             phase: TapePhase::Replaying { cursor },
+            ..
         } = self
         else {
             return None;
@@ -186,6 +219,32 @@ impl HttpPort for StepHttpPort {
             } => Some(MAX_REMOTE_WORKFLOW_STEPS.saturating_sub(*cursor)),
             Self::Tape { .. } => Some(0),
             _ => None,
+        }
+    }
+
+    fn replay_recite_snapshot(&mut self) -> Option<ReciteCandidateSnapshot> {
+        let Self::Tape {
+            recite_snapshots,
+            recite_cursor,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let snapshot = recite_snapshots.get(*recite_cursor)?.clone();
+        *recite_cursor += 1;
+        Some(snapshot)
+    }
+
+    fn record_recite_snapshot(&mut self, snapshot: ReciteCandidateSnapshot) {
+        if let Self::Tape {
+            recite_snapshots,
+            recite_cursor,
+            ..
+        } = self
+        {
+            recite_snapshots.push(snapshot);
+            *recite_cursor = recite_snapshots.len();
         }
     }
 }

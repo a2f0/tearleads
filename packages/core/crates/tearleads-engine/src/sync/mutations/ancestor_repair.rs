@@ -17,8 +17,7 @@ use super::stale_levels::{StaleLevels, report_older_group_keys};
 use super::wire_types::{MAX_CONTAINER_PATH_LENGTH, is_forbidden_error};
 use super::workflows::{ContainerMutationContext, rekey_container};
 pub(crate) use super::workflows_context::fetch_single_container_projection;
-use super::workflows_move_recite::rotation_changed_ids;
-use super::workflows_recite_pinned::finish_repaired_ancestors;
+use super::workflows_move_recite::{finish_repaired_ancestors, rotation_changed_ids};
 
 /// Returns `true` when the leaf container in `projection` carries at least one
 /// direct grant (`carriesDirectGrant` in `shareAncestorRepair.ts`).

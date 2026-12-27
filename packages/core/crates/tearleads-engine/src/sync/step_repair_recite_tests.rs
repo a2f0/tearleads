@@ -204,6 +204,8 @@ fn step_repair_recite_handles_403_continue_and_transient_drop_batch() {
     for (fault, expect_sub) in [
         (ReciteFault::Status(403, "forbidden"), true),
         (ReciteFault::Status(401, "unauthorized"), false),
+        (ReciteFault::Status(402, "payment_required"), false),
+        (ReciteFault::Status(408, "timeout"), false),
         (ReciteFault::Status(429, "rate_limited"), false),
         (ReciteFault::Status(500, "internal"), false),
         (ReciteFault::Network, false),

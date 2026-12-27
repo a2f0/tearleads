@@ -3,6 +3,8 @@
 
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::incidents::list_security_incidents;
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 
 use super::person_share::BELOW_ID;
 use super::*;
@@ -216,6 +218,65 @@ fn a_revoke_signs_the_folders_below_again() {
         exec.cached_verified_container_projection(BELOW_ID)
             .is_none(),
         "recited descendant must be evicted from projection cache"
+    );
+}
+
+#[test]
+fn a_local_move_between_recites_does_not_abort_a_committed_revoke() {
+    const BELOW_TWO_ID: &str = "99999999-9999-4999-8999-999999999999";
+    const DEST_ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let mut shared = Shared::new();
+    shared.hold_a_folder_below();
+    let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
+    let below_two = container(
+        &shared.groups.host,
+        BELOW_TWO_ID,
+        Some((CONTAINER_ID, &shared.groups.container)),
+        None,
+        &alice,
+    );
+    let dest = container(&shared.groups.host, DEST_ID, None, None, &alice);
+    shared.pin_child_folder(BELOW_TWO_ID, Some(CONTAINER_ID), &below_two);
+    shared.pin_child_folder(DEST_ID, None, &dest);
+
+    let (first_recite, _, below_one_bundle) = revoke_above(&mut shared);
+    let (id1, _, url1, body1) = first_http(&first_recite);
+    assert!(url1.ends_with(&format!("/{BELOW_ID}/recite")), "{url1}");
+    let ack1 = build_recite_ack(&body1, &below_one_bundle["state"], false);
+    let Groups { host, state, .. } = &mut shared.groups;
+    let second_recite = deliver_json(host, state, id1, 200, &ack1);
+    let (id2, _, url2, body2) = first_http(&second_recite);
+    assert!(url2.ends_with(&format!("/{BELOW_TWO_ID}/recite")), "{url2}");
+
+    // Queue a local move of the already-recited descendant while the second recite is in flight.
+    let _ = call_ok(
+        host,
+        state,
+        "moveContainer",
+        &json!({ "containerId": BELOW_ID, "targetParentId": DEST_ID }),
+    );
+    let ack2 = build_recite_ack(
+        &body2,
+        &tearleads_engine::sync::projections_wire::complete_served_access_manifest_bundle(
+            &below_two.bundle,
+        )
+        .unwrap()["state"],
+        false,
+    );
+    let done = deliver_json(host, state, id2, 200, &ack2);
+    assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+    let mut storage = HostStoragePort::new(host);
+    for cid in [BELOW_ID, BELOW_TWO_ID] {
+        let cp = get_access_manifest_checkpoint(&mut storage, "container", ORG_ID, cid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cp.epoch, 2, "{cid} recite must persist");
+    }
+    assert!(
+        get_local_intent(&mut storage, LocalIntentLane::ContainerMove, BELOW_ID)
+            .unwrap()
+            .is_some(),
+        "queued local move intent must survive committed revoke"
     );
 }
 

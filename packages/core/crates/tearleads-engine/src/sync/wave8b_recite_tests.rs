@@ -8,7 +8,7 @@
     clippy::too_many_lines
 )]
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpResponse};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
@@ -21,9 +21,10 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringMap;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client};
+use crate::sync_container_test_helpers::{DynamicMockHttp, authed_mock_client, status_resp};
 use crate::test_support::{FixedClock, TestRng};
 
+use super::SyncError;
 use super::document_sync_types::WriterKeyIdentity;
 use super::mutations::{ContainerMutationContext, recite_held_pinned_descendants};
 use super::projections_citations::{
@@ -33,20 +34,25 @@ use super::recite_test_fixtures::recite_ack_for;
 use super::step_machine_attach_security_tests::SEC_ENV;
 use super::step_machine_repair_fixture::{TestActor, build_stale_ancestor_doc_fixture};
 
-#[test]
-fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_fetch() {
-    let org_id = "11111111-2222-4333-8444-555555555555";
-    let uid = "44444444-5555-4666-8777-888888888888";
-    let did = "55555555-6666-4777-8888-999999999999";
-    let doc_id = "33333333-4444-4555-8666-777777777777";
-    let actor = TestActor::new(96, org_id, uid, did);
+const ORG_ID: &str = "11111111-2222-4333-8444-555555555555";
+const UID: &str = "44444444-5555-4666-8777-888888888888";
+const DID: &str = "55555555-6666-4777-8888-999999999999";
+const DOC_ID: &str = "33333333-4444-4555-8666-777777777777";
+
+fn seed_wave8b_recite_tree() -> (
+    TestActor,
+    TestRng,
+    NativeSqliteConnection,
+    StringMap<Value>,
+    super::WriterKeyMap,
+) {
+    let actor = TestActor::new(96, ORG_ID, UID, DID);
     let mut rng = TestRng(0x96);
     let (_, leaf_batch, _) =
-        build_stale_ancestor_doc_fixture(&mut rng, &actor, org_id, doc_id, false);
+        build_stale_ancestor_doc_fixture(&mut rng, &actor, ORG_ID, DOC_ID, false);
     let mut db = NativeSqliteConnection::open_memory().unwrap();
     ensure_full_database_schema(&mut db, 1_775_044_800_000).unwrap();
 
-    // Seed containers + monotonic checkpoints + cached manifest bundles from leaf_batch.
     let path_hashes = leaf_batch["results"][0]["projection"]["path"]
         .as_array()
         .unwrap();
@@ -67,7 +73,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             &mut db,
             &ContainerRecord {
                 id: cid.clone(),
-                organization_id: org_id.to_owned(),
+                organization_id: ORG_ID.to_owned(),
                 parent_id: prev_cid.clone(),
                 metadata_document_id: Some(format!("meta-{cid}")),
                 system_slot: None,
@@ -86,7 +92,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             &mut db,
             &AccessManifestCheckpoint {
                 object_kind: "container".to_owned(),
-                organization_id: org_id.to_owned(),
+                organization_id: ORG_ID.to_owned(),
                 object_id: cid.clone(),
                 epoch,
                 manifest_hash: mh.clone(),
@@ -97,7 +103,7 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         let digest = compute_access_manifest_bundle_digest(bundle).unwrap();
         manifest_rows.push(VerifiedAccessManifestBundle {
             manifest_hash: mh,
-            organization_id: org_id.to_owned(),
+            organization_id: ORG_ID.to_owned(),
             object_kind: "container".to_owned(),
             object_id: cid.clone(),
             epoch,
@@ -108,8 +114,40 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
         prev_cid = Some(cid);
     }
     write_verified_manifest_bundles(&mut db, &manifest_rows, SEC_ENV.now_iso).unwrap();
+    let mut signers = super::WriterKeyMap::new();
+    let _ = signers.insert(
+        WriterKeyIdentity::new(UID, DID, &actor.signer_fp),
+        actor.author.signer_public_key.clone(),
+    );
+    (actor, rng, db, full_by_cid, signers)
+}
 
+fn run_wave8b_recite<F: FnMut(&tearleads_client::ports::HttpRequest) -> HttpResponse>(
+    actor: &TestActor,
+    rng: &mut TestRng,
+    db: &mut NativeSqliteConnection,
+    signers: &super::WriterKeyMap,
+    http: &mut DynamicMockHttp<F>,
+) -> Result<Vec<String>, SyncError> {
     let clock = FixedClock(1_775_044_800_000);
+    let mut client = authed_mock_client(http, &clock);
+    let (user_targets, group_policies) = (StringMap::new(), StringMap::new());
+    let ctx = ContainerMutationContext {
+        author: &actor.author,
+        caller_keys: &actor.caller_keys,
+        user_targets: &user_targets,
+        user_chain_histories: None,
+        group_policies: &group_policies,
+        unread_groups: None,
+        signer_public_keys: signers,
+        now_iso: SEC_ENV.now_iso,
+    };
+    recite_held_pinned_descendants(db, &mut client, rng, ORG_ID, &["ctr-root".to_owned()], &ctx)
+}
+
+#[test]
+fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_fetch() {
+    let (actor, mut rng, mut db, full_by_cid, signers) = seed_wave8b_recite_tree();
     let mut http = DynamicMockHttp::new(|req| {
         assert!(
             !req.url.contains("writer-projections"),
@@ -135,34 +173,40 @@ fn recite_held_pinned_descendants_recites_from_local_sqlite_without_projection_f
             body: serde_json::to_vec(&resp).unwrap(),
         }
     });
-    let mut client = authed_mock_client(&mut http, &clock);
-    let mut signers = super::WriterKeyMap::new();
-    let _ = signers.insert(
-        WriterKeyIdentity::new(uid, did, &actor.signer_fp),
-        actor.author.signer_public_key.clone(),
-    );
-    let user_targets = StringMap::new();
-    let group_policies = StringMap::new();
-    let ctx = ContainerMutationContext {
-        author: &actor.author,
-        caller_keys: &actor.caller_keys,
-        user_targets: &user_targets,
-        user_chain_histories: None,
-        group_policies: &group_policies,
-        unread_groups: None,
-        signer_public_keys: &signers,
-        now_iso: SEC_ENV.now_iso,
-    };
-    let recited = recite_held_pinned_descendants(
-        &mut db,
-        &mut client,
-        &mut rng,
-        org_id,
-        &["ctr-root".to_owned()],
-        &ctx,
-    )
-    .unwrap();
+    let recited = run_wave8b_recite(&actor, &mut rng, &mut db, &signers, &mut http).unwrap();
     assert!(!recited.is_empty(), "expected pinned descendants to recite");
     assert!(recited.contains(&"ctr-mid".to_owned()));
     assert!(recited.contains(&"ctr-leaf-direct".to_owned()));
+}
+
+#[test]
+fn recite_held_pinned_descendants_stops_pass_on_402_408_429() {
+    for (status, code) in [
+        (402, "payment_required"),
+        (408, "request_timeout"),
+        (429, "rate_limited"),
+    ] {
+        let (actor, mut rng, mut db, _, signers) = seed_wave8b_recite_tree();
+        let mut http = DynamicMockHttp::new(|req| {
+            assert!(
+                req.url.ends_with("/containers/ctr-mid/recite"),
+                "status {status} must stop before later descendants: {}",
+                req.url
+            );
+            status_resp(status, &json!({ "error": "stop", "code": code }))
+        });
+        let err = run_wave8b_recite(&actor, &mut rng, &mut db, &signers, &mut http).unwrap_err();
+        let expected_err = match &err {
+            SyncError::HttpStatus(h) => h.status == status,
+            #[cfg(feature = "billing")]
+            SyncError::PaymentRequired(_) => status == 402,
+            _ => false,
+        };
+        assert!(expected_err, "expected HTTP {status}, got {err:?}");
+        assert_eq!(
+            http.requests.len(),
+            1,
+            "must not send follow-up recite on {status}"
+        );
+    }
 }
