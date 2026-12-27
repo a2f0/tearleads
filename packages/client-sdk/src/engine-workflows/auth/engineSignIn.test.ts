@@ -157,6 +157,27 @@ describe("a sign-in that the engine refuses", () => {
     });
   }
 
+  test("keeps device_unknown when an addDevice sign-in fails transiently", async () => {
+    const { signIn, tearleads } = await install({
+      onSignIn: (count) =>
+        count === 1
+          ? { error: "no", errorCode: "device_unknown" }
+          : count === 2
+            ? { error: "temporary outage", status: 503 }
+            : null,
+    });
+    expect(await signIn()).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_unknown");
+
+    // Transient failure while trying to add this device preserves device_unknown.
+    expect(await signIn({ addDevice: true })).toBe(false);
+    expect(tearleads.session.snapshot.signInRefusal).toBe("device_unknown");
+
+    // Once adding succeeds, signInRefusal clears.
+    expect(await signIn({ addDevice: true })).toBe(true);
+    expect(tearleads.session.snapshot.signInRefusal).toBeNull();
+  });
+
   test("leaves the first sign-in open if a registration lost its challenge", async () => {
     const { signIn, tearleads } = await install({
       onSignIn: (count) =>

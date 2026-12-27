@@ -23,9 +23,10 @@ export interface ClearRemoteSyncStateResult {
 
 /**
  * `device_removed`: this install's device was removed from the account.
- * `device_unknown`: this install knows its account and has no device keys for
- * it, since its data was deleted or its device was removed. It holds the root
- * key, so it can add itself again, which only a person may ask for.
+ * `device_unknown`: this install has no device keys for its account, since its
+ * data was deleted, its device was removed, or it was never fully added. It
+ * holds the root key, so it can add itself again, which only a person may ask
+ * for.
  */
 export type SessionSignInRefusal = "device_removed" | "device_unknown" | null;
 

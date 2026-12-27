@@ -158,6 +158,30 @@ function signInError(
   );
 }
 
+function authenticationResultEvent(
+  authenticated: boolean,
+  tearleads: ReturnType<typeof useTearleads>,
+  addsDevice: boolean,
+): Parameters<typeof transitionAuthenticateAction>[1] {
+  if (authenticated) return { type: "succeeded" };
+  const refusal = tearleads.session.snapshot.signInRefusal;
+  if (
+    refusal === "device_removed" ||
+    (!addsDevice && refusal === "device_unknown")
+  ) {
+    return { type: "device-refused" };
+  }
+  // Read the network store now, not a render-time snapshot, so a source
+  // event that arrived during the authentication attempt is reflected.
+  return {
+    message: describeAuthenticationFailure({
+      deviceKeyOnly: holdsDeviceKeyOnly(tearleads.identity),
+      online: tearleads.network.online,
+    }),
+    type: "failed",
+  };
+}
+
 /**
  * Shared "log in with the current identity" action: runs the crypto-session
  * login, tracks a busy flag, and derives a human error on failure — surfacing a
@@ -193,21 +217,7 @@ export function useAuthenticateAction(): AuthenticateAction {
         const authenticated = twoFactor
           ? await loginWithSecondFactor(twoFactor, { addDevice: addsDevice })
           : await login({ addDevice: addsDevice });
-        if (authenticated) {
-          finish({ type: "succeeded" });
-        } else if (tearleads.session.snapshot.signInRefusal !== null) {
-          finish({ type: "device-refused" });
-        } else {
-          // Read the network store now, not a render-time snapshot, so a source
-          // event that arrived during the authentication attempt is reflected.
-          finish({
-            message: describeAuthenticationFailure({
-              deviceKeyOnly: holdsDeviceKeyOnly(tearleads.identity),
-              online: tearleads.network.online,
-            }),
-            type: "failed",
-          });
-        }
+        finish(authenticationResultEvent(authenticated, tearleads, addsDevice));
         return authenticated;
       } catch (caught: unknown) {
         const refusal = twoFactorRefusal(caught);

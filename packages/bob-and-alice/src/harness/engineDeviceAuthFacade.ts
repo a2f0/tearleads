@@ -80,8 +80,13 @@ function createSessionAuthActions(
     async login(
       challengeHex?: string,
       twoFactor?: Parameters<Session["login"]>[1],
+      options?: { readonly addDevice?: boolean | undefined },
     ) {
       const ok = await loginViaEngine(engine, shell, origin, {
+        // Harness `session.login()` represents an explicit sign-in (fresh root
+        // installs enroll unless a test passes `addDevice: false`; removed
+        // devices still refuse with `device_removed`).
+        addDevice: options?.addDevice ?? true,
         challengeHex,
         twoFactor,
       });

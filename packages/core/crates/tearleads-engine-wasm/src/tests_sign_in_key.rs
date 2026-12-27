@@ -184,11 +184,17 @@ fn an_install_whose_device_was_removed_does_not_sign_in() {
     }
 }
 
-/// Its device may have been removed too, so the root key adds it only if a person asks.
+fn sign_in_only() -> Value {
+    json!({ "signInOnly": true })
+}
+
+/// Its device may have been removed too — even when both the database and
+/// session were wiped — so the root key adds it only if a person asks, or if
+/// the caller opens a session without enrolling (`signInOnly`).
 #[test]
 fn an_install_without_a_device_is_added_only_if_a_person_asked() {
-    let (named, add) = (account(), add_device());
-    for (is_known, names_account) in [(true, false), (true, true), (false, true)] {
+    let (named, add, only) = (account(), add_device(), sign_in_only());
+    for (is_known, names_account) in [(false, false), (true, false), (true, true), (false, true)] {
         let mut install = Install::new(None);
         if is_known {
             install = install.knowing_its_account();
@@ -197,16 +203,25 @@ fn an_install_without_a_device_is_added_only_if_a_person_asked() {
         let mut offered = vec![&root_key];
         offered.extend(names_account.then_some(&named));
         assert_eq!(install.refusal(&offered), "device_unknown", "{offered:?}");
-        offered.push(&add);
-        assert_eq!(install.key(&offered), install.root(), "{offered:?}");
-    }
-}
 
-#[test]
-fn the_root_key_opens_an_account_that_is_not_known_here() {
-    let mut install = Install::new(None);
-    let root_key = install.root_key();
-    assert_eq!(install.key(&[&root_key]), install.root());
+        let mut with_add = offered.clone();
+        with_add.push(&add);
+        assert_eq!(install.key(&with_add), install.root(), "{with_add:?}");
+
+        let mut sign_in_only_install = Install::new(None);
+        if is_known {
+            sign_in_only_install = sign_in_only_install.knowing_its_account();
+        }
+        let root_key = sign_in_only_install.root_key();
+        let mut with_only = vec![&root_key];
+        with_only.extend(names_account.then_some(&named));
+        with_only.push(&only);
+        assert_eq!(
+            sign_in_only_install.key(&with_only),
+            sign_in_only_install.root(),
+            "{with_only:?}"
+        );
+    }
 }
 
 /// It takes a session to learn what became of the enrollment.
@@ -264,7 +279,8 @@ fn a_device_key_that_the_server_does_not_know_is_named() {
     }
     let mut install = Install::new(None);
     let root_key = install.root_key();
-    let refused = install.refused_by_server(&[&root_key], 404, unknown);
+    let add = add_device();
+    let refused = install.refused_by_server(&[&root_key, &add], 404, unknown);
     assert_eq!(refused["errorCode"], Value::Null, "{refused}");
     assert_eq!(refused["status"], 404, "{refused}");
 }

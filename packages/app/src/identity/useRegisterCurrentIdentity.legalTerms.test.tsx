@@ -135,7 +135,7 @@ test("Register asks a recovered identity for the agreement, then registers with 
     const register = spyOn(
       engineWorkflows,
       "registerViaEngine",
-    ).mockResolvedValue(null);
+    ).mockResolvedValue({ status: "duplicate-signing-key" });
     const login = spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
       async () => true,
     );

@@ -19,7 +19,7 @@ import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 afterEach(cleanupIdentityManagerTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
 interface RecoveryCase {
-  readonly bound: boolean;
+  readonly outcome: "bound" | "duplicate" | "failed";
   readonly loginSucceeds: boolean;
   /** Its login finds that this install has no device keys for the account. */
   readonly lacksDeviceKeys?: boolean;
@@ -30,7 +30,7 @@ interface RecoveryCase {
 
 test.each<RecoveryCase>([
   {
-    bound: true,
+    outcome: "bound",
     lacksDeviceKeys: true,
     replaceIdentity: false,
     loginSucceeds: false,
@@ -38,70 +38,64 @@ test.each<RecoveryCase>([
     offline: false,
   },
   {
-    bound: false,
+    outcome: "duplicate",
+    lacksDeviceKeys: true,
     replaceIdentity: false,
     loginSucceeds: false,
     replaceDuringLogin: false,
     offline: false,
   },
   {
-    bound: false,
+    outcome: "failed",
     replaceIdentity: false,
-    loginSucceeds: true,
+    loginSucceeds: false,
     replaceDuringLogin: false,
     offline: false,
   },
   {
-    bound: false,
+    outcome: "failed",
     replaceIdentity: true,
     loginSucceeds: true,
     replaceDuringLogin: false,
     offline: false,
   },
   {
-    bound: true,
+    outcome: "bound",
     replaceIdentity: false,
     loginSucceeds: true,
     replaceDuringLogin: false,
     offline: false,
   },
   {
-    bound: true,
+    outcome: "bound",
     replaceIdentity: true,
     loginSucceeds: true,
     replaceDuringLogin: false,
     offline: false,
   },
   {
-    bound: true,
+    outcome: "bound",
     replaceIdentity: false,
     loginSucceeds: false,
     replaceDuringLogin: false,
     offline: false,
   },
   {
-    bound: true,
+    outcome: "bound",
     replaceIdentity: false,
     loginSucceeds: true,
     replaceDuringLogin: true,
     offline: false,
   },
   {
-    bound: true,
+    outcome: "bound",
     replaceIdentity: false,
     loginSucceeds: false,
     replaceDuringLogin: true,
     offline: false,
   },
   {
-    bound: false,
-    replaceIdentity: false,
-    loginSucceeds: true,
-    replaceDuringLogin: true,
-    offline: false,
-  },
-  {
-    bound: true,
+    outcome: "bound",
     replaceIdentity: false,
     loginSucceeds: false,
     replaceDuringLogin: false,
@@ -110,13 +104,14 @@ test.each<RecoveryCase>([
 ])(
   "registration recovery handles %j",
   async ({
-    bound,
+    outcome,
     lacksDeviceKeys = false,
     replaceIdentity,
     loginSucceeds,
     replaceDuringLogin,
     offline,
   }) => {
+    const declined = outcome !== "failed";
     const originalWebSocket = globalThis.WebSocket;
     Reflect.set(globalThis, "WebSocket", TestWebSocket);
     const sdkRef: { current: Tearleads | null } = { current: null };
@@ -180,16 +175,23 @@ test.each<RecoveryCase>([
         if (replaceIdentity) {
           await view.result.current.identity.generateKey();
         }
-        return bound
-          ? { status: "identity-already-bound", userId: crypto.randomUUID() }
-          : null;
+        if (outcome === "bound") {
+          return {
+            status: "identity-already-bound",
+            userId: crypto.randomUUID(),
+          };
+        }
+        if (outcome === "duplicate") {
+          return { status: "duplicate-signing-key" };
+        }
+        return null;
       });
       try {
         await act(async () => {
           const result =
             view.result.current.registration.registerCurrentIdentity();
           if (
-            bound &&
+            declined &&
             !lacksDeviceKeys &&
             !replaceIdentity &&
             !replaceDuringLogin &&
@@ -200,12 +202,17 @@ test.each<RecoveryCase>([
             );
           } else {
             expect(await result).toBe(
-              loginSucceeds && !replaceIdentity && !replaceDuringLogin,
+              declined &&
+                loginSucceeds &&
+                !replaceIdentity &&
+                !replaceDuringLogin,
             );
           }
         });
         expect(register).toHaveBeenCalledTimes(1);
-        expect(login).toHaveBeenCalledTimes(replaceIdentity ? 0 : 1);
+        expect(login).toHaveBeenCalledTimes(
+          !declined || replaceIdentity ? 0 : 1,
+        );
         expect(sdk.identity.snapshot === snapshot).toBe(
           !replaceIdentity && !replaceDuringLogin,
         );
@@ -214,7 +221,7 @@ test.each<RecoveryCase>([
             await view.result.current.mutations.handleRegisterIdentity();
           });
           expect(view.result.current.mutations.identityError).toContain(
-            !bound
+            !declined
               ? "Could not register key."
               : lacksDeviceKeys
                 ? DEVICE_UNKNOWN_MESSAGE

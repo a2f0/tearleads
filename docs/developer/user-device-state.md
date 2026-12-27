@@ -293,17 +293,17 @@ signing fingerprint and may submit the same: see [signers](#device-signers).
 
 For sign-in and registration, a root-key install opens its root identity once
 via `EngineIdentityService/OpenIdentity` and names `rootSigningKeyFingerprint`;
-the engine picks the key by the device that it has stored
+the engine picks the key by the stored device
 ([`commands_remote_auth_key.rs`](../../packages/core/crates/tearleads-engine-wasm/src/commands_remote_auth_key.rs)):
-the device key once the device is `enrolled`. The root key serves only an
-account's first sign-in here, to finish an enrollment, or if
-[asked](user-device-pairing.md#changing-the-users-devices), never for a record
-that cannot be read. It refuses with `device_removed`, `device_unknown` (no
-device of an account that it knows), or `device_unregistered` (the API, unsigned,
-does not know the key). If an enrollment got no answer before, it signs in again
-with the device key. If the device was removed, it ends the session. After any
-other failure, such as a missing code, it keeps the root session, which ends when
-any device goes. See [renewal](user-device-pairing.md#staying-signed-in).
+the device key once `enrolled`. The root key serves only a registration
+challenge, an unfinished `pending` enrollment, a `signInOnly` session, or when
+[asked](user-device-pairing.md#changing-the-users-devices) (`addDevice`), never
+an unreadable record. It refuses with `device_removed`, `device_unknown` (no
+device record, even if both session and database were lost), or
+`device_unregistered` (unsigned API refusal). After an unanswered enrollment it
+signs in again with the device key; a removed device ends the session; any other
+failure keeps the root session, which ends when any device goes. See
+[renewal](user-device-pairing.md#staying-signed-in).
 
 ## Device signers
 
