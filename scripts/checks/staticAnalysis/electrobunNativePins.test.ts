@@ -81,31 +81,24 @@ test("Linux Docker and Windows Electrobun lanes match the .mise.toml Rust pin an
         `${jobName} verifies cached or freshly built tearleads_native.dll`,
       ).toContain("test -s packages/core/pkg/native/tearleads_native.dll");
 
-      const probeIndex = steps.findIndex(
-        ({ name }) => name === "Check Turbo cache",
+      const byName = new Map(
+        steps.map((step, index) => [step.name ?? "", { index, step }]),
       );
-      const restoreIndex = steps.findIndex(
-        ({ name }) => name === "Restore @tearleads/core WASM",
+      const probe = byName.get("Check Turbo cache");
+      const restore = byName.get("Restore @tearleads/core WASM");
+      const cargoCache = byName.get("Cache Cargo artifacts");
+      const buildStep = byName.get("Build native @tearleads/core library");
+      expect(probe?.step.id, "persistence checks Turbo cache").toBe(
+        "turbo-cache",
       );
-      const cargoCacheIndex = steps.findIndex(
-        ({ name }) => name === "Cache Cargo artifacts",
-      );
-      const nativeBuildIndex = steps.findIndex(
-        ({ name }) => name === "Build native @tearleads/core library",
-      );
-      expect(probeIndex, "persistence checks Turbo cache").toBeGreaterThan(-1);
-      expect(steps[probeIndex]?.id).toBe("turbo-cache");
-      expect(restoreIndex).toBeGreaterThan(probeIndex);
-      expect(cargoCacheIndex).toBeGreaterThan(probeIndex);
-      expect(nativeBuildIndex).toBeGreaterThan(cargoCacheIndex);
-      expect(steps[restoreIndex]?.if).toBe(
-        "steps.turbo-cache.outputs.windows_hit != 'true'",
-      );
-      expect(steps[nativeBuildIndex]?.if).toBe(
-        "steps.turbo-cache.outputs.windows_hit != 'true'",
-      );
-      expect(steps[cargoCacheIndex]?.if).toBe(
-        "steps.turbo-cache.outputs.windows_hit != 'true' && steps.turbo-cache.outputs.native_hit != 'true'",
+      expect(restore?.index).toBeGreaterThan(probe?.index ?? -1);
+      expect(cargoCache?.index).toBeGreaterThan(probe?.index ?? -1);
+      expect(buildStep?.index).toBeGreaterThan(cargoCache?.index ?? -1);
+      const onWindowsMiss = "steps.turbo-cache.outputs.windows_hit != 'true'";
+      expect(restore?.step.if).toBe(onWindowsMiss);
+      expect(buildStep?.step.if).toBe(onWindowsMiss);
+      expect(cargoCache?.step.if).toBe(
+        `${onWindowsMiss} && steps.turbo-cache.outputs.native_hit != 'true'`,
       );
     }
   }

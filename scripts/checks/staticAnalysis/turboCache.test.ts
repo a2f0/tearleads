@@ -12,12 +12,12 @@ const models = "//#check:protocol-models";
 const negative = "//#check:protocol-negative-controls";
 const postgres = "//#test:postgres-concurrency";
 const windows = "//#test:windows-ci";
-const coreNative = "@tearleads/core#build:native";
 const native = [
   "//#test:native-android-ci",
   "app-capacitor#test:native-ios-ci",
 ] as const;
 const [android, ios] = native;
+const coreNative = "@tearleads/core#build:native";
 
 test("website source and its version bump preserve unrelated task hashes", () => {
   const repo = cacheFixture();
@@ -266,6 +266,7 @@ test.each([
   ["CI_POSTGRES_IMAGE", [postgres]],
   ["ImageVersion", [windows, ...native, coreNative]],
   ["RUSTFLAGS", [coreNative]],
+  ["TEARLEADS_CORE_REQUIRE_NATIVE", [coreNative]],
   ["TEARLEADS_CORE_USE_PREBUILT_WASM", [coreNative]],
   ["DEVELOPER_DIR", [ios]],
   ["TLC_JAVA_RUNTIME", [models, negative]],
