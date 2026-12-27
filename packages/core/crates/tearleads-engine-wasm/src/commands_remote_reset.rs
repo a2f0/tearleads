@@ -155,6 +155,10 @@ pub(crate) fn clear_remote_sync_state_core<H: EngineHostCallbacks>(
     now_iso: Option<&str>,
     replacement_in: Option<&RemoteResetReplacementCore<'_>>,
 ) -> Result<ClearRemoteSyncStateResult, (&'static str, String)> {
+    let _ = crate::commands_sessions_history::flush_deferred_search_indexes_core(
+        host,
+        &mut state.editing_sessions,
+    );
     let effective_now = now_iso.map_or_else(|| format_epoch_ms_iso(host.now_ms()), str::to_owned);
     let mut storage = HostStoragePort::new(host);
     let replacement = match replacement_in {

@@ -245,6 +245,29 @@ pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
 }
 
 #[cfg(test)]
+pub(crate) fn parse_opt_stop_index(
+    params: &Value,
+) -> Result<Option<isize>, (&'static str, String)> {
+    match params.get("stopIndex") {
+        None | Some(Value::Null) => Ok(None),
+        Some(raw) => {
+            let n = raw.as_i64().ok_or_else(|| {
+                (
+                    "invalid_params",
+                    "optional 'stopIndex' must be an integer >= -1".to_owned(),
+                )
+            })?;
+            isize::try_from(n).map(Some).map_err(|_| {
+                (
+                    "invalid_params",
+                    "optional 'stopIndex' out of range".to_owned(),
+                )
+            })
+        }
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -258,23 +281,7 @@ pub(crate) fn cmd_inspect_document_blame<H: EngineHostCallbacks>(
         MAX_BLAME_CHARACTER_COUNT,
     )?;
     let segments = parse_attribution_segments(params)?;
-    let stop_index = match params.get("stopIndex") {
-        None | Some(Value::Null) => None,
-        Some(raw) => {
-            let n = raw.as_i64().ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' must be an integer >= -1".to_owned(),
-                )
-            })?;
-            Some(isize::try_from(n).map_err(|_| {
-                (
-                    "invalid_params",
-                    "optional 'stopIndex' out of range".to_owned(),
-                )
-            })?)
-        }
-    };
+    let stop_index = parse_opt_stop_index(params)?;
     let segs = segments.as_deref().unwrap_or(&[]);
     let (stop_count, target_index, report) =
         inspect_document_blame_core(host, local_id, app_kind, max_characters, stop_index, segs)?;

@@ -307,67 +307,6 @@ impl WasmSyncRuntime {
         effects.extend(ws_effects);
     }
 
-    /// Reconciles the WebSocket `known_organizations` declaration with current
-    /// active organization and sync pauses so the socket always tracks the
-    /// active unpaused organization (or `None` when paused/unset).
-    pub(crate) fn reconcile_declared_organization<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        effects: &mut Vec<HostEffect>,
-    ) {
-        let target = self
-            .active_organization_id()
-            .filter(|id| !self.engine.is_organization_sync_blocked(id))
-            .map(str::to_owned);
-        let desired = self
-            .engine
-            .realtime()
-            .desired_organization_id()
-            .map(str::to_owned);
-        if let Some(ref org_id) = desired
-            && self.engine.is_organization_sync_blocked(org_id)
-        {
-            let _ = self.pending_org_read_model_syncs.remove(org_id);
-            let _ = self.org_read_model_retry.remove(org_id);
-            self.checks.org_policy_warm.clear_org(org_id);
-        }
-        if desired != target {
-            self.sync_declared_organization(host, target.as_deref(), effects);
-        }
-    }
-
-    /// Schedules an exponential-backoff retry (`10s -> 20s -> 40s -> 60s`) for a
-    /// failed background read-model sync.
-    pub(crate) fn schedule_bg_org_read_model_retry(&mut self, organization_id: &str, now_ms: u64) {
-        if self.engine.is_organization_sync_blocked(organization_id) {
-            return;
-        }
-        let attempts = self
-            .org_read_model_retry
-            .get(organization_id)
-            .map_or(0, |(a, _)| *a)
-            .saturating_add(1);
-        let delay = 10_000_u64
-            .saturating_mul(1 << attempts.saturating_sub(1).min(8))
-            .min(60_000);
-        let _ = self.org_read_model_retry.insert(
-            organization_id.to_owned(),
-            (attempts, now_ms.saturating_add(delay)),
-        );
-        let _ = self
-            .pending_org_read_model_syncs
-            .insert(organization_id.to_owned(), None);
-    }
-
-    /// Earliest future retry deadline for a failed background read-model sync.
-    pub(crate) fn org_read_model_retry_wakeup_ms(&self) -> Option<u64> {
-        self.pending_org_read_model_syncs
-            .keys()
-            .filter(|org_id| !self.engine.is_organization_sync_blocked(org_id))
-            .filter_map(|org_id| self.org_read_model_retry.get(org_id).map(|(_, at)| *at))
-            .min()
-    }
-
     pub(crate) fn on_timer<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -393,5 +332,60 @@ impl WasmSyncRuntime {
 
     pub(crate) fn take_primary_doc_cache_dirty(&mut self) -> bool {
         std::mem::take(&mut self.primary_doc_cache_dirty)
+    }
+
+    pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
+        self.engine.request_container_crawl(parent_id);
+    }
+
+    pub(crate) fn request_document_lane_crawl(&mut self, container_id: String) {
+        self.engine.request_document_lane_crawl(container_id);
+    }
+
+    pub(crate) fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("doc:{document_id}"));
+        self.engine.request_document_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_metadata_document_sync(
+        &mut self,
+        container_id: String,
+        document_id: String,
+    ) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&["meta:", &container_id, ":", &document_id].concat());
+        self.engine
+            .request_metadata_document_sync(container_id, document_id);
+    }
+
+    pub(crate) fn request_local_intents_replay(&mut self) {
+        self.engine.request_local_intents_replay();
+    }
+
+    /// The page asks for the attachments of a note, so its lost files are tried
+    /// once more. The page asks by itself only once for each lost file.
+    pub(crate) fn retry_attachment_sync(&mut self, local_id: String, document_id: String) {
+        if let Some(executor) = self.executor.as_mut() {
+            executor.retry_lost_files(&local_id);
+        }
+        self.request_attachment_sync_immediately(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync_immediately(
+        &mut self,
+        local_id: String,
+        document_id: String,
+    ) {
+        self.engine
+            .scheduler_mut()
+            .clear_backoff(&format!("blob:{document_id}"));
+        self.request_attachment_sync(local_id, document_id);
+    }
+
+    pub(crate) fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
+        self.engine.request_attachment_sync(local_id, document_id);
     }
 }

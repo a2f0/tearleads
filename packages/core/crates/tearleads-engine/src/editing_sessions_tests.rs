@@ -28,7 +28,7 @@ impl RngPort for SeqRng {
     }
 }
 
-fn seed_container(
+pub(crate) fn seed_container(
     conn: &mut tearleads_sqlite::NativeSqliteConnection,
     id: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -116,6 +116,7 @@ fn interactive_sessions_cover_all_26_registered_document_kinds()
         assert_eq!(proj.title, snap.title);
         assert_eq!(proj.icon.as_deref(), Some("lucide:file-text"));
 
+        assert!(mgr.flush_session_search_index(&mut conn, &local_id)?);
         assert!(mgr.close_session(&local_id));
     }
 

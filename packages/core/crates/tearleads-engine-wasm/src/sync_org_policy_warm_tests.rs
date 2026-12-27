@@ -4,6 +4,7 @@
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{WebSocketFrame, WebSocketState};
+use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::http::SessionContext;
@@ -282,8 +283,9 @@ fn due_warm_with_foreground_read_in_flight_arms_no_zero_delay_timer() {
     assert_eq!(rt.org_policy_warm_wakeup_ms(), Some(0));
     assert!(!rt.is_shared_rotation_quiet(5_000));
 
+    let editing_sessions = DocumentSessionManager::default();
     effects.clear();
-    rt.reconcile_wakeup_timer(5_000, &mut effects);
+    rt.reconcile_wakeup_timer(5_000, &editing_sessions, &mut effects);
     assert!(
         !effects
             .iter()
@@ -295,7 +297,7 @@ fn due_warm_with_foreground_read_in_flight_arms_no_zero_delay_timer() {
     rt.checks.org_policy_warm.rest("org-1", 5_000);
     assert_eq!(rt.org_policy_warm_wakeup_ms(), Some(15_000));
     effects.clear();
-    rt.reconcile_wakeup_timer(5_000, &mut effects);
+    rt.reconcile_wakeup_timer(5_000, &editing_sessions, &mut effects);
     assert!(
         effects.iter().any(|fx| matches!(
             fx,
@@ -386,8 +388,9 @@ fn retryable_errors_and_bg_read_model_backoff() {
     assert_eq!(rt.org_read_model_retry_wakeup_ms(), Some(20_000));
     rt.schedule_bg_org_read_model_retry("org-1", 20_000);
     assert_eq!(rt.org_read_model_retry_wakeup_ms(), Some(40_000));
+    let editing_sessions = DocumentSessionManager::default();
     let mut effects = Vec::new();
-    rt.reconcile_wakeup_timer(20_000, &mut effects);
+    rt.reconcile_wakeup_timer(20_000, &editing_sessions, &mut effects);
     assert!(
         effects.iter().any(|fx| matches!(
             fx,

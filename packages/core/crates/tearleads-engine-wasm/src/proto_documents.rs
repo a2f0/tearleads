@@ -237,8 +237,13 @@ impl<H: EngineHostCallbacks> EngineDocumentServiceHandler for EngineDispatchCtx<
                 500,
             )?
         };
-        let res = run_index_backfill_batch_core(self.host, batch_limit, after_cursor)
-            .map_err(EngineProtoError::from_cmd_err)?;
+        let res = run_index_backfill_batch_core(
+            self.host,
+            &mut self.state.editing_sessions,
+            batch_limit,
+            after_cursor,
+        )
+        .map_err(EngineProtoError::from_cmd_err)?;
         if res.processed_documents > 0
             || res.processed_containers > 0
             || res.pruned_document_orphans > 0
