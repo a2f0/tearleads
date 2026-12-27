@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -56,22 +57,69 @@ describe("findForbiddenOssTerms", () => {
 });
 
 describe("the parts that CI runs side by side", () => {
-  function run(...parts: string[]): {
+  const nativeName =
+    process.platform === "darwin"
+      ? "libtearleads_native.dylib"
+      : process.platform === "win32"
+        ? "tearleads_native.dll"
+        : "libtearleads_native.so";
+  const cliName = process.platform === "win32" ? "tearleads.exe" : "tearleads";
+  const artifactFiles = [
+    {
+      owner: "wasm-artifacts",
+      rel: "wasm32-unknown-unknown/release/tearleads_wasm.wasm",
+    },
+    {
+      owner: "wasm-artifacts",
+      rel: "wasm32-wasip1/release/tearleads_engine_wasm.wasm",
+    },
+    { owner: "native-artifact", rel: `release-native/${nativeName}` },
+    { owner: "cli-artifact", rel: `release-native/${cliName}` },
+  ] as const;
+
+  function writeStubArtifacts(
+    targetDir: string,
+    overrides: {
+      readonly dirty?: string;
+      readonly omit?: string;
+    } = {},
+  ): void {
+    for (const { rel } of artifactFiles) {
+      if (rel === overrides.omit) continue;
+      const fullPath = join(targetDir, rel);
+      mkdirSync(resolve(fullPath, ".."), { recursive: true });
+      writeFileSync(
+        fullPath,
+        rel === overrides.dirty ? "leaked_stripe_token" : "clean-oss-binary",
+      );
+    }
+  }
+
+  function run(
+    parts: readonly string[],
+    options: {
+      readonly dirty?: string;
+      readonly omit?: string;
+    } = {},
+  ): {
     calls: string[];
     exitCode: number | null;
   } {
     const { binDir, logPath } = createCargoStub();
+    const targetDir = join(binDir, "target");
+    writeStubArtifacts(targetDir, options);
     const { PATH = "" } = process.env;
     const { exitCode } = Bun.spawnSync(
       [process.execPath, join(scriptsDir, "checkOssBilling.ts"), ...parts],
       {
         env: {
           ...process.env,
-          CARGO_TARGET_DIR: join(binDir, "target"),
+          CARGO_TARGET_DIR: targetDir,
           PATH: `${binDir}:${PATH}`,
           STUB_CARGO_LOG: logPath,
         },
         stderr: "pipe",
+        stdout: "pipe",
       },
     );
     const log = existsSync(logPath) ? readFileSync(logPath, "utf8").trim() : "";
@@ -79,32 +127,81 @@ describe("the parts that CI runs side by side", () => {
   }
 
   test("are together the whole check", () => {
-    const { calls: engine } = run("engine-tests");
-    const { calls: engineWasm } = run("engine-wasm-tests");
-    const { calls: others } = run("other-tests");
-    const { calls: builds } = run("artifacts");
-    expect(engine).toEqual([
+    const engine = run(["engine-tests"]);
+    const engineWasm = run(["engine-wasm-tests"]);
+    const others = run(["other-tests"]);
+    const wasm = run(["wasm-artifacts"]);
+    const native = run(["native-artifact"]);
+    const cli = run(["cli-artifact"]);
+    const artifacts = run(["artifacts"]);
+    const all = run([]);
+
+    for (const result of [
+      engine,
+      engineWasm,
+      others,
+      wasm,
+      native,
+      cli,
+      artifacts,
+      all,
+    ]) {
+      expect(result.exitCode).toBe(0);
+    }
+    expect(engine.calls).toEqual([
       "test --locked --no-default-features -p tearleads-engine",
     ]);
-    expect(engineWasm).toEqual([
+    expect(engineWasm.calls).toEqual([
       "test --locked --no-default-features -p tearleads-engine-wasm --features dev-services",
     ]);
-    expect(others).toHaveLength(1);
-    expect(others[0]?.match(/-p \S+/g)).toHaveLength(8);
-    expect(others[0]).not.toMatch(/-p tearleads-engine( |$)/);
-    expect(others[0]).not.toMatch(/-p tearleads-engine-wasm( |$)/);
-    expect(builds.map((call) => call.split(" ")[0])).toEqual([
-      "build",
-      "build",
-      "build",
-      "build",
+    expect(others.calls).toHaveLength(1);
+    expect(others.calls[0]?.match(/-p \S+/g)).toHaveLength(8);
+    expect(others.calls[0]).not.toMatch(/-p tearleads-engine( |$)/);
+    expect(others.calls[0]).not.toMatch(/-p tearleads-engine-wasm( |$)/);
+    expect(wasm.calls).toEqual([
+      "build --locked --release --no-default-features --target wasm32-unknown-unknown -p tearleads-wasm",
+      "build --locked --release --no-default-features --target wasm32-wasip1 -p tearleads-engine-wasm",
     ]);
-    expect(run().calls).toEqual([
-      ...engine,
-      ...engineWasm,
-      ...others,
-      ...builds,
+    expect(native.calls).toEqual([
+      "build --locked --profile release-native --no-default-features -p tearleads-native",
     ]);
+    expect(cli.calls).toEqual([
+      "build --locked --profile release-native --no-default-features -p tearleads-cli",
+    ]);
+    expect(artifacts.calls).toEqual([
+      ...wasm.calls,
+      ...native.calls,
+      ...cli.calls,
+    ]);
+    expect(all.calls).toEqual([
+      ...engine.calls,
+      ...engineWasm.calls,
+      ...others.calls,
+      ...wasm.calls,
+      ...native.calls,
+      ...cli.calls,
+    ]);
+  });
+
+  test("each split artifact part scans exactly its own outputs", () => {
+    const splitParts = [
+      "wasm-artifacts",
+      "native-artifact",
+      "cli-artifact",
+    ] as const;
+    for (const { owner, rel } of artifactFiles) {
+      for (const part of splitParts) {
+        const expected = part === owner ? 1 : 0;
+        expect(
+          run([part], { omit: rel }).exitCode,
+          `omit ${rel} -> ${part}`,
+        ).toBe(expected);
+        expect(
+          run([part], { dirty: rel }).exitCode,
+          `dirty ${rel} -> ${part}`,
+        ).toBe(expected);
+      }
+    }
   });
 
   test("test every crate that has a billing feature", async () => {
@@ -121,7 +218,7 @@ describe("the parts that CI runs side by side", () => {
   });
 
   test("an unknown part runs nothing and fails", () => {
-    expect(run("artefacts")).toEqual({ calls: [], exitCode: 1 });
+    expect(run(["artefacts"])).toEqual({ calls: [], exitCode: 1 });
   });
 });
 
