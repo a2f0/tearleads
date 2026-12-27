@@ -3,6 +3,8 @@ import { expect, test } from "bun:test";
 const root = `${import.meta.dir}/../../..`;
 
 interface Step {
+  id?: string;
+  if?: string;
   name?: string;
   run?: string;
 }
@@ -78,6 +80,33 @@ test("Linux Docker and Windows Electrobun lanes match the .mise.toml Rust pin an
         nativeBuild,
         `${jobName} verifies cached or freshly built tearleads_native.dll`,
       ).toContain("test -s packages/core/pkg/native/tearleads_native.dll");
+
+      const probeIndex = steps.findIndex(
+        ({ name }) => name === "Check Turbo cache",
+      );
+      const restoreIndex = steps.findIndex(
+        ({ name }) => name === "Restore @tearleads/core WASM",
+      );
+      const cargoCacheIndex = steps.findIndex(
+        ({ name }) => name === "Cache Cargo artifacts",
+      );
+      const nativeBuildIndex = steps.findIndex(
+        ({ name }) => name === "Build native @tearleads/core library",
+      );
+      expect(probeIndex, "persistence checks Turbo cache").toBeGreaterThan(-1);
+      expect(steps[probeIndex]?.id).toBe("turbo-cache");
+      expect(restoreIndex).toBeGreaterThan(probeIndex);
+      expect(cargoCacheIndex).toBeGreaterThan(probeIndex);
+      expect(nativeBuildIndex).toBeGreaterThan(cargoCacheIndex);
+      expect(steps[restoreIndex]?.if).toBe(
+        "steps.turbo-cache.outputs.windows_hit != 'true'",
+      );
+      expect(steps[nativeBuildIndex]?.if).toBe(
+        "steps.turbo-cache.outputs.windows_hit != 'true'",
+      );
+      expect(steps[cargoCacheIndex]?.if).toBe(
+        "steps.turbo-cache.outputs.windows_hit != 'true' && steps.turbo-cache.outputs.native_hit != 'true'",
+      );
     }
   }
 });

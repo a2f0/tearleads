@@ -28,6 +28,8 @@
       "dependsOn": [],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "!README.md",
+        "!src/**",
         "!**/*.test.ts",
         "!**/*.test.tsx",
         "!test-timings.json",

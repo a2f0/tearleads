@@ -86,7 +86,9 @@ jobs:
       # Rust; skipping it on a Turbo hit avoids downloading target/ on every
       # non-Rust PR and prevents saving an empty target/ entry on a cold hit.
       # When test:windows-ci itself hits, skip restoring the WASM artifact and
-      # building the native library as well.
+      # building the native library as well; if the entry is evicted before the
+      # final step replays it, verifyNativeLibraryLoad.test.ts fails loudly and
+      # a re-run recovers cleanly.
       - name: Check Turbo cache
         id: turbo-cache
         shell: bash

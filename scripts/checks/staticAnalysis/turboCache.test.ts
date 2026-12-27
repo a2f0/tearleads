@@ -112,6 +112,16 @@ test.each([
     [models, ios, "website#test"],
   ],
   [
+    "packages/core/src/native.ts",
+    [windows, "@tearleads/core#build"],
+    [coreNative, models, ios, "website#test"],
+  ],
+  [
+    "packages/core/README.md",
+    [windows],
+    [coreNative, models, ios, "website#test"],
+  ],
+  [
     "packages/core/src/native.test.ts",
     [windows],
     [coreNative, "@tearleads/core#build", models, ios, "website#test"],
