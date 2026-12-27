@@ -111,17 +111,14 @@ function CalendarCreateEventModal(params: {
     setSelectedId,
     target,
   } = useSelectedCalendarWriter(writableCalendars, hiddenCalendarSet);
-  useModalEscapeAndFocusRestore(
-    () => dispatchModal({ type: "close" }),
-    panelRef,
-  );
-  const initialDraft = useMemo(
-    () => buildCreateInitialDraft(dateIso, startTime),
-    [dateIso, startTime],
-  );
   const handleClose = useCallback(
     () => dispatchModal({ type: "close" }),
     [dispatchModal],
+  );
+  useModalEscapeAndFocusRestore(handleClose, panelRef);
+  const initialDraft = useMemo(
+    () => buildCreateInitialDraft(dateIso, startTime),
+    [dateIso, startTime],
   );
   const picker = (
     <CalendarTargetSelect

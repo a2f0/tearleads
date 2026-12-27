@@ -34,6 +34,7 @@ export function projectCalendarEngineSliceToQueryState(
       message: slice.error,
       requestId: slice.revision ?? 0,
       sources: [],
+      sourcesAuthoritative: false,
       status: "error",
       unhydratedDocumentCount: 0,
     };
@@ -60,6 +61,7 @@ export function projectCalendarEngineSliceToQueryState(
     },
     requestId: slice.revision,
     sources: [],
+    sourcesAuthoritative: false,
     status: "ready",
     unhydratedDocumentCount: 0,
   };

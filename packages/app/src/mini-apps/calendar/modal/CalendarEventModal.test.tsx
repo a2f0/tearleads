@@ -13,6 +13,7 @@ import * as CalendarDocModule from "../../../document-types/calendar/useCalendar
 import { LogProvider } from "../../../providers/logging/LogProvider";
 import * as DocumentsProviderModule from "../../../stores/documents/DocumentsProvider";
 import { useCalendarModalState } from "../hooks/useCalendarController";
+import { projectCalendarEngineSliceToQueryState } from "../hooks/useCalendarEngineSlice";
 import type {
   CalendarModalEvent,
   CalendarModalState,
@@ -295,19 +296,49 @@ describe("CalendarEventModal hardening", () => {
     );
     expect(observed.state.status).toBe("editing-event");
 
+    // Engine-slice fallback returns status="ready" with sources=[] and
+    // sourcesAuthoritative=false; open edit modal must NOT close on that.
+    const sliceFallback = projectCalendarEngineSliceToQueryState(
+      {
+        error: null,
+        revision: 2,
+        slice: "calendar",
+        state: { endDate: "2026-06-30", items: [], startDate: "2026-06-01" },
+        status: "ready",
+      },
+      ["event"],
+    );
+    expect(sliceFallback.status).toBe("ready");
+    expect(sliceFallback.sources).toEqual([]);
+    expect(sliceFallback.sourcesAuthoritative).toBe(false);
+    view.rerender(
+      <Probe
+        sourcesByLocalId={new Map()}
+        sourcesReady={sliceFallback.sourcesAuthoritative}
+      />,
+    );
+    expect(observed.state.status).toBe("editing-event");
+
     // Once a ready query confirms the source is gone, the modal closes.
     view.rerender(<Probe sourcesByLocalId={new Map()} sourcesReady={true} />);
     expect(observed.state.status).toBe("closed");
   });
 
-  test("CalendarCreateModal keeps stable per-folder localIds across switches and async folder arrival", async () => {
+  test("CalendarCreateModal keeps stable per-folder localIds across switches and does not silently fall back on folder loss", async () => {
     const mountedIds: Array<{ containerId: string; localId: string }> = [];
+    const savedByFolder = new Map<string, Array<Record<string, string>>>();
+    const setFieldsByFolder = new Map<
+      string,
+      (kind: string, patch: Record<string, string>) => Promise<void>
+    >();
+    let currentContainerId = "";
     const providerSpy = spyOn(
       DocumentsProviderModule,
       "DocumentsProvider",
     ).mockImplementation((props) => {
+      currentContainerId = props.containerId ?? "";
       mountedIds.push({
-        containerId: props.containerId ?? "",
+        containerId: currentContainerId,
         localId: props.localId ?? "",
       });
       return <>{props.children}</>;
@@ -315,21 +346,35 @@ describe("CalendarEventModal hardening", () => {
     const useDocSpy = spyOn(
       DocumentsProviderModule,
       "useDocument",
-    ).mockReturnValue({
-      canWrite: true,
-      ready: true,
-      setStructuredFields: async () => undefined,
-      structuredFields: {},
-    } as unknown as ReturnType<typeof DocumentsProviderModule.useDocument>);
+    ).mockImplementation(() => {
+      const folderId = currentContainerId;
+      let setStructuredFields = setFieldsByFolder.get(folderId);
+      if (!setStructuredFields) {
+        setStructuredFields = async (
+          _kind: string,
+          patch: Record<string, string>,
+        ) => {
+          const list = savedByFolder.get(folderId) ?? [];
+          list.push(patch);
+          savedByFolder.set(folderId, list);
+        };
+        setFieldsByFolder.set(folderId, setStructuredFields);
+      }
+      return {
+        canWrite: true,
+        ready: true,
+        setStructuredFields,
+        structuredFields: {},
+      } as unknown as ReturnType<typeof DocumentsProviderModule.useDocument>;
+    });
     restorers.push(
       () => providerSpy.mockRestore(),
       () => useDocSpy.mockRestore(),
     );
 
-    const folders = [
-      { icon: null, id: "folder-a", label: "Folder A" },
-      { icon: null, id: "folder-b", label: "Folder B" },
-    ];
+    const folderA = { icon: null, id: "folder-a", label: "Folder A" };
+    const folderB = { icon: null, id: "folder-b", label: "Folder B" };
+    const folders = [folderA, folderB];
     const modal: CalendarModalState = {
       phase: { status: "form" },
       status: "creating-calendar",
@@ -384,5 +429,59 @@ describe("CalendarEventModal hardening", () => {
       .reverse()
       .find((m) => m.containerId === "folder-a")?.localId;
     expect(latestA).toBe(folderAId);
+
+    // Pick folder-b, type a draft, then remove folder-b mid-draft: must NOT silently fall back to folder-a.
+    fireEvent.change(select, { target: { value: "folder-b" } });
+    fireEvent.change(view.getByLabelText("Calendar Name"), {
+      target: { value: "Team Schedule" },
+    });
+    view.rerender(
+      <LogProvider>
+        <CalendarManageModalHost
+          defaultFolderId="folder-a"
+          dispatchModal={() => undefined}
+          folderOptions={[folderA]}
+          modal={modal}
+          nextModalOpId={() => 1}
+          onOpenInExplorer={() => undefined}
+        />
+      </LogProvider>,
+    );
+    expect(
+      (view.getByLabelText("Calendar Name") as HTMLInputElement).value,
+    ).toBe("Team Schedule");
+    expect(view.getByRole("alert").textContent).toContain("no longer writable");
+    expect(
+      (
+        view.getByRole("button", {
+          name: "Create Calendar",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // Explicitly choosing folder-a re-enables submission and saves to folder-a.
+    fireEvent.change(view.getByLabelText("Folder"), {
+      target: { value: "folder-a" },
+    });
+    await waitFor(() =>
+      expect(
+        (
+          view.getByRole("button", {
+            name: "Create Calendar",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(view.getByRole("button", { name: "Create Calendar" }));
+    await waitFor(() =>
+      expect(savedByFolder.get("folder-a")).toEqual([
+        {
+          calendarName: "Team Schedule",
+          color: "blue",
+          description: "",
+          timeZone: "",
+        },
+      ]),
+    );
   });
 });

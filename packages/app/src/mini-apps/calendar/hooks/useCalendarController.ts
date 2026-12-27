@@ -418,7 +418,7 @@ export function useCalendarController() {
   });
   const modalState = useCalendarModalState(
     derived.sourcesByLocalId,
-    queryState.status === "ready",
+    queryState.sourcesAuthoritative,
   );
   const agendaInfinite = useAgendaInfiniteBinding({
     agendaModel,

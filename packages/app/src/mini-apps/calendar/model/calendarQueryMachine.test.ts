@@ -84,6 +84,7 @@ describe("calendarQueryMachine", () => {
       unhydratedDocumentCount: 2,
     });
     expect(ready.status).toBe("ready");
+    expect(ready.sourcesAuthoritative).toBe(true);
     expect(ready.sources).toEqual([SAMPLE_SOURCE]);
     expect(ready.items).toEqual([SAMPLE_ITEM]);
     expect(ready.loadedRange).toEqual({
@@ -98,6 +99,7 @@ describe("calendarQueryMachine", () => {
       type: "fail",
     });
     expect(failed.status).toBe("error");
+    expect(failed.sourcesAuthoritative).toBe(false);
     if (failed.status === "error") {
       expect(failed.message).toBe("query failed");
       expect(failed.loadedRange).toEqual({
@@ -115,6 +117,7 @@ describe("calendarQueryMachine", () => {
       loadedRange: null,
       requestId: 3,
       sources: [],
+      sourcesAuthoritative: false,
       status: "loading",
       unhydratedDocumentCount: 0,
     });
