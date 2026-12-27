@@ -4,6 +4,7 @@ import {
 } from "./context-menu/CalendarContextMenu";
 import type { CalendarController } from "./hooks/useCalendarController";
 import { CalendarEventModalHost } from "./modal/CalendarEventModal";
+import { CalendarImportModal } from "./modal/CalendarImportModal";
 import { CalendarManageModalHost } from "./modal/CalendarManageModal";
 
 export function CalendarOverlays(params: {
@@ -56,6 +57,18 @@ export function CalendarOverlays(params: {
         nextModalOpId={nextModalOpId}
         onOpenInExplorer={controller.openDocumentInExplorer}
       />
+      {modal.status === "importing-ics" ? (
+        <CalendarImportModal
+          defaultFolderId={controller.defaultFolderId}
+          dispatchModal={dispatchModal}
+          folderOptions={controller.writableFolderOptions}
+          hiddenCalendarSet={controller.hiddenCalendarSet}
+          nextModalOpId={nextModalOpId}
+          onRevealCalendar={revealCalendar}
+          phase={modal.phase}
+          writableCalendars={controller.writableCalendars}
+        />
+      ) : null}
     </>
   );
 }

@@ -17,6 +17,7 @@
     "./document-types/calendar/calendarColors": "./src/document-types/calendar/calendarColors.ts",
     "./document-types/calendar/calendarDocumentDefinition": "./src/document-types/calendar/calendarDocumentDefinition.ts",
     "./document-types/calendar/calendarEventFields": "./src/document-types/calendar/calendarEventFields.ts",
+    "./document-types/calendar/calendarIcs": "./src/document-types/calendar/calendarIcs.ts",
     "./document-types/calendar/calendarRecurrence": "./src/document-types/calendar/calendarRecurrence.ts",
     "./document-types/contact/contactDocumentDefinition": "./src/document-types/contact/contactDocumentDefinition.ts",
     "./document-types/continuity/continuityAssets": "./src/document-types/continuity/continuityAssets.ts",

@@ -241,10 +241,37 @@ describe("calendarModalMachine", () => {
     ).toEqual({ status: "closed" });
   });
 
+  test("handles open-import-ics modal lifecycle and busy guards", () => {
+    let state = transitionCalendarModal(INITIAL_CALENDAR_MODAL_STATE, {
+      type: "open-import-ics",
+    });
+    expect(state).toEqual({
+      phase: { status: "form" },
+      status: "importing-ics",
+    });
+
+    state = transitionCalendarModal(state, { opId: 7, type: "begin-save" });
+    expect(state).toEqual({
+      phase: { opId: 7, status: "saving" },
+      status: "importing-ics",
+    });
+    expect(transitionCalendarModal(state, { type: "close" })).toBe(state);
+    expect(
+      transitionCalendarModal(state, { opId: 99, type: "save-succeeded" }),
+    ).toBe(state);
+    expect(
+      transitionCalendarModal(state, { opId: 7, type: "save-failed" }),
+    ).toEqual({ phase: { status: "form" }, status: "importing-ics" });
+    expect(
+      transitionCalendarModal(state, { opId: 7, type: "save-succeeded" }),
+    ).toEqual({ status: "closed" });
+  });
+
   test("identifies modal-opening events exhaustively", () => {
     expect(isCalendarModalOpenEvent({ type: "open-create-calendar" })).toBe(
       true,
     );
+    expect(isCalendarModalOpenEvent({ type: "open-import-ics" })).toBe(true);
     expect(
       isCalendarModalOpenEvent({
         dateIso: "2026-06-10",
