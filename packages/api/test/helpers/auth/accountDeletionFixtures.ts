@@ -179,6 +179,31 @@ export async function countOpenBillingSeats(
   return rows.length;
 }
 
+export async function seedPendingStripeCheckoutAttempt(input: {
+  readonly attemptId: string;
+  readonly now?: Date;
+  readonly organizationId: string;
+  readonly userId: string;
+}): Promise<Date> {
+  const now = input.now ?? new Date();
+  await db
+    .update(organizationBilling)
+    .set({
+      checkoutAttemptExpiresAt: new Date(now.getTime() + 30 * 60 * 1000),
+      checkoutAttemptId: input.attemptId,
+      checkoutAttemptMode: "hosted",
+      checkoutAttemptSeatQuantity: 1,
+      checkoutAttemptStartedAt: now,
+      checkoutAttemptUserId: input.userId,
+      provider: null,
+      providerCustomerId: null,
+      providerProductId: null,
+      status: "trialing",
+    })
+    .where(eq(organizationBilling.organizationId, input.organizationId));
+  return now;
+}
+
 export async function seedStripePersonalBilling(input: {
   readonly currentPeriodEndsAt: Date;
   readonly organizationId: string;

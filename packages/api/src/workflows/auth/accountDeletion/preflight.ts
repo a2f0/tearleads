@@ -8,6 +8,7 @@ import {
   users,
   userTwoFactor,
 } from "@tearleads/api-shared/schema";
+import { compareCanonicalStrings } from "@tearleads/crypto";
 import {
   ACCOUNT_DELETE_ERROR_CODES,
   type AccountDeletionBlockingOrganizationResponse,
@@ -23,6 +24,7 @@ import { holdsRootSql } from "../../root/operatorOrganization";
 import {
   AccountDeletionError,
   type AccountDeletionPreflightState,
+  type AccountDeletionStripeSnapshot,
 } from "./types";
 
 async function listActiveNonDeletedRosterUserIds(
@@ -252,6 +254,7 @@ async function inspectPersonalBilling(
   readonly hasStripeSeatBinding: boolean;
   readonly personalBilling: AccountDeletionPersonalBillingResponse;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
+  readonly stripeSnapshot: AccountDeletionStripeSnapshot;
 }> {
   const [row] = await executor
     .select({
@@ -292,11 +295,19 @@ async function inspectPersonalBilling(
     row.currentPeriodEndsAt !== null &&
     row.currentPeriodEndsAt > input.now;
 
+  const stripeCustomerId =
+    stripeSeatRow?.customerId ??
+    (ownership.subscriptionSource === "stripe" &&
+    row?.providerCustomerId?.startsWith("cus_")
+      ? row.providerCustomerId
+      : null);
+  const stripeSubscriptionId = stripeSeatRow?.subscriptionId ?? null;
+  const checkoutAttemptId = row?.checkoutAttemptId ?? null;
+
   return {
-    hasPendingStripeCheckout: Boolean(row?.checkoutAttemptId),
+    hasPendingStripeCheckout: checkoutAttemptId !== null,
     hasStripeSeatBinding:
-      hasStripeBindingIdentity(stripeSeatRow) ||
-      Boolean(stripeSeatRow?.customerId),
+      hasStripeBindingIdentity(stripeSeatRow) || stripeCustomerId !== null,
     personalBilling: {
       canCancelDirectly: ownership.canCancelDirectly,
       currentPeriodEndsAt: row?.currentPeriodEndsAt?.toISOString() ?? null,
@@ -305,6 +316,12 @@ async function inspectPersonalBilling(
       subscriptionSource: ownership.subscriptionSource,
     },
     personalBillingStatus: row?.status ?? null,
+    stripeSnapshot: {
+      canCancelDirectly: ownership.canCancelDirectly,
+      checkoutAttemptId,
+      stripeCustomerId,
+      stripeSubscriptionId,
+    },
   };
 }
 
@@ -396,7 +413,7 @@ export async function evaluateAccountDeletionPreflight(
         ...sharedOrganizations.blockingSharedOrganizations,
         personalBlocker,
       ].sort((left, right) =>
-        left.organizationId.localeCompare(right.organizationId),
+        compareCanonicalStrings(left.organizationId, right.organizationId),
       )
     : sharedOrganizations.blockingSharedOrganizations;
 
@@ -415,5 +432,6 @@ export async function evaluateAccountDeletionPreflight(
       personalBilling: personalBillingInfo.personalBilling,
       requiresTwoFactor: Boolean(user.twoFactorEnabledAt),
     },
+    stripeSnapshot: personalBillingInfo.stripeSnapshot,
   };
 }

@@ -34,7 +34,35 @@ import {
 import {
   type AccountDeletionCommitResult,
   AccountDeletionError,
+  type AccountDeletionPreflightState,
+  type AccountDeletionStripeSnapshot,
 } from "./types";
+
+function assertStripeSnapshotMatchesBeforeCommit(input: {
+  readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
+  readonly preflight: AccountDeletionPreflightState;
+  readonly stripeCheckedBeforeCommit: boolean;
+}): void {
+  const actual = input.preflight.stripeSnapshot;
+  const expected = input.expectedStripeSnapshot;
+  const changed =
+    expected.canCancelDirectly !== actual.canCancelDirectly ||
+    expected.checkoutAttemptId !== actual.checkoutAttemptId ||
+    expected.stripeCustomerId !== actual.stripeCustomerId ||
+    expected.stripeSubscriptionId !== actual.stripeSubscriptionId;
+  const uncheckedStripePresent =
+    !input.stripeCheckedBeforeCommit &&
+    (input.preflight.status.personalBilling.canCancelDirectly ||
+      input.preflight.hasPendingStripeCheckout ||
+      input.preflight.hasStripeSeatBinding);
+  if (changed || uncheckedStripePresent) {
+    throw new AccountDeletionError(
+      "Stripe billing state changed during account deletion; retry to cancel before deleting",
+      502,
+      ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
+    );
+  }
+}
 
 async function releaseSharedOrganizationSeat(input: {
   readonly now: Date;
@@ -291,6 +319,7 @@ async function commitAccountDeletionInTransaction(
   tx: DatabaseTransaction,
   input: {
     readonly acknowledgeActiveNativeSubscription: boolean;
+    readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
     readonly now: Date;
     readonly sourceIpAddress: string | null;
     readonly stripe?: StripeApiDeps | undefined;
@@ -343,6 +372,14 @@ async function commitAccountDeletionInTransaction(
       userId: input.userId,
     },
   );
+  // Lock the personal org billing row to serialize with concurrent Stripe
+  // checkout reservations and webhook seat bindings before verifying snapshot.
+  await tx
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, user.defaultOrganizationId))
+    .limit(1)
+    .for("update");
   const preflight = await evaluateAccountDeletionPreflight(tx, {
     now: input.now,
     stripe: input.stripe,
@@ -355,18 +392,11 @@ async function commitAccountDeletionInTransaction(
     preflight,
     input.acknowledgeActiveNativeSubscription,
   );
-  if (
-    !input.stripeCheckedBeforeCommit &&
-    (preflight.status.personalBilling.canCancelDirectly ||
-      preflight.hasPendingStripeCheckout ||
-      preflight.hasStripeSeatBinding)
-  ) {
-    throw new AccountDeletionError(
-      "Stripe billing state changed during account deletion; retry to cancel before deleting",
-      502,
-      ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed,
-    );
-  }
+  assertStripeSnapshotMatchesBeforeCommit({
+    expectedStripeSnapshot: input.expectedStripeSnapshot,
+    preflight,
+    stripeCheckedBeforeCommit: input.stripeCheckedBeforeCommit,
+  });
 
   const disabledSharedOrganizationIds = await disableSharedOrganizations({
     lockedHeadOrganizationIds,
@@ -402,6 +432,7 @@ export function commitAccountDeletionWorkflow(
   db: ApiDatabase,
   input: {
     readonly acknowledgeActiveNativeSubscription: boolean;
+    readonly expectedStripeSnapshot: AccountDeletionStripeSnapshot;
     readonly now: Date;
     readonly sourceIpAddress: string | null;
     readonly stripe?: StripeApiDeps | undefined;

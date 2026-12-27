@@ -1,8 +1,9 @@
 /**
  * Account-deletion Stripe cleanup: retires open Checkout Sessions, voids
  * unpaid incomplete inline subscriptions, and cancels any live personal-org
- * subscription — including a subscription paid moments ago before Stripe's
- * webhook updated our local billing row.
+ * subscription — including strongly-consistent direct lookups by stored
+ * subscription/customer ID so eventually-consistent Stripe Search lags never
+ * fail open.
  */
 
 import { z } from "zod";
@@ -27,6 +28,10 @@ import {
 import { cancelSubscriptionAtPeriodEnd } from "./stripeSubscriptionManagement";
 
 const SETTLING_SESSION_MS = 50 * 60 * 1_000;
+const TERMINAL_SUBSCRIPTION_STATUSES = new Set([
+  "canceled",
+  "incomplete_expired",
+]);
 
 const checkoutSessionSchema = z.looseObject({
   created: z.number(),
@@ -37,6 +42,7 @@ const checkoutSessionSchema = z.looseObject({
 });
 
 const subscriptionItemSchema = z.looseObject({
+  customer: stripeReferenceSchema.optional(),
   id: providerStringSchema,
   latest_invoice: stripeReferenceSchema.optional(),
   metadata: z
@@ -177,15 +183,18 @@ async function cancelIfLiveForOrganization(input: {
   readonly deps: StripeApiDeps;
   readonly organizationId: string;
   readonly subscription: ParsedSubscriptionItem;
-}): Promise<void> {
+}): Promise<boolean> {
   if (
     input.subscription.metadata?.orgId !== input.organizationId ||
     !LIVE_SUBSCRIPTION_STATUSES.has(input.subscription.status)
   ) {
-    return;
+    return false;
   }
-  await cancelSubscriptionAtPeriodEnd(input.subscription.id, input.deps);
-  input.cancelledSubscriptionIds.add(input.subscription.id);
+  if (!input.cancelledSubscriptionIds.has(input.subscription.id)) {
+    await cancelSubscriptionAtPeriodEnd(input.subscription.id, input.deps);
+    input.cancelledSubscriptionIds.add(input.subscription.id);
+  }
+  return true;
 }
 
 async function voidIncompleteSubscriptionOrCancel(input: {
@@ -214,10 +223,7 @@ async function voidIncompleteSubscriptionOrCancel(input: {
     });
     return;
   }
-  if (
-    refreshed.status !== "incomplete_expired" &&
-    refreshed.status !== "canceled"
-  ) {
+  if (!TERMINAL_SUBSCRIPTION_STATUSES.has(refreshed.status)) {
     throw new StripeApiError(
       "incomplete subscription invoice could not be voided",
       502,
@@ -230,11 +236,13 @@ async function handleCustomerSubscription(input: {
   readonly deps: StripeApiDeps;
   readonly organizationId: string;
   readonly raw: unknown;
+  readonly seenSubscriptionIds: Set<string>;
 }): Promise<void> {
   const subscription = readProviderField(subscriptionItemSchema, input.raw);
   if (!subscription) {
     throw new StripeApiError("subscription list (unreadable item)", 502);
   }
+  input.seenSubscriptionIds.add(subscription.id);
   if (
     subscription.metadata?.orgId &&
     subscription.metadata.orgId !== input.organizationId
@@ -261,11 +269,64 @@ async function handleCustomerSubscription(input: {
 }
 
 /**
+ * Strongly-consistent direct inspection and cancellation of a persisted Stripe
+ * subscription ID without relying on eventually-consistent Stripe Search.
+ */
+export async function cancelDirectStoredSubscription(
+  input: {
+    readonly organizationId: string;
+    readonly subscriptionId: string;
+  },
+  deps: StripeApiDeps = {},
+): Promise<{
+  readonly cancelled: boolean;
+  readonly customerId: string | null;
+  readonly verifiedTerminal: boolean;
+}> {
+  const subscription = await inspectSubscription(input.subscriptionId, deps);
+  const customerId = readStripeReferenceId(subscription.customer);
+  if (
+    subscription.metadata?.orgId &&
+    subscription.metadata.orgId !== input.organizationId
+  ) {
+    return { cancelled: false, customerId: null, verifiedTerminal: false };
+  }
+  if (TERMINAL_SUBSCRIPTION_STATUSES.has(subscription.status)) {
+    return { cancelled: false, customerId, verifiedTerminal: true };
+  }
+  const cancelledSubscriptionIds = new Set<string>();
+  if (LIVE_SUBSCRIPTION_STATUSES.has(subscription.status)) {
+    const cancelled = await cancelIfLiveForOrganization({
+      cancelledSubscriptionIds,
+      deps,
+      organizationId: input.organizationId,
+      subscription,
+    });
+    return { cancelled, customerId, verifiedTerminal: cancelled };
+  }
+  if (subscription.status === "incomplete") {
+    await voidIncompleteSubscriptionOrCancel({
+      cancelledSubscriptionIds,
+      deps,
+      organizationId: input.organizationId,
+      subscription,
+    });
+    return {
+      cancelled: cancelledSubscriptionIds.size > 0,
+      customerId,
+      verifiedTerminal: true,
+    };
+  }
+  throw new StripeApiError("subscription status could not be retired", 502);
+}
+
+/**
  * Retires every unpaid checkout on `customerId` and cancels any live Stripe
  * subscription belonging to `organizationId` before the account is tombstoned.
  */
 export async function retireCustomerCheckoutsAndCancelOrgSubscriptions(
   input: {
+    readonly alreadyCancelledSubscriptionIds?: ReadonlySet<string>;
     readonly customerId: string;
     readonly now: Date;
     readonly organizationId: string;
@@ -288,27 +349,29 @@ export async function retireCustomerCheckoutsAndCancelOrgSubscriptions(
     throw new StripeApiError("subscription list (unreadable)", 502);
   }
 
-  const cancelledSubscriptionIds = new Set<string>();
+  const cancelledSubscriptionIds = new Set<string>(
+    input.alreadyCancelledSubscriptionIds ?? [],
+  );
+  const seenSubscriptionIds = new Set<string>(
+    input.alreadyCancelledSubscriptionIds ?? [],
+  );
   for (const raw of subscriptions) {
     await handleCustomerSubscription({
       cancelledSubscriptionIds,
       deps,
       organizationId: input.organizationId,
       raw,
+      seenSubscriptionIds,
     });
   }
 
   for (const subscriptionId of completedSubscriptionIds) {
-    if (cancelledSubscriptionIds.has(subscriptionId)) {
-      continue;
+    if (!seenSubscriptionIds.has(subscriptionId)) {
+      throw new StripeApiError(
+        "completed checkout subscription missing from customer subscription list",
+        502,
+      );
     }
-    const subscription = await inspectSubscription(subscriptionId, deps);
-    await cancelIfLiveForOrganization({
-      cancelledSubscriptionIds,
-      deps,
-      organizationId: input.organizationId,
-      subscription,
-    });
   }
 
   if (hasSettlingCompletedSession && cancelledSubscriptionIds.size === 0) {

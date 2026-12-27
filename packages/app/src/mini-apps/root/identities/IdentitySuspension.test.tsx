@@ -15,7 +15,9 @@ import {
   mountFocusedOpener,
 } from "../../../../test/helpers/modalFocusTrapTestUtils";
 import * as TearleadsProvider from "../../../providers/sdk/TearleadsProvider";
+import { IdentityDetailView } from "./IdentityDetailView";
 import { IdentitySuspension } from "./IdentitySuspension";
+import { formatRootTimestamp } from "./rootDisplay";
 
 const ROOT_IDENTITY: RootIdentity = {
   createdAt: "2026-08-01T00:00:00.000Z",
@@ -276,6 +278,57 @@ test("suspend confirmation dialog focuses Cancel, traps Tab, guards Escape while
     });
   } finally {
     cleanupOpener();
+    spy.mockRestore();
+  }
+});
+
+test("a deleted identity hides Suspend account and Lift suspension actions and shows a Deleted row in detail view", async () => {
+  const deletedAt = "2026-10-01T15:30:00.000Z";
+  const deletedMember: RootIdentity = { ...MEMBER, deletedAt };
+  const deletedAndSuspended: RootIdentity = { ...SUSPENDED, deletedAt };
+
+  const rootClient = {
+    listIdentityOrganizations: async () => ({ data: [], ok: true }),
+    loadIdentity: async () => ({
+      data: {
+        deviceChain: [],
+        identity: deletedMember,
+        sessions: [],
+      },
+      ok: true,
+    }),
+  };
+  const spy = spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
+    root: rootClient,
+  } as unknown as ReturnType<typeof TearleadsProvider.useTearleads>);
+
+  try {
+    const view = render(inToolbar(deletedMember));
+    expect(view.queryByRole("button", { name: "Suspend account" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Lift suspension" })).toBeNull();
+
+    view.rerender(inToolbar(deletedAndSuspended));
+    expect(view.queryByRole("button", { name: "Suspend account" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Lift suspension" })).toBeNull();
+    view.unmount();
+
+    const detailView = render(
+      <WindowMenuProvider>
+        <WindowToolBar />
+        <IdentityDetailView
+          onSelectOrganization={() => undefined}
+          userId={deletedMember.userId}
+        />
+      </WindowMenuProvider>,
+    );
+    await waitFor(() => {
+      expect(detailView.getByText("Deleted")).toBeTruthy();
+    });
+    expect(detailView.getByText(formatRootTimestamp(deletedAt))).toBeTruthy();
+    expect(
+      detailView.queryByRole("button", { name: "Suspend account" }),
+    ).toBeNull();
+  } finally {
     spy.mockRestore();
   }
 });

@@ -232,25 +232,29 @@ export async function deleteAccount(
   );
 
   const stripeCleanup = await cancelPersonalStripeBeforeTombstone({
-    canCancelDirectly: preflight.status.personalBilling.canCancelDirectly,
     deps,
     hasPendingStripeCheckout: preflight.hasPendingStripeCheckout,
     hasStripeSeatBinding: preflight.hasStripeSeatBinding,
     now,
     organizationId: preflight.status.defaultOrganizationId,
     runtime,
+    stripeSnapshot: preflight.stripeSnapshot,
     userId: caller.userId,
   });
 
   const committed = await commitAccountDeletionWorkflow(runtime.db, {
     acknowledgeActiveNativeSubscription:
       input.acknowledgeActiveNativeSubscription === true,
+    expectedStripeSnapshot: preflight.stripeSnapshot,
     now,
     sourceIpAddress: caller.sourceIpAddress,
     stripe: deps.stripe,
     stripeCheckedBeforeCommit: stripeCleanup.checked,
     userId: caller.userId,
   });
+  // Revoke all live sessions & WebSockets immediately after the tombstone
+  // commits, before potentially slow object-storage purge and stage cleanup.
+  await sweepAllUserSessions(sessions, caller.userId);
   const personalOrganizationPurged = await attemptImmediatePersonalPurge({
     alreadyPurged: committed.alreadyPurged,
     deps,
@@ -263,7 +267,6 @@ export async function deleteAccount(
     runtime,
     userId: caller.userId,
   });
-  await sweepAllUserSessions(sessions, caller.userId);
 
   return {
     deleted: true,

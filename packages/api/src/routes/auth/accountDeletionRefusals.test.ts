@@ -179,15 +179,39 @@ test("cancels Stripe subscription before tombstoning and fails closed with 502 i
     userId: user.userId,
   });
 
-  // Stripe succeeds -> cancels subscription BEFORE tombstoning and deletes account.
+  // Stripe succeeds -> cancels subscription directly BEFORE tombstoning and deletes account.
   const cancelledSubIds: string[] = [];
   let deletedAtDuringCancel: Date | null | undefined;
   const succeedingApp = createStripeAccountDeletionRoute({
     stripe: {
       env: STRIPE_TEST_ENV,
-      fetchImpl: (async (input: RequestInfo | URL) => {
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url.includes("/subscriptions/search")) {
+        const method = init?.method ?? "GET";
+        if (method === "GET" && url.includes(`/v1/subscriptions/${subId}`)) {
+          return new Response(
+            JSON.stringify({
+              customer: customerId,
+              id: subId,
+              metadata: { orgId: personalOrgId, userId: user.userId },
+              status: "active",
+            }),
+          );
+        }
+        if (method === "POST" && url.includes(`/v1/subscriptions/${subId}`)) {
+          deletedAtDuringCancel = await readUserDeletedAt(user.userId);
+          cancelledSubIds.push(url);
+          return new Response(
+            JSON.stringify({
+              cancel_at: Math.floor(futureEnd.getTime() / 1000),
+              id: subId,
+            }),
+          );
+        }
+        if (method === "GET" && url.includes("/v1/checkout/sessions?")) {
+          return new Response(JSON.stringify({ data: [], has_more: false }));
+        }
+        if (method === "GET" && url.includes("/v1/subscriptions?")) {
           return new Response(
             JSON.stringify({
               data: [
@@ -202,14 +226,9 @@ test("cancels Stripe subscription before tombstoning and fails closed with 502 i
             }),
           );
         }
-        deletedAtDuringCancel = await readUserDeletedAt(user.userId);
-        cancelledSubIds.push(url);
-        return new Response(
-          JSON.stringify({
-            cancel_at: Math.floor(futureEnd.getTime() / 1000),
-            id: subId,
-          }),
-        );
+        return new Response(`unexpected stripe request: ${method} ${url}`, {
+          status: 500,
+        });
       }) as unknown as typeof fetch,
     },
   });
