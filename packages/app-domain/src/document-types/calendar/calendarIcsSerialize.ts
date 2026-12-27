@@ -133,6 +133,11 @@ function formatEventRrule(
     }
     case "yearly":
       parts.push("FREQ=YEARLY");
+      if (event.startDate.slice(5, 10) === "02-29") {
+        warnings.push(
+          `Event "${event.title || "Untitled event"}" repeats yearly on Feb 29; other calendar apps may skip non-leap years instead of clamping to Feb 28.`,
+        );
+      }
       break;
   }
   if (event.repeatInterval > 1) {
