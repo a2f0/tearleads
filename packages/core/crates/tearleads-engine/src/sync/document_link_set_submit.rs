@@ -4,6 +4,7 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::{DocumentLinkSetOp, DocumentLinkSetOutcome, PreparedLinkSetSubmission};
 use crate::sync::SyncError;
@@ -182,10 +183,11 @@ fn find_link_set_doc_bundle<'a, S: StoragePort + ?Sized>(
 
 /// Durably marks an outgoing rotating link-set bundle as pending self-authored
 /// by server `document_id` outside rolled-back replay savepoints, and records
-/// `document.content_key_rewind` when the rotation heals a rewound epoch.
+/// `document.content_key_rewind` atomically in one savepoint when the rotation
+/// heals a rewound epoch.
 ///
 /// # Errors
-/// Returns [`SyncError`] if SQLite lookup or update fails.
+/// Returns [`SyncError`] if SQLite lookup, pin update, or incident write fails.
 pub fn record_link_set_pending_pin_for_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -194,34 +196,55 @@ pub fn record_link_set_pending_pin_for_document<S: StoragePort + ?Sized>(
     bundle: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
-        return Ok(());
-    };
-    if let Some((pinned_epoch, is_first_for_epoch)) =
-        record_pending_marker_inner(storage, app_kind, &doc.local_id, bundle)?
-        && is_first_for_epoch
-        && let Some(server_epoch) = read_bundle_epoch_u32(bundle)
-            .and_then(|ep| ep.checked_sub(1))
-            .filter(|&ep| ep >= 1)
-    {
-        let org_id = bundle
-            .pointer("/signedBundle/organizationId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let prev_comm = bundle
-            .pointer("/predecessorBridge/previousContentKeyCommitment")
-            .and_then(Value::as_str);
-        record_rewind_evidence(
-            storage,
-            api_origin,
-            document_id,
-            org_id,
-            pinned_epoch,
-            server_epoch,
-            prev_comm,
-            now_iso,
-        );
+    let mut inner_err: Option<SyncError> = None;
+    let res = run_in_savepoint(storage, "link_set_pending_pin", |tx| {
+        let Some(doc) = find_document_by_server_id(tx, app_kind, document_id)? else {
+            return Ok(());
+        };
+        let marker = match record_pending_marker_inner(tx, app_kind, &doc.local_id, bundle) {
+            Ok(m) => m,
+            Err(err) => {
+                inner_err = Some(err);
+                return Err(RepoError::invalid_input("pending pin write failed"));
+            }
+        };
+        if let Some((pinned_epoch, is_first_for_epoch)) = marker
+            && is_first_for_epoch
+            && let Some(server_epoch) = bundle
+                .pointer("/predecessorBridge/predecessorEpoch")
+                .and_then(Value::as_u64)
+                .and_then(|e| u32::try_from(e).ok())
+                .filter(|&e| e >= 1)
+                .or_else(|| {
+                    read_bundle_epoch_u32(bundle)
+                        .and_then(|ep| ep.checked_sub(1))
+                        .filter(|&ep| ep >= 1)
+                })
+        {
+            let org_id = bundle
+                .pointer("/signedBundle/organizationId")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let prev_comm = bundle
+                .pointer("/predecessorBridge/predecessorCommitment")
+                .and_then(Value::as_str);
+            record_rewind_evidence(
+                tx,
+                api_origin,
+                document_id,
+                org_id,
+                pinned_epoch,
+                server_epoch,
+                prev_comm,
+                now_iso,
+            )?;
+        }
+        Ok(())
+    });
+    if let Some(err) = inner_err {
+        return Err(err);
     }
+    res?;
     Ok(())
 }
 

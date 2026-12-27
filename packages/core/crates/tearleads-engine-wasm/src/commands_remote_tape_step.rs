@@ -290,6 +290,21 @@ impl WasmSyncRuntime {
         Some(executor)
     }
 
+    /// Clears prefetched doc caches when any prior HTTP step may have committed,
+    /// returning whether any step may have committed.
+    pub(crate) fn clear_prefetched_doc_caches_if_committed(
+        &mut self,
+        completed: &[RecordedHttpStep],
+    ) -> bool {
+        let wrote = completed
+            .iter()
+            .any(RecordedHttpStep::server_may_have_committed);
+        if wrote && let Some(exec) = self.executor.as_mut() {
+            exec.clear_prefetched_doc_caches();
+        }
+        wrote
+    }
+
     /// Drops the held folders if the workflow failed after it may have written. The server has
     /// newer ones then. This device verified them and forgot them again, so an older copy
     /// would pass for the newest.
@@ -298,17 +313,11 @@ impl WasmSyncRuntime {
         step_result: &RemoteStepOutcome,
         completed: &[RecordedHttpStep],
     ) {
-        let is_undone = matches!(
+        if matches!(
             step_result,
             RemoteStepOutcome::Finished { ok: false, .. } | RemoteStepOutcome::Diverged { .. }
-        );
-        let wrote = || {
-            completed
-                .iter()
-                .any(RecordedHttpStep::server_may_have_committed)
-        };
-        if let Some(exec) = self.executor.as_mut().filter(|_| is_undone && wrote()) {
-            exec.clear_prefetched_doc_caches();
+        ) {
+            let _ = self.clear_prefetched_doc_caches_if_committed(completed);
         }
     }
 

@@ -141,7 +141,10 @@ fn conflicting_projection_is_evicted_and_emits_only_one_incident_without_duplica
         i.object_id.as_deref() == Some("doc-2") && i.operation == DOCUMENT_CONTENT_KEY_EPOCH_OP
     }));
 
-    // 4) Once the server is repaired back to the pinned bundle, pushing passes.
+    // 4) Once the server is repaired back to the pinned bundle, stale pending
+    //    markers are cleared so a later rewind to epoch 1 is still audited.
+    let stale_heal = bundle_json(2, "c");
+    record_pending_self_authored_bundle(&mut db, "documents", "loc-1", &stale_heal).unwrap();
     let repaired_proj = doc_projection_with_bundle(&pinned);
     assert_push_bundle_matches_pin(
         &mut db,
@@ -153,6 +156,28 @@ fn conflicting_projection_is_evicted_and_emits_only_one_incident_without_duplica
         "2026-04-01T00:10:05.000Z",
     )
     .unwrap();
+    assert_eq!(
+        load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
+        Some(pinned)
+    );
+    let rewound_proj = doc_projection_with_bundle(&bundle_json(1, "1"));
+    audit_pinned_content_key_rewind(
+        &mut db,
+        "https://api.tearleads.test",
+        "documents",
+        "loc-1",
+        "doc-1",
+        &rewound_proj,
+        "2026-04-01T00:10:06.000Z",
+    )
+    .unwrap();
+    let after_rewind = list_security_incidents(&mut db, 10).unwrap();
+    assert_eq!(after_rewind.len(), 3);
+    assert!(
+        after_rewind
+            .iter()
+            .any(|i| i.operation == DOCUMENT_CONTENT_KEY_REWIND_OP)
+    );
 }
 
 #[test]
@@ -176,4 +201,31 @@ fn after_409_repair_entry_still_audits_pending_live_rewind_once() {
     assert_eq!(incidents.len(), 1);
     assert_eq!(incidents[0].code, "rollback");
     assert_eq!(incidents[0].operation, DOCUMENT_CONTENT_KEY_REWIND_OP);
+
+    // Following up the same rewind with a rotating link-set yield matches the
+    // exact evidence-hash incident ID and deduplicates to 1 row (`occurrence_count == 2`).
+    let rotating_bundle = json!({
+        "contentKeyEpoch": 2,
+        "contentKeyCommitment": "d".repeat(64),
+        "predecessorBridge": {
+            "predecessorEpoch": 1,
+            "predecessorCommitment": "1".repeat(64),
+        },
+        "signedBundle": { "organizationId": "org-1" },
+    });
+    crate::sync::document_link_set::submit::record_link_set_pending_pin_for_document(
+        &mut db,
+        "https://api.tearleads.test",
+        "documents",
+        "doc-1",
+        &rotating_bundle,
+        "2026-04-01T00:10:02.000Z",
+    )
+    .unwrap();
+    let deduped = list_security_incidents(&mut db, 10).unwrap();
+    assert_eq!(deduped.len(), 1);
+    assert_eq!(deduped[0].operation, DOCUMENT_CONTENT_KEY_REWIND_OP);
+    assert_eq!(deduped[0].occurrence_count, 2);
+    let ev: Value = serde_json::from_str(&deduped[0].evidence_hashes_json).unwrap();
+    assert_eq!(ev["serverContentKeyCommitment"], "1".repeat(64));
 }

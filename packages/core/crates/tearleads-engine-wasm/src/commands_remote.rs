@@ -383,11 +383,8 @@ impl WasmSyncRuntime {
             )
         {
             crate::commands_remote_rotation_marker::clean_up_unfinished_run(host, &st.run, effects);
-            let may_have_committed = st
-                .run
-                .completed
-                .iter()
-                .any(crate::remote_tape::RecordedHttpStep::server_may_have_committed);
+            let may_have_committed =
+                self.clear_prefetched_doc_caches_if_committed(&st.run.completed);
             let payload = crate::remote_tape::encode_sync_error_payload(&err, may_have_committed);
             return Some(self.finish_tape_workflow(host, &st, false, payload, &[], effects));
         }
