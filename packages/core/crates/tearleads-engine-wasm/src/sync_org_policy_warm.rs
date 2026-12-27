@@ -295,22 +295,11 @@ fn warm_page_is_complete(page: &Value) -> bool {
 }
 
 fn is_retryable_warm_error(err: &SyncError) -> bool {
-    match err {
+    matches!(
+        err,
         SyncError::HttpStatus(http)
-            if http.code.as_deref() == Some(ORGANIZATION_TWO_FACTOR_REQUIRED_CODE) =>
-        {
-            true
-        }
-        SyncError::HttpStatus(http) if matches!(http.status, 403 | 404 | 410) => false,
-        other => {
-            other.is_transient_failure()
-                || matches!(
-                    other,
-                    SyncError::Port(_)
-                        | SyncError::Repo(tearleads_client::repos::RepoError::Storage(_))
-                )
-        }
-    }
+            if http.code.as_deref() == Some(ORGANIZATION_TWO_FACTOR_REQUIRED_CODE)
+    ) || crate::sync_org_realtime::is_retryable_bg_sync_error(err)
 }
 
 impl WasmSyncRuntime {
@@ -493,4 +482,4 @@ impl WasmSyncRuntime {
 
 #[cfg(test)]
 #[path = "sync_org_policy_warm_tests.rs"]
-mod tests;
+pub(crate) mod tests;

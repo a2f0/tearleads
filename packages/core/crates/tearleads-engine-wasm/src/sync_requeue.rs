@@ -234,8 +234,8 @@ impl WasmSyncRuntime {
                 } else {
                     match *op {
                         RemoteWorkflowOpState::OrgReadModel(st) if st.background => {
-                            self.pending_org_read_model_syncs
-                                .insert(st.organization_id, None);
+                            self.org_read_model_syncs
+                                .enqueue_urgent(&st.organization_id);
                         }
                         RemoteWorkflowOpState::OrganizationCheck(st) => {
                             self.requeue_organization_check(*st);

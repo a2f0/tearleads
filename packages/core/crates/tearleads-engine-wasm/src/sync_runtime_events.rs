@@ -253,8 +253,7 @@ impl WasmSyncRuntime {
         let _ = self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
-        self.pending_org_read_model_syncs.clear();
-        self.org_read_model_retry.clear();
+        self.org_read_model_syncs.clear();
         self.checks.clear();
         self.inspected_pairings.clear();
         self.pending_ack_discovery_recovery = false;

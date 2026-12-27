@@ -204,6 +204,8 @@ pub(crate) struct OrgReadModelSyncOpState {
     /// Trust epoch when the request in flight was sent, until the pass starts over.
     pub(crate) sent_at_epoch: Option<u64>,
     pub(crate) background: bool,
+    /// Prior failed background attempts carried into this pass for backoff growth.
+    pub(crate) bg_attempts: u32,
 }
 
 /// What [`crate::sync_runtime::WasmSyncRuntime`] needs to start a remote workflow.

@@ -24,6 +24,7 @@ use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::EffectWebSocketPort;
 use crate::sync_failed_tries::FailedTries;
 use crate::sync_memberships::OrganizationMembershipsState;
+use crate::sync_org_realtime::OrgReadModelSyncQueue;
 use crate::sync_requeue::HeldWrites;
 use crate::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
 use crate::sync_state::{
@@ -100,12 +101,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
     /// Locally authored writer projections & KEKs from `register_user` awaiting `syncInstallCredentials`.
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
-    /// Already-demanded organizations needing background read-model reconciliation after WS hints
-    /// (`Some(cursor)` skips if already applied locally; `None` forces reconciliation on revoke).
-    pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
-    /// Per-organization backoff `(attempts, retry_at_ms)` for transient background
-    /// read-model sync failures.
-    pub(crate) org_read_model_retry: StringMap<(u32, u64)>,
+    /// Explicit per-organization background read-model sync queue and backoff.
+    pub(crate) org_read_model_syncs: OrgReadModelSyncQueue,
     /// What sync checks about organizations beside their directories.
     pub(crate) checks: OrganizationChecks,
     /// Whether network connectivity is enabled for background sync and realtime.
@@ -173,8 +170,7 @@ impl WasmSyncRuntime {
             refused_move_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
-            pending_org_read_model_syncs: StringMap::new(),
-            org_read_model_retry: StringMap::new(),
+            org_read_model_syncs: OrgReadModelSyncQueue::default(),
             checks: OrganizationChecks::default(),
             online: true,
             pending_ack_discovery_recovery: false,
@@ -246,8 +242,7 @@ impl WasmSyncRuntime {
             self.held_by_moves.clear();
             self.claimed_role_ids.clear();
             let _ = self.clear_adoption_retry_backoff();
-            self.pending_org_read_model_syncs.clear();
-            self.org_read_model_retry.clear();
+            self.org_read_model_syncs.clear();
             self.checks.clear();
             self.memberships.clear();
             let _ = self.download_history.clear();

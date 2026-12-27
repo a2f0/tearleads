@@ -285,8 +285,7 @@ impl WasmSyncRuntime {
         let paused_snapshot = applied_pauses.paused.clone();
         if applied_pauses.changed {
             for paused_org in &applied_pauses.paused {
-                let _ = self.pending_org_read_model_syncs.remove(paused_org);
-                let _ = self.org_read_model_retry.remove(paused_org);
+                self.org_read_model_syncs.clear_org(paused_org);
                 self.checks.org_policy_warm.clear_org(paused_org);
             }
             self.engine

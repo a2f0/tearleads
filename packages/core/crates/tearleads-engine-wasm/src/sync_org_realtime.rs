@@ -1,31 +1,188 @@
-//! Organization read-model WebSocket declaration refresh and hint/ack routing
-//! for [`WasmSyncRuntime`] (#3424).
+//! Organization read-model WebSocket declaration refresh, hint/ack routing,
+//! and explicit background sync schedule for [`WasmSyncRuntime`] (#3424).
 
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::WebSocketState;
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::org_read_model::{
     load_applied_org_read_model_cursor, load_org_read_model_state,
 };
 use tearleads_core::canonical::StringMap;
+use tearleads_engine::sync::error::SyncError;
 use tearleads_engine::sync::realtime::RealtimeEffects;
 
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_effects::EffectWebSocketPort;
 use crate::sync_runtime::WasmSyncRuntime;
 
-fn enqueue_pending_org_read_model_sync(
-    pending: &mut StringMap<Option<String>>,
-    org_id: &str,
-    cursor: Option<String>,
-) {
-    if let Some(existing) = pending.get_mut(org_id) {
-        if cursor.is_none() {
-            *existing = None;
-        } else if existing.is_some() {
-            *existing = cursor;
+const BG_ORG_SYNC_BASE_RETRY_MS: u64 = 10_000;
+const BG_ORG_SYNC_MAX_RETRY_MS: u64 = 60_000;
+
+/// Shared retryability classifier for background organization read-model and
+/// policy-warm passes (`5xx`/timeout/network, port I/O, and SQLite storage errors).
+pub(crate) fn is_retryable_bg_sync_error(err: &SyncError) -> bool {
+    match err {
+        SyncError::HttpStatus(http) if matches!(http.status, 403 | 404 | 410) => false,
+        other => {
+            other.is_transient_failure()
+                || matches!(
+                    other,
+                    SyncError::Port(_) | SyncError::Repo(RepoError::Storage(_))
+                )
         }
-    } else {
-        let _ = pending.insert(org_id.to_owned(), cursor);
+    }
+}
+
+/// Per-organization schedule state for background read-model reconciliation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OrgReadModelSyncState {
+    /// Ready to run immediately (`Some(cursor)` skips if already applied locally;
+    /// `None` forces reconciliation, e.g. revocation or interrupted retry).
+    Due { expected_cursor: Option<String> },
+    /// Waiting out exponential backoff (`10s -> 20s -> 40s -> 60s`) after a
+    /// retryable background failure.
+    Resting { retry_at_ms: u64, attempts: u32 },
+}
+
+/// Typed events driving [`OrgReadModelSyncState`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OrgReadModelSyncEvent {
+    Hint { expected_cursor: Option<String> },
+    Urgent,
+    Failed { prior_attempts: u32, now_ms: u64 },
+}
+
+impl OrgReadModelSyncState {
+    /// Pure transition for one organization's background read-model schedule.
+    pub(crate) fn transition(current: Option<Self>, event: OrgReadModelSyncEvent) -> Self {
+        match event {
+            OrgReadModelSyncEvent::Urgent => Self::Due {
+                expected_cursor: None,
+            },
+            OrgReadModelSyncEvent::Hint { expected_cursor } => match current {
+                Some(Self::Due {
+                    expected_cursor: existing,
+                }) => {
+                    let merged = match (existing, expected_cursor) {
+                        (None, _) | (_, None) => None,
+                        (Some(_), Some(next)) => Some(next),
+                    };
+                    Self::Due {
+                        expected_cursor: merged,
+                    }
+                }
+                // Any fresh hint clears Resting backoff so commits/revocations run now.
+                None | Some(Self::Resting { .. }) => Self::Due { expected_cursor },
+            },
+            OrgReadModelSyncEvent::Failed {
+                prior_attempts,
+                now_ms,
+            } => match current {
+                // Keep a newer Due hint that arrived while the failed pass was in flight.
+                Some(due @ Self::Due { .. }) => due,
+                None | Some(Self::Resting { .. }) => {
+                    let attempts = prior_attempts.saturating_add(1);
+                    let delay = BG_ORG_SYNC_BASE_RETRY_MS
+                        .saturating_mul(1 << attempts.saturating_sub(1).min(8))
+                        .min(BG_ORG_SYNC_MAX_RETRY_MS);
+                    Self::Resting {
+                        retry_at_ms: now_ms.saturating_add(delay),
+                        attempts,
+                    }
+                }
+            },
+        }
+    }
+
+    fn is_due(&self, now_ms: u64) -> bool {
+        match self {
+            Self::Due { .. } => true,
+            Self::Resting { retry_at_ms, .. } => *retry_at_ms <= now_ms,
+        }
+    }
+}
+
+/// Owns the per-organization background read-model queue and retry backoff as
+/// one explicit state machine so pending demand and backoff can never drift.
+#[derive(Debug, Default)]
+pub(crate) struct OrgReadModelSyncQueue {
+    entries: StringMap<OrgReadModelSyncState>,
+}
+
+impl OrgReadModelSyncQueue {
+    pub(crate) fn enqueue_hint(&mut self, org_id: &str, expected_cursor: Option<String>) {
+        let prev = self.entries.remove(org_id);
+        let next = OrgReadModelSyncState::transition(
+            prev,
+            OrgReadModelSyncEvent::Hint { expected_cursor },
+        );
+        let _ = self.entries.insert(org_id.to_owned(), next);
+    }
+
+    pub(crate) fn enqueue_urgent(&mut self, org_id: &str) {
+        let prev = self.entries.remove(org_id);
+        let next = OrgReadModelSyncState::transition(prev, OrgReadModelSyncEvent::Urgent);
+        let _ = self.entries.insert(org_id.to_owned(), next);
+    }
+
+    pub(crate) fn rest(&mut self, org_id: &str, prior_attempts: u32, now_ms: u64) {
+        let prev = self.entries.remove(org_id);
+        let next = OrgReadModelSyncState::transition(
+            prev,
+            OrgReadModelSyncEvent::Failed {
+                prior_attempts,
+                now_ms,
+            },
+        );
+        let _ = self.entries.insert(org_id.to_owned(), next);
+    }
+
+    pub(crate) fn clear_org(&mut self, org_id: &str) {
+        let _ = self.entries.remove(org_id);
+    }
+
+    /// Clears backoff after a settled read without dropping a newer `Due` hint.
+    pub(crate) fn clear_resting(&mut self, org_id: &str) {
+        if matches!(
+            self.entries.get(org_id),
+            Some(OrgReadModelSyncState::Resting { .. })
+        ) {
+            let _ = self.entries.remove(org_id);
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub(crate) fn has_due(&self, now_ms: u64) -> bool {
+        self.entries.values().any(|state| state.is_due(now_ms))
+    }
+
+    pub(crate) fn due_org_ids(&self, now_ms: u64) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|(_, state)| state.is_due(now_ms))
+            .map(|(org_id, _)| org_id.clone())
+            .collect()
+    }
+
+    pub(crate) fn take_org(&mut self, org_id: &str) -> Option<(Option<String>, u32)> {
+        match self.entries.remove(org_id)? {
+            OrgReadModelSyncState::Due { expected_cursor } => Some((expected_cursor, 0)),
+            OrgReadModelSyncState::Resting { attempts, .. } => Some((None, attempts)),
+        }
+    }
+
+    pub(crate) fn next_wakeup_ms(&self, mut is_blocked: impl FnMut(&str) -> bool) -> Option<u64> {
+        self.entries
+            .iter()
+            .filter(|(org_id, _)| !is_blocked(org_id))
+            .filter_map(|(_, state)| match state {
+                OrgReadModelSyncState::Resting { retry_at_ms, .. } => Some(*retry_at_ms),
+                OrgReadModelSyncState::Due { .. } => None,
+            })
+            .min()
     }
 }
 
@@ -85,12 +242,8 @@ impl WasmSyncRuntime {
                 .ok()
                 .flatten();
             if applied.as_deref() != Some(cursor.as_str()) {
-                let _ = self.org_read_model_retry.remove(org_id);
-                enqueue_pending_org_read_model_sync(
-                    &mut self.pending_org_read_model_syncs,
-                    org_id,
-                    Some(cursor.clone()),
-                );
+                self.org_read_model_syncs
+                    .enqueue_hint(org_id, Some(cursor.clone()));
             }
         }
         for org_id in &rt_effects.organization_read_model_revoked {
@@ -103,8 +256,7 @@ impl WasmSyncRuntime {
                     .flatten()
                     .is_some()
             {
-                self.pending_org_read_model_syncs
-                    .insert(org_id.clone(), None);
+                self.org_read_model_syncs.enqueue_urgent(org_id);
             }
         }
         if let Some(ack) = &rt_effects.organization_ack
@@ -120,15 +272,11 @@ impl WasmSyncRuntime {
                     (Some(local), Some(remote)) if local == remote
                 );
                 if up_to_date {
-                    let _ = self.org_read_model_retry.remove(org_id);
+                    self.org_read_model_syncs.clear_resting(org_id);
                     self.schedule_active_org_policy_warm(org_id);
                 } else {
-                    let _ = self.org_read_model_retry.remove(org_id);
-                    enqueue_pending_org_read_model_sync(
-                        &mut self.pending_org_read_model_syncs,
-                        org_id,
-                        ack.read_model_cursor.clone(),
-                    );
+                    self.org_read_model_syncs
+                        .enqueue_hint(org_id, ack.read_model_cursor.clone());
                 }
             } else if applied.is_some()
                 || load_org_read_model_state(&mut org_storage, org_id)
@@ -136,8 +284,7 @@ impl WasmSyncRuntime {
                     .flatten()
                     .is_some()
             {
-                self.pending_org_read_model_syncs
-                    .insert(org_id.to_owned(), None);
+                self.org_read_model_syncs.enqueue_urgent(org_id);
             }
         }
     }
@@ -162,8 +309,7 @@ impl WasmSyncRuntime {
         if let Some(ref org_id) = desired
             && self.engine.is_organization_sync_blocked(org_id)
         {
-            let _ = self.pending_org_read_model_syncs.remove(org_id);
-            let _ = self.org_read_model_retry.remove(org_id);
+            self.org_read_model_syncs.clear_org(org_id);
             self.checks.org_policy_warm.clear_org(org_id);
         }
         if desired != target {
@@ -173,33 +319,26 @@ impl WasmSyncRuntime {
 
     /// Schedules an exponential-backoff retry (`10s -> 20s -> 40s -> 60s`) for a
     /// failed background read-model sync.
-    pub(crate) fn schedule_bg_org_read_model_retry(&mut self, organization_id: &str, now_ms: u64) {
+    pub(crate) fn schedule_bg_org_read_model_retry(
+        &mut self,
+        organization_id: &str,
+        prior_attempts: u32,
+        now_ms: u64,
+    ) {
         if self.engine.is_organization_sync_blocked(organization_id) {
             return;
         }
-        let attempts = self
-            .org_read_model_retry
-            .get(organization_id)
-            .map_or(0, |(a, _)| *a)
-            .saturating_add(1);
-        let delay = 10_000_u64
-            .saturating_mul(1 << attempts.saturating_sub(1).min(8))
-            .min(60_000);
-        let _ = self.org_read_model_retry.insert(
-            organization_id.to_owned(),
-            (attempts, now_ms.saturating_add(delay)),
-        );
-        let _ = self
-            .pending_org_read_model_syncs
-            .insert(organization_id.to_owned(), None);
+        self.org_read_model_syncs
+            .rest(organization_id, prior_attempts, now_ms);
     }
 
     /// Earliest future retry deadline for a failed background read-model sync.
     pub(crate) fn org_read_model_retry_wakeup_ms(&self) -> Option<u64> {
-        self.pending_org_read_model_syncs
-            .keys()
-            .filter(|org_id| !self.engine.is_organization_sync_blocked(org_id))
-            .filter_map(|org_id| self.org_read_model_retry.get(org_id).map(|(_, at)| *at))
-            .min()
+        self.org_read_model_syncs
+            .next_wakeup_ms(|org_id| self.engine.is_organization_sync_blocked(org_id))
     }
 }
+
+#[cfg(test)]
+#[path = "sync_org_realtime_tests.rs"]
+mod tests;

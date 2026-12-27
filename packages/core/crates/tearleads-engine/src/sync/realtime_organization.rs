@@ -187,18 +187,25 @@ impl RealtimeController {
                 read_model_cursor,
             } => {
                 let matched_org_id = match &self.organization {
-                    OrganizationInterest::Declared(it) if it.declaration_id == *declaration_id => {
+                    OrganizationInterest::Declared(it)
+                        if it.declaration_id == *declaration_id
+                            && organization_id
+                                .as_deref()
+                                .is_none_or(|ack_org| ack_org == it.organization_id) =>
+                    {
                         Some(it.organization_id.clone())
                     }
                     _ => None,
                 };
-                let event = OrganizationInterestEvent::Acknowledged {
-                    declaration_id,
-                    authorized: *authorized,
-                };
-                self.organization = std::mem::take(&mut self.organization).after(event);
+                if matched_org_id.is_some() {
+                    let event = OrganizationInterestEvent::Acknowledged {
+                        declaration_id,
+                        authorized: *authorized,
+                    };
+                    self.organization = std::mem::take(&mut self.organization).after(event);
+                }
                 matched_org_id.map(|declared_org_id| OrganizationAckEffect {
-                    organization_id: organization_id.clone().or(Some(declared_org_id)),
+                    organization_id: Some(declared_org_id),
                     authorized: *authorized,
                     read_model_cursor: read_model_cursor.clone(),
                 })

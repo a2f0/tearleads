@@ -146,20 +146,17 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let next_org = |rt: &Self| {
-            let admitted = |org_id: &&String| {
-                let due = rt
-                    .org_read_model_retry
-                    .get(org_id.as_str())
-                    .is_none_or(|(_, at_ms)| *at_ms <= now_ms);
-                due && rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms)
-            };
-            rt.pending_org_read_model_syncs
-                .keys()
-                .find(admitted)
-                .cloned()
+            rt.org_read_model_syncs
+                .due_org_ids(now_ms)
+                .into_iter()
+                .find(|org_id| rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms))
         };
         while let Some(org_id) = next_org(self) {
-            let expected_cursor = self.pending_org_read_model_syncs.remove(&org_id).flatten();
+            let Some((expected_cursor, prior_attempts)) =
+                self.org_read_model_syncs.take_org(&org_id)
+            else {
+                continue;
+            };
             if self.engine.is_organization_sync_blocked(&org_id) {
                 continue;
             }
@@ -179,7 +176,13 @@ impl WasmSyncRuntime {
                 self.plan_organization_checks(host);
                 continue;
             }
-            self.try_start_background_org_read_model_sync(host, org_id, now_ms, effects);
+            self.try_start_background_org_read_model_sync(
+                host,
+                org_id,
+                prior_attempts,
+                now_ms,
+                effects,
+            );
         }
     }
 }

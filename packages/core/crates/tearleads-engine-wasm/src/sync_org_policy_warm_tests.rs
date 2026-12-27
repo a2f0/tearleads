@@ -188,7 +188,7 @@ fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
     assert_eq!(warmer.next_due(|_| true), Some(("org-b", 210_000)));
 }
 
-fn acknowledged_runtime(org_id: &str) -> WasmSyncRuntime {
+pub(crate) fn acknowledged_runtime(org_id: &str) -> WasmSyncRuntime {
     let mut rt = WasmSyncRuntime::new(SyncEngineConfig {
         api_origin: "https://api.tearleads.test".to_owned(),
         app_kind: "documents".to_owned(),
@@ -371,7 +371,7 @@ fn late_foreign_org_sync_does_not_displace_active_org_ws_declaration() {
 }
 
 #[test]
-fn retryable_errors_and_bg_read_model_backoff() {
+fn retryable_warm_error_accepts_storage_faults() {
     assert!(is_retryable_warm_error(&SyncError::Repo(
         tearleads_client::repos::RepoError::Storage(tearleads_client::ports::PortError::Busy(
             "database is locked".to_owned()
@@ -382,23 +382,4 @@ fn retryable_errors_and_bg_read_model_backoff() {
             "disk transient".to_owned()
         )),
     )));
-
-    let mut rt = acknowledged_runtime("org-1");
-    rt.schedule_bg_org_read_model_retry("org-1", 10_000);
-    assert_eq!(rt.org_read_model_retry_wakeup_ms(), Some(20_000));
-    rt.schedule_bg_org_read_model_retry("org-1", 20_000);
-    assert_eq!(rt.org_read_model_retry_wakeup_ms(), Some(40_000));
-    let editing_sessions = DocumentSessionManager::default();
-    let mut effects = Vec::new();
-    rt.reconcile_wakeup_timer(20_000, &editing_sessions, &mut effects);
-    assert!(
-        effects.iter().any(|fx| matches!(
-            fx,
-            HostEffect::ScheduleTimer {
-                delay_ms: 20_000,
-                ..
-            }
-        )),
-        "background read-model retry must arm future wakeup timer: {effects:?}"
-    );
 }

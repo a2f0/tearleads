@@ -328,8 +328,9 @@ only missing entries plus unread custom group names; foreign organizations and
 older `beforeVersion` pages stay on-demand.
 
 Explorer presentation loaders read the SQLite projection only. They do not
-reconcile as a cold-miss fallback; the latched demand catch-up above is the one
-network owner and repaints consumers after the atomic projection update.
+reconcile as a cold-miss fallback; the active-organization WebSocket
+subscription and delta catch-up above are the network owners and repaint
+consumers after the atomic projection update.
 Roster and attribution display names are joined only from already-persisted
 local contact summaries. Roster profiles carry member PII: the
 `Roster Profiles` system container stays under the organization root with no
@@ -454,13 +455,12 @@ cursor and always reconciles.
 Socket closure or error enters a cancellable exponential-backoff loop with
 jitter. Login's one-time websocket ticket serves the first connection; later
 attempts mint fresh ones, and a handshake must stay open ten seconds before
-resetting backoff. Reconnect re-declares the mounted foreign or active unpaused
-organization with its `readModelCursor`, skipping HTTP catch-up when cursors
-match. Denied declarations remain non-routable until a later audience event
-rechecks access. Auth, offline, and local-only transitions stop the loop;
-`POST /auth/register` and non-replacement `POST /organizations` return the
-founding `readModel` snapshot so bootstrap primes SQLite with zero extra
-read-model reads.
+resetting backoff. Reconnect re-declares the active unpaused organization with
+its `readModelCursor`, skipping HTTP catch-up when cursors match. Denied
+declarations remain non-routable until a later audience event rechecks access.
+Auth, offline, and local-only transitions stop the loop; `POST /auth/register`
+and non-replacement `POST /organizations` return the founding `readModel`
+snapshot so bootstrap primes SQLite with zero extra read-model reads.
 
 HTTP remains authoritative after hints, reconnects, explicit refreshes, and
 cursor-gap recovery.

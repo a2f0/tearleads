@@ -118,7 +118,7 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
             .load_organization_pauses(current.paused.clone(), current.resume_resets.clone());
         let _ = sync.sync_shared_org_rotation_memberships(host.now_ms(), &current.paused);
         if paused {
-            let _ = sync.pending_org_read_model_syncs.remove(org_id);
+            sync.org_read_model_syncs.clear_org(org_id);
             sync.checks.org_policy_warm.clear_org(org_id);
         } else {
             let _ = sync.clear_adoption_retry_backoff();

@@ -141,6 +141,23 @@ fn cursor_is_sent_on_declaration_and_emitted_only_for_matching_ack() {
     let stale_fx = controller.on_ws_frame(&mut ws, &stale, &[], false).unwrap();
     assert!(stale_fx.organization_ack.is_none());
 
+    // Ack whose organizationId does not match the declared org is dropped.
+    let mismatched = WebSocketFrame::Text(
+        json!({
+            "type": "known_organizations_ack",
+            "declarationId": decl_id,
+            "organizationId": "org-other",
+            "authorized": true,
+            "readModelCursor": "cur-9",
+        })
+        .to_string(),
+    );
+    let mismatch_fx = controller
+        .on_ws_frame(&mut ws, &mismatched, &[], false)
+        .unwrap();
+    assert!(mismatch_fx.organization_ack.is_none());
+    assert_eq!(announced(&controller), None);
+
     // Matching ack emits OrganizationAckEffect with server readModelCursor.
     let matching = WebSocketFrame::Text(
         json!({
