@@ -89,7 +89,7 @@ pub struct BuiltPrincipalPolicy {
     /// Canonical base64-encoded ML-KEM-1024 public key.
     pub encapsulation_public_key_b64: String,
     /// Zeroized ML-KEM-1024 secret key bytes.
-    pub secret_key: Zeroizing<Vec<u8>>,
+    pub(crate) secret_key: Zeroizing<Vec<u8>>,
     /// Signed principal state JSON object.
     pub state_json: Value,
     /// Encrypted payload JSON (`{ ciphertext }`).

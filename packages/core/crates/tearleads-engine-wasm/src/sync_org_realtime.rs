@@ -306,13 +306,11 @@ impl WasmSyncRuntime {
             .realtime()
             .desired_organization_id()
             .map(str::to_owned);
-        if let Some(ref org_id) = desired
-            && self.engine.is_organization_sync_blocked(org_id)
-        {
-            self.org_read_model_syncs.clear_org(org_id);
-            self.checks.org_policy_warm.clear_org(org_id);
-        }
         if desired != target {
+            if let Some(ref old_org) = desired {
+                self.org_read_model_syncs.clear_org(old_org);
+                self.checks.org_policy_warm.clear_org(old_org);
+            }
             self.sync_declared_organization(host, target.as_deref(), effects);
         }
     }

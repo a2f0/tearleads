@@ -142,7 +142,7 @@ fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
         },
         140_000,
     ));
-    assert!(!warmer.is_settled("org-a", "stale-hash"));
+    assert!(!warmer.is_settled("org-a", "stale-hash", 0));
     assert_eq!(warmer.next_due(|_| true), Some(("org-a", 0)));
 
     // Switching target clears settlement and resets to Due immediately.
@@ -179,8 +179,8 @@ fn warmer_controller_backoff_grows_and_rejects_stale_passes() {
         150_000,
     ));
     assert_eq!(warmer.next_due(|_| true), None);
-    assert!(warmer.is_settled("org-b", "h2"));
-    assert!(!warmer.is_settled("org-b", "h3"));
+    assert!(warmer.is_settled("org-b", "h2", 0));
+    assert!(!warmer.is_settled("org-b", "h3", 0));
 
     // Pre-flight rest transitions into exponential backoff instead of Idle.
     warmer.want("org-b");

@@ -312,6 +312,10 @@ pub(super) fn refuse_withheld_chain(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "device_chain_step_scope_tests.rs"]
+mod scope_tests;
+
 impl DeviceChainSyncStep {
     /// Runs one step for background sync, which other operations may overlap.
     pub(super) fn step_with_deps<P: StepPorts>(

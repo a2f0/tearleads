@@ -103,7 +103,12 @@ impl WasmSyncRuntime {
         self.engine.request_container_restorations();
         self.engine.request_held_placements(&mut storage);
         // Ensure sync pauses are loaded before declaring organization interest.
-        crate::sync_memberships::load_org_pauses_from_storage(&mut storage, &mut self.engine);
+        if !matches!(
+            self.engine.pause_read_state(),
+            tearleads_client::sync::pauses::OrganizationSyncPauseRead::Read
+        ) {
+            crate::sync_memberships::load_org_pauses_from_storage(&mut storage, &mut self.engine);
+        }
         self.sync_declared_organization(
             host,
             (!org_id.is_empty()).then_some(org_id.as_str()),

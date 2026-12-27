@@ -79,9 +79,9 @@ impl WasmSyncRuntime {
         self.try_start_open_enrollment(host, now_ms, effects);
         self.try_start_due_personal_org_rotation(host, now_ms, effects);
         self.try_start_due_shared_org_rotation(host, now_ms, effects);
-        if matches!(
+        if !matches!(
             self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Unread
+            OrganizationSyncPauseRead::Read
         ) {
             let mut storage = HostStoragePort::new(host);
             load_org_pauses_from_storage(&mut storage, &mut self.engine);

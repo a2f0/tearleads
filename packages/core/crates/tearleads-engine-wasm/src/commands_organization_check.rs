@@ -111,6 +111,30 @@ pub(crate) struct OrganizationCheckRun {
     restarts: u8,
 }
 
+#[cfg(test)]
+impl OrganizationCheckRun {
+    pub(crate) const fn for_test(
+        check: OrganizationCheck,
+        organization_id: String,
+        session_user_id: Option<String>,
+        now_ms: u64,
+        now_iso: String,
+        asked_at_epoch: u64,
+    ) -> Self {
+        Self {
+            check,
+            organization_id,
+            session_user_id,
+            now_ms,
+            now_iso,
+            answers: Vec::new(),
+            settled: 0,
+            asked_at_epoch,
+            restarts: 0,
+        }
+    }
+}
+
 /// A check whose request is in flight.
 pub(crate) struct OrganizationCheckOpState {
     pub(crate) workflow_id: u64,
@@ -192,6 +216,9 @@ impl WasmSyncRuntime {
                     .org_policy_warm
                     .is_current(&st.run.organization_id, pass))
         {
+            self.checks
+                .org_policy_warm
+                .interrupt(&st.run.organization_id, pass);
             return;
         }
         let mut run = st.run;

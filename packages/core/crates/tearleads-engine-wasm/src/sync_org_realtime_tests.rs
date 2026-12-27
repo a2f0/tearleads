@@ -307,3 +307,53 @@ fn paused_org_stops_multipage_background_read_model_mid_flight() {
         "paused org must not fetch page 2 of a background read-model pass"
     );
 }
+
+fn dummy_executor(org_id: &str) -> tearleads_engine::sync::executor::DefaultSyncLaneExecutor {
+    tearleads_engine::sync::executor::DefaultSyncLaneExecutor::new(
+        tearleads_engine::sync::mutations::author::ContainerMutationAuthor {
+            organization_id: org_id.to_owned(),
+            signer_user_id: "user-1".to_owned(),
+            signer_device_id: "dev-1".to_owned(),
+            signer_public_key: Vec::new(),
+            signer_secret_key: zeroize::Zeroizing::new(Vec::new()),
+        },
+        tearleads_engine::sync::mutations::wraps::CallerUnwrapKeys::default(),
+        "documents".to_owned(),
+        1_u64,
+    )
+}
+
+#[test]
+fn switching_active_org_clears_old_org_resting_retry() {
+    let mut h = BgOrgHarness::new("org-a", Some("cur-1"));
+    let mut fx = Vec::new();
+    h.rt.sync_declared_organization(&h.host, Some("org-a"), &mut fx);
+    h.rt.schedule_bg_org_read_model_retry("org-a", 0, h.host.now_ms());
+    assert!(h.rt.org_read_model_retry_wakeup_ms().is_some());
+
+    // Switch active organization A -> B and reconcile: old org's Resting retry must be cleared.
+    h.rt.executor = Some(dummy_executor("org-b"));
+    fx.clear();
+    h.rt.reconcile_declared_organization(&h.host, &mut fx);
+    assert_eq!(h.rt.org_read_model_retry_wakeup_ms(), None);
+}
+
+#[test]
+fn pause_table_busy_preserves_loaded_state_and_pump_recovers_from_failed() {
+    let mut h = BgOrgHarness::new("org-1", Some("cur-1"));
+    // Already in Read state: Busy during reinstall must keep Read intact (not block sync).
+    h.host
+        .fail_matching
+        .set(Some("busy:organization_sync_pauses"));
+    let mut fx = Vec::new();
+    h.rt.install_credentials(&h.host, dummy_executor("org-1"), &mut fx);
+    assert!(!h.rt.engine.is_organization_sync_blocked("org-1"));
+
+    // If pauses failed to load before becoming Read, pump_effects recovers once Busy clears.
+    h.rt.engine.forget_organization_pauses();
+    h.rt.install_credentials(&h.host, dummy_executor("org-1"), &mut fx);
+    assert!(h.rt.engine.is_organization_sync_blocked("org-1"));
+    h.host.fail_matching.set(None);
+    let _ = h.step_reqs();
+    assert!(!h.rt.engine.is_organization_sync_blocked("org-1"));
+}

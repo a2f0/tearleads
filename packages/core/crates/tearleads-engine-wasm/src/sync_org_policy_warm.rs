@@ -1,8 +1,7 @@
 //! Low-priority background policy history & directory warmer for the active
-//! organization (#3424). All transitions go through [`OrgPolicyWarmStatus::next`]:
-//! `Idle -> Due -> Warming { pass, again, attempts } -> Idle | Due | Resting`.
-//! Before issuing HTTP, [`WasmSyncRuntime::start_due_org_policy_warm`] verifies
-//! warmth locally via [`is_org_policy_window_warm`] (zero HTTP when settled).
+//! organization (#3424). Before issuing HTTP,
+//! [`WasmSyncRuntime::start_due_org_policy_warm`] verifies warmth locally via
+//! [`is_org_policy_window_warm`] (zero HTTP when settled).
 
 use serde_json::Value;
 use tearleads_client::execution::HostEffect;
@@ -16,8 +15,6 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::step_projection_checkpoints::keying_incident_code;
 use tearleads_engine::sync::verified_read::run_verified_read;
 
-const ORGANIZATION_TWO_FACTOR_REQUIRED_CODE: &str = "organization_two_factor_required";
-
 use crate::commands_organization_check::{
     CheckClient, CheckReport, OrganizationCheck, OrganizationCheckRun,
 };
@@ -25,265 +22,13 @@ use crate::commands_remote_org_identity::trusted_signers;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync_runtime::WasmSyncRuntime;
 
-const FIRST_RETRY_MS: u64 = 10_000;
-const LONGEST_RETRY_MS: u64 = 60_000;
+#[path = "sync_org_policy_warm_machine.rs"]
+mod machine;
+pub(crate) use machine::{ActiveOrgPolicyWarmer, PolicyWarmOutcome};
+#[cfg(test)]
+use machine::{OrgPolicyWarmEvent, OrgPolicyWarmStatus};
 
-/// Closed lifecycle state of active-organization background policy warming.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum OrgPolicyWarmStatus {
-    /// Nothing due to warm.
-    #[default]
-    Idle,
-    /// Active organization may have unwarmed policy history or directories.
-    Due,
-    /// Background warm pass `pass` is running; `again` records a change mid-pass
-    /// and `attempts` carries prior consecutive retry count across `Resting -> Warming`.
-    Warming {
-        pass: u64,
-        again: bool,
-        attempts: u32,
-    },
-    /// Transient failure backoff until `retry_at_ms`.
-    Resting { retry_at_ms: u64, attempts: u32 },
-}
-
-/// Typed events driving [`OrgPolicyWarmStatus::next`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OrgPolicyWarmEvent {
-    Changed,
-    Started {
-        pass: u64,
-    },
-    Interrupted {
-        pass: u64,
-    },
-    Finished {
-        pass: u64,
-        retry_at_ms: Option<u64>,
-        attempts: u32,
-    },
-    Cleared,
-}
-
-impl OrgPolicyWarmStatus {
-    /// Pure exhaustive transition function for active-organization policy warming.
-    #[must_use]
-    pub(crate) const fn next(self, event: OrgPolicyWarmEvent) -> Self {
-        match event {
-            OrgPolicyWarmEvent::Cleared => Self::Idle,
-            OrgPolicyWarmEvent::Changed => match self {
-                Self::Warming { pass, attempts, .. } => Self::Warming {
-                    pass,
-                    again: true,
-                    attempts,
-                },
-                Self::Idle | Self::Due | Self::Resting { .. } => Self::Due,
-            },
-            OrgPolicyWarmEvent::Started { pass } => Self::Warming {
-                pass,
-                again: false,
-                attempts: self.attempts(),
-            },
-            OrgPolicyWarmEvent::Interrupted { pass } if self.is_warming(pass) => Self::Due,
-            OrgPolicyWarmEvent::Finished {
-                pass,
-                retry_at_ms,
-                attempts,
-            } if self.is_warming(pass) => match self {
-                Self::Warming { again: true, .. } => Self::Due,
-                _ => match retry_at_ms {
-                    Some(at_ms) => Self::Resting {
-                        retry_at_ms: at_ms,
-                        attempts,
-                    },
-                    None => Self::Idle,
-                },
-            },
-            OrgPolicyWarmEvent::Interrupted { .. } | OrgPolicyWarmEvent::Finished { .. } => self,
-        }
-    }
-
-    const fn is_warming(self, asked: u64) -> bool {
-        matches!(self, Self::Warming { pass, .. } if pass == asked)
-    }
-
-    const fn attempts(self) -> u32 {
-        match self {
-            Self::Resting { attempts, .. } | Self::Warming { attempts, .. } => attempts,
-            Self::Idle | Self::Due => 0,
-        }
-    }
-
-    const fn due_at_ms(self) -> Option<u64> {
-        match self {
-            Self::Idle | Self::Warming { .. } => None,
-            Self::Due => Some(0),
-            Self::Resting { retry_at_ms, .. } => Some(retry_at_ms),
-        }
-    }
-}
-
-/// Outcome of one background policy warm pass.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PolicyWarmOutcome {
-    /// Warm pass completed (or hit a terminal refusal) for the named org head hash.
-    Settled {
-        org_state_hash: Option<String>,
-        want_group_names: bool,
-    },
-    /// Transient failure (offline, 5xx, 2FA); retry with backoff.
-    Retry,
-}
-
-/// Session-scoped controller for warming only the active organization's latest
-/// policy history window (up to 32 versions + cited groups + custom group names).
-#[derive(Debug, Default)]
-pub(crate) struct ActiveOrgPolicyWarmer {
-    target_org_id: Option<String>,
-    status: OrgPolicyWarmStatus,
-    settled_org_state: Option<(String, String)>,
-    passes: u64,
-}
-
-impl ActiveOrgPolicyWarmer {
-    /// Marks `organization_id` as due for a zero-HTTP check / warm pass.
-    pub(crate) fn want(&mut self, organization_id: &str) {
-        if self.target_org_id.as_deref() != Some(organization_id) {
-            self.target_org_id = Some(organization_id.to_owned());
-            self.settled_org_state = None;
-            self.status = self
-                .status
-                .next(OrgPolicyWarmEvent::Cleared)
-                .next(OrgPolicyWarmEvent::Changed);
-            return;
-        }
-        self.status = self.status.next(OrgPolicyWarmEvent::Changed);
-    }
-
-    /// Forgets all cached settlement state for `organization_id` (e.g. after remote reset).
-    pub(crate) fn start_over(&mut self, organization_id: &str) {
-        if self
-            .settled_org_state
-            .as_ref()
-            .is_some_and(|(org, _)| org == organization_id)
-        {
-            self.settled_org_state = None;
-        }
-        if self.target_org_id.as_deref() == Some(organization_id) {
-            self.status = self
-                .status
-                .next(OrgPolicyWarmEvent::Cleared)
-                .next(OrgPolicyWarmEvent::Changed);
-        }
-    }
-
-    /// Clears target & pending warm when `organization_id` is paused.
-    pub(crate) fn clear_org(&mut self, organization_id: &str) {
-        if self.target_org_id.as_deref() == Some(organization_id) {
-            self.clear();
-        }
-    }
-
-    /// Clears all warmer state (logout or session user switch).
-    pub(crate) fn clear(&mut self) {
-        self.target_org_id = None;
-        self.settled_org_state = None;
-        self.status = self.status.next(OrgPolicyWarmEvent::Cleared);
-    }
-
-    /// Carries warmer intent across same-user runtime handovers.
-    pub(crate) fn handed_over(mut self) -> Self {
-        if let OrgPolicyWarmStatus::Warming { pass, .. } = self.status {
-            self.status = self.status.next(OrgPolicyWarmEvent::Interrupted { pass });
-        }
-        self
-    }
-
-    fn is_settled(&self, organization_id: &str, org_state_hash: &str) -> bool {
-        self.settled_org_state
-            .as_ref()
-            .is_some_and(|(org, hash)| org == organization_id && hash == org_state_hash)
-    }
-
-    fn mark_settled_idle(&mut self, organization_id: &str, org_state_hash: Option<String>) {
-        if let Some(hash) = org_state_hash {
-            self.settled_org_state = Some((organization_id.to_owned(), hash));
-        }
-        if self.target_org_id.as_deref() == Some(organization_id) {
-            self.status = self.status.next(OrgPolicyWarmEvent::Cleared);
-        }
-    }
-
-    fn start(&mut self) -> u64 {
-        self.passes += 1;
-        let pass = self.passes;
-        self.status = self.status.next(OrgPolicyWarmEvent::Started { pass });
-        pass
-    }
-
-    pub(crate) fn is_current(&self, organization_id: &str, pass: u64) -> bool {
-        self.target_org_id.as_deref() == Some(organization_id) && self.status.is_warming(pass)
-    }
-
-    pub(crate) fn interrupt(&mut self, organization_id: &str, pass: u64) {
-        if self.target_org_id.as_deref() == Some(organization_id) {
-            self.status = self.status.next(OrgPolicyWarmEvent::Interrupted { pass });
-        }
-    }
-
-    /// Records a transient pre-flight failure (e.g. SQLite `Busy`) into exponential backoff.
-    fn rest(&mut self, organization_id: &str, now_ms: u64) {
-        if self.target_org_id.as_deref() != Some(organization_id) {
-            return;
-        }
-        let pass = self.start();
-        let _ = self.finish(organization_id, pass, &PolicyWarmOutcome::Retry, now_ms);
-    }
-
-    /// Completes pass `pass` for `organization_id`. Returns `true` iff `pass`
-    /// was the active warming pass for the current target organization.
-    pub(crate) fn finish(
-        &mut self,
-        organization_id: &str,
-        pass: u64,
-        outcome: &PolicyWarmOutcome,
-        now_ms: u64,
-    ) -> bool {
-        if self.target_org_id.as_deref() != Some(organization_id) || !self.status.is_warming(pass) {
-            return false;
-        }
-        match outcome {
-            PolicyWarmOutcome::Settled { org_state_hash, .. } => {
-                if let Some(hash) = org_state_hash {
-                    self.settled_org_state = Some((organization_id.to_owned(), hash.clone()));
-                }
-                self.status = self.status.next(OrgPolicyWarmEvent::Finished {
-                    pass,
-                    retry_at_ms: None,
-                    attempts: 0,
-                });
-            }
-            PolicyWarmOutcome::Retry => {
-                let attempts = self.status.attempts().saturating_add(1);
-                let delay = FIRST_RETRY_MS
-                    .saturating_mul(1 << attempts.saturating_sub(1).min(8))
-                    .min(LONGEST_RETRY_MS);
-                self.status = self.status.next(OrgPolicyWarmEvent::Finished {
-                    pass,
-                    retry_at_ms: Some(now_ms.saturating_add(delay)),
-                    attempts,
-                });
-            }
-        }
-        true
-    }
-
-    fn next_due(&self, is_admitted: impl Fn(&str) -> bool) -> Option<(&str, u64)> {
-        let org_id = self.target_org_id.as_deref()?;
-        let at_ms = self.status.due_at_ms()?;
-        is_admitted(org_id).then_some((org_id, at_ms))
-    }
-}
+const ORGANIZATION_TWO_FACTOR_REQUIRED_CODE: &str = "organization_two_factor_required";
 
 fn warm_page_is_complete(page: &Value) -> bool {
     let Some(entries) = page.get("entries").and_then(Value::as_array) else {
@@ -367,11 +112,11 @@ impl WasmSyncRuntime {
                 return;
             }
         };
-        if self
-            .checks
-            .org_policy_warm
-            .is_settled(&org_id, &state.organization_state_hash)
-        {
+        if self.checks.org_policy_warm.is_settled(
+            &org_id,
+            &state.organization_state_hash,
+            self.trust_epoch(),
+        ) {
             self.checks.org_policy_warm.mark_settled_idle(&org_id, None);
             return;
         }
@@ -463,9 +208,9 @@ impl WasmSyncRuntime {
                 ..CheckReport::default()
             }),
             Err(_) if step.is_unpinned_signers_only() => Ok(CheckReport {
-                warm: Some(PolicyWarmOutcome::Settled {
-                    org_state_hash: Some(state.organization_state_hash),
-                    want_group_names: false,
+                warm: Some(PolicyWarmOutcome::Unpinned {
+                    org_state_hash: state.organization_state_hash,
+                    trust_epoch: self.trust_epoch(),
                 }),
                 ..CheckReport::default()
             }),
@@ -490,3 +235,7 @@ impl WasmSyncRuntime {
 #[cfg(test)]
 #[path = "sync_org_policy_warm_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "sync_org_policy_warm_unpinned_tests.rs"]
+mod unpinned_tests;
