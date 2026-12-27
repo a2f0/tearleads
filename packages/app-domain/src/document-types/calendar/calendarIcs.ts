@@ -220,12 +220,13 @@ function resolveEventRecurrence(
     : null;
   if (rrule) warnings.push(...rrule.warnings);
   const repeat = rrule?.repeat ?? "";
+  const useUtcDates = start.allDay || startWasUtc;
   const exdates =
     repeat === ""
       ? []
       : Array.from(
           new Set([
-            ...parseExdateLines(raw.exdates, tz, startWasUtc, warnings),
+            ...parseExdateLines(raw.exdates, tz, useUtcDates, warnings),
             ...extraExdates,
           ]),
         ).sort();
@@ -311,24 +312,32 @@ function inspectMasterEventTimeZone(
     [],
     raw.rrule ? "recurring" : "convert",
   );
-  return parsed && !parsed.allDay && parsed.timeZone.length > 0 ? parsed : null;
+  return parsed && (parsed.allDay || parsed.timeZone.length > 0)
+    ? parsed
+    : null;
 }
 
 function collectMasterTimeZonesByUid(
   rawEvents: ReadonlyArray<RawVevent>,
   fallbackTimeZone: string,
 ): {
+  readonly allDayMasterUids: Set<string>;
   readonly masterTzByUid: Map<string, string>;
   readonly preservedUtcUids: Set<string>;
   readonly utcRecurringUids: Set<string>;
 } {
+  const allDayMasterUids = new Set<string>();
   const masterTzByUid = new Map<string, string>();
   const preservedUtcUids = new Set<string>();
   const utcRecurringUids = new Set<string>();
   for (const raw of rawEvents) {
-    if (masterTzByUid.has(raw.uid)) continue;
+    if (masterTzByUid.has(raw.uid) || allDayMasterUids.has(raw.uid)) continue;
     const parsed = inspectMasterEventTimeZone(raw, fallbackTimeZone);
     if (!parsed) continue;
+    if (parsed.allDay) {
+      allDayMasterUids.add(raw.uid);
+      continue;
+    }
     masterTzByUid.set(raw.uid, parsed.timeZone);
     if (raw.rrule && parsed.originalUtcTime !== undefined) {
       utcRecurringUids.add(raw.uid);
@@ -337,7 +346,12 @@ function collectMasterTimeZonesByUid(
       }
     }
   }
-  return { masterTzByUid, preservedUtcUids, utcRecurringUids };
+  return {
+    allDayMasterUids,
+    masterTzByUid,
+    preservedUtcUids,
+    utcRecurringUids,
+  };
 }
 
 function collectOverrideDatesByUid(
@@ -348,12 +362,17 @@ function collectOverrideDatesByUid(
   readonly overrides: Map<string, string[]>;
   readonly preservedUtcUids: Set<string>;
 } {
-  const { masterTzByUid, preservedUtcUids, utcRecurringUids } =
-    collectMasterTimeZonesByUid(rawEvents, fallbackTimeZone);
+  const {
+    allDayMasterUids,
+    masterTzByUid,
+    preservedUtcUids,
+    utcRecurringUids,
+  } = collectMasterTimeZonesByUid(rawEvents, fallbackTimeZone);
   const overrides = new Map<string, string[]>();
   for (const raw of rawEvents) {
     if (!raw.recurrenceId || raw.uid.length === 0) continue;
-    const useUtcDates = utcRecurringUids.has(raw.uid);
+    const useUtcDates =
+      allDayMasterUids.has(raw.uid) || utcRecurringUids.has(raw.uid);
     const targetTz = useUtcDates
       ? "UTC"
       : (masterTzByUid.get(raw.uid) ?? fallbackTimeZone);

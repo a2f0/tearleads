@@ -61,7 +61,7 @@
     "packages/app/src/demo": 138,
     "packages/app/src/document-types": 178,
     "packages/app/src/document-types/blood-pressure": 340,
-    "packages/app/src/document-types/calendar": 124,
+    "packages/app/src/document-types/calendar": 110,
     "packages/app/src/document-types/container-views": 183,
     "packages/app/src/document-types/credit-card": 154,
     "packages/app/src/document-types/drivers-license": 111,

@@ -4,6 +4,7 @@ import {
   buildCalendarIcsFilename,
   parseIcsCalendar,
   serializeCalendarToIcs,
+  serializeCalendarToIcsWithWarnings,
 } from "./calendarIcs";
 
 const FIXED_STAMP = new Date("2026-06-01T12:00:00.000Z");
@@ -309,5 +310,51 @@ describe("calendarIcs", () => {
       "family-calendar-2026.ics",
     );
     expect(buildCalendarIcsFilename("   ***   ")).toBe("calendar.ics");
+  });
+
+  test("preserves literal date for all-day EXDATE/RECURRENCE-ID with Z suffix and warns on yearly Feb 29 and clamped COUNT/INTERVAL", () => {
+    const ics = `BEGIN:VCALENDAR
+VERSION:2.0
+X-WR-TIMEZONE:America/New_York
+BEGIN:VEVENT
+UID:allday-z@example.com
+DTSTART;VALUE=DATE:20260701
+RRULE:FREQ=DAILY;COUNT=10
+EXDATE:20260704T000000Z
+SUMMARY:All Day Series
+END:VEVENT
+BEGIN:VEVENT
+UID:allday-z@example.com
+RECURRENCE-ID:20260706T000000Z
+DTSTART;VALUE=DATE:20260707
+SUMMARY:All Day Moved
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20240229
+RRULE:FREQ=YEARLY;INTERVAL=1200;COUNT=9000
+SUMMARY:Leap Day Series
+END:VEVENT
+END:VCALENDAR`.replace(/\n/gu, "\r\n");
+
+    const parsed = parseIcsCalendar(ics);
+    expect(parsed.events[0]).toMatchObject({
+      exdates: ["2026-07-04", "2026-07-06"],
+    });
+    expect(parsed.warnings.some((w) => w.includes("Feb 29"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("INTERVAL=1200"))).toBe(true);
+    expect(parsed.warnings.some((w) => w.includes("COUNT=9000"))).toBe(true);
+
+    const exported = serializeCalendarToIcsWithWarnings({
+      dtStamp: FIXED_STAMP,
+      events: [
+        makeEvent({
+          id: "leap-1",
+          repeat: "yearly",
+          startDate: "2024-02-29",
+          title: "Leap Birthday",
+        }),
+      ],
+    });
+    expect(exported.warnings.some((w) => w.includes("Feb 29"))).toBe(true);
   });
 });

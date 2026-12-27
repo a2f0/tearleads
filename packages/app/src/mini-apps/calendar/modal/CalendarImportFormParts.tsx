@@ -21,6 +21,27 @@ export type IcsFileState =
 
 export type ImportDestinationMode = "existing" | "new";
 
+function IcsWarningsList({
+  warnings,
+}: {
+  readonly warnings: ReadonlyArray<string>;
+}) {
+  if (warnings.length === 0) return null;
+  const hiddenCount = warnings.length - 5;
+  return (
+    <ul className="calendar-import-warnings">
+      {warnings.slice(0, 5).map((warning) => (
+        <li key={warning}>{warning}</li>
+      ))}
+      {hiddenCount > 0 ? (
+        <li>
+          {`+${hiddenCount} more ${hiddenCount === 1 ? "warning" : "warnings"}`}
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
 export function IcsPreviewSummary(params: {
   readonly parsed: ParsedIcsCalendar | null;
   readonly state: IcsFileState;
@@ -54,13 +75,7 @@ export function IcsPreviewSummary(params: {
         <strong>{state.fileName}</strong>: {countLabel}
         {parsed.skippedCount > 0 ? ` (${parsed.skippedCount} skipped)` : ""}.
       </p>
-      {parsed.warnings.length > 0 ? (
-        <ul className="calendar-import-warnings">
-          {parsed.warnings.slice(0, 5).map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      ) : null}
+      <IcsWarningsList warnings={parsed.warnings} />
     </div>
   );
 }
