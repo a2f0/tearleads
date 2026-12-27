@@ -471,7 +471,9 @@ where
             Ok((refreshed, repaired_order))
         }
         Err(err) => {
-            if !changed_ids.is_empty() && !err.is_step_http_yield() && !err.is_temporary() {
+            if !changed_ids.is_empty() && !err.blocks_best_effort_followup() {
+                // Keep caller step headroom: callers such as `renew_returned_ancestor`
+                // can absorb `ContainerKekRepairInaccessible` and continue the tape.
                 let _ = recite_pinned_descendants_best_effort_excluding(
                     storage,
                     client,
@@ -479,7 +481,7 @@ where
                     &ctx.author.organization_id,
                     changed_ids,
                     None,
-                    0,
+                    RESERVED_WORKFLOW_STEPS_AFTER_REPAIR,
                     ctx,
                 )?;
             }

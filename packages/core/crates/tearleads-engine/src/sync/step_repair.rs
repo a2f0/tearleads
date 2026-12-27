@@ -72,6 +72,12 @@ pub(super) enum CarriedReads {
     People(PeopleForAKey),
 }
 
+/// What `RepairDocumentAncestorsStep` does once best-effort recitation finishes.
+pub(super) enum AfterRecite {
+    Continue,
+    Fail(RepairStepError),
+}
+
 pub(super) enum RepairPhase {
     FindTargets {
         refetched: bool,
@@ -143,7 +149,10 @@ pub(super) enum RepairPhase {
         target: Box<TargetRepairState>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
-    ReciteDescendants(Box<ReciteDescendantsStep>),
+    ReciteDescendants {
+        sub: Box<ReciteDescendantsStep>,
+        then: AfterRecite,
+    },
     RefreshDocumentProjection(Box<FetchVerifiedProjectionStep>),
 }
 
@@ -162,15 +171,10 @@ pub(super) struct RepairDocumentAncestorsStep {
     pub(super) targets: VecDeque<(String, NeededBy)>,
     pub(super) visited_targets: StringSet,
     repaired_containers: Vec<String>,
-    /// `(organization_id, container_id)` pairs mutated during this repair pass
-    /// (primary + carried rekeys), drained once into [`RepairPhase::ReciteDescendants`].
+    /// `(org_id, container_id)` pairs mutated during repair, drained once into `ReciteDescendants`.
     pub(super) repaired_changes: Vec<(String, String)>,
-    /// Optional subtree root excluded from best-effort descendant recitation
-    /// when the caller is about to mutate and recite that container itself.
+    /// Subtree root skipped during best-effort recitation when the caller mutates it next.
     pub(super) skip_recite_subtree: Option<String>,
-    /// Repair error deferred until already-committed ancestor rekeys finish
-    /// their best-effort descendant recitation pass.
-    pub(super) pending_error: Option<RepairStepError>,
     /// Policies read again because the server refused a request over them.
     pub(super) policy_reads: RecipientReads,
     /// Judges the folders that a rekey carries. Other steps fetch the rest.
@@ -224,8 +228,7 @@ impl RepairDocumentAncestorsStep {
         Self::at(read_target(container_id, NeededBy::TheWrite))
     }
 
-    /// Defers best-effort recitation of `container_id`'s own subtree when the
-    /// caller is about to submit a follow-up mutation + recite on that folder.
+    /// Skips reciting `container_id`'s own subtree when the caller mutates + recites it next.
     #[must_use]
     pub(super) fn skip_recite_subtree(mut self, container_id: String) -> Self {
         self.skip_recite_subtree = Some(container_id);
@@ -243,7 +246,6 @@ impl RepairDocumentAncestorsStep {
             repaired_containers: Vec::new(),
             repaired_changes: Vec::new(),
             skip_recite_subtree: None,
-            pending_error: None,
             policy_reads: RecipientReads::default(),
             rollback: RollbackCheck::new(),
             tried: StringSet::new(),
@@ -307,11 +309,13 @@ impl RepairDocumentAncestorsStep {
                     Ok(()) => {}
                     Err(err) => {
                         if !self.repaired_changes.is_empty()
-                            && !err.as_sync_error().is_temporary()
+                            && !err.as_sync_error().blocks_best_effort_followup()
                             && let Ok(Some(recite)) = self.start_recite(deps, true)
                         {
-                            self.pending_error = Some(err);
-                            self.phase = RepairPhase::ReciteDescendants(Box::new(recite));
+                            self.phase = RepairPhase::ReciteDescendants {
+                                sub: Box::new(recite),
+                                then: AfterRecite::Fail(err),
+                            };
                             continue;
                         }
                         return Err(err);
@@ -440,7 +444,10 @@ impl RepairDocumentAncestorsStep {
             if !self.repaired_changes.is_empty()
                 && let Some(recite) = self.start_recite(deps, false)?
             {
-                self.phase = RepairPhase::ReciteDescendants(Box::new(recite));
+                self.phase = RepairPhase::ReciteDescendants {
+                    sub: Box::new(recite),
+                    then: AfterRecite::Continue,
+                };
                 return Ok(None);
             }
             if let Some(document_id) = &self.document_id

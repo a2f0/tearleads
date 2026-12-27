@@ -32,11 +32,11 @@ use super::mutations::{
 use super::people_with_newer_keys::SpentOnKeys;
 use super::projections_wire::HeldProjectionCitations;
 use super::recite_test_fixtures::{
-    StaleTreeFixture, assert_denied_leaf_recited_sib, handle_deny_leaf_tree_http, handle_tree_http,
-    leaf_bundle, recite_ack_for, seed_pinned_projection,
+    StaleTreeFixture, assert_denied_leaf_recited_sib, handle_leaf_rekey_error_tree_http,
+    handle_tree_http, leaf_bundle, recite_ack_for, seed_pinned_projection,
 };
 use super::step_http::run_step_machine_blocking;
-use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase};
+use super::step_repair::{AfterRecite, RepairDocumentAncestorsStep, RepairPhase};
 use super::step_repair_recite::ReciteDescendantsStep;
 
 fn run_step_with_http<H: HttpPort>(
@@ -96,7 +96,7 @@ fn step_repair_recites_pinned_descendants_and_charges_spent_budget() {
             NOW,
             |deps, incoming| {
                 if spent_before_recite.borrow().is_none()
-                    && matches!(step.phase, RepairPhase::ReciteDescendants(_))
+                    && matches!(step.phase, RepairPhase::ReciteDescendants { .. })
                 {
                     *spent_before_recite.borrow_mut() = Some(step.spent);
                 }
@@ -284,20 +284,44 @@ fn step_repair_recite_respects_eight_attempt_cap() {
     assert_eq!(recite_count.into_inner(), MAX_RECITES_PER_PASS);
 }
 
-#[test]
-fn step_repair_recites_committed_ancestor_when_deeper_level_is_inaccessible() {
+fn run_step_repair_leaf_error(
+    status: u16,
+    tag: &str,
+    code: &str,
+) -> (SyncError, super::recite_test_fixtures::TreeHttpState) {
     let mut fx = StaleTreeFixture::new();
     let mut exec = fx.alice_lane();
     let state = fx.state_cell();
-    let mut http = DynamicMockHttp::new(|req| handle_deny_leaf_tree_http(&state, req));
+    let mut http = DynamicMockHttp::new(|req| {
+        handle_leaf_rekey_error_tree_http(&state, status, tag, code, req)
+    });
     let mut step =
         RepairDocumentAncestorsStep::of_folder("ctr-leaf".to_owned(), fx.leaf_stale.clone());
     let err = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap_err();
-    assert_denied_leaf_recited_sib(&err, state);
     let cp = get_access_manifest_checkpoint(&mut fx.world.db, "container", "org-1", "ctr-sib")
         .unwrap()
         .unwrap();
     assert_eq!(cp.epoch, 2);
+    (err, state)
+}
+
+#[test]
+fn step_repair_recites_committed_ancestor_when_deeper_level_is_inaccessible() {
+    let (err, state) = run_step_repair_leaf_error(403, "deny", "forbidden");
+    assert_denied_leaf_recited_sib(&err, state);
+}
+
+#[test]
+fn step_repair_recites_committed_ancestor_when_deeper_level_conflicts_409() {
+    let (err, state) = run_step_repair_leaf_error(409, "conflict", "head_mismatch");
+    assert!(
+        matches!(err, SyncError::HttpStatus(ref http) if http.status == 409),
+        "expected HTTP 409 conflict error, got {err:?}"
+    );
+    assert_eq!(
+        state.into_inner().4,
+        ["rekey:ctr-child", "conflict:ctr-leaf", "recite:ctr-sib"]
+    );
 }
 
 #[test]
@@ -360,7 +384,10 @@ fn step_repair_refetches_folder_result_when_path_node_was_recited() {
     .expect("expected pinned descendants below ctr-other");
     let mut step = RepairDocumentAncestorsStep::of_folder("ctr-sib".to_owned(), fx.sib.clone());
     step.result = Some(fx.sib.clone());
-    step.phase = RepairPhase::ReciteDescendants(Box::new(recite));
+    step.phase = RepairPhase::ReciteDescendants {
+        sub: Box::new(recite),
+        then: AfterRecite::Continue,
+    };
     let out = run_step_with_http(&mut fx, &mut exec, &mut http, &mut step).unwrap();
     assert!(
         fetched_leaf.into_inner(),

@@ -205,10 +205,16 @@ impl StaleTreeFixture {
     }
 }
 
-pub(super) fn handle_deny_leaf_tree_http(state: &TreeHttpState, req: &HttpRequest) -> HttpResponse {
+pub(super) fn handle_leaf_rekey_error_tree_http(
+    state: &TreeHttpState,
+    status: u16,
+    tag: &str,
+    code: &str,
+    req: &HttpRequest,
+) -> HttpResponse {
     if req.url.ends_with("/containers/ctr-leaf/rekey") {
-        state.borrow_mut().4.push("deny:ctr-leaf".to_owned());
-        return status_resp(403, &json!({ "error": "denied", "code": "forbidden" }));
+        state.borrow_mut().4.push(format!("{tag}:ctr-leaf"));
+        return status_resp(status, &json!({ "error": tag, "code": code }));
     }
     if req.url.ends_with("/containers/ctr-leaf/recite")
         || req.url.ends_with("/containers/ctr-sub/recite")
@@ -216,6 +222,10 @@ pub(super) fn handle_deny_leaf_tree_http(state: &TreeHttpState, req: &HttpReques
         return status_resp(403, &json!({ "error": "denied", "code": "forbidden" }));
     }
     handle_tree_http(state, false, req)
+}
+
+pub(super) fn handle_deny_leaf_tree_http(state: &TreeHttpState, req: &HttpRequest) -> HttpResponse {
+    handle_leaf_rekey_error_tree_http(state, 403, "deny", "forbidden", req)
 }
 
 pub(super) fn assert_denied_leaf_recited_sib(err: &SyncError, state: TreeHttpState) {
@@ -229,6 +239,13 @@ pub(super) fn assert_denied_leaf_recited_sib(err: &SyncError, state: TreeHttpSta
     );
 }
 
+fn apply_rekey_ack(proj: &mut Value, parent_id: &str, body: &Value) -> Value {
+    let prev_st = leaf_bundle(proj)["state"].clone();
+    let ack = ack_from_mutation_request(body, Some(&prev_st), None, Some(parent_id), None);
+    *proj = build_updated_proj_from_req(proj, body, &ack);
+    ack
+}
+
 pub(super) fn handle_tree_http(
     state: &TreeHttpState,
     forge_sib_recite: bool,
@@ -236,36 +253,37 @@ pub(super) fn handle_tree_http(
 ) -> HttpResponse {
     let body: Value = serde_json::from_slice(&req.body).unwrap();
     let mut st = state.borrow_mut();
-    if req.url.ends_with("/containers/writer-projections/query") {
-        let cid = body["containerIds"][0].as_str().unwrap();
-        let proj = if cid == "ctr-child" { &st.0 } else { &st.1 };
-        return encode_container_query_response(&[proj]);
+    match req.url.rsplit_once("/containers/").map(|(_, rest)| rest) {
+        Some("writer-projections/query") => {
+            let proj = if body["containerIds"][0] == "ctr-child" {
+                &st.0
+            } else {
+                &st.1
+            };
+            encode_container_query_response(&[proj])
+        }
+        Some("ctr-child/rekey") => {
+            st.4.push("rekey:ctr-child".to_owned());
+            let ack = apply_rekey_ack(&mut st.0, "ctr-other", &body);
+            st.1 = rebase_container_writer_projection(&st.1, &st.0).unwrap();
+            json_resp(200, &ack)
+        }
+        Some("ctr-leaf/rekey") => {
+            st.4.push("rekey:ctr-leaf".to_owned());
+            let ack = apply_rekey_ack(&mut st.1, "ctr-child", &body);
+            json_resp(200, &ack)
+        }
+        Some("ctr-sib/recite") => {
+            st.4.push("recite:ctr-sib".to_owned());
+            json_resp(
+                200,
+                &recite_ack_for(&body, leaf_bundle(&st.2), NOW, forge_sib_recite),
+            )
+        }
+        Some("ctr-sub/recite") => {
+            st.4.push("recite:ctr-sub".to_owned());
+            json_resp(200, &recite_ack_for(&body, leaf_bundle(&st.3), NOW, false))
+        }
+        _ => panic!("unexpected request {}", req.url),
     }
-    if req.url.ends_with("/containers/ctr-child/rekey") {
-        st.4.push("rekey:ctr-child".to_owned());
-        let prev_st = leaf_bundle(&st.0)["state"].clone();
-        let ack = ack_from_mutation_request(&body, Some(&prev_st), None, Some("ctr-other"), None);
-        let next_mid = build_updated_proj_from_req(&st.0, &body, &ack);
-        st.1 = rebase_container_writer_projection(&st.1, &next_mid).unwrap();
-        st.0 = next_mid;
-        return json_resp(200, &ack);
-    }
-    if req.url.ends_with("/containers/ctr-leaf/rekey") {
-        st.4.push("rekey:ctr-leaf".to_owned());
-        let prev_st = leaf_bundle(&st.1)["state"].clone();
-        let ack = ack_from_mutation_request(&body, Some(&prev_st), None, Some("ctr-child"), None);
-        st.1 = build_updated_proj_from_req(&st.1, &body, &ack);
-        return json_resp(200, &ack);
-    }
-    if req.url.ends_with("/containers/ctr-sib/recite") {
-        st.4.push("recite:ctr-sib".to_owned());
-        let ack = recite_ack_for(&body, leaf_bundle(&st.2), NOW, forge_sib_recite);
-        return json_resp(200, &ack);
-    }
-    if req.url.ends_with("/containers/ctr-sub/recite") {
-        st.4.push("recite:ctr-sub".to_owned());
-        let ack = recite_ack_for(&body, leaf_bundle(&st.3), NOW, false);
-        return json_resp(200, &ack);
-    }
-    panic!("unexpected request {}", req.url);
 }

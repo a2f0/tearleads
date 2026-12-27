@@ -131,7 +131,7 @@ impl ContainerMutationContext<'_> {
     /// Accepts a projection the caller already held. If this device has moved
     /// past it since, that is not the server's doing, so this asks the server
     /// once more and accepts only that answer.
-    pub(super) fn accept_held<'p, S, H, K>(
+    pub(crate) fn accept_held<'p, S, H, K>(
         &self,
         storage: &mut S,
         client: &mut SyncHttpClient<'_, H, K>,

@@ -123,9 +123,11 @@ where
 
 /// What the keys on a path are made current for.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RepairPurpose {
+pub(crate) enum RepairPurpose {
     /// Giving the folder's present key to someone else.
     Share,
+    /// Renewing a returned ancestor during org/group rotation; caller recites only committed folders.
+    RenewAncestor,
     /// Encrypting something new for the folder's key.
     Wrap,
     /// Giving the folder itself a new key, so only those above must be current.
@@ -137,7 +139,7 @@ enum RepairPurpose {
 impl RepairPurpose {
     const fn skip_subtree(self, container_id: &str) -> Option<&str> {
         match self {
-            Self::Wrap => None,
+            Self::Wrap | Self::RenewAncestor => None,
             Self::Share | Self::Rekey | Self::RenewForRotation => Some(container_id),
         }
     }
@@ -145,7 +147,7 @@ impl RepairPurpose {
 
 /// How [`projection_for_rotation`] treats the leaf folder itself.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RotationLeaf {
+pub(in crate::sync) enum RotationLeaf {
     /// Keep the leaf as-is (only repair outdated ancestors).
     AncestorsOnly,
     /// Do not pre-rekey the leaf, but refetch and report if it cites an older group key.
@@ -156,7 +158,7 @@ pub(super) enum RotationLeaf {
 
 /// `projection` with keys on its path current before a rotation.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn projection_for_rotation<'p, S, H, K, C, R>(
+pub(in crate::sync) fn projection_for_rotation<'p, S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
@@ -238,7 +240,7 @@ where
 
 /// [`repair_projection_ancestors`] for a verified copy that this device holds.
 #[allow(clippy::too_many_arguments)]
-fn repair_held_projection<S, H, K, C, R>(
+pub(crate) fn repair_held_projection<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
@@ -322,15 +324,16 @@ where
                     "ancestor KEK repair failed to advance stale container {stale_level_id}"
                 )));
             }
-            let inaccessible_policy = if purpose == RepairPurpose::Share
-                && stale.newer_group_keys.is_empty()
-                && stale_level_id != container_id
-                && carries_direct_grant(&projection)
-            {
-                InaccessiblePolicy::ServerDecides
-            } else {
-                InaccessiblePolicy::Refuse
-            };
+            let inaccessible_policy =
+                if matches!(purpose, RepairPurpose::Share | RepairPurpose::RenewAncestor)
+                    && stale.newer_group_keys.is_empty()
+                    && stale_level_id != container_id
+                    && carries_direct_grant(&projection)
+                {
+                    InaccessiblePolicy::ServerDecides
+                } else {
+                    InaccessiblePolicy::Refuse
+                };
             let stale_projection = if stale_level_id == container_id {
                 projection.clone()
             } else {

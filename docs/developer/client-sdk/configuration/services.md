@@ -298,7 +298,7 @@ Container mutations and atomic group-policy rematerializations schedule
 non-blocking
 [re-cites](../../../security-guarantees/access-and-content.md#held-descendant-re-citation)
 for already-held verified descendants
-([`workflows_move_recite.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs)),
+([`workflows_recite_pinned.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs)),
 retaining up to 256
 [heads](../../../glossary/sync.md#head) and sending at most eight re-cites per
 pass. No subtree fetch or retry occurs, and keys and grants stay unchanged. It

@@ -9,6 +9,7 @@
     clippy::too_many_lines
 )]
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use serde_json::Value;
@@ -19,6 +20,7 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::StringMap;
 
+use crate::admin::granted_folders::renew_returned_ancestor;
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container as queue_move_container;
 use crate::sync_container_query_helpers::encode_container_query_response;
@@ -30,12 +32,16 @@ use crate::sync_container_test_helpers::{
 use crate::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TestRng};
 
+use super::SyncError;
 use super::executor::DefaultSyncLaneExecutor;
-use super::mutations::ancestor_repair::projection_for_wrapping;
+use super::mutations::ancestor_repair::{
+    RotationLeaf, projection_for_rotation, projection_for_wrapping,
+};
 use super::mutations::{
     ContainerMoveReplayOutcome, ContainerMutationContext, projection_with_current_ancestors,
     rekey_container, replay_container_move_intent,
 };
+use super::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
 use super::projections_wire::HeldProjectionCitations;
 use super::recite_test_fixtures::{
     BudgetedHttp, StaleTreeFixture, assert_denied_leaf_recited_sib, handle_deny_leaf_tree_http,
@@ -281,8 +287,10 @@ fn with_alice_repair_ctx<R>(
 #[derive(Clone, Copy)]
 enum SyncRepairMode {
     Wrap,
+    RenewAncestor,
     Share,
     Rekey,
+    RenewForRotation,
 }
 
 fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
@@ -295,6 +303,7 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
     let mut held = HeldProjectionCitations::default();
     let mut known_keks = StringMap::new();
     let crypto = PureRustBulkCrypto;
+    let sub = fx.sub.clone();
     with_alice_repair_ctx(&mut fx, |db, leaf_stale, ctx| match mode {
         SyncRepairMode::Wrap => {
             let _ = projection_for_wrapping(
@@ -309,6 +318,22 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
             )
             .unwrap()
             .expect("wrap repair should update stale path");
+        }
+        SyncRepairMode::RenewAncestor => {
+            // `sub` has path [ctr-other, ctr-child, ctr-leaf, ctr-sub]; index 2 is ctr-leaf.
+            let renewed = renew_returned_ancestor(
+                db,
+                &mut client,
+                &crypto,
+                &mut rng,
+                &mut held,
+                &sub,
+                2,
+                ctx,
+                &mut known_keks,
+            )
+            .unwrap();
+            assert!(renewed, "returned ancestor ctr-leaf should be renewed");
         }
         SyncRepairMode::Share => {
             let _ = projection_with_current_ancestors(
@@ -338,23 +363,40 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
             )
             .unwrap();
         }
+        SyncRepairMode::RenewForRotation => {
+            let _ = projection_for_rotation(
+                db,
+                &mut client,
+                &crypto,
+                &mut rng,
+                &mut held,
+                Cow::Borrowed(leaf_stale),
+                RotationLeaf::RenewLeaf,
+                ctx,
+                &mut known_keks,
+            )
+            .unwrap();
+        }
     });
     state.into_inner().4
 }
 
 #[test]
 fn ancestor_repair_recites_descendants_respecting_purpose_subtree_scope() {
-    assert_eq!(
-        run_sync_ancestor_repair(SyncRepairMode::Wrap),
-        [
-            "rekey:ctr-child",
-            "rekey:ctr-leaf",
-            "recite:ctr-sib",
-            "recite:ctr-sub"
-        ]
-    );
+    let all = [
+        "rekey:ctr-child",
+        "rekey:ctr-leaf",
+        "recite:ctr-sib",
+        "recite:ctr-sub",
+    ];
+    assert_eq!(run_sync_ancestor_repair(SyncRepairMode::Wrap), all);
+    assert_eq!(run_sync_ancestor_repair(SyncRepairMode::RenewAncestor), all);
     assert_eq!(
         run_sync_ancestor_repair(SyncRepairMode::Share),
+        ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]
+    );
+    assert_eq!(
+        run_sync_ancestor_repair(SyncRepairMode::RenewForRotation),
         ["rekey:ctr-child", "rekey:ctr-leaf", "recite:ctr-sib"]
     );
     assert_eq!(
@@ -363,17 +405,13 @@ fn ancestor_repair_recites_descendants_respecting_purpose_subtree_scope() {
     );
 }
 
-#[test]
-fn ancestor_repair_recites_committed_ancestor_before_returning_error() {
-    let mut fx = StaleTreeFixture::new();
-    let state = fx.state_cell();
-    let mut http = DynamicMockHttp::new(|req| handle_deny_leaf_tree_http(&state, req));
+fn run_denied_leaf_wrap<H: HttpPort>(fx: &mut StaleTreeFixture, http: &mut H) -> SyncError {
     let clock = FixedClock(4_000);
-    let mut client = authed_mock_client(&mut http, &clock);
+    let mut client = authed_mock_client(http, &clock);
     let mut rng = TestRng(89);
     let mut held = HeldProjectionCitations::default();
     let mut known_keks = StringMap::new();
-    let err = with_alice_repair_ctx(&mut fx, |db, leaf_stale, ctx| {
+    with_alice_repair_ctx(fx, |db, leaf_stale, ctx| {
         projection_for_wrapping(
             db,
             &mut client,
@@ -385,6 +423,32 @@ fn ancestor_repair_recites_committed_ancestor_before_returning_error() {
             &mut known_keks,
         )
     })
-    .unwrap_err();
+    .unwrap_err()
+}
+
+#[test]
+fn ancestor_repair_recites_committed_ancestor_before_returning_error() {
+    let mut fx = StaleTreeFixture::new();
+    let state = fx.state_cell();
+    let mut http = DynamicMockHttp::new(|req| handle_deny_leaf_tree_http(&state, req));
+    let err = run_denied_leaf_wrap(&mut fx, &mut http);
     assert_denied_leaf_recited_sib(&err, state);
+}
+
+#[test]
+fn ancestor_repair_error_path_respects_reserved_workflow_step_budget() {
+    let mut fx = StaleTreeFixture::new();
+    let state = fx.state_cell();
+    // 4 steps reach the denied leaf rekey (query child, rekey child, query leaf, 403 leaf);
+    // leaving only `RESERVED_WORKFLOW_STEPS_AFTER_REPAIR` must suppress optional recites.
+    let mut http = BudgetedHttp {
+        max_steps: 4 + RESERVED_WORKFLOW_STEPS_AFTER_REPAIR,
+        inner: DynamicMockHttp::new(|req| handle_deny_leaf_tree_http(&state, req)),
+    };
+    let err = run_denied_leaf_wrap(&mut fx, &mut http);
+    assert!(
+        matches!(err, SyncError::ContainerKekRepairInaccessible { ref container_id } if container_id == "ctr-leaf"),
+        "expected inaccessible leaf error, got {err:?}"
+    );
+    assert_eq!(state.into_inner().4, ["rekey:ctr-child", "deny:ctr-leaf"]);
 }

@@ -11,6 +11,8 @@
 //! left out keeps the old key of the group: should it come back, it gets a new one
 //! before this device seals anything for it (`sync::folder_group_keys`).
 
+use std::borrow::Cow;
+
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_synced_containers_below;
@@ -21,10 +23,11 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::mutations::ancestor_repair::{RepairPurpose, repair_held_projection};
 use crate::sync::mutations::stale_levels::{StaleLevels, report_older_group_keys};
 use crate::sync::mutations::{
     ContainerMutationContext, GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error,
-    path_container_ids, projection_with_current_ancestors,
+    path_container_ids,
 };
 use crate::sync::projections::deletion::{FolderDeletions, missing_deletion_proof};
 use crate::sync::projections::{query_container_writer_projections, query_containers_or_deletions};
@@ -241,9 +244,23 @@ where
         return Ok(false);
     }
     let keks_before = known_keks.len();
-    let repaired = projection_with_current_ancestors(
-        storage, client, crypto, rng, held, id, target, before_ctx, known_keks,
-    );
+    let repaired = (|| {
+        let accepted = before_ctx
+            .accept_held(storage, client, held, Cow::Owned(target))?
+            .into_owned();
+        repair_held_projection(
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+            id,
+            accepted,
+            RepairPurpose::RenewAncestor,
+            before_ctx,
+            known_keks,
+        )
+    })();
     match repaired {
         Err(ref err)
             if index + 1 < path.len()

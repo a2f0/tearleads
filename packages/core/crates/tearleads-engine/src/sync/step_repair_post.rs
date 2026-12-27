@@ -14,7 +14,8 @@ use super::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress, require_inc
 use super::step_projection::FetchVerifiedProjectionStep;
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{
-    CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
+    AfterRecite, CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase,
+    TargetRepairState,
 };
 use super::step_repair_carried::{decode_descendant_batch_response, people_of_descendants};
 use super::step_repair_people::{Level, PeopleForAKey};
@@ -67,28 +68,28 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefreshTarget { target, sub } => Ok(self
                 .step_refresh_target(deps, target, sub, incoming, warmed_users)?
                 .map(SyncStepProgress::NeedHttp)),
-            RepairPhase::ReciteDescendants(mut sub) => match sub.step(deps, incoming)? {
+            RepairPhase::ReciteDescendants { mut sub, then } => match sub.step(deps, incoming)? {
                 SyncStepProgress::NeedHttp(req) => {
-                    self.phase = RepairPhase::ReciteDescendants(sub);
+                    self.phase = RepairPhase::ReciteDescendants { sub, then };
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
-                SyncStepProgress::Done(recited_ids) => {
-                    if let Some(err) = self.pending_error.take() {
-                        return Err(err);
+                SyncStepProgress::Done(recited_ids) => match then {
+                    AfterRecite::Fail(err) => Err(err),
+                    AfterRecite::Continue => {
+                        if self.document_id.is_none()
+                            && let Some(proj) = self.result.as_ref()
+                            && projection_path_intersects(proj, |cid| recited_ids.contains(cid))
+                            && let Some(cid) = proj.get("containerId").and_then(Value::as_str)
+                        {
+                            self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
+                                FetchVerifiedProjectionStep::container(cid.to_owned()),
+                            ));
+                            return Ok(None);
+                        }
+                        self.phase = RepairPhase::NextTarget;
+                        Ok(None)
                     }
-                    if self.document_id.is_none()
-                        && let Some(proj) = self.result.as_ref()
-                        && projection_path_intersects(proj, |cid| recited_ids.contains(cid))
-                        && let Some(cid) = proj.get("containerId").and_then(Value::as_str)
-                    {
-                        self.phase = RepairPhase::RefreshDocumentProjection(Box::new(
-                            FetchVerifiedProjectionStep::container(cid.to_owned()),
-                        ));
-                        return Ok(None);
-                    }
-                    self.phase = RepairPhase::NextTarget;
-                    Ok(None)
-                }
+                },
             },
             RepairPhase::RefreshDocumentProjection(sub) => Ok(Some(
                 self.step_refresh_doc_projection(deps, sub, incoming, warmed_users)?,
