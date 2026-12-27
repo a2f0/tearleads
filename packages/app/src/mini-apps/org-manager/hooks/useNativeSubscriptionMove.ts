@@ -21,7 +21,11 @@ import {
   scopeMatches,
   type UpdateActionState,
 } from "../billing/billingActionScope";
-import { ORG_MANAGER_LABELS } from "../labels";
+import {
+  getOrgManagerExternalPurchaseNotice,
+  ORG_MANAGER_LABELS,
+  shouldHideExternalPurchaseCopy,
+} from "../labels";
 import {
   type CheckNativePurchaseEligibility,
   nativePurchaseEligibilityErrorLabel,
@@ -55,8 +59,13 @@ interface NativeMoveAttempt {
 
 type NativeMoveAttemptRef = RefObject<NativeMoveAttempt | null>;
 
-function nativeSubscriptionClaimErrorLabel(error: unknown): string {
-  const eligibilityLabel = nativePurchaseEligibilityErrorLabel(error);
+function nativeSubscriptionClaimErrorLabel(
+  error: unknown,
+  hideExternalPurchaseCopy: boolean,
+): string {
+  const eligibilityLabel = nativePurchaseEligibilityErrorLabel(error, {
+    hideExternalPurchaseCopy,
+  });
   if (eligibilityLabel) return eligibilityLabel;
   if (error instanceof PurchaseProviderStalledError) {
     return ORG_MANAGER_LABELS.billingProviderStalled;
@@ -76,7 +85,12 @@ function nativeSubscriptionClaimErrorLabel(error: unknown): string {
     return ORG_MANAGER_LABELS.failedRestorePurchases;
   }
   if (error.status === 404) return ORG_MANAGER_LABELS.nativeClaimNotFound;
-  if (error.status === 409) return ORG_MANAGER_LABELS.nativeClaimConflict;
+  if (error.status === 409) {
+    return getOrgManagerExternalPurchaseNotice(
+      "nativeClaimConflict",
+      hideExternalPurchaseCopy,
+    );
+  }
   if (error.status === 503) return ORG_MANAGER_LABELS.nativeClaimPending;
   return ORG_MANAGER_LABELS.failedRestorePurchases;
 }
@@ -252,7 +266,10 @@ function reportNativeMoveError(
     : input.scopeRef.current;
   input.updateActionState(targetScope, (current) => ({
     ...current,
-    actionError: nativeSubscriptionClaimErrorLabel(error),
+    actionError: nativeSubscriptionClaimErrorLabel(
+      error,
+      shouldHideExternalPurchaseCopy(input.purchases.nativeStore),
+    ),
   }));
 }
 

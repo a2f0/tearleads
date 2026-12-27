@@ -5,11 +5,7 @@ import {
   createBillingViewFixture as billingView,
   createBillingViewProps,
 } from "../../../../test/helpers/org-manager/billingFixtures";
-import {
-  IOS_CUSTOM_ORG_BILLING_NOTICE,
-  IOS_UNAVAILABLE_BILLING_NOTICE,
-  ORG_MANAGER_LABELS,
-} from "../labels";
+import { IOS_BILLING_NOTICES, ORG_MANAGER_LABELS } from "../labels";
 import { allowsNativePurchase } from "./BillingPanel";
 import { BillingView, type BillingViewProps } from "./BillingView";
 import { BILLING_STATUS_COPY } from "./checkoutCopy";
@@ -182,7 +178,7 @@ test("hides web and browser steering copy on iOS for custom orgs and unavailable
     nativePurchaseRestricted: true,
     purchaseAvailable: false,
   });
-  expect(customOrg.getByText(IOS_CUSTOM_ORG_BILLING_NOTICE)).toBeDefined();
+  expect(customOrg.getByText(IOS_BILLING_NOTICES.customOrg)).toBeDefined();
   expect(customOrg.container.textContent).not.toMatch(/web|browser/i);
   customOrg.unmount();
 
@@ -192,7 +188,7 @@ test("hides web and browser steering copy on iOS for custom orgs and unavailable
     nativePurchaseRestricted: false,
     purchaseAvailable: false,
   });
-  expect(unavailable.getByText(IOS_UNAVAILABLE_BILLING_NOTICE)).toBeDefined();
+  expect(unavailable.getByText(IOS_BILLING_NOTICES.unavailable)).toBeDefined();
   expect(unavailable.container.textContent).not.toMatch(/web|browser/i);
 });
 

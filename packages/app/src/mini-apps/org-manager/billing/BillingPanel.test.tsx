@@ -11,8 +11,7 @@ import {
 } from "../../../../test/helpers/billingPanelTestKit";
 import {
   getOrgManagerBillingSubscriptionMoveMessage,
-  IOS_CUSTOM_ORG_BILLING_NOTICE,
-  IOS_UNAVAILABLE_BILLING_NOTICE,
+  IOS_BILLING_NOTICES,
   ORG_MANAGER_LABELS,
 } from "../labels";
 import { BillingPanel } from "./BillingPanel";
@@ -240,10 +239,10 @@ async function withCapacitorPlatform(
 }
 
 test.each([
-  ["ios", null, false, false, IOS_UNAVAILABLE_BILLING_NOTICE],
-  ["ios", "test_store", true, false, IOS_CUSTOM_ORG_BILLING_NOTICE],
-  ["ios", "app_store", true, false, IOS_CUSTOM_ORG_BILLING_NOTICE],
-  [null, "app_store", true, false, IOS_CUSTOM_ORG_BILLING_NOTICE],
+  ["ios", null, false, false, IOS_BILLING_NOTICES.unavailable],
+  ["ios", "test_store", true, false, IOS_BILLING_NOTICES.customOrg],
+  ["ios", "app_store", true, false, IOS_BILLING_NOTICES.customOrg],
+  [null, "app_store", true, false, IOS_BILLING_NOTICES.customOrg],
 ] as const)(
   "iOS billing never mentions web or browser purchase steering (platform=%s, store=%s)",
   async (platform, nativeStore, revenueCatAvailable, isPersonal, expected) => {

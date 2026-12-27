@@ -33,7 +33,7 @@
       ]
     },
     "build": {
-      "env": ["BUN_PUBLIC_APP_VARIANT"],
+      "env": ["BUN_PUBLIC_APP_VARIANT", "BUN_PUBLIC_SHOW_TEST_SYSTEM_WARNING"],
       "inputs": [
         "$TURBO_EXTENDS$",
         "$TURBO_ROOT$/package.json",

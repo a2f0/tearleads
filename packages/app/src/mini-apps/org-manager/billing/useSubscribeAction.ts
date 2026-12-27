@@ -22,7 +22,7 @@ import {
   nativePurchaseEligibilityErrorLabel,
   requireNativePurchaseEligibility,
 } from "../hooks/nativePurchaseEligibility";
-import { ORG_MANAGER_LABELS } from "../labels";
+import { ORG_MANAGER_LABELS, shouldHideExternalPurchaseCopy } from "../labels";
 import {
   type BillingActionScope,
   type BillingScopeRef,
@@ -200,8 +200,13 @@ function reportUnexpectedPurchaseError(
   logError("Failed to complete the organization sync purchase", error);
 }
 
-function purchaseErrorLabel(error: unknown): string {
-  const eligibilityLabel = nativePurchaseEligibilityErrorLabel(error);
+function purchaseErrorLabel(
+  error: unknown,
+  hideExternalPurchaseCopy: boolean,
+): string {
+  const eligibilityLabel = nativePurchaseEligibilityErrorLabel(error, {
+    hideExternalPurchaseCopy,
+  });
   if (eligibilityLabel) return eligibilityLabel;
   if (error instanceof PurchaseIdentityPendingError) {
     return ORG_MANAGER_LABELS.billingIdentityPending;
@@ -391,7 +396,10 @@ async function purchaseForOrganization({
     reportUnexpectedPurchaseError(error, logError);
     updateActionState(scope, (current) => ({
       ...current,
-      actionError: purchaseErrorLabel(error),
+      actionError: purchaseErrorLabel(
+        error,
+        shouldHideExternalPurchaseCopy(purchases.nativeStore),
+      ),
     }));
   } finally {
     // A newer flow may have installed its own cancel action (scope switched

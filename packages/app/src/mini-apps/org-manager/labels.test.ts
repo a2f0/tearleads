@@ -4,14 +4,13 @@ import {
   getOrgManagerBillingStatusLabel,
   getOrgManagerBillingSubscriptionMoveMessage,
   getOrgManagerEpochLabel,
+  getOrgManagerExternalPurchaseNotice,
   getOrgManagerMemberCountLabel,
   getOrgManagerPolicyRoleLabel,
-  getOrgManagerPurchaseUnavailableLabel,
   getOrgManagerSeatsInUseLabel,
   getOrgManagerSeatsLabel,
   getOrgManagerTrialDaysLabel,
-  IOS_CUSTOM_ORG_BILLING_NOTICE,
-  IOS_UNAVAILABLE_BILLING_NOTICE,
+  IOS_BILLING_NOTICES,
   ORG_MANAGER_LABELS,
 } from "./labels";
 
@@ -78,19 +77,30 @@ test("billing history labels cover invoice and licensed-seat events", () => {
   }
 });
 
-test("purchase-unavailable labels omit web and browser steering when external copy is hidden", () => {
-  const labels = [
-    { hideExternalPurchaseCopy: true, nativePurchaseRestricted: true },
-    { hideExternalPurchaseCopy: true, nativePurchaseRestricted: false },
-    { hideExternalPurchaseCopy: false, nativePurchaseRestricted: true },
-    { hideExternalPurchaseCopy: false, nativePurchaseRestricted: false },
-  ].map(getOrgManagerPurchaseUnavailableLabel);
+test("external-purchase billing notices omit web and browser wording on iOS", () => {
+  const kinds = [
+    "customOrg",
+    "unavailable",
+    "stripeConflict",
+    "nativeClaimConflict",
+  ] as const;
+  const iosNotices = kinds.map((kind) =>
+    getOrgManagerExternalPurchaseNotice(kind, true),
+  );
+  expect(iosNotices).toEqual([
+    IOS_BILLING_NOTICES.customOrg,
+    IOS_BILLING_NOTICES.unavailable,
+    IOS_BILLING_NOTICES.stripeConflict,
+    IOS_BILLING_NOTICES.nativeClaimConflict,
+  ]);
+  expect(iosNotices.join(" ")).not.toMatch(/web|browser/i);
 
-  expect(labels).toEqual([
-    IOS_CUSTOM_ORG_BILLING_NOTICE,
-    IOS_UNAVAILABLE_BILLING_NOTICE,
+  expect(
+    kinds.map((kind) => getOrgManagerExternalPurchaseNotice(kind, false)),
+  ).toEqual([
     ORG_MANAGER_LABELS.billingCustomOrganizationWebOnly,
     ORG_MANAGER_LABELS.billingPurchaseUnavailable,
+    ORG_MANAGER_LABELS.billingEligibilityStripeConflict,
+    ORG_MANAGER_LABELS.nativeClaimConflict,
   ]);
-  expect(labels.slice(0, 2).join(" ")).not.toMatch(/web|browser/i);
 });

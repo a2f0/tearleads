@@ -38,7 +38,7 @@ interface LayoutProps {
 const SHARED_RUNTIME_LOCAL_IDENTITY_NAMESPACE = "tearleads.app";
 
 const ACTIVE_CONTENT_PANE_SELECTOR =
-  ".routed-pane:not([hidden]) .routed-pane-main, .pane:not(.pane-hidden):not(.pane-unsplit) .pane-main";
+  ".routed-pane:not([hidden]) .routed-pane-main, .pane:not(.pane-hidden):not(.pane-unsplit) .pane-main, .demo-legal-terms-gate";
 
 // The shared policy mounts ONE runtime (identity + SQLite db) above every
 // workspace, so all workspaces are the same user on the same local database and

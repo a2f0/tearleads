@@ -142,12 +142,14 @@ Complete every check before submitting a production release (tracking issues:
 - [ ] iOS archive (`./scripts/release/buildIosRelease.sh`) succeeds with
   committed `Package.resolved` pins, bundled `PrivacyInfo.xcprivacy`, and
   verified `tearleads_native_*` Mach-O exports in `Tearleads.ipa`.
-- [ ] Android bundle (`./scripts/release/buildAndroidRelease.sh`) sets explicit
-  `tearleadsVersionCode` and `tearleadsVersionName` (`ANDROID_VERSION_NAME`),
-  signs with `tearleads-upload.keystore` (never `-PtearleadsAllowDebugSigning=true`),
-  and passes 16 KB page alignment, `arm64-v8a`/`x86_64` native library,
-  `mapping.txt`, and `native-debug-symbols.zip` verification on
-  `app-release.aab`.
+- [ ] Android bundle (`./scripts/release/buildAndroidRelease.sh`) stamps
+  `tearleadsVersionCode` automatically via `build_release`; export
+  `ANDROID_VERSION_NAME=<x.y.z>` (or pass `-PtearleadsVersionName=<x.y.z>` to
+  Gradle) when overriding the default `"1.0"` `versionName`. Confirm the bundle
+  signs with `tearleads-upload.keystore` (never
+  `-PtearleadsAllowDebugSigning=true`) and passes 16 KB page alignment,
+  `arm64-v8a`/`x86_64` native library, `mapping.txt`, and
+  `native-debug-symbols.zip` verification on `app-release.aab`.
 
 ### VoiceOver (iOS) and TalkBack (Android) QA
 

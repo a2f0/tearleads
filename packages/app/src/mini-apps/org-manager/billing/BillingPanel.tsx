@@ -10,13 +10,13 @@ import {
   MiniAppModalPanel,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { capacitorNativePlatform } from "../../../host/isCapacitor";
 import { useOrganizationBilling } from "../../../providers/billing/BillingProvider";
 import { useBillingActions } from "../hooks/useBillingActions";
 import { usePurgedOrganizationRecovery } from "../hooks/usePurgedOrganizationRecovery";
 import {
   getOrgManagerBillingSubscriptionMoveMessage,
   ORG_MANAGER_LABELS,
+  shouldHideExternalPurchaseCopy,
 } from "../labels";
 import { BillingCancelSubscription } from "./BillingCancelSubscription";
 import {
@@ -199,8 +199,9 @@ function BillingPanelSummary(input: BillingPanelControlsInput) {
     ((billing.view?.isActive ?? false) && !nativePurchaseAvailable) ||
     (billing.view !== null &&
       !allowsPurchaseForBillingStatus(billing.view.status));
-  const hideExternalPurchaseCopy =
-    capacitorNativePlatform() === "ios" || actions.nativeStore === "app_store";
+  const hideExternalPurchaseCopy = shouldHideExternalPurchaseCopy(
+    actions.nativeStore,
+  );
   return (
     <BillingView
       actionError={managementError ?? actions.actionError}

@@ -4,6 +4,11 @@ import { createTestAppHostConfig } from "../../../test/helpers/appTestHostConfig
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { cleanupPaneTestEnvironment } from "../../../test/helpers/paneTestUtils";
 import { forceMobileRoutedTier } from "../../../test/helpers/routedPaneTestUtils";
+import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
+import {
+  createLegalTermsAgreementStore,
+  LegalTermsAgreementContext,
+} from "../../identity/legalTermsAgreement";
 import { Layout } from "./Layout";
 
 afterEach(async () => {
@@ -61,6 +66,29 @@ test("renders one shell-level heading and moves skip-link focus to the visible w
 
   fireEvent.click(skipLink);
   expect(document.activeElement).toBe(visiblePaneMain);
+  expect(window.location.hash).toBe("");
+  view.unmount();
+});
+
+test("skip link moves focus to DemoLegalTermsGate before demo panes mount", () => {
+  const view = render(
+    <LegalTermsAgreementContext.Provider
+      value={createLegalTermsAgreementStore()}
+    >
+      <Layout
+        hostConfig={createTestAppHostConfig({
+          profile: APP_HOST_PROFILES.demo,
+        })}
+      />
+    </LegalTermsAgreementContext.Provider>,
+  );
+
+  const gate = view.container.querySelector(".demo-legal-terms-gate");
+  expect(gate).toBeInstanceOf(HTMLElement);
+  expect(gate?.getAttribute("tabindex")).toBe("-1");
+
+  fireEvent.click(view.getByRole("link", { name: "Skip to content" }));
+  expect(document.activeElement).toBe(gate);
   expect(window.location.hash).toBe("");
   view.unmount();
 });

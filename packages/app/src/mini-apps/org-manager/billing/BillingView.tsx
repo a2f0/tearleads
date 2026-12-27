@@ -18,8 +18,8 @@ import {
 import { formatMiniAppDate } from "../../../utils/formatMiniAppDate";
 import {
   getOrgManagerBillingStatusLabel,
+  getOrgManagerExternalPurchaseNotice,
   getOrgManagerPeriodEndsLabel,
-  getOrgManagerPurchaseUnavailableLabel,
   getOrgManagerSeatsInUseLabel,
   getOrgManagerSeatsLabel,
   getOrgManagerTrialDaysLabel,
@@ -251,10 +251,10 @@ function BillingPurchaseSection({
     // total absence of any purchase path shows the notice.
     return props.directCheckoutAvailable ? null : (
       <MiniAppStatus className="org-manager-hint">
-        {getOrgManagerPurchaseUnavailableLabel({
-          hideExternalPurchaseCopy: props.hideExternalPurchaseCopy ?? false,
-          nativePurchaseRestricted: props.nativePurchaseRestricted ?? false,
-        })}
+        {getOrgManagerExternalPurchaseNotice(
+          props.nativePurchaseRestricted ? "customOrg" : "unavailable",
+          props.hideExternalPurchaseCopy ?? false,
+        )}
       </MiniAppStatus>
     );
   }
