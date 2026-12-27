@@ -69,7 +69,10 @@ impl Server {
             .map_or(0, |at| at + 1);
         let through = self.updates.len().min(read + self.page_size);
         let page = self.updates[read..through].to_vec();
-        let last = page.last().map(|update| update["id"].clone());
+        let last = through
+            .checked_sub(1)
+            .and_then(|idx| self.updates.get(idx))
+            .map(|update| update["id"].clone());
         let count = if last.is_some() { through } else { 0 };
         let next = if self.endless {
             self.updates.first().map(|update| update["id"].clone())
