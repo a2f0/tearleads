@@ -80,22 +80,23 @@ function useOccurrenceOverrideState(
   };
 }
 
-export function useEditEventMutationHandlers(params: {
+interface EditEventMutationHandlersParams {
   readonly calendar: ReturnType<typeof useCalendarDocument>;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly event: CalendarEventRecord;
   readonly isRecurringOverrideMode: boolean;
   readonly nextModalOpId: () => number;
   readonly occurrenceDate: string;
-}) {
-  const {
-    calendar,
-    dispatchModal,
-    event,
-    isRecurringOverrideMode,
-    nextModalOpId,
-    occurrenceDate,
-  } = params;
+}
+
+export function useEditEventMutationHandlers({
+  calendar,
+  dispatchModal,
+  event,
+  isRecurringOverrideMode,
+  nextModalOpId,
+  occurrenceDate,
+}: EditEventMutationHandlersParams) {
   const {
     cleanupError,
     discardDanglingOverride,
@@ -165,11 +166,21 @@ export function useEditEventMutationHandlers(params: {
     return removed;
   };
 
+  const requestGuardedAction = useCallback(
+    (action: () => void) => {
+      void discardDanglingOverride().then((cleaned) => {
+        if (cleaned && mountedRef.current) action();
+      });
+    },
+    [discardDanglingOverride, mountedRef],
+  );
+
   return {
     cleanupError,
     discardDanglingOverride,
     handleSubmit,
     isCleaning,
+    requestGuardedAction,
     runDelete,
   };
 }

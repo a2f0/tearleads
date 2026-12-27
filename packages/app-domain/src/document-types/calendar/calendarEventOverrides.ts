@@ -74,3 +74,22 @@ export function withoutExcludedOccurrenceDate(
     exdates: series.exdates.filter((date) => date !== excludedDate),
   };
 }
+
+/**
+ * Merge local `exdates` edits (`previousExdates` -> `nextExdates`) onto
+ * `liveExdates` so concurrent peer exclusions synced while the form was open
+ * are preserved instead of overwritten.
+ */
+export function mergeConcurrentExdates(
+  previousExdates: ReadonlyArray<string>,
+  nextExdates: ReadonlyArray<string>,
+  liveExdates: ReadonlyArray<string>,
+): string[] {
+  const nextSet = new Set(nextExdates);
+  const previousSet = new Set(previousExdates);
+  const removed = new Set(previousExdates.filter((date) => !nextSet.has(date)));
+  const added = nextExdates.filter((date) => !previousSet.has(date));
+  return Array.from(
+    new Set([...liveExdates.filter((date) => !removed.has(date)), ...added]),
+  ).sort();
+}

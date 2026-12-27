@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CalendarEventDraft } from "./calendarEventFields";
 import {
   buildSingleOccurrenceDraft,
+  mergeConcurrentExdates,
   withExcludedOccurrenceDate,
   withoutExcludedOccurrenceDate,
 } from "./calendarEventOverrides";
@@ -71,6 +72,25 @@ describe("calendarEventOverrides", () => {
     expect(withoutExcludedOccurrenceDate(restored, "2026-07-22")).toBe(
       restored,
     );
+  });
+
+  test("mergeConcurrentExdates preserves peer exclusions while applying local restores", () => {
+    expect(
+      mergeConcurrentExdates(
+        ["2026-07-02", "2026-07-03"],
+        ["2026-07-02"],
+        ["2026-07-02", "2026-07-03", "2026-07-05"],
+      ),
+    ).toEqual(["2026-07-02", "2026-07-05"]);
+
+    // Untouched exdates preserve concurrent additions and removals verbatim.
+    expect(
+      mergeConcurrentExdates(
+        ["2026-07-02"],
+        ["2026-07-02"],
+        ["2026-07-02", "2026-07-09"],
+      ),
+    ).toEqual(["2026-07-02", "2026-07-09"]);
   });
 
   test("excluding an occurrence and expanding the override replaces only that date in calendar expansion", () => {

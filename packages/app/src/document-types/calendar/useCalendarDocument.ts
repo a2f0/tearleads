@@ -12,7 +12,10 @@ import {
   readCalendarEventFromRow,
   validateCalendarEventDraft,
 } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
-import { withExcludedOccurrenceDate } from "@tearleads/app-domain/document-types/calendar/calendarEventOverrides";
+import {
+  mergeConcurrentExdates,
+  withExcludedOccurrenceDate,
+} from "@tearleads/app-domain/document-types/calendar/calendarEventOverrides";
 import {
   isDatabaseUnavailableError,
   isValidIsoCalendarDate,
@@ -134,7 +137,7 @@ async function upsertOccurrenceOverrideRow(params: {
   }
 }
 
-function useCalendarOccurrenceMutations(params: {
+interface CalendarOccurrenceMutationsParams {
   readonly addRow: (fields: Record<string, string>) => Promise<string | null>;
   readonly canWrite: boolean;
   readonly eventsRef: RefObject<ReadonlyArray<CalendarEventRecord>>;
@@ -147,10 +150,16 @@ function useCalendarOccurrenceMutations(params: {
     id: string,
     patch: Record<string, string>,
   ) => Promise<void>;
-}) {
-  const { addRow, canWrite, eventsRef, logError, runWrite, updateRowFields } =
-    params;
+}
 
+function useCalendarOccurrenceMutations({
+  addRow,
+  canWrite,
+  eventsRef,
+  logError,
+  runWrite,
+  updateRowFields,
+}: CalendarOccurrenceMutationsParams) {
   const excludeEventOccurrence = useCallback(
     async (seriesId: string, occurrenceDate: string) => {
       if (!canWrite || !isValidIsoCalendarDate(occurrenceDate)) return false;
@@ -225,6 +234,69 @@ function useCalendarOccurrenceMutations(params: {
   return { excludeEventOccurrence, overrideEventOccurrence };
 }
 
+function useCalendarRowUpdateAndDelete(params: {
+  readonly eventsRef: RefObject<ReadonlyArray<CalendarEventRecord>>;
+  readonly removeRow: (id: string) => Promise<void>;
+  readonly runWrite: (
+    action: () => Promise<unknown>,
+    context: string,
+  ) => Promise<boolean>;
+  readonly updateRowFields: (
+    id: string,
+    patch: Record<string, string>,
+  ) => Promise<void>;
+}) {
+  const { eventsRef, removeRow, runWrite, updateRowFields } = params;
+  const updateEvent = useCallback(
+    (id: string, previous: CalendarEventDraft, next: CalendarEventDraft) => {
+      const patch = computeMergedEventUpdatePatch(
+        eventsRef.current,
+        id,
+        previous,
+        next,
+      );
+      return Object.keys(patch).length === 0
+        ? Promise.resolve(true)
+        : runWrite(
+            () => updateRowFields(id, patch),
+            "Failed to update calendar event",
+          );
+    },
+    [eventsRef, runWrite, updateRowFields],
+  );
+
+  const removeEvent = useCallback(
+    (id: string) =>
+      runWrite(() => removeRow(id), "Failed to delete calendar event"),
+    [removeRow, runWrite],
+  );
+
+  return { removeEvent, updateEvent };
+}
+
+function computeMergedEventUpdatePatch(
+  liveEvents: ReadonlyArray<CalendarEventRecord>,
+  id: string,
+  previous: CalendarEventDraft,
+  next: CalendarEventDraft,
+): Record<string, string> {
+  const liveEvent = liveEvents.find((entry) => entry.id === id);
+  if (!liveEvent || next.repeat === "") {
+    return diffCalendarEventRowFields(previous, next);
+  }
+  return diffCalendarEventRowFields(
+    { ...previous, exdates: liveEvent.exdates },
+    {
+      ...next,
+      exdates: mergeConcurrentExdates(
+        previous.exdates,
+        next.exdates,
+        liveEvent.exdates,
+      ),
+    },
+  );
+}
+
 export function useCalendarDocument() {
   const document = useDocument();
   const { addRow, canWrite, removeRow, setStructuredFields, updateRowFields } =
@@ -281,25 +353,12 @@ export function useCalendarDocument() {
       runWrite,
       updateRowFields,
     });
-
-  const updateEvent = useCallback(
-    (id: string, previous: CalendarEventDraft, next: CalendarEventDraft) => {
-      const patch = diffCalendarEventRowFields(previous, next);
-      return Object.keys(patch).length === 0
-        ? Promise.resolve(true)
-        : runWrite(
-            () => updateRowFields(id, patch),
-            "Failed to update calendar event",
-          );
-    },
-    [runWrite, updateRowFields],
-  );
-
-  const removeEvent = useCallback(
-    (id: string) =>
-      runWrite(() => removeRow(id), "Failed to delete calendar event"),
-    [removeRow, runWrite],
-  );
+  const { removeEvent, updateEvent } = useCalendarRowUpdateAndDelete({
+    eventsRef,
+    removeRow,
+    runWrite,
+    updateRowFields,
+  });
 
   return {
     addEvent,

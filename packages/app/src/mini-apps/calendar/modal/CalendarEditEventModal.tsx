@@ -6,7 +6,16 @@ import {
   type CalendarSourceRow,
   isValidIsoCalendarDate,
 } from "@tearleads/client-sdk";
-import { type Dispatch, useId, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ArrowSquareOutIcon } from "../../../components/icons/themedIcons";
 import {
   MiniAppActions,
@@ -88,15 +97,42 @@ function EditEventScopeBanner(params: {
   );
 }
 
+type GuardedExitRunner = (afterExit: () => void) => void;
+
 interface LoadedEditEventFormProps {
   readonly calendar: ReturnType<typeof useCalendarDocument>;
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly event: CalendarEventRecord;
   readonly nextModalOpId: () => number;
   readonly occurrenceDate: string;
+  readonly onCleaningChange: (cleaning: boolean) => void;
   readonly onScopeChange: (scope: RecurringEditScope) => void;
   readonly phase: CalendarEditEventPhase;
+  readonly requestExitRef: RefObject<GuardedExitRunner | null>;
   readonly scope: RecurringEditScope;
+}
+
+function useRegisterModalExitBridge(params: {
+  readonly isCleaning: boolean;
+  readonly onCleaningChange: (cleaning: boolean) => void;
+  readonly requestExitRef: RefObject<GuardedExitRunner | null>;
+  readonly requestGuardedAction: GuardedExitRunner;
+}) {
+  const { isCleaning, onCleaningChange, requestExitRef, requestGuardedAction } =
+    params;
+  useEffect(() => {
+    onCleaningChange(isCleaning);
+    return () => onCleaningChange(false);
+  }, [isCleaning, onCleaningChange]);
+
+  useEffect(() => {
+    requestExitRef.current = requestGuardedAction;
+    return () => {
+      if (requestExitRef.current === requestGuardedAction) {
+        requestExitRef.current = null;
+      }
+    };
+  }, [requestExitRef, requestGuardedAction]);
 }
 
 function LoadedEditEventForm({
@@ -105,8 +141,10 @@ function LoadedEditEventForm({
   event,
   nextModalOpId,
   occurrenceDate,
+  onCleaningChange,
   onScopeChange,
   phase,
+  requestExitRef,
   scope,
 }: LoadedEditEventFormProps) {
   const canScopeOccurrence =
@@ -117,9 +155,9 @@ function LoadedEditEventForm({
   const isRecurringOverrideMode = effectiveScope === "occurrence";
   const {
     cleanupError,
-    discardDanglingOverride,
     handleSubmit,
     isCleaning,
+    requestGuardedAction,
     runDelete,
   } = useEditEventMutationHandlers({
     calendar,
@@ -128,6 +166,13 @@ function LoadedEditEventForm({
     isRecurringOverrideMode,
     nextModalOpId,
     occurrenceDate,
+  });
+
+  useRegisterModalExitBridge({
+    isCleaning,
+    onCleaningChange,
+    requestExitRef,
+    requestGuardedAction,
   });
 
   const initialDraft = useMemo(
@@ -152,9 +197,7 @@ function LoadedEditEventForm({
         occurrenceDate={occurrenceDate}
         onChangeScope={(nextScope) => {
           if (nextScope === effectiveScope) return;
-          void discardDanglingOverride().then((cleaned) => {
-            if (cleaned) onScopeChange(nextScope);
-          });
+          requestGuardedAction(() => onScopeChange(nextScope));
         }}
       />
       <CalendarEventForm
@@ -162,11 +205,9 @@ function LoadedEditEventForm({
         disabled={formDisabled}
         hideRepeatFields={isRecurringOverrideMode}
         initialDraft={initialDraft}
-        onCancel={() => {
-          void discardDanglingOverride().then((cleaned) => {
-            if (cleaned) dispatchModal({ type: "close" });
-          });
-        }}
+        onCancel={() =>
+          requestGuardedAction(() => dispatchModal({ type: "close" }))
+        }
         onDelete={
           calendar.canWrite
             ? () => dispatchModal({ type: "confirm-delete" })
@@ -200,10 +241,20 @@ function EditEventFormInsideProvider(params: {
   readonly dispatchModal: Dispatch<CalendarModalEvent>;
   readonly nextModalOpId: () => number;
   readonly occurrenceDate: string;
+  readonly onCleaningChange: (cleaning: boolean) => void;
   readonly phase: CalendarEditEventPhase;
+  readonly requestExitRef: RefObject<GuardedExitRunner | null>;
   readonly rowId: string;
 }) {
-  const { dispatchModal, nextModalOpId, occurrenceDate, phase, rowId } = params;
+  const {
+    dispatchModal,
+    nextModalOpId,
+    occurrenceDate,
+    onCleaningChange,
+    phase,
+    requestExitRef,
+    rowId,
+  } = params;
   const calendar = useCalendarDocument();
   const event = calendar.events.find((entry) => entry.id === rowId);
   const [scope, setScope] = useState<RecurringEditScope>("occurrence");
@@ -234,8 +285,10 @@ function EditEventFormInsideProvider(params: {
       event={event}
       nextModalOpId={nextModalOpId}
       occurrenceDate={occurrenceDate}
+      onCleaningChange={onCleaningChange}
       onScopeChange={setScope}
       phase={phase}
+      requestExitRef={requestExitRef}
       scope={scope}
     />
   );
@@ -261,18 +314,31 @@ export function CalendarEditEventModal(params: {
   } = params;
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const requestExitRef = useRef<GuardedExitRunner | null>(null);
+  const [isCleaning, setIsCleaning] = useState(false);
   const phaseStatusRef = useRef(phase.status);
   phaseStatusRef.current = phase.status;
+  const isCleaningRef = useRef(isCleaning);
+  isCleaningRef.current = isCleaning;
+
+  const requestExit = useCallback((afterExit: () => void) => {
+    if (requestExitRef.current) {
+      requestExitRef.current(afterExit);
+    } else {
+      afterExit();
+    }
+  }, []);
 
   useModalEscapeAndFocusRestore(() => {
-    if (phaseStatusRef.current === "form") {
-      dispatchModal({ type: "close" });
+    if (phaseStatusRef.current === "form" && !isCleaningRef.current) {
+      requestExit(() => dispatchModal({ type: "close" }));
     }
   }, panelRef);
 
   if (!item.rowId) return null;
 
-  const isBusy = phase.status === "saving" || phase.status === "deleting";
+  const isBusy =
+    phase.status === "saving" || phase.status === "deleting" || isCleaning;
 
   return (
     <MiniAppModalBackdrop role="presentation">
@@ -286,10 +352,12 @@ export function CalendarEditEventModal(params: {
             <h2 id={titleId}>Edit Event</h2>
             <MiniAppButton
               disabled={isBusy}
-              onClick={() => {
-                dispatchModal({ type: "close" });
-                onOpenInExplorer(source.containerId, source.localId);
-              }}
+              onClick={() =>
+                requestExit(() => {
+                  dispatchModal({ type: "close" });
+                  onOpenInExplorer(source.containerId, source.localId);
+                })
+              }
               type="button"
               variant="ghost"
               withIcon
@@ -315,7 +383,9 @@ export function CalendarEditEventModal(params: {
               dispatchModal={dispatchModal}
               nextModalOpId={nextModalOpId}
               occurrenceDate={occurrenceDate}
+              onCleaningChange={setIsCleaning}
               phase={phase}
+              requestExitRef={requestExitRef}
               rowId={item.rowId}
             />
           </DocumentsProvider>

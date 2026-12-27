@@ -258,10 +258,12 @@ describe("useCalendarDocument recurrence override resilience", () => {
     function Harness({
       calendar,
       onDiscardResult,
+      onGuardedClose,
       onSubmitDone,
     }: {
       readonly calendar: ReturnType<typeof useCalendarDocument>;
       readonly onDiscardResult?: (ok: boolean) => void;
+      readonly onGuardedClose?: () => void;
       readonly onSubmitDone?: () => void;
     }) {
       const handlers = useEditEventMutationHandlers({
@@ -296,6 +298,14 @@ describe("useCalendarDocument recurrence override resilience", () => {
             type="button"
           >
             Discard
+          </button>
+          <button
+            onClick={() =>
+              handlers.requestGuardedAction(() => onGuardedClose?.())
+            }
+            type="button"
+          >
+            Cancel
           </button>
         </div>
       );
@@ -388,5 +398,40 @@ describe("useCalendarDocument recurrence override resilience", () => {
     fireEvent.click(view3.getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(discardResults).toEqual([false, true]));
     expect(view3.queryByRole("alert")).toBeNull();
+    view3.unmount();
+
+    // 4) Deferred Cancel cleanup resolving after unmount MUST NOT dispatch a stale close!
+    let resolveDeferredRemove!: (ok: boolean) => void;
+    let submitDone4 = 0;
+    let closeCalls = 0;
+    const cal4 = makeMockCalendar({
+      overrideEventOccurrence: async () => ({
+        ok: false,
+        overrideRowId: "override-4",
+      }),
+      removeEvent: () =>
+        new Promise((resolve) => {
+          resolveDeferredRemove = resolve;
+        }),
+    });
+    const view4 = render(
+      <Harness
+        calendar={cal4}
+        onGuardedClose={() => {
+          closeCalls += 1;
+        }}
+        onSubmitDone={() => {
+          submitDone4 += 1;
+        }}
+      />,
+    );
+    fireEvent.click(view4.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(submitDone4).toBe(1));
+    fireEvent.click(view4.getByRole("button", { name: "Cancel" }));
+    view4.unmount();
+    resolveDeferredRemove(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(closeCalls).toBe(0);
   });
 });
