@@ -303,37 +303,32 @@ export function hintContainerIds(event: PublishedHintEvent): string[] {
   }
 }
 
-/**
- * User ids whose connected sockets should receive this hint independent of
- * container interest (for example active organization co-members on a key
- * epoch rotation, or the recipient of a user-scoped discovery hint).
- */
+/** User ids routed to this hint independent of container interest. */
 export function hintRecipientUserIds(
   event: PublishedHintEvent,
 ): readonly string[] {
-  switch (event.type) {
-    case "user_key_epoch_changed":
-      return event.recipientUserIds ?? [];
-    case "organization_memberships_changed":
-    case "shared_with_you":
-    case "user_registered":
-      return [event.userId];
-    case "container_deleted":
-    case "container_mutation_created":
-    case "document_mutation_created":
-    case "document_update_created":
-      return [];
+  if (event.type === "user_key_epoch_changed") {
+    return event.recipientUserIds ?? [];
   }
+  if (
+    event.type === "organization_memberships_changed" ||
+    event.type === "shared_with_you" ||
+    event.type === "user_registered"
+  ) {
+    return [event.userId];
+  }
+  return [];
 }
 
 function isUserKeyEpochRecipient(
   event: Extract<PublishedHintEvent, { type: "user_key_epoch_changed" }>,
   interest: ReadonlySet<string>,
-  recipientUserId?: string,
+  uid?: string,
+  uidSet?: ReadonlySet<string>,
 ): boolean {
   if (
-    recipientUserId !== undefined &&
-    event.recipientUserIds?.includes(recipientUserId)
+    uid !== undefined &&
+    (uidSet?.has(uid) ?? event.recipientUserIds?.includes(uid))
   ) {
     return true;
   }
@@ -365,6 +360,7 @@ export function hintCoverageKey(
   event: PublishedHintEvent,
   interest: ReadonlySet<string>,
   recipientUserId?: string,
+  recipientUserIdSet?: ReadonlySet<string>,
 ): string {
   switch (event.type) {
     case "document_mutation_created":
@@ -394,10 +390,15 @@ export function hintCoverageKey(
       return Number(
         interest.has(event.parentId) || hasAny(event.ancestorIds, interest),
       ).toString();
-    case "user_key_epoch_changed":
-      return Number(
-        isUserKeyEpochRecipient(event, interest, recipientUserId),
-      ).toString();
+    case "user_key_epoch_changed": {
+      const ok = isUserKeyEpochRecipient(
+        event,
+        interest,
+        recipientUserId,
+        recipientUserIdSet,
+      );
+      return Number(ok).toString();
+    }
     case "organization_memberships_changed":
     case "shared_with_you":
     case "user_registered":
@@ -455,6 +456,7 @@ export function scopeHintToInterest(
   event: PublishedHintEvent,
   interest: ReadonlySet<string>,
   recipientUserId?: string,
+  recipientUserIdSet?: ReadonlySet<string>,
 ): WsInvalidationHint | null {
   switch (event.type) {
     case "document_mutation_created":
@@ -471,14 +473,21 @@ export function scopeHintToInterest(
       return coversContainerId(event.parentId, event.ancestorIds, interest)
         ? { type: "container_children_changed", containerIds: [event.parentId] }
         : null;
-    case "user_key_epoch_changed":
-      return isUserKeyEpochRecipient(event, interest, recipientUserId)
+    case "user_key_epoch_changed": {
+      const ok = isUserKeyEpochRecipient(
+        event,
+        interest,
+        recipientUserId,
+        recipientUserIdSet,
+      );
+      return ok
         ? {
             keyEpoch: event.keyEpoch,
             type: "user_key_epoch_changed",
             userId: event.userId,
           }
         : null;
+    }
     case "organization_memberships_changed":
     case "shared_with_you":
     case "user_registered": {

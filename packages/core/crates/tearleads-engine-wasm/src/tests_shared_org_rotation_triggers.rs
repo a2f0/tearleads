@@ -2,6 +2,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::json;
+use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::repos::device_enrollments::mark_pending_personal_org_rotation;
 use tearleads_client::repos::key_looks::{OrganizationKeyLook, save_organization_key_look};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_proto::Message as _;
@@ -359,9 +361,9 @@ fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
 #[test]
 fn user_key_epoch_hint_wakes_only_orgs_listing_user_and_deduplicates() {
     let (_keys, _server, mut laptop) = enrolled_sync_install();
-    let send_hint = |inst: &mut Install, epoch: u32| {
+    let send_hint = |inst: &mut Install, user_id: &str, epoch: u32| {
         let frame = json!({
-            "text": json!({ "type": "user_key_epoch_changed", "userId": CAROL, "keyEpoch": epoch })
+            "text": json!({ "type": "user_key_epoch_changed", "userId": user_id, "keyEpoch": epoch })
                 .to_string(),
         });
         let _ = call_ok(&inst.host, &mut inst.state, "syncOnWsFrame", &frame);
@@ -391,11 +393,11 @@ fn user_key_epoch_hint_wakes_only_orgs_listing_user_and_deduplicates() {
     assert_eq!(shared_rotation_due_at(&laptop), None);
 
     // Equal epoch (1) does not wake any org.
-    send_hint(&mut laptop, 1);
+    send_hint(&mut laptop, CAROL, 1);
     assert_eq!(shared_rotation_due_at(&laptop), None);
 
     // Advancing epoch (2) wakes TEAM_ORG without any org read-model hint.
-    send_hint(&mut laptop, 2);
+    send_hint(&mut laptop, CAROL, 2);
     assert_eq!(
         laptop
             .state
@@ -415,8 +417,60 @@ fn user_key_epoch_hint_wakes_only_orgs_listing_user_and_deduplicates() {
     laptop.host.advance_ms(250);
     let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
     assert_eq!(shared_rotation_due_at(&laptop), None);
-    send_hint(&mut laptop, 2);
+    send_hint(&mut laptop, CAROL, 2);
     assert_eq!(shared_rotation_due_at(&laptop), None);
+
+    // Own-user hint arms personal_org_rotation (observed as WaitingQuiet while HTTP is busy).
+    mark_pending_personal_org_rotation(
+        &mut HostStoragePort::new(&laptop.host),
+        "https://api.tearleads.test",
+        TEST_USER_ID,
+        2,
+        "2026-01-01T00:00:00Z",
+    )
+    .unwrap();
+    laptop.state.sync.as_mut().unwrap().session_root_binding = Some((
+        TEST_USER_ID.to_owned(),
+        TEAM_ORG.to_owned(),
+        "root-1".to_owned(),
+    ));
+    assert_eq!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .personal_org_rotation
+            .due_at_ms_for(Some(TEST_USER_ID), true),
+        None
+    );
+    let read_id = laptop.start_read_model_sync(CLUB_ORG);
+    send_hint(&mut laptop, TEST_USER_ID, 2);
+    assert!(
+        laptop
+            .state
+            .sync
+            .as_ref()
+            .unwrap()
+            .personal_org_rotation
+            .due_at_ms_for(Some(TEST_USER_ID), true)
+            .is_some(),
+        "own-user hint must arm personal_org_rotation"
+    );
+    let _ = laptop.deliver_transient_error(read_id);
+
+    // Storage lookup failure falls back to waking followed orgs so no wake-up is lost.
+    HostStoragePort::new(&laptop.host)
+        .exec(&SqlQuery {
+            sql: r#"DROP TABLE "organization_read_model_directory_users""#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    send_hint(&mut laptop, "dave", 2);
+    assert!(
+        shared_rotation_due_at(&laptop).is_some(),
+        "directory lookup error must fall back to waking followed orgs"
+    );
 
     // Going offline clears hinted epochs.
     let _ = call_ok(

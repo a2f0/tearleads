@@ -132,7 +132,7 @@ export async function resolveUserKeyEpochHintAudience(
   ]);
   if (directGrants.truncated) {
     console.warn(
-      `user_key_epoch_changed direct-grant audience for ${userId} truncated at ${maxContainers} containers`,
+      `user_key_epoch_changed direct-grant audience truncated at ${maxContainers} containers`,
     );
   }
   const { containerIds } = directGrants;

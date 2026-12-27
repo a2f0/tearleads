@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   isMswSubtreeHintEvent,
   scopeMswSubtreeHint,
-} from "./subtreeHintRouting";
+} from "../../test/helpers/msw/subtreeHintRouting";
 
 describe("scopeMswSubtreeHint user_key_epoch_changed", () => {
   const event = {
