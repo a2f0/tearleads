@@ -149,10 +149,9 @@ test(
         // matches the local cursor with zero GET /read-model requests.
         // Measured 8 in fast runs (~368 KB sent, ~21.3 KB received: register,
         // verify, billing, memberships, parent-lanes, 1 document listing,
-        // create container, create document). Ceiling 15 (down from 16 now
-        // that GET /read-model is 0) equals the sum of per-route CI scheduling
-        // headroom below (+1 org-policy, +1 root projection, +2 extra listings,
-        // +3 document syncs on a slower runner).
+        // create container, create document). Ceiling 15 equals the sum of
+        // per-route CI scheduling headroom below (+1 org-policy, +1 root
+        // projection, +2 extra listings, +3 document syncs on a slower runner).
         total: 15,
         bodyBytes: { request: 385_000, response: 24_500 },
         byRequest: {

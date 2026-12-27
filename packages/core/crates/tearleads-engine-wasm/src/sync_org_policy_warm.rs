@@ -244,3 +244,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 #[path = "sync_org_policy_warm_unpinned_tests.rs"]
 mod unpinned_tests;
+
+#[cfg(test)]
+#[path = "sync_org_policy_warm_race_tests.rs"]
+mod race_tests;

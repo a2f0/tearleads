@@ -326,7 +326,7 @@ impl WasmSyncRuntime {
             let is_overtaken = self.trust_epoch() != run.asked_at_epoch;
             if report.names.as_ref().is_some_and(NamesPass::kept_policies)
                 || (matches!(run.check, OrganizationCheck::OrgPolicyWarm { .. })
-                    && report.settled > 0)
+                    && (!run.answers.is_empty() || report.settled > 0))
             {
                 self.note_trust_commit();
                 if !is_overtaken {
@@ -395,7 +395,16 @@ impl WasmSyncRuntime {
         now_ms: u64,
     ) {
         if let OrganizationCheck::OrgPolicyWarm { pass } = run.check {
-            let effective = outcome.cloned().unwrap_or(PolicyWarmOutcome::Retry);
+            let effective = match outcome {
+                Some(PolicyWarmOutcome::Unpinned { org_state_hash, .. }) => {
+                    PolicyWarmOutcome::Unpinned {
+                        org_state_hash: org_state_hash.clone(),
+                        trust_epoch: self.trust_epoch(),
+                    }
+                }
+                Some(other) => other.clone(),
+                None => PolicyWarmOutcome::Retry,
+            };
             let accepted =
                 self.checks
                     .org_policy_warm

@@ -4,16 +4,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpResponse, RngPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::HttpResponse;
 use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
-    advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
+    UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint,
+    upsert_trusted_user_identity_pin,
 };
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
-use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::admin::policy_history_page_step::{
     PolicyHistoryPageRead, PolicyHistoryPageReadStep, PolicyHistoryRead, PolicyHistorySource,
 };
@@ -23,19 +20,16 @@ use tearleads_engine::admin::policy_mutations::{
 use tearleads_engine::admin::policy_types::{
     MemberEncryptionTarget, PrincipalHeadRef, PrincipalProjectionEntry, SignedPrincipalPolicyOutput,
 };
-use tearleads_engine::auth::register_policies::{
-    BuiltPrincipalPolicy, RegistrationAuthorContext, build_founding_principal_policies,
-};
+use tearleads_engine::auth::register_policies::BuiltPrincipalPolicy;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::hex_lower;
-use tearleads_engine::sync::mutations::author::ContainerMutationAuthor;
-use tearleads_engine::sync::mutations::wraps::CallerUnwrapKeys;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::verified_read::{VerifiedReadProgress, VerifiedReadStep};
-use zeroize::Zeroizing;
 
+use super::race_tests::{
+    IdentityFixture, founding_org, page_json_from_request, principal_policy_page_json,
+    runtime_for_bob, seed_read_model_head,
+};
 use super::*;
 use crate::commands::migrate_schema_core;
 use crate::commands_organization_check::{OrganizationCheck, OrganizationCheckRun};
@@ -43,7 +37,6 @@ use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::remote_tape::{RecordedHttpStep, http_request_digest};
 use crate::session_state::WasmEngineState;
 use crate::sync_effects::StepHttpPort;
-use crate::sync_org_policy_warm::tests::acknowledged_runtime;
 use crate::test_host::NativeCallbackHost;
 
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -52,133 +45,6 @@ const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const ADMINS_ID: &str = "33333333-3333-4333-8333-333333333333";
 const MEMBERS_ID: &str = "44444444-4444-4444-8444-444444444444";
 
-struct TestRng(u8);
-impl RngPort for TestRng {
-    fn fill_bytes(&mut self, buf: &mut [u8]) -> Result<(), tearleads_client::ports::PortError> {
-        for b in buf {
-            self.0 = self.0.wrapping_add(17);
-            *b = self.0;
-        }
-        Ok(())
-    }
-}
-
-struct IdentityFixture {
-    user_id: String,
-    sign_pk: Vec<u8>,
-    sign_sk: Vec<u8>,
-    rec_pk: Vec<u8>,
-    sign_fp: String,
-    rec_fp: String,
-}
-
-impl IdentityFixture {
-    fn generate(seed: u8, user_id: &str) -> Self {
-        let (signing_public, signing_secret) = ml_dsa87_keygen(&[seed; 32]).unwrap();
-        let (rec_pk, _) = ml_kem1024_keygen(&[seed.wrapping_add(1); 64]).unwrap();
-        let sign_fp = hex_lower(&sha256_bytes(&signing_public));
-        let rec_fp = hex_lower(&sha256_bytes(&rec_pk));
-        Self {
-            user_id: user_id.to_owned(),
-            sign_pk: signing_public,
-            sign_sk: signing_secret,
-            rec_pk,
-            sign_fp,
-            rec_fp,
-        }
-    }
-
-    fn pin(&self) -> TrustedUserIdentityPin {
-        TrustedUserIdentityPin {
-            identity_trust_domain: "https://api.tearleads.test".to_owned(),
-            user_id: self.user_id.clone(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&self.sign_pk),
-            signing_key_fingerprint: self.sign_fp.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&self.rec_pk),
-            encapsulation_key_fingerprint: self.rec_fp.clone(),
-            provenance: IdentityPinProvenance::Link,
-            first_seen_at: "2026-04-01T00:00:00.000Z".to_owned(),
-        }
-    }
-}
-
-fn runtime_for_bob(org_id: &str, bob: &IdentityFixture) -> WasmSyncRuntime {
-    let mut rt = acknowledged_runtime(org_id);
-    rt.executor = Some(DefaultSyncLaneExecutor::new(
-        ContainerMutationAuthor {
-            organization_id: org_id.to_owned(),
-            signer_user_id: bob.user_id.clone(),
-            signer_device_id: "root".to_owned(),
-            signer_public_key: bob.sign_pk.clone(),
-            signer_secret_key: Zeroizing::new(bob.sign_sk.clone()),
-        },
-        CallerUnwrapKeys::default(),
-        "documents".to_owned(),
-        1_u64,
-    ));
-    rt
-}
-
-fn founding_org(
-    founder: &IdentityFixture,
-    org_id: &str,
-    admins_id: &str,
-    members_id: &str,
-) -> (
-    BuiltPrincipalPolicy,
-    BuiltPrincipalPolicy,
-    BuiltPrincipalPolicy,
-) {
-    let mut rng = TestRng(99);
-    let dev_hash = "d".repeat(64);
-    let epoch1 = [5_u8; 32];
-    let ctx = RegistrationAuthorContext {
-        api_origin: "https://api.tearleads.test",
-        user_id: &founder.user_id,
-        organization_id: org_id,
-        root_signing_public_key: &founder.sign_pk,
-        root_recovery_public_key: &founder.rec_pk,
-        signer_signing_public_key: &founder.sign_pk,
-        signer_signing_secret_key: &founder.sign_sk,
-        signer_key_fingerprint: &founder.sign_fp,
-        signer_device_id: "root",
-        user_device_state_hash: &dev_hash,
-        user_key_epoch: 1,
-        user_epoch_secret: &epoch1,
-        signed_at: "2026-04-01T00:00:00.000Z",
-    };
-    build_founding_principal_policies(&mut rng, &ctx, admins_id, members_id).unwrap()
-}
-
-fn page_json_from_request(kind: &str, id: &str, state_hash: &str, req: &Value) -> Value {
-    let mut state = req["state"].clone();
-    if state.get("stateHash").is_none() {
-        state
-            .as_object_mut()
-            .unwrap()
-            .insert("stateHash".to_owned(), Value::String(state_hash.to_owned()));
-    }
-    json!({
-        "principalType": kind, "principalId": id,
-        "currentState": state, "currentPayload": req["encryptedPayload"],
-        "currentProjection": req["projection"], "currentGrants": req["grants"],
-        "currentMemberEnvelopes": req["memberEnvelopes"], "previousStates": [],
-        "historyPage": { "afterVersion": 0, "nextAfterVersion": null, "hasMore": false }
-    })
-}
-
-fn principal_policy_page_json(p: &BuiltPrincipalPolicy) -> Value {
-    page_json_from_request(
-        &p.principal_type,
-        &p.principal_id,
-        &p.state_hash,
-        &p.request_json,
-    )
-}
-
 fn signed_org_policy_page_json(p: &SignedPrincipalPolicyOutput) -> Value {
     page_json_from_request(
         "organization",
@@ -186,27 +52,6 @@ fn signed_org_policy_page_json(p: &SignedPrincipalPolicyOutput) -> Value {
         &p.head.state_hash,
         &p.request_json,
     )
-}
-
-fn seed_read_model_head(host: &NativeCallbackHost, org_id: &str, org_hash: &str, members_id: &str) {
-    let mut storage = HostStoragePort::new(host);
-    let _ = storage
-        .exec(&SqlQuery {
-            sql: "INSERT INTO organization_read_model_state \
-                  (organization_id, cursor, member_group_id, member_group_state_hash, \
-                   organization_state_hash, organization_state_version, organization_key_epoch, \
-                   organization_key_fingerprint, organization_member_count, updated_at) \
-                  VALUES (?, 'cur-1', ?, ?, ?, 1, 1, ?, 1, '2026-04-01T00:00:00.000Z')"
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(org_id.to_owned()),
-                SqlValue::Text(members_id.to_owned()),
-                SqlValue::Text("b".repeat(64)),
-                SqlValue::Text(org_hash.to_owned()),
-                SqlValue::Text("c".repeat(64)),
-            ],
-        })
-        .unwrap();
 }
 
 /// Drives `run_org_policy_warm` until it finishes, serving `org` on `/policy`
