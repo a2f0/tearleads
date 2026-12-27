@@ -249,3 +249,88 @@ test("blocks sole-member shared org with an unexpired Stripe checkout or live St
     });
   await expectSoleAdminSharedOrgBlocked(bindingAdmin, bindingSharedOrgId);
 });
+
+test("promotes a waiting member to the freed seat immediately when a seated member deletes their account", async () => {
+  const admin = createTestUser();
+  await registerAndAuthenticateWithOrganization(admin);
+  const seatedMember = createTestUser();
+  await registerAndAuthenticateWithOrganization(seatedMember);
+  const waitingMember = createTestUser();
+  await registerAndAuthenticateWithOrganization(waitingMember);
+
+  const sharedOrgId = await createSharedOrganizationForAccountDeletion(admin, {
+    activateBilling: true,
+  });
+  await addMemberGroupUser({
+    actor: admin,
+    memberUserId: seatedMember.userId,
+    organizationId: sharedOrgId,
+  });
+  await addMemberGroupUser({
+    actor: admin,
+    memberUserId: waitingMember.userId,
+    organizationId: sharedOrgId,
+  });
+
+  // Cap the org at 2 licensed seats so admin + seatedMember hold seats and
+  // waitingMember is left waiting without a seat.
+  const futureEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  await db
+    .update(organizationBilling)
+    .set({
+      currentPeriodEndsAt: futureEnd,
+      seatCount: 2,
+      status: "active",
+    })
+    .where(eq(organizationBilling.organizationId, sharedOrgId));
+  await db
+    .delete(organizationBillingSeatAssignments)
+    .where(eq(organizationBillingSeatAssignments.organizationId, sharedOrgId));
+  const now = new Date();
+  await db.insert(organizationBillingSeatAssignments).values([
+    {
+      assignedAt: new Date(now.getTime() - 2_000),
+      assignmentSourceId: "seed-admin-seat",
+      assignmentSourceType: "billing_transition",
+      organizationId: sharedOrgId,
+      userId: admin.userId,
+    },
+    {
+      assignedAt: new Date(now.getTime() - 1_000),
+      assignmentSourceId: "seed-member-seat",
+      assignmentSourceType: "billing_transition",
+      organizationId: sharedOrgId,
+      userId: seatedMember.userId,
+    },
+  ]);
+
+  expect(await countOpenBillingSeats(sharedOrgId, seatedMember.userId)).toBe(1);
+  expect(await countOpenBillingSeats(sharedOrgId, waitingMember.userId)).toBe(
+    0,
+  );
+
+  const deleteRes = await submitDeleteAccount(seatedMember.token, {});
+  expect(deleteRes.status).toBe(200);
+
+  expect(await countOpenBillingSeats(sharedOrgId, seatedMember.userId)).toBe(0);
+  expect(await countOpenBillingSeats(sharedOrgId, admin.userId)).toBe(1);
+  expect(await countOpenBillingSeats(sharedOrgId, waitingMember.userId)).toBe(
+    1,
+  );
+});
+
+test("immediately purges a sole-member unbilled shared organization on account deletion", async () => {
+  const user = createTestUser();
+  await registerAndAuthenticateWithOrganization(user);
+  const soleUnbilledOrgId =
+    await createSharedOrganizationForAccountDeletion(user);
+
+  const deleteRes = await submitDeleteAccount(user.token, {});
+  expect(deleteRes.status).toBe(200);
+
+  const [sharedBilling] = await db
+    .select({ status: organizationBilling.status })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, soleUnbilledOrgId));
+  expect(sharedBilling?.status).toBe("purged");
+});

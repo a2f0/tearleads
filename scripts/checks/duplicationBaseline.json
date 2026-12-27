@@ -42,7 +42,7 @@
     "packages/api/src/workflows/documents": 196,
     "packages/api/src/workflows/documents/mutations": 158,
     "packages/api/src/workflows/documents/mutations/shared": 135,
-    "packages/api/src/workflows/organizations": 654,
+    "packages/api/src/workflows/organizations": 638,
     "packages/api/src/workflows/principals": 469,
     "packages/api/src/workflows/root": 144,
     "packages/api/test/helpers": 881,

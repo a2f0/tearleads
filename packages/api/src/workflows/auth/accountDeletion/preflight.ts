@@ -290,6 +290,8 @@ export async function evaluateAccountDeletionPreflight(
     hasStripeSeatBinding: personalBillingInfo.hasStripeSeatBinding,
     hasUnexpiredStripeCheckout: personalBillingInfo.hasUnexpiredStripeCheckout,
     personalBillingStatus: personalBillingInfo.personalBillingStatus,
+    purgingSharedOrganizationIds:
+      sharedOrganizations.purgingSharedOrganizationIds,
     status: {
       blockingSharedOrganizations,
       canDelete: !user.isRoot && blockingSharedOrganizations.length === 0,

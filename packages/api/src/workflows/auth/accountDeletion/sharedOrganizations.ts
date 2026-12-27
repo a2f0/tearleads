@@ -49,6 +49,7 @@ interface SharedOrganizationRow {
   readonly checkoutAttemptExpiresAt: Date | null;
   readonly checkoutAttemptId: string | null;
   readonly currentPeriodEndsAt: Date | null;
+  readonly memberGroupId: string;
   readonly organizationId: string;
   readonly stripePriceId: string | null;
   readonly stripeSubscriptionId: string | null;
@@ -112,7 +113,11 @@ async function classifySharedOrganization(
       readonly kind: "blocking";
       readonly organization: AccountDeletionBlockingOrganizationResponse;
     }
-  | { readonly kind: "leaving"; readonly organizationId: string }
+  | {
+      readonly kind: "leaving";
+      readonly organizationId: string;
+      readonly schedulePurge: boolean;
+    }
 > {
   const isPurged = org.billingStatus === "purged";
   const activeRosterUserIds = await listActiveNonDeletedRosterUserIds(
@@ -120,12 +125,18 @@ async function classifySharedOrganization(
     org.organizationId,
   );
   const activeRosterSet = new Set(activeRosterUserIds);
-  const adminUserIds = isPurged
-    ? []
-    : await listUsersReachableFromCurrentGroup({
-        executor,
-        groupId: org.adminGroupId,
-      });
+  const [adminUserIds, memberGroupUserIds] = isPurged
+    ? [[], []]
+    : await Promise.all([
+        listUsersReachableFromCurrentGroup({
+          executor,
+          groupId: org.adminGroupId,
+        }),
+        listUsersReachableFromCurrentGroup({
+          executor,
+          groupId: org.memberGroupId,
+        }),
+      ]);
   const callerIsAdmin = adminUserIds.includes(userId);
   const hasOtherActiveAdmin = adminUserIds.some(
     (adminUserId) => adminUserId !== userId && activeRosterSet.has(adminUserId),
@@ -133,6 +144,11 @@ async function classifySharedOrganization(
   const otherActiveMemberCount = activeRosterUserIds.filter(
     (memberId) => memberId !== userId,
   ).length;
+  const hasOtherReachableUser = [
+    ...activeRosterUserIds,
+    ...adminUserIds,
+    ...memberGroupUserIds,
+  ].some((memberId) => memberId !== userId);
   const hasActiveBilling = await sharedOrganizationHasActiveBilling(
     executor,
     org,
@@ -154,7 +170,11 @@ async function classifySharedOrganization(
       },
     };
   }
-  return { kind: "leaving", organizationId: org.organizationId };
+  return {
+    kind: "leaving",
+    organizationId: org.organizationId,
+    schedulePurge: !isPurged && !hasActiveBilling && !hasOtherReachableUser,
+  };
 }
 
 export async function inspectSharedOrganizations(
@@ -167,6 +187,7 @@ export async function inspectSharedOrganizations(
 ): Promise<{
   readonly blockingSharedOrganizations: AccountDeletionBlockingOrganizationResponse[];
   readonly leavingSharedOrganizationIds: string[];
+  readonly purgingSharedOrganizationIds: string[];
 }> {
   const sharedOrgs = await executor
     .select({
@@ -175,6 +196,7 @@ export async function inspectSharedOrganizations(
       checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
       checkoutAttemptId: organizationBilling.checkoutAttemptId,
       currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
+      memberGroupId: organizations.memberGroupId,
       organizationId: organizations.id,
       stripePriceId: organizationBillingStripeSeats.priceId,
       stripeSubscriptionId: organizationBillingStripeSeats.subscriptionId,
@@ -210,6 +232,7 @@ export async function inspectSharedOrganizations(
   const blockingSharedOrganizations: AccountDeletionBlockingOrganizationResponse[] =
     [];
   const leavingSharedOrganizationIds: string[] = [];
+  const purgingSharedOrganizationIds: string[] = [];
   for (const org of sharedOrgs) {
     const result = await classifySharedOrganization(
       executor,
@@ -221,7 +244,14 @@ export async function inspectSharedOrganizations(
       blockingSharedOrganizations.push(result.organization);
     } else {
       leavingSharedOrganizationIds.push(result.organizationId);
+      if (result.schedulePurge) {
+        purgingSharedOrganizationIds.push(result.organizationId);
+      }
     }
   }
-  return { blockingSharedOrganizations, leavingSharedOrganizationIds };
+  return {
+    blockingSharedOrganizations,
+    leavingSharedOrganizationIds,
+    purgingSharedOrganizationIds,
+  };
 }

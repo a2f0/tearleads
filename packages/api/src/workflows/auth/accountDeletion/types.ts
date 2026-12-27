@@ -4,7 +4,7 @@ import type {
   AccountDeletionStatusResponse,
 } from "@tearleads/validators/response";
 
-export type AccountDeletionErrorStatus = 401 | 403 | 409 | 429 | 502;
+export type AccountDeletionErrorStatus = 401 | 409 | 429 | 502;
 
 export class AccountDeletionError extends Error {
   constructor(
@@ -30,6 +30,7 @@ export interface AccountDeletionPreflightState {
   readonly hasStripeSeatBinding: boolean;
   readonly hasUnexpiredStripeCheckout: boolean;
   readonly personalBillingStatus: OrganizationBillingStatus | null;
+  readonly purgingSharedOrganizationIds: readonly string[];
   readonly status: AccountDeletionStatusResponse;
   readonly stripeSnapshot: AccountDeletionStripeSnapshot;
 }
@@ -40,4 +41,5 @@ export interface AccountDeletionCommitResult {
   readonly deletedAt: Date;
   readonly disabledSharedOrganizationIds: readonly string[];
   readonly personalOrganizationId: string;
+  readonly purgingSharedOrganizationIds: readonly string[];
 }

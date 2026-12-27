@@ -32,16 +32,35 @@ export function getAccountDeletionStatus(
 
 /**
  * Permanently deletes the signed-in account, clears local session auth, and
- * stops the Rust sync engine session when `options.client` is provided.
+ * stops the Rust sync engine session when `options.client` is provided — only
+ * if no identity switch or newer sign-in superseded the session while the
+ * deletion request was in flight.
  */
 export async function deleteAccount(
-  tearleads: Pick<Tearleads, "session">,
+  tearleads: Pick<Tearleads, "identity" | "session">,
   input?: DeleteAccountInput,
   options?: DeleteAccountViaEngineOptions,
 ): Promise<DeleteAccountResult> {
-  const result = await deleteAccountViaSession(tearleads, input);
-  if (options?.client) {
-    endEngineSignIn(options.client);
+  const identitySnapshot = tearleads.identity.snapshot;
+  const sameSignIn = tearleads.session.captureSignIn();
+  let subsequentSignInOccurred = false;
+  const unsubscribe = tearleads.session.subscribe(() => {
+    if (!sameSignIn() && tearleads.session.isAuthenticated) {
+      subsequentSignInOccurred = true;
+    }
+  });
+  try {
+    const result = await deleteAccountViaSession(tearleads, input);
+    if (
+      options?.client &&
+      tearleads.identity.snapshot === identitySnapshot &&
+      !subsequentSignInOccurred &&
+      !tearleads.session.isAuthenticated
+    ) {
+      endEngineSignIn(options.client);
+    }
+    return result;
+  } finally {
+    unsubscribe();
   }
-  return result;
 }

@@ -36,9 +36,13 @@ import {
 export async function loadUserRootIdentity(
   executor: DatabaseSession,
   userId: string,
-): Promise<UserRootIdentity | null> {
+): Promise<{
+  readonly deletedAt: Date | null;
+  readonly identity: UserRootIdentity;
+} | null> {
   const [user] = await executor
     .select({
+      deletedAt: users.deletedAt,
       encapsulationPublicKey: users.encapsulationPublicKey,
       signingPublicKey: users.signingPublicKey,
     })
@@ -47,9 +51,12 @@ export async function loadUserRootIdentity(
     .limit(1);
   return user
     ? {
-        userId,
-        rootSigningPublicKey: base64ToBytes(user.signingPublicKey),
-        rootRecoveryPublicKey: base64ToBytes(user.encapsulationPublicKey),
+        deletedAt: user.deletedAt,
+        identity: {
+          userId,
+          rootSigningPublicKey: base64ToBytes(user.signingPublicKey),
+          rootRecoveryPublicKey: base64ToBytes(user.encapsulationPublicKey),
+        },
       }
     : null;
 }

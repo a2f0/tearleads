@@ -174,9 +174,13 @@ export class EngineShellSession implements Session {
   async deleteAccount(
     input?: DeleteAccountInput,
   ): Promise<DeleteAccountResult> {
+    const identitySnapshot = this.dependencies.identity.snapshot;
     const sameSignIn = this.captureSignIn();
     const result = await requestDeleteAccount(this.dependencies.api, input);
-    if (sameSignIn()) {
+    if (
+      this.dependencies.identity.snapshot === identitySnapshot &&
+      sameSignIn()
+    ) {
       this.logout();
     }
     return result;

@@ -6816,15 +6816,6 @@ export interface operations {
                     "application/json": components["schemas"]["DeleteAccountUnauthorizedResponse"];
                 };
             };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeleteAccountErrorResponse"];
-                };
-            };
             /** @description Conflict */
             409: {
                 headers: {

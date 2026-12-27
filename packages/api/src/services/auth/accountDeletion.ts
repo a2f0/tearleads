@@ -144,6 +144,32 @@ async function cleanupRemainingUserBlobStages(input: {
   }
 }
 
+async function attemptImmediatePurgedSharedOrganizations(input: {
+  readonly deps: AccountDeletionServiceDeps;
+  readonly now: Date;
+  readonly organizationIds: readonly string[];
+  readonly runtime: ApiServiceRuntime;
+}): Promise<void> {
+  if (input.organizationIds.length === 0) {
+    return;
+  }
+  const runPurge =
+    input.deps.runOrganizationPurgeMaintenance ??
+    runOrganizationPurgeMaintenance;
+  try {
+    await runPurge(input.runtime, {
+      now: input.now,
+      organizationIds: [...input.organizationIds],
+    });
+  } catch (error) {
+    console.error(
+      "Immediate sole-member shared organization purge failed after account deletion:",
+      error,
+    );
+    reportBackgroundFailure(error, "billing.purge");
+  }
+}
+
 async function attemptImmediatePersonalPurge(input: {
   readonly alreadyPurged: boolean;
   readonly deps: AccountDeletionServiceDeps;
@@ -261,6 +287,12 @@ export async function deleteAccount(
     deps,
     now,
     organizationId: committed.personalOrganizationId,
+    runtime,
+  });
+  await attemptImmediatePurgedSharedOrganizations({
+    deps,
+    now,
+    organizationIds: committed.purgingSharedOrganizationIds,
     runtime,
   });
   await cleanupRemainingUserBlobStages({

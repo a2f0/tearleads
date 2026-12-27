@@ -21,12 +21,14 @@ import {
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { and, asc, count, eq, isNull, ne, or } from "drizzle-orm";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
+import { reconcileOrganizationBillingSeats } from "../../billing/organizationSeats";
 import {
   appendOrganizationReadModelChangeInTransaction,
   lockOrganizationReadModelHeadForUpdateInTransaction,
   recordOrganizationReadModelChangeAudience,
 } from "../../organizations/readModelChanges";
 import { holdsRootSql } from "../../root/operatorOrganization";
+import { lockUserDeviceChain } from "../userDevices/store";
 import {
   assertAccountDeletionEligible,
   evaluateAccountDeletionPreflight,
@@ -64,23 +66,12 @@ function assertStripeSnapshotMatchesBeforeCommit(input: {
   }
 }
 
-async function releaseSharedOrganizationSeat(input: {
+async function releaseResidualSharedOrganizationSeat(input: {
   readonly now: Date;
   readonly organizationId: string;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
 }): Promise<void> {
-  const billingQuery = input.tx
-    .select({
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
-      seatCount: organizationBilling.seatCount,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, input.organizationId))
-    .limit(1);
-  const [billing] = await billingQuery.for("update");
-
   const sourceId = `account-delete:${input.userId}`;
   const released = await input.tx
     .update(organizationBillingSeatAssignments)
@@ -106,6 +97,15 @@ async function releaseSharedOrganizationSeat(input: {
     return;
   }
 
+  const [billing] = await input.tx
+    .select({
+      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
+      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
+      seatCount: organizationBilling.seatCount,
+    })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, input.organizationId))
+    .limit(1);
   const [activeCountRow] = await input.tx
     .select({ value: count() })
     .from(organizationRosterEntries)
@@ -132,10 +132,11 @@ async function releaseSharedOrganizationSeat(input: {
   });
 }
 
-async function disableSharedOrganizations(input: {
+async function disableSharedOrganizationsAndReconcileSeats(input: {
   readonly lockedHeadOrganizationIds: ReadonlySet<string>;
   readonly now: Date;
   readonly organizationIds: readonly string[];
+  readonly purgingSharedOrganizationIds: ReadonlySet<string>;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
 }): Promise<string[]> {
@@ -172,7 +173,21 @@ async function disableSharedOrganizations(input: {
         organizationId,
       });
     }
-    await releaseSharedOrganizationSeat({
+    if (!input.purgingSharedOrganizationIds.has(organizationId)) {
+      // `users.deletedAt` is already written in this transaction, so
+      // reconciliation releases the deleted user's seat and immediately
+      // promotes any waiting member in a seat-capped organization.
+      await reconcileOrganizationBillingSeats({
+        executor: input.tx,
+        now: input.now,
+        organizationId,
+        source: {
+          sourceId: `account-delete:${input.userId}`,
+          sourceType: "billing_transition",
+        },
+      });
+    }
+    await releaseResidualSharedOrganizationSeat({
       now: input.now,
       organizationId,
       tx: input.tx,
@@ -182,9 +197,49 @@ async function disableSharedOrganizations(input: {
   return disabledOrganizationIds;
 }
 
-async function scrubUserRecordsAndSchedulePersonalPurge(input: {
+async function scheduleOrganizationImmediatePurge(input: {
+  readonly now: Date;
+  readonly organizationId: string;
+  readonly tx: DatabaseTransaction;
+}): Promise<void> {
+  await input.tx
+    .update(organizationBilling)
+    .set({
+      checkoutAttemptExpiresAt: null,
+      checkoutAttemptId: null,
+      checkoutAttemptMode: null,
+      checkoutAttemptSeatQuantity: null,
+      checkoutAttemptStartedAt: null,
+      checkoutAttemptUserId: null,
+      disabledAt: input.now,
+      nativeRestoreClaimedAt: null,
+      nativeRestoreProvisioningRequestSha256: null,
+      nativeRestoreProvisioningResponse: null,
+      nativeRestoreUserId: null,
+      purgeAfter: input.now,
+      status: "disabled",
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        eq(organizationBilling.organizationId, input.organizationId),
+        ne(organizationBilling.status, "purged"),
+        ne(organizationBilling.status, "deleting"),
+      ),
+    );
+
+  await input.tx
+    .update(organizationBillingStripeSeats)
+    .set({ nextAttemptAt: null, updatedAt: input.now })
+    .where(
+      eq(organizationBillingStripeSeats.organizationId, input.organizationId),
+    );
+}
+
+async function scrubUserRecordsAndSchedulePurge(input: {
   readonly defaultOrganizationId: string;
   readonly now: Date;
+  readonly purgingSharedOrganizationIds: readonly string[];
   readonly sourceIpAddress: string | null;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
@@ -226,7 +281,8 @@ async function scrubUserRecordsAndSchedulePersonalPurge(input: {
 
   // Keep signed user_device_states and user_devices.signingPublicKey intact so
   // historical shared-organization signature verification continues to work,
-  // while wiping private key envelopes and the sealed user keyring.
+  // while wiping private key envelopes and the sealed user keyring under the
+  // exclusive user device chain lock.
   await tx
     .update(userDeviceStates)
     .set({ keyEnvelopes: null, sealedUserKeyring: null })
@@ -240,38 +296,12 @@ async function scrubUserRecordsAndSchedulePersonalPurge(input: {
     targetUserId: userId,
   });
 
-  await tx
-    .update(organizationBilling)
-    .set({
-      checkoutAttemptExpiresAt: null,
-      checkoutAttemptId: null,
-      checkoutAttemptMode: null,
-      checkoutAttemptSeatQuantity: null,
-      checkoutAttemptStartedAt: null,
-      checkoutAttemptUserId: null,
-      disabledAt: now,
-      nativeRestoreClaimedAt: null,
-      nativeRestoreProvisioningRequestSha256: null,
-      nativeRestoreProvisioningResponse: null,
-      nativeRestoreUserId: null,
-      purgeAfter: now,
-      status: "disabled",
-      updatedAt: now,
-    })
-    .where(
-      and(
-        eq(organizationBilling.organizationId, defaultOrganizationId),
-        ne(organizationBilling.status, "purged"),
-        ne(organizationBilling.status, "deleting"),
-      ),
-    );
-
-  await tx
-    .update(organizationBillingStripeSeats)
-    .set({ nextAttemptAt: null, updatedAt: now })
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, defaultOrganizationId),
-    );
+  for (const organizationId of [
+    defaultOrganizationId,
+    ...input.purgingSharedOrganizationIds,
+  ]) {
+    await scheduleOrganizationImmediatePurge({ now, organizationId, tx });
+  }
 }
 
 async function lockAccountDeletionOrganizationHeads(
@@ -315,6 +345,30 @@ async function lockAccountDeletionOrganizationHeads(
   return locked;
 }
 
+async function lockUserDeletionDependencies(
+  tx: DatabaseTransaction,
+  input: {
+    readonly defaultOrganizationId: string;
+    readonly userId: string;
+  },
+): Promise<ReadonlySet<string>> {
+  const lockedHeadOrganizationIds = await lockAccountDeletionOrganizationHeads(
+    tx,
+    input,
+  );
+  // Serialize with concurrent device-chain commits before scrubbing envelopes.
+  await lockUserDeviceChain(tx, input.userId);
+  // Lock the personal org billing row to serialize with concurrent Stripe
+  // checkout reservations and webhook seat bindings before verifying snapshot.
+  await tx
+    .select({ organizationId: organizationBilling.organizationId })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, input.defaultOrganizationId))
+    .limit(1)
+    .for("update");
+  return lockedHeadOrganizationIds;
+}
+
 async function commitAccountDeletionInTransaction(
   tx: DatabaseTransaction,
   input: {
@@ -327,7 +381,9 @@ async function commitAccountDeletionInTransaction(
     readonly userId: string;
   },
 ): Promise<AccountDeletionCommitResult> {
-  const userQuery = tx
+  // Global lock order: users -> organization_read_model_heads ->
+  // lockUserDeviceChain -> organization_billing.
+  const [user] = await tx
     .select({
       defaultOrganizationId: users.defaultOrganizationId,
       deletedAt: users.deletedAt,
@@ -336,8 +392,8 @@ async function commitAccountDeletionInTransaction(
     })
     .from(users)
     .where(eq(users.id, input.userId))
-    .limit(1);
-  const [user] = await userQuery.for("update");
+    .limit(1)
+    .for("update");
   if (!user) {
     throw new Error("Authenticated user not found during account deletion");
   }
@@ -354,6 +410,7 @@ async function commitAccountDeletionInTransaction(
       deletedAt: user.deletedAt,
       disabledSharedOrganizationIds: [],
       personalOrganizationId: user.defaultOrganizationId,
+      purgingSharedOrganizationIds: [],
     };
   }
 
@@ -365,21 +422,10 @@ async function commitAccountDeletionInTransaction(
     );
   }
 
-  const lockedHeadOrganizationIds = await lockAccountDeletionOrganizationHeads(
-    tx,
-    {
-      defaultOrganizationId: user.defaultOrganizationId,
-      userId: input.userId,
-    },
-  );
-  // Lock the personal org billing row to serialize with concurrent Stripe
-  // checkout reservations and webhook seat bindings before verifying snapshot.
-  await tx
-    .select({ organizationId: organizationBilling.organizationId })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, user.defaultOrganizationId))
-    .limit(1)
-    .for("update");
+  const lockedHeadOrganizationIds = await lockUserDeletionDependencies(tx, {
+    defaultOrganizationId: user.defaultOrganizationId,
+    userId: input.userId,
+  });
   const preflight = await evaluateAccountDeletionPreflight(tx, {
     now: input.now,
     stripe: input.stripe,
@@ -398,20 +444,27 @@ async function commitAccountDeletionInTransaction(
     stripeCheckedBeforeCommit: input.stripeCheckedBeforeCommit,
   });
 
-  const disabledSharedOrganizationIds = await disableSharedOrganizations({
-    lockedHeadOrganizationIds,
-    now: input.now,
-    organizationIds: preflight.status.leavingSharedOrganizationIds,
-    tx,
-    userId: input.userId,
-  });
-  await scrubUserRecordsAndSchedulePersonalPurge({
+  // Tombstone `users.deletedAt` first so shared-org seat reconciliation sees
+  // the user as deleted and immediately promotes waiting members.
+  await scrubUserRecordsAndSchedulePurge({
     defaultOrganizationId: user.defaultOrganizationId,
     now: input.now,
+    purgingSharedOrganizationIds: preflight.purgingSharedOrganizationIds,
     sourceIpAddress: input.sourceIpAddress,
     tx,
     userId: input.userId,
   });
+  const disabledSharedOrganizationIds =
+    await disableSharedOrganizationsAndReconcileSeats({
+      lockedHeadOrganizationIds,
+      now: input.now,
+      organizationIds: preflight.status.leavingSharedOrganizationIds,
+      purgingSharedOrganizationIds: new Set(
+        preflight.purgingSharedOrganizationIds,
+      ),
+      tx,
+      userId: input.userId,
+    });
 
   return {
     alreadyDeleted: false,
@@ -419,14 +472,16 @@ async function commitAccountDeletionInTransaction(
     deletedAt: input.now,
     disabledSharedOrganizationIds,
     personalOrganizationId: user.defaultOrganizationId,
+    purgingSharedOrganizationIds: preflight.purgingSharedOrganizationIds,
   };
 }
 
 /**
  * Atomically tombstones `userId`, disables non-blocking shared organization
- * memberships and releases their seats, scrubs private user-scoped state while
- * preserving signing public keys, records the `auth.account.delete` audit row,
- * and marks the personal organization immediately eligible for purge.
+ * memberships and reconciles their seats, scrubs private user-scoped state
+ * while preserving signing public keys, records the `auth.account.delete`
+ * audit row, and marks the personal organization (and any sole-member unbilled
+ * shared organizations) immediately eligible for purge.
  */
 export function commitAccountDeletionWorkflow(
   db: ApiDatabase,

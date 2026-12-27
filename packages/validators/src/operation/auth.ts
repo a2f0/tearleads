@@ -207,9 +207,8 @@ export const getAccountDeletionStatusOperation = defineJsonOperation({
 export const deleteAccountOperation = defineJsonOperation({
   auth: "session",
   body: DeleteAccountRequestSchema,
-  ...operationFailures([400, 401, 403, 409, 429, 500, 502], {
+  ...operationFailures([400, 401, 409, 429, 500, 502], {
     401: DeleteAccountUnauthorizedResponseSchema,
-    403: DeleteAccountErrorResponseSchema,
     409: DeleteAccountErrorResponseSchema,
     429: DeleteAccountErrorResponseSchema,
     502: DeleteAccountErrorResponseSchema,

@@ -1,5 +1,8 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { AccountDeletedError } from "@tearleads/api-client";
+import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
+import type { EngineClient } from "../../engine";
+import { deleteAccount as deleteAccountViaEngine } from "../../engine-workflows/auth/engineAccountDeletion";
 import { rethrowKnownEngineLoginError } from "../../engine-workflows/auth/engineAuthSessionHelpers";
 import { EngineRemoteWorkflowError } from "../../engine-workflows/engineRemoteWorkflow";
 import { createEngineRuntimeShell } from "../runtime/engineRuntimeShell";
@@ -147,4 +150,83 @@ test("deleteAccount throws typed AccountDeletionRequestError with organizationId
   expect(typed.organizationIds).toEqual(["org-a"]);
   expect(tearleads.session.isAuthenticated).toBe(true);
   tearleads.dispose();
+});
+
+test("engine deleteAccount stops Rust engine sync on same identity, and does not log out a newly switched identity mid-request", async () => {
+  const deletedBody = {
+    deleted: true as const,
+    deletedAt: "2026-05-01T12:00:00.000Z",
+    disabledSharedOrganizationIds: [],
+    personalOrganizationId: "org-personal",
+    personalOrganizationPurged: true,
+    stripeSubscriptionCancelled: false,
+  };
+  const dispatched: unknown[] = [];
+  const client = {
+    dispatch: mock(async (command: unknown) => {
+      dispatched.push(command);
+      return { kind: "ok" };
+    }),
+  } as unknown as EngineClient;
+
+  // (a) Same identity stays active across request -> logs out session & engine.
+  globalThis.fetch = mock(async () =>
+    jsonResponse(deletedBody),
+  ) as unknown as typeof fetch;
+  const sameShell = createEngineRuntimeShell({
+    apiBaseUrl: "https://api.example.test",
+  });
+  sameShell.session.setContext({
+    authToken: "token-a",
+    isAuthenticated: true,
+    userId: "user-a",
+  });
+  await deleteAccountViaEngine(sameShell, undefined, { client });
+  expect(sameShell.session.isAuthenticated).toBe(false);
+  expect(dispatched).toEqual([{ method: "syncLogout", revokeSession: false }]);
+  sameShell.dispose();
+
+  // (b) Identity switches mid-request right before deleteAccount resolves ->
+  // new identity stays signed in and engine is NOT stopped.
+  dispatched.length = 0;
+  const switchedShell = createEngineRuntimeShell({
+    apiBaseUrl: "https://api.example.test",
+    blobStoreFactory: createMemoryBlobStore,
+  });
+  switchedShell.session.setContext({
+    authToken: "token-a",
+    isAuthenticated: true,
+    userId: "user-a",
+  });
+  const pending = Promise.withResolvers<typeof deletedBody>();
+  const switchedTearleads = {
+    identity: switchedShell.identity,
+    session: Object.assign(Object.create(switchedShell.session), {
+      deleteAccount: () => pending.promise,
+    }),
+  };
+
+  const deletionPromise = deleteAccountViaEngine(switchedTearleads, undefined, {
+    client,
+  });
+  // Switch to another identity and sign in while DELETE /auth/account is in flight.
+  await switchedShell.identity.setKeyPairs({
+    encapsulationKeyPair: null,
+    signingFingerprint: "b".repeat(64),
+    signingKeyPair: null,
+  });
+  switchedShell.session.setContext({
+    authToken: "token-b",
+    isAuthenticated: true,
+    userId: "user-b",
+  });
+
+  pending.resolve(deletedBody);
+  await deletionPromise;
+
+  expect(switchedShell.session.isAuthenticated).toBe(true);
+  expect(switchedShell.session.authToken).toBe("token-b");
+  expect(switchedShell.session.userId).toBe("user-b");
+  expect(dispatched).toEqual([]);
+  switchedShell.dispose();
 });

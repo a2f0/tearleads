@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizationBilling, users } from "@tearleads/api-shared/schema";
+import {
+  organizationBilling,
+  organizations,
+  userDeviceStates,
+  users,
+} from "@tearleads/api-shared/schema";
 import {
   authChallengeSigningBytes,
+  generateUserDeviceKeys,
   sign,
   toFingerprint,
 } from "@tearleads/crypto";
@@ -11,6 +17,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { createOrganizationRequestBody } from "../../../test/helpers/api/submitCreateOrganization";
 import {
   createSharedOrganizationForAccountDeletion,
   createStripeAccountDeletionRoute,
@@ -28,6 +35,7 @@ import {
   authenticatorCode,
   enableTwoFactorForTest,
 } from "../../../test/helpers/twoFactor";
+import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { isLiveUserSession, listUserSessions } from "../../middleware/session";
 import { deleteAccount } from "../../services/auth/accountDeletion";
 import { createChallenge } from "../../services/auth/createChallenge";
@@ -36,6 +44,12 @@ import {
   verifyChallenge,
 } from "../../services/auth/verifyChallenge";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import {
+  runCommitUserDeviceStateWorkflow,
+  UserDeviceStateRequestError,
+} from "../../workflows/auth/userDevices/commit";
+import { runCreateOrganizationWorkflow } from "../../workflows/organizations/createOrganization";
+import { OrganizationProvisioningError } from "../../workflows/organizations/provisionOrganizationError";
 
 test("refuses root operator deletion with 409 account_delete_root_forbidden", async () => {
   const rootUser = createTestUser();
@@ -348,4 +362,63 @@ test("surviving websocket liveness check and raced login both refuse a deleted a
   expect(caught).toBeInstanceOf(VerifyChallengeError);
   expect((caught as VerifyChallengeError).reason).toBe("account_deleted");
   expect(revoked).toEqual(["raced-delete-session"]);
+});
+
+test("refuses in-flight device-chain commit and organization provisioning for a deleted user", async () => {
+  const user = createTestUser();
+  await registerAndAuthenticateWithOrganization(user);
+
+  // Author valid device-chain and org-creation payloads BEFORE deletion to
+  // simulate requests that passed auth just before account deletion committed.
+  const secondaryDevice = generateUserDeviceKeys();
+  const authoredDevice = await authorDeviceChange(user, {
+    add: secondaryDevice,
+    signedAt: "2026-05-10T00:00:00.000Z",
+  });
+  const orgId = crypto.randomUUID();
+  const createOrgBody = await createOrganizationRequestBody(user, {
+    organizationId: orgId,
+  });
+
+  const deleteRes = await submitDeleteAccount(user.token, {});
+  expect(deleteRes.status).toBe(200);
+
+  let deviceErr: unknown;
+  try {
+    await runCommitUserDeviceStateWorkflow(
+      db,
+      user.userId,
+      authoredDevice.bundle,
+    );
+  } catch (error) {
+    deviceErr = error;
+  }
+  expect(deviceErr).toBeInstanceOf(UserDeviceStateRequestError);
+  expect((deviceErr as UserDeviceStateRequestError).status).toBe(403);
+  expect((deviceErr as UserDeviceStateRequestError).code).toBe(
+    "user_device_state_unauthorized",
+  );
+  const states = await db
+    .select()
+    .from(userDeviceStates)
+    .where(eq(userDeviceStates.userId, user.userId));
+  for (const state of states) {
+    expect(state.keyEnvelopes).toBeNull();
+    expect(state.sealedUserKeyring).toBeNull();
+  }
+
+  let orgErr: unknown;
+  try {
+    await runCreateOrganizationWorkflow(db, createOrgBody, "http://localhost");
+  } catch (error) {
+    orgErr = error;
+  }
+  expect(orgErr).toBeInstanceOf(OrganizationProvisioningError);
+  expect((orgErr as OrganizationProvisioningError).status).toBe(403);
+  expect(
+    await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.id, orgId)),
+  ).toHaveLength(0);
 });
