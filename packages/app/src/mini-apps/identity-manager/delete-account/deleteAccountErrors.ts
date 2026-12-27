@@ -1,31 +1,27 @@
 import type {
   AccountDeletionStatus,
   DeleteAccountResult,
-  EngineClient,
   PurchasesCapability,
   Tearleads,
 } from "@tearleads/client-sdk";
 import {
   AccountDeletionRequestError,
   getAccountDeletionStatus,
-  loadEngineBillingManagementUrl,
 } from "@tearleads/client-sdk/engine-workflows";
 import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
-import { capacitorNativePlatform } from "../../../host/isCapacitor";
 import { SignInDatabaseUnavailableError } from "../../../providers/crypto/CryptoSessionProvider";
+import { setAccountDeletionLocked } from "../../../providers/identity/accountDeletionLock";
+import type { LocalIdentitySummary } from "../../../providers/identity/localIdentityRegistry";
+import type { DestroyKeyOptions } from "../../../providers/identity/useDestroyKey";
 import { createMemoryStore } from "../../../utils/memoryStore";
-import { isSafeHttpsUrl } from "../../../utils/safeHttpsUrl";
 import {
   type DeleteAccountEvent,
   type DeleteAccountState,
   INITIAL_DELETE_ACCOUNT_STATE,
+  isDeleteAccountLocked,
   transitionDeleteAccount,
 } from "./deleteAccountMachine";
 
-const APPLE_SUBSCRIPTION_MANAGEMENT_URL =
-  "https://apps.apple.com/account/subscriptions";
-const GOOGLE_PLAY_SUBSCRIPTION_MANAGEMENT_URL =
-  "https://play.google.com/store/account/subscriptions";
 const PURCHASES_RESET_TIMEOUT_MS = 3_000;
 
 export interface DeleteAccountStore {
@@ -55,6 +51,7 @@ export function getOrCreateDeleteAccountStore(
       const next = transitionDeleteAccount(memory.snapshot, event);
       if (next !== memory.snapshot) {
         memory.set(next);
+        setAccountDeletionLocked(sdk, isDeleteAccountLocked(next));
       }
       return memory.snapshot;
     },
@@ -121,18 +118,16 @@ type RefusedClassification = Extract<
 
 function refusal(
   message: string,
-  options: {
-    readonly keepConfirmationOpen: boolean;
-    readonly refreshStatus: boolean;
-    readonly requireTwoFactor?: boolean;
-  },
+  keepConfirmationOpen: boolean,
+  refreshStatus: boolean,
+  requireTwoFactor?: true,
 ): RefusedClassification {
   return {
-    keepConfirmationOpen: options.keepConfirmationOpen,
+    keepConfirmationOpen,
     kind: "refused",
     message,
-    refreshStatus: options.refreshStatus,
-    ...(options.requireTwoFactor ? { requireTwoFactor: true } : {}),
+    refreshStatus,
+    ...(requireTwoFactor ? { requireTwoFactor } : {}),
   };
 }
 
@@ -140,36 +135,40 @@ const ACCOUNT_DELETE_REFUSALS: Readonly<Record<string, RefusedClassification>> =
   {
     [ACCOUNT_DELETE_ERROR_CODES.twoFactorRequired]: refusal(
       "Enter a two-factor authenticator code or recovery code to confirm deletion.",
-      {
-        keepConfirmationOpen: true,
-        refreshStatus: false,
-        requireTwoFactor: true,
-      },
+      true,
+      false,
+      true,
     ),
     [ACCOUNT_DELETE_ERROR_CODES.twoFactorInvalid]: refusal(
       "That two-factor code did not match or was already used. Try again.",
-      { keepConfirmationOpen: true, refreshStatus: false },
+      true,
+      false,
     ),
     [ACCOUNT_DELETE_ERROR_CODES.twoFactorLocked]: refusal(
       "Too many incorrect two-factor codes. Wait 15 minutes, then try again.",
-      { keepConfirmationOpen: true, refreshStatus: false },
+      true,
+      false,
     ),
     [ACCOUNT_DELETE_ERROR_CODES.nativeSubscriptionAcknowledgementRequired]:
       refusal(
         "Confirm that you understand your App Store or Google Play subscription must be cancelled separately before deleting your account.",
-        { keepConfirmationOpen: false, refreshStatus: true },
+        false,
+        true,
       ),
     [ACCOUNT_DELETE_ERROR_CODES.rootForbidden]: refusal(
       "Platform operators cannot self-delete while assigned to the operator administration group.",
-      { keepConfirmationOpen: false, refreshStatus: true },
+      false,
+      true,
     ),
     [ACCOUNT_DELETE_ERROR_CODES.soleAdminSharedOrganization]: refusal(
       "Transfer administration or remove other members from blocking organizations before deleting your account.",
-      { keepConfirmationOpen: false, refreshStatus: true },
+      false,
+      true,
     ),
     [ACCOUNT_DELETE_ERROR_CODES.stripeCancellationFailed]: refusal(
       "Could not cancel your active subscription with the billing provider. Your account was not deleted. Try again shortly.",
-      { keepConfirmationOpen: false, refreshStatus: false },
+      false,
+      false,
     ),
   };
 
@@ -202,19 +201,6 @@ export function classifyAccountDeletionError(
   };
 }
 
-export function resolveNativeSubscriptionManagementFallbackUrl():
-  | string
-  | null {
-  const platform = capacitorNativePlatform();
-  if (platform === "ios") {
-    return APPLE_SUBSCRIPTION_MANAGEMENT_URL;
-  }
-  if (platform === "android") {
-    return GOOGLE_PLAY_SUBSCRIPTION_MANAGEMENT_URL;
-  }
-  return null;
-}
-
 async function resetPurchasesBounded(
   purchases: PurchasesCapability,
 ): Promise<void> {
@@ -234,11 +220,16 @@ async function resetPurchasesBounded(
 }
 
 export interface LocalAccountWipeInput {
-  readonly canConfirmLastIdentity: () => boolean;
+  readonly canConfirmLastIdentity: (
+    remainingFromPersistence: readonly LocalIdentitySummary[] | null,
+  ) => boolean;
   readonly clearBackgroundSyncProfile: (() => Promise<void>) | undefined;
   readonly clearNativeCache: (() => Promise<void>) | undefined;
   readonly clearSessions: () => void;
-  readonly destroyKey: (signingFingerprint: string) => Promise<boolean>;
+  readonly destroyKey: (
+    signingFingerprint: string,
+    options?: DestroyKeyOptions,
+  ) => Promise<boolean>;
   readonly logError: (message: string, error: unknown) => void;
   readonly purchases: PurchasesCapability | null;
   readonly signingFingerprint: string;
@@ -255,7 +246,7 @@ export async function runLocalAccountWipe(
   const warnings: string[] = [];
   input.clearSessions();
 
-  if (input.canConfirmLastIdentity() && input.clearBackgroundSyncProfile) {
+  if (input.canConfirmLastIdentity(null) && input.clearBackgroundSyncProfile) {
     try {
       await input.clearBackgroundSyncProfile();
     } catch (error: unknown) {
@@ -266,7 +257,7 @@ export async function runLocalAccountWipe(
     }
   }
 
-  if (input.canConfirmLastIdentity() && input.purchases) {
+  if (input.canConfirmLastIdentity(null) && input.purchases) {
     try {
       await resetPurchasesBounded(input.purchases);
     } catch (error: unknown) {
@@ -277,17 +268,24 @@ export async function runLocalAccountWipe(
     }
   }
 
-  const destroyed = await input.destroyKey(input.signingFingerprint);
+  let remainingFromPersistence: readonly LocalIdentitySummary[] | null = null;
+  const destroyed = await input.destroyKey(input.signingFingerprint, {
+    onRemainingIdentities: (identities) => {
+      remainingFromPersistence = identities;
+    },
+  });
   if (!destroyed) {
     throw new Error(
       "Another identity operation is in progress. Retry local cleanup to finish removing keys and data from this device.",
     );
   }
 
-  // Decide whether this was the last identity from settled, unlocked live
-  // state AFTER destroyKey completes: clearNativeCache wipes all engines and
-  // keystores on Capacitor and Electrobun.
-  const wasLastIdentity = input.canConfirmLastIdentity();
+  // Decide whether this was the last identity from the authoritative post-remove
+  // registry returned by localPersistence.remove() (and settled unlocked state):
+  // clearNativeCache wipes all engines and keystores on Capacitor and Electrobun.
+  const wasLastIdentity = input.canConfirmLastIdentity(
+    remainingFromPersistence,
+  );
   if (wasLastIdentity && input.clearNativeCache) {
     try {
       await input.clearNativeCache();
@@ -305,32 +303,7 @@ export async function runLocalAccountWipe(
   return { warnings, wasLastIdentity };
 }
 
-export async function loadNativeManagementUrl(input: {
-  readonly defaultOrganizationId: string;
-  readonly engineClient: EngineClient | null;
-  readonly tearleads: Pick<Tearleads, "organizations">;
-}): Promise<string | null> {
-  try {
-    const result = input.engineClient
-      ? await loadEngineBillingManagementUrl(
-          input.engineClient,
-          input.defaultOrganizationId,
-        )
-      : await input.tearleads.organizations.loadBillingManagementUrl(
-          input.defaultOrganizationId,
-        );
-    const url = result?.managementUrl ?? null;
-    if (url && isSafeHttpsUrl(url)) {
-      return url;
-    }
-  } catch {
-    // Fall back to the platform store subscription management URL when available.
-  }
-  return resolveNativeSubscriptionManagementFallbackUrl();
-}
-
 export function handleConfirmDeleteError(input: {
-  readonly canManageSessions: boolean;
   readonly error: unknown;
   readonly loadStatus: (pendingActionError?: string | null) => Promise<void>;
   readonly logError: (message: string, error: unknown) => void;
@@ -347,15 +320,14 @@ export function handleConfirmDeleteError(input: {
     });
     return;
   }
-  input.store.dispatch({
+  const settled = input.store.dispatch({
     keepConfirmationOpen: failure.keepConfirmationOpen,
     message: failure.message,
     requestId: input.requestId,
     ...(failure.requireTwoFactor ? { requireTwoFactor: true } : {}),
-    signedOut: !input.canManageSessions,
     type: "delete-failed",
   });
-  if (failure.refreshStatus && input.canManageSessions) {
+  if (failure.refreshStatus && settled.status === "ready") {
     void input.loadStatus(failure.message);
   }
 }
@@ -424,6 +396,21 @@ async function settleStillAliveOutcome(input: {
   });
 }
 
+const STILL_ALIVE_MESSAGES: Readonly<
+  Record<string, { readonly reloading: string; readonly signedOut: string }>
+> = {
+  AccountSuspendedError: {
+    reloading:
+      "Your account was not deleted, but it is suspended. Contact support to restore access.",
+    signedOut:
+      "Your account was not deleted, but it is suspended. Contact support to restore access.",
+  },
+  TwoFactorLoginError: {
+    reloading: "Your account was not deleted. Review details and try again.",
+    signedOut: "Your account was not deleted. Log in to try again.",
+  },
+};
+
 export async function handleOutcomeCheckError(input: {
   readonly deletionStatus: AccountDeletionStatus;
   readonly error: unknown;
@@ -451,20 +438,10 @@ export async function handleOutcomeCheckError(input: {
     }
     return;
   }
-  const stillAliveMessages = errorHasName(input.error, "TwoFactorLoginError")
-    ? {
-        reloading:
-          "Your account was not deleted. Review details and try again.",
-        signedOut: "Your account was not deleted. Log in to try again.",
-      }
-    : errorHasName(input.error, "AccountSuspendedError")
-      ? {
-          reloading:
-            "Your account was not deleted, but it is suspended. Contact support to restore access.",
-          signedOut:
-            "Your account was not deleted, but it is suspended. Contact support to restore access.",
-        }
-      : null;
+  const stillAliveMessages =
+    input.error instanceof Error
+      ? STILL_ALIVE_MESSAGES[input.error.name]
+      : undefined;
   if (stillAliveMessages) {
     await settleStillAliveOutcome({
       logError: input.logError,

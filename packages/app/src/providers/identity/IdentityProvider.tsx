@@ -49,7 +49,7 @@ import {
   useImportLocalIdentity,
   useSwitchLocalIdentity,
 } from "./localIdentitySwitching";
-import { useDestroyKey } from "./useDestroyKey";
+import { type DestroyKeyOptions, useDestroyKey } from "./useDestroyKey";
 import {
   type CompleteDevicePairingOptions,
   useDevicePairingAndRecoveryActions,
@@ -65,7 +65,10 @@ export interface IdentityContextValue {
   ) => Promise<FinishDevicePairingOutcome>;
   createIdentity: () => Promise<boolean>;
   encapsulationKeyPair: EncapsulationKeyPair | null;
-  destroyKey: (signingFingerprint: string) => Promise<boolean>;
+  destroyKey: (
+    signingFingerprint: string,
+    options?: DestroyKeyOptions,
+  ) => Promise<boolean>;
   generateKey: (options?: GenerateKeyOptions) => Promise<boolean>;
   /**
    * Whether the user has explicitly destroyed the identity this session. The

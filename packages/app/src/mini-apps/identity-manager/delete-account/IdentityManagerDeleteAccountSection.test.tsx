@@ -1,8 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { TwoFactorLoginError } from "@tearleads/client-sdk";
+import { AccountDeletionRequestError } from "@tearleads/client-sdk/engine-workflows";
+import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import {
   BASE_ACCOUNT_DELETION_STATUS,
+  openAndSubmitAccountDeletion,
   renderDeleteAccountHarness,
   stubNativeManagementUrl,
 } from "../../../../test/helpers/deleteAccountTestHarness";
@@ -10,6 +13,7 @@ import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";
+import { SignInDatabaseUnavailableError } from "../../../providers/crypto/CryptoSessionProvider";
 import * as MiniAppBus from "../../shared/bus/bus";
 
 afterEach(async () => {
@@ -41,28 +45,27 @@ test("Delete Account shows root operator and blocking organization alerts with O
     },
     sendMiniAppMessage: () => {},
   });
-  const statusSpy = spyOn(
-    engineWorkflows,
-    "getAccountDeletionStatus",
-  ).mockResolvedValue({
-    ...BASE_ACCOUNT_DELETION_STATUS,
-    blockingSharedOrganizations: [
-      {
-        hasActiveBilling: true,
-        memberCount: 4,
-        organizationId: "org-shared-blocked-1234",
-      },
-      {
-        hasActiveBilling: false,
-        memberCount: 2,
-        organizationId: BASE_ACCOUNT_DELETION_STATUS.defaultOrganizationId,
-      },
-    ],
-    canDelete: false,
-    isRootOperator: true,
+  const { restore, view } = await renderDeleteAccountHarness({
+    workflows: {
+      getAccountDeletionStatus: async () => ({
+        ...BASE_ACCOUNT_DELETION_STATUS,
+        blockingSharedOrganizations: [
+          {
+            hasActiveBilling: true,
+            memberCount: 4,
+            organizationId: "org-shared-blocked-1234",
+          },
+          {
+            hasActiveBilling: false,
+            memberCount: 2,
+            organizationId: BASE_ACCOUNT_DELETION_STATUS.defaultOrganizationId,
+          },
+        ],
+        canDelete: false,
+        isRootOperator: true,
+      }),
+    },
   });
-
-  const { restore, view } = await renderDeleteAccountHarness();
   try {
     await waitFor(() => {
       expect(
@@ -81,7 +84,6 @@ test("Delete Account shows root operator and blocking organization alerts with O
     fireEvent.click(view.getByRole("button", { name: "Open Org Manager" }));
     expect(opened).toEqual([{ appId: "org-manager" }]);
   } finally {
-    statusSpy.mockRestore();
     busSpy.mockRestore();
     restore();
   }
@@ -89,23 +91,6 @@ test("Delete Account shows root operator and blocking organization alerts with O
 
 test("Delete Account gates native subscriptions behind acknowledgement and opens store management", async () => {
   let statusCalls = 0;
-  const statusSpy = spyOn(
-    engineWorkflows,
-    "getAccountDeletionStatus",
-  ).mockImplementation(async () => {
-    statusCalls += 1;
-    return {
-      ...BASE_ACCOUNT_DELETION_STATUS,
-      leavingSharedOrganizationIds: ["org-shared-1"],
-      personalBilling: {
-        canCancelDirectly: true,
-        currentPeriodEndsAt: "2027-02-01T00:00:00.000Z",
-        hasActiveNativeSubscription: true,
-        status: "active",
-        subscriptionSource: "native",
-      },
-    };
-  });
   const openedUrls: string[] = [];
   const openSubscriptionManagement: OpenSubscriptionManagementFn = async (
     url,
@@ -116,6 +101,22 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
 
   const { restore, tearleads, view } = await renderDeleteAccountHarness({
     openSubscriptionManagement,
+    workflows: {
+      getAccountDeletionStatus: async () => {
+        statusCalls += 1;
+        return {
+          ...BASE_ACCOUNT_DELETION_STATUS,
+          leavingSharedOrganizationIds: ["org-shared-1"],
+          personalBilling: {
+            canCancelDirectly: true,
+            currentPeriodEndsAt: "2027-02-01T00:00:00.000Z",
+            hasActiveNativeSubscription: true,
+            status: "active",
+            subscriptionSource: "native",
+          },
+        };
+      },
+    },
   });
   const restoreManagementUrl = stubNativeManagementUrl(tearleads);
 
@@ -154,7 +155,132 @@ test("Delete Account gates native subscriptions behind acknowledgement and opens
     expect(liveDeleteButton.disabled).toBe(false);
   } finally {
     restoreManagementUrl();
-    statusSpy.mockRestore();
+    restore();
+  }
+});
+
+async function reachOutcomeUnknown(
+  view: Awaited<ReturnType<typeof renderDeleteAccountHarness>>["view"],
+) {
+  await openAndSubmitAccountDeletion(view);
+  await waitFor(() => {
+    expect(view.getByText("Account deletion status unknown")).toBeTruthy();
+  });
+}
+
+test("Outcome check handles AccountSuspendedError and SignInDatabaseUnavailableError without wiping", async () => {
+  let checkCount = 0;
+  const { identityState, restore, view } = await renderDeleteAccountHarness({
+    workflows: {
+      deleteAccount: async () => {
+        throw new AccountDeletionRequestError("Dropped", null, null);
+      },
+      getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
+      loginViaEngine: async () => {
+        checkCount += 1;
+        if (checkCount === 1) {
+          throw new SignInDatabaseUnavailableError("db unavailable");
+        }
+        throw Object.assign(new Error("Account suspended"), {
+          name: "AccountSuspendedError",
+        });
+      },
+    },
+  });
+  try {
+    await reachOutcomeUnknown(view);
+
+    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+    await waitFor(() => {
+      expect(view.getByText(/local database could not start/u)).toBeTruthy();
+    });
+    expect(identityState.identityDestroyed).toBe(false);
+
+    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+    await waitFor(() => {
+      expect(
+        view.getByText(/Your account was not deleted, but it is suspended/u),
+      ).toBeTruthy();
+    });
+    expect(identityState.identityDestroyed).toBe(false);
+  } finally {
+    restore();
+  }
+});
+
+test("Signed-out outcome check with TwoFactorLoginError shows scoped sign-in notice and clears on identity switch", async () => {
+  const { restore, tearleads, view } = await renderDeleteAccountHarness({
+    workflows: {
+      deleteAccount: async (sdk) => {
+        sdk.session.setContext({ authToken: null, isAuthenticated: false });
+        throw new AccountDeletionRequestError("Dropped", null, null);
+      },
+      getAccountDeletionStatus: async () => BASE_ACCOUNT_DELETION_STATUS,
+      loginViaEngine: async () => {
+        throw new TwoFactorLoginError("two_factor_required");
+      },
+    },
+  });
+  try {
+    await reachOutcomeUnknown(view);
+
+    fireEvent.click(view.getByRole("button", { name: "Check account status" }));
+    await waitFor(() => {
+      expect(
+        view.getByText("Your account was not deleted. Log in to try again."),
+      ).toBeTruthy();
+    });
+    expect(view.queryByText(/Loading account deletion details/u)).toBeNull();
+
+    // Switching to another signed-out identity must not leak the prior notice.
+    await act(async () => {
+      await tearleads.identity.setKeyPairs({
+        encapsulationKeyPair: null,
+        signingFingerprint: "d".repeat(64),
+        signingKeyPair: generateSigningSeedAndKeyPair(),
+      });
+    });
+    await waitFor(() => {
+      expect(
+        view.queryByText("Your account was not deleted. Log in to try again."),
+      ).toBeNull();
+    });
+    expect(
+      view.getByText(/Log in with your identity or recovery key/u),
+    ).toBeTruthy();
+  } finally {
+    restore();
+  }
+});
+
+test("Leaving Delete Account and returning refetches fresh preflight status", async () => {
+  let statusCalls = 0;
+  const { restore, view } = await renderDeleteAccountHarness({
+    renderChrome: true,
+    workflows: {
+      getAccountDeletionStatus: async () => {
+        statusCalls += 1;
+        return statusCalls === 1
+          ? { ...BASE_ACCOUNT_DELETION_STATUS, canDelete: false }
+          : BASE_ACCOUNT_DELETION_STATUS;
+      },
+    },
+  });
+  try {
+    await waitFor(() => {
+      expect(statusCalls).toBe(1);
+    });
+    const nav = view.getByRole("navigation", { name: "Identity sections" });
+    fireEvent.click(within(nav).getByRole("button", { name: "General" }));
+    expect(view.getByRole("heading", { name: "Identity" })).toBeTruthy();
+
+    fireEvent.click(
+      within(nav).getByRole("button", { name: "Delete Account" }),
+    );
+    await waitFor(() => {
+      expect(statusCalls).toBeGreaterThanOrEqual(2);
+    });
+  } finally {
     restore();
   }
 });

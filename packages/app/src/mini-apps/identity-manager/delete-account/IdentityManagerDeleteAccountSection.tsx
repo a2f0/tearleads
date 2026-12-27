@@ -104,6 +104,7 @@ export function IdentityManagerDeleteAccountSection({
       return (
         <DeleteAccountSectionFrame>
           <DeleteAccountLocalCleanupFailedView
+            busy={model.identity.identityTransitionInFlight}
             message={state.message}
             onRetry={flow.retryLocalCleanup}
           />
@@ -113,9 +114,13 @@ export function IdentityManagerDeleteAccountSection({
       return (
         <DeleteAccountSectionFrame>
           <DeleteAccountOutcomeUnknownView
+            canSwitchBack={flow.canSwitchBackToTarget}
             checking={state.checkingRequestId !== null}
             message={state.message}
             onCheckStatus={() => void flow.checkOutcome()}
+            onSwitchBack={() => void flow.switchToTargetIdentity()}
+            switching={model.identity.identityTransitionInFlight}
+            targetMismatch={flow.outcomeTargetMismatch}
           />
         </DeleteAccountSectionFrame>
       );
@@ -130,10 +135,14 @@ export function IdentityManagerDeleteAccountSection({
       );
     case "signed-out":
       if (!model.canManageSessions) {
+        const noticeForCurrent =
+          state.notice?.signingFingerprint === model.identity.signingFingerprint
+            ? state.notice.message
+            : null;
         return (
           <IdentityManagerSignInGate
             message={
-              state.notice ??
+              noticeForCurrent ??
               "Log in with your identity or recovery key to review and permanently delete your account."
             }
             model={model}

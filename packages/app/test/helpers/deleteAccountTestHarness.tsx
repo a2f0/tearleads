@@ -4,20 +4,29 @@ import type {
   DeleteAccountResult,
   PurchasesCapability,
   Tearleads,
+  UserSession,
 } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
-import { WindowMenuProvider } from "@tearleads/windowing";
 import {
+  useWindowSidebar,
+  useWindowTitleBarActions,
+  WindowMenuProvider,
+  WindowSidebarProvider,
+} from "@tearleads/windowing";
+import {
+  act,
   fireEvent,
   type RenderResult,
   render,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type {
   AppHostConfig,
   BackgroundSyncController,
   OpenSubscriptionManagementFn,
 } from "../../src/host/AppHostConfig";
+import { DELETE_ACCOUNT_CONFIRMATION_PHRASE } from "../../src/mini-apps/identity-manager/delete-account/DeleteAccountConfirmationDialog";
 import { IdentityManager } from "../../src/mini-apps/identity-manager/IdentityManager";
 import { useIdentity } from "../../src/providers/identity/IdentityProvider";
 import {
@@ -56,13 +65,42 @@ function IdentityStateProbe({
   onUpdate,
 }: {
   readonly onUpdate: (snapshot: {
+    readonly generateKey: () => Promise<boolean>;
     readonly identityDestroyed: boolean;
     readonly signingFingerprint: string | null;
   }) => void;
 }) {
-  const { identityDestroyed, signingFingerprint } = useIdentity();
-  onUpdate({ identityDestroyed, signingFingerprint });
+  const { generateKey, identityDestroyed, signingFingerprint } = useIdentity();
+  onUpdate({ generateKey, identityDestroyed, signingFingerprint });
   return null;
+}
+
+function TestWindowChrome() {
+  const { sidebar } = useWindowSidebar();
+  const titleBarActions = useWindowTitleBarActions();
+  return (
+    <>
+      <div aria-label="Window actions" role="toolbar">
+        {titleBarActions.map((action) => (
+          <button
+            disabled={action.disabled}
+            key={action.id}
+            onClick={action.onClick}
+            type="button"
+          >
+            {action.label}
+          </button>
+        ))}
+      </div>
+      <nav aria-label="Identity sections">{sidebar}</nav>
+    </>
+  );
+}
+
+export interface DeleteAccountWorkflowMocks {
+  readonly deleteAccount?: typeof engineWorkflows.deleteAccount;
+  readonly getAccountDeletionStatus?: typeof engineWorkflows.getAccountDeletionStatus;
+  readonly loginViaEngine?: typeof engineWorkflows.loginViaEngine;
 }
 
 export interface DeleteAccountHarnessOptions {
@@ -72,6 +110,10 @@ export interface DeleteAccountHarnessOptions {
   readonly createPurchases?: () => PurchasesCapability;
   readonly localIdentityNamespace?: string;
   readonly openSubscriptionManagement?: OpenSubscriptionManagementFn;
+  readonly persistIdentity?: boolean;
+  readonly renderChrome?: boolean;
+  readonly sessions?: readonly UserSession[];
+  readonly workflows?: DeleteAccountWorkflowMocks;
 }
 
 export interface DeleteAccountHarnessResult {
@@ -102,6 +144,44 @@ export function stubNativeManagementUrl(
   };
 }
 
+export function confirmDeleteAccountDialog(
+  view: Pick<RenderResult, "getByRole">,
+): HTMLElement {
+  const dialog = view.getByRole("dialog");
+  fireEvent.change(
+    within(dialog).getByLabelText(
+      new RegExp(`Type ${DELETE_ACCOUNT_CONFIRMATION_PHRASE} to continue`, "u"),
+    ),
+    { target: { value: DELETE_ACCOUNT_CONFIRMATION_PHRASE } },
+  );
+  return dialog;
+}
+
+export async function openAndSubmitAccountDeletion(
+  view: Pick<RenderResult, "getByRole">,
+): Promise<void> {
+  let deleteButton: HTMLElement | null = null;
+  await waitFor(() => {
+    const section = view
+      .getByRole("heading", { name: "Delete Account" })
+      .closest("section");
+    expect(section).toBeTruthy();
+    if (!section) return;
+    deleteButton = within(section).getByRole("button", {
+      name: "Delete Account",
+    });
+    expect(deleteButton).toBeTruthy();
+  });
+  if (!deleteButton) {
+    throw new Error("Expected Delete Account action button.");
+  }
+  fireEvent.click(deleteButton);
+  const dialog = confirmDeleteAccountDialog(view);
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Delete Account Permanently" }),
+  );
+}
+
 export async function renderDeleteAccountHarness(
   options: DeleteAccountHarnessOptions = {},
 ): Promise<DeleteAccountHarnessResult> {
@@ -128,10 +208,20 @@ export async function renderDeleteAccountHarness(
     });
 
   const tearleadsRef: { current: Tearleads | null } = { current: null };
+  const generateKeyRef: { current: (() => Promise<boolean>) | null } = {
+    current: null,
+  };
   const identityState = {
     identityDestroyed: false,
     signingFingerprint: null as string | null,
   };
+
+  const inner = (
+    <WindowMenuProvider>
+      {options.renderChrome && <TestWindowChrome />}
+      <IdentityManager />
+    </WindowMenuProvider>
+  );
 
   const view = render(
     <IdentityManagerTestRuntime
@@ -142,13 +232,16 @@ export async function renderDeleteAccountHarness(
     >
       <IdentityStateProbe
         onUpdate={(next) => {
+          generateKeyRef.current = next.generateKey;
           identityState.identityDestroyed = next.identityDestroyed;
           identityState.signingFingerprint = next.signingFingerprint;
         }}
       />
-      <WindowMenuProvider>
-        <IdentityManager />
-      </WindowMenuProvider>
+      {options.renderChrome ? (
+        <WindowSidebarProvider>{inner}</WindowSidebarProvider>
+      ) : (
+        inner
+      )}
     </IdentityManagerTestRuntime>,
   );
 
@@ -164,21 +257,65 @@ export async function renderDeleteAccountHarness(
   const listSessionsSpy = spyOn(
     engineWorkflows,
     "listEngineSessions",
-  ).mockResolvedValue([]);
+  ).mockResolvedValue([...(options.sessions ?? [])]);
   const wsTicketSpy = spyOn(
     tearleads,
     "requestWebSocketTicket",
   ).mockResolvedValue(null);
-
-  if (options.authenticated !== false) {
-    await seedAuthenticatedIdentity(tearleads);
+  const workflowSpies: Array<{ mockRestore(): void }> = [];
+  if (options.workflows?.getAccountDeletionStatus) {
+    workflowSpies.push(
+      spyOn(engineWorkflows, "getAccountDeletionStatus").mockImplementation(
+        options.workflows.getAccountDeletionStatus,
+      ),
+    );
+  }
+  if (options.workflows?.deleteAccount) {
+    workflowSpies.push(
+      spyOn(engineWorkflows, "deleteAccount").mockImplementation(
+        options.workflows.deleteAccount,
+      ),
+    );
+  }
+  if (options.workflows?.loginViaEngine) {
+    workflowSpies.push(
+      spyOn(engineWorkflows, "loginViaEngine").mockImplementation(
+        options.workflows.loginViaEngine,
+      ),
+    );
   }
 
-  fireEvent.click(view.getByRole("button", { name: "Delete Account" }));
+  if (options.authenticated !== false) {
+    if (options.persistIdentity) {
+      await act(async () => {
+        const created = await generateKeyRef.current?.();
+        expect(created).toBe(true);
+        tearleads.session.setContext({
+          authToken: "test-auth-token",
+          containerId: "container-1",
+          isAuthenticated: true,
+          organizationId: "org-personal-1",
+          userId: "user-1",
+        });
+      });
+    } else {
+      await seedAuthenticatedIdentity(tearleads);
+    }
+  }
+
+  const deleteNavButton = options.renderChrome
+    ? within(
+        view.getByRole("navigation", { name: "Identity sections" }),
+      ).getByRole("button", { name: "Delete Account" })
+    : view.getByRole("button", { name: "Delete Account" });
+  fireEvent.click(deleteNavButton);
 
   return {
     identityState,
     restore: () => {
+      for (const spy of workflowSpies) {
+        spy.mockRestore();
+      }
       listSessionsSpy.mockRestore();
       wsTicketSpy.mockRestore();
       Reflect.set(globalThis, "WebSocket", originalWebSocket);

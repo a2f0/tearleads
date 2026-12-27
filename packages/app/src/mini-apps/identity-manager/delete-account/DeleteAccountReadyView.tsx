@@ -1,4 +1,8 @@
-import type { AccountDeletionStatus } from "@tearleads/client-sdk/engine-workflows";
+import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
+import {
+  type AccountDeletionStatus,
+  loadEngineBillingManagementUrl,
+} from "@tearleads/client-sdk/engine-workflows";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   MiniAppButton,
@@ -7,6 +11,7 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
+import { capacitorNativePlatform } from "../../../host/isCapacitor";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
@@ -14,11 +19,41 @@ import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { isSafeHttpsUrl } from "../../../utils/safeHttpsUrl";
 import { useOptionalMiniAppBusActions } from "../../shared/bus/bus";
 import { compactIdentifier } from "../sessions/IdentityManagerSessionDisplay";
-import {
-  loadNativeManagementUrl,
-  resolveNativeSubscriptionManagementFallbackUrl,
-} from "./deleteAccountErrors";
 import { canProceedWithAccountDeletion } from "./deleteAccountMachine";
+
+const APPLE_SUBSCRIPTION_MANAGEMENT_URL =
+  "https://apps.apple.com/account/subscriptions";
+const GOOGLE_PLAY_SUBSCRIPTION_MANAGEMENT_URL =
+  "https://play.google.com/store/account/subscriptions";
+
+function resolveNativeSubscriptionManagementFallbackUrl(): string | null {
+  const platform = capacitorNativePlatform();
+  if (platform === "ios") return APPLE_SUBSCRIPTION_MANAGEMENT_URL;
+  if (platform === "android") return GOOGLE_PLAY_SUBSCRIPTION_MANAGEMENT_URL;
+  return null;
+}
+
+async function loadNativeManagementUrl(input: {
+  readonly defaultOrganizationId: string;
+  readonly engineClient: EngineClient | null;
+  readonly tearleads: Pick<Tearleads, "organizations">;
+}): Promise<string | null> {
+  try {
+    const result = input.engineClient
+      ? await loadEngineBillingManagementUrl(
+          input.engineClient,
+          input.defaultOrganizationId,
+        )
+      : await input.tearleads.organizations.loadBillingManagementUrl(
+          input.defaultOrganizationId,
+        );
+    const url = result?.managementUrl ?? null;
+    if (url && isSafeHttpsUrl(url)) return url;
+  } catch {
+    // Fall back to the platform store subscription management URL when available.
+  }
+  return resolveNativeSubscriptionManagementFallbackUrl();
+}
 
 function useNativeSubscriptionManagement(input: {
   readonly deletionStatus: AccountDeletionStatus;

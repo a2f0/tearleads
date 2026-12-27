@@ -3,11 +3,12 @@ import {
   deleteAccount,
   getAccountDeletionStatus,
 } from "@tearleads/client-sdk/engine-workflows";
-import { type MutableRefObject, useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
+import type { LocalIdentitySummary } from "../../../providers/identity/localIdentityRegistry";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useOptionalPurchases } from "../../../providers/purchases/PurchasesProvider";
@@ -56,14 +57,17 @@ function useLocalWipeExecutor(input: {
       readonly signingFingerprint: string;
     }) => {
       const bgController = hostConfig?.backgroundSyncController;
-      const canConfirmLastIdentity = () => {
+      const canConfirmLastIdentity = (
+        remainingFromPersistence: readonly LocalIdentitySummary[] | null,
+      ) => {
         const reg = liveRegistryRef.current;
         if (!reg.restoreSettled || reg.keyringLocked) return false;
         const activeFp = tearleads.identity.signingFingerprint;
         if (activeFp !== null && activeFp !== wipe.signingFingerprint) {
           return false;
         }
-        return !reg.identities.some(
+        const identities = remainingFromPersistence ?? reg.identities;
+        return !identities.some(
           (item) => item.signingFingerprint !== wipe.signingFingerprint,
         );
       };
@@ -164,11 +168,15 @@ function useDeleteAccountLoader(input: {
   useEffect(() => {
     const fingerprint = identity.signingFingerprint;
     if (!canManageSessions || !fingerprint) {
-      store.dispatch({ type: "signed-out" });
+      store.dispatch({ signingFingerprint: fingerprint, type: "signed-out" });
       return;
     }
     store.dispatch({ type: "signed-in" });
-    if (isActiveView && shouldLoadDeleteAccountStatus(state, fingerprint)) {
+    if (!isActiveView) {
+      store.dispatch({ type: "view-hidden" });
+      return;
+    }
+    if (shouldLoadDeleteAccountStatus(state, fingerprint)) {
       void loadStatus();
     }
   }, [
@@ -184,19 +192,12 @@ function useDeleteAccountLoader(input: {
 }
 
 function useConfirmDeleteAccount(input: {
-  readonly canManageSessionsRef: MutableRefObject<boolean>;
   readonly engineClient: EngineClient | null;
   readonly executeLocalWipe: ReturnType<typeof useLocalWipeExecutor>;
   readonly loadStatus: (pendingActionError?: string | null) => Promise<void>;
   readonly store: DeleteAccountStore;
 }) {
-  const {
-    canManageSessionsRef,
-    engineClient,
-    executeLocalWipe,
-    loadStatus,
-    store,
-  } = input;
+  const { engineClient, executeLocalWipe, loadStatus, store } = input;
   const tearleads = useTearleads();
   const identity = useIdentity();
   const { logError } = useLog();
@@ -229,7 +230,6 @@ function useConfirmDeleteAccount(input: {
         }
       } catch (error: unknown) {
         handleConfirmDeleteError({
-          canManageSessions: canManageSessionsRef.current,
           error,
           loadStatus,
           logError,
@@ -239,7 +239,6 @@ function useConfirmDeleteAccount(input: {
       }
     },
     [
-      canManageSessionsRef,
       engineClient,
       executeLocalWipe,
       identity.signingFingerprint,
@@ -287,10 +286,12 @@ function useUnknownOutcomeChecker(input: {
 }) {
   const { executeLocalWipe, store } = input;
   const { login } = useCryptoSession();
+  const identity = useIdentity();
   const tearleads = useTearleads();
   const { logError } = useLog();
 
   return useCallback(async () => {
+    if (identity.identityTransitionInFlight) return;
     const started = beginOutcomeCheck(store);
     if (!started) return;
     const { current, requestId } = started;
@@ -349,7 +350,14 @@ function useUnknownOutcomeChecker(input: {
         tearleads,
       });
     }
-  }, [executeLocalWipe, logError, login, store, tearleads]);
+  }, [
+    executeLocalWipe,
+    identity.identityTransitionInFlight,
+    logError,
+    login,
+    store,
+    tearleads,
+  ]);
 }
 
 function useRetryLocalCleanup(input: {
@@ -392,11 +400,10 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
     onStartFresh = defaultStartFresh,
   } = options;
   const tearleads = useTearleads();
+  const identity = useIdentity();
   const engineClient = useIdentityEngineClient();
   const store = getOrCreateDeleteAccountStore(tearleads);
   const state = useTearleadsStoreSnapshot(store);
-  const canManageSessionsRef = useRef(canManageSessions);
-  canManageSessionsRef.current = canManageSessions;
 
   const loadStatus = useDeleteAccountLoader({
     canManageSessions,
@@ -406,7 +413,6 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
   });
   const executeLocalWipe = useLocalWipeExecutor({ clearSessions, store });
   const confirmDelete = useConfirmDeleteAccount({
-    canManageSessionsRef,
     engineClient,
     executeLocalWipe,
     loadStatus,
@@ -414,6 +420,11 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
   });
   const checkOutcome = useUnknownOutcomeChecker({ executeLocalWipe, store });
   const retryLocalCleanup = useRetryLocalCleanup({ executeLocalWipe, store });
+  const switchToTargetIdentity = useCallback(async () => {
+    const current = store.snapshot;
+    if (current.status !== "outcome-unknown") return;
+    await identity.switchIdentity(current.signingFingerprint);
+  }, [identity, store]);
 
   const resetAndNavigate = useCallback(
     (navigate: () => void) => {
@@ -423,7 +434,17 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
     [store],
   );
 
+  const outcomeTargetMismatch =
+    state.status === "outcome-unknown" &&
+    identity.signingFingerprint !== state.signingFingerprint;
+  const canSwitchBackToTarget =
+    outcomeTargetMismatch &&
+    identity.localIdentities.some(
+      (item) => item.signingFingerprint === state.signingFingerprint,
+    );
+
   return {
+    canSwitchBackToTarget,
     checkOutcome,
     closeConfirmation: useCallback(
       () => store.dispatch({ type: "close-confirmation" }),
@@ -439,6 +460,7 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
       () => store.dispatch({ type: "open-confirmation" }),
       [store],
     ),
+    outcomeTargetMismatch,
     refreshStatus: useCallback(() => loadStatus(), [loadStatus]),
     retryLocalCleanup,
     setNativeAcknowledgement: useCallback(
@@ -451,6 +473,7 @@ export function useDeleteAccountFlow(options: UseDeleteAccountFlowOptions) {
       [onStartFresh, resetAndNavigate],
     ),
     state,
+    switchToTargetIdentity,
   };
 }
 

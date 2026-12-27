@@ -13,6 +13,7 @@ function DeleteAccountRecoveryNotice({
   description,
   message,
   onAction,
+  secondaryAction,
   title,
 }: {
   readonly actionLabel: string;
@@ -21,6 +22,9 @@ function DeleteAccountRecoveryNotice({
   readonly description: string;
   readonly message: string;
   readonly onAction: () => void;
+  readonly secondaryAction?:
+    | { readonly label: string; readonly onClick: () => void }
+    | undefined;
   readonly title: string;
 }) {
   return (
@@ -43,44 +47,76 @@ function DeleteAccountRecoveryNotice({
         >
           {actionLabel}
         </MiniAppButton>
+        {secondaryAction && (
+          <MiniAppButton
+            disabled={busy}
+            onClick={secondaryAction.onClick}
+            type="button"
+          >
+            {secondaryAction.label}
+          </MiniAppButton>
+        )}
       </MiniAppToolbar>
     </div>
   );
 }
 
 export function DeleteAccountOutcomeUnknownView({
+  canSwitchBack,
   checking,
   message,
   onCheckStatus,
+  onSwitchBack,
+  switching = false,
+  targetMismatch,
 }: {
+  readonly canSwitchBack: boolean;
   readonly checking: boolean;
   readonly message: string;
   readonly onCheckStatus: () => void;
+  readonly onSwitchBack: () => void;
+  readonly switching?: boolean;
+  readonly targetMismatch: boolean;
 }) {
+  const effectiveMessage =
+    targetMismatch && !canSwitchBack
+      ? `${message} Reload the app to resume if the account is no longer on this device.`
+      : message;
+  const actionLabel = checking
+    ? "Checking account status..."
+    : switching
+      ? "Switching account..."
+      : "Check account status";
   return (
     <DeleteAccountRecoveryNotice
-      actionLabel={
-        checking ? "Checking account status..." : "Check account status"
-      }
-      busy={checking}
+      actionLabel={actionLabel}
+      busy={checking || switching}
       description="The server may have already permanently deleted your account before the connection ended."
-      message={message}
+      message={effectiveMessage}
       onAction={onCheckStatus}
+      secondaryAction={
+        canSwitchBack
+          ? { label: "Switch back to account", onClick: onSwitchBack }
+          : undefined
+      }
       title="Account deletion status unknown"
     />
   );
 }
 
 export function DeleteAccountLocalCleanupFailedView({
+  busy = false,
   message,
   onRetry,
 }: {
+  readonly busy?: boolean;
   readonly message: string;
   readonly onRetry: () => void;
 }) {
   return (
     <DeleteAccountRecoveryNotice
       actionLabel="Retry local cleanup"
+      busy={busy}
       danger
       description="Your Tearleads account has already been permanently deleted on the server. Local keys or data on this device could not be completely removed yet."
       message={message}
