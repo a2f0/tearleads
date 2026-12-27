@@ -4,7 +4,10 @@ import {
   registerJsonSchemaRuntimeRefinements,
   registerJsonSchemaView,
 } from "../jsonSchema";
-import { BlobBytesConflictErrorResponseSchema } from "../response";
+import {
+  BlobBytesConflictErrorResponseSchema,
+  ReportMissingBlobBytesResponseSchema,
+} from "../response";
 import { nonEmptyStringSchema, uuidStringSchema } from "../schema";
 import { defineHttpOperation, operationFailures } from "./definition";
 
@@ -117,4 +120,17 @@ export const getBlobBytesOperation = defineHttpOperation({
     "Streams a committed blob's encrypted bytes, with its byte length and SHA-256 digest in response headers so the client can verify them. Requires read access through at least one active attachment binding's document; returns `409 blob_bytes_missing` when the committed blob row exists but its object bytes are missing from storage.",
   params: BlobBytesPathParamsSchema,
   path: "/blobs/{blobId}/bytes",
+});
+
+export const reportMissingBlobBytesOperation = defineHttpOperation({
+  auth: "session",
+  description:
+    "Reports that a committed blob's object-store bytes appear missing (for example after a signed-URL `404`). The server checks read access through an active binding, verifies object-store absence before marking the blob row, and wakes authorized holders to upload and bind a replacement.",
+  id: "blobs.bytes.reportMissing",
+  method: "POST",
+  ...operationFailures([400, 401, 403, 404, 500]),
+  params: BlobBytesPathParamsSchema,
+  path: "/blobs/{blobId}/report-missing",
+  responses: { 200: ReportMissingBlobBytesResponseSchema },
+  summary: "Report missing committed blob bytes",
 });

@@ -174,6 +174,7 @@ const removedDocumentRow = discoveryRow.transform(({ id, ...row }) => ({
 const currentDocumentRow = discoveryRow
   .extend({
     createdAt: z.string().transform((value) => new Date(value)),
+    hasMissingBlobBytes: z.boolean(),
     manifestHash: z.string(),
     manifestEpoch: z.number().int(),
     updateCount: z.number().int().nonnegative(),
@@ -272,6 +273,9 @@ async function buildListContainerDocumentsResponse(input: {
         currentAccessEpoch: documentRow.manifestEpoch,
         currentAccessStateHash: documentRow.manifestHash,
         effectiveAccessLevel: effectiveDocumentAccessLevel(accessPaths),
+        ...(documentRow.hasMissingBlobBytes
+          ? { hasMissingBlobBytes: true }
+          : {}),
         id: documentRow.documentId,
         linkedContainerIds,
         referencedPrincipals:
@@ -418,6 +422,7 @@ export async function listContainerDocumentHeads(
     heads: page.documentRows.map((documentRow) => ({
       currentAccessEpoch: documentRow.manifestEpoch,
       currentAccessStateHash: documentRow.manifestHash,
+      ...(documentRow.hasMissingBlobBytes ? { hasMissingBlobBytes: true } : {}),
       id: documentRow.documentId,
       updateCount: documentRow.updateCount,
     })),

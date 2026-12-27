@@ -133,9 +133,10 @@ const blobAttachmentSummaryShape = {
   writeHeader: plainObjectSchema,
 };
 
-export const BlobAttachmentSummarySchema = loosePlainObject(
-  blobAttachmentSummaryShape,
-);
+export const BlobAttachmentSummarySchema = loosePlainObject({
+  ...blobAttachmentSummaryShape,
+  bytesMissing: z.boolean().optional(),
+});
 
 export type BlobAttachmentSummary = z.infer<typeof BlobAttachmentSummarySchema>;
 
@@ -162,6 +163,15 @@ export const ListRecoverableDocumentAttachmentsResponseSchema = arraySchema(
 
 export type ListRecoverableDocumentAttachmentsResponse = z.infer<
   typeof ListRecoverableDocumentAttachmentsResponseSchema
+>;
+
+export const ReportMissingBlobBytesResponseSchema = loosePlainObject({
+  blobId: nonEmptyStringSchema,
+  bytesMissing: z.boolean(),
+});
+
+export type ReportMissingBlobBytesResponse = z.infer<
+  typeof ReportMissingBlobBytesResponseSchema
 >;
 
 /**

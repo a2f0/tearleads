@@ -42,6 +42,10 @@ pub(super) fn parse_attachment_summary(
         content_key_bundle: ckb,
         content_key_epoch: u32::try_from(ep_u64)
             .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?,
+        bytes_missing: obj
+            .get("bytesMissing")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 

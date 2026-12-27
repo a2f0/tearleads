@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { documents } from "@tearleads/api-shared/schema";
+import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
+import { blobs, containers, documents } from "@tearleads/api-shared/schema";
 import { readKeyingCanonicalJson } from "@tearleads/crypto";
 import { mergeVersionVectors } from "@tearleads/loro";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   type DocumentVersionFixture,
   documentWithRoot,
@@ -28,6 +28,7 @@ import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
+import { runMarkBlobBytesMissingWorkflow } from "../../workflows/blobs/missingBlobBytes";
 import { BlobMutationError } from "./blobMutations";
 
 const isPostgres = getDefaultApiDatabaseKind() === "postgres";
@@ -223,6 +224,83 @@ test.skipIf(!isPostgres)(
       statuses[0] === 200,
     );
     expect(stored.blobIds.includes(carried.blobId)).toBe(statuses[0] === 200);
+  },
+  30_000,
+);
+
+// `runMarkBlobBytesMissingWorkflow` commits the single-row `blobs` mark before
+// opening the document/container touch transaction so a concurrent bind/detach
+// carrying `containerRekeys` (which locks `containers` before `blobs`) cannot
+// deadlock with it.
+test.skipIf(!isPostgres)(
+  "marking missing blob bytes does not deadlock against container-then-blob lock order",
+  async () => {
+    const fixture = await documentWithRoot();
+    const blobId = crypto.randomUUID();
+    const { request } = await buildBind({
+      blobId,
+      document: fixture.document,
+      owner: fixture.owner,
+      root: fixture.root,
+      slotId: "missing-race",
+      stagedBlob: await stageBlob(fixture.owner, blobId),
+    });
+    await bindForTest({ blobId, owner: fixture.owner, request });
+
+    const rootContainerId = fixture.root.kekState.containerId;
+    let containerLocked!: () => void;
+    const containerReady = new Promise<void>((resolve) => {
+      containerLocked = resolve;
+    });
+    let blockerPid!: number;
+    let markWaiting!: () => void;
+    const proceedToBlobLock = new Promise<void>((resolve) => {
+      markWaiting = resolve;
+    });
+
+    // Holds `containers` FOR UPDATE first, waits until the missing-blob
+    // workflow blocks on `containers`, then locks `blobs` FOR UPDATE —
+    // reproducing the exact `containers -> blobs` order of a bind/detach
+    // carrying `containerRekeys`.
+    const containerThenBlob = db.transaction(async (tx) => {
+      const [pidRow] = await tx
+        .select({ id: containers.id })
+        .from(containers)
+        .where(eq(containers.id, rootContainerId))
+        .for("update");
+      expect(pidRow?.id).toBe(rootContainerId);
+      const pidResult = await tx.execute(sql`select pg_backend_pid() as pid`);
+      blockerPid = Number(Reflect.get(pidResult.rows[0] ?? {}, "pid"));
+      containerLocked();
+      await proceedToBlobLock;
+      const [blobRow] = await tx
+        .select({ id: blobs.id })
+        .from(blobs)
+        .where(eq(blobs.id, blobId))
+        .for("update");
+      expect(blobRow?.id).toBe(blobId);
+    });
+
+    await containerReady;
+    const markPromise = runMarkBlobBytesMissingWorkflow(db, blobId);
+    await waitForPostgresLockWait({
+      blockerPid,
+      minimumWaiters: 1,
+      queryFragment: "containers",
+    });
+    markWaiting();
+
+    const [, notifications] = await Promise.all([
+      containerThenBlob,
+      markPromise,
+    ]);
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]?.documentId).toBe(fixture.document.id);
+    const [markedRow] = await db
+      .select({ bytesMissingAt: blobs.bytesMissingAt })
+      .from(blobs)
+      .where(eq(blobs.id, blobId));
+    expect(markedRow?.bytesMissingAt).toBeInstanceOf(Date);
   },
   30_000,
 );

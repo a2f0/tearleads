@@ -283,6 +283,8 @@ pub enum WsServerMessage {
         document_id: String,
         /// Optional update UUID hints.
         update_ids: Vec<String>,
+        /// True when a bound blob's bytes were verified missing and holders should repair.
+        attachment_repair: bool,
     },
     /// Lossy hint that a document was linked, unlinked, or purged.
     DocumentMutationCreated {
@@ -380,6 +382,10 @@ pub fn parse_ws_server_message(text: &str) -> Result<WsServerMessage, SyncError>
             container_ids: req_str_vec(obj, "containerIds")?,
             document_id: req_str(obj, "documentId")?.to_owned(),
             update_ids: opt_str_vec(obj, "updateIds")?,
+            attachment_repair: obj
+                .get("attachmentRepair")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }),
         "document_mutation_created" => {
             let kind = match req_str(obj, "eventType")? {

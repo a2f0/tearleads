@@ -7,6 +7,7 @@ import {
 import { BlobKekTargetError } from "../../../access/read/blobKekTargets";
 import { BlobContentKeyBundleError } from "../../../access/write/blobContentKeyStore";
 import { keyingVerificationHttpStatus } from "../../../keyingProjectionRecords";
+import { isSerializationFailure } from "../../../utils/databaseErrors";
 import { ContainerMutationError } from "../../containers/mutations";
 import { DocumentMutationError } from "../../documents/mutations";
 import { PrincipalPolicyProjectionError } from "../../principals/principalPolicyProjection";
@@ -74,6 +75,13 @@ export function toMutationError(error: unknown): BlobMutationError | null {
     return new BlobMutationError(
       error.message,
       keyingVerificationHttpStatus(error),
+    );
+  }
+
+  if (isSerializationFailure(error)) {
+    return new BlobMutationError(
+      "Blob mutation transaction conflicted; retry",
+      503,
     );
   }
 

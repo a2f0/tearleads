@@ -60,7 +60,7 @@ pub(crate) fn push_refusal_effect(err: &SyncError, effects: &mut Vec<HostEffect>
     }
 }
 
-enum LiveSyncOp {
+pub(crate) enum LiveSyncOp {
     Document(DocumentSyncOpState),
     Attachment(AttachmentSyncOpState),
 }
@@ -181,6 +181,7 @@ impl WasmSyncRuntime {
     ) -> LaneStartOutcome {
         let now_ms = host.now_ms();
         let max_unranged = u64::try_from(MAX_SYNC_HTTP_BLOB_BODY_BYTES).unwrap_or(u64::MAX);
+        let check_repair = self.engine.take_attachment_repair_check(document_id);
         let op = LiveSyncOp::Attachment(AttachmentSyncOpState {
             request_id: 0,
             admitted_key: admitted.key.clone(),
@@ -188,6 +189,7 @@ impl WasmSyncRuntime {
             local_id: local_id.to_owned(),
             document_id: document_id.to_owned(),
             machine: AttachmentSyncStepMachine::new(local_id, document_id)
+                .with_check_repair(check_repair)
                 .with_max_download_bytes(MAX_HYDRATE_BLOB_BYTES)
                 .with_max_unranged_download_bytes(max_unranged),
             cancelled: false,
@@ -279,6 +281,7 @@ impl WasmSyncRuntime {
                         self.finish_completed_document_sync(host, doc_op, effects);
                     }
                     LiveSyncOp::Attachment(ref mut att_op) => {
+                        self.rearm_attachment_repair_if_needed(att_op);
                         self.note_held_writes(HeldWrites::of_attachments(att_op));
                         let _ = self.record_live_attachment_downloads(host, att_op);
                     }
@@ -286,38 +289,7 @@ impl WasmSyncRuntime {
                 LaneStartOutcome::Settled
             }
             Err(err) => {
-                match op {
-                    LiveSyncOp::Document(ref mut doc_op) => {
-                        self.unsettled_deletion_orgs
-                            .extend(doc_op.machine.take_unsettled_deletion_orgs());
-                        if doc_op.machine.pulled_updates() {
-                            effects.push(live_sync_invalidation_effect());
-                            let app_kind = doc_op.machine.app_kind().to_owned();
-                            if app_kind != CONTAINER_METADATA_APP_KIND {
-                                let mut s = HostStoragePort::new(host);
-                                self.enqueue_unhydrated_attachments_for_doc(
-                                    &mut s,
-                                    &app_kind,
-                                    &doc_op.local_id,
-                                    &doc_op.document_id,
-                                );
-                            }
-                        } else if doc_op.machine.app_kind() == CONTAINER_METADATA_APP_KIND {
-                            // The signed head that comes before a folder's name can have moved it.
-                            effects.push(live_sync_invalidation_effect());
-                        }
-                        if doc_op.machine.checked_doubtful_deletion() {
-                            effects.push(HostEffect::InvalidateSlices {
-                                slice_keys: vec!["system-monitor".to_owned()],
-                            });
-                        }
-                    }
-                    LiveSyncOp::Attachment(ref mut att_op) => {
-                        if self.record_live_attachment_downloads(host, att_op) {
-                            effects.push(live_sync_invalidation_effect());
-                        }
-                    }
-                }
+                self.record_failed_live_sync_side_effects(host, &mut op, effects);
                 self.record_live_lane_keying_incident(host, &op, now_ms, &err);
                 push_refusal_effect(&err, effects);
                 let (key, token) = op.admitted();
@@ -336,7 +308,7 @@ impl WasmSyncRuntime {
         outcome
     }
 
-    fn record_live_attachment_downloads<H: EngineHostCallbacks>(
+    pub(crate) fn record_live_attachment_downloads<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         att_op: &mut AttachmentSyncOpState,

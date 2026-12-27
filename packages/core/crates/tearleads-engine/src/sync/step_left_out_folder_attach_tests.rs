@@ -26,7 +26,7 @@ use super::attachments::{
 use super::executor_attach::execute_attachment_sync;
 use super::hex_lower;
 use super::projections_wire::HeldProjectionCitations;
-use super::step_attach_stage::ActiveAttachmentUpload;
+use super::step_attach_stage::{ActiveAttachmentUpload, UploadKind};
 use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPhase};
 use super::step_doc::DocumentSyncStepMachine;
 use super::step_left_out_folder_fixtures::{FOLDER, LeftOut};
@@ -46,7 +46,7 @@ pub(super) fn upload_in_progress(
 ) -> ActiveAttachmentUpload {
     ActiveAttachmentUpload {
         pending,
-        expected_binding_id: None,
+        kind: UploadKind::Pending(None),
         raw_plain: Zeroizing::new(payload.to_vec()),
         plaintext_sha256: plan.plaintext_sha256.clone(),
         content_key: Zeroizing::new([0x77_u8; 32]),

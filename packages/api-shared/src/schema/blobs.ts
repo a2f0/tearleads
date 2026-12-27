@@ -32,6 +32,10 @@ import {
  * - `reclaimAttemptedAt`: Most recent failed live-state reclaim attempt. This
  *   places corrupt work in a retry class with reserved batch capacity without
  *   changing the lifecycle-defining `dereferencedAt`. Cleared when revived.
+ * - `bytesMissingAt`: Most recent timestamp at which the API verified the
+ *   object-store bytes for this committed blob row were absent. Signals
+ *   authorized holders to self-heal by uploading and binding a replacement
+ *   blob; cleared if bytes are observed present again. Null while healthy.
  */
 export const blobs = pgTable(
   "blobs",
@@ -43,6 +47,7 @@ export const blobs = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
     dereferencedAt: timestamp("dereferenced_at"),
     reclaimAttemptedAt: timestamp("reclaim_attempted_at"),
+    bytesMissingAt: timestamp("bytes_missing_at"),
   },
   (table) => [
     // One blob row per object-store key: a blob is 1:1 with its bytes (sharing
@@ -51,6 +56,9 @@ export const blobs = pgTable(
     // stage's storage key conflict and fail closed instead of creating two blob
     // rows over one object (which would break storage-key GC reachability).
     uniqueIndex("blobs_storage_key_idx").on(table.storageKey),
+    index("blobs_bytes_missing_at_idx")
+      .on(table.bytesMissingAt)
+      .where(sql`${table.bytesMissingAt} is not null`),
     index("blobs_dereferenced_at_idx")
       .on(table.dereferencedAt)
       .where(sql`${table.dereferencedAt} is not null`),
