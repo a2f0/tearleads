@@ -26,10 +26,12 @@ use super::policy_history_org::{
     parse_organization_policy_history_page,
 };
 use super::policy_history_page::{PageGroups, PageWindow, encode_unavailable};
+pub use super::policy_history_page_held::is_org_policy_window_warm;
 use super::policy_history_page_held::{
     entries_of, held_history, held_index_entries, needed_group_heads,
+    persist_verified_organization_directories,
 };
-use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
+pub use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::SyncError;
 use crate::sync::verified_read::{
@@ -100,6 +102,7 @@ pub struct PolicyHistoryPageReadStep {
     /// How often sync has overtaken the read.
     restarts: u8,
     phase: Phase,
+    unpinned_signers_only: bool,
 }
 
 impl std::fmt::Debug for PolicyHistoryPageReadStep {
@@ -121,7 +124,14 @@ impl PolicyHistoryPageReadStep {
             read,
             restarts: 0,
             phase: Phase::Start,
+            unpinned_signers_only: false,
         }
+    }
+
+    /// Whether the last refusal failed solely because signer identities are not pinned yet.
+    #[must_use]
+    pub const fn is_unpinned_signers_only(&self) -> bool {
+        self.unpinned_signers_only
     }
 
     /// Where the page's history ends: the head it was asked for.
@@ -193,7 +203,9 @@ impl PolicyHistoryPageReadStep {
             &window.head.state_hash,
             Some(window.before_version),
         )?;
-        let directories = window.bind_directories(&page)?;
+        let (directories, verified_payloads) =
+            window.bind_directory_payloads(&page.organization_payloads)?;
+        persist_verified_organization_directories(storage, &verified_payloads);
         let mut reads = GroupReads {
             window,
             groups: PageGroups {
@@ -311,10 +323,22 @@ impl PolicyHistoryPageReadStep {
     ) -> Result<Progress, SyncError> {
         use VerifiedReadProgress::{Done, Get};
         let progress = match read.as_mut() {
-            HistoryRead::Organization(step) => step.step(storage, api_origin, now_iso, incoming)?,
-            HistoryRead::Group(step) => match step.step(storage, api_origin, now_iso, incoming)? {
-                Get(path) => Get(path),
-                Done(group) => Done(group.summary),
+            HistoryRead::Organization(step) => {
+                match step.step(storage, api_origin, now_iso, incoming) {
+                    Ok(progress) => progress,
+                    Err(err) => {
+                        self.unpinned_signers_only = step.unpinned_signers_only();
+                        return Err(err);
+                    }
+                }
+            }
+            HistoryRead::Group(step) => match step.step(storage, api_origin, now_iso, incoming) {
+                Ok(Get(path)) => Get(path),
+                Ok(Done(group)) => Done(group.summary),
+                Err(err) => {
+                    self.unpinned_signers_only = step.unpinned_signers_only();
+                    return Err(err);
+                }
             },
         };
         match progress {
@@ -348,7 +372,10 @@ impl PolicyHistoryPageReadStep {
                 self.phase = Phase::Start;
                 return self.step(storage, api_origin, now_iso, None);
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                self.unpinned_signers_only = step.unpinned_signers_only();
+                return Err(err);
+            }
         };
         if reads.groups.is_admins(&summary.head.principal_id) {
             reads.authority = Some(summary.external_authority());

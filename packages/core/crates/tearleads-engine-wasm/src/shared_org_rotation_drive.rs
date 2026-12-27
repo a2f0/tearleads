@@ -120,7 +120,7 @@ impl WasmSyncRuntime {
             && self.collect_pending_sync_pairs(true).is_empty()
             && !self.root_listing_refresh.is_refresh_in_progress()
             && !self.memberships.refresh_pending
-            && self.pending_org_read_model_syncs.is_empty()
+            && !self.org_read_model_syncs.has_due(now_ms)
     }
 
     pub(crate) fn apply_shared_org_rotation_event(

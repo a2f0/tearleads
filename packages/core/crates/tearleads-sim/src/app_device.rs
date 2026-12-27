@@ -152,14 +152,18 @@ impl AppDevice {
         let app = self.app.as_mut().ok_or_else(closed)?;
         let now_iso = self.clock.now_iso();
         if is_genesis {
-            register_genesis_device(
+            let org_model = register_genesis_device(
                 app.engine.host.database()?,
                 &mut client,
                 &mut self.rng,
                 &self.user,
                 &self.name,
                 &now_iso,
-            )
+            )?;
+            lock_server(&self.server)?
+                .org_read_models
+                .insert(org_model.organization_id.clone(), org_model);
+            Ok(())
         } else {
             enroll_user_device(
                 app.engine.host.database()?,

@@ -20,6 +20,7 @@ export { createRealtimeGateway } from "./realtime/realtimeGateway";
 export { createWebSocketTicketConsumer } from "./realtime/wsTicket";
 export { createRouteApp, routeApp } from "./routeApp";
 export { readOrganizationMembershipsRevision } from "./services/organizations/memberships";
+export { readOrganizationReadModelCursor } from "./services/organizations/orgManager";
 export { getDefaultApiServiceRuntime } from "./services/runtime";
 export { db };
 

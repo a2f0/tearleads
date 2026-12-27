@@ -117,12 +117,16 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
         sync.engine
             .load_organization_pauses(current.paused.clone(), current.resume_resets.clone());
         let _ = sync.sync_shared_org_rotation_memberships(host.now_ms(), &current.paused);
-        if !paused {
+        if paused {
+            sync.org_read_model_syncs.clear_org(org_id);
+            sync.checks.org_policy_warm.clear_org(org_id);
+        } else {
             let _ = sync.clear_adoption_retry_backoff();
             let mut rng = crate::host_bridge::HostRng::new(host);
             sync.enqueue_durable_pending_syncs(&mut storage, &mut rng, false);
             sync.engine.request_container_crawl(None);
             sync.engine.request_local_intents_replay();
+            sync.schedule_active_org_policy_warm(org_id);
         }
     }
     Ok(current.paused.len())

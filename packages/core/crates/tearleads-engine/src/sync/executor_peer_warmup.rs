@@ -200,16 +200,8 @@ impl PeerChainWarmupStep {
             resp,
             deps.env.now_iso,
         )?;
-        let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
-        register_root_signer_keys(deps.exec, pin_scope.as_org(), &user_id, &root_sig)?;
-        self.phase = sync_device_chain(
-            deps.exec,
-            organization_id,
-            &pin_scope,
-            user_id,
-            root_sig,
-            root_rec,
-        );
+        self.phase =
+            sync_pinned_device_chain(deps.exec, organization_id, &pin_scope, user_id, &pin, true)?;
         Ok(None)
     }
 
@@ -236,15 +228,14 @@ impl PeerChainWarmupStep {
                         organization_id.as_deref(),
                         &user_id,
                     )? {
-                        let (root_sig, root_rec) = decode_pin_public_keys(&pin)?;
-                        self.phase = sync_device_chain(
+                        self.phase = sync_pinned_device_chain(
                             deps.exec,
                             organization_id,
                             &pin_scope,
                             user_id,
-                            root_sig,
-                            root_rec,
-                        );
+                            &pin,
+                            false,
+                        )?;
                         continue;
                     }
                     let req = deps.env.build_json_request(
@@ -414,27 +405,33 @@ pub(super) fn trusted_user_chain_in_scope<'a>(
     scope: &PinScope,
     user_id: &str,
 ) -> Option<&'a tearleads_core::keying::device::progress::UserDeviceChain> {
-    let (histories, chains) = match scope {
-        PinScope::Global => (&exec.trusted_chain_histories, &exec.trusted_user_chains),
-        PinScope::Org(org_id) => {
-            let s = exec.org_user_trust.get(org_id)?;
-            (&s.trusted_chain_histories, &s.trusted_user_chains)
-        }
-    };
-    histories
-        .contains_key(user_id)
-        .then(|| chains.get(user_id))
-        .flatten()
+    exec.trusted_user_chain_in_exact_scope(scope.as_org(), user_id)
 }
 
-fn sync_device_chain(
+pub(super) fn chain_matches_in_scope(
     exec: &DefaultSyncLaneExecutor,
+    scope: &PinScope,
+    user_id: &str,
+    start: &tearleads_core::keying::device::progress::UserDeviceChain,
+) -> bool {
+    trusted_user_chain_in_scope(exec, scope, user_id).is_some_and(|chain| {
+        super::f64_to_u64(chain.head_version).ok() == super::f64_to_u64(start.head_version).ok()
+            && chain.head_state_hash == start.head_state_hash
+    })
+}
+
+fn sync_pinned_device_chain(
+    exec: &mut DefaultSyncLaneExecutor,
     organization_id: Option<String>,
     pin_scope: &PinScope,
     user_id: String,
-    root_signing_pk: Vec<u8>,
-    root_recovery_pk: Vec<u8>,
-) -> PeerWarmupPhase {
+    pin: &tearleads_client::repos::identity_pins::TrustedUserIdentityPin,
+    register_root: bool,
+) -> Result<PeerWarmupPhase, SyncError> {
+    let (root_signing_pk, root_recovery_pk) = decode_pin_public_keys(pin)?;
+    if register_root {
+        register_root_signer_keys(exec, pin_scope.as_org(), &user_id, &root_signing_pk)?;
+    }
     let starting_chain = trusted_user_chain_in_scope(exec, pin_scope, &user_id).cloned();
     let chain = DeviceChainSyncStep::new(DeviceChainTarget {
         organization_id,
@@ -443,5 +440,5 @@ fn sync_device_chain(
         root_recovery_public_key: root_recovery_pk,
         starting_chain,
     });
-    PeerWarmupPhase::SyncDeviceChain(Box::new(chain))
+    Ok(PeerWarmupPhase::SyncDeviceChain(Box::new(chain)))
 }

@@ -5,9 +5,7 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{WebSocketFrame, WebSocketState};
 use tearleads_client::repos::local_sync_notices::forget_kept_folder_names;
-use tearleads_client::repos::org_read_model::{
-    list_organizations_with_directory_user, load_applied_org_read_model_cursor,
-};
+use tearleads_client::repos::org_read_model::list_organizations_with_directory_user;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_engine::sync::auth::logout_session;
@@ -91,6 +89,7 @@ impl WasmSyncRuntime {
             DriverEvent::WsStateChanged(WebSocketState::Open),
             &mut effects,
         );
+        self.refresh_declared_org_before_ws_open(host);
         let (open_res, step_effects) =
             self.run_ws_step(host, now_ms, WebSocketState::Open, |engine, deps| {
                 engine.on_ws_open(deps)
@@ -157,38 +156,7 @@ impl WasmSyncRuntime {
                 exec.evict_document_projections(&rt_effects.purge_hint_document_ids);
             }
         }
-        if (!rt_effects.organization_read_model_cursors.is_empty()
-            || !rt_effects.organization_read_model_revoked.is_empty())
-            && let Some(uid) = self.engine.session().map(|s| s.user_id.clone())
-        {
-            let mut org_storage = HostStoragePort::new(host);
-            for (org_id, cursor) in &rt_effects.organization_read_model_cursors {
-                if let Ok(Some(applied)) =
-                    load_applied_org_read_model_cursor(&mut org_storage, org_id, &uid)
-                    && applied != *cursor
-                {
-                    if let Some(existing) = self.pending_org_read_model_syncs.get_mut(org_id) {
-                        if existing.is_some() {
-                            *existing = Some(cursor.clone());
-                        }
-                    } else {
-                        let _ = self
-                            .pending_org_read_model_syncs
-                            .insert(org_id.clone(), Some(cursor.clone()));
-                    }
-                }
-            }
-            for org_id in &rt_effects.organization_read_model_revoked {
-                if load_applied_org_read_model_cursor(&mut org_storage, org_id, &uid)
-                    .ok()
-                    .flatten()
-                    .is_some()
-                {
-                    self.pending_org_read_model_syncs
-                        .insert(org_id.clone(), None);
-                }
-            }
-        }
+        self.apply_org_read_model_ws_effects(host, rt_effects);
         if !rt_effects.user_key_epochs.is_empty() {
             self.apply_user_key_epoch_hints(host, &rt_effects.user_key_epochs);
         }
@@ -321,7 +289,7 @@ impl WasmSyncRuntime {
         let _ = self.clear_adoption_retry_backoff();
         self.pending_login_ws_ticket = None;
         self.primed_bootstrap = None;
-        self.pending_org_read_model_syncs.clear();
+        self.org_read_model_syncs.clear();
         self.hinted_user_key_epochs.clear();
         self.checks.clear();
         self.inspected_pairings.clear();

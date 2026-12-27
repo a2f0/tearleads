@@ -305,18 +305,32 @@ different organizations may overlap.
 ## Realtime behavior
 
 WebSocket messages are [content-free hints](../developer/api/realtime-hints.md).
-A client declares `known_organizations` only while an eligible projection
-consumer has demand. Org Manager demands it while mounted; Explorer latches
-demand for the lifetime of its mount after first opening container or document
-info so projected group and attribution labels stay current without repeated
-warm-open requests. An authenticated SDK that never opens the projection
-declares no organization interest and performs no background read-model request.
-Interest is replaced on scope changes, cleared when the last consumer unmounts,
-and re-declared on reconnect.
+An authenticated client always declares `known_organizations` for its active,
+unpaused organization once credentials are installed, carrying its locally held
+`readModelCursor` when present. The gateway authorizes the declaration, indexes
+the socket, and echoes the organization's current `readModelCursor` in
+`known_organizations_ack` whenever the declaration named one. When local and
+acknowledged cursors match, the client sends zero
+`GET /organizations/:organizationId/read-model` requests; otherwise it enqueues
+one delta or snapshot catch-up. A paused active organization is never declared
+and sends no organization read-model or background policy requests until
+resumed. Foreign organizations stay demand-scoped over HTTP without displacing
+the active organization's WebSocket subscription; switching the active
+organization declares the new active organization.
+
+After the active organization's read model settles, a low-priority warmer
+([`sync_org_policy_warm.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sync_org_policy_warm.rs))
+runs once realtime is acknowledged and foreground/rotation work is quiet.
+[`is_org_policy_window_warm`](../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_held.rs)
+verifies local SQLite warmth with zero HTTP (organization history, bound
+directories for the latest 32-version window, and cited group heads) and warms
+only missing entries plus unread custom group names; foreign organizations and
+older `beforeVersion` pages stay on-demand.
 
 Explorer presentation loaders read the SQLite projection only. They do not
-reconcile as a cold-miss fallback; the latched demand catch-up above is the one
-network owner and repaints consumers after the atomic projection update.
+reconcile as a cold-miss fallback; the active-organization WebSocket
+subscription and delta catch-up above are the network owners and repaint
+consumers after the atomic projection update.
 Roster and attribution display names are joined only from already-persisted
 local contact summaries. Roster profiles carry member PII: the
 `Roster Profiles` system container stays under the organization root with no
@@ -439,16 +453,14 @@ started for one SDK scope. `organization_read_model_access_revoked` carries no
 cursor and always reconciles.
 
 Socket closure or error enters a cancellable exponential-backoff loop with
-jitter. The first connection after login uses the one-time websocket ticket
-the login returned; every later attempt mints a fresh one. A handshake must
-remain open for ten seconds before it resets that backoff, so
-accept-and-immediately-close failures cannot create a fixed-rate ticket storm.
-A successful reconnect re-declares current demand and schedules one catch-up for
-the mounted consumer. A declaration denied while access is absent remains
-non-routable, but a later authoritative audience event triggers a fresh access
-check so restored access cannot be stranded until another reconnect.
-Authentication, offline, and local-only transitions tear down the loop; the
-first connection still does not fetch a projection that has no consumer.
+jitter. Login's one-time websocket ticket serves the first connection; later
+attempts mint fresh ones, and a handshake must stay open ten seconds before
+resetting backoff. Reconnect re-declares the active unpaused organization with
+its `readModelCursor`, skipping HTTP catch-up when cursors match. Denied
+declarations remain non-routable until a later audience event rechecks access.
+Auth, offline, and local-only transitions stop the loop; `POST /auth/register`
+and non-replacement `POST /organizations` return the founding `readModel`
+snapshot so bootstrap primes SQLite with zero extra read-model reads.
 
 HTTP remains authoritative after hints, reconnects, explicit refreshes, and
 cursor-gap recovery.
@@ -469,16 +481,20 @@ Trash.
 
 `GET /organizations/:organizationId/policy-history` accepts an exact
 organization `stateHash` (with optional `beforeVersion` and `afterVersion`
-window bounds) and returns existing organization payloads plus public group
+window bounds, requiring `afterVersion < beforeVersion - 1` when both are
+supplied) and returns existing organization payloads plus public group
 policy snapshots up to that head. When `afterVersion` is given, only directory
 payloads strictly newer than `afterVersion` (within the bounded display window)
 are returned, and `nextBeforeVersion` becomes `null` once the page reaches
 `afterVersion + 1`. Deleted groups retain the signed states
 and projections needed for this history, while their encrypted names and key
-envelopes remain deleted. Clients verify all evidence and derive the differences
-on every read, without storing them. Viewing the history stores only the verified
-group histories that the device did not hold yet, so a later read asks for less;
-see [client behavior](../developer/client-sdk/runtime-behavior.md#organization-policy-history).
+envelopes remain deleted. Clients verify all evidence, persist verified
+directory ciphertexts in `organization_policy_directories` (re-hashing every
+cached ciphertext against its signed `payloadCiphertextHash` before reuse), and
+derive the differences on every read. Viewing or background-warming the history
+stores only verified policy histories and directory payloads that the device did
+not hold yet, so later reads ask for less; see
+[client behavior](../developer/client-sdk/runtime-behavior.md#organization-policy-history).
 The response contains no group or roster display names. Names are resolved
 through the same encrypted metadata and roster profiles used elsewhere in Org
 Manager.

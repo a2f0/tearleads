@@ -70,11 +70,17 @@ pub(crate) fn init_sync_runtime_core(
         .as_mut()
         .filter(|prev| prev.engine.config().user_id == user_id)
         .map(|prev| std::mem::take(&mut prev.checks.group_names).handed_over());
+    let policy_warm = state
+        .sync
+        .as_mut()
+        .filter(|prev| prev.engine.config().user_id == user_id)
+        .map(|prev| std::mem::take(&mut prev.checks.org_policy_warm).handed_over());
     let mut runtime = WasmSyncRuntime::new(cfg);
     runtime.shared_org_rotation = shared_org_rotation.unwrap_or_default();
     #[cfg(not(target_arch = "wasm32"))]
     crate::proto_dispatch::test_control::apply_test_overrides(state, &mut runtime);
     runtime.checks.group_names = wanted_names.unwrap_or_default();
+    runtime.checks.org_policy_warm = policy_warm.unwrap_or_default();
     runtime.enrollment_retry = open_enrollment.unwrap_or_default();
     runtime.personal_org_rotation = personal_org_rotation.unwrap_or_default();
     runtime.session_root_binding = carried_root_binding;

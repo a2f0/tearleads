@@ -12,6 +12,8 @@ mod app_damaged_name_tests;
 #[cfg(test)]
 mod app_device_tests;
 #[cfg(test)]
+mod app_org_read_model_tests;
+#[cfg(test)]
 mod app_recovery_tests;
 #[cfg(test)]
 mod app_refresh_tests;
@@ -60,6 +62,7 @@ pub mod server_http;
 pub mod server_http_bindings;
 pub mod server_http_blobs;
 pub mod server_http_docs;
+pub mod server_org_read_model;
 pub mod server_projections;
 pub mod server_types;
 pub mod server_ws;

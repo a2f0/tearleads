@@ -19,8 +19,8 @@ use super::ws_codec::{
 
 #[path = "realtime_organization.rs"]
 mod organization;
-pub use organization::AnnouncedOrganization;
 pub(super) use organization::OrganizationInterest;
+pub use organization::{AnnouncedOrganization, OrganizationAckEffect};
 
 /// Minimal container tree node view needed for prioritized WS root declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +152,8 @@ pub struct RealtimeEffects {
     pub organization_read_model_cursors: StringMap<String>,
     /// Organizations whose read-model access was revoked.
     pub organization_read_model_revoked: StringSet,
+    /// Matching `known_organizations_ack` for the currently declared organization.
+    pub organization_ack: Option<OrganizationAckEffect>,
     /// Untrusted `user_key_epoch_changed` hints (`user_id -> max hinted key_epoch`).
     pub user_key_epochs: StringMap<u32>,
 }
@@ -190,10 +192,12 @@ pub(super) fn encode_container_decl(
 pub(super) fn encode_org_decl(
     decl_id: &str,
     organization_id: Option<&str>,
+    read_model_cursor: Option<&str>,
 ) -> Result<String, SyncError> {
     WsClientDeclaration::KnownOrganizations {
         declaration_id: decl_id.to_owned(),
         organization_ids: organization_id.map_or_else(Vec::new, |id| vec![id.to_owned()]),
+        read_model_cursor: read_model_cursor.map(str::to_owned),
     }
     .to_json_text()
 }

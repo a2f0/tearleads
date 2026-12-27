@@ -15,7 +15,9 @@ use super::device_chain::{
     SyncedUserDeviceChain, device_chain_page_path, finalize_device_chain_sync,
     parse_device_chain_page,
 };
-use super::executor_peer_warmup::{lookup_stored_pin, trusted_user_chain_in_scope};
+use super::executor_peer_warmup::{
+    chain_matches_in_scope, lookup_stored_pin, trusted_user_chain_in_scope,
+};
 use super::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 
 /// Trust scope of a resolved user root identity pin.
@@ -301,6 +303,10 @@ pub(super) fn refuse_withheld_chain(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "device_chain_step_scope_tests.rs"]
+mod scope_tests;
+
 fn get_chain_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     path: &str,
@@ -331,26 +337,30 @@ impl DeviceChainSyncStep {
             )?;
             return Ok(ChainSyncProgress::NoChain(pin_scope));
         }
+        if self.pages.is_none()
+            && let Some(start) = &self.target.starting_chain
+            && let Ok(prep) = self.prepare(deps.storage, deps.env.api_origin)
+            && !chain_matches_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id, start)
+        {
+            self.target.starting_chain =
+                trusted_user_chain_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id)
+                    .cloned();
+        }
         let (prep, pages) = match self.fetch(deps.storage, deps.env.api_origin, incoming)? {
             VerifiedReadProgress::Get(path) => return get_chain_request(deps, &path),
             VerifiedReadProgress::Done(fetched) => fetched,
         };
-        if let Some(start) = &self.target.starting_chain {
-            let matching_in_scope =
+        if let Some(start) = &self.target.starting_chain
+            && !chain_matches_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id, start)
+            && self.restarts < MAX_VERIFIED_READ_RESTARTS
+        {
+            self.target.starting_chain =
                 trusted_user_chain_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id)
-                    .is_some_and(|chain| {
-                        f64_to_u64(chain.head_version).ok() == f64_to_u64(start.head_version).ok()
-                            && chain.head_state_hash == start.head_state_hash
-                    });
-            if !matching_in_scope && self.restarts < MAX_VERIFIED_READ_RESTARTS {
-                self.target.starting_chain =
-                    trusted_user_chain_in_scope(deps.exec, &prep.pin_scope, &self.target.user_id)
-                        .cloned();
-                self.restarts += 1;
-                let fresh = self.prepare(deps.storage, deps.env.api_origin)?;
-                let path = self.begin(fresh);
-                return get_chain_request(deps, &path);
-            }
+                    .cloned();
+            self.restarts += 1;
+            let fresh = self.prepare(deps.storage, deps.env.api_origin)?;
+            let path = self.begin(fresh);
+            return get_chain_request(deps, &path);
         }
         if pages.links.is_empty() && self.target.starting_chain.is_none() {
             refuse_no_chain(&prep)?;

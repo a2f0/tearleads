@@ -1,40 +1,11 @@
 ----------------------- MODULE PrincipalRecoveryReuse -----------------------
 EXTENDS Naturals
 
-(***************************************************************************)
-(* Reuse of authenticated organization-directory recovery inside one       *)
-(* workflow operation (#2522). An honest server advances the directory     *)
-(* head (a revocation is a rotation, so it is an advance). Each operation  *)
-(* reads the server-current head once (the bare discovery read), then      *)
-(* recovers that exact head. A completed local stage of the exact pinned   *)
-(* head is accepted without a confirmation read; a stored current that     *)
-(* fails its check is replayed online instead of refused. Later            *)
-(* collections in the same operation reuse the recovered directory until a *)
-(* realtime hint or a durable pin past the memoized head evicts it; the    *)
-(* memo never outlives its operation. Production is not atomic: hints and  *)
-(* pins may change between a collection's reads and the entry it stores,   *)
-(* so an entry carries the epoch observed before its reads (a derived      *)
-(* citation keeps its source's). A value handed out from the memo stays    *)
-(* bound to its producer's lifetime until its point of use. memo is the    *)
-(* only in-memory reuse of recovered directory and Admins evidence; a      *)
-(* caller's policy cache keeps bare policies and resolves scoped evidence  *)
-(* through it. Organization provisioning pins the founding head the      *)
-(* device signed once the server acknowledges the commit; priming then     *)
-(* verifies those states into a completed durable stage in a later step,   *)
-(* and writes nothing once the provisioning identity or database changed.  *)
-(* Priming writes no memo entry, so later collections follow every rule   *)
-(* above. Each parameter is a production guard; negative controls disable *)
-(* one at a time.                                                          *)
-(*                                                                         *)
-(* In production an operation is one reconciliation pass or one user       *)
-(* workflow: its root mints an operation token, every warmer created with  *)
-(* it shares one memo, and a warmer without a token is its own operation.  *)
-(* Freshness is therefore established at pass start (BeginOperation),      *)
-(* which FreshPerOperation already states. Discovery may name the head of  *)
-(* the held verified prefix (ConditionalDiscovery); the device reuses that *)
-(* head only when an `unchanged` reply names exactly it, and any other     *)
-(* reply falls back to the bare read.                                      *)
-(***************************************************************************)
+(* Reuse of authenticated organization-directory recovery inside one
+   workflow operation (#2522) and incremental verified-prefix resumption
+   (#3424). See PrincipalRecoveryReuse.md for the full design rationale
+   and abstraction map. Each BOOLEAN constant is a production guard;
+   negative controls disable one guard at a time. *)
 
 CONSTANTS MaxHead, MaxOps, MaxHints,
           DiscoverEachOperation,       \* the bare discovery read stays per operation
@@ -47,7 +18,8 @@ CONSTANTS MaxHead, MaxOps, MaxHints,
           CarryProducerLifetime,       \* a reused value checks its producer at the point of use
           PrimeRequiresAcknowledgement,\* priming follows the server's commit acknowledgement
           PrimeChecksScope,            \* priming writes only in its provisioning scope
-          UnchangedNamesHeld           \* an `unchanged` reply is reused only if it names the held head
+          UnchangedNamesHeld,          \* an `unchanged` reply is reused only if it names the held head
+          ResumeRequiresVerifiedPrefix \* incremental continuation requires a verified completed prefix
 
 ASSUME /\ MaxHead \in Nat \ {0}
        /\ MaxOps \in Nat \ {0}
@@ -56,7 +28,7 @@ ASSUME /\ MaxHead \in Nat \ {0}
            ReplayRejectedStoredCurrent, MemoPerOperation, EvictOnHint,
            EvictOnCheckpoint, StampObservedEpoch, CarryProducerLifetime,
            PrimeRequiresAcknowledgement, PrimeChecksScope,
-           UnchangedNamesHeld} \subseteq BOOLEAN
+           UnchangedNamesHeld, ResumeRequiresVerifiedPrefix} \subseteq BOOLEAN
 
 Heads == 1..MaxHead
 StageStates == {"none", "partial", "complete", "rejected"}
@@ -335,6 +307,31 @@ FinishCollect ==
   /\ UNCHANGED <<serverHead, pin, op, active, startHead, epoch, floor,
                  behindPin>>
 
+(* Incremental prefix continuation (#3424): when a target head h > held is *)
+(* not yet held locally, recovery may continue from an earlier local prefix *)
+(* `held` (fetching only versions held+1..h) only when `stage[held]` is     *)
+(* "complete" (verified Merkle frontier/root). Resuming from a "partial"    *)
+(* prefix without replaying from genesis leaves `h` unverified.             *)
+FinishCollectResumed ==
+  /\ pending.kind \in {"discover", "derive"} /\ pin <= pending.head
+  /\ CarryProducerLifetime => pending.alive
+  /\ LET h == pending.head IN
+     /\ stage[h] = "none"
+     /\ \E held \in 1..(h - 1):
+          /\ stage[held] \in {"complete", "partial"}
+          /\ LET nextStage == IF stage[held] = "partial" /\ ~ResumeRequiresVerifiedPrefix
+                                THEN "partial" ELSE "complete"
+             IN /\ stage' = [stage EXCEPT ![h] = nextStage]
+                /\ Accept(h, nextStage = "complete", pending.floor)
+                /\ memo' = [head |-> h, op |-> op,
+                            epoch |-> IF StampObservedEpoch
+                                        THEN pending.epoch ELSE epoch,
+                            alive |-> pending.alive]
+                /\ usedExpired' = ~pending.alive
+  /\ pending' = NoPending
+  /\ UNCHANGED <<serverHead, pin, op, active, startHead, epoch, floor,
+                 refused, behindPin>>
+
 (* A derived citation whose source producer expired is cancelled.          *)
 CancelDerive ==
   /\ CarryProducerLifetime /\ pending.kind = "derive" /\ ~pending.alive
@@ -357,7 +354,7 @@ RecoveryNext ==
   \/ ServerAdvance \/ Hint \/ BeginOperation \/ EndOperation \/ Terminated
   \/ BeginReuse \/ FinishReuse \/ ExpireProducer \/ CancelDerive
   \/ BeginCollect \/ ConditionalDiscovery \/ BeginDerive \/ FinishCollect
-  \/ AbortCollect
+  \/ FinishCollectResumed \/ AbortCollect
   \/ \E h \in Heads: AdmitPin(h) \/ Interrupt(h) \/ StoreRejectedCurrent(h)
 
 Next ==

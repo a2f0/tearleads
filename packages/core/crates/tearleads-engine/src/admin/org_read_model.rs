@@ -15,7 +15,8 @@ use tearleads_client::repos::org_read_model::{
 use super::http::AdminHttpClient;
 use super::org_read_model_apply::build_apply_input;
 pub use super::org_read_model_apply::{
-    apply_committed_read_model_delta, load_org_read_model_snapshot,
+    apply_committed_read_model_delta, apply_provisioned_read_model_snapshot,
+    load_org_read_model_snapshot,
 };
 use super::org_read_model_machine::{
     ReconcileEvent, ReconcileState, ReconcileStep, RecoveryBudget, transition_reconcile,

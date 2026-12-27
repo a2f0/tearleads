@@ -8,7 +8,8 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_org::{
-    OrganizationGroupHeadDiff, OrganizationPolicyHistoryPage, bind_organization_directory_payload,
+    OrganizationDirectoryPayloadEvidence, OrganizationGroupHeadDiff,
+    VerifiedOrganizationDirectoryPayload, bind_organization_directory_payload,
     diff_organization_group_heads, diff_principal_projection_members,
 };
 use super::policy_snapshot::{parse_grant_entries, parse_projection_entries};
@@ -142,14 +143,14 @@ impl PageWindow {
         })
     }
 
-    /// Checks that `page` holds the directory each version signed, and compares
+    /// Checks that `payloads` hold the directory each version signed, and compares
     /// every version's directory with the one before.
-    pub(super) fn bind_directories(
+    pub(super) fn bind_directory_payloads(
         &self,
-        page: &OrganizationPolicyHistoryPage,
-    ) -> Result<PageDirectories, SyncError> {
+        payloads: &[OrganizationDirectoryPayloadEvidence],
+    ) -> Result<(PageDirectories, Vec<VerifiedOrganizationDirectoryPayload>), SyncError> {
         let signed: Vec<&Value> = self.predecessor.iter().chain(&self.entries).collect();
-        if page.organization_payloads.len() != signed.len() {
+        if payloads.len() != signed.len() {
             return Err(SyncError::protocol(
                 "organization policy history is missing a directory",
             ));
@@ -159,27 +160,46 @@ impl PageWindow {
         let mut admin_group_id = String::new();
         let mut members_id = String::new();
         let mut changes = Vec::with_capacity(self.entries.len());
-        for (entry, payload) in signed.into_iter().zip(&page.organization_payloads) {
-            let directory = bind_organization_directory_payload(payload, entry)?.descriptor;
+        let mut verified = Vec::with_capacity(payloads.len());
+        for (entry, payload) in signed.into_iter().zip(payloads) {
+            let bound = bind_organization_directory_payload(payload, entry)?;
             if let Some(previous) = previous {
                 changes.push(diff_organization_group_heads(
                     &previous,
-                    &directory.group_heads,
+                    &bound.descriptor.group_heads,
                 ));
             }
-            previous = Some(directory.group_heads);
-            admin_group_id = directory.admin_group_id;
-            members_id = directory.member_group_id;
+            previous = Some(bound.descriptor.group_heads.clone());
+            admin_group_id.clone_from(&bound.descriptor.admin_group_id);
+            members_id.clone_from(&bound.descriptor.member_group_id);
+            verified.push(bound);
         }
         let mut heads = previous.into_iter().flatten();
         let admins = heads.find(|head| head.principal_id == admin_group_id);
-        Ok(PageDirectories {
+        let directories = PageDirectories {
             admins: admins.ok_or_else(|| {
                 SyncError::protocol("organization policy history names no Admins head")
             })?,
             members_id,
             changes,
-        })
+        };
+        Ok((directories, verified))
+    }
+
+    /// Inclusive version range covered by this window (including predecessor if any).
+    pub(super) const fn directory_version_range(&self) -> (u64, u64) {
+        let min_version = if self.predecessor.is_some() {
+            self.first_version.saturating_sub(1)
+        } else {
+            self.first_version
+        };
+        let max_version = self.before_version.saturating_sub(1);
+        (min_version, max_version)
+    }
+
+    /// Signed entries covered by this window (predecessor first, then oldest..newest).
+    pub(super) fn signed_entries(&self) -> impl Iterator<Item = &Value> {
+        self.predecessor.iter().chain(&self.entries)
     }
 
     /// The page as the client shows it, newest version first.

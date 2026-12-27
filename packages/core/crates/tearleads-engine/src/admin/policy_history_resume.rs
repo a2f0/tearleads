@@ -77,8 +77,13 @@ pub(crate) fn try_resume_verified_history<S: StoragePort + ?Sized>(
     req: &ResumeHistoryRequest<'_>,
 ) -> Result<ResumeHistoryOutcome, SyncError> {
     let scope_id = principal_history_scope_id(req.principal_type, req.principal_id);
-    let Some(prefix) = get_principal_history_prefix(storage, &scope_id)? else {
-        return Ok(ResumeHistoryOutcome::None);
+    let prefix = match get_principal_history_prefix(storage, &scope_id) {
+        Ok(Some(prefix)) => prefix,
+        Ok(None) => return Ok(ResumeHistoryOutcome::None),
+        Err(tearleads_client::repos::RepoError::CorruptRow(_)) => {
+            return Ok(ResumeHistoryOutcome::Rejected);
+        }
+        Err(err) => return Err(err.into()),
     };
     if prefix.organization_id != req.organization_id {
         return Ok(ResumeHistoryOutcome::Rejected);
@@ -116,29 +121,34 @@ pub(crate) fn try_resume_verified_history<S: StoragePort + ?Sized>(
         return Ok(ResumeHistoryOutcome::Rejected);
     }
 
-    let Some(leaves) = expand_frontier_to_leaves(
+    let leaves = match expand_frontier_to_leaves(
         storage,
         &scope_id,
         &progress.frontier,
         usize::try_from(progress.version).unwrap_or(usize::MAX),
-    )?
-    else {
-        return Ok(ResumeHistoryOutcome::Rejected);
+    ) {
+        Ok(Some(leaves)) => leaves,
+        Ok(None) | Err(SyncError::Repo(tearleads_client::repos::RepoError::CorruptRow(_))) => {
+            return Ok(ResumeHistoryOutcome::Rejected);
+        }
+        Err(err) => return Err(err),
     };
     if leaves.last() != Some(&expected_last_leaf) {
         return Ok(ResumeHistoryOutcome::Rejected);
     }
-    let Some((leaf_entries, last_head, derived_latest_authority)) =
-        load_and_verify_resumed_entries(
-            storage,
-            &scope_id,
-            req.organization_id,
-            req.principal_type,
-            req.principal_id,
-            &leaves,
-        )?
-    else {
-        return Ok(ResumeHistoryOutcome::Rejected);
+    let (leaf_entries, last_head, derived_latest_authority) = match load_and_verify_resumed_entries(
+        storage,
+        &scope_id,
+        req.organization_id,
+        req.principal_type,
+        req.principal_id,
+        &leaves,
+    ) {
+        Ok(Some(loaded)) => loaded,
+        Ok(None) | Err(SyncError::Repo(tearleads_client::repos::RepoError::CorruptRow(_))) => {
+            return Ok(ResumeHistoryOutcome::Rejected);
+        }
+        Err(err) => return Err(err),
     };
     if last_head != stored_head || derived_latest_authority != progress.latest_authority {
         return Ok(ResumeHistoryOutcome::Rejected);

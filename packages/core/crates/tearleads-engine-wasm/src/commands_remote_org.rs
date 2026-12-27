@@ -70,6 +70,8 @@ impl WasmSyncRuntime {
             reconciler,
             sent_at_epoch: Some(self.trust_epoch()),
             background: false,
+            bg_attempts: 0,
+            bg_revocation: false,
         }));
         self.start_foreground_http(
             PendingHttpOp::RemoteWorkflow(Box::new(op)),
@@ -77,7 +79,9 @@ impl WasmSyncRuntime {
             now_ms,
             &mut effects,
         )?;
-        self.sync_declared_organization(Some(organization_id), &mut effects);
+        if self.active_organization_id() == Some(organization_id) {
+            self.sync_declared_organization(host, Some(organization_id), &mut effects);
+        }
         Ok(effects)
     }
 
@@ -85,6 +89,8 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         organization_id: String,
+        prior_attempts: u32,
+        revocation: bool,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
     ) {
@@ -92,14 +98,36 @@ impl WasmSyncRuntime {
             return;
         };
         let mut storage = HostStoragePort::new(host);
-        let Ok(reconciler) =
-            OrgReadModelReconciler::start(&mut storage, &organization_id, &requester_user_id)
-        else {
-            return;
-        };
+        let reconciler =
+            match OrgReadModelReconciler::start(&mut storage, &organization_id, &requester_user_id)
+            {
+                Ok(r) => r,
+                Err(err) => {
+                    if crate::sync_org_realtime::is_retryable_bg_sync_error(&err) {
+                        self.schedule_bg_org_read_model_retry(
+                            &organization_id,
+                            prior_attempts,
+                            revocation,
+                            now_ms,
+                        );
+                    }
+                    return;
+                }
+            };
         let path_and_query = reconciler.next_request_path();
-        let Ok(request) = self.capture_admin_get(now_ms, &path_and_query) else {
-            return;
+        let request = match self.capture_admin_get(now_ms, &path_and_query) {
+            Ok(req) => req,
+            Err(err) => {
+                if crate::sync_org_realtime::is_retryable_bg_sync_error(&err) {
+                    self.schedule_bg_org_read_model_retry(
+                        &organization_id,
+                        prior_attempts,
+                        revocation,
+                        now_ms,
+                    );
+                }
+                return;
+            }
         };
         let workflow_id = self.driver.alloc_request_id();
         let op = RemoteWorkflowOpState::OrgReadModel(Box::new(OrgReadModelSyncOpState {
@@ -113,6 +141,8 @@ impl WasmSyncRuntime {
             reconciler,
             sent_at_epoch: Some(self.trust_epoch()),
             background: true,
+            bg_attempts: prior_attempts,
+            bg_revocation: revocation,
         }));
         self.schedule_remote_http(op, request, effects);
     }
@@ -150,6 +180,15 @@ impl WasmSyncRuntime {
             .is_some_and(|epoch| epoch != self.trust_epoch());
         match apply_org_read_model_page(host, &mut st, page_result, overtaken) {
             OrgReadModelPageOutcome::FetchNext(path_and_query) => {
+                if is_bg
+                    && (self
+                        .engine
+                        .is_organization_sync_blocked(&st.organization_id)
+                        || (!st.bg_revocation
+                            && self.active_organization_id() != Some(st.organization_id.as_str())))
+                {
+                    return None;
+                }
                 match self.capture_admin_get(host.now_ms(), &path_and_query) {
                     Ok(next_request) => {
                         st.request_id = self.driver.alloc_request_id();
@@ -164,6 +203,14 @@ impl WasmSyncRuntime {
                     }
                     Err(err) => {
                         if is_bg {
+                            if crate::sync_org_realtime::is_retryable_bg_sync_error(&err) {
+                                self.schedule_bg_org_read_model_retry(
+                                    &st.organization_id,
+                                    st.bg_attempts,
+                                    st.bg_revocation,
+                                    host.now_ms(),
+                                );
+                            }
                             None
                         } else {
                             Some(encode_remote_workflow_result(
@@ -177,11 +224,26 @@ impl WasmSyncRuntime {
                     }
                 }
             }
-            OrgReadModelPageOutcome::Finished { result, invalidate } => {
+            OrgReadModelPageOutcome::Finished {
+                result,
+                invalidate,
+                transient_error,
+            } => {
                 push_invalidation_effect(effects, invalidate);
                 if !invalidate.is_empty() {
+                    self.org_read_model_syncs.clear_resting(&st.organization_id);
                     self.plan_organization_checks(host);
+                    self.schedule_active_org_policy_warm(&st.organization_id);
                     self.note_shared_org_rotation_wanted(Some(st.organization_id), host.now_ms());
+                } else if is_bg && transient_error {
+                    self.schedule_bg_org_read_model_retry(
+                        &st.organization_id,
+                        st.bg_attempts,
+                        st.bg_revocation,
+                        host.now_ms(),
+                    );
+                } else if is_bg {
+                    self.org_read_model_syncs.clear_resting(&st.organization_id);
                 }
                 if is_bg { None } else { Some(result) }
             }
@@ -213,6 +275,7 @@ pub(crate) enum OrgReadModelPageOutcome {
     Finished {
         result: Value,
         invalidate: &'static [&'static str],
+        transient_error: bool,
     },
 }
 
@@ -253,6 +316,7 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
                 encode_org_read_model_outcome(&outcome),
             ),
             invalidate: &["org-manager", "explorer", "system-monitor"],
+            transient_error: false,
         },
         Err(err) => {
             tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
@@ -265,6 +329,7 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
                 &err,
                 &st.now_iso,
             );
+            let transient_error = crate::sync_org_realtime::is_retryable_bg_sync_error(&err);
             OrgReadModelPageOutcome::Finished {
                 result: encode_remote_workflow_result(
                     "remoteOrgWorkflow",
@@ -274,6 +339,7 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
                     encode_sync_error_payload(&err, false),
                 ),
                 invalidate: &[],
+                transient_error,
             }
         }
     }

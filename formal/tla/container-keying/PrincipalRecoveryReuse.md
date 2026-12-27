@@ -38,6 +38,7 @@ skips the confirmation read.
 | `ConditionalDiscovery` / `UnchangedNamesHeld` | [`build_policy_fetch_path`](../../../packages/core/crates/tearleads-engine/src/sync/principal_sync_fetch.rs) sends the pinned head as `ifVersion` and `ifStateHash`, and [`verify_unchanged_policy_response`](../../../packages/core/crates/tearleads-engine/src/sync/principal_sync_fetch.rs) accepts `unchanged` only when the returned head matches the local checkpoint pin; any other reply reads pages unconditionally |
 | `BeginDerive` | [`read_group_now`](../../../packages/core/crates/tearleads-engine/src/admin/group_change_reads.rs) (parsing the directory through `parse_organization_authority_descriptor`) and [`GroupPolicyWarmupStep.finish_referenced_group_verify`](../../../packages/core/crates/tearleads-engine/src/sync/step_policy_warmup_verify.rs) derive referenced group heads from the verified directory |
 | `FinishCollect` | `try_load_cached_principal_history` skips the read for a completed stage of the pinned head, `fetch_and_verify_principal_policy_history` replays online when stored current artifacts are rejected, and [`finalize_verified_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_persist.rs) commits the verified prefix and pin |
+| `FinishCollectResumed` / `ResumeRequiresVerifiedPrefix` | [`try_resume_verified_history`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_resume.rs) and [`plan_walk_start`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_step_resume.rs) continue a pinned or conditional read from an earlier local prefix only after verifying its format-v2 Merkle frontier, root, entries, and checkpoint binding; any partial or corrupted prefix falls back to genesis |
 | `AbortCollect` | `save_principal_history_stage` returning `RepoError.Conflict` and `advance_principal_policy_checkpoint` returning `RepoError.RollbackDetected` or `RepoError.EquivocationDetected` when the durable pin changes during recovery |
 | `FreshPerOperation` | the discovery read in `fetch_and_verify_principal_policy_history` and `sync_principal_policy_with_resolver` runs once per operation, conditional or bare |
 | `NoStaleAfterHint` | `apply_server_hint_message` (`OrganizationReadModelChanged`), `WasmSyncRuntime.apply_ws_frame_effects`, and [`DefaultSyncLaneExecutor.clear_prefetched_doc_caches`](../../../packages/core/crates/tearleads-engine/src/sync/executor_caches.rs) drop cached state after a hint so a later collection rediscovers |
@@ -67,7 +68,7 @@ bare read's head, so the positive configuration reaches no new states; the
 action exists so that dropping the guard is checkable.
 
 The positive configuration explores three heads, three operations and two hints.
-Eleven negative controls in
+Twelve negative controls in
 [`scripts/protocol/protocolHistoryNegativeControls.ts`](../../../scripts/protocol/protocolHistoryNegativeControls.ts)
 disable one guard each:
 
@@ -116,6 +117,10 @@ disable one guard each:
   than the server head when the operation began, so a revocation committed
   before it goes unnoticed. `NoRollback` still holds, because admission's pin
   recheck (`AbortCollect`) refuses a held head below the durable pin.
+- `ResumeRequiresVerifiedPrefix = FALSE` violates `AcceptedHeadVerified`:
+  continuing incremental history verification from an unverified partial prefix
+  rather than a completed, Merkle-verified format-v2 prefix leaves the advanced
+  head unverified (`#3424`).
 
 Public projection sources follow the completed-stage rule:
 [`PolicyHistoryPageReadStep`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs)

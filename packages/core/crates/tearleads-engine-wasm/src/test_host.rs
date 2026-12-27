@@ -207,13 +207,20 @@ impl FaultySqlHost {
 impl EngineHostCallbacks for FaultySqlHost {
     fn sql_exec(&self, request: &[u8]) -> Vec<u8> {
         if let Ok(query) = decode_sql_request(request) {
-            let failing = self
-                .fail_matching
-                .get()
-                .is_some_and(|needle| query.sql.contains(needle));
+            let fault = self.fail_matching.get().and_then(|spec| {
+                let (busy, needle) = spec
+                    .strip_prefix("busy:")
+                    .map_or((false, spec), |n| (true, n));
+                query.sql.contains(needle).then_some(busy)
+            });
             self.statements.borrow_mut().push(query.sql);
-            if failing {
-                return encode_sql_error_response(&PortError::Io("injected sql fault".to_owned()));
+            if let Some(busy) = fault {
+                let err = if busy {
+                    PortError::Busy("database is locked".to_owned())
+                } else {
+                    PortError::Io("injected sql fault".to_owned())
+                };
+                return encode_sql_error_response(&err);
             }
         }
         self.inner.sql_exec(request)

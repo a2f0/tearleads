@@ -433,6 +433,7 @@ mod wave8b_recite_tests;
 mod wave8b_security_tests;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;
+mod ws_codec_parse;
 
 pub use self::error::{OwnDeviceFault, SyncError};
 mod primitives;

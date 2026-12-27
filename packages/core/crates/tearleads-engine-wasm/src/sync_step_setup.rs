@@ -77,6 +77,7 @@ impl WasmSyncRuntime {
             primed.apply_to_executor(&mut executor);
             primed.apply_to_held_citations(self.engine.held_citations_mut());
         }
+        let prev_org = self.active_organization_id().map(str::to_owned);
         let org_id = executor.author().organization_id.clone();
         self.forget_refusals_on_switch(&org_id);
         self.executor = Some(executor);
@@ -105,7 +106,13 @@ impl WasmSyncRuntime {
         // Without credentials, the lanes were parked.
         self.engine.request_container_restorations();
         self.engine.request_held_placements(&mut storage);
-        self.sync_declared_organization((!org_id.is_empty()).then_some(org_id.as_str()), effects);
+        self.sync_active_org_interest_on_credentials(
+            host,
+            &mut storage,
+            prev_org.as_deref(),
+            &org_id,
+            effects,
+        );
         // Before any request: a name that waits to be sent is synced before the
         // connection is confirmed, and settles a role as well.
         self.note_claimed_roles(host);
@@ -152,6 +159,31 @@ impl WasmSyncRuntime {
         }
         self.intent_replay_wait = crate::sync_state::IntentReplayWaitState::Idle;
         self.engine.request_local_intents_replay();
+    }
+
+    fn sync_active_org_interest_on_credentials<H: EngineHostCallbacks>(
+        &mut self,
+        host: &H,
+        storage: &mut HostStoragePort<'_, H>,
+        prev_org: Option<&str>,
+        org_id: &str,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        if let Some(old_org) = prev_org.filter(|old| *old != org_id) {
+            self.org_read_model_syncs.clear_non_revocation_org(old_org);
+            self.checks.org_policy_warm.clear_org(old_org);
+        }
+        // Ensure sync pauses are loaded before declaring organization interest.
+        if !matches!(
+            self.engine.pause_read_state(),
+            tearleads_client::sync::pauses::OrganizationSyncPauseRead::Read
+        ) {
+            crate::sync_memberships::load_org_pauses_from_storage(storage, &mut self.engine);
+        }
+        self.reconcile_declared_organization(host, effects);
+        if !org_id.is_empty() {
+            self.schedule_active_org_policy_warm(org_id);
+        }
     }
 
     fn settle_skipped_name_sync<H: EngineHostCallbacks>(

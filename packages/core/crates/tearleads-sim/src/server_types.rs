@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::request_log::SimRequestLog;
 use crate::server_account::SimAccounts;
+use crate::server_org_read_model::SimOrgReadModel;
 use crate::server_projections::SimProjections;
 
 /// Deterministic fault / adversarial-API attack flags evaluated on the simulated server.
@@ -173,6 +174,8 @@ pub struct SimWsSession {
     pub user_id: String,
     /// Declared container IDs from client `known_containers*`.
     pub declared_containers: BTreeSet<String>,
+    /// Declared organization ID from client `known_organizations`.
+    pub declared_organization: Option<String>,
     /// Pending server-to-client text frames awaiting deterministic delivery.
     pub outbound_frames: VecDeque<String>,
     /// Acknowledgements that [`FaultSchedule::withheld_ack_devices`] holds back.
@@ -231,6 +234,8 @@ pub struct SimServer {
     pub requests: SimRequestLog,
     /// Registered users with their device chains and memberships.
     pub accounts: SimAccounts,
+    /// Organization read models and founding policies keyed by organization ID.
+    pub org_read_models: BTreeMap<String, SimOrgReadModel>,
     /// Signed writer projections served to devices that verify them.
     pub projections: SimProjections,
 }

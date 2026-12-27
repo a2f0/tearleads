@@ -162,7 +162,7 @@ fn route_api_request(
         );
     };
 
-    if let Some(response) = handle_account_route(srv, &authed_user, req, path) {
+    if let Some(response) = handle_account_route(srv, device_id, &authed_user, req, path) {
         return response;
     }
     if let Some(response) = handle_projection_route(srv, req, path) {

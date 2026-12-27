@@ -480,4 +480,13 @@ fn carry_over_org_user_trust_isolates_orgs_honors_global_and_preserves_newer_cha
             .head_version,
         2.0
     );
+
+    // 4. Exact-scope lookup never mixes global and org histories for incremental starting_chain.
+    let exact = |org: Option<&str>, uid: &str| {
+        next.lane
+            .trusted_user_chain_in_exact_scope(org, uid)
+            .is_some()
+    };
+    assert!(!exact(None, bob_id) && exact(Some(ORG), bob_id));
+    assert!(exact(None, "user-global") && !exact(Some(ORG), "user-global"));
 }

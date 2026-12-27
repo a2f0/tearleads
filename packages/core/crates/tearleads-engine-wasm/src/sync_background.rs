@@ -79,13 +79,14 @@ impl WasmSyncRuntime {
         self.try_start_open_enrollment(host, now_ms, effects);
         self.try_start_due_personal_org_rotation(host, now_ms, effects);
         self.try_start_due_shared_org_rotation(host, now_ms, effects);
-        if matches!(
+        if !matches!(
             self.engine.pause_read_state(),
-            OrganizationSyncPauseRead::Unread
+            OrganizationSyncPauseRead::Read
         ) {
             let mut storage = HostStoragePort::new(host);
             load_org_pauses_from_storage(&mut storage, &mut self.engine);
         }
+        self.reconcile_declared_organization(host, effects);
         if self.admits_background(BackgroundPass::Other, None, now_ms) {
             self.start_background_pass(host, sync_deps, now_ms, effects);
         } else if self.admits_background(BackgroundPass::Discovery, None, now_ms) {
@@ -133,6 +134,7 @@ impl WasmSyncRuntime {
         if idle(self) {
             self.try_start_quiet_shared_org_rotation(host, now_ms, effects);
         }
+        self.start_due_org_policy_warm(host, now_ms, effects);
     }
 
     /// Starts the next hinted read-model pass, leaving an organization that a
@@ -144,16 +146,22 @@ impl WasmSyncRuntime {
         effects: &mut Vec<HostEffect>,
     ) {
         let next_org = |rt: &Self| {
-            let admitted = |org_id: &&String| {
-                rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms)
-            };
-            rt.pending_org_read_model_syncs
-                .keys()
-                .find(admitted)
-                .cloned()
+            rt.org_read_model_syncs
+                .due_org_ids(now_ms)
+                .into_iter()
+                .find(|org_id| rt.admits_background(BackgroundPass::Other, Some(org_id), now_ms))
         };
         while let Some(org_id) = next_org(self) {
-            let expected_cursor = self.pending_org_read_model_syncs.remove(&org_id).flatten();
+            let Some((expected_cursor, prior_attempts, revocation)) =
+                self.org_read_model_syncs.take_org(&org_id)
+            else {
+                continue;
+            };
+            if self.engine.is_organization_sync_blocked(&org_id)
+                || (!revocation && self.active_organization_id() != Some(org_id.as_str()))
+            {
+                continue;
+            }
             if let (Some(cursor), Some(uid)) = (
                 expected_cursor.as_deref(),
                 self.engine.session().map(|s| s.user_id.as_str()),
@@ -170,7 +178,14 @@ impl WasmSyncRuntime {
                 self.plan_organization_checks(host);
                 continue;
             }
-            self.try_start_background_org_read_model_sync(host, org_id, now_ms, effects);
+            self.try_start_background_org_read_model_sync(
+                host,
+                org_id,
+                prior_attempts,
+                revocation,
+                now_ms,
+                effects,
+            );
         }
     }
 }

@@ -4,7 +4,6 @@
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint,
-    advance_principal_policy_checkpoint, pin_principal_policy_owner,
 };
 use tearleads_client::repos::containers::{
     ContainerRecord, upsert_container, upsert_verified_session_root,
@@ -13,9 +12,6 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-use tearleads_client::repos::principal_policy::{
-    PrincipalPolicyBundle, save_current_principal_policy_bundle,
-};
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
 use tearleads_core::canonical::StringSet;
@@ -26,10 +22,8 @@ use super::device_enrollment::{
 };
 use super::register_containers::BuiltContainerPlan;
 use super::register_documents::BuiltSeededDocument;
-use super::register_policies::BuiltPrincipalPolicy;
-use crate::admin::policy_history::{
-    PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
-};
+use super::register_policies::{BuiltPrincipalPolicy, persist_founding_principal_policies};
+use crate::admin::org_read_model::apply_provisioned_read_model_snapshot;
 use crate::crdt::create_document;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
@@ -60,6 +54,7 @@ pub(super) struct RegistrationPersistInput<'a> {
     pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
     pub(super) committed_update_ids: &'a StringSet,
     pub(super) commit_lsn: Option<&'a str>,
+    pub(super) read_model: Option<&'a serde_json::Value>,
     pub(super) now_iso: &'a str,
 }
 
@@ -75,23 +70,23 @@ pub(super) struct OrgBootstrapPersistInput<'a> {
     pub(super) profile_docs: &'a [SeededProfileDocPersistence<'a>],
     pub(super) committed_update_ids: &'a StringSet,
     pub(super) commit_lsn: Option<&'a str>,
+    pub(super) read_model: Option<&'a serde_json::Value>,
     pub(super) now_iso: &'a str,
     pub(super) adopt_local_tree: bool,
 }
 
-/// Atomically persists the verified organization bootstrap rows (policies,
-/// containers, metadata/profile documents, history checkpoints, and projections)
-/// inside a single SQLite `SAVEPOINT` for `POST /organizations`.
-pub(super) fn persist_organization_bootstrap<S: StoragePort + ?Sized>(
+fn run_bootstrap_savepoint<S: StoragePort + ?Sized>(
     storage: &mut S,
-    input: &OrgBootstrapPersistInput<'_>,
+    name: &str,
+    abort_msg: &str,
+    f: impl FnOnce(&mut S) -> Result<(), SyncError>,
 ) -> Result<(), SyncError> {
     let mut inner_err: Option<SyncError> = None;
-    let sp_res = run_in_savepoint(storage, "persist_org_bootstrap", |tx| {
-        if let Err(err) = persist_organization_bootstrap_rows(tx, input) {
+    let sp_res = run_in_savepoint(storage, name, |tx| {
+        if let Err(err) = f(tx) {
             inner_err = Some(err);
             return Err(tearleads_client::repos::RepoError::Conflict(
-                "organization bootstrap persistence aborted".to_owned(),
+                abort_msg.to_owned(),
             ));
         }
         Ok(())
@@ -101,6 +96,20 @@ pub(super) fn persist_organization_bootstrap<S: StoragePort + ?Sized>(
     }
     sp_res?;
     Ok(())
+}
+
+/// Atomically persists the verified organization bootstrap rows inside a
+/// single SQLite `SAVEPOINT` for `POST /organizations`.
+pub(super) fn persist_organization_bootstrap<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &OrgBootstrapPersistInput<'_>,
+) -> Result<(), SyncError> {
+    run_bootstrap_savepoint(
+        storage,
+        "persist_org_bootstrap",
+        "organization bootstrap persistence aborted",
+        |tx| persist_organization_bootstrap_rows(tx, input),
+    )
 }
 
 /// Atomically persists the verified registration bootstrap inside a single
@@ -109,21 +118,12 @@ pub(super) fn persist_registration_state<S: StoragePort + ?Sized>(
     storage: &mut S,
     input: &RegistrationPersistInput<'_>,
 ) -> Result<(), SyncError> {
-    let mut inner_err: Option<SyncError> = None;
-    let sp_res = run_in_savepoint(storage, "persist_registration", |tx| {
-        if let Err(err) = persist_inner(tx, input) {
-            inner_err = Some(err);
-            return Err(tearleads_client::repos::RepoError::Conflict(
-                "registration persistence aborted".to_owned(),
-            ));
-        }
-        Ok(())
-    });
-    if let Some(err) = inner_err {
-        return Err(err);
-    }
-    sp_res?;
-    Ok(())
+    run_bootstrap_savepoint(
+        storage,
+        "persist_registration",
+        "registration persistence aborted",
+        |tx| persist_inner(tx, input),
+    )
 }
 
 fn persist_inner<S: StoragePort + ?Sized>(
@@ -150,6 +150,7 @@ fn persist_inner<S: StoragePort + ?Sized>(
             profile_docs: input.profile_docs,
             committed_update_ids: input.committed_update_ids,
             commit_lsn: input.commit_lsn,
+            read_model: input.read_model,
             now_iso: input.now_iso,
             adopt_local_tree: true,
         },
@@ -160,82 +161,39 @@ fn persist_organization_bootstrap_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
     input: &OrgBootstrapPersistInput<'_>,
 ) -> Result<(), SyncError> {
-    persist_principal_policies(tx, input)?;
+    persist_founding_principal_policies(tx, input.organization_id, input.policies, input.now_iso)?;
     persist_containers(tx, input)?;
     persist_profile_documents(tx, input)?;
-    Ok(())
-}
-
-fn persist_principal_policies<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    input: &OrgBootstrapPersistInput<'_>,
-) -> Result<(), SyncError> {
-    for policy in input.policies {
-        let _ = pin_principal_policy_owner(
-            tx,
-            &policy.principal_type,
-            &policy.principal_id,
-            input.organization_id,
-        )?;
-        let _ = advance_principal_policy_checkpoint(
-            tx,
-            &policy.principal_type,
-            &policy.principal_id,
-            input.organization_id,
-            1,
-            &policy.state_hash,
-            input.now_iso,
-        )?;
-        let bundle = PrincipalPolicyBundle {
-            principal_type: policy.principal_type.clone(),
-            principal_id: policy.principal_id.clone(),
-            state_hash: policy.state_hash.clone(),
-            is_current: true,
-            identity_bundle_format: 1,
-            current_state_json: to_json_str(&policy.state_json)?,
-            current_payload_json: to_json_str(&policy.payload_json)?,
-            current_projection_json: to_json_str(&policy.projection_json)?,
-            current_grants_json: to_json_str(&policy.grants_json)?,
-            current_member_envelopes_json: to_json_str(&policy.member_envelopes_json)?,
-            previous_states_json: "[]".to_owned(),
-            updated_at: input.now_iso.to_owned(),
-        };
-        let _ = save_current_principal_policy_bundle(
-            tx,
-            &bundle,
-            1,
-            None,
-            Some((1, policy.state_hash.as_str())),
-            &[],
-        )?;
-        let entry = crate::json_obj! {
-            "state": &policy.state_json,
-            "projection": &policy.projection_json,
-            "grants": &policy.grants_json,
-        };
-        let current_bundle = crate::json_obj! {
-            "currentState": &policy.state_json,
-            "currentProjection": &policy.projection_json,
-            "currentGrants": &policy.grants_json,
-            "currentPayload": &policy.payload_json,
-            "currentMemberEnvelopes": &policy.member_envelopes_json,
-        };
-        let payload_ciphertext = policy
-            .payload_json
-            .get("ciphertext")
-            .and_then(serde_json::Value::as_str);
-        persist_verified_policy_history_index(
-            tx,
-            &PersistPolicyHistoryIndexInput {
-                organization_id: input.organization_id,
-                principal_type: &policy.principal_type,
-                principal_id: &policy.principal_id,
-                entries: std::slice::from_ref(&entry),
-                current_bundle: Some(&current_bundle),
-                current_payload_ciphertext: payload_ciphertext,
-                force_full_rewrite: false,
-            },
-        )?;
+    if let Some(rm) = input.read_model {
+        let mut keying_err: Option<SyncError> = None;
+        let sp_res = run_in_savepoint(tx, "persist_provisioned_rm", |sp| {
+            match apply_provisioned_read_model_snapshot(
+                sp,
+                input.organization_id,
+                input.founder_user_id,
+                rm,
+                input.now_iso,
+            ) {
+                Ok(_) => Ok(()),
+                Err(err @ SyncError::Keying(_)) => {
+                    keying_err = Some(err);
+                    Err(tearleads_client::repos::RepoError::Conflict(
+                        "provisioned read-model keying refusal".to_owned(),
+                    ))
+                }
+                Err(err) => Err(tearleads_client::repos::RepoError::Conflict(
+                    err.to_string(),
+                )),
+            }
+        });
+        if let Some(err) = keying_err {
+            return Err(err);
+        }
+        if let Err(err @ tearleads_client::repos::RepoError::SavepointRollbackFailed { .. }) =
+            sp_res
+        {
+            return Err(err.into());
+        }
     }
     Ok(())
 }
@@ -484,9 +442,4 @@ fn persist_seeded_doc_row<S: StoragePort + ?Sized>(
         )?;
     }
     Ok(())
-}
-
-fn to_json_str(value: &serde_json::Value) -> Result<String, SyncError> {
-    serde_json::to_string(value)
-        .map_err(|err| SyncError::Protocol(format!("failed to serialize policy JSON: {err}")))
 }

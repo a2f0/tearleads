@@ -144,18 +144,21 @@ test(
         // Registration commits the genesis user_device_states row atomically
         // (#3580) and stores the enrollment with its head, which the sign-in's
         // response reports unchanged: no device chain read, no key envelope
-        // read, and no PUT /auth/device-state.
-        // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
-        // Measured 14 in every run; one more for the second root pass below.
-        // 373.0 KB sent and ~27.3 KB received (including the founding readModel
-        // snapshot returned on POST /auth/register for #3424); keep about 3%
-        // and 10% headroom, which covers that pass's read-only sync.
+        // read, and no PUT /auth/device-state. It also returns and persists the
+        // founding v1 readModel snapshot (#3424), so known_organizations_ack
+        // matches the local cursor with zero GET /read-model requests.
+        // Measured 8 in fast runs (~368 KB sent, ~21.3 KB received: register,
+        // verify, billing, memberships, parent-lanes, 1 document listing,
+        // create container, create document). Ceiling 15 equals the sum of
+        // per-route CI scheduling headroom below (+1 org-policy, +1 root
+        // projection, +2 extra listings, +3 document syncs on a slower runner).
         total: 15,
-        bodyBytes: { request: 385_000, response: 30_500 },
+        bodyBytes: { request: 385_000, response: 24_500 },
         byRequest: {
           "GET /auth/device-states/:userId": 0,
           "PUT /auth/device-state": 0,
           "GET /auth/device-state/keys": 0,
+          "GET /organizations/:organizationId/read-model": 0,
           // Measured 1: policy warmer shares the read across post-auth creates.
           "GET /principals/organization/:organizationId/policy": 1,
           "GET /principals/group/:groupId/policy": 0,
@@ -232,13 +235,12 @@ test(
       },
       mutations: [{ method: "POST", path: /^\/organizations$/u, count: 1 }],
       budget: {
-        // Provisioning primes the new organization's policy locally and returns
-        // the founding readModel snapshot (~4.8 KB, #3424); until the client
-        // consumes response.readModel in the next slice, activation also runs
-        // GET /read-model (18.7 KB received total, returning to ~15 KB / 4 calls
-        // once client persistence lands).
-        total: 5,
-        bodyBytes: { request: 275_000, response: 20_500 },
+        // Provisioning primes the new organization's policy and founding
+        // readModel snapshot locally (#3424), so known_organizations_ack skips
+        // catch-up and Org Manager's org-switch refresh is a 271 B empty delta
+        // (measured 4 calls, ~267.5 KB sent, ~14.9 KB received).
+        total: 4,
+        bodyBytes: { request: 275_000, response: 17_000 },
         byRequest: {
           "GET /principals/organization/:organizationId/policy": 0,
           "GET /principals/group/:groupId/policy": 0,

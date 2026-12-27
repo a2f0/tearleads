@@ -362,6 +362,8 @@ impl WasmSyncRuntime {
         if let Some(executor) = self.executor.as_mut() {
             executor.note_trust_commit();
         }
+        let epoch = self.trust_epoch();
+        self.checks.org_policy_warm.on_trust_epoch_advanced(epoch);
     }
 }
 

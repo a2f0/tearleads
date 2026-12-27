@@ -90,6 +90,14 @@ export const HISTORY_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     why: "A conditional discovery may reuse the held head only when the unchanged reply names exactly it (#2711).",
   },
   {
+    id: "principal-reuse-resumes-partial-prefix",
+    module: "formal/tla/container-keying/PrincipalRecoveryReuse.tla",
+    config: "formal/tla/container-keying/PrincipalRecoveryReuse.cfg",
+    constants: { ResumeRequiresVerifiedPrefix: "FALSE" },
+    expect: { kind: "invariant", name: "AcceptedHeadVerified" },
+    why: "Incremental prefix continuation may resume only from a completed verified prefix, never a partial one (#3424).",
+  },
+  {
     id: "principal-resume-saves-unchecked-progress",
     module: "formal/tla/container-keying/PrincipalHistoryResume.tla",
     config: "formal/tla/container-keying/PrincipalHistoryResume.cfg",

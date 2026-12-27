@@ -76,6 +76,10 @@ impl CaughtUpHistoryRead {
         }
     }
 
+    pub(super) const fn unpinned_signers_only(&self) -> bool {
+        self.step.unpinned_signers_only
+    }
+
     pub(super) fn step<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,

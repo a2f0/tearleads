@@ -114,3 +114,102 @@ fn each_declaration_is_another_one() {
     assert_eq!(announced(&controller), Some(("org-1", third.as_str())));
     assert!(first != second && second != third && first != third);
 }
+
+#[test]
+fn cursor_is_sent_on_declaration_and_emitted_only_for_matching_ack() {
+    let (mut controller, mut ws) = (RealtimeController::new(), MockWs::new());
+    let _ = controller
+        .set_desired_organization_with_cursor(&mut ws, Some("org-1"), Some("cur-1"))
+        .unwrap();
+    connect(&mut controller, &mut ws, 0);
+    let sent: Value = serde_json::from_str(ws.sent_frames.last().unwrap()).unwrap();
+    assert_eq!(sent["type"], "known_organizations");
+    assert_eq!(sent["readModelCursor"], "cur-1");
+    let decl_id = sent["declarationId"].as_str().unwrap().to_owned();
+
+    // Stale ack for an unknown declarationId emits no OrganizationAckEffect.
+    let stale = WebSocketFrame::Text(
+        json!({
+            "type": "known_organizations_ack",
+            "declarationId": "org-interest-999",
+            "organizationId": "org-1",
+            "authorized": true,
+            "readModelCursor": "cur-9",
+        })
+        .to_string(),
+    );
+    let stale_fx = controller.on_ws_frame(&mut ws, &stale, &[], false).unwrap();
+    assert!(stale_fx.organization_ack.is_none());
+
+    // Ack whose organizationId does not match the declared org is dropped.
+    let mismatched = WebSocketFrame::Text(
+        json!({
+            "type": "known_organizations_ack",
+            "declarationId": decl_id,
+            "organizationId": "org-other",
+            "authorized": true,
+            "readModelCursor": "cur-9",
+        })
+        .to_string(),
+    );
+    let mismatch_fx = controller
+        .on_ws_frame(&mut ws, &mismatched, &[], false)
+        .unwrap();
+    assert!(mismatch_fx.organization_ack.is_none());
+    assert_eq!(announced(&controller), None);
+
+    // Matching ack emits OrganizationAckEffect with server readModelCursor.
+    let matching = WebSocketFrame::Text(
+        json!({
+            "type": "known_organizations_ack",
+            "declarationId": decl_id,
+            "organizationId": "org-1",
+            "authorized": true,
+            "readModelCursor": "cur-2",
+        })
+        .to_string(),
+    );
+    let fx = controller
+        .on_ws_frame(&mut ws, &matching, &[], false)
+        .unwrap();
+    let ack = fx.organization_ack.expect("matching ack emits effect");
+    assert_eq!(ack.organization_id.as_deref(), Some("org-1"));
+    assert!(ack.authorized);
+    assert_eq!(ack.read_model_cursor.as_deref(), Some("cur-2"));
+
+    // Updating cursor before reconnect sends the updated cursor on reopen.
+    controller.on_socket_close(1);
+    controller.set_desired_organization_cursor(Some("cur-2"));
+    connect(&mut controller, &mut ws, 10_000_000);
+    let resent: Value = serde_json::from_str(ws.sent_frames.last().unwrap()).unwrap();
+    assert_eq!(resent["type"], "known_organizations");
+    assert_eq!(resent["readModelCursor"], "cur-2");
+
+    // Codec round-trip with and without readModelCursor.
+    let with_cursor = crate::sync::ws_codec::WsClientDeclaration::KnownOrganizations {
+        declaration_id: "org-decl-1".to_owned(),
+        organization_ids: vec!["org-1".to_owned()],
+        read_model_cursor: Some("cursor-1".to_owned()),
+    };
+    let encoded: Value = serde_json::from_str(&with_cursor.to_json_text().unwrap()).unwrap();
+    assert_eq!(encoded["readModelCursor"], "cursor-1");
+    let without_cursor = crate::sync::ws_codec::WsClientDeclaration::KnownOrganizations {
+        declaration_id: "org-decl-2".to_owned(),
+        organization_ids: vec!["org-1".to_owned()],
+        read_model_cursor: None,
+    };
+    let encoded2: Value = serde_json::from_str(&without_cursor.to_json_text().unwrap()).unwrap();
+    assert!(encoded2.get("readModelCursor").is_none());
+    assert_eq!(
+        crate::sync::ws_codec::parse_ws_server_message(
+            r#"{"type":"known_organizations_ack","declarationId":"org-decl-1","organizationId":"org-1","authorized":true,"readModelCursor":"cursor-1"}"#
+        )
+        .unwrap(),
+        crate::sync::ws_codec::WsServerMessage::KnownOrganizationsAck {
+            declaration_id: "org-decl-1".to_owned(),
+            organization_id: Some("org-1".to_owned()),
+            authorized: true,
+            read_model_cursor: Some("cursor-1".to_owned()),
+        }
+    );
+}

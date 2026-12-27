@@ -354,6 +354,7 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
     let org_decl = WsClientDeclaration::KnownOrganizations {
         declaration_id: "org-decl-1".to_owned(),
         organization_ids: vec!["org-1".to_owned()],
+        read_model_cursor: None,
     };
     let org_v: Value = serde_json::from_str(&org_decl.to_json_text().unwrap()).unwrap();
     assert_eq!(org_v["type"], "known_organizations");
@@ -363,6 +364,7 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
         WsClientDeclaration::KnownOrganizations {
             declaration_id: "d".to_owned(),
             organization_ids: vec!["o1".to_owned(), "o2".to_owned()],
+            read_model_cursor: None,
         }
         .to_json_text()
         .is_err()
@@ -371,6 +373,7 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
         WsClientDeclaration::KnownOrganizations {
             declaration_id: String::new(),
             organization_ids: vec!["o1".to_owned()],
+            read_model_cursor: None,
         }
         .to_json_text()
         .is_err()

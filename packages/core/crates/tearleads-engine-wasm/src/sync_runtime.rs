@@ -14,7 +14,7 @@ use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands_organization_check::OrganizationChecks;
 use crate::enrollment_retry::EnrollmentRetry;
-use crate::host_bridge::EngineHostCallbacks;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::personal_org_rotation_retry::{PersonalOrgRotationEvent, PersonalOrgRotationRetry};
 use crate::remote_secrets::SensitiveWorkflowStash;
 use crate::session_renewal::SessionRenewal;
@@ -24,6 +24,7 @@ use crate::sync_download_history::CompletedDownloadHistory;
 use crate::sync_effects::EffectWebSocketPort;
 use crate::sync_failed_tries::FailedTries;
 use crate::sync_memberships::OrganizationMembershipsState;
+use crate::sync_org_realtime::OrgReadModelSyncQueue;
 use crate::sync_requeue::HeldWrites;
 use crate::sync_root_refresh_runtime::policy_cache_clear::PendingPolicyCacheClear;
 use crate::sync_state::{
@@ -100,9 +101,8 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) pending_login_ws_ticket: Option<(String, String, LoginWsTicket)>,
     /// Locally authored writer projections & KEKs from `register_user` awaiting `syncInstallCredentials`.
     pub(crate) primed_bootstrap: Option<(String, PrimedBootstrapProjections)>,
-    /// Already-demanded organizations needing background read-model reconciliation after WS hints
-    /// (`Some(cursor)` skips if already applied locally; `None` forces reconciliation on revoke).
-    pub(crate) pending_org_read_model_syncs: StringMap<Option<String>>,
+    /// Explicit per-organization background read-model sync queue and backoff.
+    pub(crate) org_read_model_syncs: OrgReadModelSyncQueue,
     /// What sync checks about organizations beside their directories.
     pub(crate) checks: OrganizationChecks,
     /// Whether network connectivity is enabled for background sync and realtime.
@@ -173,7 +173,7 @@ impl WasmSyncRuntime {
             refused_move_retry_state: StringMap::new(),
             pending_login_ws_ticket: None,
             primed_bootstrap: None,
-            pending_org_read_model_syncs: StringMap::new(),
+            org_read_model_syncs: OrgReadModelSyncQueue::default(),
             checks: OrganizationChecks::default(),
             online: true,
             pending_ack_discovery_recovery: false,
@@ -246,7 +246,7 @@ impl WasmSyncRuntime {
             self.held_by_moves.clear();
             self.claimed_role_ids.clear();
             let _ = self.clear_adoption_retry_backoff();
-            self.pending_org_read_model_syncs.clear();
+            self.org_read_model_syncs.clear();
             self.hinted_user_key_epochs.clear();
             self.checks.clear();
             self.memberships.clear();
@@ -277,16 +277,30 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
-    pub(crate) fn sync_declared_organization(
+    pub(crate) fn sync_declared_organization<H: EngineHostCallbacks>(
         &mut self,
+        host: &H,
         organization_id: Option<&str>,
         effects: &mut Vec<HostEffect>,
     ) {
+        let effective_org = organization_id
+            .filter(|id| !id.is_empty() && !self.engine.is_organization_sync_blocked(id));
+        let cursor = effective_org.and_then(|org_id| {
+            let uid = self.engine.session().map(|s| s.user_id.as_str())?;
+            let mut storage = HostStoragePort::new(host);
+            tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor(
+                &mut storage,
+                org_id,
+                uid,
+            )
+            .ok()
+            .flatten()
+        });
         let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
         let _ = self
             .engine
             .realtime_mut()
-            .set_desired_organization(&mut ws, organization_id);
+            .set_desired_organization_with_cursor(&mut ws, effective_org, cursor.as_deref());
         let (ws_state, ws_effects) = ws.into_parts();
         self.driver
             .transition(DriverEvent::WsStateChanged(ws_state), effects);
